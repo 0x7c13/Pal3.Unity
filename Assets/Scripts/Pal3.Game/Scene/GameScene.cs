@@ -21,6 +21,7 @@ namespace Pal3.Game.Scene
     using Core.DataReader.Scn;
     using Core.Primitives;
     using Data;
+    using GameSystems.Team;
     using Effect;
     using Engine.Animation;
     using Engine.Core.Abstraction;
@@ -132,8 +133,10 @@ namespace Pal3.Game.Scene
             SceneStateManager sceneStateManager,
             bool usesToonRendering,
             IGameEntity cameraEntity,
-            HashSet<int> sceneObjectIdsToNotLoadFromSaveState)
+            HashSet<int> sceneObjectIdsToNotLoadFromSaveState,
+            PlayerProgressManager playerProgress = null)
         {
+            PlayerProgress = playerProgress;
             _resourceProvider = resourceProvider;
             _sceneObjectFactory = sceneObjectFactory;
             _sceneStateManager = sceneStateManager;
@@ -589,7 +592,7 @@ namespace Pal3.Game.Scene
         /// <summary>
         /// Get all tile positions blocked by the active actors in current scene.
         /// </summary>
-        private HashSet<Vector2Int> GetAllActiveActorBlockingTilePositions(int layerIndex, int[] excludeActorIds)
+        internal HashSet<Vector2Int> GetAllActiveActorBlockingTilePositions(int layerIndex, int[] excludeActorIds)
         {
             Dictionary<int, IGameEntity> allActors = GetAllActorGameEntities();
 

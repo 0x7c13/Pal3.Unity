@@ -15,6 +15,7 @@ namespace Pal3.Game.Dev
             #if PAL3
             {"渝州\n\n去唐家堡找雪见", @"
                 ScriptVarSetValue 32768 10401
+                InventoryAddItem 6306 1
                 SceneLoad q01 b
                 ActorActivate -1 1
                 ActorEnablePlayerControl -1
@@ -279,6 +280,7 @@ namespace Pal3.Game.Dev
                 CameraFadeIn"},
             {"酆都\n\n第一次进入", @"
                 ScriptVarSetValue 32768 120100
+                InventoryAddMoney 30000
                 SceneLoad q13 q13
                 ActorActivate -1 1
                 ActorEnablePlayerControl -1

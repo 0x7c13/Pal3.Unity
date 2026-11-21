@@ -6,6 +6,7 @@
 namespace Pal3.Game.Actor.Controllers
 {
     using System;
+    using System.IO;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -35,7 +36,12 @@ namespace Pal3.Game.Actor.Controllers
         public event EventHandler<string> AnimationEventTriggered
         {
             add => _mv3ModelRenderer.AnimationEventTriggered += value;
-            remove => _mv3ModelRenderer.AnimationEventTriggered -= value;
+            remove
+            {
+                // Sibling components can unsubscribe after this renderer has been disposed.
+                if (_mv3ModelRenderer != null)
+                    _mv3ModelRenderer.AnimationEventTriggered -= value;
+            }
         }
         
         private GameResourceProvider _resourceProvider;
@@ -98,6 +104,16 @@ namespace Pal3.Game.Actor.Controllers
             _materialManager = resourceProvider.GetMaterialManager();
         }
 
+        // A scene script may be waiting for a finite action to finish.
+        internal void RefreshWeapon()
+        {
+            string action = GetCurrentAction();
+            if (_actor.IsActive && CurrentActionLoopCount == -1 &&
+                ActorConstants.NameToActionMap.TryGetValue(action.ToLowerInvariant(), out ActorActionType type) &&
+                ActorConstants.ActionNameToWeaponArmTypeMap[type] != WeaponArmType.None)
+                PerformAction(action, overwrite: true);
+        }
+
         public override void PerformAction(string actionName,
             bool overwrite = false,
             int loopCount = -1,
@@ -156,13 +172,19 @@ namespace Pal3.Game.Actor.Controllers
 
             if (actionType.HasValue &&
                 mv3File.TagNodes is {Length: > 0} &&
-                _actor.GetTagObjectName() is {} weaponName &&
+                _actor.GetWeaponPresentation() is ({ } weaponName, var weaponTexture) &&
                 ActorConstants.ActionNameToWeaponArmTypeMap[actionType.Value] != WeaponArmType.None)
             {
                 string weaponPath = FileConstants.GetWeaponModelFileVirtualPath(weaponName);
-                PolFile polFile = _resourceProvider.GetGameResourceFile<PolFile>(weaponPath);
+                PolFile polFile = _resourceProvider.FileExists(weaponPath)
+                    ? _resourceProvider.GetGameResourceFile<PolFile>(weaponPath)
+                    : null;
+                string directory = CoreUtility.GetDirectoryName(weaponPath, CpkConstants.DirectorySeparatorChar);
+                if (weaponTexture != null && !_resourceProvider.FileExists(directory + CpkConstants.DirectorySeparatorChar + weaponTexture) &&
+                    !_resourceProvider.FileExists(directory + CpkConstants.DirectorySeparatorChar + Path.ChangeExtension(weaponTexture, ".dds")))
+                    weaponTexture = null;
                 ITextureResourceProvider weaponTextureProvider = _resourceProvider.CreateTextureResourceProvider(
-                    CoreUtility.GetDirectoryName(weaponPath, CpkConstants.DirectorySeparatorChar));
+                    directory, textureOverride: weaponTexture);
                 _mv3ModelRenderer.Init(mv3File,
                     _materialManager,
                     textureProvider,

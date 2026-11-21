@@ -19,14 +19,21 @@ namespace Pal3.Game.GameSystems.Battle.Actor
             get;
         }
 
-        public BattleActor(GameResourceProvider resourceProvider, CombatActorInfo actorInfo) :
+        private readonly (string Model, string Texture)? _weapon;
+
+        public BattleActor(GameResourceProvider resourceProvider, CombatActorInfo actorInfo,
+            (string Model, string Texture)? weapon = null) :
             base(resourceProvider, (int)actorInfo.Id,
                 string.IsNullOrEmpty(actorInfo.ModelId) ||
                 actorInfo.Type == CombatActorType.MainActor && string.Equals(actorInfo.ModelId, "Null", StringComparison.OrdinalIgnoreCase)
                     ? actorInfo.Id.ToString() : actorInfo.ModelId)
         {
             Info = actorInfo;
+            _weapon = weapon;
         }
+
+        public override (string Model, string Texture) GetWeaponPresentation() =>
+            _weapon ?? base.GetWeaponPresentation();
 
         public string GetPreAttackAction()
         {

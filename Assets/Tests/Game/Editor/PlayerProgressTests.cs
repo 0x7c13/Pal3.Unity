@@ -7,30 +7,48 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
+    using Command;
     using Command.Extensions;
+    using Constants;
+    using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader;
+    using Core.DataReader.Cpk;
     using Core.DataReader.Gdb;
+    using Core.DataReader.Ini;
+    using Core.FileSystem;
+    using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
+    using State;
 
     public sealed class PlayerProgressTests
     {
         [Test]
-        public void DefaultWeaponSkipsMatchingModelsThatTheActorCannotEquip()
+        public void NewGameUsesItsAuthoredWeaponAndRestoresExplicitLoadout()
         {
             var actor = (PlayerActorId)0;
             var items = new Dictionary<int, GameItemInfo>
             {
                 [1] = Weapon((PlayerActorId)1, (WeaponType)1),
-                [5] = Weapon(actor, (WeaponType)2)
+                [5] = Weapon(actor, (WeaponType)2),
+                [82101] = Weapon(actor, (WeaponType)3)
             };
             using var progress = Create(items);
-            Assert.That(progress.GetWeaponType(0), Is.EqualTo(2));
-            // The selected default must also satisfy the explicit restore command.
+#if PAL3
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero);
+#else
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(82101));
+#endif
             Assert.DoesNotThrow(() => progress.Execute(new PlayerSetProgressCommand(0, 10, 5)));
-            Assert.That(progress.GetSaveCommands().Cast<PlayerSetProgressCommand>().Single().WeaponItemId, Is.EqualTo(5));
+            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            progress.Execute(new ResetGameStateCommand());
+            progress.Execute(saved);
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(5));
+            Assert.That(progress.GetLevel(0), Is.EqualTo(10));
         }
 
         [Test]
@@ -58,6 +76,277 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetWeaponType(0), Is.EqualTo(2));
         }
 
+        [Test]
+        public void EquipmentMovesOneCopyAndScriptRemovalClearsTheSlot()
+        {
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [7] = new()
+                {
+                    Name = "Test armor",
+                    Type = ItemType.Cloth,
+                    ApplicableActors = new HashSet<PlayerActorId> { (PlayerActorId)0 },
+                    AttributeImpacts = new Dictionary<ActorAttributeType, AttributeImpact>
+                    {
+                        [ActorAttributeType.Hp] = new() { Type = AttributeImpactType.Absolute, Value = 10 }
+                    }
+                },
+                [8] = new() { Type = ItemType.Plot }
+            };
+            using var inventory = new InventoryManager(items);
+            using var progress = Create(items, inventory);
+            int maxHp = progress.GetMaximumAttributes(0)[0];
+
+            inventory.Execute(new InventoryAddItemCommand(7, 2));
+            Assert.That(progress.TryEquip(0, EquipmentSlot.Hat, 7), Is.False);
+            Assert.That(progress.TryEquip(0, EquipmentSlot.Clothing, 7), Is.True);
+            Assert.That(inventory.GetQuantity(7), Is.EqualTo(1));
+            Assert.That(progress.GetMaximumAttributes(0)[0], Is.EqualTo(maxHp + 10));
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(maxHp));
+            progress.Execute(new ActorSetAttributeToFullCommand(0, 0));
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(maxHp + 10));
+
+            inventory.Execute(new InventoryRemoveItemCommand(7));
+            Assert.That(inventory.GetQuantity(7), Is.Zero);
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Clothing), Is.Zero);
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(maxHp));
+
+            inventory.Execute(new InventoryAddItemCommand(8, 0));
+            Assert.That(inventory.HaveItem(8), Is.False);
+            inventory.Execute(new InventoryAddItemCommand(8, 1));
+            Assert.That(inventory.HaveItem(8), Is.True);
+            inventory.Execute(new InventoryRemoveItemCommand(8));
+            Assert.That(inventory.HaveItem(8), Is.False);
+        }
+
+        [Test]
+        public void EquipmentRewardSwapsOneItemAndKeepsTheRestInTheBag()
+        {
+            var actor = (PlayerActorId)0;
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [5] = Weapon(actor, (WeaponType)1),
+                [6] = Weapon(actor, (WeaponType)2),
+                [7] = Weapon((PlayerActorId)1, (WeaponType)1)
+            };
+            var notifications = new List<string>();
+            using var inventory = new InventoryManager(items, notifications.Add);
+            using var progress = Create(items, inventory);
+            progress.Execute(new PlayerSetProgressCommand(0, 10, 5));
+            const int slot = (int)EquipmentSlot.Weapon;
+
+            progress.Execute(new InventoryGrantEquipmentCommand(6, 2, 0, slot));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(6));
+            Assert.That(inventory.GetQuantity(5), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(6), Is.EqualTo(1));
+
+            progress.Execute(new InventoryGrantEquipmentCommand(6, 1, 0, slot));
+            Assert.That(inventory.GetQuantity(6), Is.EqualTo(2));
+
+            progress.Execute(new InventoryGrantEquipmentCommand(7, 1, 0, slot));
+            progress.Execute(new InventoryGrantEquipmentCommand(999, 1, 0, slot));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(6));
+            Assert.That(inventory.GetQuantity(7), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(999), Is.Zero);
+            Assert.That(notifications, Has.Count.EqualTo(3));
+
+            Assert.That(inventory.TryAdd(6, int.MaxValue - 2), Is.True);
+            progress.Execute(new InventoryGrantEquipmentCommand(5, 1, 0, slot));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(6));
+            Assert.That(inventory.GetQuantity(5), Is.EqualTo(2));
+            Assert.That(inventory.GetQuantity(6), Is.EqualTo(int.MaxValue));
+        }
+
+        [Test]
+        public void RewardAppliesLinkedChangesAndEquipsOneCopyAsOneGrant()
+        {
+            const int original = 10, reward = 12, linked = 14, payment = 15;
+            var actor = (PlayerActorId)0;
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [original] = Weapon(actor, (WeaponType)1),
+                [reward] = Weapon(actor, (WeaponType)2),
+                [linked] = new() { Type = ItemType.Plot },
+                [payment] = new() { Type = ItemType.Plot }
+            };
+            var notifications = new List<string>();
+            using var inventory = new InventoryManager(items, notifications.Add);
+            using var progress = Create(items, inventory);
+            progress.Execute(new PlayerSetProgressCommand(0, 10, original));
+            Assert.That(inventory.TryAdd(payment, 1), Is.True);
+            const int slot = (int)EquipmentSlot.Weapon;
+
+            progress.Execute(new InventoryGrantRewardCommand(reward, 2, 0, slot, new[] { linked, 3, payment, -2 }));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(original));
+            Assert.That(inventory.GetQuantity(reward), Is.Zero);
+            Assert.That(inventory.GetQuantity(linked), Is.Zero);
+            Assert.That(inventory.GetQuantity(payment), Is.EqualTo(1));
+            Assert.That(notifications, Is.Empty);
+
+            progress.Execute(new InventoryGrantRewardCommand(reward, 2, 0, slot,
+                new[] { linked, 2, payment, -1, linked, 1 }));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(reward));
+            Assert.That(inventory.GetQuantity(reward), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(original), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(linked), Is.EqualTo(3));
+            Assert.That(inventory.GetQuantity(payment), Is.Zero);
+            Assert.That(notifications, Has.Count.EqualTo(3));
+
+            Assert.That(inventory.TryAdd(linked, int.MaxValue - 3), Is.True);
+            progress.Execute(new InventoryGrantRewardCommand(reward, 2, 0, slot, new[] { linked, 1 }));
+            progress.Execute(new InventoryGrantRewardCommand(reward, 2, 0, slot, new[] { linked }));
+            progress.Execute(new InventoryGrantRewardCommand(reward, 2, 0, slot, new[] { 99, 1 }));
+            Assert.That(inventory.GetQuantity(reward), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(linked), Is.EqualTo(int.MaxValue));
+            Assert.That(notifications, Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void FillEmptyEquipmentSlotsRespectsRestrictionsAndAvailableCopies()
+        {
+            var actor = (PlayerActorId)0;
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [5] = Weapon(actor, (WeaponType)1),
+                [6] = Weapon(actor, (WeaponType)2),
+                [7] = new() { Type = ItemType.Shoes, ApplicableActors = new HashSet<PlayerActorId> { (PlayerActorId)1 } },
+                [8] = new() { Type = ItemType.Shoes, ApplicableActors = new HashSet<PlayerActorId> { actor } },
+                [9] = new() { Type = ItemType.Wearable, ApplicableActors = new HashSet<PlayerActorId> { actor } }
+            };
+            using var inventory = new InventoryManager(items);
+            using var progress = Create(items, inventory);
+            progress.Execute(new PlayerSetProgressCommand(0, 1, 5));
+            foreach (int item in new[] { 6, 7, 8, 9 })
+                inventory.Execute(new InventoryAddItemCommand(item, 1));
+
+            Assert.That(progress.FillEmptyEquipmentSlots(0), Is.EqualTo(2));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(5));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Shoes), Is.EqualTo(8));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Accessory1), Is.EqualTo(9));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Accessory2), Is.Zero);
+            Assert.That(inventory.GetQuantity(6), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(7), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(8), Is.Zero);
+            Assert.That(inventory.GetQuantity(9), Is.Zero);
+
+            inventory.Execute(new InventoryAddItemCommand(9, 1));
+            Assert.That(progress.FillEmptyEquipmentSlots(0), Is.EqualTo(1));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Accessory2), Is.EqualTo(9));
+            Assert.That(progress.FillEmptyEquipmentSlots(0), Is.Zero);
+        }
+
+        [Test]
+        public void SkillUseAndCurrentAttributeSurviveResetAndRestore()
+        {
+            var skills = new Dictionary<int, SkillInfo>
+            {
+                [9] = new() { Type = SkillType.DamageMagic, CumulativeUseThresholds = new byte[] { 0, 2, 5, 10 } }
+            };
+            using var progress = Create(new Dictionary<int, GameItemInfo>(), skills: skills);
+            Assert.That(progress.TrySetSkillUses(0, 9, 2), Is.False);
+            progress.Execute(new ActorAddSkillCommand(0, 9));
+            progress.Execute(new ActorSetAttributeValueCommand(0, 0, 1));
+            Assert.That(progress.TrySetSkillUses(0, 9, 4), Is.True);
+            progress.Execute(new ActorAddSkillCommand(0, 9));
+
+            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            progress.Execute(new ResetGameStateCommand());
+            Assert.That(progress.GetSkills(0), Is.Empty);
+            progress.Execute(saved);
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(1));
+            var skill = progress.GetSkills(0).Single();
+            Assert.That(skill.Id, Is.EqualTo(9));
+            Assert.That(skill.Uses, Is.EqualTo(4));
+            Assert.That(skill.Proficiency, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void LegacyProgressInitializesVitalsFromTheRestoredWeapon()
+        {
+            const int weaponId = 51;
+            var weapon = Weapon((PlayerActorId)0, (WeaponType)1);
+            weapon.ModelName = "Alternate weapon";
+            weapon.AttributeImpacts = new Dictionary<ActorAttributeType, AttributeImpact>
+            {
+                [ActorAttributeType.Hp] = new() { Type = AttributeImpactType.Absolute, Value = 20 }
+            };
+            using var progress = Create(new Dictionary<int, GameItemInfo> { [weaponId] = weapon });
+            int originalHp = progress.GetMaximumAttributes(0)[0];
+
+            progress.Execute(new PlayerSetProgressCommand(0, 1, weaponId));
+
+            Assert.That(progress.GetMaximumAttributes(0)[0], Is.EqualTo(originalHp + 20));
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(originalHp + 20));
+        }
+
+        [Test]
+        public void LegacyProgressRestoresMinimumExperienceForTheSavedLevel()
+        {
+            int[] thresholds = Enumerable.Range(0, 100).Select(level => level * level * 100).ToArray();
+            using var progress = Create(new Dictionary<int, GameItemInfo>(), experienceThresholds: thresholds);
+            progress.Execute(new PlayerSetProgressCommand(0, 25, 0));
+            Assert.That(progress.GetLevel(0), Is.EqualTo(25));
+            Assert.That(progress.GetExperience(0), Is.EqualTo(thresholds[25]));
+
+            progress.Execute(new PlayerSetProgressCommand(0, 100, 0));
+            Assert.That(progress.GetLevel(0), Is.EqualTo(100));
+            Assert.That(progress.GetExperience(0), Is.EqualTo(int.MaxValue));
+        }
+
+        [TestCase("PlayerRestoreProgress 0 invalid-payload")]
+        [TestCase("PlayerRestoreProgress 0 e30=")]
+        [TestCase("PlayerRestoreProgress 0")]
+        [TestCase("PlayerSetProgress 0 15 987654")]
+        [TestCase("TeamSetFormation 0 6")]
+        public void CorruptProgressCommandsAreRejectedBeforeLoading(string invalidLine)
+        {
+            using var progress = Create(new Dictionary<int, GameItemInfo>());
+            progress.Execute(new ActorSetAttributeValueCommand(0, 0, 17));
+
+            string validProgress = CommandExtensions.ToString(progress.GetSaveCommands().Single());
+            const string prefix = "ResetGameState\n \nPlayerSetProgress 0 5 0\nTeamSetFormation 0 5\n";
+            Assert.That(SaveManager.HasValidProgressCommands(prefix + validProgress, progress), Is.True);
+            Assert.That(SaveManager.HasValidProgressCommands(prefix + validProgress + "\n" + invalidLine, progress), Is.False);
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(17));
+        }
+
+        [Test, Category("LocalGameData")]
+        public void RealDatabaseSupportsAllPlayerDefaultsAndEquipmentTransactions()
+        {
+            string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                Assert.Ignore("Set the variant test data root to validate the local game database.");
+
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            fs.Mount(FileConstants.BaseDataCpkFileRelativePath, 936);
+            using var gdbData = new SafeBinaryReader(fs.ReadAllBytes(
+                FileConstants.CombatDataFolderVirtualPath + $"{GameConstants.AppName}_Softstar.gdb"));
+            GdbFile gdb = new GdbFileReader().Read(gdbData, 936);
+            byte[] layout = fs.ReadAllBytes(FileConstants.DataScriptFolderVirtualPath + "combat.ini");
+            var thresholds = new CombatConfigFileReader().Read(layout, 936).LevelExperienceTable;
+
+            using var inventory = new InventoryManager(gdb.GameItemInfos);
+            using var progress = new PlayerProgressManager(gdb.CombatActorInfos, gdb.GameItemInfos, null,
+                inventory, gdb.SkillInfos, thresholds);
+
+            foreach (PlayerActorId actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+            {
+                int actorId = (int)actor;
+                int defaultWeapon = progress.GetEquipment(actorId, EquipmentSlot.Weapon);
+                Assert.That(progress.GetMaximumAttributes(actorId)[0], Is.Positive, actor.ToString());
+                int replacement = gdb.GameItemInfos.Keys.OrderBy(id => id).First(id => id != defaultWeapon &&
+                    progress.CanEquip(actorId, EquipmentSlot.Weapon, id));
+                inventory.Execute(new InventoryAddItemCommand(replacement, 1));
+                Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, replacement), Is.True, actor.ToString());
+                Assert.That(progress.GetCurrentAttributes(actorId)[0], Is.Positive);
+                Assert.That(progress.GetWeaponType(actorId), Is.EqualTo((int)gdb.GameItemInfos[replacement].WeaponType));
+                Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, 0), Is.True);
+                Assert.That(inventory.GetQuantity(replacement), Is.EqualTo(1));
+            }
+        }
+
         private static GameItemInfo Weapon(PlayerActorId actor, WeaponType type) => new()
         {
             Type = ItemType.Weapon,
@@ -66,10 +355,11 @@ namespace Pal3.Game.Tests
             ApplicableActors = new HashSet<PlayerActorId> { actor }
         };
 
-        private static PlayerProgressManager Create(IDictionary<int, GameItemInfo> items) => new(
+        private static PlayerProgressManager Create(IDictionary<int, GameItemInfo> items,
+            InventoryManager inventory = null, IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null) => new(
             new Dictionary<int, CombatActorInfo>
             {
                 [ActorConstants.MainActorCombatActorIdMap[(PlayerActorId)0]] = new() { Level = 1 }
-            }, items, null);
+            }, items, null, inventory, skills, experienceThresholds);
     }
 }

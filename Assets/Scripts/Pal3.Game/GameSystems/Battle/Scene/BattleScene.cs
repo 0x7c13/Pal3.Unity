@@ -146,7 +146,7 @@ namespace Pal3.Game.GameSystems.Battle.Scene
         }
 
         public void LoadActors(Dictionary<ElementPosition, CombatActorInfo> combatActors,
-            MeetType meetType)
+            MeetType meetType, IReadOnlyDictionary<ElementPosition, (string Model, string Texture)> weapons = null)
         {
             _battleActorControllers.Clear();
 
@@ -162,7 +162,9 @@ namespace Pal3.Game.GameSystems.Battle.Scene
                     combatActorInfo.ModelId = combatActorInfo.Id.ToString();
                 }
 
-                BattleActor combatActor = new(_resourceProvider, combatActorInfo);
+                (string, string)? weapon = weapons != null && weapons.TryGetValue(elementPosition, out var presentation)
+                    ? presentation : null;
+                BattleActor combatActor = new(_resourceProvider, combatActorInfo, weapon);
                 IGameEntity combatActorGameEntity = BattleActorFactory.CreateBattleActorGameEntity(
                     _resourceProvider,
                     combatActor,

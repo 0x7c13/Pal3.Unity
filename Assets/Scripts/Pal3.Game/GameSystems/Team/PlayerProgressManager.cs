@@ -8,6 +8,7 @@ namespace Pal3.Game.GameSystems.Team
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Text;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -15,78 +16,630 @@ namespace Pal3.Game.GameSystems.Team
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
+    using Core.DataReader.Ini;
     using Data;
+    using Inventory;
+    using Newtonsoft.Json;
+    using global::Pal3.Battle;
 
-    // Mutable progression is separate from the shared, cached GDB records.
     public sealed class PlayerProgressManager : IDisposable,
-        #if PAL3A
         ICommandExecutor<PlayerSetActorLevelCommand>,
-        #endif
+        ICommandExecutor<ActorSetAttributeValueCommand>,
+        ICommandExecutor<ActorSetAttributeToFullCommand>,
+        ICommandExecutor<TeamSetAttributeToFullCommand>,
+        ICommandExecutor<ActorAddSkillCommand>,
         ICommandExecutor<PlayerSetProgressCommand>,
+        ICommandExecutor<InventoryGrantEquipmentCommand>,
+        ICommandExecutor<InventoryGrantRewardCommand>,
+        ICommandExecutor<PlayerRestoreProgressCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
+#if PAL3
+        private const string Variant = "PAL3";
+        private const int WoodenSword = 6601;
+        private const int DemonSuppressingSword = 6602;
+        private const int DemonSword = 6603;
+        private const int WoodenSwordAwarded = 10600;
+        private const int DemonSwordAwarded = 11101;
+
+        private static readonly (int Level, int Experience, int Weapon, (int Skill, int Uses)[] Skills)[] StartingProgress =
+        {
+            (1, 0, 0, new[] { (301, 0) }),
+            (1, 0, 82201, new[] { (321, 0) }),
+            (14, 5594, 82101, new[] { (4301, 0), (4302, 0), (311, 45), (312, 0) }),
+            (10, 1943, 82301, new[] { (4401, 0), (316, 45), (317, 15), (318, 0) }),
+            (13, 4341, 82001, new[] { (4501, 0), (306, 45), (307, 15), (308, 0) })
+        };
+#elif PAL3A
+        private const string Variant = "PAL3A";
+
+        // The released new-game initializer at 0x40AA83–0x40B380 overrides the GDB defaults.
+        private static readonly (int Level, int Experience, int[] Equipment, (int Skill, int Uses)[] Skills)[] StartingProgress =
+        {
+            (1, 0, new[] { 82101, 80001, 0, 83002 }, new[] { (306, 0) }),
+            (1, 0, new[] { 82201, 0, 84101, 0 }, new[] { (316, 0) }),
+            (6, 240, new[] { 82301, 80102, 84102, 83101 }, new[] { (301, 45), (302, 0), (4301, 0) }),
+            (30, 21150, new[] { 82404, 80006, 84004, 83005 }, new[] { (321, 45), (322, 30), (323, 0), (4401, 0), (4402, 0), (4403, 0) }),
+            (22, 7700, new[] { 82508, 80005, 84007, 83006 }, new[] { (311, 45), (312, 0) })
+        };
+#endif
+
+        private const int MaximumLevel = 100;
+        private const int WholeTeamActorId = 6;
+
+        // This state owns its arrays. The cached resource records are read-only inputs.
+        private sealed class ActorProgress
+        {
+            [JsonProperty(Required = Required.Always)] public int Level;
+            [JsonProperty(Required = Required.Always)] public int Experience;
+            [JsonProperty(Required = Required.Always)] public int[] Equipment = new int[6];
+            [JsonProperty(Required = Required.Always)] public int?[] AttributeOverrides = new int?[12];
+            [JsonProperty(Required = Required.Always)] public Dictionary<int, int> SkillUses = new();
+
+            [JsonIgnore] public int[] MaximumAttributes;
+        }
+
         private readonly IDictionary<int, CombatActorInfo> _actors;
         private readonly IDictionary<int, GameItemInfo> _items;
+        private readonly IDictionary<int, SkillInfo> _skills;
+        private readonly int[] _experienceThresholds;
         private readonly TeamManager _team;
-        private readonly Dictionary<int, (int level, int weapon)> _progress = new();
+        private readonly InventoryManager _inventory;
+        private readonly Dictionary<int, ActorProgress> _progress = new();
 
-        public PlayerProgressManager(GameResourceProvider resources, TeamManager team)
-            : this(resources.GetCombatActorInfos(), resources.GetGameItemInfos(), team)
+        internal event Action<int> WeaponChanged;
+
+        public PlayerProgressManager(GameResourceProvider resources, TeamManager team, InventoryManager inventory)
+            : this(resources.GetCombatActorInfos(), resources.GetGameItemInfos(), team, inventory,
+                resources.GetSkillInfos(), resources.GetGameResourceFile<CombatConfigFile>(
+                    FileConstants.DataScriptFolderVirtualPath + "combat.ini").LevelExperienceTable)
         {
         }
 
         internal PlayerProgressManager(IDictionary<int, CombatActorInfo> actors,
-            IDictionary<int, GameItemInfo> items, TeamManager team)
+            IDictionary<int, GameItemInfo> items, TeamManager team, InventoryManager inventory = null,
+            IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null)
         {
             _actors = actors;
             _items = items;
             _team = team;
+            _inventory = inventory;
+            _skills = skills ?? new Dictionary<int, SkillInfo>();
+            _experienceThresholds = experienceThresholds ?? Array.Empty<int>();
+            if (_inventory != null)
+                _inventory.RemoveEquippedItems += TryRemoveEquippedItems;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
-        public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
-        private (int level, int weapon) Get(int actorId)
+        public void Dispose()
         {
-            if (_progress.TryGetValue(actorId, out var progress))
-                return progress;
-            if (!ActorConstants.MainActorCombatActorIdMap.TryGetValue((PlayerActorId)actorId, out int combatId))
-                throw new ArgumentOutOfRangeException(nameof(actorId));
-            int weapon = 0;
-            if (ActorConstants.MainActorWeaponMap.TryGetValue(ActorConstants.MainActorNameMap[(PlayerActorId)actorId], out string model))
-                weapon = _items.Where(p => p.Value.Type == ItemType.Weapon &&
-                    p.Value.ApplicableActors.Contains((PlayerActorId)actorId) &&
-                    string.Equals(p.Value.ModelName, model, StringComparison.OrdinalIgnoreCase))
-                    .Select(p => p.Key).OrderBy(id => id).FirstOrDefault();
-            return (Math.Max(1, _actors[combatId].Level), weapon);
+            if (_inventory != null)
+                _inventory.RemoveEquippedItems -= TryRemoveEquippedItems;
+            CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        public int GetLevel(int actorId) => Get(actorId).level;
-        public int GetWeaponType(int actorId) => _items.TryGetValue(Get(actorId).weapon, out var item) ? (int)item.WeaponType : 0;
-        public IEnumerable<ICommand> GetSaveCommands() => _progress.OrderBy(p => p.Key)
-            .Select(p => (ICommand)new PlayerSetProgressCommand(p.Key, p.Value.level, p.Value.weapon));
+        private bool TryGetActor(int actorId, out CombatActorInfo actor)
+        {
+            actor = default;
+            return ActorConstants.MainActorCombatActorIdMap.TryGetValue((PlayerActorId)actorId, out int combatId)
+                && _actors.TryGetValue(combatId, out actor);
+        }
+
+        private ActorProgress Get(int actorId)
+        {
+            if (_progress.TryGetValue(actorId, out ActorProgress progress))
+                return progress;
+            if (!TryGetActor(actorId, out _))
+                throw new ArgumentOutOfRangeException(nameof(actorId));
+
+            var starting = StartingProgress[actorId];
+            progress = new ActorProgress
+            {
+                Level = starting.Level,
+                Experience = starting.Experience
+            };
+#if PAL3
+            if (CanEquip(actorId, EquipmentSlot.Weapon, starting.Weapon))
+                progress.Equipment[(int)EquipmentSlot.Weapon] = starting.Weapon;
+#elif PAL3A
+            for (int slot = 0; slot < starting.Equipment.Length; slot++)
+            {
+                int item = starting.Equipment[slot];
+                if (CanEquip(actorId, (EquipmentSlot)slot, item))
+                    progress.Equipment[slot] = item;
+            }
+#endif
+
+            foreach ((int skill, int uses) in starting.Skills)
+            {
+                if (_skills.ContainsKey(skill))
+                    progress.SkillUses[skill] = uses;
+            }
+
+            LearnTechniquesForLevel(actorId, progress);
+            _progress.Add(actorId, progress);
+            return progress;
+        }
+
+        public int GetLevel(int actorId) => Get(actorId).Level;
+
+        public int GetExperience(int actorId) => Get(actorId).Experience;
+
+        public string GetName(int actorId) => TryGetActor(actorId, out CombatActorInfo actor) ? actor.Name : string.Empty;
+
+        public int GetEquipment(int actorId, EquipmentSlot slot) => Get(actorId).Equipment[(int)slot];
+
+        internal bool TryGetWeapon(int actorId, out GameItemInfo weapon)
+        {
+            weapon = default;
+            return TryGetActor(actorId, out _) &&
+                _items.TryGetValue(GetEquipment(actorId, EquipmentSlot.Weapon), out weapon);
+        }
+
+        internal (string Model, string Texture) GetWeaponPresentation(int actorId)
+        {
+            return TryGetWeapon(actorId, out GameItemInfo weapon) && !string.IsNullOrWhiteSpace(weapon.ModelName)
+                ? (weapon.ModelName, weapon.ModelName + weapon.ImageId + ".tga")
+                : (null, null);
+        }
+
+        public int GetWeaponType(int actorId) => TryGetWeapon(actorId, out GameItemInfo weapon) ? (int)weapon.WeaponType : 0;
+
+        public (int Id, string Name, int Uses, int Proficiency)[] GetSkills(int actorId)
+        {
+            return Get(actorId).SkillUses.OrderBy(pair => pair.Key).Select(pair =>
+            {
+                SkillInfo skill = _skills[pair.Key];
+                int tier = skill.Type is SkillType.AssistMagic or SkillType.DamageMagic or SkillType.RecoverMagic &&
+                    skill.CumulativeUseThresholds != null
+                    ? BattleSkill.CalculateProficiency(pair.Value, 1, skill.CumulativeUseThresholds.Select(value => (int)value).ToArray())
+                    : 1;
+                return (pair.Key, skill.Name, pair.Value, tier);
+            }).ToArray();
+        }
+
+        public bool TrySetSkillUses(int actorId, int skillId, int uses)
+        {
+            if (uses < 0 || !TryGetActor(actorId, out _))
+                return false;
+
+            ActorProgress progress = Get(actorId);
+            if (!progress.SkillUses.ContainsKey(skillId))
+                return false;
+
+            progress.SkillUses[skillId] = uses;
+            return true;
+        }
+
+        public int[] GetMaximumAttributes(int actorId) => MaximumAttributes(actorId, Get(actorId)).ToArray();
+
+        public int[] GetCurrentAttributes(int actorId)
+        {
+            ActorProgress progress = Get(actorId);
+            int[] values = MaximumAttributes(actorId, progress).ToArray();
+            for (int attribute = 0; attribute < values.Length; attribute++)
+                values[attribute] = progress.AttributeOverrides[attribute] ?? values[attribute];
+            return values;
+        }
+
+        public bool CanEquip(int actorId, EquipmentSlot slot, int itemId)
+        {
+            ItemType type = slot.ItemTypeForSlot();
+            return type != ItemType.None && itemId > 0 &&
+                (Variant != "PAL3" || itemId != BattleMagicSwordRules.WeaponId || actorId == 0) &&
+                _items.TryGetValue(itemId, out GameItemInfo item) &&
+                item.Type == type && item.ApplicableActors?.Contains((PlayerActorId)actorId) == true;
+        }
+
+        public bool TryEquip(int actorId, EquipmentSlot slot, int itemId)
+        {
+            if (_inventory == null || !TryGetActor(actorId, out _) || slot.ItemTypeForSlot() == ItemType.None ||
+                (itemId != 0 && !CanEquip(actorId, slot, itemId)))
+                return false;
+
+            ActorProgress progress = Get(actorId);
+            int previous = progress.Equipment[(int)slot];
+            if (previous == itemId)
+                return true;
+            if (previous != 0 && _inventory.GetQuantity(previous) == int.MaxValue)
+                return false;
+            if (itemId != 0 && !_inventory.TryTake(itemId, 1))
+                return false;
+
+            if (previous != 0)
+                _inventory.TryAdd(previous, 1);
+
+            SetEquipment(actorId, progress, slot, itemId);
+            return true;
+        }
+
+#if PAL3
+        internal void RestoreLegacyStoryWeapon(int storyProgress)
+        {
+            const int actorId = (int)PlayerActorId.JingTian;
+            const EquipmentSlot slot = EquipmentSlot.Weapon;
+            if (storyProgress < WoodenSwordAwarded || !TryGetActor(actorId, out _) || GetEquipment(actorId, slot) != 0)
+                return;
+
+            int weapon = WoodenSword;
+            if (storyProgress >= DemonSwordAwarded)
+            {
+                // An older inventory can contain either sword after the late-game choice.
+                weapon = _inventory?.HaveItem(DemonSword) != true &&
+                    _inventory?.HaveItem(DemonSuppressingSword) == true ? DemonSuppressingSword : DemonSword;
+            }
+
+            if (!CanEquip(actorId, slot, weapon))
+                return;
+
+            if (_inventory?.HaveItem(weapon) == true)
+                _inventory.TryTake(weapon, 1);
+            SetEquipment(actorId, Get(actorId), slot, weapon);
+        }
+#endif
+
+        internal bool TryHandleScriptReward(InventoryAddItemCommand command)
+        {
+            const int recipient = 0;
+            int itemId = command.ItemId;
+            bool equip = TryGetActor(recipient, out _) && CanEquip(recipient, EquipmentSlot.Weapon, itemId);
+#if PAL3
+            if (equip)
+            {
+                int currentWeapon = GetEquipment(recipient, EquipmentSlot.Weapon);
+                equip = currentWeapon != DemonSword &&
+                    (currentWeapon != DemonSuppressingSword || itemId == DemonSword);
+            }
+#elif PAL3A
+            // This side-quest reward has an unambiguous recipient in the item table.
+            equip &= itemId == 82116;
+#endif
+
+            int[] companions = InventoryManager.GetScriptRewardCompanions(itemId);
+            if (!equip && companions.Length == 0)
+                return false;
+
+            int[] linkedChanges = new int[companions.Length * 2];
+            for (int i = 0; i < companions.Length; i++)
+            {
+                linkedChanges[i * 2] = companions[i];
+                linkedChanges[i * 2 + 1] = 1;
+            }
+
+            GrantReward(new InventoryGrantRewardCommand(itemId, command.Count, equip ? recipient : -1,
+                equip ? (int)EquipmentSlot.Weapon : -1, linkedChanges), notifyLinked: false);
+            return true;
+        }
+
+        public void Execute(InventoryGrantEquipmentCommand command) =>
+            Execute(new InventoryGrantRewardCommand(command.ItemId, command.Count, command.ActorId,
+                command.Slot, Array.Empty<int>()));
+
+        public void Execute(InventoryGrantRewardCommand command) => GrantReward(command, notifyLinked: true);
+
+        private void GrantReward(InventoryGrantRewardCommand command, bool notifyLinked)
+        {
+            if (_inventory == null || command.Count <= 0 || command.LinkedChanges.Length % 2 != 0)
+                return;
+
+            var changes = new Dictionary<int, long> { [command.ItemId] = command.Count };
+            for (int index = 0; index < command.LinkedChanges.Length; index += 2)
+            {
+                int itemId = command.LinkedChanges[index];
+                int quantity = command.LinkedChanges[index + 1];
+                if (itemId == command.ItemId || quantity == 0)
+                    return;
+
+                changes[itemId] = changes.GetValueOrDefault(itemId) + quantity;
+            }
+
+            if (!_inventory.TryApplyItemChanges(changes))
+                return;
+
+            // A reward without a usable equipment target stays in the bag.
+            TryEquip(command.ActorId, (EquipmentSlot)command.Slot, command.ItemId);
+            if (!notifyLinked)
+            {
+                _inventory.NotifyItemGranted(command.ItemId, command.Count);
+                return;
+            }
+
+            foreach ((int itemId, long delta) in changes)
+            {
+                if (delta > 0)
+                    _inventory.NotifyItemGranted(itemId, (int)delta);
+                else if (delta < 0)
+                    _inventory.NotifyItemRemoved(itemId, (int)-delta);
+            }
+        }
+
+        public int FillEmptyEquipmentSlots(int actorId)
+        {
+            if (_inventory == null || !TryGetActor(actorId, out _))
+                return 0;
+
+            int equipped = 0;
+            foreach (EquipmentSlot slot in Enum.GetValues(typeof(EquipmentSlot)))
+            {
+                if (GetEquipment(actorId, slot) != 0)
+                    continue;
+
+                int itemId = _inventory.GetAllItems().FirstOrDefault(item => CanEquip(actorId, slot, item.Key)).Key;
+                if (itemId != 0 && TryEquip(actorId, slot, itemId))
+                    equipped++;
+            }
+
+            return equipped;
+        }
+
+        private bool TryRemoveEquippedItems(int itemId, bool allCopies)
+        {
+            if (itemId <= 0)
+                return false;
+
+            bool removed = false;
+            foreach (PlayerActorId actor in ActorConstants.MainActorCombatActorIdMap.Keys.OrderBy(id => id))
+            {
+                int actorId = (int)actor;
+                if (!TryGetActor(actorId, out _))
+                    continue;
+
+                ActorProgress progress = Get(actorId);
+                for (int slot = 0; slot < progress.Equipment.Length; slot++)
+                {
+                    if (progress.Equipment[slot] != itemId)
+                        continue;
+
+                    SetEquipment(actorId, progress, (EquipmentSlot)slot, 0);
+                    if (!allCopies)
+                        return true;
+                    removed = true;
+                }
+            }
+            return removed;
+        }
+
+        private void SetEquipment(int actorId, ActorProgress progress, EquipmentSlot slot, int itemId)
+        {
+            // Keep the current vitals on a gear swap, clamped to the new maxima.
+            int[] before = GetCurrentAttributes(actorId);
+            progress.Equipment[(int)slot] = itemId;
+            progress.MaximumAttributes = null;
+            int[] maxima = MaximumAttributes(actorId, progress);
+            for (int i = 0; i < 3; i++)
+                progress.AttributeOverrides[i] = Math.Clamp(before[i], 0, Math.Max(0, maxima[i]));
+
+            if (slot == EquipmentSlot.Weapon)
+                WeaponChanged?.Invoke(actorId);
+        }
+
+        private int[] MaximumAttributes(int actorId, ActorProgress progress) =>
+            progress.MaximumAttributes ??= CalculateMaximumAttributes(actorId, progress);
+
+        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress)
+        {
+            TryGetActor(actorId, out CombatActorInfo actor);
+            int[] values = Enumerable.Range(0, 12)
+                .Select(index => actor.AttributeValues?.GetValueOrDefault((ActorAttributeType)index) ?? 0)
+                .ToArray();
+            BattlePlayerGrowth.Apply(values, actorId, progress.Level, Variant);
+
+            // Equipment attribute order matches BattleAttributeCalculator's loadout.
+            var equipment = new List<BattleEquipmentDefinition>();
+            for (int slot = 0; slot < progress.Equipment.Length; slot++)
+            {
+                int id = progress.Equipment[slot];
+                if (id == 0 || !_items.TryGetValue(id, out GameItemInfo item))
+                    continue;
+
+                equipment.Add(new BattleEquipmentDefinition(new BattleEquipmentData
+                {
+                    Id = id,
+                    Slot = slot,
+                    Attributes = item.AttributeImpacts?.Where(pair => pair.Value.Type == AttributeImpactType.Absolute)
+                        .Select(pair => new BattleAttributeEffect((int)pair.Key, BattleValueMode.Absolute, pair.Value.Value))
+                        .ToArray() ?? Array.Empty<BattleAttributeEffect>(),
+                    ElementMask = item.ElementAttributes?.Aggregate(0, (mask, element) => mask | (1 << (int)element)) ?? 0
+                }));
+            }
+
+            var participant = new BattleParticipant
+            {
+                ActorId = ActorConstants.MainActorCombatActorIdMap[(PlayerActorId)actorId],
+                AttributeSource = BattleAttributeSource.BaseWithEquipment,
+                Attributes = values,
+                Equipment = progress.Equipment,
+            };
+            return BattleAttributeCalculator.Calculate(participant, new BattleActorDefinition(new BattleActorData
+            {
+                InstanceId = participant.InstanceId,
+                Identity = actorId,
+                Equipment = equipment.ToArray(),
+                MagicSword = Variant == "PAL3" && actorId == 0 && progress.Equipment[0] == BattleMagicSwordRules.WeaponId
+                    ? new BattleMagicSword().Capture()
+                    : null
+            }), Variant);
+        }
+
+        public IEnumerable<ICommand> GetSaveCommands() => _progress.OrderBy(pair => pair.Key).Select(pair =>
+            (ICommand)new PlayerRestoreProgressCommand(pair.Key,
+                Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(pair.Value)))));
+
+        public void Execute(PlayerRestoreProgressCommand command)
+        {
+            if (!TryGetActor(command.ActorId, out _))
+                return;
+
+            _progress[command.ActorId] = ReadSavedProgress(command);
+            WeaponChanged?.Invoke(command.ActorId);
+        }
+
+        internal bool IsValidSavedProgress(PlayerRestoreProgressCommand command)
+        {
+            if (!TryGetActor(command.ActorId, out _))
+                return false;
+
+            try
+            {
+                ReadSavedProgress(command);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException)
+            {
+                return false;
+            }
+        }
+
+        private ActorProgress ReadSavedProgress(PlayerRestoreProgressCommand command)
+        {
+            var progress = JsonConvert.DeserializeObject<ActorProgress>(Encoding.UTF8.GetString(
+                Convert.FromBase64String(command.State)));
+            if (progress is not { Equipment: { Length: 6 }, AttributeOverrides: { Length: 12 }, SkillUses: not null }
+                || progress.Level is < 1 or > MaximumLevel || progress.Experience < 0 ||
+                progress.SkillUses.Any(pair => pair.Value < 0 || !_skills.ContainsKey(pair.Key)))
+                throw new ArgumentException("Invalid actor progress.");
+
+            for (int slot = 0; slot < progress.Equipment.Length; slot++)
+            {
+                int itemId = progress.Equipment[slot];
+                if (itemId != 0 && !CanEquip(command.ActorId, (EquipmentSlot)slot, itemId))
+                    throw new ArgumentException("Invalid equipment in actor progress.");
+            }
+
+            return progress;
+        }
+
+        internal bool IsValidSavedProgress(PlayerSetProgressCommand command) =>
+            TryGetActor(command.ActorId, out _) && IsValidSavedWeapon(command);
+
+        private bool IsValidSavedWeapon(PlayerSetProgressCommand command) =>
+            command.WeaponItemId == 0 || CanEquip(command.ActorId, EquipmentSlot.Weapon, command.WeaponItemId);
+
+        // Older saves and story initialization commands can still set a level and weapon directly.
         public void Execute(PlayerSetProgressCommand command)
         {
-            if (!ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)command.ActorId))
+            if (!TryGetActor(command.ActorId, out _))
                 return;
-            if (command.WeaponItemId != 0 && (!_items.TryGetValue(command.WeaponItemId, out var item) ||
-                item.Type != ItemType.Weapon || !item.ApplicableActors.Contains((PlayerActorId)command.ActorId)))
-                throw new ArgumentException("Weapon is not usable by this actor");
-            _progress[command.ActorId] = (Math.Max(1, command.Level), command.WeaponItemId);
+            if (!IsValidSavedWeapon(command))
+                throw new ArgumentException("Weapon is not usable by this actor.");
+
+            ActorProgress progress = Get(command.ActorId);
+            int level = Math.Clamp(command.Level, 1, MaximumLevel);
+            if (progress.Level != level)
+            {
+                progress.Level = level;
+                progress.Experience = MinimumExperience(level);
+                progress.MaximumAttributes = null;
+                LearnTechniquesForLevel(command.ActorId, progress);
+            }
+            // Legacy progress records carry no current vitals. Initialize them from the restored loadout.
+            progress.Equipment[(int)EquipmentSlot.Weapon] = command.WeaponItemId;
+            progress.MaximumAttributes = null;
+            Array.Clear(progress.AttributeOverrides, 0, 3);
+            WeaponChanged?.Invoke(command.ActorId);
         }
-        #if PAL3A
+
         public void Execute(PlayerSetActorLevelCommand command)
         {
-            if (!ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)command.ActorId))
+            if (!TryGetActor(command.ActorId, out _) || _team == null)
                 return;
-            int[] otherLevels = _team.GetActorsInTeam().Where(id => (int)id != command.ActorId &&
-                ActorConstants.MainActorCombatActorIdMap.ContainsKey(id)).Select(id => GetLevel((int)id)).ToArray();
+
+            int[] otherLevels = _team.GetActorsInTeam().Where(id => (int)id != command.ActorId && TryGetActor((int)id, out _))
+                .Select(id => GetLevel((int)id)).ToArray();
             if (otherLevels.Length == 0)
                 return;
-            var progress = Get(command.ActorId);
-            int target = (int)(otherLevels.Sum(x => (long)x) / otherLevels.Length);
-            _progress[command.ActorId] = (Math.Max(progress.level, target), progress.weapon);
+
+            long target = (long)otherLevels.Sum() / otherLevels.Length;
+#if PAL3
+            target += command.LevelIncrease;
+#endif
+            ActorProgress progress = Get(command.ActorId);
+            int level = (int)Math.Clamp(target, progress.Level, MaximumLevel);
+            progress.Level = level;
+            progress.MaximumAttributes = null;
+#if PAL3A
+            progress.Experience = MinimumExperience(level);
+#else
+            progress.Experience = Math.Max(progress.Experience, MinimumExperience(level));
+#endif
+            Array.Clear(progress.AttributeOverrides, 0, progress.AttributeOverrides.Length);
+            LearnTechniquesForLevel(command.ActorId, progress);
         }
-        #endif
+
+        private int MinimumExperience(int level)
+        {
+            if (level < _experienceThresholds.Length)
+                return Math.Max(0, _experienceThresholds[level]);
+
+            // The table ends at level 99. The battle definition uses int.MaxValue for level 100.
+            return level == MaximumLevel && _experienceThresholds.Length == MaximumLevel ? int.MaxValue : 0;
+        }
+
+        private void LearnTechniquesForLevel(int actorId, ActorProgress progress)
+        {
+            foreach ((int id, SkillInfo skill) in _skills)
+            {
+                if (id > 0 && skill.Type == SkillType.Technique &&
+                    skill.LearningActorLevel > 0 && skill.LearningActorLevel <= progress.Level &&
+                    skill.ApplicableActors?.Contains((PlayerActorId)actorId) == true)
+                    progress.SkillUses.TryAdd(id, 0);
+            }
+        }
+
+        public void Execute(ActorSetAttributeValueCommand command)
+        {
+            if (command.AttributeType is < 0 or >= 12 || !TryGetActor(command.ActorId, out _))
+                return;
+
+            ActorProgress progress = Get(command.ActorId);
+            progress.AttributeOverrides[command.AttributeType] = command.Value;
+        }
+
+        public void Execute(ActorSetAttributeToFullCommand command)
+        {
+            if (command.AttributeType is < 0 or >= 12)
+                return;
+
+            if (command.ActorId == WholeTeamActorId)
+            {
+                if (_team == null)
+                    return;
+
+                foreach (PlayerActorId actorId in _team.GetActorsInTeam())
+                    RestoreAttribute((int)actorId, command.AttributeType);
+            }
+            else
+            {
+                RestoreAttribute(command.ActorId, command.AttributeType);
+            }
+        }
+
+        public void Execute(TeamSetAttributeToFullCommand command)
+        {
+            if (_team == null)
+                return;
+
+            foreach (PlayerActorId actorId in _team.GetActorsInTeam())
+            {
+                for (int i = 0; i < 3; i++)
+                    RestoreAttribute((int)actorId, i);
+            }
+        }
+
+        private void RestoreAttribute(int actorId, int attribute)
+        {
+            if (_progress.TryGetValue(actorId, out ActorProgress progress))
+                progress.AttributeOverrides[attribute] = null;
+        }
+
+        public void Execute(ActorAddSkillCommand command)
+        {
+            if (!TryGetActor(command.ActorId, out _) || !_skills.ContainsKey(command.SkillId))
+                return;
+
+            ActorProgress progress = Get(command.ActorId);
+            progress.SkillUses.TryAdd(command.SkillId, 0);
+        }
 
         public void Execute(ResetGameStateCommand command) => _progress.Clear();
     }

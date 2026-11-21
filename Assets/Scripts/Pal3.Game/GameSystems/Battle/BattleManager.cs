@@ -99,13 +99,18 @@ namespace Pal3.Game.GameSystems.Battle
                 _battleScene = _sceneManager.LoadBattleScene(combatContext.BattleSceneName);
 
                 Dictionary<ElementPosition, CombatActorInfo> combatActors = new();
+                Dictionary<ElementPosition, (string Model, string Texture)> weapons = new();
 
-                int positionIndex = 0;
+                PlayerProgressManager progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
                 foreach (PlayerActorId playerActorId in _teamManager.GetActorsInTeam())
                 {
                     int combatActorId = ActorConstants.MainActorCombatActorIdMap[playerActorId];
                     CombatActorInfo info = CopyActorInfo(_battleActorInfos[combatActorId]);
-                    info.Level = ServiceLocator.Instance.Get<PlayerProgressManager>().GetLevel((int)playerActorId);
+                    info.Level = progress.GetLevel((int)playerActorId);
+                    info.Experience = progress.GetExperience((int)playerActorId);
+                    int[] values = progress.GetCurrentAttributes((int)playerActorId);
+                    for (int i = 0; i < values.Length; i++)
+                        info.AttributeValues[(ActorAttributeType)i] = values[i];
 #if PAL3A
                     if (playerActorId == PlayerActorId.NanGongHuang && combatContext.NanGongHuangStartsTransformed)
                         info.ModelId = ActorConstants.NanGongHuangWolfModeActorName;
@@ -116,7 +121,10 @@ namespace Pal3.Game.GameSystems.Battle
                         info.AttributeValues[ActorAttributeType.Defense] *= 2;
                     }
 #endif
-                    combatActors[(ElementPosition)positionIndex++] = info;
+                    ElementPosition position = _teamManager.GetFormationPosition(playerActorId);
+                    combatActors[position] = info;
+                    if (string.Equals(info.ModelId, combatActorId.ToString(), StringComparison.Ordinal))
+                        weapons[position] = progress.GetWeaponPresentation((int)playerActorId);
                 }
 
                 for (int i = 0; i < combatContext.EnemyIds.Length; i++)
@@ -137,7 +145,7 @@ namespace Pal3.Game.GameSystems.Battle
                     combatActors[(ElementPosition)((int)ElementPosition.EnemyWater + i)] = info;
                 }
 
-                _battleScene.LoadActors(combatActors, combatContext.MeetType);
+                _battleScene.LoadActors(combatActors, combatContext.MeetType, weapons);
 
                 SetCameraPosition(_battleCameraConfigFile.DefaultCamConfigs[0]);
 

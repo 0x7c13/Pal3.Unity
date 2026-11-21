@@ -170,12 +170,7 @@ namespace Pal3.Battle
                         continue;
                     BattleAbilityDefinition definition = slot.Definition;
                     int before = skill.Level;
-                    for (int tier = Math.Min(4, definition.UsesBeforeLevelUp.Count); tier > skill.Level; tier--)
-                        if (skill.Uses >= definition.UsesBeforeLevelUp[tier - 1])
-                        {
-                            skill.Level = tier;
-                            break;
-                        }
+                    skill.Level = BattleSkill.CalculateProficiency(skill.Uses, before, definition.UsesBeforeLevelUp);
                     if (skill.Level != before)
                         _events.Add(new BattleEvent
                         {

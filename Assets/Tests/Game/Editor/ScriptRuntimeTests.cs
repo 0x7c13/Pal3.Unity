@@ -12,9 +12,19 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Command;
     using Command.Extensions;
+    using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
+    using Core.DataReader;
+    using Core.DataReader.Cpk;
+    using Core.DataReader.Gdb;
+    using Core.FileSystem;
+    using Engine.Services;
+    using GameSystems.Inventory;
+    using GameSystems.MiniGames;
+    using GameSystems.Team;
     using Core.DataReader.Sce;
     using NUnit.Framework;
     using GamePlay;
@@ -30,6 +40,30 @@ namespace Pal3.Game.Tests
 
         [TearDown]
         public void TearDown() => _host?.Dispose();
+
+#if PAL3
+        [Test]
+        public void LegacyAppraisalMigrationGrantsOnlyOutstandingRewardsOnce()
+        {
+            using var variables = new UserVariableManager();
+            using var inventory = new InventoryManager(Enumerable.Range(6301, 5)
+                .ToDictionary(id => id, _ => new GameItemInfo { Type = ItemType.Plot }));
+            variables.Set(ScriptConstants.MainStoryVariableId, 10200);
+            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
+            Assert.That(inventory.GetAllItems(), Is.Empty);
+
+            variables.Set(ScriptConstants.MainStoryVariableId, 10300);
+            variables.Set(32797, 1); // 6301 was already exchanged in the legacy save.
+            Assert.That(inventory.TryAdd(6303, 1), Is.True);
+            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
+            Assert.That(inventory.GetAllItems().Select(item => item.Key), Is.EqualTo(new[] { 6302, 6303, 6304, 6305 }));
+            Assert.That(inventory.GetQuantity(6303), Is.EqualTo(1));
+            Assert.That(inventory.TryTake(6302, 1), Is.True);
+
+            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
+            Assert.That(inventory.HaveItem(6302), Is.False);
+        }
+#endif
 
         [Test]
         public void GroupTimersAdvanceConcurrently()
@@ -83,6 +117,367 @@ namespace Pal3.Game.Tests
             }
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(2));
         }
+
+        [TestCase(false, 750, false)]
+        [TestCase(true, 499, false)]
+        [TestCase(true, 500, true)]
+        public void InventoryAndMoneyConditionsReadTheActualProgress(bool grant, int balance, bool expected)
+        {
+            const int item = 72;
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [item] = new() { Type = ItemType.Plot }
+            });
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                _host = new Host(Block(51, Bytes(w =>
+                {
+                    if (grant)
+                    {
+                        Op(w, 46);
+                        w.Write(1);
+                        w.Write(item);
+                    }
+                    Op(w, 48);
+                    w.Write(balance);
+                    Op(w, 49, 1);
+                    w.Write((ushort)0);
+                    Op(w, 5);
+                    w.Write(0);
+                    Op(w, 78);
+                    w.Write(item);
+                    Op(w, 5);
+                    w.Write(1);
+                    Op(w, 10, 1);
+                    w.Write(500);
+                    w.Write((ushort)0);
+                    Op(w, 12);
+                    int markerLength = 10;
+                    w.Write((int)w.BaseStream.Position + sizeof(int) + markerLength + 8);
+                    Set(w, Marker, 1);
+                    Op(w, 47);
+                    w.Write(item);
+                })));
+                Assert.That(_host.Manager.AddScript(51), Is.True);
+                for (int i = 0; i < 25; i++)
+                    _host.Manager.Update(0);
+                Assert.That(_host.Variables.Get(Marker), Is.EqualTo(expected ? 1 : 0));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(balance));
+                Assert.That(inventory.HaveItem(item), Is.EqualTo(grant && !expected));
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("LocalGameData")]
+        public void ShippedItemBranchConsumesOnlyARealItem(bool grant)
+        {
+            string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                Assert.Ignore("Set the variant test data root to run the local script.");
+
+#if PAL3
+            const string archive = "Q01.cpk", city = "q01";
+            const int item = 6322, stage = 121200, questBefore = 0;
+            const uint scriptId = 1807;
+            const ushort quest = 32775;
+#elif PAL3A
+            const string archive = "sce.cpk", city = "m06";
+            const int item = 6206, stage = 50600, questBefore = 1;
+            const uint scriptId = 3001;
+            const ushort quest = 32776;
+#endif
+
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            fs.Mount(Path.Combine("scene", archive), 936);
+            fs.Mount(FileConstants.BaseDataCpkFileRelativePath, 936);
+            using var playerData = new SafeBinaryReader(fs.ReadAllBytes(
+                FileConstants.CombatDataFolderVirtualPath + $"{GameConstants.AppName}_Softstar.gdb"));
+            var itemInfos = new GdbFileReader().Read(playerData, 936).GameItemInfos;
+            using var scriptData = new SafeBinaryReader(fs.ReadAllBytes(FileConstants.GetSceneSceFileVirtualPath(city)));
+            var block = new SceFileReader().Read(scriptData, 936).ScriptBlocks[scriptId];
+
+            using var inventory = new InventoryManager(itemInfos);
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                _host = new Host(block);
+                _host.Variables.Set(32768, stage);
+                _host.Variables.Set(quest, questBefore);
+                if (grant)
+                    _host.Dispatch(new InventoryAddItemCommand(item, 1));
+
+                Assert.That(_host.Manager.TryAddSceneScript(new SceFile(Array.Empty<SceIndex>(), new[] { block }, 936),
+                    block.Description, out uint loaded), Is.True);
+                Assert.That(loaded, Is.EqualTo(scriptId));
+                for (int i = 0; i < 150 && _host.Manager.GetNumberOfRunningScripts() != 0; i++)
+                    _host.Manager.Update(10);
+                Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
+                Assert.That(_host.Variables.Get(quest), Is.EqualTo(questBefore + (grant ? 1 : 0)));
+                Assert.That(inventory.GetQuantity(item), Is.Zero);
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+            }
+        }
+
+        [Test]
+        public void ConsumeFirstUsesCallerOrderAndWritesTheCurrentScriptsVariable()
+        {
+            const int first = 23, second = 13;
+            var script = Bytes(w =>
+            {
+                Note(w);
+                IfEqual(w, 0, 0);
+                Set(w, Marker, 1);
+            });
+            _host = new Host(Block(51, script, 7));
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo> { [first] = new(), [second] = new() });
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                inventory.Execute(new InventoryAddItemCommand(first, 1));
+                inventory.Execute(new InventoryAddItemCommand(second, 2));
+                _host.BeforeDispatch = command =>
+                {
+                    if (command is UIDisplayNoteCommand)
+                        _host.Dispatch(new InventoryConsumeFirstCommand(0, new[] { first, second }));
+                };
+
+                _host.Manager.AddScript(51);
+                _host.Manager.Update(0);
+                Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(first), Is.Zero);
+                Assert.That(inventory.GetQuantity(second), Is.EqualTo(2));
+
+                _host.Dispatch(new InventoryConsumeFirstCommand(0, new[] { second }));
+                Assert.That(inventory.GetQuantity(second), Is.EqualTo(2), "A local variable needs an active script.");
+                _host.Dispatch(new InventoryConsumeFirstCommand(OtherMarker, new[] { first, second }));
+                Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(second), Is.EqualTo(1));
+                _host.Dispatch(new InventoryConsumeFirstCommand(OtherMarker, new[] { first }));
+                Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(-1));
+                Assert.That(inventory.GetQuantity(second), Is.EqualTo(1));
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+            }
+        }
+
+        [Test]
+        public void ConsumeFirstWithAnOutOfRangeLocalLeavesTheBagIntact()
+        {
+            const int item = 23;
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Note(w);
+                Set(w, Marker, 1);
+            }), 7));
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo> { [item] = new() });
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                inventory.Execute(new InventoryAddItemCommand(item, 1));
+                _host.BeforeDispatch = command =>
+                {
+                    if (command is UIDisplayNoteCommand)
+                        _host.Dispatch(new InventoryConsumeFirstCommand(2, new[] { item }));
+                };
+
+                _host.Manager.AddScript(51);
+                Assert.DoesNotThrow(() => _host.Manager.Update(0));
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(1));
+                Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+            }
+        }
+
+        [Test, Category("LocalGameData")]
+        public void AuthoredInventoryRulesApplyAtTheDecodedScriptCallSite()
+        {
+            string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                Assert.Ignore("Set the variant test data root to validate authored rules with local data.");
+
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            fs.Mount(FileConstants.BaseDataCpkFileRelativePath, 936);
+            using var reader = new SafeBinaryReader(fs.ReadAllBytes(
+                FileConstants.CombatDataFolderVirtualPath + $"{GameConstants.AppName}_Softstar.gdb"));
+            var gdb = new GdbFileReader().Read(reader, 936);
+            using var inventory = new InventoryManager(gdb.GameItemInfos);
+            using var progress = new PlayerProgressManager(gdb.CombatActorInfos, gdb.GameItemInfos, null, inventory, gdb.SkillInfos);
+            int[] clothes = gdb.GameItemInfos.Keys.OrderBy(id => id)
+                .Where(id => progress.CanEquip(0, EquipmentSlot.Clothing, id)).Take(2).ToArray();
+            int[] linked = gdb.GameItemInfos.Where(pair => pair.Key > 0 && pair.Value.Type == ItemType.Plot)
+                .Select(pair => pair.Key).OrderBy(id => id).Take(3).ToArray();
+            Assert.That(clothes, Has.Length.EqualTo(2));
+            Assert.That(linked, Has.Length.EqualTo(3));
+            int item = clothes[0], payment = clothes[1], bonus = linked[0], token = linked[2];
+
+            long rewardOffset = -1;
+            var block = Block(51, Bytes(w =>
+            {
+                Set(w, 0, 99);
+                IfEqual(w, 0, 1);
+                rewardOffset = w.BaseStream.Position;
+                Op(w, 46);
+                w.Write(2);
+                w.Write(item);
+                Set(w, Marker, 1);
+            }));
+            string json = FormattableString.Invariant($@"[
+                {{
+                    ""codePage"": 936, ""scriptType"": ""System"", ""scriptId"": 51,
+                    ""description"": ""{block.Description}"", ""offset"": 0,
+                    ""turnIn"": {{ ""expectedVariable"": 0, ""expectedValue"": 99, ""candidates"": [{linked[1]}, {payment}] }}
+                }},
+                {{
+                    ""codePage"": 936, ""scriptType"": ""System"", ""scriptId"": 51,
+                    ""description"": ""{block.Description}"", ""offset"": {rewardOffset},
+                    ""reward"": {{ ""expectedItemId"": {item}, ""actorId"": 0, ""slot"": {(int)EquipmentSlot.Clothing},
+                        ""linkedChanges"": [{token}, -1, {bonus}, 2] }}
+                }}
+            ]");
+            string directory = Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT") ?? Path.GetTempPath();
+            Directory.CreateDirectory(directory);
+            string config = Path.Combine(directory, Guid.NewGuid() + ".json");
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                File.WriteAllText(config, json);
+                var basePatcher = new Patcher();
+                var rules = InventoryScriptPatcher.Load(basePatcher, config, gdb.GameItemInfos.ContainsKey);
+                Assert.That(rules, Is.Not.SameAs(basePatcher));
+
+                var grant = new InventoryAddItemCommand(item, 2);
+                Assert.That(rules.TryPatchCommandInScript(PalScriptType.System, 51, block.Description,
+                    rewardOffset, 950, grant, out var differentCodePage), Is.False);
+                Assert.That(differentCodePage, Is.SameAs(grant));
+                Assert.That(rules.TryPatchCommandInScript(PalScriptType.System, 51, block.Description,
+                    rewardOffset, 936, new InventoryAddItemCommand(payment, 2), out _), Is.False);
+
+                _host = new Host(rules, block);
+                Assert.That(inventory.TryAdd(payment, 1), Is.True);
+                Assert.That(inventory.TryAdd(token, 1), Is.True);
+                _host.Manager.AddScript(51);
+                _host.Manager.Update(0);
+                Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(payment), Is.Zero);
+                Assert.That(inventory.GetQuantity(token), Is.Zero);
+                Assert.That(inventory.GetQuantity(bonus), Is.EqualTo(2));
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(1));
+                Assert.That(progress.GetEquipment(0, EquipmentSlot.Clothing), Is.EqualTo(item));
+
+                var builtInGrant = new InventoryAddItemCommand(bonus, 3);
+                string key = $"{936}_{PalScriptType.System}_{51}_{block.Description}_{rewardOffset}_{typeof(InventoryAddItemCommand)}";
+                basePatcher.PatchedCommands.Add(key, builtInGrant);
+                Assert.That(rules.TryPatchCommandInScript(PalScriptType.System, 51, block.Description,
+                    rewardOffset, 936, grant, out var chosenPatch), Is.True);
+                Assert.That(chosenPatch, Is.SameAs(builtInGrant));
+
+                // Ambiguous and malformed files fall back to the built-in patcher.
+                string entries = json.Trim()[1..^1];
+                File.WriteAllText(config, $"[{entries},{entries}]");
+                Assert.That(InventoryScriptPatcher.Load(basePatcher, config, gdb.GameItemInfos.ContainsKey), Is.SameAs(basePatcher));
+                File.WriteAllText(config, "{invalid rule}");
+                Assert.That(InventoryScriptPatcher.Load(basePatcher, config, gdb.GameItemInfos.ContainsKey), Is.SameAs(basePatcher));
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+                if (File.Exists(config))
+                    File.Delete(config);
+            }
+        }
+
+#if PAL3
+        [Test, Category("LocalGameData")]
+        public void SceneInventoryRuleOnlyAppliesToItsShippedScriptFile()
+        {
+            string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                Assert.Ignore("Set the test data root to validate both shipped scene scripts.");
+
+            const uint scriptId = 655;
+            const long offset = 2398;
+            const int itemId = 6413;
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            var resolver = new SceCommandTypeResolver();
+            resolver.Init();
+            var parser = new SceCommandParser(resolver);
+            var sites = new List<(string File, string Description, InventoryAddItemCommand Command)>();
+            foreach (string city in new[] { "t01", "t02" })
+            {
+                fs.Mount(FileConstants.GetSceneCpkFileRelativePath($"{city.ToUpperInvariant()}.cpk"), 936);
+                using var reader = new SafeBinaryReader(fs.ReadAllBytes(FileConstants.GetSceneSceFileVirtualPath(city)));
+                var block = new SceFileReader().Read(reader, 936).ScriptBlocks[scriptId];
+                using var instructions = new SafeBinaryReader(block.ScriptData);
+                instructions.Seek(offset, SeekOrigin.Begin);
+                var grant = parser.ParseNextCommand(instructions, 936, out _) as InventoryAddItemCommand;
+                Assert.That(grant?.ItemId, Is.EqualTo(itemId));
+                Assert.That(grant.Count, Is.EqualTo(1));
+                sites.Add(($"{city}.sce", block.Description, grant));
+            }
+
+            Assert.That(sites[0].Description, Is.EqualTo(sites[1].Description));
+            string directory = Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT") ?? Path.GetTempPath();
+            Directory.CreateDirectory(directory);
+            string config = Path.Combine(directory, Guid.NewGuid() + ".json");
+            try
+            {
+                var basePatcher = new Patcher();
+                string rule = FormattableString.Invariant($@"[{{
+                    ""codePage"": 936, ""scriptType"": ""Scene"", ""scriptId"": {scriptId},
+                    ""description"": ""{sites[0].Description}"", ""offset"": {offset},
+                    ""reward"": {{ ""expectedItemId"": {itemId}, ""linkedChanges"": [] }}
+                }}]");
+                File.WriteAllText(config, rule);
+                Assert.That(InventoryScriptPatcher.Load(basePatcher, config, id => id == itemId), Is.SameAs(basePatcher));
+
+                File.WriteAllText(config, rule.Insert(2,
+                    $@"""scriptFile"": ""{sites[0].File}"", ""ScriptFile"": ""{sites[1].File}"", "));
+                Assert.That(InventoryScriptPatcher.Load(basePatcher, config, id => id == itemId), Is.SameAs(basePatcher));
+
+                string scopedRule = rule.Insert(2, $@"""scriptFile"": ""{sites[0].File.ToUpperInvariant()}"", ");
+                foreach (string invalidItem in new[] { $"{itemId}.25", "9999999999999999999999999" })
+                {
+                    File.WriteAllText(config, scopedRule.Replace($@"""expectedItemId"": {itemId}", $@"""expectedItemId"": {invalidItem}"));
+                    Assert.That(InventoryScriptPatcher.Load(basePatcher, config, id => id == itemId), Is.SameAs(basePatcher));
+                }
+
+                File.WriteAllText(config, scopedRule);
+                var patcher = InventoryScriptPatcher.Load(basePatcher, config, id => id == itemId);
+                Assert.That(patcher, Is.Not.SameAs(basePatcher));
+                Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, scriptId, sites[0].Description,
+                    offset, 936, sites[0].Command, out var patched, sites[0].File), Is.True);
+                Assert.That(patched, Is.TypeOf<InventoryGrantRewardCommand>());
+                Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, scriptId, sites[1].Description,
+                    offset, 936, sites[1].Command, out _, sites[1].File), Is.False);
+                Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, scriptId, sites[0].Description,
+                    offset, 936, sites[0].Command, out _), Is.False);
+            }
+            finally
+            {
+                File.Delete(config);
+            }
+        }
+#endif
 
         [Test]
         public void ConcurrentScriptsHaveSeparateLocalsAndSharedGlobals()
@@ -408,12 +803,16 @@ namespace Pal3.Game.Tests
             public int Failures;
             private readonly CommandDispatcher<ICommand> _dispatcher = new(CommandExecutorRegistry<ICommand>.Instance);
 
-            public Host(params SceScriptBlock[] blocks)
+            public Host(params SceScriptBlock[] blocks) : this(new Patcher(), blocks)
+            {
+            }
+
+            public Host(IPalScriptPatcher patcher, params SceScriptBlock[] blocks)
             {
                 var file = new SceFile(Array.Empty<SceIndex>(), blocks, 936);
                 var resolver = new SceCommandTypeResolver();
                 resolver.Init();
-                Manager = new ScriptManager(file, file, Variables, new SceCommandParser(resolver), new Patcher(), Dispatch);
+                Manager = new ScriptManager(file, file, Variables, new SceCommandParser(resolver), patcher, Dispatch);
                 CommandExecutorRegistry<ICommand>.Instance.Register(this);
             }
 

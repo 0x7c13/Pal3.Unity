@@ -13,9 +13,7 @@ namespace Pal3.Game.GameSystems.Inventory
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-    using Core.Contract.Enums;
     using Core.DataReader.Gdb;
-    using Core.Utilities;
     using Data;
     using Engine.Logging;
 
@@ -25,16 +23,23 @@ namespace Pal3.Game.GameSystems.Inventory
         ICommandExecutor<InventoryAddMoneyCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
-        private const int MONEY_ITEM_ID = 0;
-
-        private readonly IDictionary<int, GameItemInfo>  _gameItemInfos;
+        private readonly IDictionary<int, GameItemInfo> _gameItemInfos;
         private readonly IDictionary<int, int> _items = new Dictionary<int, int>();
 
+        private readonly Action<string> _notify;
+        private int _money;
+
+        internal event Func<int, bool, bool> RemoveEquippedItems;
+
         public InventoryManager(GameResourceProvider resourceProvider)
+            : this(resourceProvider.GetGameItemInfos(), message => Pal3.Instance.Execute(new UIDisplayNoteCommand(message)))
         {
-            Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
-            _gameItemInfos = resourceProvider.GetGameItemInfos();
-            _items[MONEY_ITEM_ID] = 0; // init money
+        }
+
+        internal InventoryManager(IDictionary<int, GameItemInfo> itemInfos, Action<string> notify = null)
+        {
+            _gameItemInfos = itemInfos;
+            _notify = notify;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -48,9 +53,9 @@ namespace Pal3.Game.GameSystems.Inventory
             StringBuilder sb = new();
 
             sb.Append("----- Inventory info -----\n");
-            sb.Append($"Total money: {_items[MONEY_ITEM_ID]}\n");
+            sb.Append($"Total money: {_money}\n");
 
-            foreach ((int id, int count) in _items.Where(_ => _.Key != MONEY_ITEM_ID))
+            foreach ((int id, int count) in _items.OrderBy(item => item.Key))
             {
                 sb.Append($"{_gameItemInfos[id].Name}({id}) x {count} [{_gameItemInfos[id].Type}]\n");
             }
@@ -58,95 +63,153 @@ namespace Pal3.Game.GameSystems.Inventory
             return sb.ToString();
         }
 
-        public bool HaveItem(int itemId)
+        public bool HaveItem(int itemId) => GetQuantity(itemId) > 0;
+
+        public int GetQuantity(int itemId) => _items.TryGetValue(itemId, out int count) ? count : 0;
+
+        public int GetTotalMoney() => _money;
+
+        public IEnumerable<KeyValuePair<int, int>> GetAllItems() => _items.OrderBy(item => item.Key);
+
+        public bool TryGetItemInfo(int itemId, out GameItemInfo item) => _gameItemInfos.TryGetValue(itemId, out item);
+
+        internal bool TryAdd(int itemId, int count)
         {
-            // TODO: Remove this
+            if (itemId <= 0 || count <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
+                count > int.MaxValue - GetQuantity(itemId))
+                return false;
+
+            _items[itemId] = GetQuantity(itemId) + count;
+            return true;
+        }
+
+        internal bool TryTake(int itemId, int count)
+        {
+            int previous = GetQuantity(itemId);
+            if (count <= 0 || count > previous)
+                return false;
+
+            if (count == previous)
+                _items.Remove(itemId);
+            else
+                _items[itemId] = previous - count;
+            return true;
+        }
+
+        internal bool TryApplyItemChanges(IReadOnlyDictionary<int, long> changes)
+        {
+            foreach ((int itemId, long delta) in changes)
             {
-                if (_gameItemInfos.ContainsKey(itemId) &&
-                    _gameItemInfos[itemId].Type == ItemType.Plot)
-                {
-                    return true;
-                }
+                int current = GetQuantity(itemId);
+                if (itemId <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
+                    delta < -current || delta > int.MaxValue - current)
+                    return false;
             }
 
-            return _items.ContainsKey(itemId);
+            foreach ((int itemId, long delta) in changes)
+            {
+                if (delta > 0)
+                    TryAdd(itemId, (int)delta);
+                else if (delta < 0)
+                    TryTake(itemId, (int)-delta);
+            }
+            return true;
         }
 
-        public int GetTotalMoney()
+        internal static int[] GetScriptRewardCompanions(int itemId)
         {
-            return _items[MONEY_ITEM_ID];
-        }
-
-        public IEnumerable<KeyValuePair<int, int>> GetAllItems()
-        {
-            return _items.Where(_ => _.Key != MONEY_ITEM_ID);
+            // Each award grants one companion item regardless of the primary stack size.
+            return itemId switch
+            {
+#if PAL3
+                6119 => new[] { 8146 },
+                6120 => new[] { 8147 },
+                6122 => new[] { 8149 },
+                6123 => new[] { 8150, 6427 },
+                6124 => new[] { 8151 },
+                6125 => new[] { 8152 },
+#elif PAL3A
+                6119 => new[] { 8152 },
+                6120 => new[] { 8153 },
+                6121 => new[] { 8154 },
+                6122 => new[] { 8155 },
+                6123 => new[] { 8156, 6427 },
+                6124 => new[] { 8157 },
+                6646 => new[] { 8158 },
+#endif
+                _ => Array.Empty<int>()
+            };
         }
 
         public void Execute(InventoryAddItemCommand command)
         {
-            if (!_gameItemInfos.ContainsKey(command.ItemId)) return;
+            if (TryAdd(command.ItemId, command.Count))
+                NotifyItemGranted(command.ItemId, command.Count);
+        }
 
-            if (_items.ContainsKey(command.ItemId))
-            {
-                _items[command.ItemId] += command.Count;
-            }
-            else
-            {
-                _items[command.ItemId] = command.Count;
-            }
-
-            string itemName = _gameItemInfos[command.ItemId].Name;
-
-            Pal3.Instance.Execute(new UIDisplayNoteCommand($"得到{itemName}"));
-
-            EngineLogger.LogWarning($"Add item: {itemName}({command.ItemId}) count: {command.Count}");
+        internal void NotifyItemGranted(int itemId, int count)
+        {
+            string itemName = _gameItemInfos[itemId].Name;
+            _notify?.Invoke($"得到{itemName}");
+            EngineLogger.LogWarning($"Add item: {itemName}({itemId}) count: {count}");
         }
 
         public void Execute(InventoryRemoveItemCommand command)
         {
-            if (!_gameItemInfos.ContainsKey(command.ItemId)) return;
-            if (!_items.ContainsKey(command.ItemId)) return;
+            if (RemoveItem(command.ItemId))
+                NotifyItemRemoved(command.ItemId);
+        }
 
-            _items[command.ItemId] -= 1;
+#if PAL3
+        internal bool TryHandleScriptRemoval(int itemId)
+        {
+            int[] companions = GetScriptRewardCompanions(itemId);
+            if (companions.Length == 0 || !_gameItemInfos.ContainsKey(itemId))
+                return false;
 
-            if (_items[command.ItemId] <= 0)
-            {
-                _items.Remove(command.ItemId);
-            }
+            bool removed = RemoveItem(itemId);
+            foreach (int companion in companions)
+                removed |= TryTake(companion, 1) || RemoveEquippedItems?.Invoke(companion, false) == true;
 
-            string itemName = _gameItemInfos[command.ItemId].Name;
+            if (removed)
+                NotifyItemRemoved(itemId);
+            return true;
+        }
+#endif
 
-            Pal3.Instance.Execute(new UIDisplayNoteCommand($"失去{itemName}"));
+        private bool RemoveItem(int itemId)
+        {
+            bool removedFromBag = TryTake(itemId, 1);
+            bool removedEquipment = RemoveEquippedItems?.Invoke(itemId, true) == true;
+            return removedFromBag || removedEquipment;
+        }
 
-            EngineLogger.LogWarning($"Remove item: {itemName}({command.ItemId})");
+        internal void NotifyItemRemoved(int itemId, int count = 1)
+        {
+            string itemName = _gameItemInfos[itemId].Name;
+            _notify?.Invoke(count == 1 ? $"失去{itemName}" : $"失去{itemName} × {count}");
+            EngineLogger.LogWarning($"Remove item: {itemName}({itemId}) count: {count}");
         }
 
         public void Execute(InventoryAddMoneyCommand command)
         {
-            _items[MONEY_ITEM_ID] += command.ChangeAmount;
-
-            if (_items[MONEY_ITEM_ID] < 0) _items[MONEY_ITEM_ID] = 0;
-
-            if (_items[MONEY_ITEM_ID] == 0)
+            int previous = _money;
+            _money = (int)Math.Clamp((long)_money + command.ChangeAmount, 0, int.MaxValue);
+            int delta = _money - previous;
+            if (delta != 0)
             {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand($"失去全部文钱"));
-            }
-            else if (command.ChangeAmount > 0)
-            {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand($"得到{command.ChangeAmount}文钱"));
-            }
-            else if (command.ChangeAmount < 0)
-            {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand($"失去{-command.ChangeAmount}文钱"));
+                string message = delta > 0 ? $"得到{delta}文钱" :
+                    _money == 0 ? "失去全部文钱" : $"失去{-delta}文钱";
+                _notify?.Invoke(message);
             }
 
-            EngineLogger.LogWarning($"Add money: {command.ChangeAmount} current total: {_items[MONEY_ITEM_ID]}");
+            EngineLogger.LogWarning($"Add money: {command.ChangeAmount} current total: {_money}");
         }
 
         public void Execute(ResetGameStateCommand command)
         {
             _items.Clear();
-            _items[MONEY_ITEM_ID] = 0; // reset money
+            _money = 0;
         }
     }
 }

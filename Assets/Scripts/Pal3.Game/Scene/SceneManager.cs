@@ -22,7 +22,9 @@ namespace Pal3.Game.Scene
     using Engine.Core.Implementation;
     using Engine.Extensions;
     using Engine.Logging;
+    using Engine.Services;
     using GameSystems.Battle.Scene;
+    using GameSystems.Team;
     using Newtonsoft.Json;
     using Script;
     using State;
@@ -112,7 +114,8 @@ namespace Pal3.Game.Scene
                 _sceneStateManager,
                 _resourceProvider.GetMaterialManager().UsesToonRendering,
                 _cameraEntity,
-                _sceneObjectIdsToNotLoadFromSaveState);
+                _sceneObjectIdsToNotLoadFromSaveState,
+                ServiceLocator.Instance.Get<PlayerProgressManager>());
             _currentGameScene.Load(scnFile, _currentSceneRoot);
 
             // Must to clear the exclude list after loading the scene.
@@ -123,7 +126,7 @@ namespace Pal3.Game.Scene
                 FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
 
             Pal3.Instance.Execute(
-                _scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}", out var sceneScriptId)
+                _scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}", out var sceneScriptId, $"{sceneCityName}.sce")
                     ? new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId)
                     : new ScenePostLoadingNotification(scnFile.SceneInfo, ScriptConstants.InvalidScriptId));
 

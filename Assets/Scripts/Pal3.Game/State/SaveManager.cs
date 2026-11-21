@@ -29,9 +29,11 @@ namespace Pal3.Game.State
     using Engine.Services;
     using GamePlay;
     using GameSystems.WorldMap;
+    using GameSystems.Battle;
     using GameSystems.Favor;
     using GameSystems.Inventory;
     using GameSystems.Team;
+    using IngameDebugConsole;
     using Scene;
     using Script;
 
@@ -63,6 +65,7 @@ namespace Pal3.Game.State
         private readonly PlayerActorManager _playerActorManager;
         private readonly TeamManager _teamManager;
         private readonly InventoryManager _inventoryManager;
+        private readonly PlayerProgressManager _playerProgress;
         private readonly SceneStateManager _sceneStateManager;
         private readonly WorldMapManager _worldMapManager;
         private readonly IUserVariableStore<ushort, int> _userVariableStore;
@@ -81,6 +84,7 @@ namespace Pal3.Game.State
             PlayerActorManager playerActorManager,
             TeamManager teamManager,
             InventoryManager inventoryManager,
+            PlayerProgressManager playerProgress,
             SceneStateManager sceneStateManager,
             WorldMapManager worldMapManager,
             IUserVariableStore<ushort, int> userVariableStore,
@@ -97,6 +101,7 @@ namespace Pal3.Game.State
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
             _inventoryManager = Requires.IsNotNull(inventoryManager, nameof(inventoryManager));
+            _playerProgress = Requires.IsNotNull(playerProgress, nameof(playerProgress));
             _sceneStateManager = Requires.IsNotNull(sceneStateManager, nameof(sceneStateManager));
             _worldMapManager = Requires.IsNotNull(worldMapManager, nameof(worldMapManager));
             _userVariableStore = Requires.IsNotNull(userVariableStore, nameof(userVariableStore));
@@ -161,7 +166,59 @@ namespace Pal3.Game.State
 
         public string LoadFromSaveSlot(int slotIndex)
         {
-            return SaveSlotExists(slotIndex) ? File.ReadAllText(GetSaveFilePath(slotIndex)) : null;
+            if (!SaveSlotExists(slotIndex))
+                return null;
+
+            try
+            {
+                string content = File.ReadAllText(GetSaveFilePath(slotIndex));
+                return HasValidProgressCommands(content, _playerProgress) ? content : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                EngineLogger.LogWarning($"Unable to read save slot {slotIndex}: {ex.Message}");
+                return null;
+            }
+        }
+
+        internal static bool HasValidProgressCommands(string content, PlayerProgressManager progress)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+                return false;
+
+            var arguments = new List<string>();
+            foreach (string line in content.Split('\n'))
+            {
+                arguments.Clear();
+                DebugLogConsole.FetchArgumentsFromCommand(line.Trim(), arguments);
+                if (arguments.Count == 0)
+                    continue;
+
+                // Progress commands must be checked before the first saved command clears the live game.
+                string name = arguments[0];
+                if (string.Equals(name, nameof(ConsoleCommands.PlayerRestoreProgress), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (arguments.Count != 3 || !int.TryParse(arguments[1], out int actorId) ||
+                        !progress.IsValidSavedProgress(new PlayerRestoreProgressCommand(actorId, arguments[2])))
+                        return false;
+                }
+                else if (string.Equals(name, nameof(ConsoleCommands.PlayerSetProgress), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (arguments.Count != 4 || !int.TryParse(arguments[1], out int actorId) ||
+                        !int.TryParse(arguments[2], out int level) || !int.TryParse(arguments[3], out int weaponId) ||
+                        !progress.IsValidSavedProgress(new PlayerSetProgressCommand(actorId, level, weaponId)))
+                        return false;
+                }
+                else if (string.Equals(name, nameof(ConsoleCommands.TeamSetFormation), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (arguments.Count != 3 || !int.TryParse(arguments[1], out int actorId) ||
+                        !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actorId) ||
+                        !int.TryParse(arguments[2], out int position) ||
+                        (ElementPosition)position is < ElementPosition.AllyWater or > ElementPosition.AllyCenter)
+                        return false;
+                }
+            }
+            return true;
         }
 
         public List<ICommand> ConvertCurrentGameStateToCommands(SaveLevel saveLevel)
@@ -216,7 +273,9 @@ namespace Pal3.Game.State
                 .Select(actorId => new TeamAddOrRemoveActorCommand((int)actorId, 1)));
                 #endif
 
-            commands.AddRange(ServiceLocator.Instance.Get<PlayerProgressManager>().GetSaveCommands());
+            commands.AddRange(_teamManager.GetActorsInTeam().Select(actorId =>
+                new TeamSetFormationCommand((int)actorId, (int)_teamManager.GetFormationPosition(actorId))));
+            commands.AddRange(_playerProgress.GetSaveCommands());
 
             // Save favor info
             commands.AddRange(_favorManager.GetAllActorFavorInfo()

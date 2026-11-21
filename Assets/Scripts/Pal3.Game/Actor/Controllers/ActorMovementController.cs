@@ -63,6 +63,7 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorStopActionAndStandCommand>,
         ICommandExecutor<ActorMoveOutOfScreenCommand>,
         ICommandExecutor<ActorActivateCommand>,
+        ICommandExecutor<ActorEnablePlayerControlCommand>,
         ICommandExecutor<ActorSetNavLayerCommand>
     {
         private GameActor _actor;
@@ -73,7 +74,13 @@ namespace Pal3.Game.Actor.Controllers
         private readonly Path _currentPath = new ();
         private bool _isMovementOnHold;
         private WaitUntilCanceled _movementWaiter;
-        private CancellationTokenSource _movementCts = new ();
+        private CancellationTokenSource _movementCts;
+
+        private CancellationToken MovementToken => (_movementCts ??= new CancellationTokenSource()).Token;
+
+        private bool _teamMovement;
+        private ActorActionController _teamLeader;
+        private bool _ownsTeamCollisionIgnore;
 
         private readonly HashSet<ActiveColliderInfo> _activeColliders = new ();
         private readonly HashSet<ActiveStandingPlatformInfo> _activeStandingPlatforms = new ();
@@ -91,9 +98,7 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnDisableGameEntity()
         {
-            _currentPath.Clear();
-            _movementWaiter?.CancelWait();
-            _movementCts?.Cancel();
+            CancelMovement();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -211,7 +216,23 @@ namespace Pal3.Game.Actor.Controllers
 
         public void CancelMovement()
         {
+            _movementWaiter?.CancelWait();
+            _movementWaiter = null;
+            _movementCts?.Cancel();
+            _movementCts?.Dispose();
+            _movementCts = null;
+            FinishTeamMovement();
             _currentPath.Clear();
+        }
+
+        internal void CancelTeamMovement()
+        {
+            if (!_teamMovement)
+                return;
+
+            CancelMovement();
+            if (_actor.IsActive)
+                _actionController.PerformAction(_actor.GetIdleAction());
         }
 
         public void PauseMovement()
@@ -249,7 +270,7 @@ namespace Pal3.Game.Actor.Controllers
             switch (result)
             {
                 case MovementResult.Blocked:
-                    ReachingToEndOfPath();
+                    ReachingToEndOfPath(reachedDestination: false);
                     break;
                 case MovementResult.Completed:
                 {
@@ -496,12 +517,28 @@ namespace Pal3.Game.Actor.Controllers
 
             Vector2 goalXZPosition = Vector2.MoveTowards(currentXZPosition, targetXZPosition, maxDistanceDelta);
 
-            float goalYPosition = MathF.Abs(targetPosition.y - currentPosition.y) < 0.01f ? targetPosition.y :
-                (Vector2.Distance(goalXZPosition, currentXZPosition) /
-                 Vector2.Distance(targetXZPosition, currentXZPosition)) *
-                 (targetPosition.y - currentPosition.y) + currentPosition.y;
+            float remainingDistance = Vector2.Distance(targetXZPosition, currentXZPosition);
+            if (remainingDistance == 0f && ignoreObstacle && targetPosition.y != currentPosition.y && !_teamMovement)
+            {
+                float y = Mathf.MoveTowards(currentPosition.y, targetPosition.y, maxDistanceDelta);
+                Transform.Position = new Vector3(currentPosition.x, y, currentPosition.z);
+                return y == targetPosition.y ? MovementResult.Completed : MovementResult.InProgress;
+            }
+
+            float goalYPosition = targetPosition.y;
+            if (MathF.Abs(targetPosition.y - currentPosition.y) >= 0.01f)
+            {
+                float fraction = remainingDistance > 0f
+                    ? Vector2.Distance(goalXZPosition, currentXZPosition) / remainingDistance
+                    : 0f;
+                goalYPosition = Mathf.Lerp(currentPosition.y, targetPosition.y, fraction);
+            }
 
             Vector3 newPosition = new(goalXZPosition.x, goalYPosition, goalXZPosition.y);
+
+            if (_teamMovement && (!_tilemap.TryGetTile(newPosition, _currentLayerIndex, out NavTile teamTile) ||
+                !teamTile.IsWalkable()))
+                return MovementResult.Blocked;
 
             // If actor is moving towards a collider, check if the new position is still inside the collider.
             // If yes, don't move the actor. This is to prevent the actor from moving through the collider
@@ -537,7 +574,8 @@ namespace Pal3.Game.Actor.Controllers
                 newYPosition,
                 newPosition.z);
 
-            if (MathF.Abs(actorTransform.Position.x - targetPosition.x) < 0.05f &&
+            if (_teamMovement ? goalXZPosition.Equals(targetXZPosition) :
+                MathF.Abs(actorTransform.Position.x - targetPosition.x) < 0.05f &&
                 MathF.Abs(actorTransform.Position.z - targetPosition.z) < 0.05f)
             {
                 return MovementResult.Completed;
@@ -555,6 +593,9 @@ namespace Pal3.Game.Actor.Controllers
                 targetPosition.x - currentPosition.x,
                 0f,
                 targetPosition.z - currentPosition.z).normalized;
+
+            if (moveDirection == Vector3.zero)
+                return;
 
             // Special handling for stepping backwards
             if (movementMode == MovementMode.StepBack)
@@ -686,11 +727,19 @@ namespace Pal3.Game.Actor.Controllers
             _actionController.PerformAction(specialAction ?? _actor.GetMovementAction(movementMode));
         }
 
-        private void ReachingToEndOfPath()
+        private void ReachingToEndOfPath(bool reachedDestination = true)
         {
-            _movementWaiter?.CancelWait();
+            EndOfPathActionType endOfPathAction = _currentPath.EndOfPathAction;
+            if (_teamMovement && !reachedDestination)
+                _currentPath.Clear();
 
-            switch (_currentPath.EndOfPathAction)
+            if (reachedDestination)
+                FaceTeamLeaderOnArrival(endOfPathAction);
+
+            _movementWaiter?.CancelWait();
+            FinishTeamMovement();
+
+            switch (endOfPathAction)
             {
                 case EndOfPathActionType.DisposeSelf:
                     Pal3.Instance.Execute(new ActorActivateCommand(_actor.Id, 0));
@@ -705,7 +754,7 @@ namespace Pal3.Game.Actor.Controllers
                     Array.Reverse(waypoints);
                     StartCoroutine(WaitForSomeTimeAndFollowPathAsync(waypoints,
                         _currentPath.MovementMode,
-                        _movementCts.Token));
+                        MovementToken));
                     break;
                 }
             }
@@ -733,31 +782,34 @@ namespace Pal3.Game.Actor.Controllers
 
         public IEnumerator MoveDirectlyToAsync(Vector3 position, MovementMode movementMode, bool ignoreObstacle)
         {
-            _currentPath.Clear();
-            MovementResult result;
+            CancelMovement();
+            CancellationToken cancellationToken = MovementToken;
             _actionController.PerformAction(_actor.GetMovementAction(movementMode));
-            do
+            while (!cancellationToken.IsCancellationRequested)
             {
-                Vector3 currentPosition = Transform.Position;
                 float deltaTime = GameTimeProvider.Instance.DeltaTime;
+                if (deltaTime <= 0f)
+                {
+                    yield return null;
+                    continue;
+                }
 
-                result = MoveTowards(position,
+                Vector3 currentPosition = Transform.Position;
+                MovementResult result = MoveTowards(position,
                     movementMode,
                     ignoreObstacle,
-                    _actor.GetMovementSpeed(_currentPath.MovementMode) * deltaTime,
+                    _actor.GetMovementSpeed(movementMode) * deltaTime,
                     _actor.GetRotationSpeed() * deltaTime);
+                bool advanced = Transform.Position != currentPosition;
 
                 yield return null;
 
-                Vector3 newPosition = Transform.Position;
-                if (result == MovementResult.InProgress &&
-                    currentPosition == newPosition)
-                {
-                    // No movement, gets blocked by collider
+                if (result != MovementResult.InProgress || !advanced)
                     break;
-                }
-            } while (result == MovementResult.InProgress);
-            _actionController.PerformAction(_actor.GetIdleAction());
+            }
+
+            if (!cancellationToken.IsCancellationRequested)
+                _actionController.PerformAction(_actor.GetIdleAction());
         }
 
         private IEnumerator FindPathAndMoveToTilePositionAsync(Vector2Int toTilePosition,
@@ -765,26 +817,32 @@ namespace Pal3.Game.Actor.Controllers
             EndOfPathActionType endOfPathAction,
             CancellationToken cancellationToken,
             bool moveTowardsPositionIfNoPathFound = false,
-            string specialAction = default)
+            string specialAction = default,
+            bool isTeamMovement = false,
+            HashSet<Vector2Int> obstacles = null,
+            Action onUnreachable = null)
         {
-            Vector2Int fromTilePosition = _tilemap.GetTilePosition(Transform.Position, _currentLayerIndex);
+            int layer = _currentLayerIndex;
+            Vector2Int fromTilePosition = _tilemap.GetTilePosition(Transform.Position, layer);
 
             if (fromTilePosition == toTilePosition)
             {
-                _movementWaiter?.CancelWait();
+                FaceTeamLeaderOnArrival(endOfPathAction);
+                CompletePathSearch(endOfPathAction, isTeamMovement);
                 yield break;
             }
 
             Vector2Int[] path = Array.Empty<Vector2Int>();
-            HashSet<Vector2Int> obstacles = _getAllActiveActorBlockingTilePositions(_currentLayerIndex, new [] {_actor.Id});
+            obstacles ??= _getAllActiveActorBlockingTilePositions(layer, new[] { _actor.Id });
 
             Thread pathFindingThread = new (() =>
             {
                 path = _tilemap.FindPathToTilePositionThreadSafe(
                     fromTilePosition,
                     toTilePosition,
-                    _currentLayerIndex,
-                    obstacles);
+                    layer,
+                    obstacles,
+                    requireReachable: isTeamMovement);
             })
             {
                 IsBackground = true,
@@ -797,7 +855,14 @@ namespace Pal3.Game.Actor.Controllers
                 yield return null;
             }
 
-            if (cancellationToken.IsCancellationRequested) yield break;
+            if (cancellationToken.IsCancellationRequested)
+                yield break;
+
+            if (layer != _currentLayerIndex)
+            {
+                CompletePathSearch(EndOfPathActionType.Idle, isTeamMovement);
+                yield break;
+            }
 
             if (path.Length <= 0)
             {
@@ -812,20 +877,84 @@ namespace Pal3.Game.Actor.Controllers
                 }
                 else
                 {
-                    _movementWaiter?.CancelWait();
-                    EngineLogger.LogError($"Failed to find path from tile position {fromTilePosition} " +
-                                   $"to tile position: {toTilePosition}");
+                    CompletePathSearch(endOfPathAction, isTeamMovement);
+                    onUnreachable?.Invoke();
+                    if (!isTeamMovement)
+                        EngineLogger.LogError($"Failed to find path from tile position {fromTilePosition} " +
+                                       $"to tile position: {toTilePosition}");
                 }
                 yield break;
             }
 
-            Vector3[] wayPoints = new Vector3[path.Length];
+            // Team line-of-sight checks are between tile centers. Start smoothed segments from that same point.
+            bool centerStart = isTeamMovement && _tilemap.TryGetTile(fromTilePosition, layer, out NavTile startTile) &&
+                startTile.IsWalkable();
+            int firstWaypoint = centerStart ? 1 : 0;
+            Vector3[] wayPoints = new Vector3[path.Length + firstWaypoint];
+            if (centerStart)
+                wayPoints[0] = _tilemap.GetWorldPosition(fromTilePosition, layer);
             for (int i = 0; i < path.Length; i++)
             {
-                wayPoints[i] = _tilemap.GetWorldPosition(new Vector2Int(path[i].x, path[i].y), _currentLayerIndex);
+                wayPoints[i + firstWaypoint] = _tilemap.GetWorldPosition(path[i], layer);
             }
 
             SetupPath(wayPoints, movementMode, endOfPathAction, ignoreObstacle: true, specialAction);
+        }
+
+        private void CompletePathSearch(EndOfPathActionType endOfPathAction, bool isTeamMovement)
+        {
+            _movementWaiter?.CancelWait();
+            if (!isTeamMovement)
+                return;
+
+            FinishTeamMovement();
+            if (endOfPathAction == EndOfPathActionType.DisposeSelf)
+                Pal3.Instance.Execute(new ActorActivateCommand(_actor.Id, 0));
+            else
+                _actionController.PerformAction(_actor.GetIdleAction());
+        }
+
+        internal void MoveForTeam(Vector2Int destination, HashSet<Vector2Int> obstacles,
+            ActorActionController leader, bool hideOnArrival, Action onUnreachable = null)
+        {
+            BeginScriptedMovement();
+            _teamMovement = true;
+            _teamLeader = leader;
+            _ownsTeamCollisionIgnore = _actionController.TryIgnoreTeamCollision(leader);
+
+            StartCoroutine(FindPathAndMoveToTilePositionAsync(destination, MovementMode.Walk,
+                hideOnArrival ? EndOfPathActionType.DisposeSelf : EndOfPathActionType.Idle,
+                MovementToken, isTeamMovement: true, obstacles: obstacles, onUnreachable: onUnreachable));
+        }
+
+        private void FinishTeamMovement()
+        {
+            _teamMovement = false;
+            if (_ownsTeamCollisionIgnore)
+                _actionController.RestoreTeamCollision(_teamLeader);
+
+            _ownsTeamCollisionIgnore = false;
+            _teamLeader = null;
+        }
+
+        private void FaceTeamLeaderOnArrival(EndOfPathActionType endOfPathAction)
+        {
+#if PAL3
+            if (_teamLeader == null || endOfPathAction != EndOfPathActionType.Idle)
+                return;
+
+            Vector3 direction = _teamLeader.GameEntity.Transform.Position - Transform.Position;
+            direction.y = 0f;
+            if (direction.sqrMagnitude > 0.0001f)
+                Transform.Forward = direction.normalized;
+#endif
+        }
+
+        private void BeginScriptedMovement()
+        {
+            CancelMovement();
+            _movementWaiter = new WaitUntilCanceled();
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_movementWaiter));
         }
 
         private void MoveToTilePosition(Vector2Int position, MovementMode movementMode)
@@ -835,9 +964,7 @@ namespace Pal3.Game.Actor.Controllers
 
         private void MoveTo(Vector3 position, MovementMode movementMode)
         {
-            _movementWaiter?.CancelWait();
-            _movementWaiter = new WaitUntilCanceled();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_movementWaiter));
+            BeginScriptedMovement();
 
             Vector3[] wayPoints = { position };
             SetupPath(wayPoints, movementMode, EndOfPathActionType.Idle, ignoreObstacle: false);
@@ -910,22 +1037,18 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorPathToCommand command)
         {
             if (_actor.Id != command.ActorId) return;
-            _movementWaiter?.CancelWait();
-            _movementWaiter = new WaitUntilCanceled();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_movementWaiter));
+            BeginScriptedMovement();
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                (MovementMode)command.Mode, EndOfPathActionType.Idle, _movementCts.Token));
+                (MovementMode)command.Mode, EndOfPathActionType.Idle, MovementToken));
         }
 
         #if PAL3A
         public void Execute(ActorWalkToUsingActionCommand command)
         {
             if (_actor.Id != command.ActorId) return;
-            _movementWaiter?.CancelWait();
-            _movementWaiter = new WaitUntilCanceled();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_movementWaiter));
+            BeginScriptedMovement();
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                movementMode: 0, EndOfPathActionType.Idle, _movementCts.Token, specialAction: command.Action));
+                movementMode: 0, EndOfPathActionType.Idle, MovementToken, specialAction: command.Action));
         }
         #endif
 
@@ -947,30 +1070,33 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId) return;
 
-            _movementWaiter?.CancelWait();
-            _movementWaiter = new WaitUntilCanceled();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_movementWaiter));
+            BeginScriptedMovement();
 
             StartCoroutine(FindPathAndMoveToTilePositionAsync(
                 new Vector2Int(command.TileXPosition, command.TileYPosition),
                 (MovementMode)command.Mode,
                 EndOfPathActionType.DisposeSelf,
-                _movementCts.Token,
+                MovementToken,
                 true));
         }
 
         public void Execute(ActorStopActionAndStandCommand command)
         {
             if (_actor.Id != command.ActorId) return;
-            _movementWaiter?.CancelWait();
-            _movementCts?.Cancel();
-            _movementCts = new CancellationTokenSource();
-            _currentPath.Clear();
+            CancelMovement();
+        }
+
+        public void Execute(ActorEnablePlayerControlCommand command)
+        {
+            if (_actor.Id == command.ActorId)
+                CancelTeamMovement();
         }
 
         public void Execute(ActorSetNavLayerCommand command)
         {
             if (_actor.Id != command.ActorId) return;
+            if (_currentLayerIndex != command.LayerIndex)
+                CancelTeamMovement();
             SetNavLayer(command.LayerIndex);
         }
 
@@ -987,10 +1113,7 @@ namespace Pal3.Game.Actor.Controllers
             // When self is being deactivated, cancel the movement
             if (_actor.Id == command.ActorId && command.IsActive == 0)
             {
-                _movementWaiter?.CancelWait();
-                _movementCts?.Cancel();
-                _movementCts = new CancellationTokenSource();
-                _currentPath.Clear();
+                CancelMovement();
 
                 _activeColliders.Clear();
                 _activeStandingPlatforms.Clear();

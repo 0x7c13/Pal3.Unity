@@ -16,10 +16,14 @@ namespace Pal3.Game.Dev
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
     using Core.Utilities;
     using Engine.Coroutine;
     using Engine.Extensions;
+    using GameSystems.Battle;
     using GameSystems.Team;
+    using GameSystems.Inventory;
+    using GameSystems.MiniGames;
     using IngameDebugConsole;
     using Input;
     using Scene;
@@ -36,7 +40,7 @@ namespace Pal3.Game.Dev
     using UnityEngine.InputSystem.DualShock;
     using UnityEngine.UI;
 
-    public sealed class MainMenu : IDisposable,
+    public sealed partial class MainMenu : IDisposable,
         ICommandExecutor<ToggleMainMenuRequest>,
         ICommandExecutor<GameSwitchToMainMenuCommand>,
         ICommandExecutor<ScenePostLoadingNotification>,
@@ -78,6 +82,8 @@ namespace Pal3.Game.Dev
             IUserVariableStore<ushort, int> userVariableStore,
             ScriptManager scriptManager,
             TeamManager teamManager,
+            PlayerProgressManager progress,
+            InventoryManager inventory,
             SaveManager saveManager,
             InformationManager informationManager,
             MazeSkipper mazeSkipper,
@@ -95,6 +101,8 @@ namespace Pal3.Game.Dev
             _userVariableStore = Requires.IsNotNull(userVariableStore, nameof(userVariableStore));
             _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
+            _progress = Requires.IsNotNull(progress, nameof(progress));
+            _inventory = Requires.IsNotNull(inventory, nameof(inventory));
             _saveManager = Requires.IsNotNull(saveManager, nameof(saveManager));
             _informationManager = Requires.IsNotNull(informationManager, nameof(informationManager));
             _mazeSkipper = Requires.IsNotNull(mazeSkipper, nameof(mazeSkipper));
@@ -278,6 +286,7 @@ namespace Pal3.Game.Dev
 
             if (!_isInInitView)
             {
+                CreateMenuButton("队伍与背包", _ => () => ShowPartyMenu());
                 CreateMenuButton("保存游戏", _ => delegate
                 {
                     DestroyAllMenuItems();
@@ -665,13 +674,7 @@ namespace Pal3.Game.Dev
 
             foreach (KeyValuePair<string, string> story in DevCommands.StoryJumpPoints)
             {
-                CreateMenuButton(story.Key, _ => delegate
-                {
-                    HideMenu();
-                    _saveManager.IsAutoSaveEnabled = false; // Disable auto save during loading
-                    Pal3.Instance.Execute(new ResetGameStateCommand());
-                    ExecuteCommands(story.Value);
-                });
+                CreateMenuButton(story.Key, _ => () => LoadStoryJump(story.Value));
             }
 
             SetupButtonNavigations(isUpAndDown: false);
@@ -700,9 +703,10 @@ namespace Pal3.Game.Dev
                 lastActiveInputDevice == Gamepad.current ||
                 lastActiveInputDevice == DualShockGamepad.current)
             {
-                Button firstButton = _menuItems.First(_ => _.GetComponent<Button>() != null).GetComponent<Button>();
-                _eventSystem.firstSelectedGameObject = firstButton.gameObject;
-                firstButton.Select();
+                Button firstButton = _menuItems.Select(item => item.GetComponent<Button>())
+                    .FirstOrDefault(button => button != null && button.interactable);
+                _eventSystem.firstSelectedGameObject = firstButton?.gameObject;
+                firstButton?.Select();
             }
             else
             {
@@ -720,6 +724,10 @@ namespace Pal3.Game.Dev
             if (onSelection != null)
             {
                 button.onClick.AddListener(onSelection(buttonTextUI));
+            }
+            else
+            {
+                button.interactable = false;
             }
             _menuItems.Add(menuButtonGo);
         }
@@ -748,6 +756,9 @@ namespace Pal3.Game.Dev
 
         private void SetupButtonNavigations(bool isUpAndDown)
         {
+            Button[] buttons = _menuItems.Select(item => item.GetComponent<Button>())
+                .Where(button => button != null && button.interactable).ToArray();
+
             // Setup button navigation
             void ConfigureButtonNavigation(Button button, int index, int count)
             {
@@ -759,22 +770,22 @@ namespace Pal3.Game.Dev
 
                 if (isUpAndDown)
                 {
-                    buttonNavigation.selectOnUp = _menuItems[previousIndex].GetComponentInChildren<Button>();
-                    buttonNavigation.selectOnDown = _menuItems[nextIndex].GetComponentInChildren<Button>();
+                    buttonNavigation.selectOnUp = buttons[previousIndex];
+                    buttonNavigation.selectOnDown = buttons[nextIndex];
                 }
                 else
                 {
-                    buttonNavigation.selectOnLeft = _menuItems[previousIndex].GetComponentInChildren<Button>();
-                    buttonNavigation.selectOnRight = _menuItems[nextIndex].GetComponentInChildren<Button>();
+                    buttonNavigation.selectOnLeft = buttons[previousIndex];
+                    buttonNavigation.selectOnRight = buttons[nextIndex];
                 }
 
                 button.navigation = buttonNavigation;
             }
 
-            for (int i = 0; i < _menuItems.Count; i++)
+            for (int i = 0; i < buttons.Length; i++)
             {
-                Button button = _menuItems[i].GetComponentInChildren<Button>();
-                ConfigureButtonNavigation(button, i, _menuItems.Count);
+                Button button = buttons[i];
+                ConfigureButtonNavigation(button, i, buttons.Length);
             }
         }
 
@@ -796,14 +807,28 @@ namespace Pal3.Game.Dev
             // Add init script
             _scriptManager.AddScript(ScriptConstants.InitScriptId);
 
-            // Add main actor to the team
-            _teamManager.AddActor(0);
+            // Both original games start the protagonist in the Wind slot.
+            const PlayerActorId protagonist = 0;
+            _teamManager.AddActor(protagonist);
+            _teamManager.TrySetFormationPosition(protagonist, ElementPosition.AllyWind);
 
             #if PAL3A // Add initial task
             Pal3.Instance.Execute(new TaskOpenCommand(TaskConstants.InitTaskId));
             #endif
 
             _gameStateManager.TryGoToState(GameState.Cutscene);
+        }
+
+        private void LoadStoryJump(string commands)
+        {
+            HideMenu();
+            _saveManager.IsAutoSaveEnabled = false;
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            ExecuteCommands(commands);
+#if PAL3
+            _progress.RestoreLegacyStoryWeapon(_userVariableStore.Get(ScriptConstants.MainStoryVariableId));
+            AppraisalsMiniGame.RestoreSkippedRewards(_inventory, _userVariableStore);
+#endif
         }
 
         private void ExecuteCommands(string commands)
@@ -825,14 +850,30 @@ namespace Pal3.Game.Dev
             _deferredExecutionCommands.Clear();
 
             List<string> commandsToExecute = new();
+#if PAL3
+            bool hasSavedJingTianProgress = false;
+#endif
 
             foreach (string command in saveFileContent.Split('\n'))
             {
-                if (string.IsNullOrEmpty(command)) continue;
+                if (string.IsNullOrWhiteSpace(command))
+                    continue;
 
                 List<string> arguments = new();
 
                 DebugLogConsole.FetchArgumentsFromCommand(command, arguments);
+                if (arguments.Count == 0)
+                    continue;
+
+#if PAL3
+                if (arguments.Count >= 2 &&
+                    (string.Equals(arguments[0], nameof(ConsoleCommands.PlayerRestoreProgress), StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(arguments[0], nameof(ConsoleCommands.PlayerSetProgress), StringComparison.OrdinalIgnoreCase)) &&
+                    int.TryParse(arguments[1], out int actorId) && actorId == (int)PlayerActorId.JingTian)
+                {
+                    hasSavedJingTianProgress = true;
+                }
+#endif
 
                 // These commands should be executed after the scene script is executed
                 // to prevent unexpected behavior
@@ -857,12 +898,21 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            foreach (string command in commandsToExecute)
+            try
             {
-                DebugLogConsole.ExecuteCommand(command);
-            }
+                foreach (string command in commandsToExecute)
+                    DebugLogConsole.ExecuteCommand(command);
 
-            _informationManager.EnableNoteDisplay(true);
+#if PAL3
+                if (!hasSavedJingTianProgress)
+                    _progress.RestoreLegacyStoryWeapon(_userVariableStore.Get(ScriptConstants.MainStoryVariableId));
+                AppraisalsMiniGame.RestoreSkippedRewards(_inventory, _userVariableStore);
+#endif
+            }
+            finally
+            {
+                _informationManager.EnableNoteDisplay(true);
+            }
         }
 
         public void Execute(ToggleMainMenuRequest command) => ToggleMainMenu();

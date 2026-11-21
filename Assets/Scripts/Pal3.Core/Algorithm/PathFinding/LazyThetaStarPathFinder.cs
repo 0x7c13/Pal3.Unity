@@ -86,7 +86,8 @@ namespace Pal3.Core.Algorithm.PathFinding
             (int x, int y) to,
             (int width, int height) gridSize,
             Func<(int x, int y), bool> isObstacle,
-            Func<(int x, int y), (int x, int y), int> heuristicFunc)
+            Func<(int x, int y), (int x, int y), int> heuristicFunc,
+            bool requireReachable = false)
         {
             SearchNode[,] nodes = new SearchNode[gridSize.width, gridSize.height];
 
@@ -117,14 +118,16 @@ namespace Pal3.Core.Algorithm.PathFinding
             endNode.IsObstacle = false;
             startNode.SearchType = SearchType.Goal;
 
-            return SearchPath(startNode, endNode, nodes, heuristicFunc);
+            return SearchPath(startNode, endNode, nodes, heuristicFunc, requireReachable);
         }
 
         private static IList<(int x, int y)> SearchPath(SearchNode startNode,
             SearchNode endNode,
             SearchNode[,] nodes,
-            Func<(int x, int y), (int x, int y), int> heuristicFunc)
+            Func<(int x, int y), (int x, int y), int> heuristicFunc,
+            bool requireReachable)
         {
+            bool reached = false;
             IPriorityQueue<(int x, int y), float> searchQueue = new SimplePriorityQueue<(int x, int y)>();
 
             AddNodeToQueue(startNode, searchQueue);
@@ -135,11 +138,13 @@ namespace Pal3.Core.Algorithm.PathFinding
 
                 if (!(node.X == startNode.X && node.Y == startNode.Y))
                 {
-                    if (!LineOfSight(node.Parent, node, nodes))
+                    if (!(requireReachable
+                        ? HasClearSegment(node.Parent, node, nodes)
+                        : LineOfSight(node.Parent, node, nodes)))
                     {
                         node.SetParent(null, float.MaxValue);
 
-                        List<SearchNode> currentNeighbors = GetNeighbors(node, nodes);
+                        List<SearchNode> currentNeighbors = GetNeighbors(node, nodes, requireReachable);
                         for (int i = 0; i < currentNeighbors.Count; i++)
                         {
                             SearchNode neighbor = currentNeighbors[i];
@@ -154,13 +159,16 @@ namespace Pal3.Core.Algorithm.PathFinding
                     }
                 }
 
-                if (currentPosition.x == endNode.X &&
-                    currentPosition.y == endNode.Y) break;
+                if (node == endNode)
+                {
+                    reached = node == startNode || node.Parent != null;
+                    break;
+                }
 
                 node.SearchType = SearchType.Expanded;
                 node.Closed = true;
 
-                List<SearchNode> neighbors = GetNeighbors(node, nodes);
+                List<SearchNode> neighbors = GetNeighbors(node, nodes, requireReachable);
                 for (int i = 0; i < neighbors.Count; i++)
                 {
                     SearchNode neighbor = neighbors[i];
@@ -181,6 +189,9 @@ namespace Pal3.Core.Algorithm.PathFinding
                     }
                 }
             }
+
+            if (requireReachable && !reached)
+                return Array.Empty<(int x, int y)>();
 
             List<(int x, int y)> path = new();
             SearchNode lastNode = GetNode(endNode.X, endNode.Y, nodes);
@@ -232,7 +243,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             }
         }
 
-        private static List<SearchNode> GetNeighbors(SearchNode node, SearchNode[,] nodes)
+        private static List<SearchNode> GetNeighbors(SearchNode node, SearchNode[,] nodes, bool requireReachable)
         {
             List<SearchNode> result = new List<SearchNode>();
             (int x, int y) position = (node.X, node.Y);
@@ -242,10 +253,14 @@ namespace Pal3.Core.Algorithm.PathFinding
             bool top = TryAddNode(position, 0, 1, result, nodes);
             bool bottom = TryAddNode(position, 0, -1, result, nodes);
 
-            if (left || top) TryAddNode(position, -1, 1, result, nodes);
-            if (left || bottom) TryAddNode(position, -1, -1, result, nodes);
-            if (right || bottom) TryAddNode(position, 1, -1, result, nodes);
-            if (right || top) TryAddNode(position, 1, 1, result, nodes);
+            if (requireReachable ? left && top : left || top)
+                TryAddNode(position, -1, 1, result, nodes);
+            if (requireReachable ? left && bottom : left || bottom)
+                TryAddNode(position, -1, -1, result, nodes);
+            if (requireReachable ? right && bottom : right || bottom)
+                TryAddNode(position, 1, -1, result, nodes);
+            if (requireReachable ? right && top : right || top)
+                TryAddNode(position, 1, 1, result, nodes);
 
             return result;
         }
@@ -306,6 +321,44 @@ namespace Pal3.Core.Algorithm.PathFinding
                     y0 += sy;
                 }
             }
+        }
+
+        private static bool HasClearSegment(SearchNode start, SearchNode end, SearchNode[,] nodes)
+        {
+            int x = start.X;
+            int y = start.Y;
+            int dx = Math.Abs(end.X - x);
+            int dy = Math.Abs(end.Y - y);
+            int stepX = Math.Sign(end.X - x);
+            int stepY = Math.Sign(end.Y - y);
+            long crossingX = dy;
+            long crossingY = dx;
+
+            // Check every cell crossed by the center-to-center segment, including both sides of a corner.
+            while (x != end.X || y != end.Y)
+            {
+                if (crossingX == crossingY && (nodes[x + stepX, y].IsObstacle || nodes[x, y + stepY].IsObstacle))
+                    return false;
+
+                bool advanceX = crossingX <= crossingY;
+                bool advanceY = crossingY <= crossingX;
+                if (advanceX)
+                {
+                    x += stepX;
+                    crossingX += 2L * dy;
+                }
+
+                if (advanceY)
+                {
+                    y += stepY;
+                    crossingY += 2L * dx;
+                }
+
+                if (nodes[x, y].IsObstacle)
+                    return false;
+            }
+
+            return true;
         }
     }
 }

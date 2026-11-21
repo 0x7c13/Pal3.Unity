@@ -152,11 +152,12 @@ namespace Pal3.Game.Data
 
         public IMaterialManager GetMaterialManager() => _materialManager;
 
-        public ITextureResourceProvider CreateTextureResourceProvider(string relativeDirectoryPath, bool useCache = true, TextureUsage usage = TextureUsage.World)
+        public ITextureResourceProvider CreateTextureResourceProvider(string relativeDirectoryPath, bool useCache = true,
+            TextureUsage usage = TextureUsage.World, string textureOverride = null)
         {
             return (_textureCache != null && useCache) ?
-                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, _textureCache, usage) :
-                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, usage: usage);
+                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, _textureCache, usage, textureOverride) :
+                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, usage: usage, textureOverride: textureOverride);
         }
 
         public T GetGameResourceFile<T>(string fileVirtualPath, bool useCache = true, byte[] data = null)

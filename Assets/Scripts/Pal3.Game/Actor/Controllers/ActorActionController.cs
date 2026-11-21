@@ -7,6 +7,7 @@ namespace Pal3.Game.Actor.Controllers
 {
     using System;
     using System.Collections;
+    using System.Collections.Generic;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -54,6 +55,7 @@ namespace Pal3.Game.Actor.Controllers
         private bool _hasColliderAndRigidBody;
         private Rigidbody _rigidbody;
         private CapsuleCollider _collider;
+        private readonly HashSet<ActorActionController> _teamCollisionPartners = new();
 
         // By default, all none-player actors are kinematic.
         // Also, the player actor is only non-kinematic during gameplay state.
@@ -83,12 +85,37 @@ namespace Pal3.Game.Actor.Controllers
 
         public Rigidbody GetRigidBody()
         {
-            return _rigidbody;
+            return _rigidbody != null && _rigidbody.detectCollisions ? _rigidbody : null;
         }
 
         public CapsuleCollider GetCollider()
         {
-            return _collider;
+            return _collider != null && _collider.enabled ? _collider : null;
+        }
+
+        internal bool TryIgnoreTeamCollision(ActorActionController partner)
+        {
+            CapsuleCollider ownCollider = GetCollider();
+            CapsuleCollider partnerCollider = partner.GetCollider();
+            if (ownCollider == null || partnerCollider == null || Physics.GetIgnoreCollision(ownCollider, partnerCollider))
+                return false;
+
+            Physics.IgnoreCollision(ownCollider, partnerCollider);
+            _teamCollisionPartners.Add(partner);
+            partner._teamCollisionPartners.Add(this);
+            return true;
+        }
+
+        internal void RestoreTeamCollision(ActorActionController partner)
+        {
+            if (!_teamCollisionPartners.Remove(partner))
+                return;
+
+            partner._teamCollisionPartners.Remove(this);
+            CapsuleCollider ownCollider = GetCollider();
+            CapsuleCollider partnerCollider = partner.GetCollider();
+            if (ownCollider != null && partnerCollider != null)
+                Physics.IgnoreCollision(ownCollider, partnerCollider, ignore: false);
         }
 
         public void PerformAction(ActorActionType actorActionType,
@@ -160,16 +187,23 @@ namespace Pal3.Game.Actor.Controllers
                 _shadow = null;
             }
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.Destroy();
-                _rigidbody = null;
-            }
+            // A script can show this actor again before Unity processes deferred destruction.
+            foreach (ActorActionController partner in new List<ActorActionController>(_teamCollisionPartners))
+                RestoreTeamCollision(partner);
 
             if (_collider != null)
+                _collider.enabled = false;
+
+            if (_rigidbody != null)
             {
-                _collider.Destroy();
-                _collider = null;
+                if (!_rigidbody.isKinematic)
+                {
+                    _rigidbody.linearVelocity = Vector3.zero;
+                    _rigidbody.angularVelocity = Vector3.zero;
+                }
+
+                _rigidbody.isKinematic = true;
+                _rigidbody.detectCollisions = false;
             }
         }
 
@@ -211,6 +245,7 @@ namespace Pal3.Game.Actor.Controllers
                 _collider = GameEntity.AddComponent<CapsuleCollider>();
             }
 
+            _collider.enabled = true;
             Bounds bounds = GetMeshBounds();
             _collider.center = bounds.center;
 
@@ -247,6 +282,7 @@ namespace Pal3.Game.Actor.Controllers
 
             GameState currentGameState = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
             _rigidbody.isKinematic = currentGameState != GameState.Gameplay || _isKinematic;
+            _rigidbody.detectCollisions = true;
         }
 
         private void RenderShadow()
@@ -353,10 +389,8 @@ namespace Pal3.Game.Actor.Controllers
         {
             _isKinematic = _actor.Id != command.ActorId;
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.isKinematic = _isKinematic;
-            }
+            if (GetRigidBody() is { } rigidbody)
+                rigidbody.isKinematic = _isKinematic;
         }
 
         public void Execute(GameStateChangedNotification command)
@@ -371,10 +405,8 @@ namespace Pal3.Game.Actor.Controllers
                 _isKinematic = _actor.Id != playerActorId;
             }
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.isKinematic = _isKinematic;
-            }
+            if (GetRigidBody() is { } rigidbody)
+                rigidbody.isKinematic = _isKinematic;
         }
 
         public void Execute(ActorShowEmojiCommand command)

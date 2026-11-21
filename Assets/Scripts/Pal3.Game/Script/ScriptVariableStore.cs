@@ -31,6 +31,8 @@ namespace Pal3.Game.Script
             }
         }
 
+        internal bool ContainsLocal(ushort variable) => variable < _locals.Length;
+
         public int Get(ushort variable) => (variable & ScriptConstants.GlobalVariableFlag) != 0
             ? _globals.Get(variable) : _locals[variable];
 

@@ -26,6 +26,11 @@ namespace Pal3.Game.Scene
         private const int MOVE_COST_STRAIGHT = 10;
         private const int MOVE_COST_DIAGONAL = 14; // sqrt(200)
 
+        private static readonly Vector2Int[] CardinalSteps =
+        {
+            Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down
+        };
+
         private readonly NavFile _navFile;
 
         public Tilemap(NavFile navFile)
@@ -123,7 +128,8 @@ namespace Pal3.Game.Scene
         public Vector2Int[] FindPathToTilePositionThreadSafe(Vector2Int from,
             Vector2Int to,
             int layerIndex,
-            HashSet<Vector2Int> obstacles)
+            HashSet<Vector2Int> obstacles,
+            bool requireReachable = false)
         {
             if (!IsTilePositionInsideTileMap(from, layerIndex))
             {
@@ -141,6 +147,9 @@ namespace Pal3.Game.Scene
             // next to the "to" tile to compensate (if there is any walkable tile right next to it).
             if (!GetTile(to, layerIndex).IsWalkable())
             {
+                if (requireReachable)
+                    return Array.Empty<Vector2Int>();
+
                 if (TryGetAdjacentWalkableTile(to, layerIndex, out Vector2Int nearestWalkableTile))
                 {
                     to = nearestWalkableTile;
@@ -159,11 +168,10 @@ namespace Pal3.Game.Scene
             {
                 Vector2Int pos = new Vector2Int(position.x, position.y);
 
-                // Check if position is blocked by predefined obstacles
-                // Ignore obstacles nearest to from and to positions just to be safe
-                if (Vector2Int.Distance(from, pos) > 1 &&
-                    Vector2Int.Distance(to, pos) > 1 &&
-                    obstacles.Contains(pos)) return true;
+                // Ordinary movement tolerates obstacles immediately beside either endpoint.
+                if (obstacles.Contains(pos) && (requireReachable ||
+                    (Vector2Int.Distance(from, pos) > 1 && Vector2Int.Distance(to, pos) > 1)))
+                    return true;
                 int index = position.x + position.y * currentLayer.Width;
 
                 return !currentLayer.Tiles[index].IsWalkable();
@@ -184,7 +192,8 @@ namespace Pal3.Game.Scene
                 (to.x, to.y),
                 (currentLayer.Width, currentLayer.Height),
                 IsObstacle,
-                GetDistanceCost);
+                GetDistanceCost,
+                requireReachable);
 
             for (int i = 0; i < result.Count; i++)
             {
@@ -193,6 +202,37 @@ namespace Pal3.Game.Scene
             }
 
             return path.ToArray();
+        }
+
+        internal HashSet<Vector2Int> GetReachableFormationTiles(Vector2Int origin, Vector2Int center,
+            int layer, float maxWorldDistance, HashSet<Vector2Int> obstacles)
+        {
+            var reachable = new HashSet<Vector2Int>();
+            if (!TryGetTile(origin, layer, out NavTile start) || !start.IsWalkable())
+                return reachable;
+
+            int radius = (int)MathF.Ceiling(maxWorldDistance / NAV_TILE_SIZE.ToUnityDistance());
+            var queue = new Queue<Vector2Int>();
+            reachable.Add(origin);
+            queue.Enqueue(origin);
+
+            // Strict diagonals require both cardinal side tiles to be open, so cardinal connectivity suffices.
+            while (queue.Count > 0)
+            {
+                Vector2Int tile = queue.Dequeue();
+                foreach (Vector2Int step in CardinalSteps)
+                {
+                    Vector2Int next = tile + step;
+                    if (Math.Abs(next.x - center.x) > radius || Math.Abs(next.y - center.y) > radius ||
+                        obstacles.Contains(next) || !TryGetTile(next, layer, out NavTile nextTile) ||
+                        !nextTile.IsWalkable() || !reachable.Add(next))
+                        continue;
+
+                    queue.Enqueue(next);
+                }
+            }
+
+            return reachable;
         }
 
         // Get a walkable tile right next to the tile if any.

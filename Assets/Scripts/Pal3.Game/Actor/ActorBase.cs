@@ -166,11 +166,8 @@ namespace Pal3.Game.Actor
             };
         }
 
-        // TODO: Get weapon based on inventory context
-        public string GetTagObjectName()
-        {
-            return ActorConstants.MainActorWeaponMap.GetValueOrDefault(Name);
-        }
+        public virtual (string Model, string Texture) GetWeaponPresentation() =>
+            (ActorConstants.MainActorWeaponMap.GetValueOrDefault(Name), null);
 
         public bool HasAction(string actionName)
         {

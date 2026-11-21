@@ -312,6 +312,17 @@ namespace Pal3.Battle
         public int NativeMagicSlot = -1;
 
         public BattleSkill Copy() => (BattleSkill)MemberwiseClone();
+
+        public static int CalculateProficiency(int uses, int currentTier, IReadOnlyList<int> cumulativeThresholds)
+        {
+            for (int tier = Math.Min(4, cumulativeThresholds.Count); tier > currentTier; tier--)
+            {
+                if (uses >= cumulativeThresholds[tier - 1])
+                    return tier;
+            }
+
+            return currentTier;
+        }
     }
 
     [Serializable]

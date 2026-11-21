@@ -170,6 +170,7 @@ namespace Pal3.Game
         private TouchControlUIManager _touchControlUIManager;
         private PlayerGamePlayManager _playerGamePlayManager;
         private TeamManager _teamManager;
+        private PlayerProgressManager _playerProgressManager;
         private HotelManager _hotelManager;
         private InformationManager _informationManager;
         private WorldMapManager _worldMapManager;
@@ -262,7 +263,9 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_scriptPatcher =
-                new PalScriptPatcher()
+                InventoryScriptPatcher.Load(new PalScriptPatcher(),
+                    System.IO.Path.Combine(Application.persistentDataPath, InventoryScriptPatcher.FileName),
+                    itemId => itemId > 0 && _gameResourceProvider.GetGameItemInfos().ContainsKey(itemId))
             );
 
             ServiceLocator.Instance.Register(_scriptManager =
@@ -299,7 +302,9 @@ namespace Pal3.Game
                 new TeamManager(_playerActorManager, _sceneManager, _gameResourceProvider)
             );
 
-            ServiceLocator.Instance.Register(new PlayerProgressManager(_gameResourceProvider, _teamManager));
+            ServiceLocator.Instance.Register(_playerProgressManager =
+                new PlayerProgressManager(_gameResourceProvider, _teamManager, _inventoryManager));
+            _playerProgressManager.WeaponChanged += RefreshSceneWeapon;
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
                 new TouchControlUIManager(_sceneManager,
@@ -376,7 +381,7 @@ namespace Pal3.Game
 
             #if PAL3
             ServiceLocator.Instance.Register(_appraisalsMiniGame =
-                new AppraisalsMiniGame()
+                new AppraisalsMiniGame(_inventoryManager, _userVariableManager)
             );
             ServiceLocator.Instance.Register(_sailingMiniGame =
                 new SailingMiniGame()
@@ -489,6 +494,7 @@ namespace Pal3.Game
                     _playerActorManager,
                     _teamManager,
                     _inventoryManager,
+                    _playerProgressManager,
                     _sceneStateManager,
                     _worldMapManager,
                     _userVariableManager,
@@ -510,6 +516,8 @@ namespace Pal3.Game
                     _userVariableManager,
                     _scriptManager,
                     _teamManager,
+                    _playerProgressManager,
+                    _inventoryManager,
                     _saveManager,
                     _informationManager,
                     _mazeSkipper,
@@ -698,10 +706,18 @@ namespace Pal3.Game
             }
         }
 
+        private void RefreshSceneWeapon(int actorId)
+        {
+            _sceneManager.GetCurrentScene()?.GetActorGameEntity(actorId)?
+                .GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+        }
+
         private void OnDisable()
         {
             try
             {
+                if (_playerProgressManager != null)
+                    _playerProgressManager.WeaponChanged -= RefreshSceneWeapon;
                 if (_toonCameraLighting != null) _toonCameraLighting.Detach();
                 if (_gameSettings != null) _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
 

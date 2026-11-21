@@ -17,6 +17,9 @@ namespace Pal3.Game.Script
     using Core.Utilities;
     using Data;
     using Engine.Logging;
+    using Engine.Services;
+    using GameSystems.Inventory;
+    using GameSystems.Team;
     using Patcher;
 
     public sealed class ScriptManager : IDisposable,
@@ -31,6 +34,7 @@ namespace Pal3.Game.Script
         private readonly SceFile _systemSceFile;
         private readonly SceFile _worldMapSceFile;
         private SceFile _currentSceFile;
+        private string _currentSceneScriptFile;
 
         private readonly Queue<PalScriptRunner> _pendingScripts = new ();
         private readonly List<PalScriptRunner> _runningScripts = new ();
@@ -49,7 +53,7 @@ namespace Pal3.Game.Script
                     .GetGameResourceFile<SceFile>(FileConstants.SystemSceFileVirtualPath),
                 resourceProvider.GetGameResourceFile<SceFile>(FileConstants.WorldMapSceFileVirtualPath),
                 userVariableStore, sceCommandParser, scriptPatcher,
-                command => Pal3.Instance.Execute(command))
+                ExecuteScriptCommand)
         {
         }
 
@@ -123,10 +127,26 @@ namespace Pal3.Game.Script
             }
 
             scriptRunner = PalScriptRunner.Create(file, type, scriptId,
-                _userVariableStore, _sceCommandParser, _scriptPatcher);
+                _userVariableStore, _sceCommandParser, _scriptPatcher,
+                type == PalScriptType.Scene ? _currentSceneScriptFile : null);
             scriptRunner.OnCommandExecutionRequested += OnCommandExecutionRequested;
             _pendingScripts.Enqueue(scriptRunner);
             return true;
+        }
+
+        private static void ExecuteScriptCommand(ICommand command)
+        {
+            if (command is InventoryAddItemCommand grant &&
+                ServiceLocator.Instance.Get<PlayerProgressManager>().TryHandleScriptReward(grant))
+                return;
+
+#if PAL3
+            if (command is InventoryRemoveItemCommand removal &&
+                ServiceLocator.Instance.Get<InventoryManager>().TryHandleScriptRemoval(removal.ItemId))
+                return;
+#endif
+
+            Pal3.Instance.Execute(command);
         }
 
         private void OnCommandExecutionRequested(object sender, ICommand command)
@@ -197,11 +217,13 @@ namespace Pal3.Game.Script
             }
         }
 
-        public bool TryAddSceneScript(SceFile sceFile, string sceneScriptDescription, out uint sceneScriptId)
+        public bool TryAddSceneScript(SceFile sceFile, string sceneScriptDescription, out uint sceneScriptId,
+            string scriptFile = null)
         {
             sceneScriptId = ScriptConstants.InvalidScriptId;
 
             _currentSceFile = sceFile;
+            _currentSceneScriptFile = scriptFile;
 
             foreach (KeyValuePair<uint, SceScriptBlock> scriptBlock in _currentSceFile.ScriptBlocks
                          .Where(scriptBlock =>

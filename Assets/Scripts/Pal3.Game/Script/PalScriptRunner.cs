@@ -48,11 +48,11 @@ namespace Pal3.Game.Script
         public string ScriptDescription { get; }
 
         public bool IsCompleted => _isDisposed || _isCompleted;
-        internal IUserVariableStore<ushort, int> Variables => _userVariableStore;
+        internal ScriptVariableStore Variables => _userVariableStore;
 
         private readonly ISceCommandParser _sceCommandParser;
         private readonly IPalScriptPatcher _scriptPatcher;
-        private readonly IUserVariableStore<ushort, int> _userVariableStore;
+        private readonly ScriptVariableStore _userVariableStore;
 
         private readonly int _codepage;
         private readonly IBinaryReader _scriptDataReader;
@@ -66,6 +66,7 @@ namespace Pal3.Game.Script
         private readonly List<IScriptRunnerWaiter> _waiters = new ();
         private PalScriptRunner _calledScript;
         private bool _isCompleted;
+        private readonly string _scriptFile;
         private bool _isExecuting;
         private bool _isDisposed;
 
@@ -74,7 +75,8 @@ namespace Pal3.Game.Script
             uint scriptId,
             IUserVariableStore<ushort, int> userVariableStore,
             ISceCommandParser sceCommandParser,
-            IPalScriptPatcher scriptPatcher)
+            IPalScriptPatcher scriptPatcher,
+            string scriptFile)
         {
             if (!sceFile.ScriptBlocks.TryGetValue(scriptId, out SceScriptBlock sceScriptBlock))
             {
@@ -89,7 +91,8 @@ namespace Pal3.Game.Script
                 sceFile.Codepage,
                 userVariableStore,
                 sceCommandParser,
-                scriptPatcher);
+                scriptPatcher,
+                scriptFile);
         }
 
         private PalScriptRunner(PalScriptType scriptType,
@@ -99,11 +102,13 @@ namespace Pal3.Game.Script
             IUserVariableStore<ushort, int> userVariableStore,
             ISceCommandParser sceCommandParser,
             IPalScriptPatcher scriptPatcher,
+            string scriptFile,
             ScriptExecutionMode executionMode = ScriptExecutionMode.Asynchronous)
         {
             ScriptType = scriptType;
             ScriptId = scriptId;
             ScriptDescription = scriptBlock.Description;
+            _scriptFile = scriptFile;
 
             _userVariableStore = new ScriptVariableStore(userVariableStore, scriptBlock.UserVariables);
             _codepage = codepage;
@@ -197,7 +202,8 @@ namespace Pal3.Game.Script
                     cmdPosition,
                     _codepage,
                     command,
-                    out ICommand fixedCommand))
+                    out ICommand fixedCommand,
+                    _scriptFile))
             {
                 command = fixedCommand;
             }

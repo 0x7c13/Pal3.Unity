@@ -5,10 +5,13 @@
 
 namespace Pal3.Game.PlayMode.Tests
 {
+    using System;
     using System.Collections;
     using System.Reflection;
+    using Actor.Controllers;
     using Core.DataReader.Pol;
     using Core.Primitives;
+    using Engine.Core.Implementation;
     using NUnit.Framework;
     using Rendering.Renderer;
     using UnityEngine;
@@ -17,6 +20,25 @@ namespace Pal3.Game.PlayMode.Tests
 
     public sealed class WeaponBladeLifetimeTests
     {
+        [UnityTest]
+        public IEnumerator AnimationListenersCanDetachAfterTheRendererIsDisabled()
+        {
+            var entity = GameEntityFactory.Create("Action event owner");
+            try
+            {
+                var animation = entity.AddComponent<VertexAnimationActorActionController>();
+                EventHandler<string> listener = (_, _) => { };
+                animation.AnimationEventTriggered += listener;
+                ((GameObject)entity.NativeObject).SetActive(false);
+                Assert.DoesNotThrow(() => animation.AnimationEventTriggered -= listener);
+            }
+            finally
+            {
+                entity.Destroy();
+            }
+            yield return null;
+        }
+
         [UnityTest]
         public IEnumerator RuntimeCameraWithoutSceneOverrideRendersAndDisposesActiveBlades()
         {

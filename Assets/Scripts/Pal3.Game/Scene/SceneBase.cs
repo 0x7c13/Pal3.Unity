@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene
     using System.Collections.Generic;
     using Actor;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
     using Core.DataReader.Cpk;
     using Core.DataReader.Cvd;
     using Core.DataReader.Lgt;
@@ -17,6 +18,7 @@ namespace Pal3.Game.Scene
     using Core.DataReader.Scn;
     using Core.Utilities;
     using Data;
+    using GameSystems.Team;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Logging;
@@ -174,18 +176,24 @@ namespace Pal3.Game.Scene
             }
         }
 
+        protected PlayerProgressManager PlayerProgress
+        {
+            get; set;
+        }
+
         private void InitActorData()
         {
             foreach (ScnNpcInfo npcInfo in ScnFile.NpcInfos)
             {
-                Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo);
+                Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo,
+                    npcInfo.Type == ActorType.MainActor ? PlayerProgress : null);
             }
 
             foreach (ScnNpcInfo playerInfo in NpcInfoFactory.CreateAllPlayerActorNpcInfos())
             {
                 if (!Actors.ContainsKey(playerInfo.Id))
                 {
-                    Actors[playerInfo.Id] = new GameActor(_resourceProvider, playerInfo);
+                    Actors[playerInfo.Id] = new GameActor(_resourceProvider, playerInfo, PlayerProgress);
                 }
             }
 

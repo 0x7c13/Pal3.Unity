@@ -20,12 +20,14 @@ namespace Pal3.Game.Script
     using Engine.Services;
     using GameSystems.Dialogue;
     using GameSystems.Favor;
+    using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using Scene;
     using State;
 
     public sealed class UserVariableManager : IDisposable, IUserVariableStore<ushort, int>,
         ICommandExecutor<ScriptVarSetValueCommand>,
+        ICommandExecutor<InventoryConsumeFirstCommand>,
         ICommandExecutor<ScriptVarSetRandomValueCommand>,
         ICommandExecutor<ScriptVarAddValueCommand>,
         ICommandExecutor<ScriptVarDistractAnotherVarCommand>,
@@ -39,6 +41,7 @@ namespace Pal3.Game.Script
         ICommandExecutor<ScriptVarSetCombatResultCommand>,
         #if PAL3
         ICommandExecutor<ScriptVarSetAppraisalsResultCommand>,
+        ICommandExecutor<ScriptVarSetLongKuiDressIdCommand>,
         #elif PAL3A
         ICommandExecutor<ScriptVarSetWheelOfTheFiveElementsUsageCountCommand>,
         ICommandExecutor<ScriptVarSetObjectUsageStatusCommand>,
@@ -46,8 +49,11 @@ namespace Pal3.Game.Script
         ICommandExecutor<ResetGameStateCommand>
     {
         private const int DEFAULT_VARIABLE_VALUE = 0;
+#if PAL3
+        private static readonly int[] LongKuiDressItemIds = { 6308, 6309, 6310 };
+#endif
         private readonly Dictionary<ushort, int> _variables = new ();
-        private IUserVariableStore<ushort, int> _scriptVariables;
+        private ScriptVariableStore _scriptVariables;
 
         public UserVariableManager()
         {
@@ -74,7 +80,7 @@ namespace Pal3.Game.Script
                    throw new InvalidOperationException("Local variables require an executing script instance");
         }
 
-        internal void ExecuteInScope(IUserVariableStore<ushort, int> variables,
+        internal void ExecuteInScope(ScriptVariableStore variables,
             ICommand command, Action<ICommand> execute)
         {
             var previous = _scriptVariables;
@@ -97,6 +103,41 @@ namespace Pal3.Game.Script
         {
             EngineLogger.LogWarning($"Set var {command.Variable} with value: {command.Value}");
             Set(command.Variable, command.Value);
+        }
+
+        public void Execute(InventoryConsumeFirstCommand command) =>
+            ConsumeFirstInventoryItem(command.Variable, command.ItemIds, missingValue: -1);
+
+#if PAL3
+        public void Execute(ScriptVarSetLongKuiDressIdCommand command) =>
+            ConsumeFirstInventoryItem(command.Variable, LongKuiDressItemIds, missingValue: null, consumeStack: true);
+#endif
+
+        private void ConsumeFirstInventoryItem(ushort variable, IReadOnlyList<int> itemIds, int? missingValue,
+            bool consumeStack = false)
+        {
+            if ((variable & ScriptConstants.GlobalVariableFlag) == 0 &&
+                _scriptVariables?.ContainsLocal(variable) != true)
+            {
+                EngineLogger.LogWarning("InventoryConsumeFirst requires a valid variable in the current script.");
+                return;
+            }
+
+            var inventory = ServiceLocator.Instance.Get<InventoryManager>();
+            for (int index = 0; index < itemIds.Count; index++)
+            {
+                int itemId = itemIds[index];
+                int count = consumeStack ? inventory.GetQuantity(itemId) : 1;
+                if (!inventory.TryTake(itemId, count))
+                    continue;
+
+                Set(variable, index);
+                inventory.NotifyItemRemoved(itemId, count);
+                return;
+            }
+
+            if (missingValue.HasValue)
+                Set(variable, missingValue.Value);
         }
 
         public void Execute(ScriptVarSetRandomValueCommand command)
@@ -154,9 +195,7 @@ namespace Pal3.Game.Script
 
         public void Execute(ScriptVarSetMoneyCommand command)
         {
-            // TODO: Remove this and uncomment the following line
-            int totalMoney = 777777;
-            // var totalMoney = ServiceLocator.Instance.Get<InventoryManager>().GetTotalMoney();
+            int totalMoney = ServiceLocator.Instance.Get<InventoryManager>().GetTotalMoney();
             Set(command.Variable, totalMoney);
         }
 
