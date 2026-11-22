@@ -448,7 +448,7 @@ namespace Pal3.BattleEditor.Tests
             RejectDocument(Document(entry));
         }
 
-        private const string ProfileAssetPath = "Assets/Scripts/Editor/BattleEditor/Data/BattleToonLightingProfiles.json";
+        private const string ProfileAssetPath = "Assets/Resources/BattleToonLightingProfiles.json";
 
         [TestCase("PAL3")]
         [TestCase("PAL3A")]

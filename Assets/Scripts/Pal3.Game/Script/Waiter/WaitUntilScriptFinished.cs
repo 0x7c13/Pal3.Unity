@@ -33,6 +33,7 @@ namespace Pal3.Game.Script.Waiter
         {
             if (_scriptType == command.ScriptType && _scriptId == command.ScriptId)
             {
+                IsCanceled = command.IsCanceled;
                 _isFinished = true;
                 CommandExecutorRegistry<ICommand>.Instance.UnRegister<ScriptFinishedRunningNotification>(this);
             }

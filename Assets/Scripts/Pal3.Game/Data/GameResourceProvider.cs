@@ -67,6 +67,10 @@ namespace Pal3.Game.Data
 
         private readonly int _codepage;
 
+        internal int Codepage => _codepage;
+
+        internal string DataRoot => _fileSystem.GetRootPath();
+
         internal EffectRuntime Effects
         {
             get;

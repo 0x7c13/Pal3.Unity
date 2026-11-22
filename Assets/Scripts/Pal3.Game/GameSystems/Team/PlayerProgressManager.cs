@@ -226,6 +226,67 @@ namespace Pal3.Game.GameSystems.Team
             return true;
         }
 
+        internal List<BattleSkill> CaptureBattleSkills(int actorId)
+        {
+            ActorProgress progress = Get(actorId);
+            int limit = Variant == "PAL3A" ? ushort.MaxValue : byte.MaxValue;
+            var skills = progress.BattleSkills.ToDictionary(pair => pair.Key, pair => pair.Value.Copy());
+            foreach (var skill in GetSkills(actorId))
+            {
+                if (!skills.TryGetValue(skill.Id, out BattleSkill captured))
+                {
+                    captured = new BattleSkill { Id = skill.Id };
+                    skills.Add(skill.Id, captured);
+                }
+                captured.Level = Math.Max(captured.Level, skill.Proficiency);
+                captured.Uses = Math.Min(skill.Uses, limit);
+                captured.Mastered = true;
+            }
+            return skills.Values.OrderBy(skill => skill.Id).ToList();
+        }
+
+        internal void SettleBattleActor(int actorId, BattleActorSnapshot actor)
+        {
+            ActorProgress progress = Get(actorId);
+            progress.Level = actor.Level;
+            progress.Experience = Math.Max(0, actor.Experience);
+            progress.MaximumAttributes = null;
+            int[] vitals = { actor.Hp, actor.Sp, actor.Mp };
+            int[] maxima = MaximumAttributes(actorId, progress);
+            for (int i = 0; i < vitals.Length; i++)
+                progress.AttributeOverrides[i] = Math.Clamp(vitals[i], 0, Math.Max(0, maxima[i]));
+            foreach (BattleSkillSnapshot skill in actor.Skills)
+            {
+                if (!_skills.ContainsKey(skill.Id))
+                    continue;
+                if (skill.Mastered)
+                    progress.SkillUses[skill.Id] = skill.Uses;
+                progress.BattleSkills[skill.Id] = new BattleSkill
+                {
+                    Id = skill.Id,
+                    Level = skill.Level,
+                    Uses = skill.Uses,
+                    Mastered = skill.Mastered,
+                    NativeMagicGroup = skill.NativeMagicGroup,
+                    NativeMagicSlot = skill.NativeMagicSlot
+                };
+            }
+        }
+
+        internal int[] GetBattleAttributes(int actorId, BattleParticipant participant, BattleMagicSwordSnapshot cultivation)
+        {
+            ActorProgress progress = Get(actorId);
+            var loadout = new ActorProgress
+            {
+                Level = progress.Level,
+                Equipment = participant.Equipment,
+                BaseAttributeAdjustments = progress.BaseAttributeAdjustments
+            };
+            return CalculateMaximumAttributes(actorId, loadout, cultivation, participant.UsesNativeDefaultWeapon)
+                .Select((value, index) => Math.Max(0, index < 3 ? value : progress.AttributeOverrides[index] ?? value))
+                .ToArray();
+        }
+
         public int[] GetMaximumAttributes(int actorId) => MaximumAttributes(actorId, Get(actorId)).ToArray();
 
         public int[] GetCurrentAttributes(int actorId)
@@ -450,7 +511,7 @@ namespace Pal3.Game.GameSystems.Team
             return values;
         }
 
-        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress)
+        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress, BattleMagicSwordSnapshot magicSword = null, bool usesNativeDefaultWeapon = false)
         {
             int[] values = GetBaseAttributes(actorId, progress.Level);
             if (progress.BaseAttributeAdjustments is { } adjustments)
@@ -471,6 +532,7 @@ namespace Pal3.Game.GameSystems.Team
                 {
                     Id = id,
                     Slot = slot,
+                    MagicSwordCultivation = usesNativeDefaultWeapon && id == BattleMagicSwordRules.WeaponId ? magicSword : null,
                     Attributes = item.AttributeImpacts?.Where(pair => pair.Value.Type == AttributeImpactType.Absolute)
                         .Select(pair => new BattleAttributeEffect((int)pair.Key, BattleValueMode.Absolute, pair.Value.Value))
                         .ToArray() ?? Array.Empty<BattleAttributeEffect>(),
@@ -484,6 +546,7 @@ namespace Pal3.Game.GameSystems.Team
                 AttributeSource = BattleAttributeSource.BaseWithEquipment,
                 Attributes = values,
                 Equipment = progress.Equipment,
+                UsesNativeDefaultWeapon = usesNativeDefaultWeapon,
             };
             return BattleAttributeCalculator.Calculate(participant, new BattleActorDefinition(new BattleActorData
             {
@@ -492,7 +555,7 @@ namespace Pal3.Game.GameSystems.Team
                 Equipment = equipment.ToArray(),
 #if PAL3
                 MagicSword = actorId == 0 && progress.Equipment[0] == BattleMagicSwordRules.WeaponId
-                    ? _magicSwordCultivation
+                    ? magicSword ?? _magicSwordCultivation
                     : null
 #endif
             }), Variant);

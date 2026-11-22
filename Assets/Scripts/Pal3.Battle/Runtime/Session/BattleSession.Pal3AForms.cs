@@ -24,8 +24,11 @@ namespace Pal3.Battle
         private BattleRandom _spiritVisualRandom = new(1);
         private bool _preserveLiaoRiLosses;
         private int _pal3AHpLoss, _pal3AMpLoss;
+        private int _spiritWheelUseCount;
 
-        public BattlePal3AStateSnapshot Pal3AState => new(_spiritWheel, _preserveLiaoRiLosses, _pal3AHpLoss, _pal3AMpLoss, _spiritVisualRandom.State);
+        public BattlePal3AStateSnapshot Pal3AState => new(_spiritWheel, _preserveLiaoRiLosses, _pal3AHpLoss, _pal3AMpLoss, _spiritVisualRandom.State, _spiritWheelUseCount);
+
+        public bool NangongAbilitiesEnabled => _scenario.Variant == "PAL3A" && _scenario.Pal3A.NangongAbilitiesEnabled;
 
         public bool IsPal3ATransformed(string actorId) => actorId != null && _pal3AForms.TryGetValue(actorId, out Pal3AFormState state) &&
             state.Kind != BattlePal3AFormKind.Human;
@@ -41,6 +44,7 @@ namespace Pal3.Battle
             BattlePal3AState captured = scenario.Pal3A ?? throw new ArgumentException("PAL3A state is missing.");
             captured.Validate();
             _spiritWheel = captured.SpiritWheel.Capture();
+            _spiritWheelUseCount = captured.SpiritWheelUseCount;
             _spiritVisualRandom = new BattleRandom(captured.SpiritVisualSeed);
             _preserveLiaoRiLosses = captured.PreserveLiaoRiLosses;
             if (_preserveLiaoRiLosses)
@@ -90,6 +94,8 @@ namespace Pal3.Battle
                 return "The original form transition is still running.";
             if (command.Action == BattleAction.Transform)
             {
+                if (!_scenario.Pal3A.NangongAbilitiesEnabled)
+                    return "Nangong Huang has not unlocked the five-spirit wheel abilities.";
                 if (NativeActorIndex(actor) != 0 || actor.Initial.ActorId != 101 || state == null || state.Kind != BattlePal3AFormKind.Human)
                     return "Only Nangong Huang's human form can request the fire beast transformation.";
                 if (_spiritWheel.Tier == 0)
@@ -98,13 +104,15 @@ namespace Pal3.Battle
             }
             if (ability?.Id == BattlePal3ARules.PengxuTransformSkill)
             {
+                if (!_scenario.Pal3A.PengxuTransformEnabled)
+                    return "Wang Pengxu has not unlocked transformation.";
                 if (NativeActorIndex(actor) != 2 || actor.Initial.ActorId != 103 || state == null || state.Kind != BattlePal3AFormKind.Human)
                     return "朱仙变 requires Wang Pengxu's human form.";
                 if (actor.Sp < actor.Attributes[1])
                     return "朱仙变 requires full SP before equipment savings.";
                 return _catalog is IBattlePal3AFormCatalog ? null : "The original form animation catalog is missing.";
             }
-            if (ability?.Id == BattlePal3ARules.SpiritCaptureSkill && NativeActorIndex(actor) != 0)
+            if (ability?.Id == BattlePal3ARules.SpiritCaptureSkill && (NativeActorIndex(actor) != 0 || !_scenario.Pal3A.NangongAbilitiesEnabled))
                 return "摄灵法阵 requires Nangong Huang in native slot zero.";
             return fromController ? null : FormActionDenial(actor.Initial.InstanceId, command.Action, ability?.IsMagic == true);
         }

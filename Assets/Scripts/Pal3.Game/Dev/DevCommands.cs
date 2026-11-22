@@ -10,6 +10,10 @@ namespace Pal3.Game.Dev
     public static class DevCommands
     {
         #region Story Selections
+#if PAL3A
+        internal const string WenHuiStoryJump = "花圃\n\n温慧最高好感";
+#endif
+
         public static readonly Dictionary<string, string> StoryJumpPoints = new()
         {
             #if PAL3
@@ -1417,7 +1421,7 @@ namespace Pal3.Game.Dev
                 WorldMapEnableRegion 14 2
                 TaskOpen 174
                 CameraFadeIn"},
-            {"花圃\n\n温慧最高好感", @"
+            {WenHuiStoryJump, @"
                 ScriptVarSetValue 32768 180600
                 SceneSaveGlobalObjectSwitchState m02 1 35 1
                 SceneSaveGlobalObjectTimesCount m02 1 35 0

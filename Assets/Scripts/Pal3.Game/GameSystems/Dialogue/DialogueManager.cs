@@ -184,7 +184,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
-            if (!_isDialoguePresenting && _dialogueRenderQueue.Count > 0)
+            if (!_isDialoguePresenting && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _isDialoguePresenting = true;
                Pal3.Instance.StartCoroutine(_dialogueRenderQueue.Dequeue());
@@ -442,6 +442,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         public void Execute(DialogueAddSelectionsCommand command)
         {
             _gameStateManager.TryGoToState(GameState.UI);
+            GameState returnState = _gameStateManager.PreviousState;
 
             WaitUntilCanceled waiter = new ();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
@@ -458,9 +459,12 @@ namespace Pal3.Game.GameSystems.Dialogue
                 button.onClick
                     .AddListener(delegate
                     {
+                        if (_gameStateManager.GetCurrentState() != GameState.UI)
+                            return;
+
                         SelectionButtonClicked(buttonIndex);
                         waiter.CancelWait();
-                        _gameStateManager.GoToPreviousState();
+                        _gameStateManager.TryGoToState(returnState);
                     });
                 _selectionButtons.Add(selectionButton);
             }

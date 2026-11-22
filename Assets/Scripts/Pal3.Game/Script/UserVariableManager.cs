@@ -19,6 +19,7 @@ namespace Pal3.Game.Script
     using Engine.Logging;
     using Engine.Services;
     using GameSystems.Dialogue;
+    using GameSystems.Battle;
     using GameSystems.Favor;
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
@@ -225,13 +226,8 @@ namespace Pal3.Game.Script
         }
 
         #if PAL3A
-        // TODO: Impl
-        public void Execute(ScriptVarSetWheelOfTheFiveElementsUsageCountCommand command)
-        {
-            float rand = RandomGenerator.Range(0f, 1f);
-            int usageCount = rand > 0.35f ? 360 : 0;
-            Set(command.Variable, usageCount);
-        }
+        public void Execute(ScriptVarSetWheelOfTheFiveElementsUsageCountCommand command) =>
+            Set(command.Variable, ServiceLocator.Instance.Get<BattleManager>().Progress.SpiritWheelUseCount);
 
         public void Execute(ScriptVarSetObjectUsageStatusCommand command)
         {
@@ -251,21 +247,8 @@ namespace Pal3.Game.Script
         }
         #endif
 
-        // TODO: Impl
-        public void Execute(ScriptVarSetCombatResultCommand command)
-        {
-            bool won = RandomGenerator.Range(0f, 1f) > 0.35f;
-            #if PAL3
-            Pal3.Instance.Execute(won
-                ? new UIDisplayNoteCommand("你战胜了重楼")
-                : new UIDisplayNoteCommand("你输给了重楼"));
-            #elif PAL3A
-            Pal3.Instance.Execute(won
-                ? new UIDisplayNoteCommand("你战胜了景小楼")
-                : new UIDisplayNoteCommand("你输给了景小楼"));
-            #endif
-            Set(command.Variable, won ? 1 : 0);
-        }
+        public void Execute(ScriptVarSetCombatResultCommand command) =>
+            Set(command.Variable, ServiceLocator.Instance.Get<BattleManager>().Progress.ScriptReportsSuccess ? 1 : 0);
 
         public void Execute(ResetGameStateCommand command)
         {

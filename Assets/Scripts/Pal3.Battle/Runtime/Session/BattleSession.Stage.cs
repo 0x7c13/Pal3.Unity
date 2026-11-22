@@ -137,6 +137,7 @@ namespace Pal3.Battle
                 if (HasFormationMovement(actor) || context.Tick < actor.HurtUntil || !TryGrabStageBody(actor, context.Handle))
                     return false;
                 run.StageStarted = true;
+                CountPal3ASpiritCaptureAct(actor, run);
                 run.BodyElapsed = 0;
                 run.BodyRestartPending = true;
             }

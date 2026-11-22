@@ -68,6 +68,7 @@ namespace Pal3.Game.Script
         private bool _isCompleted;
         private readonly string _scriptFile;
         private bool _isExecuting;
+        private bool _interruptsGroup;
         private bool _isDisposed;
 
         public static PalScriptRunner Create(SceFile sceFile,
@@ -161,6 +162,17 @@ namespace Pal3.Game.Script
             if (_isExecuting && !_isDisposed) _calledScript = script;
         }
 
+        internal bool IsWaitingFor(IScriptRunnerWaiter waiter)
+        {
+            for (PalScriptRunner script = this; script != null; script = script._calledScript)
+            {
+                if (script._waiters.Contains(waiter))
+                    return true;
+            }
+
+            return false;
+        }
+
         private bool Execute()
         {
             if (IsCompleted) return false;
@@ -170,6 +182,7 @@ namespace Pal3.Game.Script
                 return false;
             }
 
+            _interruptsGroup = false;
             _isExecuting = true;
 
             try
@@ -177,7 +190,8 @@ namespace Pal3.Game.Script
                 while (!_isDisposed && _scriptDataReader.Position < _scriptDataReader.Length)
                 {
                     ExecuteNextCommand();
-                    if (_executionMode == ScriptExecutionMode.Asynchronous || _calledScript != null) break;
+                    if (_executionMode == ScriptExecutionMode.Asynchronous || _calledScript != null || _interruptsGroup)
+                        break;
                 }
             }
             finally
@@ -275,6 +289,7 @@ namespace Pal3.Game.Script
         {
             if (!_isExecuting) return;
             _waiters.Add(request.Waiter);
+            _interruptsGroup |= request.InterruptsGroup;
         }
 
         public void Execute(ScriptRunnerGotoCommand command)

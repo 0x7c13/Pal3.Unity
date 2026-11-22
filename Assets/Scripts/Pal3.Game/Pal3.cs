@@ -279,6 +279,9 @@ namespace Pal3.Game
                 new GameStateManager(_inputManager, _scriptManager)
             );
 
+            _scriptManager.SuspendUpdates = () => _gameStateManager.GetCurrentState() == GameState.Combat ||
+                _battleCoordinator?.IsWaitingForDestinationScene == true;
+
             ServiceLocator.Instance.Register(_sceneStateManager =
                 new SceneStateManager());
 
@@ -473,10 +476,8 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_battleManager =
-                new BattleManager(_gameResourceProvider,
-                    _teamManager,
-                    _cameraManager,
-                    _sceneManager)
+                new BattleManager(_gameResourceProvider, _sceneManager, _audioManager, _gameSettings, _gameStateManager,
+                    new BattleProgress(_teamManager, _playerProgressManager, _inventoryManager, _favorManager))
             );
 
             ServiceLocator.Instance.Register(_battleCoordinator =
@@ -486,8 +487,11 @@ namespace Pal3.Game
                     _playerActorManager,
                     _audioManager,
                     _sceneManager,
-                    _gameStateManager)
+                    _gameStateManager,
+                    _scriptManager,
+                    () => _mainMenu?.IsOpen == true)
             );
+            _gameStateManager.HoldsCombatState = () => _battleCoordinator.HasActiveBattle;
 
             ServiceLocator.Instance.Register(_saveManager =
                 new SaveManager(_sceneManager,
@@ -659,7 +663,9 @@ namespace Pal3.Game
                     return;
                 }
 
-                _dialogueManager.Update(deltaTime);
+                currentState = _gameStateManager.GetCurrentState();
+                if (currentState is not (GameState.Combat or GameState.VideoPlaying))
+                    _dialogueManager.Update(deltaTime);
             }
 
             if (currentState == GameState.Combat)

@@ -77,6 +77,42 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void InterruptingWaiterPausesTheGroupAndOtherRunners()
+        {
+            var gate = new WaitUntilCanceled();
+            _host = new Host(
+                Block(51, Bytes(w =>
+                {
+                    Mode(w, 2);
+                    Note(w);
+                    Set(w, Marker, 1);
+                })),
+                Block(52, Bytes(w => Set(w, OtherMarker, 1))));
+            bool battleActive = false;
+            _host.Manager.SuspendUpdates = () => battleActive;
+            _host.BeforeDispatch = command =>
+            {
+                if (command is UIDisplayNoteCommand)
+                {
+                    _host.Dispatch(new ScriptRunnerAddWaiterRequest(gate, interruptsGroup: true));
+                    battleActive = true;
+                }
+            };
+            _host.Manager.AddScript(52);
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            _host.Manager.Update(1);
+            Assert.That(_host.Variables.Get(Marker), Is.Zero);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.Zero);
+
+            gate.CancelWait();
+            battleActive = false;
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+        }
+
+        [Test]
         public void DialogueDoesNotPostponeTimerBelowIt()
         {
             var gate = new WaitUntilCanceled();
@@ -775,6 +811,73 @@ namespace Pal3.Game.Tests
             Assert.That(disposed, Is.EqualTo(2));
             Assert.That(CommandExecutorRegistry<ICommand>.Instance.GetRegisteredExecutors<ResetGameStateCommand>()
                 .Any(executor => ReferenceEquals(executor, completion)), Is.False);
+        }
+
+        [Test]
+        public void CancelingBattleWaitUnwindsNestedInteractionsButKeepsOtherScripts()
+        {
+            var battle = new WaitUntilCanceled();
+            _host = new Host(
+                Block(51, Bytes(w =>
+                {
+                    Mode(w, 2);
+                    Note(w);
+                    Set(w, Marker, 1);
+                })),
+                Block(52, Bytes(w =>
+                {
+                    Wait(w, 1);
+                    Set(w, OtherMarker, 1);
+                })));
+            _host.BeforeDispatch = command =>
+            {
+                if (command is UIDisplayNoteCommand)
+                    _host.Dispatch(new ScriptRunnerAddWaiterRequest(battle, interruptsGroup: true));
+            };
+
+            int resumed = 0, disposed = 0;
+            using var completion = new WaitUntilScriptFinished(PalScriptType.System, 51);
+            IEnumerator Child()
+            {
+                try
+                {
+                    yield return completion;
+                    resumed++;
+                }
+                finally
+                {
+                    disposed++;
+                }
+            }
+
+            IEnumerator Parent()
+            {
+                try
+                {
+                    yield return Child();
+                    resumed++;
+                }
+                finally
+                {
+                    disposed++;
+                }
+            }
+
+            _host.Manager.AddScript(51);
+            _host.Manager.AddScript(52);
+            _host.Manager.Update(0);
+            var interaction = PlayerGamePlayManager.RunInteractionAsync(Parent(), () => false);
+            Assert.That(interaction.MoveNext(), Is.True);
+            battle.CancelWait();
+            _host.Manager.CancelScriptsWaitingFor(battle);
+            Assert.That(interaction.MoveNext(), Is.False);
+            Assert.That(completion.IsCanceled, Is.True);
+            Assert.That(resumed, Is.Zero);
+            Assert.That(disposed, Is.EqualTo(2));
+
+            _host.Manager.Update(1.1f);
+            Assert.That(_host.Variables.Get(Marker), Is.Zero);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
         }
 
         [Test]

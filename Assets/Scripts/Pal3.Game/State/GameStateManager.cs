@@ -64,9 +64,18 @@ namespace Pal3.Game.State
             _gamePlayStateLockers.Remove(lockerId);
         }
 
+        internal Func<bool> HoldsCombatState
+        {
+            get; set;
+        }
+
         public bool TryGoToState(GameState newState)
         {
             if (_currentState == newState) return true;
+            bool hasActiveBattle = HoldsCombatState?.Invoke() == true;
+            if ((_currentState == GameState.Combat && hasActiveBattle) ||
+                (newState == GameState.Combat && !hasActiveBattle))
+                return false;
 
             if (newState == GameState.Gameplay)
             {
@@ -91,6 +100,8 @@ namespace Pal3.Game.State
             return true;
         }
 
+        internal GameState PreviousState => _previousState;
+
         public void GoToPreviousState()
         {
             TryGoToState(_previousState);
@@ -103,6 +114,8 @@ namespace Pal3.Game.State
                 _inputManager.SwitchCurrentActionMap(_currentState);
             }
         }
+
+        internal bool IsDebugging => _isDebugging;
 
         public void EnterDebugState()
         {
@@ -135,12 +148,14 @@ namespace Pal3.Game.State
 
         public void Execute(DialogueRenderingStartedNotification command)
         {
-            TryGoToState(GameState.Cutscene);
+            if (_currentState != GameState.Combat)
+                TryGoToState(GameState.Cutscene);
         }
 
         public void Execute(ScriptFinishedRunningNotification notification)
         {
-            TryGoToState(GameState.Gameplay);
+            if (!notification.IsCanceled)
+                TryGoToState(GameState.Gameplay);
         }
 
         public void Execute(ScriptFailedToRunNotification notification)

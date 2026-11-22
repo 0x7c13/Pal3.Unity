@@ -38,12 +38,14 @@ namespace Pal3.Game.GamePlay
 
         private void StartInteraction(IEnumerator routine)
         {
+            if (_gameStateManager.GetCurrentState() == GameState.Combat)
+                return;
+
             int generation = _interactionGeneration;
             Pal3.Instance.StartCoroutine(RunInteractionAsync(routine, () => generation != _interactionGeneration));
         }
 
-        // Unwind the entire linked-object chain on reset, including nested script
-        // waits. Resuming just the innermost waiter could run an old parent's actions.
+        // Unwind the entire interaction chain when a script wait is canceled or the game resets.
         internal static IEnumerator RunInteractionAsync(IEnumerator routine, Func<bool> isCanceled)
         {
             var stack = new Stack<IEnumerator>();
@@ -57,6 +59,8 @@ namespace Pal3.Game.GamePlay
                     {
                         stack.Pop();
                         (current as IDisposable)?.Dispose();
+                        if (current is WaitUntilScriptFinished { IsCanceled: true })
+                            yield break;
                     }
                     else if (current.Current is IEnumerator nested)
                     {
@@ -78,15 +82,34 @@ namespace Pal3.Game.GamePlay
         public void Execute(PlayerInteractWithObjectCommand command)
         {
             GameScene currentScene = _sceneManager.GetCurrentScene();
-            if (currentScene.GetAllActivatedSceneObjects().Contains(command.SceneObjectId))
-            {
-                StartInteraction(InteractWithSceneObjectAsync(
-                    currentScene.GetSceneObject(command.SceneObjectId), startedByPlayer: false));
-            }
-            else
+            if (currentScene == null || !currentScene.GetAllActivatedSceneObjects().Contains(command.SceneObjectId))
             {
                 EngineLogger.LogError($"Scene object not found or not activated yet: {command.SceneObjectId}");
+                return;
             }
+
+            SceneObject sceneObject = currentScene.GetSceneObject(command.SceneObjectId);
+            if (_gameStateManager.GetCurrentState() == GameState.Combat)
+            {
+                // Automatic triggers can already be committed to this interaction.
+                Pal3.Instance.StartCoroutine(WaitForBattleThenInteract(currentScene, sceneObject));
+                return;
+            }
+
+            StartInteraction(InteractWithSceneObjectAsync(sceneObject, startedByPlayer: false));
+        }
+
+        private IEnumerator WaitForBattleThenInteract(GameScene scene, SceneObject sceneObject)
+        {
+            int generation = _interactionGeneration;
+            bool IsCurrent() => generation == _interactionGeneration && sceneObject.IsActivated &&
+                ReferenceEquals(scene, _sceneManager.GetCurrentScene());
+
+            while (IsCurrent() && _gameStateManager.GetCurrentState() == GameState.Combat)
+                yield return null;
+
+            if (IsCurrent())
+                StartInteraction(InteractWithSceneObjectAsync(sceneObject, startedByPlayer: false));
         }
 
         public void Execute(PlayerInteractionRequest _)
@@ -188,27 +211,47 @@ namespace Pal3.Game.GamePlay
         private IEnumerator InteractWithSceneObjectAsync(SceneObject sceneObject, bool startedByPlayer)
         {
             Guid correlationId = Guid.NewGuid();
-            bool requiresStateChange = sceneObject.ShouldGoToCutsceneWhenInteractionStarted();
-
-            if (requiresStateChange)
-            {
-                _gameStateManager.TryGoToState(GameState.Cutscene);
-                _gameStateManager.AddGamePlayStateLocker(correlationId);
-            }
-
-            yield return sceneObject.InteractAsync(new InteractionContext
+            GameScene sourceScene = _sceneManager.GetCurrentScene();
+            IEnumerator interaction = sceneObject.InteractAsync(new InteractionContext
             {
                 CorrelationId = correlationId,
                 InitObjectId = sceneObject.ObjectInfo.Id,
                 PlayerActorGameEntity = _playerActorGameEntity,
-                CurrentScene = _sceneManager.GetCurrentScene(),
+                CurrentScene = sourceScene,
                 StartedByPlayer = startedByPlayer,
             });
 
-            if (requiresStateChange)
+            if (!sceneObject.ShouldGoToCutsceneWhenInteractionStarted())
             {
+                yield return interaction;
+                yield break;
+            }
+
+            int generation = _interactionGeneration;
+            bool completed = false;
+            GameScene loadedScene = null;
+            void TrackSceneLoad(bool loaded) => loadedScene = loaded ? _sceneManager.GetCurrentScene() : null;
+
+            _gameStateManager.TryGoToState(GameState.Cutscene);
+            _gameStateManager.AddGamePlayStateLocker(correlationId);
+            _sceneManager.SceneLoadFinished += TrackSceneLoad;
+            try
+            {
+                yield return interaction;
+                completed = true;
+            }
+            finally
+            {
+                _sceneManager.SceneLoadFinished -= TrackSceneLoad;
                 _gameStateManager.RemoveGamePlayStateLocker(correlationId);
-                _gameStateManager.TryGoToState(GameState.Gameplay);
+
+                // The battle transition may have waited on this locker when the destination finished loading.
+                if (completed || (generation == _interactionGeneration && loadedScene != null &&
+                    !ReferenceEquals(loadedScene, sourceScene) && ReferenceEquals(loadedScene, _sceneManager.GetCurrentScene()) &&
+                    _gameStateManager.GetCurrentState() == GameState.Cutscene && _playerActorManager.IsPlayerInputEnabled()))
+                {
+                    _gameStateManager.TryGoToState(GameState.Gameplay);
+                }
             }
         }
 

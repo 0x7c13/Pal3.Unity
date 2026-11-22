@@ -67,6 +67,12 @@ namespace Pal3.Game.GameSystems.Favor
                 BASE_FAVOR_AMOUNT;
         }
 
+        internal void ApplyBattleFavor(int actorId, int start, int finish)
+        {
+            if (_actorFavor.TryGetValue(actorId, out int original))
+                _actorFavor[actorId] = (int)System.Math.Clamp((long)original + finish - start, int.MinValue, int.MaxValue);
+        }
+
         public void Execute(FavorAddCommand command)
         {
             if (_actorFavor.ContainsKey(command.ActorId))

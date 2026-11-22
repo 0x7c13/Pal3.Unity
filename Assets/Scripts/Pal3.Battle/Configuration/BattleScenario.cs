@@ -208,8 +208,8 @@ namespace Pal3.Battle
             foreach (BattleSide side in Enum.GetValues(typeof(BattleSide)))
             {
                 int count = Participants.Count(actor => actor != null && actor.Side == side);
-                if (count == 0 || count > (side == BattleSide.Ally ? 4 : 6))
-                    errors.Add(side + ": configure 1–" + (side == BattleSide.Ally ? 4 : 6) + " participants.");
+                if (count == 0 || count > (side == BattleSide.Ally ? 5 : 6))
+                    errors.Add(side + ": configure 1–" + (side == BattleSide.Ally ? 5 : 6) + " participants.");
             }
             if (Items.Any(item => item == null || item.Id <= 0 || item.Count < 1) ||
                 Items.Where(item => item != null).GroupBy(item => item.Id).Any(group => group.Count() > 1))

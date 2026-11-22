@@ -10,13 +10,19 @@ namespace Pal3.Game.Command.Extensions
 
     public sealed class ScriptFinishedRunningNotification : ICommand
     {
-        public ScriptFinishedRunningNotification(uint scriptId, PalScriptType scriptType)
+        public ScriptFinishedRunningNotification(uint scriptId, PalScriptType scriptType, bool isCanceled = false)
         {
             ScriptId = scriptId;
             ScriptType = scriptType;
+            IsCanceled = isCanceled;
         }
 
         public uint ScriptId { get; }
         public PalScriptType ScriptType { get; }
+
+        public bool IsCanceled
+        {
+            get;
+        }
     }
 }

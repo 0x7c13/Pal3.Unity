@@ -22,15 +22,18 @@ namespace Pal3.Game.GameSystems.Battle
     using Core.Utilities;
     using Data;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
     using Engine.Logging;
     using Game.Actor;
     using Game.Actor.Controllers;
     using Game.Scene;
     using GamePlay;
+    using Script;
     using Script.Waiter;
     using Settings;
     using State;
 
+    using BattleModel = global::Pal3.Battle;
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
@@ -53,9 +56,11 @@ namespace Pal3.Game.GameSystems.Battle
         ICommandExecutor<CombatSetUnbeatableCommand>,
         ICommandExecutor<CombatSetMaxRoundCommand>,
         ICommandExecutor<CombatSetNoGameOverWhenLoseCommand>,
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
         private const string COMBAT_SCN_FILE_NAME = "combatScn.txt";
+        private const float RoleRadius = 12f; // Original GameBox units
 
 #if PAL3A
         public Core.Contract.Pal3ACombatScriptState ScriptState { get; } = new();
@@ -67,9 +72,15 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly AudioManager _audioManager;
         private readonly SceneManager _sceneManager;
         private readonly GameStateManager _gameStateManager;
+        private readonly ScriptManager _scriptManager;
+        private readonly Func<bool> _isMainMenuOpen;
 
         private readonly CombatScnFile _battleScnFile;
         private readonly BattleContextBuilder _battleContextBuilder = new();
+        private BattleContext _activeBattle;
+        private GameState _returnState;
+        private readonly Guid _sceneResumeLocker = Guid.NewGuid();
+        private bool _resumeAfterSceneLoad;
 
         public BattleCoordinator(GameResourceProvider resourceProvider,
             GameSettings gameSettings,
@@ -77,7 +88,9 @@ namespace Pal3.Game.GameSystems.Battle
             PlayerActorManager playerActorManager,
             AudioManager audioManager,
             SceneManager sceneManager,
-            GameStateManager gameStateManager)
+            GameStateManager gameStateManager,
+            ScriptManager scriptManager,
+            Func<bool> isMainMenuOpen)
         {
             Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
@@ -86,120 +99,177 @@ namespace Pal3.Game.GameSystems.Battle
             _audioManager = Requires.IsNotNull(audioManager, nameof(audioManager));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
+            _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
+            _isMainMenuOpen = Requires.IsNotNull(isMainMenuOpen, nameof(isMainMenuOpen));
 
             _battleScnFile = resourceProvider.GetGameResourceFile<CombatScnFile>(
                 FileConstants.DataScriptFolderVirtualPath + COMBAT_SCN_FILE_NAME);
 
             _battleManager.OnBattleFinished += OnBattleFinished;
+            _sceneManager.SceneLoadFinished += FinishSceneResume;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
             _battleManager.OnBattleFinished -= OnBattleFinished;
+            _sceneManager.SceneLoadFinished -= FinishSceneResume;
+            ClearSceneResume();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        private void StartBattle()
+        internal bool HasActiveBattle => _activeBattle != null;
+
+        internal bool IsWaitingForDestinationScene => _resumeAfterSceneLoad;
+
+        internal bool EncountersEnabled => _gameSettings.IsTurnBasedCombatEnabled && !_battleManager.Progress.IsStoryPreview;
+
+        private bool CanStartBattle()
         {
-            if (!_gameSettings.IsTurnBasedCombatEnabled)
+            if (_activeBattle != null || _resumeAfterSceneLoad)
+                return false;
+
+            if (!_isMainMenuOpen())
+                return true;
+
+            Pal3.Instance.Execute(new UIDisplayNoteCommand("请先关闭菜单再进入战斗"));
+            return false;
+        }
+
+        private void StartBattle(bool retainScriptMusic = false)
+        {
+            BattleContext context = _battleContextBuilder.Build();
+            _battleContextBuilder.ResetContext();
+            if (!EncountersEnabled)
             {
-                // A skipped encounter must not leave its one-shot flags on an unrelated later fight.
 #if PAL3A
-                ScriptState.BeginBattle(Array.IndexOf(_battleContextBuilder.CurrentContext.EnemyIds, 722u) >= 0);
+                ScriptState.BeginBattle(Array.IndexOf(context.EnemyIds, 722u) >= 0);
 #endif
-                _battleContextBuilder.ResetContext();
+                _battleManager.Progress.SkipEncounter();
+                DeactivateEncounter(context);
                 return;
             }
 
-            GameState previousState = _gameStateManager.GetCurrentState();
 #if PAL3A
-            int flags = ScriptState.Flags, lostHp = ScriptState.LostHp, lostMp = ScriptState.LostMp;
+            int flags = ScriptState.Flags;
+            int lostHp = ScriptState.LostHp;
+            int lostMp = ScriptState.LostMp;
 #endif
+            _returnState = _gameStateManager.GetCurrentState();
+            _activeBattle = context;
             try
             {
-                GameScene currentScene = _sceneManager.GetCurrentScene();
+                GameScene scene = _sceneManager.GetCurrentScene() ??
+                    throw new InvalidOperationException("An encounter needs an active game scene.");
+                context.PlayerActorId = _playerActorManager.GetPlayerActorId();
+                context.BattleSceneName = GetBattleSceneName(scene);
+                if (_battleScnFile.CombatSceneElementTypeInfo.TryGetValue(context.BattleSceneName, out ElementType element))
+                    context.BattleSceneElementType = element;
 
-                // Figure out which combat scene to use
-                string combatSceneName = GetBattleSceneName(currentScene);
-                _battleContextBuilder.WithBattleSceneName(combatSceneName);
-
-                // Figure out element property of the combat scene
-                if (_battleScnFile.CombatSceneElementTypeInfo.TryGetValue(combatSceneName,
-                        out ElementType combatSceneElementType))
-                {
-                    _battleContextBuilder.WithBattleSceneElementType(combatSceneElementType);
-                }
-
-                // Figure out which combat music to play
-                if (string.IsNullOrEmpty(_battleContextBuilder.CurrentContext.BattleMusicName))
-                {
-                    if (MusicConstants.CombatMusicInfo.TryGetValue(
-                            currentScene.GetSceneInfo().CityName.ToLower(),
-                            out string combatMusic))
-                    {
-                        // Set music only if it's not set yet or it's not a script triggered combat
-                        if (string.IsNullOrEmpty(_audioManager.GetCurrentScriptMusic()) ||
-                            !_battleContextBuilder.CurrentContext.IsScriptTriggeredBattle)
-                        {
-                            _battleContextBuilder.WithBattleMusicName(combatMusic);
-                        }
-                    }
-                }
-
-                // Check current state and add script waiter to pause script execution
-                // if we are in cutscene state.
-                if (_gameStateManager.GetCurrentState() == GameState.Cutscene)
-                {
-                    WaitUntilCanceled combatWaiter = new();
-                    Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(combatWaiter));
-                    _battleContextBuilder.WithScriptWaiter(combatWaiter);
-                }
-
-                BattleContext combatContext = _battleContextBuilder.Build();
+                bool replacesScriptMusic = !string.IsNullOrWhiteSpace(context.BattleMusicName);
+                if (string.IsNullOrWhiteSpace(context.BattleMusicName) &&
+                    (!retainScriptMusic || string.IsNullOrEmpty(_audioManager.GetCurrentScriptMusic())) &&
+                    MusicConstants.CombatMusicInfo.TryGetValue(scene.GetSceneInfo().CityName, out string music))
+                    context.BattleMusicName = music;
 
 #if PAL3A
-                var options = ScriptState.BeginBattle(Array.IndexOf(combatContext.EnemyIds, 722u) >= 0);
-                combatContext.NanGongHuangAbilitiesEnabled = ScriptState.NanGongHuangAbilitiesEnabled;
-                combatContext.WangPengXuTransformEnabled = ScriptState.WangPengXuTransformEnabled;
-                combatContext.NanGongHuangStartsTransformed = options.wolf;
-                combatContext.WangPengXuStartsTransformed = options.pengXu;
-                combatContext.LiaoRiHpBonus = options.hpBonus;
-                combatContext.LiaoRiMpBonus = options.mpBonus;
+                context.NanGongHuangAbilitiesEnabled = ScriptState.NanGongHuangAbilitiesEnabled;
+                context.WangPengXuTransformEnabled = ScriptState.WangPengXuTransformEnabled;
+                context.PreserveLiaoRiLosses = ScriptState.PreserveLosses;
+                var options = ScriptState.BeginBattle(Array.IndexOf(context.EnemyIds, 722u) >= 0);
+                context.NanGongHuangStartsTransformed = options.wolf;
+                context.WangPengXuStartsTransformed = options.pengXu;
+                context.LiaoRiHpBonus = context.PreserveLiaoRiLosses ? lostHp : 0;
+                context.LiaoRiMpBonus = context.PreserveLiaoRiLosses ? lostMp : 0;
 #endif
-
-                // Start combat
-                EngineLogger.LogWarning($"Starting combat with context: {combatContext}");
+                _battleManager.EnterBattle(context, replacesScriptMusic);
+                context.ScriptWaiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(context.ScriptWaiter, interruptsGroup: true));
                 _gameStateManager.TryGoToState(GameState.Combat);
-                _battleManager.EnterBattle(combatContext);
             }
-            catch
+            catch (Exception exception)
             {
 #if PAL3A
                 ScriptState.Restore(flags, lostHp, lostMp);
 #endif
-                _battleContextBuilder.CurrentContext.ScriptWaiter?.CancelWait();
-                _battleContextBuilder.ResetContext();
-                if (!_gameStateManager.TryGoToState(previousState))
-                    _gameStateManager.TryGoToState(GameState.Cutscene);
-                throw;
+                CancelActiveBattle(restoreOverworld: !context.IsScriptTriggeredBattle);
+                if (context.IsScriptTriggeredBattle)
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                else if (_gameStateManager.GetCurrentState() == GameState.Combat)
+                    ResumeGame();
+                EngineLogger.LogException(exception);
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("无法进入战斗"));
             }
         }
 
-        private void OnBattleFinished(object sender, BattleResult combatResult)
+        private void OnBattleFinished(BattleContext context, BattleModel.BattleResult result)
         {
-            _battleManager.ExitBattle();
-            combatResult.BattleContext.ScriptWaiter?.CancelWait();
-            _battleContextBuilder.ResetContext();
+            if (!ReferenceEquals(context, _activeBattle))
+                return;
 
-            if (combatResult.IsPlayerWin)
+            try
             {
-                _gameStateManager.GoToPreviousState();
+                if (result.Status == BattleModel.BattleSessionStatus.Completed)
+                {
+                    _battleManager.Progress.Settle(_battleManager.Session);
+#if PAL3A
+                    const int preserveLosses = 16;
+                    int flags = ScriptState.Flags & ~preserveLosses;
+                    if (result.Pal3A.PreserveLiaoRiLosses)
+                        flags |= preserveLosses;
+                    ScriptState.Restore(flags, result.Pal3A.HpLoss, result.Pal3A.MpLoss);
+#endif
+                }
             }
-            else
+            finally
             {
-                Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                bool returnToTitle = result.GameOver ||
+                    result.Status == BattleModel.BattleSessionStatus.Faulted && context.IsScriptTriggeredBattle;
+                CancelActiveBattle(restoreOverworld: !returnToTitle);
+                if (returnToTitle)
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                else
+                {
+                    if (result.Status == BattleModel.BattleSessionStatus.Completed)
+                        DeactivateEncounter(context);
+                    ResumeGame();
+                }
+                if (result.Status == BattleModel.BattleSessionStatus.Faulted)
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand("战斗无法继续"));
             }
+        }
+
+        private void CancelActiveBattle(bool restoreOverworld = true, bool cancelScript = false)
+        {
+            BattleContext context = _activeBattle;
+            if (context == null)
+                return;
+            _activeBattle = null;
+            try
+            {
+                _battleManager.ExitBattle(restoreOverworld);
+            }
+            finally
+            {
+                if (context.ScriptWaiter is { } waiter)
+                {
+                    waiter.CancelWait();
+                    if (cancelScript)
+                        _scriptManager.CancelScriptsWaitingFor(waiter);
+                }
+            }
+        }
+
+        private void ResumeGame()
+        {
+            if (!_gameStateManager.TryGoToState(_returnState))
+                _gameStateManager.TryGoToState(GameState.Cutscene);
+        }
+
+        private static void DeactivateEncounter(BattleContext context)
+        {
+            if (context.MazeActorId is int actor)
+                Pal3.Instance.Execute(new ActorActivateCommand(actor, 0));
         }
 
         private string GetBattleSceneName(GameScene currentScene)
@@ -240,39 +310,15 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(CombatEnterNormalFightCommand command)
         {
-            uint[] availableIds = new HashSet<uint>()
-            {
-                command.Monster1Id,
-                command.Monster2Id,
-                command.Monster3Id,
-            }.Where(id => id != 0).ToArray();
+            if (!CanStartBattle())
+                return;
 
-            if (availableIds.Length == 0)
-            {
-                throw new ArgumentException("At least one monster id must be specified!");
-            }
-
+            uint[] availableIds = new[] { command.Monster1Id, command.Monster2Id, command.Monster3Id }
+                .Where(id => id != 0).ToArray();
             uint[] monsterIds = new uint[6];
-
-            // Use each available ID at least once.
-            for (int i = 0; i < availableIds.Length; i++)
-            {
-                monsterIds[i] = availableIds[i];
-            }
-
-            // Randomly select from available IDs to populate remaining monsterIds.
-            for (int i = availableIds.Length; i < command.NumberOfMonster; i++)
-            {
-                int randomIndex = RandomGenerator.Range(0, availableIds.Length);
-                monsterIds[i] = availableIds[randomIndex];
-            }
-
-            // Shuffle the array
-            for (int i = 0; i < monsterIds.Length; i++)
-            {
-                int randomIndex = RandomGenerator.Range(i, monsterIds.Length);
-                (monsterIds[i], monsterIds[randomIndex]) = (monsterIds[randomIndex], monsterIds[i]);
-            }
+            int count = availableIds.Length == 0 ? 0 : (int)Math.Clamp((long)command.NumberOfMonster, 1, monsterIds.Length);
+            for (int slot = 0; slot < count; slot++)
+                monsterIds[slot] = availableIds[RandomGenerator.Range(0, availableIds.Length)];
 
             _battleContextBuilder
                 .WithEnemyIds(
@@ -282,14 +328,16 @@ namespace Pal3.Game.GameSystems.Battle
                     monsterIds[3],
                     monsterIds[4],
                     monsterIds[5])
-                .WithIsScriptTriggeredBattle(false); // CombatEnterNormalFightCommand is used for
-                                                     // normal combat only (player collide with monster)
+                .WithIsScriptTriggeredBattle(_battleContextBuilder.CurrentContext.MazeActorId == null);
 
             StartBattle();
         }
 
         public void Execute(CombatEnterBossFightCommand command)
         {
+            if (!CanStartBattle())
+                return;
+
             _battleContextBuilder
                 .WithEnemyIds(
                     command.Monster1Id,
@@ -299,12 +347,15 @@ namespace Pal3.Game.GameSystems.Battle
                     command.Monster5Id,
                     command.Monster6Id)
                 .WithIsScriptTriggeredBattle(true);
-            StartBattle();
+            StartBattle(retainScriptMusic: true);
         }
 
 #if PAL3A
         public void Execute(CombatEnterBossFightUsingMusicCommand command)
         {
+            if (!CanStartBattle())
+                return;
+
             _battleContextBuilder
                 .WithEnemyIds(
                     command.Monster1Id,
@@ -315,7 +366,7 @@ namespace Pal3.Game.GameSystems.Battle
                     command.Monster6Id)
                 .WithIsScriptTriggeredBattle(true)
                 .WithBattleMusicName(command.CombatMusicName);
-            StartBattle();
+            StartBattle(retainScriptMusic: true);
         }
 
         public void Execute(CombatPrepareNanGongHuangTransformCommand command) => ScriptState.NextNanGongHuangTransform = true;
@@ -346,63 +397,88 @@ namespace Pal3.Game.GameSystems.Battle
             _battleContextBuilder.WithNoGameOverWhenLose(true);
         }
 
+        public void Execute(SceneLeavingCurrentSceneNotification command)
+        {
+            if (_activeBattle == null)
+                return;
+            CancelActiveBattle(restoreOverworld: false, cancelScript: true);
+            if (!_sceneManager.IsDisposing)
+            {
+                // Gameplay can trigger a checkpoint immediately. Wait until the outgoing scene is gone
+                // and the destination scene has finished notifying its listeners.
+                _resumeAfterSceneLoad = true;
+                _gameStateManager.AddGamePlayStateLocker(_sceneResumeLocker);
+                _gameStateManager.TryGoToState(GameState.Cutscene);
+            }
+        }
+
+        private void FinishSceneResume(bool loaded)
+        {
+            if (!_resumeAfterSceneLoad || !loaded)
+                return;
+
+            ClearSceneResume();
+            if (_gameStateManager.GetCurrentState() != GameState.Cutscene || _isMainMenuOpen())
+                return;
+
+            // The normal post-load input request was blocked until every listener finished.
+            if (_playerActorManager.IsPlayerInputEnabled())
+                _gameStateManager.TryGoToState(GameState.Gameplay);
+            else if (_returnState != GameState.Gameplay)
+                ResumeGame();
+        }
+
+        private void ClearSceneResume()
+        {
+            _resumeAfterSceneLoad = false;
+            _gameStateManager.RemoveGamePlayStateLocker(_sceneResumeLocker);
+        }
+
         public void Execute(ResetGameStateCommand command)
         {
+            ClearSceneResume();
+            CancelActiveBattle();
             _battleContextBuilder.ResetContext();
+            _battleManager.Progress.Restore(null);
 #if PAL3A
             ScriptState.Reset();
 #endif
         }
 
-        // Player actor collides with combat NPC in maze
         public void Execute(BattleActorCollideWithPlayerActorNotification command)
         {
-            Pal3.Instance.Execute(new ActorActivateCommand(command.CombatActorId, 0));
+            if (_activeBattle != null || _gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return;
 
-            if (_gameSettings.IsTurnBasedCombatEnabled)
-            {
-                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-
-                GameScene currentScene = _sceneManager.GetCurrentScene();
-                GameActor gameActor = currentScene.GetActor(command.CombatActorId);
-                ITransform playerTransform = currentScene.GetActorGameEntity(command.PlayerActorId).Transform;
-                ITransform enemyTransform = currentScene.GetActorGameEntity(command.CombatActorId).Transform;
-
-                _battleContextBuilder.WithMeetType(CalculateMeetType(playerTransform, enemyTransform));
-
-                Execute(new CombatEnterNormalFightCommand(
-                    gameActor.Info.NumberOfMonsters,
-                    gameActor.Info.MonsterIds[0],
-                    gameActor.Info.MonsterIds[1],
-                    gameActor.Info.MonsterIds[2]));
-            }
-            else // TODO: Remove once combat system is fully implemented
-            {
-                Pal3.Instance.Execute(new PlaySfxCommand("wd130", 1));
-            }
+            GameScene scene = _sceneManager.GetCurrentScene();
+            GameActor actor = scene?.GetActor(command.CombatActorId);
+            if (actor?.Info.Type != ActorType.CombatNpc || !actor.IsActive || command.PlayerActorId != _playerActorManager.GetPlayerActorId())
+                return;
+            ITransform player = scene.GetActorGameEntity(command.PlayerActorId).Transform;
+            ITransform enemy = scene.GetActorGameEntity(command.CombatActorId).Transform;
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+            _battleContextBuilder.ResetContext();
+            _battleContextBuilder.WithMeetType(CalculateMeetType(player, enemy));
+            _battleContextBuilder.CurrentContext.MazeActorId = command.CombatActorId;
+            Execute(new CombatEnterNormalFightCommand(actor.Info.NumberOfMonsters,
+                actor.Info.MonsterIds[0], actor.Info.MonsterIds[1], actor.Info.MonsterIds[2]));
         }
 
-        private MeetType CalculateMeetType(ITransform playerTransform, ITransform enemyTransform)
+        private static MeetType CalculateMeetType(ITransform playerTransform, ITransform enemyTransform)
         {
-            Vector3 relativePosition = playerTransform.Position - enemyTransform.Position;
+            Vector3 towardEnemy = enemyTransform.Position - playerTransform.Position;
+            towardEnemy.y = 0f;
 
-            // Normalize the vector for more accurate dot product
-            relativePosition.Normalize();
-
-            if (Vector3.Dot(playerTransform.Forward, -enemyTransform.Forward) > 0.7f)
-            {
+            float radius = RoleRadius.ToUnityDistance();
+            if (towardEnemy.sqrMagnitude < radius * radius)
                 return MeetType.RunningIntoEachOther;
-            }
-            else if (Vector3.Dot(playerTransform.Forward, -relativePosition) > 0.7f)
-            {
-                return MeetType.PlayerChasingEnemy;
-            }
-            else if (Vector3.Dot(enemyTransform.Forward, relativePosition) > 0.7f)
-            {
-                return MeetType.EnemyChasingPlayer;
-            }
 
-            return MeetType.RunningIntoEachOther;
+            bool playerSeesEnemy = Vector3.Dot(playerTransform.Forward, towardEnemy) > 0f;
+            bool enemySeesPlayer = Vector3.Dot(enemyTransform.Forward, -towardEnemy) > 0f;
+            if (playerSeesEnemy == enemySeesPlayer)
+                return MeetType.RunningIntoEachOther;
+
+            return playerSeesEnemy ? MeetType.PlayerChasingEnemy : MeetType.EnemyChasingPlayer;
         }
     }
 }

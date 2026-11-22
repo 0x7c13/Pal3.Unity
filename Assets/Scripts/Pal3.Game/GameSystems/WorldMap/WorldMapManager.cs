@@ -159,7 +159,9 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
             }
 
-            _gameStateManager.TryGoToState(GameState.UI);
+            if (!_gameStateManager.TryGoToState(GameState.UI))
+                return;
+
             // Scene script can execute GameSwitchRenderingStateCommand to toggle WorldMap
             // After the script finishes, the state will be reset to Gameplay. Thus we need to
             // block the state change.

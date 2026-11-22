@@ -356,7 +356,9 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private bool _isTurnBasedBattleEnabled = false;
+        internal const string TurnBasedCombatPreference = "TurnBasedCombatEnabled";
+
+        private bool _isTurnBasedBattleEnabled = true;
 
         public bool IsTurnBasedCombatEnabled
         {
@@ -366,7 +368,7 @@ namespace Pal3.Game.Settings
                 if (_isTurnBasedBattleEnabled != value)
                 {
                     _isTurnBasedBattleEnabled = value;
-                    SettingsStore.Set(nameof(IsTurnBasedCombatEnabled), value);
+                    SettingsStore.Set(TurnBasedCombatPreference, value);
                     NotifyPropertyChanged();
                 }
             }

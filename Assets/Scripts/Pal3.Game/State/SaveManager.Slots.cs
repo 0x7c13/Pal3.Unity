@@ -35,7 +35,6 @@ namespace Pal3.Game.State
         private readonly Guid _loadLocker = Guid.NewGuid();
         private int _loadGeneration;
         private bool _isRestoring;
-        private SavedBattleProgress _savedBattleProgress;
         private Action<Exception> _sceneInitializationFailed;
 
         public bool SaveSlotExists(int slotIndex) => _slots.GetVisibleSlotPath(slotIndex) != null;
@@ -282,7 +281,7 @@ namespace Pal3.Game.State
                     id => (int)id, id => (int)_teamManager.GetFormationPosition(id)),
                 Progress = _playerProgress.CaptureProgress(),
                 Money = _inventoryManager.GetTotalMoney(),
-                Battle = _savedBattleProgress?.Copy(),
+                Battle = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture(),
                 Items = _inventoryManager.GetAllItems().ToDictionary(item => item.Key, item => item.Value),
                 Favor = new Dictionary<int, int>(_favorManager.GetAllActorFavorInfo()),
                 Variables = _userVariableStore
@@ -629,10 +628,7 @@ namespace Pal3.Game.State
             _teamManager.RestoreFormation(snapshot.Formation);
             _playerProgress.RestoreProgress(snapshot.Progress);
             _inventoryManager.RestoreInventory(snapshot.Money, snapshot.Items);
-            _savedBattleProgress = snapshot.Battle?.Copy();
-#if PAL3
-            _playerProgress.SetMagicSwordCultivation((_savedBattleProgress?.MagicSword ?? new()).Capture());
-#endif
+            ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle);
             _favorManager.RestoreFavor(snapshot.Favor);
             _worldMapManager.RestoreRegionEnablement(snapshot.MapRegions);
 
@@ -833,10 +829,6 @@ namespace Pal3.Game.State
         {
             EndRestore(_loadGeneration);
             _loadGeneration++;
-            _savedBattleProgress = null;
-#if PAL3
-            _playerProgress.SetMagicSwordCultivation(new global::Pal3.Battle.BattleMagicSword().Capture());
-#endif
             IsAutoSaveEnabled = false;
         }
     }

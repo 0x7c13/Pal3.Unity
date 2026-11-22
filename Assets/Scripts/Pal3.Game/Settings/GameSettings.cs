@@ -264,15 +264,9 @@ namespace Pal3.Game.Settings
                 IsVoiceOverEnabled = true;
             }
 
-            if (SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out bool isTurnBasedCombatEnabled))
-            {
-                IsTurnBasedCombatEnabled = isTurnBasedCombatEnabled;
-            }
-            else
-            {
-                // TODO: Enable turn-based combat by default when it is implemented
-                IsTurnBasedCombatEnabled = false;
-            }
+            bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
+                SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
+            IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
             {
@@ -342,6 +336,7 @@ namespace Pal3.Game.Settings
 
             SettingsStore.DeleteKey(NightFireBoostSettingsKey);
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
+            SettingsStore.DeleteKey(TurnBasedCombatPreference);
 
             // Re-initialize settings
             InitOrLoadSettings();

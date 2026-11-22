@@ -102,7 +102,8 @@ namespace Pal3.Game.Video
 
         public void Execute(PlayVideoCommand command)
         {
-            _gameStateManager.TryGoToState(GameState.VideoPlaying);
+            if (!_gameStateManager.TryGoToState(GameState.VideoPlaying))
+                return;
 
             _videoPlayingWaiter?.CancelWait();
             _videoPlayingWaiter = new WaitUntilCanceled();

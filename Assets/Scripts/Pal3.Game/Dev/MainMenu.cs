@@ -20,6 +20,7 @@ namespace Pal3.Game.Dev
     using Core.Utilities;
     using Engine.Coroutine;
     using Engine.Extensions;
+    using Engine.Services;
     using GameSystems.Battle;
     using GameSystems.Team;
     using GameSystems.Inventory;
@@ -248,10 +249,14 @@ namespace Pal3.Game.Dev
             }
         }
 
+        internal bool IsOpen => _mainMenuCanvasGroup.alpha > 0f;
+
         public void ShowMenu()
         {
+            if (!_gameStateManager.TryGoToState(GameState.UI))
+                return;
+
             _releaseOriginalSaveReadMenu = null;
-            _gameStateManager.TryGoToState(GameState.UI);
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             SetupMainMenuButtons();
 
@@ -656,6 +661,10 @@ namespace Pal3.Game.Dev
             foreach (KeyValuePair<string, string> story in DevCommands.StoryJumpPoints)
             {
                 CreateMenuButton(story.Key, _ => () => LoadStoryJump(story.Value));
+#if PAL3A
+                if (story.Key == DevCommands.WenHuiStoryJump)
+                    CreateMenuButton("花圃\n\n完美结局路线", _ => () => LoadStoryJump(story.Value, spiritWheelUses: 360));
+#endif
             }
 
             SetupButtonNavigations(isUpAndDown: false);
@@ -800,11 +809,12 @@ namespace Pal3.Game.Dev
             _gameStateManager.TryGoToState(GameState.Cutscene);
         }
 
-        private void LoadStoryJump(string commands)
+        private void LoadStoryJump(string commands, int spiritWheelUses = 0)
         {
             HideMenu();
             _saveManager.IsAutoSaveEnabled = false;
             Pal3.Instance.Execute(new ResetGameStateCommand());
+            ServiceLocator.Instance.Get<BattleManager>().Progress.StartStoryPreview(spiritWheelUses);
             ExecuteCommands(commands);
 #if PAL3
             _progress.RestoreLegacyStoryWeapon(_userVariableStore.Get(ScriptConstants.MainStoryVariableId));

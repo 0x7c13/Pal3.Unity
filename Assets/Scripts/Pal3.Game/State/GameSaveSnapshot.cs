@@ -68,6 +68,7 @@ namespace Pal3.Game.State
     internal sealed class SavedBattleProgress
     {
         public EncounterOutcome LastOutcome;
+        public bool StoryPreview;
         public Dictionary<int, int> TreasureUses = new();
         public Dictionary<int, int> AiProfiles = new();
 #if PAL3
@@ -103,6 +104,7 @@ namespace Pal3.Game.State
         internal SavedBattleProgress Copy() => new()
         {
             LastOutcome = LastOutcome,
+            StoryPreview = StoryPreview,
             TreasureUses = new Dictionary<int, int>(TreasureUses),
             AiProfiles = new Dictionary<int, int>(AiProfiles),
 #if PAL3

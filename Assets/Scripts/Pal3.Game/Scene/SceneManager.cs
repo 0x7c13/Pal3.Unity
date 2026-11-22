@@ -46,6 +46,7 @@ namespace Pal3.Game.Scene
 
         private GameScene _currentGameScene;
         private BattleScene _currentBattleScene;
+        private UnityEngine.Camera _battleSuspendedCamera;
 
         internal (string City, string Scene) CurrentSceneAddress
         {
@@ -53,6 +54,8 @@ namespace Pal3.Game.Scene
         }
 
         private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new ();
+
+        internal event Action<bool> SceneLoadFinished;
 
         public SceneManager(GameResourceProvider resourceProvider,
             ISceneObjectFactory sceneObjectFactory,
@@ -68,8 +71,14 @@ namespace Pal3.Game.Scene
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        internal bool IsDisposing
+        {
+            get; private set;
+        }
+
         public void Dispose()
         {
+            IsDisposing = true;
             DisposeCurrentScene();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
@@ -99,6 +108,21 @@ namespace Pal3.Game.Scene
         }
 
         public GameScene LoadScene(string sceneCityName, string sceneName)
+        {
+            bool completed = false;
+            try
+            {
+                GameScene scene = LoadSceneCore(sceneCityName, sceneName);
+                completed = scene != null;
+                return scene;
+            }
+            finally
+            {
+                SceneLoadFinished?.Invoke(completed);
+            }
+        }
+
+        private GameScene LoadSceneCore(string sceneCityName, string sceneName)
         {
             Stopwatch timer = Stopwatch.StartNew();
 
@@ -144,7 +168,16 @@ namespace Pal3.Game.Scene
                     out uint sceneScriptId, $"{sceneCityName}.sce"))
                 sceneScriptId = ScriptConstants.InvalidScriptId;
 
-            Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId));
+            try
+            {
+                Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId));
+            }
+            catch
+            {
+                if (sceneScriptId != ScriptConstants.InvalidScriptId)
+                    _scriptManager.CancelPendingSceneScript(sceneScriptId);
+                throw;
+            }
 
             EngineLogger.Log($"Scene loaded in {timer.ElapsedMilliseconds} ms");
 
@@ -202,6 +235,27 @@ namespace Pal3.Game.Scene
 
             _currentBattleSceneRoot = null;
             _currentBattleScene = null;
+        }
+
+        internal void SuspendOverworldForBattle(GameScene scene)
+        {
+            if (scene == null || !ReferenceEquals(_currentGameScene, scene))
+                return;
+            if (_cameraEntity.GetComponent<UnityEngine.Camera>() is { enabled: true } camera)
+            {
+                _battleSuspendedCamera = camera;
+                camera.enabled = false;
+            }
+            HideCurrentScene();
+        }
+
+        internal void ResumeOverworldAfterBattle(GameScene scene, bool restoreScene)
+        {
+            if (_battleSuspendedCamera != null)
+                _battleSuspendedCamera.enabled = true;
+            _battleSuspendedCamera = null;
+            if (restoreScene && scene != null && ReferenceEquals(_currentGameScene, scene))
+                ShowCurrentScene();
         }
 
         private readonly IList<Renderer> _temporarilyDisabledRenderers = new List<Renderer>();

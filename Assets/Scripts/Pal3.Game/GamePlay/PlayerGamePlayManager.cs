@@ -388,25 +388,25 @@ namespace Pal3.Game.GamePlay
         {
             if (_sceneManager.GetCurrentScene() is not { } currentScene) return;
 
-            // Stop current player actor movement sfx
-            if (!_playerActorGameEntity.IsNullOrDisposed())
+            ResetAndDisposeJumpIndicators();
+            _currentMovementSfxAudioName = string.Empty;
+
+            // A failed post-load listener may leave the old player binding in place.
+            if (_playerActor == null || _playerActorGameEntity.IsNullOrDisposed() ||
+                !ReferenceEquals(currentScene.GetActorGameEntity(_playerActor.Id), _playerActorGameEntity) ||
+                _playerActorGameEntity.GetComponent<ActorMovementController>() is not { } movement)
             {
-                _currentMovementSfxAudioName = string.Empty;
-                Pal3.Instance.Execute(new StopSfxPlayingAtGameEntityRequest(_playerActorGameEntity,
-                        AudioConstants.PlayerActorMovementSfxAudioSourceName,
-                        disposeSource: true));
+                return;
             }
 
-            // Remove game play indicators
-            ResetAndDisposeJumpIndicators();
+            Pal3.Instance.Execute(new StopSfxPlayingAtGameEntityRequest(_playerActorGameEntity,
+                AudioConstants.PlayerActorMovementSfxAudioSourceName, disposeSource: true));
 
             _playerActorLastKnownSceneState.Add((
                 currentScene.GetSceneInfo(),
-                _playerActorMovementController.GetCurrentLayerIndex(),
-                _playerActorMovementController.GetTilePosition(),
-                !_playerActorGameEntity.IsNullOrDisposed()
-                    ? _playerActorGameEntity.Transform.Forward
-                    : Vector3.forward));
+                movement.GetCurrentLayerIndex(),
+                movement.GetTilePosition(),
+                _playerActorGameEntity.Transform.Forward));
 
             if (_playerActorLastKnownSceneState.Count > LAST_KNOWN_SCENE_STATE_LIST_MAX_LENGTH)
             {

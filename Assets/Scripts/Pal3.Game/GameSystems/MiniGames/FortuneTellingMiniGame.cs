@@ -67,6 +67,9 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         public void Execute(MiniGameStartFortuneTellingCommand command)
         {
+            if (_states.GetCurrentState() == GameState.Combat)
+                return;
+
             if (IsOpen)
                 throw new InvalidOperationException("A fortune selection is already open");
             _result = 0;

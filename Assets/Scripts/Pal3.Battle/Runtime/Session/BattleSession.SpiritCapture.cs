@@ -30,6 +30,14 @@ namespace Pal3.Battle
 
         public bool WasSpiritCaptured(string actorId) => actorId != null && _spiritCapturedActors.Contains(actorId);
 
+        private void CountPal3ASpiritCaptureAct(Actor actor, ActionRun run)
+        {
+            // PAL3A charges the usage counter when SkillAct starts the body.
+            if (NangongAbilitiesEnabled && actor.Alive && !run.EndRequested && NativeActorIndex(actor) == 0 &&
+                run.Ability?.Id == BattlePal3ARules.SpiritCaptureSkill && _spiritWheelUseCount < int.MaxValue)
+                _spiritWheelUseCount++;
+        }
+
         private bool ResolvePal3AAbilityMarker(Actor source, ActionRun run)
         {
             if (_scenario.Variant != "PAL3A" || run.Ability?.Id != BattlePal3ARules.SpiritCaptureSkill)

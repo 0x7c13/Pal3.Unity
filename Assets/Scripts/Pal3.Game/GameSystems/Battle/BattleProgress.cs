@@ -1,0 +1,228 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.GameSystems.Battle
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using BattleEditor;
+    using Core.Contract.Constants;
+    using Core.Contract.Enums;
+    using Favor;
+    using Inventory;
+    using Team;
+    using State;
+    using BattleModel = global::Pal3.Battle;
+
+    internal sealed class BattleProgress
+    {
+        private readonly TeamManager _team;
+        private readonly PlayerProgressManager _actors;
+        private readonly InventoryManager _inventory;
+        private readonly FavorManager _favor;
+        private SavedBattleProgress _state = new();
+
+        internal BattleProgress(TeamManager team, PlayerProgressManager actors, InventoryManager inventory, FavorManager favor)
+        {
+            _team = team;
+            _actors = actors;
+            _inventory = inventory;
+            _favor = favor;
+        }
+
+        internal bool ScriptReportsSuccess => _state.LastOutcome != EncounterOutcome.Defeat;
+
+        internal bool IsStoryPreview => _state.StoryPreview;
+
+        internal void StartStoryPreview(int spiritWheelUses)
+        {
+            _state.StoryPreview = true;
+#if PAL3A
+            _state.SpiritWheelUseCount = spiritWheelUses;
+#endif
+        }
+
+#if PAL3A
+        internal int SpiritWheelUseCount => _state.SpiritWheelUseCount;
+#endif
+
+        internal SavedBattleProgress Capture() => _state.Copy();
+
+        internal void Restore(SavedBattleProgress snapshot)
+        {
+            _state = snapshot?.Copy() ?? new SavedBattleProgress();
+#if PAL3
+            _actors.SetMagicSwordCultivation(_state.MagicSword.Capture());
+#endif
+        }
+
+        internal BattleModel.BattleScenario CreateScenario(BattleData data, BattleContext context, bool toon)
+        {
+            int seed = UnityEngine.Random.Range(1, int.MaxValue);
+            BattleModel.BattleEncounter encounter = ResolveEncounter(context, ref seed);
+            var scenario = new BattleModel.BattleScenario
+            {
+                Variant = BattleData.Variant,
+                DataFingerprint = data.Fingerprint,
+                Scene = context.BattleSceneName,
+                SceneElement = (int)context.BattleSceneElementType,
+                Music = context.BattleMusicName,
+                Seed = seed,
+                RoundLimit = context.MaxRound,
+                ScriptBattle = context.IsScriptTriggeredBattle,
+                MustFail = context.IsUnbeatable,
+                GameOverOnDefeat = !context.IsNoGameOverWhenLose,
+                ToonRendering = toon,
+                Encounter = encounter,
+                Money = _inventory.GetTotalMoney(),
+                Items = _inventory.GetAllItems().Select(item => new BattleModel.BattleItem { Id = item.Key, Count = item.Value }).ToList(),
+#if PAL3A
+                Pal3A = new BattleModel.BattlePal3AState
+                {
+                    SpiritWheel = new BattleModel.BattleSpiritWheel { Charges = (int[])_state.SpiritCharges.Clone() },
+                    SpiritWheelUseCount = _state.SpiritWheelUseCount,
+                    NangongAbilitiesEnabled = context.NanGongHuangAbilitiesEnabled,
+                    PengxuTransformEnabled = context.WangPengXuTransformEnabled,
+                    NangongStartsTransformed = context.NanGongHuangStartsTransformed,
+                    PengxuStartsTransformed = context.WangPengXuStartsTransformed,
+                    PreserveLiaoRiLosses = context.PreserveLiaoRiLosses,
+                    HpLoss = context.LiaoRiHpBonus,
+                    MpLoss = context.LiaoRiMpBonus,
+                },
+#endif
+            };
+
+            var treasure = new Dictionary<int, int>(_state.TreasureUses);
+            foreach (BattleModel.BattleItem item in scenario.Items)
+                if (BattleModel.BattleSpecialRules.IsTreasure(BattleData.Variant, item.Id))
+                    treasure.TryAdd(item.Id, 3);
+            scenario.TreasureUses = treasure.Select(item => new BattleModel.BattleItem { Id = item.Key, Count = item.Value }).ToList();
+
+            IEnumerable<PlayerActorId> party = _team.GetActorsInTeam();
+            PlayerActorId leader = (PlayerActorId)context.PlayerActorId;
+            if (!_team.IsActorInTeam(leader) && ActorConstants.MainActorCombatActorIdMap.ContainsKey(leader))
+                party = party.Prepend(leader);
+            BattleModel.BattleSlot[] usedSlots = party.Where(_team.IsActorInTeam)
+                .Select(actor => (BattleModel.BattleSlot)_team.GetFormationPosition(actor)).ToArray();
+            foreach (PlayerActorId actor in party)
+            {
+                BattleModel.BattleSlot slot = _team.IsActorInTeam(actor)
+                    ? (BattleModel.BattleSlot)_team.GetFormationPosition(actor)
+                    : Enum.GetValues(typeof(BattleModel.BattleSlot)).Cast<BattleModel.BattleSlot>().First(slot => !usedSlots.Contains(slot));
+                scenario.Participants.Add(CreateAlly(data, actor, slot));
+            }
+
+            for (int slot = 0; slot < context.EnemyIds.Length; slot++)
+            {
+                uint id = context.EnemyIds[slot];
+                if (id == 0)
+                    continue;
+                BattleModel.BattleParticipant enemy = data.CreateParticipant(checked((int)id),
+                    BattleModel.BattleSide.Enemy, (BattleModel.BattleSlot)slot);
+                enemy.InstanceId = $"enemy:{slot}";
+                scenario.Participants.Add(enemy);
+            }
+            return scenario;
+        }
+
+        private static BattleModel.BattleEncounter ResolveEncounter(BattleContext context, ref int seed)
+        {
+            if (context.IsScriptTriggeredBattle)
+                return BattleModel.BattleEncounter.Normal;
+
+            BattleModel.BattleEncounter ambush = context.MeetType switch
+            {
+                MeetType.PlayerChasingEnemy => BattleModel.BattleEncounter.AllyAmbush,
+                MeetType.EnemyChasingPlayer => BattleModel.BattleEncounter.EnemyAmbush,
+                _ => BattleModel.BattleEncounter.Normal
+            };
+            if (ambush == BattleModel.BattleEncounter.Normal)
+                return ambush;
+
+            var random = new BattleModel.BattleRandom(seed, BattleData.Variant);
+            bool succeeds = random.Probability(50);
+            // The battle starts from the same random stream after the sneak attack roll.
+            seed = unchecked((int)random.State);
+            return succeeds ? ambush : BattleModel.BattleEncounter.Normal;
+        }
+
+        private BattleModel.BattleParticipant CreateAlly(BattleData data, PlayerActorId id, BattleModel.BattleSlot slot)
+        {
+            int actorId = (int)id;
+            BattleModel.BattleParticipant actor = data.CreateParticipant(ActorConstants.MainActorCombatActorIdMap[id],
+                BattleModel.BattleSide.Ally, slot);
+            actor.InstanceId = $"party:{actorId}";
+            actor.Level = _actors.GetLevel(actorId);
+            actor.Experience = _actors.GetExperience(actorId);
+            actor.Love = Math.Clamp(_favor.GetFavorByActor(actorId), 0, 999);
+            actor.Equipment = Enumerable.Range(0, 6).Select(slotIndex => _actors.GetEquipment(actorId, (EquipmentSlot)slotIndex)).ToArray();
+            actor.UsesNativeDefaultWeapon = false;
+            actor.AttributeSource = BattleModel.BattleAttributeSource.ExplicitEffective;
+            actor.Skills = _actors.CaptureBattleSkills(actorId);
+            actor.MagicSword = null;
+            BattleModel.BattleMagicSwordSnapshot cultivation = null;
+#if PAL3
+            cultivation = _state.MagicSword.Capture();
+            if (actorId == 0 && actor.Equipment[0] is 0 or BattleModel.BattleMagicSwordRules.WeaponId)
+                actor.MagicSword = _state.MagicSword.Copy();
+#endif
+            actor = BattleModel.BattleLoadoutRules.Prepare(BattleData.Variant, actor);
+            actor.Attributes = _actors.GetBattleAttributes(actorId, actor, cultivation);
+            actor.Vitals = _actors.GetCurrentAttributes(actorId).Take(3)
+                .Select((value, index) => Math.Clamp(value, 0, actor.Attributes[index])).ToArray();
+            return actor;
+        }
+
+        internal void SkipEncounter() => _state.LastOutcome = EncounterOutcome.Victory;
+
+        internal void ApplyAiProfiles(BattleModel.BattleSession session)
+        {
+            foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+                if (_state.AiProfiles.TryGetValue(BattleData.PlayerIdentity(actor.ActorId), out int profile))
+                    session.SetAiProfile(actor.Id, profile);
+        }
+
+        internal void Settle(BattleModel.BattleSession session)
+        {
+            BattleModel.BattleResult result = session.Result;
+            if (result.Status != BattleModel.BattleSessionStatus.Completed)
+                return;
+
+            var items = result.Items.Where(item => item.Count > 0).ToDictionary(item => item.Id, item => item.Count);
+            var treasureUses = result.TreasureUses.ToDictionary(item => item.Id, item => item.Count);
+            bool writeActorProgress = result.Escaped || result.Winner == BattleModel.BattleSide.Ally;
+            var formation = new Dictionary<int, int>();
+            foreach (BattleModel.BattleActorSnapshot actor in result.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+            {
+                int identity = BattleData.PlayerIdentity(actor.ActorId);
+                // Both released defeat paths write back formation configuration while
+                // leaving the party's pre-battle HP, MP, SP, EXP, skills and favor intact.
+                if (writeActorProgress)
+                {
+                    int startFavor = Math.Clamp(_favor.GetFavorByActor(identity), 0, 999);
+                    _actors.SettleBattleActor(identity, actor);
+                    _favor.ApplyBattleFavor(identity, startFavor, actor.Love);
+                }
+                _state.AiProfiles[identity] = session.GetAiProfile(actor.Id);
+                if (_team.IsActorInTeam((PlayerActorId)identity))
+                    formation.Add(identity, (int)actor.Slot);
+            }
+            _team.RestoreFormation(formation);
+            _inventory.RestoreInventory(writeActorProgress ? result.MoneyAfter : result.MoneyBefore, items);
+            _state.TreasureUses = treasureUses;
+            _state.LastOutcome = result.Escaped ? EncounterOutcome.Escaped :
+                result.Winner == BattleModel.BattleSide.Ally ? EncounterOutcome.Victory : EncounterOutcome.Defeat;
+
+#if PAL3
+            if (writeActorProgress && result.MagicSwords.TryGetValue("party:0", out BattleModel.BattleMagicSwordSnapshot sword))
+                _state.MagicSword.Energy = sword.Energy;
+#elif PAL3A
+            _state.SpiritCharges = result.Pal3A.SpiritWheel.Charges.ToArray();
+            _state.SpiritWheelUseCount = result.Pal3A.SpiritWheelUseCount;
+#endif
+        }
+    }
+}

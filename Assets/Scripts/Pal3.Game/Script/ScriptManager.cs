@@ -21,6 +21,7 @@ namespace Pal3.Game.Script
     using GameSystems.Inventory;
     using GameSystems.Team;
     using Patcher;
+    using Waiter;
 
     public sealed class ScriptManager : IDisposable,
         ICommandExecutor<ScriptExecuteCommand>,
@@ -44,6 +45,11 @@ namespace Pal3.Game.Script
         private PalScriptRunner _executingScript;
         private ICommand _executingCommand;
         private int _generation;
+
+        internal Func<bool> SuspendUpdates
+        {
+            get; set;
+        }
 
         public ScriptManager(GameResourceProvider resourceProvider,
             UserVariableManager userVariableStore,
@@ -166,6 +172,9 @@ namespace Pal3.Game.Script
 
         public void Update(float deltaTime)
         {
+            if (SuspendUpdates?.Invoke() == true)
+                return;
+
             // A previous update may have been interrupted by a command/notification
             // exception. Completed runners still in the running list are collected
             // again below; never carry over a partially processed completion batch.
@@ -182,12 +191,18 @@ namespace Pal3.Game.Script
             {
                 PalScriptRunner script = _runningScripts[i];
                 bool running = script.Update(deltaTime);
-                // A command can reset the game during this update. All old script
-                // instances have been disposed; do not emit completion notifications.
+                // A command can remove and dispose runners during this update.
                 if (generation != _generation) return;
                 if (!running)
                 {
                     _finishedScripts.Add(script);
+                }
+                if (SuspendUpdates?.Invoke() == true)
+                {
+                    // Completed runners remain in _runningScripts. Deliver their
+                    // notifications and the pending scene-script flush after combat.
+                    _finishedScripts.Clear();
+                    return;
                 }
             }
 
@@ -195,8 +210,7 @@ namespace Pal3.Game.Script
             {
                 PalScriptRunner finishedScript = _finishedScripts[i];
                 _runningScripts.Remove(finishedScript);
-                finishedScript.OnCommandExecutionRequested -= OnCommandExecutionRequested;
-                finishedScript.Dispose();
+                DisposeRunner(finishedScript);
 
                 EngineLogger.Log($"Script [{finishedScript.ScriptId} " +
                           $"{finishedScript.ScriptDescription}] finished running");
@@ -265,22 +279,67 @@ namespace Pal3.Game.Script
             _currentSceFile = null;
         }
 
+        internal void CancelPendingSceneScript(uint scriptId)
+        {
+            int pendingCount = _pendingScripts.Count;
+            PalScriptRunner canceled = null;
+            for (int i = 0; i < pendingCount; i++)
+            {
+                PalScriptRunner script = _pendingScripts.Dequeue();
+                if (script.ScriptId == scriptId && script.ScriptType == PalScriptType.Scene)
+                    canceled = script;
+                else
+                    _pendingScripts.Enqueue(script);
+            }
+
+            if (canceled != null)
+            {
+                DisposeRunner(canceled);
+                NotifyScriptCanceled(canceled);
+            }
+        }
+
+        internal void CancelScriptsWaitingFor(IScriptRunnerWaiter waiter)
+        {
+            // Capture synchronous callers before disposing any runner, which clears its call link.
+            PalScriptRunner[] canceled = _runningScripts.Where(script => script.IsWaitingFor(waiter)).ToArray();
+            if (canceled.Length == 0)
+                return;
+
+            _generation++;
+            foreach (PalScriptRunner script in canceled)
+            {
+                _runningScripts.Remove(script);
+                _finishedScripts.Remove(script);
+                DisposeRunner(script);
+            }
+
+            foreach (PalScriptRunner script in canceled)
+                NotifyScriptCanceled(script);
+        }
+
+        private void NotifyScriptCanceled(PalScriptRunner script)
+        {
+            _executeCommand(new ScriptFinishedRunningNotification(script.ScriptId, script.ScriptType,
+                isCanceled: true));
+        }
+
+        private void DisposeRunner(PalScriptRunner script)
+        {
+            script.OnCommandExecutionRequested -= OnCommandExecutionRequested;
+            script.Dispose();
+        }
+
         private void ClearScripts()
         {
             _generation++;
             _pendingSceneScriptExecution = false;
 
             foreach (PalScriptRunner script in _pendingScripts)
-            {
-                script.OnCommandExecutionRequested -= OnCommandExecutionRequested;
-                script.Dispose();
-            }
+                DisposeRunner(script);
 
             foreach (PalScriptRunner script in _runningScripts)
-            {
-                script.OnCommandExecutionRequested -= OnCommandExecutionRequested;
-                script.Dispose();
-            }
+                DisposeRunner(script);
 
             _pendingScripts.Clear();
             _runningScripts.Clear();

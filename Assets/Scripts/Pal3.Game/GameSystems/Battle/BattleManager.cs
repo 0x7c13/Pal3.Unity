@@ -6,254 +6,217 @@
 namespace Pal3.Game.GameSystems.Battle
 {
     using System;
-    using System.Collections.Generic;
-    using Camera;
-    using Command;
-    using Command.Extensions;
-    using Core.Command;
-    using Core.Command.SceCommands;
-    using Core.Contract.Constants;
-    using Core.Contract.Enums;
-    using Core.DataReader.Gdb;
-    using Core.DataReader.Ini;
-    using Core.Primitives;
-    using Core.Utilities;
+    using Audio;
+    using BattleEditor;
     using Data;
-    using Engine.Core.Abstraction;
-    using Engine.Extensions;
-    using Engine.Services;
+    using Engine.Logging;
     using Game.Scene;
-    using Scene;
-    using Team;
-    using UnityEngine.InputSystem;
+    using Settings;
+    using Game.State;
+    using UnityEngine;
+    using BattleModel = global::Pal3.Battle;
 
-    using Quaternion = UnityEngine.Quaternion;
-    using Vector3 = UnityEngine.Vector3;
-
-    public sealed class BattleResult
+    public sealed class BattleManager : IDisposable
     {
-        public bool IsPlayerWin
+        private readonly GameResourceProvider _resources;
+        private readonly SceneManager _scenes;
+        private readonly AudioManager _audio;
+        private readonly GameSettings _settings;
+        private readonly BattleProgress _progress;
+        private readonly GameStateManager _gameState;
+        private BattleData _data;
+        private BattleAnimationCatalog _animations;
+        private BattlePreview _view;
+        private BattleGameOverlay _overlay;
+        private BattleModel.BattleResultPresentation _results;
+        private double _resultTime;
+        private BattleContext _context;
+        private GameScene _overworld;
+        private bool _gameOverConfirmed;
+        private bool _finishedRaised;
+
+        public event Action<BattleContext, BattleModel.BattleResult> OnBattleFinished;
+
+        public BattleModel.BattleSession Session
         {
-            get; set;
+            get; private set;
         }
 
-        public BattleContext BattleContext
+        internal BattleProgress Progress => _progress;
+
+        internal BattleManager(GameResourceProvider resources, SceneManager scenes, AudioManager audio,
+            GameSettings settings, GameStateManager gameState, BattleProgress progress)
         {
-            get; set;
-        }
-    }
-
-    public sealed class BattleManager
-    {
-        public event EventHandler<BattleResult> OnBattleFinished;
-
-        private const string COMBAT_CAMERA_CONFIG_FILE_NAME = "cbCam.ini";
-        private const float COMBAT_CAMERA_DEFAULT_FOV = 39f;
-
-        private readonly TeamManager _teamManager;
-        private readonly SceneManager _sceneManager;
-        private readonly CameraManager _cameraManager;
-
-        private readonly IDictionary<int, CombatActorInfo> _battleActorInfos;
-        private readonly CombatCameraConfigFile _battleCameraConfigFile;
-
-        private Vector3 _cameraPositionBeforeBattle;
-        private Quaternion _cameraRotationBeforeBattle;
-        private float _cameraFovBeforeBattle;
-
-        private BattleScene _battleScene;
-        private BattleContext _currentBattleContext;
-
-        public BattleManager(GameResourceProvider resourceProvider,
-            TeamManager teamManager,
-            CameraManager cameraManager,
-            SceneManager sceneManager)
-        {
-            Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
-            _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
-            _cameraManager = Requires.IsNotNull(cameraManager, nameof(cameraManager));
-            _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
-
-            _battleActorInfos = resourceProvider.GetCombatActorInfos();
-            _battleCameraConfigFile = resourceProvider.GetGameResourceFile<CombatCameraConfigFile>(
-                FileConstants.DataScriptFolderVirtualPath + COMBAT_CAMERA_CONFIG_FILE_NAME);
+            _resources = resources;
+            _scenes = scenes;
+            _audio = audio;
+            _settings = settings;
+            _gameState = gameState;
+            _progress = progress;
         }
 
-        public void EnterBattle(BattleContext combatContext)
+        internal void EnterBattle(BattleContext context, bool replacesScriptMusic)
         {
-            _currentBattleContext = combatContext;
+            if (_context != null)
+                throw new InvalidOperationException("A battle is already active.");
 
-            _cameraManager.GetCameraTransform().GetPositionAndRotation(out _cameraPositionBeforeBattle,
-                out _cameraRotationBeforeBattle);
-
-            _cameraFovBeforeBattle = _cameraManager.GetFieldOfView();
-
-            string previousMusic = Engine.Services.ServiceLocator.Instance.Get<Audio.AudioManager>().GetCurrentScriptMusic();
+            _data ??= BattleData.OpenRuntime(_resources.DataRoot, _resources.Codepage);
+            BattleModel.BattleScenario scenario = _progress.CreateScenario(_data, context,
+                _resources.GetMaterialManager().UsesToonRendering);
+            BattleModel.BattleSetup setup = _data.Capture(scenario, forBattle: true);
+            BattleModel.BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
+            var animations = new BattleAnimationCatalog(_data, setup, definitions);
+            var view = new BattlePreview(_data, setup, scenario.Music, manualAudioUpdate: true);
             try
             {
-                if (!string.IsNullOrEmpty(combatContext.BattleMusicName))
-                {
-                    Pal3.Instance.Execute(new PlayScriptMusicCommand(combatContext.BattleMusicName, -1));
-                }
+                var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects);
+                view.BindBattle(session, animations);
+                _progress.ApplyAiProfiles(session);
+                view.ApplyBattle(session, animations);
+                view.Audio.SetUserMusicGain(_settings.MusicVolume);
+                view.Audio.SetSfxGain(_settings.SfxVolume);
+                _overworld = _scenes.GetCurrentScene();
+                _scenes.SuspendOverworldForBattle(_overworld);
+                view.Audio.PlaybackEnabled = true;
+                view.Effects.AudioPlaybackEnabled = true;
+                _view = view;
+                _animations = animations;
+                _context = context;
+                Session = session;
 
-                _battleScene = _sceneManager.LoadBattleScene(combatContext.BattleSceneName);
-
-                Dictionary<ElementPosition, CombatActorInfo> combatActors = new();
-                Dictionary<ElementPosition, (string Model, string Texture)> weapons = new();
-
-                PlayerProgressManager progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
-                foreach (PlayerActorId playerActorId in _teamManager.GetActorsInTeam())
-                {
-                    int combatActorId = ActorConstants.MainActorCombatActorIdMap[playerActorId];
-                    CombatActorInfo info = CopyActorInfo(_battleActorInfos[combatActorId]);
-                    info.Level = progress.GetLevel((int)playerActorId);
-                    info.Experience = progress.GetExperience((int)playerActorId);
-                    int[] values = progress.GetCurrentAttributes((int)playerActorId);
-                    for (int i = 0; i < values.Length; i++)
-                        info.AttributeValues[(ActorAttributeType)i] = values[i];
-#if PAL3A
-                    if (playerActorId == PlayerActorId.NanGongHuang && combatContext.NanGongHuangStartsTransformed)
-                        info.ModelId = ActorConstants.NanGongHuangWolfModeActorName;
-                    if (playerActorId == PlayerActorId.WangPengXu && combatContext.WangPengXuStartsTransformed)
-                    {
-                        info.ModelId = "106";
-                        info.AttributeValues[ActorAttributeType.Hp] = 400;
-                        info.AttributeValues[ActorAttributeType.Defense] *= 2;
-                    }
-#endif
-                    ElementPosition position = _teamManager.GetFormationPosition(playerActorId);
-                    combatActors[position] = info;
-                    if (string.Equals(info.ModelId, combatActorId.ToString(), StringComparison.Ordinal))
-                        weapons[position] = progress.GetWeaponPresentation((int)playerActorId);
-                }
-
-                for (int i = 0; i < combatContext.EnemyIds.Length; i++)
-                {
-                    uint enemyActorId = combatContext.EnemyIds[i];
-                    if (enemyActorId == 0)
-                        continue;
-                    CombatActorInfo info = CopyActorInfo(_battleActorInfos[(int)enemyActorId]);
-#if PAL3A
-                    if (enemyActorId == 722)
-                    {
-                        info.AttributeValues[ActorAttributeType.Hp] = AddAttributeBonus(
-                            info.AttributeValues[ActorAttributeType.Hp], combatContext.LiaoRiHpBonus);
-                        info.AttributeValues[ActorAttributeType.Mp] = AddAttributeBonus(
-                            info.AttributeValues[ActorAttributeType.Mp], combatContext.LiaoRiMpBonus);
-                    }
-#endif
-                    combatActors[(ElementPosition)((int)ElementPosition.EnemyWater + i)] = info;
-                }
-
-                _battleScene.LoadActors(combatActors, combatContext.MeetType, weapons);
-
-                SetCameraPosition(_battleCameraConfigFile.DefaultCamConfigs[0]);
-
-                Pal3.Instance.Execute(new CameraFadeInCommand());
-
-                if (combatContext.MeetType != MeetType.RunningIntoEachOther)
-                {
-                    Pal3.Instance.Execute(new UIDisplayNoteCommand(
-                        combatContext.MeetType == MeetType.PlayerChasingEnemy
-                            ? "偷袭敌方成功！"
-                            : "被敌人偷袭！"));
-                }
+                var display = new GameObject("Battle HUD");
+                _overlay = display.AddComponent<BattleGameOverlay>();
+                _overlay.Bind(this, _data, view);
+                _audio.BeginBattleMusic(!string.IsNullOrWhiteSpace(scenario.Music), replacesScriptMusic);
             }
             catch
             {
-                _sceneManager.UnloadBattleScene();
-                ResetCameraPosition();
-                if (!string.IsNullOrEmpty(combatContext.BattleMusicName))
-                {
-                    if (string.IsNullOrEmpty(previousMusic))
-                        Pal3.Instance.Execute(new StopScriptMusicCommand());
-                    else
-                        Pal3.Instance.Execute(new PlayScriptMusicCommand(previousMusic, -1));
-                }
-                _battleScene = null;
-                _currentBattleContext = null;
+                if (!ReferenceEquals(_view, view))
+                    view.Dispose();
+                ExitBattle();
                 throw;
             }
         }
 
-        private static CombatActorInfo CopyActorInfo(CombatActorInfo info)
+        internal void ExitBattle(bool restoreOverworld = true)
         {
-            info.AttributeValues = new Dictionary<ActorAttributeType, int>(info.AttributeValues);
-            if (info.Type == CombatActorType.MainActor)
-                info.ModelId = info.Id.ToString();
-            return info;
+            GameScene overworld = _overworld;
+            _overworld = null;
+            _context = null;
+            Session = null;
+            _results = null;
+            _finishedRaised = false;
+            _gameOverConfirmed = false;
+            _resultTime = 0;
+            _animations = null;
+            BattlePreview view = _view;
+            _view = null;
+            BattleGameOverlay overlay = _overlay;
+            _overlay = null;
+            try
+            {
+                if (overlay != null)
+                {
+                    overlay.Release();
+                    UnityEngine.Object.Destroy(overlay.gameObject);
+                }
+                view?.Dispose();
+            }
+            finally
+            {
+                if (overworld != null)
+                {
+                    _audio.EndBattleMusic(restoreOverworld);
+                    _scenes.ResumeOverworldAfterBattle(overworld, restoreOverworld);
+                }
+            }
         }
 
-#if PAL3A
-        private static int AddAttributeBonus(int value, int bonus)
+        public void Dispose()
         {
-            return (int)Math.Clamp((long)value + bonus, 0, int.MaxValue);
-        }
-#endif
-
-        public void ExitBattle()
-        {
-            // Stop combat music
-            Pal3.Instance.Execute(new StopScriptMusicCommand());
-            Pal3.Instance.Execute(new CameraFadeInCommand());
-            _sceneManager.UnloadBattleScene();
-            ResetCameraPosition();
-            _battleScene = null;
-            _currentBattleContext = null;
+            ExitBattle(restoreOverworld: false);
+            _data?.Dispose();
+            _data = null;
         }
 
-        private void SetCameraPosition(CombatCameraConfig config)
+        internal bool CanAcceptInput => Session != null && !_gameState.IsDebugging &&
+            _gameState.GetCurrentState() == GameState.Combat;
+
+        internal BattleModel.BattleResultPresentation Results => _results;
+
+        internal bool ShowingGameOver => _results is { Completed: true } && Session.Result.GameOver;
+
+        internal void ConfirmGameOver() => _gameOverConfirmed = true;
+
+        internal bool SkipResultStep()
         {
-            Vector3 cameraPosition = new GameBoxVector3(
-                    config.GameBoxPositionX,
-                    config.GameBoxPositionY,
-                    config.GameBoxPositionZ).ToUnityPosition();
-
-            ITransform cameraTransform = _cameraManager.GetCameraTransform();
-            cameraTransform.Position = cameraPosition;
-            // cameraTransform.Rotation = UnityPrimitivesConvertor.ToUnityQuaternion(
-            //     config.Pitch, config.Yaw, config.Roll);
-            cameraTransform.LookAt(Vector3.zero);
-
-            Pal3.Instance.Execute(new CameraSetFieldOfViewCommand(COMBAT_CAMERA_DEFAULT_FOV));
+            if (_results?.SkipCurrent() != true)
+                return false;
+            ApplyResultPresentation(animate: false);
+            return true;
         }
 
-        private void ResetCameraPosition()
+        private void ApplyResultPresentation(bool animate)
         {
-            _cameraManager.GetCameraTransform().SetPositionAndRotation(_cameraPositionBeforeBattle,
-                _cameraRotationBeforeBattle);
-
-            Pal3.Instance.Execute(new CameraSetFieldOfViewCommand(_cameraFovBeforeBattle));
+            _audio.ApplyBattleResultMusic(_results.MusicGain, _results.MusicStopCount > 0);
+            _view.ApplyResultPresentation(_results, animate);
         }
 
         public void Update(float deltaTime)
         {
-            var keyboard = Keyboard.current;
-            if (keyboard == null || _battleScene == null)
+            if (Session == null || _finishedRaised)
                 return;
 
-            if (keyboard.escapeKey.wasPressedThisFrame)
+            try
             {
-                OnBattleFinished?.Invoke(this, new BattleResult
+                _view.Audio.Update();
+                _view.Audio.SetUserMusicGain(_settings.MusicVolume);
+                _view.Audio.SetSfxGain(_settings.SfxVolume);
+                if (_results != null)
                 {
-                    IsPlayerWin = true,
-                    BattleContext = _currentBattleContext,
-                });
-                return;
+                    _resultTime += Math.Min(deltaTime, 0.25);
+                    while (_resultTime >= BattleModel.BattleSession.StepSeconds && !_results.Completed)
+                    {
+                        _resultTime -= BattleModel.BattleSession.StepSeconds;
+                        _view.PrepareResultBodyPass();
+                        _results.Step();
+                        ApplyResultPresentation(animate: true);
+                    }
+                    if (!_results.Completed)
+                        return;
+                }
+                else
+                {
+                    Session.Advance(Math.Min(deltaTime, 0.25));
+                    _view.ApplyBattle(Session, _animations);
+                    if (Session.Status == BattleModel.BattleSessionStatus.Running)
+                        return;
+                    if (Session.Status == BattleModel.BattleSessionStatus.Completed)
+                    {
+                        _results = new BattleModel.BattleResultPresentation(Session.Variant, Session.Result, Session.Events, _view);
+                        _view.BeginResultPresentation(Session, _animations, _results);
+                        return;
+                    }
+                }
             }
-
-            ElementPosition first = keyboard.ctrlKey.isPressed ? ElementPosition.EnemyWater : ElementPosition.AllyWater;
-            for (var key = Key.F1; key <= Key.F6; key++)
+            catch (Exception exception)
             {
-                if (!keyboard[key].wasPressedThisFrame)
-                    continue;
-
-                var slot = (ElementPosition)((int)first + (int)key - (int)Key.F1);
-                var attacker = _battleScene.GetBattleActorController(slot);
-                if (attacker != null && _battleScene.GetRandomOpponent(slot) is { } target)
-                    attacker.StartCoroutine(attacker.StartNormalAttackAsync(target, _battleScene));
-                return;
+                Session.Fault(exception.Message);
+                EngineLogger.LogException(exception);
             }
+
+            if (ShowingGameOver)
+            {
+                _view.Audio.PlaybackEnabled = false;
+                _audio.MuteOverworldMusic();
+                if (!_gameOverConfirmed)
+                    return;
+            }
+
+            _finishedRaised = true;
+            BattleContext context = _context;
+            BattleModel.BattleResult result = Session.Result;
+            OnBattleFinished?.Invoke(context, result);
         }
     }
 }
