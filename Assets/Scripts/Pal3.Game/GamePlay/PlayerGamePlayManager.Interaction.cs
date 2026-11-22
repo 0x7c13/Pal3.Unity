@@ -93,7 +93,7 @@ namespace Pal3.Game.GamePlay
         {
             if (IsPlayerActorInsideJumpableArea())
             {
-                Pal3.Instance.StartCoroutine(JumpAsync());
+                StartInteraction(JumpAsync());
             }
             else
             {
@@ -111,7 +111,7 @@ namespace Pal3.Game.GamePlay
 
             if (IsPlayerActorInsideJumpableArea())
             {
-                Pal3.Instance.StartCoroutine(JumpAsync());
+                StartInteraction(JumpAsync());
             }
             else
             {

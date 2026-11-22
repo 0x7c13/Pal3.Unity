@@ -7,7 +7,6 @@
 
 namespace Pal3.Game.Scene.SceneObjects
 {
-    using System;
     using System.Collections;
     using Common;
     using Core.Contract.Enums;
@@ -27,6 +26,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private const float WATER_ANIMATION_DURATION = 4f;
 
         private readonly SceneManager _sceneManager;
+        private Tilemap _tilemap;
 
         public WaterSurfaceRoadBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -39,7 +39,11 @@ namespace Pal3.Game.Scene.SceneObjects
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            UpdateTileMapWhenConditionMet(true);
+            if (SceneInfo.IsCity("m09"))
+            {
+                _tilemap = _sceneManager.GetCurrentScene().GetTilemap();
+                _tilemap.MarkFloorTypeAsObstacle(FloorType.Soil, true);
+            }
 
             return sceneObjectGameEntity;
         }
@@ -67,21 +71,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
-            UpdateTileMapWhenConditionMet(false);
+            _tilemap?.MarkFloorTypeAsObstacle(FloorType.Soil, false);
+            _tilemap = null;
             base.Deactivate();
-        }
-
-        // 仙三霹雳堂水面机关对TileMap地砖通过性的特殊处理:
-        // * 当水面机关开启之前，需要将地砖类型为土壤的地砖设置为不可通过
-        // * 当水面机关开启之后，需要将地砖类型为土壤的地砖设置为可通过
-        private void UpdateTileMapWhenConditionMet(bool setSoilFloorAsObstacle)
-        {
-            if (SceneInfo.IsCity("m09"))
-            {
-                _sceneManager.GetCurrentScene()
-                    .GetTilemap()
-                    .MarkFloorTypeAsObstacle(FloorType.Soil, setSoilFloorAsObstacle);
-            }
         }
     }
 }

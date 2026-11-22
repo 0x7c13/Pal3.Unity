@@ -9,7 +9,6 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
-    using Command;
     using Command.Extensions;
     using Constants;
     using Core.Command.SceCommands;
@@ -23,7 +22,6 @@ namespace Pal3.Game.Tests
     using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
-    using State;
 
     public sealed class PlayerProgressTests
     {
@@ -293,20 +291,14 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetExperience(0), Is.EqualTo(int.MaxValue));
         }
 
-        [TestCase("PlayerRestoreProgress 0 invalid-payload")]
-        [TestCase("PlayerRestoreProgress 0 e30=")]
-        [TestCase("PlayerRestoreProgress 0")]
-        [TestCase("PlayerSetProgress 0 15 987654")]
-        [TestCase("TeamSetFormation 0 6")]
-        public void CorruptProgressCommandsAreRejectedBeforeLoading(string invalidLine)
+        [TestCase("invalid-payload")]
+        [TestCase("e30=")]
+        public void CorruptProgressCommandsAreRejectedBeforeUpdatingActor(string payload)
         {
             using var progress = Create(new Dictionary<int, GameItemInfo>());
             progress.Execute(new ActorSetAttributeValueCommand(0, 0, 17));
 
-            string validProgress = CommandExtensions.ToString(progress.GetSaveCommands().Single());
-            const string prefix = "ResetGameState\n \nPlayerSetProgress 0 5 0\nTeamSetFormation 0 5\n";
-            Assert.That(SaveManager.HasValidProgressCommands(prefix + validProgress, progress), Is.True);
-            Assert.That(SaveManager.HasValidProgressCommands(prefix + validProgress + "\n" + invalidLine, progress), Is.False);
+            Assert.Catch(() => progress.Execute(new PlayerRestoreProgressCommand(0, payload)));
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(17));
         }
 

@@ -491,6 +491,8 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_saveManager =
                 new SaveManager(_sceneManager,
+                    _gameResourceProvider,
+                    _gameStateManager,
                     _playerActorManager,
                     _teamManager,
                     _inventoryManager,
@@ -519,7 +521,6 @@ namespace Pal3.Game
                     _playerProgressManager,
                     _inventoryManager,
                     _saveManager,
-                    _informationManager,
                     _mazeSkipper,
                     mainMenuCanvasGroup,
                     menuButtonPrefab,
@@ -647,7 +648,17 @@ namespace Pal3.Game
             if (currentState != GameState.VideoPlaying &&
                 currentState != GameState.Combat)
             {
-                _scriptManager.Update(deltaTime);
+                try
+                {
+                    _scriptManager.Update(deltaTime);
+                }
+                catch (Exception exception)
+                {
+                    if (!_saveManager.TryRecoverFromSceneInitializationFailure(exception))
+                        throw;
+                    return;
+                }
+
                 _dialogueManager.Update(deltaTime);
             }
 
@@ -781,7 +792,7 @@ namespace Pal3.Game
 
         private void PrintCurrentGameStateInCommandsForm()
         {
-            IList<ICommand> commands = _saveManager.ConvertCurrentGameStateToCommands(SaveLevel.Minimal);
+            IList<ICommand> commands = _saveManager.BuildStoryJumpCommands();
             string state = commands == null ? null : string.Join('\n', commands.Select(CommandExtensions.ToString).ToList());
             EngineLogger.Log(state + '\n');
         }

@@ -13,7 +13,8 @@ namespace Pal3.Game.State
     using Core.DataReader.Scn;
     using Core.Primitives;
 
-    public sealed class SceneObjectStateOverride
+    [UnityEngine.Scripting.Preserve]
+    public sealed record SceneObjectStateOverride
     {
         // In-game state overrides
         public bool? IsActivated { get; set; }
@@ -28,10 +29,22 @@ namespace Pal3.Game.State
         // Special object states
         #if PAL3
         public int? BidirectionalPushableObjectState { get; set; }
+
+        public bool? StoryAnimationStarted
+        {
+            get; set;
+        }
         #elif PAL3A
         public int? ThreePhaseSwitchPreviousState { get; set; }
         public int? ThreePhaseSwitchCurrentState { get; set; }
+
+        public GameBoxVector3? ThreePhaseBridgeMotionOrigin
+        {
+            get; set;
+        }
         #endif
+
+        internal SceneObjectStateOverride Copy() => this with { };
 
         public ScnObjectInfo ApplyOverrides(ScnObjectInfo objectInfo)
         {
@@ -110,6 +123,30 @@ namespace Pal3.Game.State
         private readonly Dictionary<(string cityName, string sceneName, int objectId), SceneObjectStateOverride>
             _sceneObjectStateOverrides = new ();
 
+        private readonly Dictionary<(string City, string Scene, int Id), bool> _monsters = new();
+
+        internal IEnumerable<SavedSceneMonster> CaptureMonsters()
+        {
+            foreach (var entry in _monsters)
+            {
+                var (city, scene, id) = entry.Key;
+                yield return new SavedSceneMonster { City = city, Scene = scene, Id = id, Active = entry.Value };
+            }
+        }
+
+        internal void RestoreMonsters(IEnumerable<SavedSceneMonster> monsters)
+        {
+            _monsters.Clear();
+            foreach (SavedSceneMonster state in monsters)
+                SetMonsterActivation(state.City, state.Scene, state.Id, state.Active);
+        }
+
+        internal void SetMonsterActivation(string city, string scene, int id, bool active) =>
+            _monsters[(city.ToLowerInvariant(), scene.ToLowerInvariant(), id)] = active;
+
+        internal bool TryGetMonsterActivation(ScnSceneInfo scene, int id, out bool active) =>
+            _monsters.TryGetValue((scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), id), out active);
+
         public SceneStateManager()
         {
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
@@ -125,12 +162,22 @@ namespace Pal3.Game.State
             return _sceneObjectStateOverrides;
         }
 
+        internal void RestoreOverrides(IEnumerable<SavedSceneObject> items)
+        {
+            _sceneObjectStateOverrides.Clear();
+            foreach (SavedSceneObject item in items)
+            {
+                var key = (item.City.ToLowerInvariant(), item.Scene.ToLowerInvariant(), item.Id);
+                _sceneObjectStateOverrides.Add(key, item.State.Copy());
+            }
+        }
+
         public bool TryGetSceneObjectStateOverride(string cityName,
             string sceneName,
             int objectId,
             out SceneObjectStateOverride stateOverride)
         {
-            (string, string, int objectId) key = (cityName.ToLower(), sceneName.ToLower(), objectId);
+            (string, string, int objectId) key = (cityName.ToLowerInvariant(), sceneName.ToLowerInvariant(), objectId);
             if (_sceneObjectStateOverrides.TryGetValue(key, out SceneObjectStateOverride objectStateOverride))
             {
                 stateOverride = objectStateOverride;
@@ -150,35 +197,35 @@ namespace Pal3.Game.State
 
         public void Execute(SceneSaveGlobalObjectActivationStateCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].IsActivated = command.IsActivated;
         }
 
         public void Execute(SceneSaveGlobalObjectSwitchStateCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].SwitchState = command.SwitchState;
         }
 
         public void Execute(SceneSaveGlobalObjectTimesCountCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].TimesCount = command.TimesCount;
         }
 
         public void Execute(SceneSaveGlobalObjectLayerIndexCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].LayerIndex = command.LayerIndex;
         }
 
         public void Execute(SceneSaveGlobalObjectPositionCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].GameBoxPosition =
                 new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition, command.GameBoxZPosition);
@@ -186,22 +233,29 @@ namespace Pal3.Game.State
 
         public void Execute(SceneSaveGlobalObjectYRotationCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].GameBoxYRotation = command.GameBoxYRotation;
         }
 
         #if PAL3
+        internal void MarkStoryAnimationStarted(ScnSceneInfo scene, int objectId)
+        {
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            InitKeyIfNotExists(key);
+            _sceneObjectStateOverrides[key].StoryAnimationStarted = true;
+        }
+
         public void Execute(SceneSaveGlobalBidirectionalPushableObjectStateCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].BidirectionalPushableObjectState = command.State;
         }
         #elif PAL3A
         public void Execute(SceneSaveGlobalThreePhaseSwitchStateCommand command)
         {
-            (string, string, int ObjectId) key = (command.CityName.ToLower(), command.SceneName.ToLower(), command.ObjectId);
+            (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].ThreePhaseSwitchPreviousState = command.PreviousState;
             _sceneObjectStateOverrides[key].ThreePhaseSwitchCurrentState = command.CurrentState;
@@ -211,6 +265,7 @@ namespace Pal3.Game.State
         public void Execute(ResetGameStateCommand command)
         {
             _sceneObjectStateOverrides.Clear();
+            _monsters.Clear();
         }
     }
 }

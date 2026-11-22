@@ -28,9 +28,10 @@ namespace Pal3.Game.Actor
             float movementMaxYDifferential,
             float movementMaxYDifferentialCrossLayer,
             float movementMaxYDifferentialCrossPlatform,
-            Func<int, int[], HashSet<Vector2Int>> getAllActiveActorBlockingTilePositions)
+            Func<int, int[], HashSet<Vector2Int>> getAllActiveActorBlockingTilePositions,
+            IGameEntity parent = null)
         {
-            IGameEntity actorGameEntity = GameEntityFactory.Create($"Actor_{actor.Id}_{actor.Name}");
+            IGameEntity actorGameEntity = GameEntityFactory.Create($"Actor_{actor.Id}_{actor.Name}", parent, worldPositionStays: false);
 
             // Attach ScnNpcInfo to the GameEntity for better debuggability
             #if UNITY_EDITOR

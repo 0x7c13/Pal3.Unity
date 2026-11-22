@@ -93,6 +93,13 @@ namespace Pal3.Game.GameSystems.Team
 
         public ElementPosition GetFormationPosition(PlayerActorId actor) => _formation[actor];
 
+        internal void RestoreFormation(Dictionary<int, int> formation)
+        {
+            _formation.Clear();
+            foreach ((int actor, int position) in formation)
+                _formation.Add((PlayerActorId)actor, (ElementPosition)position);
+        }
+
         public bool TrySetFormationPosition(PlayerActorId actor, ElementPosition position)
         {
             if (position is < ElementPosition.AllyWater or > ElementPosition.AllyCenter ||

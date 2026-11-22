@@ -46,7 +46,7 @@ namespace Pal3.Game.GamePlay
 
             if (hitResult.colliderGameEntity.GetComponent<NavMesh>() != null)
             {
-                Pal3.Instance.StartCoroutine(JumpAsync(hitResult.hitPoint));
+                StartInteraction(JumpAsync(hitResult.hitPoint));
             }
         }
 

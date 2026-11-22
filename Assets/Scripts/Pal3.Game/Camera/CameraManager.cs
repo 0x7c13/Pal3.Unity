@@ -116,6 +116,7 @@ namespace Pal3.Game.Camera
 
         private int _cameraAnimationsInProgress;
         private CancellationTokenSource _asyncCameraAnimationCts = new ();
+        private CancellationTokenSource _scriptCameraAnimationCts = new();
         private CancellationTokenSource _cameraFadeAnimationCts = new ();
 
         private Quaternion? _initRotationOnSceneLoad = null;
@@ -310,14 +311,15 @@ namespace Pal3.Game.Camera
             _cameraTransform.LookAt(_actualLookAtPoint + yOffset);
         }
 
-        private static float HorizontalToVerticalFov(float horizontalFov, float aspect)
+        internal static float HorizontalToVerticalFov(float horizontalFov, float aspect)
         {
             const float rad2Deg = 57.29578f;
             const float deg2Rad = 0.017453292f;
             return rad2Deg * 2 * MathF.Atan(MathF.Tan((horizontalFov * deg2Rad) / 2f) / aspect);
         }
 
-        private IEnumerator ShakeAsync(float duration, float amplitude, Action onFinished = null)
+        private IEnumerator ShakeAsync(float duration, float amplitude, Action onFinished,
+            CancellationToken cancellationToken)
         {
             _cameraAnimationsInProgress++;
             try
@@ -325,7 +327,8 @@ namespace Pal3.Game.Camera
                 yield return _cameraTransform.ShakeAsync(duration,
                     amplitude / 5f,
                     amplitude,  // More amplitude on y-axis
-                    amplitude / 5f);
+                    amplitude / 5f,
+                    cancellationToken);
             }
             finally
             {
@@ -514,7 +517,8 @@ namespace Pal3.Game.Camera
             _shouldResetVelocity = true;
         }
 
-        private void ApplyDefaultSettings(int transformOption, Quaternion? initRotation = null)
+        private void ApplyDefaultSettings(int transformOption, Quaternion? initRotation = null,
+            float? distance = null, float? fieldOfView = null)
         {
             _currentAppliedDefaultTransformOption = transformOption;
 
@@ -549,15 +553,28 @@ namespace Pal3.Game.Camera
 
             Quaternion cameraRotation = initRotation ?? DefaultCameraRotations[transformOption];
 
-            _camera.fieldOfView = cameraFov;
+            _camera.fieldOfView = fieldOfView ?? cameraFov;
 
             Vector3 yOffset = new (0f, _lookAtPointYOffset, 0f);
 
             Vector3 cameraFacingDirection = (cameraRotation * Vector3.forward).normalized;
-            Vector3 cameraPosition = _lastLookAtPoint + cameraFacingDirection * -cameraDistance + yOffset;
+            Vector3 cameraPosition = _lastLookAtPoint - cameraFacingDirection * (distance ?? cameraDistance) + yOffset;
 
             _cameraTransform.SetPositionAndRotation(cameraPosition, cameraRotation);
             _cameraOffset = cameraPosition - _lastLookAtPoint;
+        }
+
+        internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
+
+        internal void RestoreCheckpointView(Vector3 playerPosition, Vector3 rotation, int transformOption,
+            float? distance, float? fieldOfView)
+        {
+            _asyncCameraAnimationCts.Cancel();
+            if (_cameraFollowPlayer)
+                _lastLookAtPoint = playerPosition;
+
+            ApplyDefaultSettings(transformOption, Quaternion.Euler(rotation), distance, fieldOfView);
+            _shouldResetVelocity = true;
         }
 
         public float GetFieldOfView()
@@ -618,7 +635,8 @@ namespace Pal3.Game.Camera
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
             Pal3.Instance.StartCoroutine(ShakeAsync(command.Duration,
                 command.Amplitude.ToUnityDistance(),
-                () => waiter.CancelWait()));
+                () => waiter.CancelWait(),
+                _scriptCameraAnimationCts.Token));
         }
 
         public void Execute(CameraOrbitCommand command)
@@ -640,7 +658,7 @@ namespace Pal3.Game.Camera
             Quaternion rotation = UnityPrimitivesConvertor.ToUnityQuaternion(command.Pitch, command.Yaw, 0f);
             Pal3.Instance.StartCoroutine(OrbitAsync(rotation, command.Duration,
                 (AnimationCurveType)command.CurveType, 0f, () => waiter?.CancelWait(),
-                synchronous ? default : _asyncCameraAnimationCts.Token));
+                synchronous ? _scriptCameraAnimationCts.Token : _asyncCameraAnimationCts.Token));
         }
 
         #if PAL3A
@@ -682,7 +700,8 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.StartCoroutine(RotateAsync(rotation,
                     command.Duration,
                     (AnimationCurveType)command.CurveType,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             #if PAL3A
             else
@@ -766,7 +785,8 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.StartCoroutine(PushAsync(distance,
                     command.Duration,
                     (AnimationCurveType)command.CurveType,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             #if PAL3A
             else
@@ -801,7 +821,8 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.StartCoroutine(MoveAsync(position,
                     command.Duration,
                     (AnimationCurveType)command.CurveType,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             #if PAL3A
             else
@@ -916,8 +937,13 @@ namespace Pal3.Game.Camera
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;
             #endif
-            if (!_asyncCameraAnimationCts.IsCancellationRequested) _asyncCameraAnimationCts.Cancel();
+            _asyncCameraAnimationCts.Cancel();
+            _scriptCameraAnimationCts.Cancel();
+            _scriptCameraAnimationCts.Dispose();
+            _scriptCameraAnimationCts = new CancellationTokenSource();
+            _cameraFadeAnimationCts.Cancel();
 
+            _lookAtGameEntity = null;
             _curtainImage.color = Color.black;
             _currentAppliedDefaultTransformOption = 0;
             _initTransformOptionOnSceneLoad = null;
@@ -948,7 +974,8 @@ namespace Pal3.Game.Camera
                     command.Duration,
                     (AnimationCurveType)command.CurveType,
                     distanceDelta,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             else
             {
@@ -980,7 +1007,8 @@ namespace Pal3.Game.Camera
                     command.Duration,
                     (AnimationCurveType)command.CurveType,
                     distanceDelta,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             else
             {
@@ -1014,7 +1042,8 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.StartCoroutine(MoveAsync(position,
                     duration,
                     AnimationCurveType.Sine,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             else
             {
@@ -1044,7 +1073,8 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.StartCoroutine(MoveAsync(position,
                     command.Duration,
                     AnimationCurveType.Sine,
-                    () => waiter.CancelWait()));
+                    () => waiter.CancelWait(),
+                    _scriptCameraAnimationCts.Token));
             }
             else
             {

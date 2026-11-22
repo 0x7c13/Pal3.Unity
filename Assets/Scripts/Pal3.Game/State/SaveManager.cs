@@ -7,7 +7,6 @@ namespace Pal3.Game.State
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using System.Linq;
     using Actor;
     using Actor.Controllers;
@@ -33,7 +32,6 @@ namespace Pal3.Game.State
     using GameSystems.Favor;
     using GameSystems.Inventory;
     using GameSystems.Team;
-    using IngameDebugConsole;
     using Scene;
     using Script;
 
@@ -44,31 +42,27 @@ namespace Pal3.Game.State
     using Quaternion = UnityEngine.Quaternion;
     using Vector3 = UnityEngine.Vector3;
 
-    public enum SaveLevel
-    {
-        Minimal = 0,
-        Full
-    }
-
-    public sealed class SaveManager : IDisposable,
+    public sealed partial class SaveManager : IDisposable,
         ICommandExecutor<GameStateChangedNotification>,
-        ICommandExecutor<GameSwitchToMainMenuCommand>
+        ICommandExecutor<GameSwitchToMainMenuCommand>,
+        ICommandExecutor<ResetGameStateCommand>
     {
         public const int AutoSaveSlotIndex = 0;
         public bool IsAutoSaveEnabled { get; set; } = false;
 
-        private const string SAVE_FILE_FORMAT = "slot_{0}_v2.txt";
-        private const string SAVE_FOLDER_NAME = "Saves";
         private const float AUTO_SAVE_MIN_DURATION = 120f; // 2 minutes
 
         private readonly SceneManager _sceneManager;
+        private readonly Data.GameResourceProvider _resources;
+        private readonly GameStateManager _gameStateManager;
+        private readonly SaveSlotStore _slots;
         private readonly PlayerActorManager _playerActorManager;
         private readonly TeamManager _teamManager;
         private readonly InventoryManager _inventoryManager;
         private readonly PlayerProgressManager _playerProgress;
         private readonly SceneStateManager _sceneStateManager;
         private readonly WorldMapManager _worldMapManager;
-        private readonly IUserVariableStore<ushort, int> _userVariableStore;
+        private readonly UserVariableManager _userVariableStore;
         private readonly ScriptManager _scriptManager;
         private readonly FavorManager _favorManager;
         #if PAL3A
@@ -81,13 +75,15 @@ namespace Pal3.Game.State
         private double _lastAutoSaveTime = -AUTO_SAVE_MIN_DURATION;
 
         public SaveManager(SceneManager sceneManager,
+            Data.GameResourceProvider resources,
+            GameStateManager gameStateManager,
             PlayerActorManager playerActorManager,
             TeamManager teamManager,
             InventoryManager inventoryManager,
             PlayerProgressManager playerProgress,
             SceneStateManager sceneStateManager,
             WorldMapManager worldMapManager,
-            IUserVariableStore<ushort, int> userVariableStore,
+            UserVariableManager userVariableStore,
             ScriptManager scriptManager,
             FavorManager favorManager,
             #if PAL3A
@@ -98,6 +94,9 @@ namespace Pal3.Game.State
             PostProcessManager postProcessManager)
         {
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
+            _resources = Requires.IsNotNull(resources, nameof(resources));
+            _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
+            _slots = new SaveSlotStore(System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "Saves"));
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
             _inventoryManager = Requires.IsNotNull(inventoryManager, nameof(inventoryManager));
@@ -114,12 +113,6 @@ namespace Pal3.Game.State
             _audioManager = Requires.IsNotNull(audioManager, nameof(audioManager));
             _postProcessManager = Requires.IsNotNull(postProcessManager, nameof(postProcessManager));
 
-            string saveFolder = GetSaveFolderPath();
-            if (!Directory.Exists(saveFolder))
-            {
-                Directory.CreateDirectory(saveFolder);
-            }
-
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -128,100 +121,7 @@ namespace Pal3.Game.State
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        private string GetSaveFolderPath()
-        {
-            return UnityEngine.Application.persistentDataPath + Path.DirectorySeparatorChar + SAVE_FOLDER_NAME;
-        }
-
-        private string GetSaveFilePath(int slotIndex)
-        {
-            return GetSaveFolderPath() + Path.DirectorySeparatorChar + string.Format(SAVE_FILE_FORMAT, slotIndex);
-        }
-
-        public bool SaveSlotExists(int slotIndex)
-        {
-            return File.Exists(GetSaveFilePath(slotIndex));
-        }
-
-        public DateTime GetSaveSlotLastWriteTime(int slotIndex)
-        {
-            return File.GetLastWriteTime(GetSaveFilePath(slotIndex));
-        }
-
-        public bool SaveGameStateToSlot(int slotIndex, IList<ICommand> stateCommands)
-        {
-            string saveFilePath = GetSaveFilePath(slotIndex);
-            try
-            {
-                File.WriteAllText(saveFilePath, string.Join('\n', stateCommands.Select(CommandExtensions.ToString).ToList()));
-                EngineLogger.Log($"Game state saved to: {saveFilePath}");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                EngineLogger.LogException(ex);
-                return false;
-            }
-        }
-
-        public string LoadFromSaveSlot(int slotIndex)
-        {
-            if (!SaveSlotExists(slotIndex))
-                return null;
-
-            try
-            {
-                string content = File.ReadAllText(GetSaveFilePath(slotIndex));
-                return HasValidProgressCommands(content, _playerProgress) ? content : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                EngineLogger.LogWarning($"Unable to read save slot {slotIndex}: {ex.Message}");
-                return null;
-            }
-        }
-
-        internal static bool HasValidProgressCommands(string content, PlayerProgressManager progress)
-        {
-            if (string.IsNullOrWhiteSpace(content))
-                return false;
-
-            var arguments = new List<string>();
-            foreach (string line in content.Split('\n'))
-            {
-                arguments.Clear();
-                DebugLogConsole.FetchArgumentsFromCommand(line.Trim(), arguments);
-                if (arguments.Count == 0)
-                    continue;
-
-                // Progress commands must be checked before the first saved command clears the live game.
-                string name = arguments[0];
-                if (string.Equals(name, nameof(ConsoleCommands.PlayerRestoreProgress), StringComparison.OrdinalIgnoreCase))
-                {
-                    if (arguments.Count != 3 || !int.TryParse(arguments[1], out int actorId) ||
-                        !progress.IsValidSavedProgress(new PlayerRestoreProgressCommand(actorId, arguments[2])))
-                        return false;
-                }
-                else if (string.Equals(name, nameof(ConsoleCommands.PlayerSetProgress), StringComparison.OrdinalIgnoreCase))
-                {
-                    if (arguments.Count != 4 || !int.TryParse(arguments[1], out int actorId) ||
-                        !int.TryParse(arguments[2], out int level) || !int.TryParse(arguments[3], out int weaponId) ||
-                        !progress.IsValidSavedProgress(new PlayerSetProgressCommand(actorId, level, weaponId)))
-                        return false;
-                }
-                else if (string.Equals(name, nameof(ConsoleCommands.TeamSetFormation), StringComparison.OrdinalIgnoreCase))
-                {
-                    if (arguments.Count != 3 || !int.TryParse(arguments[1], out int actorId) ||
-                        !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actorId) ||
-                        !int.TryParse(arguments[2], out int position) ||
-                        (ElementPosition)position is < ElementPosition.AllyWater or > ElementPosition.AllyCenter)
-                        return false;
-                }
-            }
-            return true;
-        }
-
-        public List<ICommand> ConvertCurrentGameStateToCommands(SaveLevel saveLevel)
+        public List<ICommand> BuildStoryJumpCommands()
         {
             if (_sceneManager.GetCurrentScene() is not { } currentScene) return null;
 
@@ -230,31 +130,14 @@ namespace Pal3.Game.State
             Vector3 playerActorWorldPosition = playerActorMovementController.GetWorldPosition();
             GameBoxVector3 playerActorGameBoxPosition = playerActorMovementController.GetWorldPosition().ToGameBoxPosition();
 
-            IDictionary<ushort, int> variables;
-            if (saveLevel == SaveLevel.Minimal)
-            {
-                variables = new Dictionary<ushort, int>();
-                // Save main story var only
-                variables[ScriptConstants.MainStoryVariableId] =
-                    _userVariableStore.Get(ScriptConstants.MainStoryVariableId);
-            }
-            else
-            {
-                variables = _userVariableStore
-                    .Where(variable => (variable.Key & ScriptConstants.GlobalVariableFlag) != 0)
-                    .ToDictionary(variable => variable.Key, variable => variable.Value);
-            }
-
             ScnSceneInfo currentSceneInfo = currentScene.GetSceneInfo();
 
-            List<ICommand> commands = new ()
+            List<ICommand> commands = new()
             {
-                new ResetGameStateCommand(), // Reset game state at first
+                new ResetGameStateCommand(),
+                new ScriptVarSetValueCommand(ScriptConstants.MainStoryVariableId,
+                    _userVariableStore.Get(ScriptConstants.MainStoryVariableId)),
             };
-
-            // Save global variable(s)
-            commands.AddRange(variables.Select(var =>
-                new ScriptVarSetValueCommand(var.Key, var.Value)));
 
             int currentPlayerActorId = _playerActorManager.GetPlayerActorId();
 
@@ -398,10 +281,10 @@ namespace Pal3.Game.State
             var combatState = ServiceLocator.Instance.Get<GameSystems.Battle.BattleCoordinator>().ScriptState;
             commands.Add(new Pal3ARestoreCombatScriptStateCommand(combatState.Flags, combatState.LostHp, combatState.LostMp));
             // Save Task state
-            commands.AddRange(_taskManager.GetOpenedTasks().
-                Select(openedTask => new TaskOpenCommand(openedTask.Id)));
-            commands.AddRange(_taskManager.GetCompletedTasks().
-                Select(completedTask => new TaskCompleteCommand(completedTask.Id)));
+            commands.AddRange(_taskManager.GetOpenedTaskIds()
+                .Select(id => new TaskOpenCommand(id)));
+            commands.AddRange(_taskManager.GetCompletedTaskIds()
+                .Select(id => new TaskCompleteCommand(id)));
             #endif
 
             // Good to have
@@ -494,9 +377,7 @@ namespace Pal3.Game.State
                 _playerActorManager.IsPlayerActorControlEnabled() &&
                 GameTimeProvider.Instance.RealTimeSinceStartup - _lastAutoSaveTime > AUTO_SAVE_MIN_DURATION)
             {
-                IList<ICommand> gameStateCommands = ConvertCurrentGameStateToCommands(SaveLevel.Full);
-
-                if (SaveGameStateToSlot(AutoSaveSlotIndex, gameStateCommands))
+                if (SaveGameStateToSlot(AutoSaveSlotIndex))
                 {
                     _lastAutoSaveTime = GameTimeProvider.Instance.RealTimeSinceStartup;
                     EngineLogger.LogWarning($"Game state auto-saved to slot {AutoSaveSlotIndex}");

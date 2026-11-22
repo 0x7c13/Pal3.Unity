@@ -31,28 +31,29 @@ namespace Pal3.Game.Scene
             Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down
         };
 
-        private readonly NavFile _navFile;
+        private readonly NavLayer[] _layers;
 
         public Tilemap(NavFile navFile)
         {
-            _navFile = navFile;
+            // Scene mechanisms replace tile arrays without modifying the cached NAV resource.
+            _layers = (NavLayer[])navFile.Layers.Clone();
         }
 
         public int GetLayerCount()
         {
-            return _navFile.Layers.Length;
+            return _layers.Length;
         }
 
         public bool IsTilePositionInsideTileMap(Vector2Int tilePosition, int layerIndex)
         {
-            return tilePosition.x >=0 && tilePosition.x < _navFile.Layers[layerIndex].Width &&
-                   tilePosition.y >=0 && tilePosition.y < _navFile.Layers[layerIndex].Height;
+            return tilePosition.x >= 0 && tilePosition.x < _layers[layerIndex].Width &&
+                   tilePosition.y >= 0 && tilePosition.y < _layers[layerIndex].Height;
         }
 
         public Vector3 GetWorldPosition(Vector2Int tilePosition, int layerIndex)
         {
             bool isInside = IsTilePositionInsideTileMap(tilePosition, layerIndex);
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             GameBoxVector3 position = new(
                 currentLayer.GameBoxMinWorldPosition.X + (tilePosition.x + 1/2f) * NAV_TILE_SIZE,
                 isInside ? GetTile(tilePosition, layerIndex).GameBoxYPosition : 0f,
@@ -63,7 +64,7 @@ namespace Pal3.Game.Scene
         public Vector2Int GetTilePosition(Vector3 position, int layerIndex)
         {
             GameBoxVector3 gameBoxPosition = position.ToGameBoxPosition();
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             return new Vector2Int(
                 (int) ((gameBoxPosition.X - currentLayer.GameBoxMinWorldPosition.X) / NAV_TILE_SIZE),
                 (int) ((gameBoxPosition.Z - currentLayer.GameBoxMinWorldPosition.Z) / NAV_TILE_SIZE));
@@ -86,20 +87,20 @@ namespace Pal3.Game.Scene
 
         private NavTile GetTile(Vector2Int position, int layerIndex)
         {
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             return currentLayer.Tiles[position.x + position.y * currentLayer.Width];
         }
 
         public NavLayer GetLayer(int layerIndex)
         {
-            return _navFile.Layers[layerIndex];
+            return _layers[layerIndex];
         }
 
         public bool IsPositionInsidePortalArea(Vector3 position, int layerIndex)
         {
             Vector2Int tilePosition = GetTilePosition(position, layerIndex);
 
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
 
             foreach (GameBoxRect portalRect in currentLayer.Portals)
             {
@@ -162,7 +163,7 @@ namespace Pal3.Game.Scene
             }
 
             List<Vector2Int> path = new ();
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
 
             bool IsObstacle((int x, int y) position)
             {
@@ -255,13 +256,13 @@ namespace Pal3.Game.Scene
 
         public void MarkFloorTypeAsObstacle(FloorType floorType, bool isObstacle)
         {
-            for (int i = 0; i < _navFile.Layers.Length; i++)
+            for (int i = 0; i < _layers.Length; i++)
             {
-                NavTile[] newTiles = new NavTile[_navFile.Layers[i].Tiles.Length];
+                NavTile[] newTiles = new NavTile[_layers[i].Tiles.Length];
 
-                for (int j = 0; j < _navFile.Layers[i].Tiles.Length; j++)
+                for (int j = 0; j < _layers[i].Tiles.Length; j++)
                 {
-                    NavTile navTile = _navFile.Layers[i].Tiles[j];
+                    NavTile navTile = _layers[i].Tiles[j];
 
                     if (navTile.FloorType == floorType)
                     {
@@ -271,7 +272,7 @@ namespace Pal3.Game.Scene
                     newTiles[j] = navTile;
                 }
 
-                _navFile.Layers[i].Tiles = newTiles;
+                _layers[i].Tiles = newTiles;
             }
         }
 

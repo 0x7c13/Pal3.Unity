@@ -73,6 +73,14 @@ namespace Pal3.Game.GameSystems.Inventory
 
         public bool TryGetItemInfo(int itemId, out GameItemInfo item) => _gameItemInfos.TryGetValue(itemId, out item);
 
+        internal void RestoreInventory(int money, Dictionary<int, int> items)
+        {
+            _money = money;
+            _items.Clear();
+            foreach ((int id, int quantity) in items)
+                _items.Add(id, quantity);
+        }
+
         internal bool TryAdd(int itemId, int count)
         {
             if (itemId <= 0 || count <= 0 || !_gameItemInfos.ContainsKey(itemId) ||

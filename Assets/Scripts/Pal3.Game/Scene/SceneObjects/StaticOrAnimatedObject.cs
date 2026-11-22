@@ -18,6 +18,9 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Coroutine;
     using Engine.Services;
     using Rendering.Renderer;
+#if PAL3
+    using State;
+#endif
 
     using Color = Core.Primitives.Color;
     using Vector3 = UnityEngine.Vector3;
@@ -25,6 +28,13 @@ namespace Pal3.Game.Scene.SceneObjects
     [ScnSceneObject(SceneObjectType.StaticOrAnimated)]
     public sealed class StaticOrAnimatedObject : SceneObject
     {
+#if PAL3
+        internal bool StoryAnimationStarted
+        {
+            get; set;
+        }
+#endif
+
         public StaticOrAnimatedObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
@@ -34,6 +44,14 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+
+#if PAL3
+            if (IsStoryAnimation && StoryAnimationStarted)
+            {
+                CvdModelRenderer renderer = GetCvdModelRenderer();
+                renderer.SetCurrentTime(renderer.GetDefaultAnimationDuration());
+            }
+#endif
 
             // Should block the player if Parameters[0] is 0
             if (ObjectInfo.Parameters[0] == 0)
@@ -53,11 +71,25 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (IsActivated && ModelType == SceneObjectModelType.CvdModel)
             {
+#if PAL3
+                if (IsStoryAnimation)
+                {
+                    if (StoryAnimationStarted)
+                        yield break;
+
+                    StoryAnimationStarted = true;
+                    ServiceLocator.Instance.Get<SceneStateManager>().MarkStoryAnimationStarted(SceneInfo, ObjectInfo.Id);
+                }
+#endif
                 GetCvdModelRenderer().StartOneTimeAnimation(true);
             }
 
             yield break;
         }
+
+#if PAL3
+        private bool IsStoryAnimation => ModelType == SceneObjectModelType.CvdModel && ObjectInfo.Parameters[1] != 0;
+#endif
     }
 
     internal sealed class StaticOrAnimatedObjectController : TickableGameEntityScript

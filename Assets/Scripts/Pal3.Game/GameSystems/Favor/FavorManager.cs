@@ -53,6 +53,13 @@ namespace Pal3.Game.GameSystems.Favor
             return _actorFavor;
         }
 
+        internal void RestoreFavor(Dictionary<int, int> values)
+        {
+            Init();
+            foreach ((int actor, int favor) in values)
+                _actorFavor[actor] = favor;
+        }
+
         public int GetFavorByActor(int actorId)
         {
             return _actorFavor.TryGetValue(actorId, out var favor) ?

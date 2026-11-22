@@ -14,11 +14,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Command;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
+    using Core.Primitives;
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
-    using Engine.Services;
     using State;
 
     using Bounds = UnityEngine.Bounds;
@@ -30,19 +30,19 @@ namespace Pal3.Game.Scene.SceneObjects
         ICommandExecutor<ThreePhaseSwitchStateChangedNotification>
     {
         private const float BRIDGE_ANIMATION_DURATION = 2f;
-        private const float BRIDGE_MOVEMENT_DISTANCE = 3.65f;
+        private const float BRIDGE_MOVEMENT_DISTANCE = 74.6f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
 
         private StandingPlatformController _standingPlatformController;
 
-        private readonly SceneStateManager _sceneStateManager;
-
         private bool _isMovingAlongYAxis;
-        private bool _isMovingTowardsNegativeAxis = true;
+        private bool _hasSettledPosition;
+        private int? _targetPhase;
+        private GameBoxVector3 _motionOrigin;
 
         public ThreePhaseBridgeObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
-            _sceneStateManager = ServiceLocator.Instance.Get<SceneStateManager>();
+            _motionOrigin = objectInfo.GameBoxPosition;
 
             // Three-phase bridges in scene M13-3 and M13-4 are moving along Y axis
             if (sceneInfo.Is("m13", "3") ||
@@ -50,6 +50,12 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 _isMovingAlongYAxis = true;
             }
+        }
+
+        internal void RestoreMotionState(GameBoxVector3 authoredPosition, SceneObjectStateOverride state)
+        {
+            _motionOrigin = state?.ThreePhaseBridgeMotionOrigin ?? authoredPosition;
+            _hasSettledPosition = state?.GameBoxPosition != null;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
@@ -66,9 +72,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 _standingPlatformController.Init(bounds, ObjectInfo.LayerIndex);
             }
 
-            if (!_sceneStateManager.TryGetSceneObjectStateOverride(
-                    SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out _) &&
-                _isMovingAlongYAxis)
+            if (!_hasSettledPosition && _isMovingAlongYAxis)
             {
                 sceneObjectGameEntity.Transform.Position +=
                     sceneObjectGameEntity.Transform.Up * -BRIDGE_MOVEMENT_DISTANCE;
@@ -87,28 +91,29 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             ITransform transform = GetGameEntity().Transform;
 
-            Vector3 movingDirection = transform.Right;
-
-            // Bridges that move along Y axis
-            if (_isMovingAlongYAxis)
+            Vector3 movingDirection = _isMovingAlongYAxis ? transform.Up : transform.Right;
+            Vector3 finalPosition = transform.Position - movingDirection * BRIDGE_MOVEMENT_DISTANCE;
+            if (_targetPhase is { } phase)
             {
-                movingDirection = transform.Up;
+                _targetPhase = null;
+                int axis = _isMovingAlongYAxis ? 1 : 0;
+                finalPosition = transform.Position;
+                finalPosition[axis] = _motionOrigin.ToUnityPosition()[axis] - phase * BRIDGE_MOVEMENT_DISTANCE;
             }
-
-            Vector3 finalPosition = transform.Position +
-                                    movingDirection * ((_isMovingTowardsNegativeAxis ? -1 : 1) * BRIDGE_MOVEMENT_DISTANCE);
 
             yield return transform.MoveAsync(finalPosition,
                 BRIDGE_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
 
+            _hasSettledPosition = true;
+            ObjectInfo.GameBoxPosition = transform.Position.ToGameBoxPosition();
             SaveCurrentPosition();
         }
 
         public void Execute(ThreePhaseSwitchStateChangedNotification notification)
         {
             _isMovingAlongYAxis = notification.IsBridgeMovingAlongYAxis;
-            _isMovingTowardsNegativeAxis = notification.CurrentState > notification.PreviousState;
+            _targetPhase = notification.CurrentState;
             RequestForInteraction();
         }
 

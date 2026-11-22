@@ -80,6 +80,13 @@ namespace Pal3.Game.Script
                    throw new InvalidOperationException("Local variables require an executing script instance");
         }
 
+        internal void RestoreGlobals(Dictionary<ushort, int> variables)
+        {
+            _variables.Clear();
+            foreach ((ushort id, int value) in variables)
+                _variables.Add(id, value);
+        }
+
         internal void ExecuteInScope(ScriptVariableStore variables,
             ICommand command, Action<ICommand> execute)
         {

@@ -47,6 +47,11 @@ namespace Pal3.Game.Scene
         private GameScene _currentGameScene;
         private BattleScene _currentBattleScene;
 
+        internal (string City, string Scene) CurrentSceneAddress
+        {
+            get; private set;
+        }
+
         private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new ();
 
         public SceneManager(GameResourceProvider resourceProvider,
@@ -97,38 +102,49 @@ namespace Pal3.Game.Scene
         {
             Stopwatch timer = Stopwatch.StartNew();
 
-            DisposeCurrentScene();
-
             ScnFile scnFile = _resourceProvider.GetGameResourceFile<ScnFile>(
-                    FileConstants.GetScnFileVirtualPath(sceneCityName, sceneName));
+                FileConstants.GetScnFileVirtualPath(sceneCityName, sceneName));
+            SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
+                FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
 
+            DisposeCurrentScene();
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
 
+            CurrentSceneAddress = (sceneCityName, sceneName);
             _currentSceneRoot = GameEntityFactory.Create($"Scene_{sceneCityName}_{sceneName}",
                 null, worldPositionStays: false);
-            _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
-            _currentGameScene.Init(_resourceProvider,
-                _sceneObjectFactory,
-                _sceneStateManager,
-                _resourceProvider.GetMaterialManager().UsesToonRendering,
-                _cameraEntity,
-                _sceneObjectIdsToNotLoadFromSaveState,
-                ServiceLocator.Instance.Get<PlayerProgressManager>());
-            _currentGameScene.Load(scnFile, _currentSceneRoot);
+            try
+            {
+                _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
+                _currentGameScene.Init(_resourceProvider,
+                    _sceneObjectFactory,
+                    _sceneStateManager,
+                    _resourceProvider.GetMaterialManager().UsesToonRendering,
+                    _cameraEntity,
+                    _sceneObjectIdsToNotLoadFromSaveState,
+                    ServiceLocator.Instance.Get<PlayerProgressManager>());
+                _currentGameScene.Load(scnFile, _currentSceneRoot);
+            }
+            catch
+            {
+                // Scene listeners have not bound to this scene yet.
+                _currentGameScene = null;
+                DisposeCurrentScene();
+                throw;
+            }
+            finally
+            {
+                _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            }
 
-            // Must to clear the exclude list after loading the scene.
-            _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            // Add the entry script before notifying listeners that the scene is ready.
+            if (!_scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}",
+                    out uint sceneScriptId, $"{sceneCityName}.sce"))
+                sceneScriptId = ScriptConstants.InvalidScriptId;
 
-            // Add scene script if exists.
-            SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
-                FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
-
-            Pal3.Instance.Execute(
-                _scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}", out var sceneScriptId, $"{sceneCityName}.sce")
-                    ? new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId)
-                    : new ScenePostLoadingNotification(scnFile.SceneInfo, ScriptConstants.InvalidScriptId));
+            Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId));
 
             EngineLogger.Log($"Scene loaded in {timer.ElapsedMilliseconds} ms");
 
@@ -259,22 +275,29 @@ namespace Pal3.Game.Scene
             if (_currentGameScene != null)
             {
                 Pal3.Instance.Execute(new SceneLeavingCurrentSceneNotification());
-                _currentGameScene.Destroy();
                 _currentGameScene = null;
             }
 
             DisposeBattleScene();
 
-            if (_currentSceneRoot != null)
+            if (_currentSceneRoot?.NativeObject is GameObject root && root != null)
             {
+                // Unregister scene and actor command targets before loading another scene this frame.
+                root.SetActive(false);
                 _currentSceneRoot.Destroy();
-                _currentSceneRoot = null;
             }
+
+            _currentSceneRoot = null;
+            CurrentSceneAddress = default;
         }
 
         public void Execute(SceneLoadCommand command) => LoadScene(command.SceneCityName, command.SceneName);
 
-        public void Execute(ResetGameStateCommand command) => DisposeCurrentScene();
+        public void Execute(ResetGameStateCommand command)
+        {
+            DisposeCurrentScene();
+            _sceneObjectIdsToNotLoadFromSaveState.Clear();
+        }
 
         public void Execute(SceneObjectDoNotLoadFromSaveStateCommand command)
         {

@@ -112,11 +112,12 @@ namespace Engine.Animation
             float duration,
             float xAxisAmplitude,
             float yAxisAmplitude,
-            float zAxisAmplitude)
+            float zAxisAmplitude,
+            CancellationToken cancellationToken = default)
         {
             Vector3 originalPosition = target.LocalPosition;
 
-            while (duration > 0 && !target.IsNativeObjectDisposed)
+            while (duration > 0 && !target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
             {
                 (float x, float y, float z) = RandomGenerator.RandomPointInsideUnitSphere();
                 target.LocalPosition = originalPosition + new Vector3(
@@ -127,7 +128,8 @@ namespace Engine.Animation
                 yield return null;
             }
 
-            if (!target.IsNativeObjectDisposed) target.LocalPosition = originalPosition;
+            if (!target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
+                target.LocalPosition = originalPosition;
             yield return null;
         }
 

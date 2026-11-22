@@ -125,6 +125,13 @@ namespace Pal3.Game.GameSystems.WorldMap
             return _regionEnablementInfo;
         }
 
+        internal void RestoreRegionEnablement(Dictionary<int, int> values)
+        {
+            _regionEnablementInfo.Clear();
+            foreach ((int region, int state) in values)
+                _regionEnablementInfo.Add(region, state);
+        }
+
         private void ToggleWorldMap()
         {
             if (_sceneManager.GetCurrentScene() == null) return;

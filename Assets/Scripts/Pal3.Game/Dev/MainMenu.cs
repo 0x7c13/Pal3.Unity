@@ -30,6 +30,7 @@ namespace Pal3.Game.Dev
     using Script;
     using Script.Waiter;
     using Settings;
+    using SimpleFileBrowser;
     using State;
     using TMPro;
     using UI;
@@ -44,10 +45,9 @@ namespace Pal3.Game.Dev
         ICommandExecutor<ToggleMainMenuRequest>,
         ICommandExecutor<GameSwitchToMainMenuCommand>,
         ICommandExecutor<ScenePostLoadingNotification>,
-        ICommandExecutor<GameStateChangedNotification>
+        ICommandExecutor<GameStateChangedNotification>,
+        ICommandExecutor<ResetGameStateCommand>
     {
-        private const int SAVE_SLOT_COUNT = 5;
-
         private readonly GameSettings _gameSettings;
         private readonly InputManager _inputManager;
         private readonly EventSystem _eventSystem;
@@ -58,10 +58,11 @@ namespace Pal3.Game.Dev
         private readonly GameStateManager _gameStateManager;
         private readonly SceneManager _sceneManager;
         private readonly SaveManager _saveManager;
-        private readonly InformationManager _informationManager;
         private readonly MazeSkipper _mazeSkipper;
 
         private readonly CanvasGroup _mainMenuCanvasGroup;
+        private Action<bool> _releaseOriginalSaveReadMenu;
+        private int _originalSaveCancelFrame = -1;
         private readonly GameObject _menuButtonPrefab;
         private readonly RectTransform _backgroundTransform;
         private readonly RectTransform _contentTransform;
@@ -71,7 +72,7 @@ namespace Pal3.Game.Dev
         private bool _isInInitView = true;
         private CancellationTokenSource _initViewCameraOrbitAnimationCts = new ();
 
-        private readonly List<string> _deferredExecutionCommands = new();
+        private List<string> _initViewCommands;
 
         private readonly List<GameObject> _menuItems = new();
 
@@ -85,7 +86,6 @@ namespace Pal3.Game.Dev
             PlayerProgressManager progress,
             InventoryManager inventory,
             SaveManager saveManager,
-            InformationManager informationManager,
             MazeSkipper mazeSkipper,
             CanvasGroup mainMenuCanvasGroup,
             GameObject menuButtonPrefab,
@@ -104,7 +104,6 @@ namespace Pal3.Game.Dev
             _progress = Requires.IsNotNull(progress, nameof(progress));
             _inventory = Requires.IsNotNull(inventory, nameof(inventory));
             _saveManager = Requires.IsNotNull(saveManager, nameof(saveManager));
-            _informationManager = Requires.IsNotNull(informationManager, nameof(informationManager));
             _mazeSkipper = Requires.IsNotNull(mazeSkipper, nameof(mazeSkipper));
             _mainMenuCanvasGroup = Requires.IsNotNull(mainMenuCanvasGroup, nameof(mainMenuCanvasGroup));
             _menuButtonPrefab = Requires.IsNotNull(menuButtonPrefab, nameof(menuButtonPrefab));
@@ -143,6 +142,13 @@ namespace Pal3.Game.Dev
 
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
         {
+            if (_releaseOriginalSaveReadMenu is { } release)
+            {
+                _originalSaveCancelFrame = Time.frameCount;
+                release(true);
+                return;
+            }
+
             if (_isInInitView) return;
 
             if (_mainMenuCanvasGroup.interactable)
@@ -154,7 +160,9 @@ namespace Pal3.Game.Dev
 
         private void ToggleMainMenu()
         {
-            if (_isInInitView) return;
+            if (_isInInitView || FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null ||
+                _originalSaveCancelFrame == Time.frameCount)
+                return;
 
             if (_mainMenuCanvasGroup.interactable)
             {
@@ -169,22 +177,23 @@ namespace Pal3.Game.Dev
 
         public void ShowInitView()
         {
+            _initViewCommands = new List<string>();
             #if PAL3
             // 景天房间
-            _deferredExecutionCommands.Add("SceneActivateObject 14 0");
-            _deferredExecutionCommands.Add("SceneActivateObject 15 0");
-            _deferredExecutionCommands.Add("PlayerEnableInput 0");
-            _deferredExecutionCommands.Add("CameraFollowPlayer 0");
-            _deferredExecutionCommands.Add("CameraSetTransform -33.24 -19.48 688.0 308.31 240.44 480.61");
-            _deferredExecutionCommands.Add("CameraFadeIn");
+            _initViewCommands.Add("SceneActivateObject 14 0");
+            _initViewCommands.Add("SceneActivateObject 15 0");
+            _initViewCommands.Add("PlayerEnableInput 0");
+            _initViewCommands.Add("CameraFollowPlayer 0");
+            _initViewCommands.Add("CameraSetTransform -33.24 -19.48 688.0 308.31 240.44 480.61");
+            _initViewCommands.Add("CameraFadeIn");
             Pal3.Instance.Execute(new SceneLoadCommand("q01", "yn09a"));
             Pal3.Instance.Execute(new PlayScriptMusicCommand(AudioConstants.ThemeMusicName, -1));
             #elif PAL3A
             // 南宫煌房间
-            _deferredExecutionCommands.Add("PlayerEnableInput 0");
-            _deferredExecutionCommands.Add("CameraFollowPlayer 0");
-            _deferredExecutionCommands.Add("CameraSetTransform -21.69 -22.48 688.0 182.87 263.07 531.61");
-            _deferredExecutionCommands.Add("CameraFadeIn");
+            _initViewCommands.Add("PlayerEnableInput 0");
+            _initViewCommands.Add("CameraFollowPlayer 0");
+            _initViewCommands.Add("CameraSetTransform -21.69 -22.48 688.0 182.87 263.07 531.61");
+            _initViewCommands.Add("CameraFadeIn");
             Pal3.Instance.Execute(new SceneLoadCommand("q02", "qn08y"));
             Pal3.Instance.Execute(new PlayScriptMusicCommand(AudioConstants.ThemeMusicName, -1));
             #endif
@@ -207,7 +216,7 @@ namespace Pal3.Game.Dev
             Pal3.Instance.Execute(new CameraSetFieldOfViewCommand(16f));
             #endif
 
-            yield return CoroutineYieldInstruction.WaitUntil(() => _deferredExecutionCommands.Count == 0);
+            yield return CoroutineYieldInstruction.WaitUntil(() => _initViewCommands == null || cancellationToken.IsCancellationRequested);
 
             if (!_isInInitView || cancellationToken.IsCancellationRequested)
             {
@@ -241,6 +250,7 @@ namespace Pal3.Game.Dev
 
         public void ShowMenu()
         {
+            _releaseOriginalSaveReadMenu = null;
             _gameStateManager.TryGoToState(GameState.UI);
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             SetupMainMenuButtons();
@@ -251,6 +261,7 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+            _releaseOriginalSaveReadMenu = null;
             _gameSettings.SaveSettings();
 
             _mainMenuCanvasGroup.alpha = 0f;
@@ -258,6 +269,7 @@ namespace Pal3.Game.Dev
             DestroyAllMenuItems();
 
             _isInInitView = false;
+            _initViewCommands = null;
             if (!_initViewCameraOrbitAnimationCts.IsCancellationRequested)
             {
                 _initViewCameraOrbitAnimationCts.Cancel();
@@ -554,7 +566,7 @@ namespace Pal3.Game.Dev
 
             const string saveSlotButtonFormat = "存档位 {0}：{1}";
             // 0 is reserved for auto-save
-            for (int i = 1; i <= SAVE_SLOT_COUNT; i++)
+            for (int i = 1; i <= SaveSlotStore.ManualSlotCount; i++)
             {
                 string GetSlotButtonText() => _saveManager.SaveSlotExists(i) ? string.Format(saveSlotButtonFormat, i,
                     _saveManager.GetSaveSlotLastWriteTime(i)) : string.Format(saveSlotButtonFormat, i, "空");
@@ -562,8 +574,7 @@ namespace Pal3.Game.Dev
                 int slotIndex = i;
                 CreateMenuButton(GetSlotButtonText(), buttonTextUGUI => delegate
                 {
-                    IList<ICommand> gameStateCommands = _saveManager.ConvertCurrentGameStateToCommands(SaveLevel.Full);
-                    bool success = _saveManager.SaveGameStateToSlot(slotIndex, gameStateCommands);
+                    bool success = _saveManager.SaveGameStateToSlot(slotIndex);
                     if (success)
                     {
                         buttonTextUGUI.text = string.Format(saveSlotButtonFormat, slotIndex,
@@ -599,52 +610,22 @@ namespace Pal3.Game.Dev
             string GetAutoSaveSlotButtonText() => autoSaveSlotExists ?
                 $"自动存档：{_saveManager.GetSaveSlotLastWriteTime(SaveManager.AutoSaveSlotIndex)}" : "自动存档：无";
 
-            CreateMenuButton(GetAutoSaveSlotButtonText(), _ => delegate
-            {
-                if (!autoSaveSlotExists) return;
-                string saveFileContent = _saveManager.LoadFromSaveSlot(SaveManager.AutoSaveSlotIndex);
-                if (saveFileContent != null)
-                {
-                    HideMenu();
-                    ExecuteCommandsFromSaveFile(saveFileContent);
-                }
-                else
-                {
-                    Pal3.Instance.Execute( new UIDisplayNoteCommand("存档文件不存在或读取失败"));
-                }
-            });
+            CreateMenuButton(GetAutoSaveSlotButtonText(), autoSaveSlotExists
+                ? _ => () => LoadSlot(SaveManager.AutoSaveSlotIndex)
+                : null);
 
             const string saveSlotButtonFormat = "存档位 {0}：{1}";
-            // 0 is reserved for auto-save
-            for (int i = 1; i <= SAVE_SLOT_COUNT; i++)
+            for (int i = 1; i <= SaveSlotStore.ManualSlotCount; i++)
             {
                 bool slotExists = _saveManager.SaveSlotExists(i);
-                string slotButtonText = slotExists ? string.Format(saveSlotButtonFormat, i,
-                    _saveManager.GetSaveSlotLastWriteTime(i)) : string.Format(saveSlotButtonFormat, i, "空");
+                string slotButtonText = string.Format(saveSlotButtonFormat, i,
+                    slotExists ? _saveManager.GetSaveSlotLastWriteTime(i) : "空");
 
                 int slotIndex = i;
-                if (slotExists)
-                {
-                    CreateMenuButton(slotButtonText, _ => delegate
-                    {
-                        string saveFileContent = _saveManager.LoadFromSaveSlot(slotIndex);
-                        if (saveFileContent != null)
-                        {
-                            HideMenu();
-                            ExecuteCommandsFromSaveFile(saveFileContent);
-                        }
-                        else
-                        {
-                            Pal3.Instance.Execute( new UIDisplayNoteCommand("存档文件不存在或读取失败"));
-                        }
-                    });
-                }
-                else
-                {
-                    CreateMenuButton(slotButtonText, null);
-                }
+                CreateMenuButton(slotButtonText, slotExists ? _ => () => LoadSlot(slotIndex) : null);
             }
 
+            CreateMenuButton("导入原版存档", _ => ShowOriginalSavePicker);
             CreateMenuButton("返回", _ => delegate
             {
                 DestroyAllMenuItems();
@@ -842,77 +823,119 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private void ExecuteCommandsFromSaveFile(string saveFileContent)
+        private void ShowOriginalSavePicker()
         {
-            _informationManager.EnableNoteDisplay(false);
-            _saveManager.IsAutoSaveEnabled = false; // Disable auto save during loading
+            if (FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null)
+                return;
 
-            _deferredExecutionCommands.Clear();
-
-            List<string> commandsToExecute = new();
-#if PAL3
-            bool hasSavedJingTianProgress = false;
-#endif
-
-            foreach (string command in saveFileContent.Split('\n'))
+            if (!_saveManager.HasFreeManualSlot())
             {
-                if (string.IsNullOrWhiteSpace(command))
-                    continue;
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("导入原版存档需要空闲手动存档位"));
+                return;
+            }
 
-                List<string> arguments = new();
-
-                DebugLogConsole.FetchArgumentsFromCommand(command, arguments);
-                if (arguments.Count == 0)
-                    continue;
-
-#if PAL3
-                if (arguments.Count >= 2 &&
-                    (string.Equals(arguments[0], nameof(ConsoleCommands.PlayerRestoreProgress), StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(arguments[0], nameof(ConsoleCommands.PlayerSetProgress), StringComparison.OrdinalIgnoreCase)) &&
-                    int.TryParse(arguments[1], out int actorId) && actorId == (int)PlayerActorId.JingTian)
+            _mainMenuCanvasGroup.interactable = false;
+            _eventSystem.SetSelectedGameObject(null);
+#if !UNITY_EDITOR && UNITY_ANDROID
+            Pal3.Instance.StartCoroutine(PickOriginalSaveOnAndroid(RestoreMenuFocus, ReportImportFailure));
+#else
+            if (!FileBrowser.ShowLoadDialog(paths =>
                 {
-                    hasSavedJingTianProgress = true;
-                }
+                    if (paths.Length != 1 || !_saveManager.TryImportOriginalSave(paths[0], HideMenu))
+                        ReportImportFailure();
+                }, RestoreMenuFocus, FileBrowser.PickMode.Files, title: "选择原版 .arc 存档", loadButtonText: "导入"))
+            {
+                RestoreMenuFocus();
+            }
 #endif
 
-                // These commands should be executed after the scene script is executed
-                // to prevent unexpected behavior
-                if (arguments[0] + "Command" == nameof(ActorActivateCommand) ||
-                    arguments[0] + "Command" == nameof(ActorSetNavLayerCommand) ||
-                    arguments[0] + "Command" == nameof(ActorSetWorldPositionCommand) ||
-                    arguments[0] + "Command" == nameof(ActorSetYPositionCommand) ||
-                    arguments[0] + "Command" == nameof(ActorSetFacingCommand) ||
-                    arguments[0] + "Command" == nameof(ActorSetScriptCommand) ||
-                    #if PAL3A
-                    arguments[0] + "Command" == nameof(ActorSetNoTurnCommand) ||
-                    arguments[0] + "Command" == nameof(CameraSetHorizontalDirectionCommand) ||
-                    arguments[0] + "Command" == nameof(CameraResetHorizontalDirectionCommand) ||
-                    #endif
-                    arguments[0] + "Command" == nameof(CameraFadeInCommand))
-                {
-                    _deferredExecutionCommands.Add(command);
-                }
-                else
-                {
-                    commandsToExecute.Add(command);
-                }
+            void ReportImportFailure()
+            {
+                RestoreMenuFocus();
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，请选择当前作品的原版 .arc 存档"));
             }
+
+            void RestoreMenuFocus()
+            {
+                _releaseOriginalSaveReadMenu = null;
+                _mainMenuCanvasGroup.interactable = true;
+                SelectFirstButtonForEventSystem();
+            }
+        }
+
+#if !UNITY_EDITOR && UNITY_ANDROID
+        private IEnumerator PickOriginalSaveOnAndroid(Action restoreMenuFocus, Action onRejected)
+        {
+            using var picker = OpenAndroidOriginalSavePicker();
+            Action<bool> releaseMenu = ReleaseMenu;
+            _releaseOriginalSaveReadMenu = releaseMenu;
+
+            bool OwnsMenu() => ReferenceEquals(_releaseOriginalSaveReadMenu, releaseMenu);
+
+            void ReleaseMenu(bool fromBack)
+            {
+                if (picker != null && !picker.Call<bool>("tryCancelPendingLaunch") &&
+                    fromBack && !picker.Call<bool>("isComplete"))
+                {
+                    return;
+                }
+
+                restoreMenuFocus();
+            }
+            void ReportUnavailable() =>
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("无法打开系统文件选择器"));
 
             try
             {
-                foreach (string command in commandsToExecute)
-                    DebugLogConsole.ExecuteCommand(command);
+                if (picker == null)
+                {
+                    ReportUnavailable();
+                    yield break;
+                }
 
-#if PAL3
-                if (!hasSavedJingTianProgress)
-                    _progress.RestoreLegacyStoryWeapon(_userVariableStore.Get(ScriptConstants.MainStoryVariableId));
-                AppraisalsMiniGame.RestoreSkippedRewards(_inventory, _userVariableStore);
-#endif
+                while (OwnsMenu() && !picker.Call<bool>("isComplete"))
+                    yield return null;
+                if (!OwnsMenu())
+                    yield break;
+
+                if (picker.Call<bool>("hasFailed"))
+                {
+                    ReportUnavailable();
+                    yield break;
+                }
+
+                string uri = picker.Call<string>("getSelectedUri");
+                if (!string.IsNullOrEmpty(uri))
+                    yield return _saveManager.ImportOriginalSafSave(uri, OwnsMenu, HideMenu, onRejected);
             }
             finally
             {
-                _informationManager.EnableNoteDisplay(true);
+                if (OwnsMenu())
+                    releaseMenu(false);
             }
+        }
+
+        private static AndroidJavaObject OpenAndroidOriginalSavePicker()
+        {
+            try
+            {
+                using var picker = new AndroidJavaClass("com.jackil.pal3.OriginalSavePicker");
+                using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
+                return activity == null ? null : picker.CallStatic<AndroidJavaObject>("open", activity);
+            }
+            catch (AndroidJavaException exception)
+            {
+                Engine.Logging.EngineLogger.LogWarning($"Unable to open Android file picker: {exception.Message}");
+                return null;
+            }
+        }
+#endif
+
+        private void LoadSlot(int slot)
+        {
+            if (!_saveManager.TryLoadSlot(slot, HideMenu))
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("存档文件不存在或读取失败"));
         }
 
         public void Execute(ToggleMainMenuRequest command) => ToggleMainMenu();
@@ -927,49 +950,43 @@ namespace Pal3.Game.Dev
 
         public void Execute(ScenePostLoadingNotification command)
         {
-            if (_deferredExecutionCommands.Count == 0)
+            if (!_isInInitView)
             {
-                if (!_isInInitView)
-                {
-                    _saveManager.IsAutoSaveEnabled = true;
-                }
+                _saveManager.EnableAutoSaveAfterSceneLoad();
                 return;
             }
 
+            if (_initViewCommands is not { } commands)
+                return;
+
             if (command.SceneScriptId == ScriptConstants.InvalidScriptId)
-            {
-                ExecuteCommands(string.Join('\n', _deferredExecutionCommands));
-                _deferredExecutionCommands.Clear();
-                if (!_isInInitView)
-                {
-                    _saveManager.IsAutoSaveEnabled = true;
-                }
-            }
+                FinishInitView(commands);
             else
-            {
-                Pal3.Instance.StartCoroutine(ExecuteDeferredCommandsAfterSceneScriptFinishedAsync(
-                    command.SceneScriptId));
-            }
+                Pal3.Instance.StartCoroutine(FinishInitViewAfterSceneScript(command.SceneScriptId, commands));
         }
 
-        private IEnumerator ExecuteDeferredCommandsAfterSceneScriptFinishedAsync(uint scriptId)
+        private IEnumerator FinishInitViewAfterSceneScript(uint scriptId, List<string> commands)
         {
-            using (var completion = new WaitUntilScriptFinished(PalScriptType.Scene, scriptId))
-            {
-                yield return completion;
-                if (completion.IsCanceled) yield break;
-            }
+            using var completion = new WaitUntilScriptFinished(PalScriptType.Scene, scriptId);
+            yield return completion;
+            if (!completion.IsCanceled)
+                FinishInitView(commands);
+        }
 
-            if (_deferredExecutionCommands.Count > 0)
-            {
-                ExecuteCommands(string.Join('\n', _deferredExecutionCommands));
-                _deferredExecutionCommands.Clear();
-            }
+        private void FinishInitView(List<string> commands)
+        {
+            if (!ReferenceEquals(commands, _initViewCommands))
+                return;
 
-            if (!_isInInitView)
-            {
-                _saveManager.IsAutoSaveEnabled = true;
-            }
+            _initViewCommands = null;
+            ExecuteCommands(string.Join('\n', commands));
+        }
+
+        public void Execute(ResetGameStateCommand command)
+        {
+            _releaseOriginalSaveReadMenu?.Invoke(false);
+            _initViewCommands = null;
+            _initViewCameraOrbitAnimationCts.Cancel();
         }
 
         public void Execute(GameStateChangedNotification command)

@@ -105,7 +105,7 @@ namespace Pal3.Game.Scene
 
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
 
-            _mesh.Destroy();
+            _mesh?.Destroy();
 
             foreach (IGameEntity navMeshEntity in _navMeshEntities)
             {
@@ -521,6 +521,24 @@ namespace Pal3.Game.Scene
             }
         }
 
+        internal void RestoreObjectState(int id)
+        {
+            if (!SceneObjects.ContainsKey(id) || IgnoresSavedObjectState(id))
+                return;
+
+            ScnObjectInfo authored = ScnFile.ObjectInfos.Last(item => item.Id == id);
+            _sceneStateManager.TryGetSceneObjectStateOverride(
+                ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, id, out SceneObjectStateOverride state);
+            ScnObjectInfo info = state?.ApplyOverrides(authored) ?? authored;
+
+            SceneObject restored = _sceneObjectFactory.Create(info, ScnFile.SceneInfo);
+            RestoreMechanismState(restored, authored, state);
+            DeactivateSceneObject(id);
+            SceneObjects[id] = restored;
+            if (state?.IsActivated ?? info.InitActive == 1)
+                ActivateSceneObject(id);
+        }
+
         public void ActivateSceneObject(int id)
         {
             if (_activatedSceneObjects.Contains(id)) return;
@@ -532,8 +550,16 @@ namespace Pal3.Game.Scene
                 tintColor = new Color(0.35f, 0.35f, 0.35f, 1f);
             }
 
-            IGameEntity sceneObjectGameEntity = sceneObject.Activate(_resourceProvider, tintColor);
-            sceneObjectGameEntity.SetParent(_parent, worldPositionStays: false);
+            IGameEntity sceneObjectGameEntity;
+            try
+            {
+                sceneObjectGameEntity = sceneObject.Activate(_resourceProvider, tintColor);
+            }
+            finally
+            {
+                // Scene disposal must also own an object whose activation threw.
+                sceneObject.GetGameEntity()?.SetParent(_parent, worldPositionStays: false);
+            }
 
             if (_usesToonRendering)
             {
@@ -583,9 +609,8 @@ namespace Pal3.Game.Scene
                 ActorMovementMaxYDifferential,
                 ActorMovementMaxYDifferentialCrossLayer,
                 ActorMovementMaxYDifferentialCrossPlatform,
-                GetAllActiveActorBlockingTilePositions);
-
-            actorGameEntity.SetParent(_parent, worldPositionStays: false);
+                GetAllActiveActorBlockingTilePositions,
+                _parent);
             _actorEntities[actor.Id] = actorGameEntity;
         }
 
@@ -654,7 +679,12 @@ namespace Pal3.Game.Scene
         public void Execute(ActorActivateCommand command)
         {
             if (!_actorEntities.TryGetValue(command.ActorId, out IGameEntity actorGameEntity)) return;
-            actorGameEntity.GetComponent<ActorController>().IsActive = command.IsActive == 1;
+
+            bool active = command.IsActive == 1;
+            actorGameEntity.GetComponent<ActorController>().IsActive = active;
+            ScnNpcInfo actor = Actors[command.ActorId].Info;
+            if (actor.Type == ActorType.CombatNpc && actor.MonsterCanRespawn == 0)
+                _sceneStateManager.SetMonsterActivation(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, actor.Id, active);
         }
 
         public void Execute(ActorLookAtActorCommand command)

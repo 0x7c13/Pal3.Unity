@@ -58,6 +58,7 @@ namespace Pal3.Game.Audio
         private bool _playerMovementSfxInProgress;
 
         private CancellationTokenSource _sceneAudioCts = new ();
+        private CancellationTokenSource _musicCts = new();
 
         public AudioManager(IGameEntity cameraEntity,
             GameResourceProvider resourceProvider,
@@ -79,6 +80,10 @@ namespace Pal3.Game.Audio
 
         public void Dispose()
         {
+            _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
+            _musicCts.Cancel();
+            _musicCts.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -110,7 +115,7 @@ namespace Pal3.Game.Audio
 
             if (string.IsNullOrEmpty(musicName) || musicName.Equals(AudioConstants.StopMusicName))
             {
-                _currentMusicClipName = string.Empty;
+                BeginMusicPlayback(string.Empty);
                 _musicPlayer.Stop();
                 yield break;
             }
@@ -121,11 +126,11 @@ namespace Pal3.Game.Audio
                 yield break;
             }
 
-            _currentMusicClipName = musicName;
+            CancellationToken token = BeginMusicPlayback(musicName);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(musicName);
-            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicName);
+            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
 
-            yield return PlayMusicAsync(musicName, musicFileVirtualPath, musicFileCachePath, -1);
+            yield return PlayMusicAsync(musicFileVirtualPath, musicFileCachePath, -1, token);
         }
 
         private IEnumerator PlayAudioClipAsync(AudioSource audioSource,
@@ -135,7 +140,8 @@ namespace Pal3.Game.Audio
             float volume,
             CancellationToken cancellationToken)
         {
-            if (audioSource == null || !audioSource.enabled) yield break;
+            if (audioSource == null || !audioSource.enabled || cancellationToken.IsCancellationRequested)
+                yield break;
 
             if (loopCount == -1 && interval == 0f)
             {
@@ -231,25 +237,32 @@ namespace Pal3.Game.Audio
             }
         }
 
-        public IEnumerator PlayMusicAsync(string musicName,
-            string musicFileVirtualPath,
+        private CancellationToken BeginMusicPlayback(string musicName)
+        {
+            _currentMusicClipName = musicName;
+            _musicCts.Cancel();
+            _musicCts.Dispose();
+            _musicCts = new CancellationTokenSource();
+            return _musicCts.Token;
+        }
+
+        private IEnumerator PlayMusicAsync(string musicFileVirtualPath,
             string musicFileCachePath,
-            int loopCount)
+            int loopCount,
+            CancellationToken cancellationToken)
         {
             yield return _resourceProvider.ExtractAndMoveMp3FileToCacheFolderAsync(musicFileVirtualPath, musicFileCachePath);
+            if (cancellationToken.IsCancellationRequested)
+                yield break;
 
             AudioClip musicClip = null;
             yield return _resourceProvider.LoadAudioClipAsync(musicFileCachePath, AudioType.MPEG, streamAudio: true,
                 audioClip => { musicClip = audioClip; });
 
-            // We need to check if current music clip is the same as the one we are trying to play,
-            // since we are using coroutine to load and play music, there is a chance that the music
-            // clip we are trying to play is not the same as the one we supposed to play.
-            if (musicClip == null ||
-                !string.Equals(_currentMusicClipName, musicName, StringComparison.OrdinalIgnoreCase)) yield break;
+            if (musicClip == null || cancellationToken.IsCancellationRequested)
+                yield break;
 
-            yield return PlayAudioClipAsync(_musicPlayer, musicClip, loopCount, 0f, _musicVolume,
-                new CancellationToken(false)); // Should not stop music during scene switch
+            yield return PlayAudioClipAsync(_musicPlayer, musicClip, loopCount, 0f, _musicVolume, cancellationToken);
         }
 
         public string GetCurrentScriptMusic()
@@ -392,9 +405,11 @@ namespace Pal3.Game.Audio
 
         public void Execute(PlayScriptMusicCommand command)
         {
-            if (command.MusicName.Equals(AudioConstants.StopMusicName))
+            if (string.Equals(command.MusicName, AudioConstants.StopMusicName, StringComparison.OrdinalIgnoreCase))
             {
-                _currentScriptMusic = string.Empty;
+                // NONE is an explicit script override that must survive scene changes and checkpoints.
+                _currentScriptMusic = AudioConstants.StopMusicName;
+                BeginMusicPlayback(string.Empty);
                 _musicPlayer.Stop();
                 return;
             }
@@ -412,13 +427,13 @@ namespace Pal3.Game.Audio
             }
 
             _currentScriptMusic = command.MusicName;
-            _currentMusicClipName = command.MusicName;
+            CancellationToken token = BeginMusicPlayback(command.MusicName);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(command.MusicName);
             string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
-            Pal3.Instance.StartCoroutine(PlayMusicAsync(command.MusicName,
-                musicFileVirtualPath,
+            Pal3.Instance.StartCoroutine(PlayMusicAsync(musicFileVirtualPath,
                 musicFileCachePath,
-                command.Loop == 0 ? -1 : command.Loop));
+                command.Loop == 0 ? -1 : command.Loop,
+                token));
         }
 
         public void Execute(StopScriptMusicCommand command)
@@ -431,7 +446,7 @@ namespace Pal3.Game.Audio
             }
 
             _currentScriptMusic = string.Empty;
-            _currentMusicClipName = string.Empty;
+            BeginMusicPlayback(string.Empty);
 
             if (_sceneManager.GetCurrentScene() is {} scene)
             {
@@ -444,6 +459,7 @@ namespace Pal3.Game.Audio
         {
             DestroyAllSfxAudioSource();
             _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
             _sceneAudioCts = new CancellationTokenSource();
         }
 
@@ -459,7 +475,11 @@ namespace Pal3.Game.Audio
         public void Execute(ResetGameStateCommand command)
         {
             DestroyAllSfxAudioSource();
+            _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
+            _sceneAudioCts = new CancellationTokenSource();
             _currentScriptMusic = string.Empty;
+            BeginMusicPlayback(string.Empty);
             _musicPlayer.Stop();
         }
 

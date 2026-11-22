@@ -64,7 +64,7 @@ namespace Pal3.Game.Scene
             _resourceProvider = resourceProvider;
             _sceneObjectFactory = sceneObjectFactory;
             _sceneStateManager = sceneStateManager;
-            _sceneObjectIdsToNotLoadFromSaveState = sceneObjectIdsToNotLoadFromSaveState;
+            _sceneObjectIdsToNotLoadFromSaveState = new HashSet<int>(sceneObjectIdsToNotLoadFromSaveState);
 
             ScnFile = scnFile;
 
@@ -150,22 +150,26 @@ namespace Pal3.Game.Scene
             Tilemap = new Tilemap(NavFile);
         }
 
+        protected bool IgnoresSavedObjectState(int id) => _sceneObjectIdsToNotLoadFromSaveState.Contains(id);
+
         private void InitSceneObjectData()
         {
             foreach (ScnObjectInfo originalObjectInfo in ScnFile.ObjectInfos)
             {
                 ScnObjectInfo objectInfo = originalObjectInfo;
 
-                // Load scene object state from state manager if it exists
-                if (!_sceneObjectIdsToNotLoadFromSaveState.Contains(objectInfo.Id) &&
+                // Load scene object state from state manager if it exists.
+                SceneObjectStateOverride state = null;
+                if (!IgnoresSavedObjectState(objectInfo.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
-                        ScnFile.SceneInfo.SceneName, objectInfo.Id, out SceneObjectStateOverride state))
+                        ScnFile.SceneInfo.SceneName, objectInfo.Id, out state))
                 {
                     objectInfo = state.ApplyOverrides(objectInfo);
                 }
 
                 if (_sceneObjectFactory.Create(objectInfo, ScnFile.SceneInfo) is { } sceneObject)
                 {
+                    RestoreMechanismState(sceneObject, originalObjectInfo, state);
                     SceneObjects[objectInfo.Id] = sceneObject;
                 }
                 else
@@ -176,6 +180,20 @@ namespace Pal3.Game.Scene
             }
         }
 
+        protected static void RestoreMechanismState(SceneObject sceneObject, ScnObjectInfo authored,
+            SceneObjectStateOverride state)
+        {
+#if PAL3
+            if (sceneObject is StaticOrAnimatedObject animated)
+                animated.StoryAnimationStarted = state?.StoryAnimationStarted == true;
+#elif PAL3A
+            if (sceneObject is ThreePhaseBridgeObject bridge)
+                bridge.RestoreMotionState(authored.GameBoxPosition, state);
+            if (sceneObject is ThreePhaseSwitchObject threePhaseSwitch)
+                threePhaseSwitch.RestorePhase(state);
+#endif
+        }
+
         protected PlayerProgressManager PlayerProgress
         {
             get; set;
@@ -183,8 +201,12 @@ namespace Pal3.Game.Scene
 
         private void InitActorData()
         {
-            foreach (ScnNpcInfo npcInfo in ScnFile.NpcInfos)
+            foreach (ScnNpcInfo entry in ScnFile.NpcInfos)
             {
+                ScnNpcInfo npcInfo = entry;
+                if (npcInfo.Type == ActorType.CombatNpc && npcInfo.MonsterCanRespawn == 0 &&
+                    _sceneStateManager.TryGetMonsterActivation(ScnFile.SceneInfo, npcInfo.Id, out bool active))
+                    npcInfo.InitActive = active ? 1 : 0;
                 Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo,
                     npcInfo.Type == ActorType.MainActor ? PlayerProgress : null);
             }

@@ -60,14 +60,22 @@ namespace Pal3.Game.GameSystems.Task
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        public Task[] GetOpenedTasks()
-        {
-            return _openedTasks.Select(taskId => _tasks[taskId]).ToArray();
-        }
+        internal string[] GetOpenedTaskIds() => _openedTasks.ToArray();
 
-        public Task[] GetCompletedTasks()
+        internal string[] GetCompletedTaskIds() => _completedTasks.ToArray();
+
+        internal void RestoreTasks(string[] opened, string[] completed)
         {
-            return _completedTasks.Select(taskId => _tasks[taskId]).ToArray();
+            _openedTasks.Clear();
+            _openedTasks.UnionWith(opened);
+            _completedTasks.Clear();
+            _completedTasks.UnionWith(completed);
+            _taskInfoText.text = string.Empty;
+            foreach (string id in opened)
+            {
+                if (_tasks.TryGetValue(id, out Task task) && task.IsMainTask)
+                    _taskInfoText.text = task.Description;
+            }
         }
 
         public void Execute(TaskOpenCommand command)

@@ -238,14 +238,27 @@ namespace Pal3.Game.Data
             EngineLogger.Log($"Writing MP3 file to App's persistent folder: {musicFileVirtualPath}");
             Thread dataMovementThread = new(() =>
             {
+                string temporaryPath = musicFileCachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
-                    new DirectoryInfo(Path.GetDirectoryName(musicFileCachePath) ?? string.Empty).Create();
-                    File.WriteAllBytes(musicFileCachePath, _fileSystem.ReadAllBytes(musicFileVirtualPath));
+                    Directory.CreateDirectory(Path.GetDirectoryName(musicFileCachePath) ?? string.Empty);
+                    File.WriteAllBytes(temporaryPath, _fileSystem.ReadAllBytes(musicFileVirtualPath));
+                    File.Move(temporaryPath, musicFileCachePath);
                 }
                 catch (Exception)
                 {
-                    // ignore
+                    // Another request may have published the same clip already.
+                }
+                finally
+                {
+                    try
+                    {
+                        File.Delete(temporaryPath);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // A cache cleanup failure must not terminate the background thread.
+                    }
                 }
             })
             {
