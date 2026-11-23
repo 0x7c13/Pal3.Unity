@@ -123,9 +123,9 @@ namespace Pal3.Game.GameSystems.Team
 
 #if PAL3
         public void Execute(TeamCloseOnSceneChangeCommand command) =>
-            CloseTeam(collectNearbyActors: false, stageHiddenCompanions: true);
+            CloseTeam(stageHiddenCompanions: true);
 #else
-        public void Execute(TeamCloseOnSceneChangeCommand command) => CloseTeam(collectNearbyActors: false);
+        public void Execute(TeamCloseOnSceneChangeCommand command) => CloseTeam();
 #endif
 
         public void Execute(TeamOpenCommand command)
@@ -314,9 +314,9 @@ namespace Pal3.Game.GameSystems.Team
                    TEAM_FORMATION_DISTANCE;
         }
 
-        public void Execute(TeamCloseCommand command) => CloseTeam(collectNearbyActors: true);
+        public void Execute(TeamCloseCommand command) => CloseTeam();
 
-        private void CloseTeam(bool collectNearbyActors, bool stageHiddenCompanions = false)
+        private void CloseTeam(bool stageHiddenCompanions = false)
         {
             int playerActorId = _playerActorManager.GetPlayerActorId();
             GameScene scene = _sceneManager.GetCurrentScene();
@@ -328,19 +328,6 @@ namespace Pal3.Game.GameSystems.Team
             Tilemap tilemap = scene.GetTilemap();
             int layer = playerActor.GetComponent<ActorMovementController>().GetCurrentLayerIndex();
             Vector2Int target = tilemap.GetTilePosition(playerPosition, layer);
-
-            #if PAL3A
-            if (collectNearbyActors)
-            {
-                foreach (var actor in scene.GetAllActorGameEntities())
-                {
-                    if (ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actor.Key) &&
-                        actor.Value.GetComponent<ActorController>().IsActive &&
-                        Vector3.Distance(playerPosition, actor.Value.Transform.Position) < TEAM_WALK_RADIUS)
-                        AddActor((PlayerActorId)actor.Key);
-                }
-            }
-            #endif
 
             IReadOnlyList<PlayerActorId> team = GetActorsInTeam();
             var obstacles = scene.GetAllActiveActorBlockingTilePositions(layer,

@@ -38,6 +38,8 @@ Shader "Pal3/TransparentOpaquePart"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            float _Pal3FogReduction;
+
             struct appdata_t
             {
                 float4 vertex : POSITION;
@@ -114,7 +116,7 @@ Shader "Pal3/TransparentOpaquePart"
                     color *= _TintColor;
                 if (_BattleSelection >= 0)
                     color.rgb = selectionTexture * _BattleSelection;
-                color.rgb = MixFog(color.rgb, i.fogFactor);
+                color.rgb = lerp(MixFog(color.rgb, i.fogFactor), color.rgb, _Pal3FogReduction);
                 return color;
             }
             ENDHLSL

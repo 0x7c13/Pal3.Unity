@@ -96,6 +96,14 @@ namespace Pal3.BattleEditor
             return new Rect(track.x + inset, track.y + 2, width * Mathf.Clamp01(fraction), 7);
         }
 
+        internal static Rect SwordChargeFill(Rect track, float fraction)
+        {
+            // The blade artwork starts inside the native vertical progress control.
+            const float left = 4, right = 2, bottom = 5, top = 6;
+            float height = (track.height - top - bottom) * Mathf.Clamp01(fraction);
+            return new Rect(track.x + left, track.yMax - bottom - height, track.width - left - right, height);
+        }
+
         // Original UI images have power-of-two padding. TGA row zero enters
         // Unity at v=0, so the native top-left crop uses the lower UV range.
         public static Rect SpriteUv(Texture2D texture, Vector2 nativeSize) => new(0, 0,

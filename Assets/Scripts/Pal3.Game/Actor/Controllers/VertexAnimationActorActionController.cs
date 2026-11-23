@@ -30,8 +30,7 @@ namespace Pal3.Game.Actor.Controllers
 
     public sealed class VertexAnimationActorActionController : ActorActionController,
         ICommandExecutor<ActorAutoStandCommand>,
-        ICommandExecutor<ActorStopActionCommand>,
-        ICommandExecutor<ActorChangeTextureCommand>
+        ICommandExecutor<ActorStopActionCommand>
     {
         public event EventHandler<string> AnimationEventTriggered
         {
@@ -200,13 +199,17 @@ namespace Pal3.Game.Actor.Controllers
                     _tintColor);
             }
 
+            ApplyTextureOverride();
             _mv3ModelRenderer.StartAnimation(loopCount);
 
             _rendererBounds = _mv3ModelRenderer.GetRendererBounds();
             _meshBounds = _mv3ModelRenderer.GetMeshBounds();
 
+            _mv3ModelRenderer.SetOpacity(Opacity);
             base.PerformAction(actionName, overwrite, loopCount, waiter);
         }
+
+        protected override void ApplyModelOpacity(float opacity) => _mv3ModelRenderer?.SetOpacity(opacity);
 
         public override void PauseAnimation()
         {
@@ -296,10 +299,7 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        public void Execute(ActorChangeTextureCommand command)
-        {
-            if (_actor.Id != command.ActorId || _mv3ModelRenderer == null) return;
-            _mv3ModelRenderer.ChangeTexture(command.TextureName);
-        }
+        protected override void ApplyModelTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel) =>
+            _mv3ModelRenderer?.ChangeTexture(texturePath, texture, hasAlphaChannel);
     }
 }

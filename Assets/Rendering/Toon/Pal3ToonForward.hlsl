@@ -11,6 +11,8 @@ float _Pal3ToonNightFireBoost;
 float4 _Pal3ToonSceneLighting;
 float4 _Pal3ToonEffectStrengths;
 
+float _Pal3FogReduction;
+
 struct ToonVaryings
 {
     float4 positionCS : SV_POSITION;
@@ -197,6 +199,6 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
         if (_BattleSelection >= 0)
             color.rgb = selectionTexture * _BattleSelection;
     #endif
-    color.rgb = MixFog(color.rgb, input.fogFactor);
+    color.rgb = lerp(MixFog(color.rgb, input.fogFactor), color.rgb, _Pal3FogReduction);
     return color;
 }

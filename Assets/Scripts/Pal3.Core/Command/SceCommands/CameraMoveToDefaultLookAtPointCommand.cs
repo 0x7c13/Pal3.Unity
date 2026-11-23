@@ -6,15 +6,18 @@
 namespace Pal3.Core.Command.SceCommands
 {
     #if PAL3A
-    [SceCommand(189, "相机移动至默认焦距点（主角）")]
+    [SceCommand(189, "相机恢复注视主角，并设置玩家输入")]
     public sealed class CameraMoveToDefaultLookAtPointCommand : ICommand
     {
-        public CameraMoveToDefaultLookAtPointCommand(int duration)
+        public CameraMoveToDefaultLookAtPointCommand(int enableInput)
         {
-            Duration = duration;
+            EnableInput = enableInput;
         }
 
-        public int Duration { get; }
+        public int EnableInput
+        {
+            get;
+        }
     }
     #endif
 }

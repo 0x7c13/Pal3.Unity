@@ -42,6 +42,24 @@ namespace Pal3.Game.State
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
             File.GetLastWriteTime(_slots.GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
 
+        internal (SaveSlotStore.SlotRevision Revision, (string Location, int? Level, DateTime Modified, bool Backup)? Preview)
+            GetSlotPreview(int slot)
+        {
+            var (revision, snapshot, modified, backup) = _slots.ReadPreview(slot, ValidateSnapshot);
+            if (snapshot == null)
+                return (revision, null);
+
+            string location = SceneConstants.SceneCpkNameInfos.FirstOrDefault(scene =>
+                string.Equals(scene.cpkName, snapshot.City + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
+                ?? $"{snapshot.City}/{snapshot.Scene}";
+            int? level = null;
+            if (snapshot.Progress.TryGetValue(snapshot.Player, out var progress))
+                level = progress.Level;
+            else if (ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)snapshot.Player))
+                level = _playerProgress.CreateInitialProgress(snapshot.Player).Level;
+            return (revision, (location, level, modified, backup));
+        }
+
         internal bool CanSave()
         {
             return !_isRestoring &&
@@ -58,16 +76,20 @@ namespace Pal3.Game.State
                 IsAutoSaveEnabled = true;
         }
 
-        public bool SaveGameStateToSlot(int slotIndex)
+        public bool SaveGameStateToSlot(int slotIndex) => SaveGameStateToSlot(slotIndex, null, out _);
+
+        internal bool SaveGameStateToSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
         {
+            slotChanged = false;
             if (!CanSave())
                 return false;
 
             try
             {
                 GameSaveSnapshot snapshot = CaptureSnapshot();
-                _slots.Write(slotIndex, snapshot, ValidateSnapshot);
-                return true;
+                bool saved = _slots.Write(slotIndex, snapshot, ValidateSnapshot, expectedRevision: expectedRevision);
+                slotChanged = !saved;
+                return saved;
             }
             catch (Exception exception) when (IsSaveException(exception))
             {
@@ -76,23 +98,27 @@ namespace Pal3.Game.State
             }
         }
 
-        internal bool TryLoadSlot(int slotIndex, Action onValidated)
+        internal bool TryLoadSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, Action onValidated,
+            out bool slotChanged)
         {
+            slotChanged = false;
             if (_isRestoring)
                 return false;
 
-            (GameSaveSnapshot snapshot, bool recoveredBackup) = _slots.Read(slotIndex, ValidateSnapshot, out string primaryChecksum);
+            var (snapshot, recoveredBackup, primaryChecksum, readBackup, changed) =
+                _slots.ReadForLoad(slotIndex, ValidateSnapshot, expectedRevision);
+            slotChanged = changed;
             if (snapshot == null)
                 return false;
 
             RestoreWithRecovery(snapshot, onValidated, recoveredBackup ? ReportBackupRecovered : null,
-                recoveredBackup ? null : ReadBackupAfterFailure, recoverOnRedirect: recoveredBackup);
+                readBackup == null ? null : ReadBackupAfterFailure, recoverOnRedirect: recoveredBackup);
             return true;
 
             GameSaveSnapshot ReadBackupAfterFailure()
             {
                 _slots.MarkPrimaryRestoreFailed(slotIndex, primaryChecksum);
-                return _slots.ReadBackup(slotIndex, ValidateSnapshot);
+                return readBackup();
             }
         }
 
@@ -298,6 +324,10 @@ namespace Pal3.Game.State
                 Monsters = _sceneStateManager.CaptureMonsters().ToList(),
                 ScriptMusic = _audioManager.GetCurrentScriptMusic(),
                 ScreenEffect = _postProcessManager.GetCurrentAppliedEffectMode(),
+#if PAL3
+                SnowActive = _postProcessManager.IsSnowActive,
+                WaterMagicActive = _sceneManager.IsWaterMagicActive,
+#endif
             };
 
             Vector3 rotation = _cameraManager.GetCameraTransform().EulerAngles;
@@ -498,6 +528,9 @@ namespace Pal3.Game.State
             return state.BidirectionalPushableObjectState is not { } direction ||
                 (direction is >= -1 and <= 1 && info.Type == SceneObjectType.Pushable && info.Parameters[0] == 2);
 #elif PAL3A
+            if (state.ChestState.HasValue && info.Type is not (SceneObjectType.Chest or SceneObjectType.RareChest))
+                return false;
+
             if (state.ThreePhaseBridgeMotionOrigin is { } origin &&
                 (info.Type != SceneObjectType.ThreePhaseBridge ||
                     !Finite(origin.X) || !Finite(origin.Y) || !Finite(origin.Z)))
@@ -607,6 +640,9 @@ namespace Pal3.Game.State
                 Pal3.Instance.Execute(new CameraSetInitialStateOnNextSceneLoadCommand(
                     snapshot.Camera.X, snapshot.Camera.Y, snapshot.Camera.Z, snapshot.Camera.TransformOption));
 
+#if PAL3
+                _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
+#endif
                 GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene);
                 if (_scriptManager.GetNumberOfRunningScripts() == 0)
                     FinishRestore(snapshot, scene, generation, onRestored, onSceneRedirected);
@@ -749,7 +785,10 @@ namespace Pal3.Game.State
             Vector3 rotation = new(snapshot.Camera.X, snapshot.Camera.Y, snapshot.Camera.Z);
             _cameraManager.RestoreCheckpointView(scene.GetActorGameEntity(snapshot.Player).Transform.Position,
                 rotation, snapshot.Camera.TransformOption, snapshot.Camera.Distance, snapshot.Camera.FieldOfView);
-#if PAL3A
+#if PAL3
+            _postProcessManager.Execute(new EffectShowSnowCommand(snapshot.SnowActive ? 1 : 0));
+            _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
+#elif PAL3A
             if (snapshot.Camera.DirectionX is { } x && snapshot.Camera.DirectionZ is { } z)
             {
                 GameBoxVector3 direction = new Vector3(x, 0f, z).ToGameBoxPosition();

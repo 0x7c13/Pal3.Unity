@@ -68,7 +68,7 @@ namespace Pal3.Game.Actor
                         actor,
                         hasColliderAndRigidBody,
                         isDropShadowEnabled,
-                        tintColor);
+                        tintColor, autoStand: actor.Info.InitBehaviour != ActorBehaviourType.Hold);
                     actionController = skeletalActionController;
                     break;
                 }

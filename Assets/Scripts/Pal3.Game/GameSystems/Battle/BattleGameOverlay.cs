@@ -32,6 +32,7 @@ namespace Pal3.Game.GameSystems.Battle
             _manager = manager;
             _data = data;
             _view = view;
+            _view.View.ExpandReferenceFraming = true;
             _touchInput = Application.isMobilePlatform || Touchscreen.current != null;
             _hud.AcceptGuiPointer = !Application.isMobilePlatform;
             EnhancedTouchSupport.Enable();
@@ -229,9 +230,7 @@ namespace Pal3.Game.GameSystems.Battle
             try
             {
                 Rect screen = new(0, 0, Screen.width, Screen.height);
-                Rect rect = screen;
-                if (rect.height > rect.width)
-                    rect = new Rect(0, rect.center.y - rect.width / 2, rect.width, rect.width);
+                Rect rect = FitViewport(screen);
                 Rect safe = Screen.safeArea;
                 Vector4 insets = new(Math.Max(0, safe.xMin - rect.xMin),
                     Math.Max(0, Screen.height - safe.yMax - rect.yMin),
@@ -327,6 +326,12 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 GUI.depth = previousDepth;
             }
+        }
+
+        internal static Rect FitViewport(Rect screen)
+        {
+            var size = new Vector2(screen.width, Mathf.Min(screen.height, screen.width));
+            return new Rect(screen.center - size / 2, size);
         }
     }
 }

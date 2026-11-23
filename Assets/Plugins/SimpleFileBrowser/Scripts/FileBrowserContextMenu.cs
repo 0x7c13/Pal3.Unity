@@ -1,4 +1,6 @@
-﻿using UnityEngine;
+﻿using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace SimpleFileBrowser
@@ -89,7 +91,35 @@ namespace SimpleFileBrowser
 
 		internal void Hide()
 		{
+			GameObject selection = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
 			gameObject.SetActive( false );
+			if( selection && selection.transform.IsChildOf( transform ) )
+				FileBrowser.RestoreFileListFocus( keepTextFocus: false );
+		}
+
+		internal void RestoreFocus( EventSystem events )
+		{
+			GameObject selection = events.currentSelectedGameObject;
+			if( selection && selection.activeInHierarchy && selection.transform.IsChildOf( transform ) )
+				return;
+
+			var buttons = new List<Button>( 5 );
+			foreach( Button button in new[] { selectAllButton, deselectAllButton, createFolderButton, deleteButton, renameButton } )
+			{
+				if( button.IsActive() && button.IsInteractable() )
+					buttons.Add( button );
+			}
+			for( int i = 0; i < buttons.Count; i++ )
+			{
+				buttons[i].navigation = new Navigation
+				{
+					mode = Navigation.Mode.Explicit,
+					selectOnUp = buttons[( i + buttons.Count - 1 ) % buttons.Count],
+					selectOnDown = buttons[( i + 1 ) % buttons.Count]
+				};
+			}
+			if( buttons.Count > 0 )
+				buttons[0].Select();
 		}
 
 		internal void RefreshSkin( UISkin skin )
@@ -130,7 +160,7 @@ namespace SimpleFileBrowser
 		public void OnDeleteButtonClicked()
 		{
 			Hide();
-			fileBrowser.DeleteSelectedFiles();
+			fileBrowser.DeleteSelectedFiles( focusConfirmation: true );
 		}
 
 		public void OnRenameButtonClicked()

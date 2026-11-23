@@ -28,6 +28,16 @@ namespace Pal3.BattleEditor
 
         public Vector2 CanvasSize => SafeRect.size / Scale;
 
+        internal Rect BottomControls
+        {
+            get
+            {
+                Vector2 canvas = CanvasSize;
+                float width = Math.Min(canvas.x, canvas.y * (16f / 9f));
+                return new Rect((canvas.x - width) / 2, 0, width, canvas.y);
+            }
+        }
+
         public Rect ReferenceRect => BattleHudLayout.ContentRect(SafeRect);
 
         // Insets are outer-layer GUI points: left, top, right, bottom.
@@ -74,19 +84,19 @@ namespace Pal3.BattleEditor
 
         public Rect StateCard(int localIndex, int partyCount = 4)
         {
-            Vector2 canvas = CanvasSize;
+            Rect layout = BottomControls;
             if (partyCount > 4)
             {
                 // Include the first card's wider magic sword gauges in the fit.
                 const float contentWidth = 216f;
-                float slotWidth = canvas.x / partyCount;
+                float slotWidth = layout.width / partyCount;
                 float scale = Mathf.Min(1f, slotWidth / contentWidth);
-                return new Rect(localIndex * slotWidth, canvas.y - 109 * scale,
+                return new Rect(layout.x + localIndex * slotWidth, layout.yMax - 109 * scale,
                     contentWidth * scale, BattleHudLayout.StateCardHeight * scale);
             }
 
-            float x = BattleHudLayout.StateCard(localIndex).x + localIndex * (canvas.x - 800) / 3;
-            return new Rect(x, canvas.y - 109, 200, BattleHudLayout.StateCardHeight);
+            float x = BattleHudLayout.StateCard(localIndex).x + localIndex * (layout.width - 800) / 3;
+            return new Rect(layout.x + x, layout.yMax - 109, 200, BattleHudLayout.StateCardHeight);
         }
     }
 }

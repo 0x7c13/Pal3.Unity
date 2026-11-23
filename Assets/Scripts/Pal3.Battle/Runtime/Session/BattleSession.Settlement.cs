@@ -88,6 +88,8 @@ namespace Pal3.Battle
                 if (actor.Hp > 0 && !actor.Escaped)
                 {
                     int bonus = actor.Definition.Equipment.Where(item => item.Slot != 0).Sum(item => item.SpecialEffect switch { 20 => 5, 21 => 15, 24 => 20, _ => 0 });
+                    if (_scenario.FieldExperienceBoost)
+                        bonus += 20;
                     gained = BattleBasicRules.Round(gains[actor.Initial.InstanceId] * (float)(100 + bonus) / 100);
                     // The released commit adds signed int32 values before CalLevel.
                     // A wrapped runtime result is distinct from validated initial EXP.

@@ -477,7 +477,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void ResetCamera()
         {
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
+            ServiceLocator.Instance.Get<CameraManager>().ReturnToPlayer();
         }
 
         internal bool IsFullyVisibleToCamera()

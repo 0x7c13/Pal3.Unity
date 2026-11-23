@@ -16,6 +16,7 @@ namespace Pal3.BattleEditor
     {
         private Dictionary<string, string> _battleMessageLanguage;
         private BattleSession _messageOwner;
+        private GUIStyle _battleMessageStyle;
         private readonly BattleStageMessageProjection _messageProjection = new();
 
         public void ApplyMessages(BattleSession combat)
@@ -67,38 +68,31 @@ namespace Pal3.BattleEditor
                 return;
             var context = new BattleHudViewport(viewport, safeInsets);
             ApplyMessages(combat);
-            using (new BattleHudCanvas(context))
+            if (_messageProjection.Messages.Count == 0)
+                return;
+
+            using (new BattleHudCanvas(context.SafeRect, 1))
             {
                 Rect bounds = BattleMessageBounds(BattleData.Variant == "PAL3A", context.CanvasSize.x);
+                Rect title = BattleHudCanvas.ScaleRect(bounds, context.Scale);
+                float inset = 8 * context.Scale;
+                var textBounds = new Rect(title.x + inset, title.y, title.width - 2 * inset, title.height);
+                _battleMessageStyle ??= new GUIStyle
+                {
+                    font = BattleGui.GameFont,
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Clip,
+                    normal = { textColor = Color.white }
+                };
+                _battleMessageStyle.fontSize = Mathf.Max(1, Mathf.RoundToInt(20 * context.Scale));
+                GUI.color = Color.white;
                 foreach (BattleStageMessageSnapshot message in _messageProjection.Messages)
                 {
-                    GUI.color = Color.white;
                     string background = message.Side == BattleSide.Ally ? "TricknameBack" : "TricknameBack2";
                     Texture2D texture = View.GetTexture("basedata.cpk\\ui\\combat\\" + background + ".tga");
-                    GUI.DrawTextureWithTexCoords(bounds, texture, BattleHudCanvas.SpriteUv(texture, bounds.size), true);
-                    DrawBattleMessageText(BattleMessageText(message), bounds);
+                    GUI.DrawTextureWithTexCoords(title, texture, BattleHudCanvas.SpriteUv(texture, bounds.size), true);
+                    GUI.Label(textBounds, BattleMessageText(message), _battleMessageStyle);
                 }
-            }
-        }
-
-        private void DrawBattleMessageText(string text, Rect bounds)
-        {
-            // UIStatic uses an eight-pixel border and UIDrawText's integer
-            // single-line centering. SetFont(TRUE) selects unicode20.tft.
-            int width = 0;
-            foreach (char character in text)
-                width += BattleNumberFont.Advance(character);
-            float x = bounds.x + 8 + (145 - width) / 2;
-            float y = bounds.y + 8 + (41 - BattleNumberFont.Size) / 2;
-            foreach (char character in text)
-            {
-                int advance = BattleNumberFont.Advance(character);
-                const float inset = .4875f / BattleNumberFont.Size;
-                bool ascii = advance == BattleNumberFont.Size / 2;
-                Rect uv = new((ascii ? .25f : 0) + inset, inset,
-                    (ascii ? .5f : 1) - 2 * inset, 1 - 2 * inset);
-                GUI.DrawTextureWithTexCoords(new Rect(x, y, advance, BattleNumberFont.Size), NumberGlyph(character), uv, true);
-                x += advance;
             }
         }
     }

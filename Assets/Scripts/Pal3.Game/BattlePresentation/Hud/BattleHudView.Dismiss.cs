@@ -21,7 +21,8 @@ namespace Pal3.BattleEditor
         private bool AbilityMenuOpen => _presenter.Controller != null &&
             _presenter.Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items;
 
-        private Vector2 CommandPageOrigin(float scale) => new(0, _viewport.CanvasSize.y - 118 - 482 * scale);
+        private Vector2 CommandPageOrigin(float scale) =>
+            new(_viewport.BottomControls.x, _viewport.CanvasSize.y - 118 - 482 * scale);
 
         private Rect AbilityMenuViewport()
         {
@@ -48,7 +49,8 @@ namespace Pal3.BattleEditor
                 return false;
             if (AbilityMenuOpen)
                 return !AbilityMenuViewport().Contains(point);
-            return _presenter.Page == BattleHudPage.Ai && control == null && !CommandPanelViewport(AiPanelBounds).Contains(point);
+            bool passive = control == null || control.StartsWith("inspect:", StringComparison.Ordinal);
+            return _presenter.Page == BattleHudPage.Ai && passive && !CommandPanelViewport(AiPanelBounds).Contains(point);
         }
 
         // Capture the whole outside tap so its release cannot activate a

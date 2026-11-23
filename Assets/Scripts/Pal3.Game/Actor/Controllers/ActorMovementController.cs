@@ -510,6 +510,26 @@ namespace Pal3.Game.Actor.Controllers
             float maxDistanceDelta,
             float maxRadiansDelta)
         {
+            return MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle, maxDistanceDelta,
+                maxRadiansDelta, allowLayerChange: true);
+        }
+
+        internal MovementResult MoveTowardsOnCurrentLayer(Vector3 targetPosition,
+            MovementMode movementMode,
+            float maxDistanceDelta,
+            float maxRadiansDelta)
+        {
+            return MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle: false, maxDistanceDelta,
+                maxRadiansDelta, allowLayerChange: false);
+        }
+
+        private MovementResult MoveTowardsInternal(Vector3 targetPosition,
+            MovementMode movementMode,
+            bool ignoreObstacle,
+            float maxDistanceDelta,
+            float maxRadiansDelta,
+            bool allowLayerChange)
+        {
             Vector3 currentPosition = Transform.Position;
 
             Vector2 currentXZPosition = new(currentPosition.x, currentPosition.z);
@@ -550,7 +570,7 @@ namespace Pal3.Game.Actor.Controllers
                 return MovementResult.InProgress;
             }
 
-            bool canGotoPosition = CanGotoPosition(currentPosition, newPosition, out var newYPosition);
+            bool canGotoPosition = CanGotoPosition(currentPosition, newPosition, allowLayerChange, out var newYPosition);
 
             if (!canGotoPosition && !ignoreObstacle)
             {
@@ -574,7 +594,7 @@ namespace Pal3.Game.Actor.Controllers
                 newYPosition,
                 newPosition.z);
 
-            if (_teamMovement ? goalXZPosition.Equals(targetXZPosition) :
+            if (_teamMovement || !allowLayerChange ? goalXZPosition.Equals(targetXZPosition) :
                 MathF.Abs(actorTransform.Position.x - targetPosition.x) < 0.05f &&
                 MathF.Abs(actorTransform.Position.z - targetPosition.z) < 0.05f)
             {
@@ -639,7 +659,8 @@ namespace Pal3.Game.Actor.Controllers
             return false;
         }
 
-        private bool CanGotoPosition(Vector3 currentPosition, Vector3 newPosition, out float newYPosition)
+        private bool CanGotoPosition(Vector3 currentPosition, Vector3 newPosition, bool allowLayerChange,
+            out float newYPosition)
         {
             newYPosition = float.MinValue;
             bool isNewPositionValid = false;
@@ -685,7 +706,8 @@ namespace Pal3.Game.Actor.Controllers
 
             if (isNewPositionValid) return true;
 
-            if (_tilemap.GetLayerCount() <= 1) return false;
+            if (!allowLayerChange || _tilemap.GetLayerCount() <= 1)
+                return false;
 
             int nextLayer = (_currentLayerIndex + 1) % 2;
 
@@ -833,7 +855,9 @@ namespace Pal3.Game.Actor.Controllers
             }
 
             Vector2Int[] path = Array.Empty<Vector2Int>();
-            obstacles ??= _getAllActiveActorBlockingTilePositions(layer, new[] { _actor.Id });
+            obstacles ??= _actionController.AllowsActorOverlap
+                ? new HashSet<Vector2Int>()
+                : _getAllActiveActorBlockingTilePositions(layer, new[] { _actor.Id });
 
             Thread pathFindingThread = new (() =>
             {
@@ -962,9 +986,12 @@ namespace Pal3.Game.Actor.Controllers
             MoveTo(_tilemap.GetWorldPosition(position, _currentLayerIndex), movementMode);
         }
 
-        private void MoveTo(Vector3 position, MovementMode movementMode)
+        private void MoveTo(Vector3 position, MovementMode movementMode, bool waitForArrival = true)
         {
-            BeginScriptedMovement();
+            if (waitForArrival)
+                BeginScriptedMovement();
+            else
+                CancelMovement();
 
             Vector3[] wayPoints = { position };
             SetupPath(wayPoints, movementMode, EndOfPathActionType.Idle, ignoreObstacle: false);
@@ -1063,7 +1090,7 @@ namespace Pal3.Game.Actor.Controllers
             if (_actor.Id != command.ActorId) return;
             float moveDistance = command.GameBoxDistance.ToUnityDistance();
             Vector3 newPosition = Transform.Position + (-Transform.Forward * moveDistance);
-            MoveTo(newPosition, MovementMode.StepBack);
+            MoveTo(newPosition, MovementMode.StepBack, waitForArrival: false);
         }
 
         public void Execute(ActorMoveOutOfScreenCommand command)

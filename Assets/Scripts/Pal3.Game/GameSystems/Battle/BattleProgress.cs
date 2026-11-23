@@ -49,6 +49,11 @@ namespace Pal3.Game.GameSystems.Battle
         internal int SpiritWheelUseCount => _state.SpiritWheelUseCount;
 #endif
 
+        internal uint GetContactEncounterCount(uint authoredCount)
+        {
+            return _actors.HasFieldEffect(PlayerProgressManager.FieldEffects.LureMoreMonsters) ? 6u : authoredCount;
+        }
+
         internal SavedBattleProgress Capture() => _state.Copy();
 
         internal void Restore(SavedBattleProgress snapshot)
@@ -72,6 +77,7 @@ namespace Pal3.Game.GameSystems.Battle
                 Music = context.BattleMusicName,
                 Seed = seed,
                 RoundLimit = context.MaxRound,
+                FieldExperienceBoost = _actors.HasFieldExperienceBoost,
                 ScriptBattle = context.IsScriptTriggeredBattle,
                 MustFail = context.IsUnbeatable,
                 GameOverOnDefeat = !context.IsNoGameOverWhenLose,

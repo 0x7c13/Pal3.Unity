@@ -20,7 +20,9 @@ namespace Pal3.Game.Effect.PostProcessing
     public sealed class PostProcessManager : IDisposable,
         ICommandExecutor<EffectSetScreenEffectCommand>,
         ICommandExecutor<EffectShowSnowCommand>,
+#if PAL3A
         ICommandExecutor<ScenePostLoadingNotification>,
+#endif
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>,
         ICommandExecutor<SettingChangedNotification>
@@ -165,12 +167,14 @@ namespace Pal3.Game.Effect.PostProcessing
                 // Distortion effect
                 case 0:
                 {
+                    SetColorGrading(false);
                     _screenEffects.Distortion = true;
                     break;
                 }
                 // Vintage + color filter effect
                 case 1:
                 {
+                    _screenEffects.Distortion = false;
                     SetColorGrading(true);
                     break;
                 }
@@ -190,23 +194,21 @@ namespace Pal3.Game.Effect.PostProcessing
         public void Execute(ResetGameStateCommand command)
         {
             Execute(new EffectSetScreenEffectCommand(-1));
+            _screenEffects.Snow = false;
         }
+
+#if PAL3
+        internal bool IsSnowActive => _screenEffects.Snow;
+#endif
 
         public void Execute(EffectShowSnowCommand command)
         {
-            // Ignoring this command since now we control the snow effect based
-            // on pre-configured scene list
+            _screenEffects.Snow = command.Active != 0;
         }
 
+#if PAL3A
         public void Execute(ScenePostLoadingNotification command)
         {
-            #if PAL3
-            if (command.NewSceneInfo.Is("q15", "q15") ||
-                command.NewSceneInfo.IsCity("m22"))
-            {
-                _screenEffects.Snow = true;
-            }
-            #elif PAL3A
             if (command.NewSceneInfo.Is("q02", "hs") ||
                 command.NewSceneInfo.Is("q02", "qs") ||
                 command.NewSceneInfo.Is("q02", "xs") ||
@@ -214,8 +216,8 @@ namespace Pal3.Game.Effect.PostProcessing
             {
                 _screenEffects.Snow = true;
             }
-            #endif
         }
+#endif
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {

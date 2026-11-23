@@ -16,11 +16,30 @@ namespace Pal3.Game.State
 
     internal sealed class SaveSlotStore
     {
+        internal sealed class SlotRevision
+        {
+            private readonly string _primary;
+            private readonly string _backup;
+
+            internal SlotRevision(string primary, string backup)
+            {
+                _primary = primary;
+                _backup = backup;
+            }
+
+            internal bool Occupied => _primary != null || _backup != null;
+
+            internal bool CanVerify => _primary != UnavailableRevision && _backup != UnavailableRevision;
+
+            internal bool Matches(string primary, string backup) => _primary == primary && _backup == backup;
+        }
+
         internal const int ManualSlotCount = 5;
         internal const int ReadBufferSize = 64 * 1024;
         private const int MaximumFileBytes = 16 * 1024 * 1024;
         private const string HeaderPrefix = "PAL3SAVE ";
         private const int HashLength = 64;
+        private const string UnavailableRevision = "unavailable";
         private static readonly UTF8Encoding Utf8 = new(false, true);
 
         private static readonly JsonSerializerSettings JsonSettings = new()
@@ -88,6 +107,67 @@ namespace Pal3.Game.State
             }
         }
 
+        internal (GameSaveSnapshot Snapshot, bool RecoveredBackup, string PrimaryChecksum,
+            Func<GameSaveSnapshot> ReadBackup, bool SlotChanged) ReadForLoad(
+            int slot, Func<GameSaveSnapshot, bool> validate, SlotRevision expectedRevision)
+        {
+            lock (SlotLock)
+            {
+                string path = GetSlotPath(slot);
+                var primary = ReadSlotFile(path);
+                var backup = ReadSlotFile(path + ".bak");
+                // Decode the same bytes that matched the preview. A later publication cannot change the recovery copy.
+                if (!expectedRevision.Matches(primary.Revision, backup.Revision))
+                    return (null, false, null, null, true);
+
+                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _);
+                if (snapshot != null)
+                    return (snapshot, false, GetFileChecksum(primary.Bytes), ReadApprovedBackup, false);
+
+                snapshot = ReadApprovedBackup();
+                return (snapshot, snapshot != null, null, null, false);
+
+                GameSaveSnapshot ReadApprovedBackup() => ReadValidated(DecodePayload(backup.Bytes), validate, out _);
+            }
+        }
+
+        internal (SlotRevision Revision, GameSaveSnapshot Snapshot, DateTime Modified, bool RecoveredBackup) ReadPreview(
+            int slot, Func<GameSaveSnapshot, bool> validate)
+        {
+            lock (SlotLock)
+            {
+                string path = GetSlotPath(slot);
+                var primary = ReadSlotFile(path);
+                var backup = ReadSlotFile(path + ".bak");
+                var revision = new SlotRevision(primary.Revision, backup.Revision);
+                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _);
+                if (snapshot != null)
+                    return (revision, snapshot, primary.Modified, false);
+
+                snapshot = ReadValidated(DecodePayload(backup.Bytes), validate, out _);
+                return (revision, snapshot, backup.Modified, snapshot != null);
+            }
+        }
+
+        private static (byte[] Bytes, string Revision, DateTime Modified) ReadSlotFile(string path)
+        {
+            try
+            {
+                DateTime modified = File.GetLastWriteTimeUtc(path);
+                byte[] bytes = ReadBounded(path);
+                return (bytes, $"{GetHash(bytes)}:{modified.Ticks}", modified.ToLocalTime());
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return default;
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                // Presence is enough to prevent an unconfirmed write, but it cannot identify a file for replacement.
+                return (null, UnavailableRevision, default);
+            }
+        }
+
         internal void MarkPrimaryRestoreFailed(int slot, string checksum)
         {
             lock (SlotLock)
@@ -117,7 +197,7 @@ namespace Pal3.Game.State
         }
 
         internal bool Write(int slot, GameSaveSnapshot snapshot, Func<GameSaveSnapshot, bool> validate,
-            bool replaceExisting = true)
+            bool replaceExisting = true, SlotRevision expectedRevision = null)
         {
             if (validate == null)
                 throw new ArgumentNullException(nameof(validate));
@@ -138,6 +218,12 @@ namespace Pal3.Game.State
                     return false;
 
                 string backup = path + ".bak";
+                // Check both files under the same lock that protects backup and primary publication.
+                if (expectedRevision != null &&
+                    (!expectedRevision.CanVerify ||
+                    !expectedRevision.Matches(ReadSlotFile(path).Revision, ReadSlotFile(backup).Revision)))
+                    return false;
+
                 GameSaveSnapshot primary = ReadValidated(path, validate, out byte[] previous, out bool newerPrimary);
                 if (newerPrimary || HasNewerVersion(ReadVerifiedPayload(backup).Payload))
                     throw new InvalidDataException("Cannot replace a save written by a newer version.");
@@ -262,22 +348,35 @@ namespace Pal3.Game.State
             try
             {
                 byte[] bytes = ReadBounded(path);
-                int headerLength = HeaderPrefix.Length + HashLength + 1;
-                if (bytes.Length <= headerLength)
-                    return default;
-
-                string header = Utf8.GetString(bytes, 0, headerLength);
-                byte[] payload = bytes[headerLength..];
-                if (!string.Equals(header, HeaderPrefix + GetHash(payload) + "\n", StringComparison.Ordinal))
-                    return default;
-
-                return (Utf8.GetString(payload), bytes);
+                string payload = DecodePayload(bytes);
+                return payload == null ? default : (payload, bytes);
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
                 DecoderFallbackException)
             {
                 return default;
             }
+        }
+
+        private static string DecodePayload(byte[] bytes)
+        {
+            int headerLength = HeaderPrefix.Length + HashLength + 1;
+            if (bytes == null || bytes.Length <= headerLength)
+                return null;
+
+            try
+            {
+                string header = Utf8.GetString(bytes, 0, headerLength);
+                byte[] payload = bytes[headerLength..];
+                if (string.Equals(header, HeaderPrefix + GetHash(payload) + "\n", StringComparison.Ordinal))
+                    return Utf8.GetString(payload);
+            }
+            catch (DecoderFallbackException)
+            {
+                // A corrupt file can still be matched by its raw contents for overwrite confirmation.
+            }
+
+            return null;
         }
 
         private static bool HasNewerVersion(string payload)
@@ -313,7 +412,13 @@ namespace Pal3.Game.State
             out byte[] file, out bool newerVersion)
         {
             (string payload, byte[] contents) = ReadVerifiedPayload(path);
-            file = null;
+            GameSaveSnapshot snapshot = ReadValidated(payload, validate, out newerVersion);
+            file = snapshot == null ? null : contents;
+            return snapshot;
+        }
+
+        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion)
+        {
             newerVersion = HasNewerVersion(payload);
             if (payload == null || newerVersion)
                 return null;
@@ -336,7 +441,6 @@ namespace Pal3.Game.State
                 if (!validate(snapshot))
                     return null;
 
-                file = contents;
                 return snapshot;
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or

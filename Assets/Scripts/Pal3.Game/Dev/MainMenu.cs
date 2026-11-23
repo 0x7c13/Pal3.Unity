@@ -18,9 +18,11 @@ namespace Pal3.Game.Dev
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.Utilities;
+    using Data;
     using Engine.Coroutine;
     using Engine.Extensions;
     using Engine.Services;
+    using Engine.UI;
     using GameSystems.Battle;
     using GameSystems.Team;
     using GameSystems.Inventory;
@@ -39,18 +41,18 @@ namespace Pal3.Game.Dev
     using UnityEngine.Events;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.DualShock;
+    using UnityEngine.InputSystem.Controls;
     using UnityEngine.UI;
 
     public sealed partial class MainMenu : IDisposable,
         ICommandExecutor<ToggleMainMenuRequest>,
         ICommandExecutor<GameSwitchToMainMenuCommand>,
         ICommandExecutor<ScenePostLoadingNotification>,
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
         private readonly GameSettings _gameSettings;
-        private readonly InputManager _inputManager;
         private readonly EventSystem _eventSystem;
         private readonly PlayerInputActions _playerInputActions;
         private readonly IUserVariableStore<ushort, int> _userVariableStore;
@@ -86,6 +88,7 @@ namespace Pal3.Game.Dev
             TeamManager teamManager,
             PlayerProgressManager progress,
             InventoryManager inventory,
+            GameResourceProvider partyResources,
             SaveManager saveManager,
             MazeSkipper mazeSkipper,
             CanvasGroup mainMenuCanvasGroup,
@@ -96,7 +99,6 @@ namespace Pal3.Game.Dev
             EventSystem eventSystem)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
-            _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _userVariableStore = Requires.IsNotNull(userVariableStore, nameof(userVariableStore));
@@ -104,6 +106,7 @@ namespace Pal3.Game.Dev
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
             _progress = Requires.IsNotNull(progress, nameof(progress));
             _inventory = Requires.IsNotNull(inventory, nameof(inventory));
+            _partyResources = Requires.IsNotNull(partyResources, nameof(partyResources));
             _saveManager = Requires.IsNotNull(saveManager, nameof(saveManager));
             _mazeSkipper = Requires.IsNotNull(mazeSkipper, nameof(mazeSkipper));
             _mainMenuCanvasGroup = Requires.IsNotNull(mainMenuCanvasGroup, nameof(mainMenuCanvasGroup));
@@ -116,14 +119,17 @@ namespace Pal3.Game.Dev
             _contentGridLayoutGroup = Requires.IsNotNull(
                 _contentTransform.GetComponent<GridLayoutGroup>(), "ContentTransform's GridLayoutGroup");
 
-            _playerInputActions = inputManager.GetPlayerInputActions();
+            _playerInputActions = Requires.IsNotNull(inputManager, nameof(inputManager)).GetPlayerInputActions();
 
             _mainMenuCanvasGroup.alpha = 0f;
+            _mainMenuCanvasGroup.blocksRaycasts = false;
             _mainMenuCanvasGroup.interactable = false;
 
             _playerInputActions.Gameplay.ToggleStorySelector.performed += ToggleMainMenuPerformed;
             _playerInputActions.UI.ToggleStorySelector.performed += ToggleMainMenuPerformed;
             _playerInputActions.UI.ExitCurrentShowingMenu.performed += HideMainMenuPerformed;
+            _playerInputActions.UI.Navigate.performed += RestoreOriginalPickerNavigation;
+            _playerInputActions.UI.Submit.performed += SubmitOriginalPickerText;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -134,11 +140,31 @@ namespace Pal3.Game.Dev
             _playerInputActions.Gameplay.ToggleStorySelector.performed -= ToggleMainMenuPerformed;
             _playerInputActions.UI.ToggleStorySelector.performed -= ToggleMainMenuPerformed;
             _playerInputActions.UI.ExitCurrentShowingMenu.performed -= HideMainMenuPerformed;
+            _playerInputActions.UI.Navigate.performed -= RestoreOriginalPickerNavigation;
+            _playerInputActions.UI.Submit.performed -= SubmitOriginalPickerText;
         }
 
-        private void ToggleMainMenuPerformed(InputAction.CallbackContext _)
+        private void ToggleMainMenuPerformed(InputAction.CallbackContext context)
         {
+            if (_gameStateManager.GetCurrentState() == GameState.UI &&
+                context.control is KeyControl { keyCode: Key.Escape })
+            {
+                return;
+            }
+
             ToggleMainMenu();
+        }
+
+        private void RestoreOriginalPickerNavigation(InputAction.CallbackContext context)
+        {
+            if (_releaseOriginalSaveReadMenu != null && FileBrowser.IsOpen && context.ReadValue<Vector2>() != Vector2.zero)
+                FileBrowser.RestoreNavigationFocus(keepTextFocus: context.control.device is Keyboard);
+        }
+
+        private void SubmitOriginalPickerText(InputAction.CallbackContext context)
+        {
+            if (_releaseOriginalSaveReadMenu != null && context.control.device is not Keyboard)
+                FileBrowser.QueueFocusedTextSubmit();
         }
 
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
@@ -147,6 +173,12 @@ namespace Pal3.Game.Dev
             {
                 _originalSaveCancelFrame = Time.frameCount;
                 release(true);
+                return;
+            }
+
+            if (_pageBack != null && _mainMenuCanvasGroup.interactable)
+            {
+                _pageBack();
                 return;
             }
 
@@ -161,6 +193,9 @@ namespace Pal3.Game.Dev
 
         private void ToggleMainMenu()
         {
+            if (IsServiceMenuOpen)
+                return;
+
             if (_isInInitView || FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null ||
                 _originalSaveCancelFrame == Time.frameCount)
                 return;
@@ -253,7 +288,7 @@ namespace Pal3.Game.Dev
 
         public void ShowMenu()
         {
-            if (!_gameStateManager.TryGoToState(GameState.UI))
+            if (IsServiceMenuOpen || !_gameStateManager.TryGoToState(GameState.UI))
                 return;
 
             _releaseOriginalSaveReadMenu = null;
@@ -261,15 +296,24 @@ namespace Pal3.Game.Dev
             SetupMainMenuButtons();
 
             _mainMenuCanvasGroup.alpha = 1f;
+            _mainMenuCanvasGroup.blocksRaycasts = true;
             _mainMenuCanvasGroup.interactable = true;
         }
 
         public void HideMenu()
         {
+            if (IsServiceMenuOpen)
+            {
+                CloseServiceMenu();
+                return;
+            }
+
+            _pageBack = null;
             _releaseOriginalSaveReadMenu = null;
             _gameSettings.SaveSettings();
 
             _mainMenuCanvasGroup.alpha = 0f;
+            _mainMenuCanvasGroup.blocksRaycasts = false;
             _mainMenuCanvasGroup.interactable = false;
             DestroyAllMenuItems();
 
@@ -283,6 +327,7 @@ namespace Pal3.Game.Dev
 
         private void SetupMainMenuButtons()
         {
+            _pageBack = null;
             SetupMenuLayout(isVertical: true);
 
             if (!_isInInitView)
@@ -567,84 +612,92 @@ namespace Pal3.Game.Dev
 
         private void SetupSaveMenuButtons()
         {
-            SetupMenuLayout(isVertical: true);
+            BeginProgressPage(SetupMainMenu, "保存游戏");
+            bool canSave = _saveManager.CanSave();
+            if (!canSave)
+                CreateMenuButton("请在可以自由行动时存档", null);
 
-            const string saveSlotButtonFormat = "存档位 {0}：{1}";
-            // 0 is reserved for auto-save
-            for (int i = 1; i <= SaveSlotStore.ManualSlotCount; i++)
+            for (int slot = 1; slot <= SaveSlotStore.ManualSlotCount; slot++)
             {
-                string GetSlotButtonText() => _saveManager.SaveSlotExists(i) ? string.Format(saveSlotButtonFormat, i,
-                    _saveManager.GetSaveSlotLastWriteTime(i)) : string.Format(saveSlotButtonFormat, i, "空");
+                int index = slot;
+                (string summary, SaveSlotStore.SlotRevision revision, _) = GetSlotLabel(index);
+                if (!revision.CanVerify)
+                    summary += "\n无法核对，不能覆盖";
 
-                int slotIndex = i;
-                CreateMenuButton(GetSlotButtonText(), buttonTextUGUI => delegate
+                CreateMenuButton(summary, canSave && revision.CanVerify ? _ => () =>
                 {
-                    bool success = _saveManager.SaveGameStateToSlot(slotIndex);
-                    if (success)
-                    {
-                        buttonTextUGUI.text = string.Format(saveSlotButtonFormat, slotIndex,
-                            _saveManager.GetSaveSlotLastWriteTime(slotIndex));
-                    }
-                    Pal3.Instance.Execute(success
-                        ? new UIDisplayNoteCommand("游戏保存成功")
-                        : new UIDisplayNoteCommand("游戏保存失败"));
-                });
+                    if (revision.Occupied)
+                        ConfirmSlotAction(summary, "覆盖存档", SetupSaveMenuButtons, () => SaveSlot(index, revision));
+                    else
+                        SaveSlot(index, revision);
+                }
+                : null);
             }
 
-            CreateMenuButton("返回", _ => delegate
+            EndProgressPage();
+        }
+
+        private void SaveSlot(int slot, SaveSlotStore.SlotRevision revision)
+        {
+            bool success = _saveManager.SaveGameStateToSlot(slot, revision, out bool slotChanged);
+            if (slotChanged)
             {
-                DestroyAllMenuItems();
-                SetupMainMenuButtons();
-            });
+                var (label, latestRevision, _) = GetSlotLabel(slot);
+                Pal3.Instance.Execute(new UIDisplayNoteCommand(latestRevision.CanVerify
+                    ? "存档位已变化，请重新确认"
+                    : "无法核对存档，保存失败"));
+                if (latestRevision.Occupied && latestRevision.CanVerify)
+                {
+                    ConfirmSlotAction(label, "覆盖存档", SetupSaveMenuButtons, () => SaveSlot(slot, latestRevision));
+                    return;
+                }
+            }
+            else
+            {
+                Pal3.Instance.Execute(new UIDisplayNoteCommand(success ? "游戏保存成功" : "游戏保存失败"));
+            }
 
-            SetupButtonNavigations(isUpAndDown: true);
-
-            SelectFirstButtonForEventSystem();
-
-            UpdateRectTransformWidthAndHeight(_backgroundTransform,
-                _contentGridLayoutGroup.cellSize.x,
-                (_contentGridLayoutGroup.cellSize.y + _contentGridLayoutGroup.spacing.y) * _menuItems.Count
-                - _contentGridLayoutGroup.spacing.y);
+            SetupSaveMenuButtons();
         }
 
         private void SetupLoadMenuButtons()
         {
-            SetupMenuLayout(isVertical: true);
-
-            bool autoSaveSlotExists = _saveManager.SaveSlotExists(SaveManager.AutoSaveSlotIndex);
-            string GetAutoSaveSlotButtonText() => autoSaveSlotExists ?
-                $"自动存档：{_saveManager.GetSaveSlotLastWriteTime(SaveManager.AutoSaveSlotIndex)}" : "自动存档：无";
-
-            CreateMenuButton(GetAutoSaveSlotButtonText(), autoSaveSlotExists
-                ? _ => () => LoadSlot(SaveManager.AutoSaveSlotIndex)
-                : null);
-
-            const string saveSlotButtonFormat = "存档位 {0}：{1}";
-            for (int i = 1; i <= SaveSlotStore.ManualSlotCount; i++)
+            BeginProgressPage(SetupMainMenu, "读取存档");
+            for (int slot = SaveManager.AutoSaveSlotIndex; slot <= SaveSlotStore.ManualSlotCount; slot++)
             {
-                bool slotExists = _saveManager.SaveSlotExists(i);
-                string slotButtonText = string.Format(saveSlotButtonFormat, i,
-                    slotExists ? _saveManager.GetSaveSlotLastWriteTime(i) : "空");
-
-                int slotIndex = i;
-                CreateMenuButton(slotButtonText, slotExists ? _ => () => LoadSlot(slotIndex) : null);
+                int index = slot;
+                (string summary, SaveSlotStore.SlotRevision revision, bool readable) = GetSlotLabel(index);
+                CreateMenuButton(summary, readable ? _ => () =>
+                {
+                    if (_isInInitView)
+                        LoadSlot(index, revision);
+                    else
+                        ConfirmSlotAction(summary, "读取此存档", SetupLoadMenuButtons, () => LoadSlot(index, revision));
+                }
+                : null);
             }
 
             CreateMenuButton("导入原版存档", _ => ShowOriginalSavePicker);
-            CreateMenuButton("返回", _ => delegate
-            {
-                DestroyAllMenuItems();
-                SetupMainMenuButtons();
-            });
+            EndProgressPage();
+        }
 
-            SetupButtonNavigations(isUpAndDown: true);
+        private (string Label, SaveSlotStore.SlotRevision Revision, bool Readable) GetSlotLabel(int slot)
+        {
+            string label = slot == SaveManager.AutoSaveSlotIndex ? "自动存档" : $"存档位 {slot}";
+            var (revision, preview) = _saveManager.GetSlotPreview(slot);
+            if (preview is not { } saved)
+                return ($"{label} · {(revision.Occupied ? "无法读取" : "空")}", revision, false);
 
-            SelectFirstButtonForEventSystem();
+            string backup = saved.Backup ? " · 备份" : string.Empty;
+            string level = saved.Level is { } value ? $" · Lv.{value}" : string.Empty;
+            return ($"{label} · {saved.Location}{level}\n{saved.Modified:g}{backup}", revision, true);
+        }
 
-            UpdateRectTransformWidthAndHeight(_backgroundTransform,
-                _contentGridLayoutGroup.cellSize.x,
-                (_contentGridLayoutGroup.cellSize.y + _contentGridLayoutGroup.spacing.y) * _menuItems.Count
-                - _contentGridLayoutGroup.spacing.y);
+        private void ConfirmSlotAction(string summary, string action, Action back, Action confirm)
+        {
+            BeginProgressPage(back, summary);
+            CreateMenuButton(action, _ => () => confirm());
+            EndProgressPage(focusBack: true);
         }
 
         private void SetupStorySelectionButtons()
@@ -687,21 +740,10 @@ namespace Pal3.Game.Dev
 
         private void SelectFirstButtonForEventSystem()
         {
-            InputDevice lastActiveInputDevice = _inputManager.GetLastActiveInputDevice();
-
-            if (lastActiveInputDevice == Keyboard.current ||
-                lastActiveInputDevice == Gamepad.current ||
-                lastActiveInputDevice == DualShockGamepad.current)
-            {
-                Button firstButton = _menuItems.Select(item => item.GetComponent<Button>())
-                    .FirstOrDefault(button => button != null && button.interactable);
-                _eventSystem.firstSelectedGameObject = firstButton?.gameObject;
-                firstButton?.Select();
-            }
-            else
-            {
-                _eventSystem.firstSelectedGameObject = null;
-            }
+            Button firstButton = _menuItems.Select(item => item.GetComponent<Button>())
+                .FirstOrDefault(button => button != null && button.interactable);
+            _eventSystem.firstSelectedGameObject = firstButton?.gameObject;
+            _eventSystem.SetSelectedGameObject(firstButton?.gameObject);
         }
 
         private void CreateMenuButton(string text, Func<TextMeshProUGUI, UnityAction> onSelection)
@@ -709,8 +751,17 @@ namespace Pal3.Game.Dev
             GameObject menuButtonGo = UnityEngine.Object.Instantiate(_menuButtonPrefab, _contentTransform);
             TextMeshProUGUI buttonTextUI = menuButtonGo.GetComponentInChildren<TextMeshProUGUI>();
             buttonTextUI.text = text;
+            buttonTextUI.enableAutoSizing = true;
+            buttonTextUI.fontSizeMax = buttonTextUI.fontSize;
+            buttonTextUI.fontSizeMin = 18f;
+            // Pointer hover and keyboard/gamepad focus are independent when input devices are mixed.
+            if (menuButtonGo.TryGetComponent(out ButtonHighlightingFixer hoverSelection))
+                hoverSelection.enabled = false;
+
             Button button = menuButtonGo.GetComponent<Button>();
-            button.colors = UITheme.GetButtonColors();
+            ColorBlock colors = UITheme.GetButtonColors();
+            colors.highlightedColor = Color.Lerp(colors.normalColor, colors.selectedColor, 0.55f);
+            button.colors = colors;
             if (onSelection != null)
             {
                 button.onClick.AddListener(onSelection(buttonTextUI));
@@ -718,6 +769,8 @@ namespace Pal3.Game.Dev
             else
             {
                 button.interactable = false;
+                button.targetGraphic.raycastTarget = false;
+                buttonTextUI.raycastTarget = false;
             }
             _menuItems.Add(menuButtonGo);
         }
@@ -783,6 +836,7 @@ namespace Pal3.Game.Dev
         {
             foreach (GameObject item in _menuItems)
             {
+                item.SetActive(false);
                 item.GetComponent<Button>()?.onClick.RemoveAllListeners();
                 item.Destroy();
             }
@@ -849,11 +903,23 @@ namespace Pal3.Game.Dev
 #if !UNITY_EDITOR && UNITY_ANDROID
             Pal3.Instance.StartCoroutine(PickOriginalSaveOnAndroid(RestoreMenuFocus, ReportImportFailure));
 #else
-            if (!FileBrowser.ShowLoadDialog(paths =>
+            if (FileBrowser.ShowLoadDialog(paths =>
                 {
+                    _releaseOriginalSaveReadMenu = null;
                     if (paths.Length != 1 || !_saveManager.TryImportOriginalSave(paths[0], HideMenu))
                         ReportImportFailure();
                 }, RestoreMenuFocus, FileBrowser.PickMode.Files, title: "选择原版 .arc 存档", loadButtonText: "导入"))
+            {
+                _releaseOriginalSaveReadMenu = fromBack =>
+                {
+                    if (!fromBack || !FileBrowser.TryDismissNavigationPopup())
+                        FileBrowser.HideDialog(invokeCancelCallback: true);
+                };
+                FileBrowser.FocusFileList("Tab / 肩键切换控件", filenameCompletionExtension: ".arc",
+                    renameConflictMessage: "重命名失败，已有同名文件或文件夹。",
+                    renameFailureMessage: "重命名失败，请检查名称和目录权限。");
+            }
+            else
             {
                 RestoreMenuFocus();
             }
@@ -942,10 +1008,16 @@ namespace Pal3.Game.Dev
         }
 #endif
 
-        private void LoadSlot(int slot)
+        private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision)
         {
-            if (!_saveManager.TryLoadSlot(slot, HideMenu))
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("存档文件不存在或读取失败"));
+            if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
+                return;
+
+            if (slotChanged)
+                SetupLoadMenuButtons();
+            Pal3.Instance.Execute(new UIDisplayNoteCommand(slotChanged
+                ? "存档位已变化，请重新选择"
+                : "存档文件不存在或读取失败"));
         }
 
         public void Execute(ToggleMainMenuRequest command) => ToggleMainMenu();
@@ -994,6 +1066,8 @@ namespace Pal3.Game.Dev
 
         public void Execute(ResetGameStateCommand command)
         {
+            CloseServiceMenu(resume: false);
+            ClearServiceTalk();
             _releaseOriginalSaveReadMenu?.Invoke(false);
             _initViewCommands = null;
             _initViewCameraOrbitAnimationCts.Cancel();

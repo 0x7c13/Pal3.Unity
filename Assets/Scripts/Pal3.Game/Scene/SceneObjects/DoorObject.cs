@@ -22,6 +22,7 @@ namespace Pal3.Game.Scene.SceneObjects
     {
         private TilemapTriggerController _triggerController;
         private bool _isInteractionInProgress;
+        private int _doorAnimationVersion;
 
         #if PAL3A
         private SceneObjectMeshCollider _meshCollider;
@@ -51,33 +52,75 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             #if PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
-            {
-                if (ObjectInfo.SwitchState == 0)
-                {
-                    // Add collider to block player
-                    _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                }
-                else if (ObjectInfo.SwitchState == 1)
-                {
-                    if (ModelType == SceneObjectModelType.CvdModel)
-                    {
-                        CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
-                        cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
-                    }
-                    else if (ModelType == SceneObjectModelType.PolModel)
-                    {
-                        var modelRenderer = GetPolyModelRenderer();
-                        modelRenderer.Dispose();
-                        modelRenderer.Destroy();
-                    }
-                }
-            }
+            if (HasPersistentBarrier)
+                ApplyBarrierState(ObjectInfo.SwitchState != 0);
             #endif
 
             return sceneObjectGameEntity;
         }
+
+        internal void SetOpenFromScript(bool open)
+        {
+            CvdModelRenderer animatedModel = ModelType == SceneObjectModelType.CvdModel ? GetCvdModelRenderer() : null;
+            float duration = animatedModel?.GetDefaultAnimationDuration() ?? 0f;
+#if PAL3A
+            if (HasPersistentBarrier && (ObjectInfo.SwitchState != 0) == open)
+                return;
+#endif
+            int version = ++_doorAnimationVersion;
+            if (duration > 0f)
+            {
+                if (open)
+                {
+                    animatedModel.StartOneTimeAnimation(true, timeScale: 2f, onFinished: () =>
+                    {
+                        if (version == _doorAnimationVersion)
+                            animatedModel.SetCurrentTime(duration);
+                    });
+                    PlaySfxIfAny();
+                }
+                else
+                {
+                    animatedModel.StopCurrentAnimation();
+                    animatedModel.SetCurrentTime(0f);
+                }
+            }
+
+#if PAL3A
+            if (HasPersistentBarrier)
+            {
+                FlipAndSaveSwitchState();
+                ApplyBarrierState(open, setAnimatedPose: duration <= 0f);
+                if (open && duration <= 0f)
+                    PlaySfxIfAny();
+            }
+#endif
+        }
+
+#if PAL3A
+        private bool HasPersistentBarrier => ObjectInfo.Parameters[1] == 1 && ObjectInfo.Parameters[2] == 1;
+
+        private void ApplyBarrierState(bool open, bool setAnimatedPose = true)
+        {
+            if (open && _meshCollider != null)
+            {
+                _meshCollider.Destroy();
+                _meshCollider = null;
+            }
+            else if (!open && _meshCollider == null)
+            {
+                _meshCollider = GetGameEntity().AddComponent<SceneObjectMeshCollider>();
+            }
+
+            if (ModelType == SceneObjectModelType.PolModel)
+                GetPolyModelRenderer().SetOpacity(open ? 0f : 1f);
+            else if (setAnimatedPose && ModelType == SceneObjectModelType.CvdModel)
+            {
+                CvdModelRenderer model = GetCvdModelRenderer();
+                model.SetCurrentTime(open ? model.GetDefaultAnimationDuration() : 0f);
+            }
+        }
+#endif
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
         {
@@ -87,12 +130,7 @@ namespace Pal3.Game.Scene.SceneObjects
             _isInteractionInProgress = true;
             RequestForInteraction();
             #elif PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
-            {
-                // Do nothing
-            }
-            else
+            if (!HasPersistentBarrier)
             {
                 _isInteractionInProgress = true;
                 RequestForInteraction();
@@ -107,10 +145,9 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
             #if PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
+            if (HasPersistentBarrier)
             {
-                if (ObjectInfo.SwitchState == 1)
+                if (ObjectInfo.SwitchState != 0)
                 {
                     _isInteractionInProgress = false;
                     yield break;
@@ -118,24 +155,13 @@ namespace Pal3.Game.Scene.SceneObjects
 
                 PlaySfxIfAny();
 
-                if (ModelType == SceneObjectModelType.PolModel)
-                {
-                    PolyModelRenderer polyModelRenderer = GetPolyModelRenderer();
-                    polyModelRenderer.Dispose();
-                    polyModelRenderer.Destroy();
-                }
-                else if (ModelType == SceneObjectModelType.CvdModel)
+                if (ModelType == SceneObjectModelType.CvdModel)
                 {
                     yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
                 }
 
-                if (_meshCollider != null)
-                {
-                    _meshCollider.Destroy();
-                    _meshCollider = null;
-                }
-
                 FlipAndSaveSwitchState();
+                ApplyBarrierState(open: true);
 
                 yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
 
@@ -161,6 +187,7 @@ namespace Pal3.Game.Scene.SceneObjects
         public override void Deactivate()
         {
             _isInteractionInProgress = false;
+            _doorAnimationVersion++;
 
             if (_triggerController != null)
             {

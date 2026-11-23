@@ -25,6 +25,22 @@ namespace SimpleFileBrowser
 
 		private OnRenameCompleted onRenameCompleted;
 
+		private void Awake()
+		{
+			nameInputField.onEndEdit.AddListener( CancelOnEndEdit );
+		}
+
+		private void OnDestroy()
+		{
+			nameInputField.onEndEdit.RemoveListener( CancelOnEndEdit );
+		}
+
+		// InputField raises onSubmit before onEndEdit. A plain focus loss cancels the edit.
+		private void CancelOnEndEdit( string _ )
+		{
+			OnInputFieldEndEdit( string.Empty );
+		}
+
 		private RectTransform m_transform;
 		public RectTransform TransformComponent
 		{
@@ -65,15 +81,23 @@ namespace SimpleFileBrowser
 
 		public void OnInputFieldEndEdit( string filename )
 		{
+			OnRenameCompleted completed = onRenameCompleted;
+			if( completed == null )
+				return;
+
+			EventSystem events = EventSystem.current;
+			bool ownedFocus = events && !events.alreadySelecting && events.currentSelectedGameObject == nameInputField.gameObject;
+			onRenameCompleted = null;
 			gameObject.SetActive( false );
 
-			// If we don't deselect the InputField manually, FileBrowser's keyboard shortcuts
-			// no longer work until user clicks on a UI element and thus, deselects the InputField
-			if( EventSystem.current && !EventSystem.current.alreadySelecting && EventSystem.current.currentSelectedGameObject == nameInputField.gameObject )
-				EventSystem.current.SetSelectedGameObject( null );
+			if( ownedFocus && events.currentSelectedGameObject == nameInputField.gameObject )
+				events.SetSelectedGameObject( null );
 
-			if( onRenameCompleted != null )
-				onRenameCompleted( filename );
+			completed( filename );
+
+			// A submitted edit owned the selection. A pointer click that ended editing will select its own target.
+			if( ownedFocus && events && !events.currentSelectedGameObject )
+				FileBrowser.RestoreFileListFocus( keepTextFocus: false );
 		}
 	}
 }

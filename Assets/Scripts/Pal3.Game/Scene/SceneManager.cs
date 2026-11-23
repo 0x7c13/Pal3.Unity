@@ -32,6 +32,7 @@ namespace Pal3.Game.Scene
 
     public sealed class SceneManager : IDisposable,
         ICommandExecutor<SceneLoadCommand>,
+        ICommandExecutor<EffectShowWaterMagicCommand>,
         ICommandExecutor<SceneObjectDoNotLoadFromSaveStateCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -48,6 +49,11 @@ namespace Pal3.Game.Scene
         private BattleScene _currentBattleScene;
         private UnityEngine.Camera _battleSuspendedCamera;
 
+        internal bool IsOverworldSuspendedForBattle
+        {
+            get; private set;
+        }
+
         internal (string City, string Scene) CurrentSceneAddress
         {
             get; private set;
@@ -56,6 +62,11 @@ namespace Pal3.Game.Scene
         private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new ();
 
         internal event Action<bool> SceneLoadFinished;
+
+        internal bool IsWaterMagicActive
+        {
+            get; private set;
+        }
 
         public SceneManager(GameResourceProvider resourceProvider,
             ISceneObjectFactory sceneObjectFactory,
@@ -150,6 +161,7 @@ namespace Pal3.Game.Scene
                     _sceneObjectIdsToNotLoadFromSaveState,
                     ServiceLocator.Instance.Get<PlayerProgressManager>());
                 _currentGameScene.Load(scnFile, _currentSceneRoot);
+                _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
             }
             catch
             {
@@ -254,14 +266,21 @@ namespace Pal3.Game.Scene
             if (_battleSuspendedCamera != null)
                 _battleSuspendedCamera.enabled = true;
             _battleSuspendedCamera = null;
-            if (restoreScene && scene != null && ReferenceEquals(_currentGameScene, scene))
+            if (scene == null || !ReferenceEquals(_currentGameScene, scene))
+                return;
+
+            if (restoreScene)
                 ShowCurrentScene();
+            else
+                scene.StopNavigationBee();
         }
 
         private readonly IList<Renderer> _temporarilyDisabledRenderers = new List<Renderer>();
         private readonly IList<GameObject> _temporarilyDisabledGameObjects = new List<GameObject>();
         private void HideCurrentScene()
         {
+            IsOverworldSuspendedForBattle = true;
+            _currentGameScene?.SetNavigationBeePaused(true);
             _currentGameScene?.SetLightingActive(false);
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
@@ -315,8 +334,12 @@ namespace Pal3.Game.Scene
                      _currentSceneRoot.GetComponentsInChildren<ActorMovementController>())
             {
                 movementController.ResumeMovement();
+                movementController.GetComponent<ActorActionController>()?.RestoreFieldMonsterWalkAfterBattle(
+                    movementController.IsMovementInProgress());
             }
 
+            _currentGameScene?.SetNavigationBeePaused(false);
+            IsOverworldSuspendedForBattle = false;
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
         }
@@ -342,13 +365,21 @@ namespace Pal3.Game.Scene
             }
 
             _currentSceneRoot = null;
+            IsOverworldSuspendedForBattle = false;
             CurrentSceneAddress = default;
         }
 
         public void Execute(SceneLoadCommand command) => LoadScene(command.SceneCityName, command.SceneName);
 
+        public void Execute(EffectShowWaterMagicCommand command)
+        {
+            IsWaterMagicActive = command.Active != 0;
+            _currentGameScene?.SetWaterMagicActive(IsWaterMagicActive);
+        }
+
         public void Execute(ResetGameStateCommand command)
         {
+            IsWaterMagicActive = false;
             DisposeCurrentScene();
             _sceneObjectIdsToNotLoadFromSaveState.Clear();
         }

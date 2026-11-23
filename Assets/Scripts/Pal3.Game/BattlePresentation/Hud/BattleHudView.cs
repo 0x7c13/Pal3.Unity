@@ -175,7 +175,11 @@ namespace Pal3.BattleEditor
                 if (Event.current.type == EventType.Repaint)
                     PublishFocusLayout();
                 if (_presenter.Message != null)
-                    GUI.Label(new Rect(210, _viewport.CanvasSize.y - 148, Math.Max(100, _viewport.CanvasSize.x - 220), 36), BattleHudDenialText.Format(_presenter.Message, detailed: true), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
+                {
+                    Rect layout = _viewport.BottomControls;
+                    GUI.Label(new Rect(layout.x + 210, layout.yMax - 148, Math.Max(100, layout.width - 220), 36),
+                        BattleHudDenialText.Format(_presenter.Message, detailed: true), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
+                }
             }
         }
 
@@ -185,7 +189,7 @@ namespace Pal3.BattleEditor
             _pageOffset = CommandPageOrigin(_pageScale);
             _pointer = (_pointer - _pageOffset) / _pageScale;
             float scale = _viewport.Scale * _pageScale;
-            var area = new Rect(_viewport.ToViewport(_pageOffset), new Vector2(_viewport.SafeRect.width, 600 * scale));
+            var area = new Rect(_viewport.ToViewport(_pageOffset), new Vector2(_viewport.BottomControls.width * _viewport.Scale, 600 * scale));
             try
             {
                 using (new BattleHudCanvas(area, scale))

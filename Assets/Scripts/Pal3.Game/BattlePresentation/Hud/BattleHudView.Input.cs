@@ -122,27 +122,37 @@ namespace Pal3.BattleEditor
             // scrollbar press into a neighbouring command.
             bool expanded = isTouch && !(AbilityMenuOpen && _touchPanel.Contains(_viewport.ToViewport(point)));
             float padding = _interaction.HitPadding / _viewport.Scale;
-            float nearest = padding * padding;
-            string id = null;
-            for (int i = _hitControls.Count - 1; i >= 0; i--)
+            // Inspector portraits are a fallback for authoring. Their padded
+            // rectangles must never cover enabled battle buttons or consume
+            // live-overlay input when no inspection callback exists.
+            int passes = _selectActor != null && !slotsOnly ? 2 : 1;
+            for (int pass = 0; pass < passes; pass++)
             {
-                var control = _hitControls[i];
-                if ((!_interactiveControls.Contains(control.Id) && !control.Id.StartsWith("inspect:", StringComparison.Ordinal)) ||
-                    (slotsOnly && !control.Id.StartsWith("slot:", StringComparison.Ordinal)))
-                    continue;
-                bool sprite = _spriteHitRegions.TryGetValue(control, out SpriteHitRegion region);
-                if (sprite ? region.Contains(point) : control.Rect.Contains(point))
-                    return control.Id;
-                if (!expanded)
-                    continue;
-                float distance = sprite ? region.DistanceSquared(point, padding) : RectangleDistanceSquared(control.Rect, point);
-                if (distance <= nearest && (id == null || distance < nearest))
+                float nearest = padding * padding;
+                string id = null;
+                for (int i = _hitControls.Count - 1; i >= 0; i--)
                 {
-                    nearest = distance;
-                    id = control.Id;
+                    var control = _hitControls[i];
+                    bool inspection = control.Id.StartsWith("inspect:", StringComparison.Ordinal);
+                    if (inspection != (pass == 1) || !inspection && !_interactiveControls.Contains(control.Id) ||
+                        slotsOnly && !control.Id.StartsWith("slot:", StringComparison.Ordinal))
+                        continue;
+                    bool sprite = _spriteHitRegions.TryGetValue(control, out SpriteHitRegion region);
+                    if (sprite ? region.Contains(point) : control.Rect.Contains(point))
+                        return control.Id;
+                    if (!expanded)
+                        continue;
+                    float distance = sprite ? region.DistanceSquared(point, padding) : RectangleDistanceSquared(control.Rect, point);
+                    if (distance <= nearest && (id == null || distance < nearest))
+                    {
+                        nearest = distance;
+                        id = control.Id;
+                    }
                 }
+                if (id != null)
+                    return id;
             }
-            return id;
+            return null;
         }
 
         internal void SendMouseHover(Vector2 viewportPoint)

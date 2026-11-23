@@ -41,6 +41,10 @@ namespace Pal3.Game.Tests
                 State = new SceneObjectStateOverride { IsActivated = false, TimesCount = 0 }
             });
             first.Monsters.Add(new SavedSceneMonster { City = "m01", Scene = "1", Id = 29, Active = false });
+#if PAL3
+            first.SnowActive = true;
+            first.WaterMagicActive = true;
+#endif
             store.Write(1, first, IsCurrentVariant);
 
             var reopened = new SaveSlotStore(_root);
@@ -53,6 +57,10 @@ namespace Pal3.Game.Tests
             Assert.That(restored.Monsters[0].Scene, Is.EqualTo("1"));
             Assert.That(restored.Monsters[0].Id, Is.EqualTo(29));
             Assert.That(restored.Monsters[0].Active, Is.False);
+#if PAL3
+            Assert.That(restored.SnowActive, Is.True);
+            Assert.That(restored.WaterMagicActive, Is.True);
+#endif
 
             first.Money = 25;
             reopened.Write(1, first, IsCurrentVariant);
@@ -242,6 +250,86 @@ namespace Pal3.Game.Tests
 
             Assert.That(store.Read(1, IsCurrentVariant).Snapshot.Money, Is.EqualTo(17));
             Assert.That(File.Exists(store.GetSlotPath(1) + ".bak"), Is.False);
+        }
+
+        [Test]
+        public void OverwriteConfirmationMatchesPrimaryAndBackupContents()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            var empty = store.ReadPreview(1, IsCurrentVariant);
+            Assert.That(empty.Revision.Occupied, Is.False);
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: empty.Revision), Is.True);
+
+            var displayed = store.ReadPreview(1, IsCurrentVariant);
+            snapshot.Money = 42;
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: displayed.Revision), Is.True);
+            snapshot.Money = 60;
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: displayed.Revision), Is.False);
+            Assert.That(store.Read(1, IsCurrentVariant).Snapshot.Money, Is.EqualTo(42));
+            Assert.That(store.ReadBackup(1, IsCurrentVariant).Money, Is.EqualTo(17));
+
+            string path = store.GetSlotPath(1);
+            var sameContents = store.ReadPreview(1, IsCurrentVariant);
+            File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(1));
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: sameContents.Revision), Is.False);
+
+            File.WriteAllBytes(path, new byte[] { 0xff, 0xfe });
+            var backup = store.ReadPreview(1, IsCurrentVariant);
+            Assert.That(backup.RecoveredBackup, Is.True);
+            Assert.That(backup.Snapshot.Money, Is.EqualTo(17));
+
+            File.WriteAllBytes(path + ".bak", new byte[] { 0xff, 0xfe });
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: backup.Revision), Is.False);
+            var damaged = store.ReadPreview(1, IsCurrentVariant);
+            Assert.That(damaged.Revision.Occupied, Is.True);
+            Assert.That(damaged.Snapshot, Is.Null);
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: damaged.Revision), Is.True);
+
+            using (var oversized = File.Open(path + ".bak", FileMode.Create))
+            {
+                oversized.SetLength(17 * 1024 * 1024);
+            }
+
+            var unverifiable = store.ReadPreview(1, IsCurrentVariant);
+            Assert.That(unverifiable.Revision.Occupied, Is.True);
+            Assert.That(unverifiable.Revision.CanVerify, Is.False);
+            Assert.That(unverifiable.Snapshot.Money, Is.EqualTo(60));
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, expectedRevision: unverifiable.Revision), Is.False);
+        }
+
+        [Test]
+        public void LoadConfirmationReadsOnlyTheApprovedPrimaryAndBackup()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(1, snapshot, IsCurrentVariant);
+            snapshot.Money = 42;
+            store.Write(1, snapshot, IsCurrentVariant);
+
+            var displayed = store.ReadPreview(1, IsCurrentVariant);
+            var approved = store.ReadForLoad(1, IsCurrentVariant, displayed.Revision);
+            Assert.That(approved.SlotChanged, Is.False);
+            Assert.That(approved.Snapshot.Money, Is.EqualTo(42));
+            Assert.That(approved.RecoveredBackup, Is.False);
+
+            snapshot.Money = 60;
+            new SaveSlotStore(_root).Write(1, snapshot, IsCurrentVariant);
+            var changed = store.ReadForLoad(1, IsCurrentVariant, displayed.Revision);
+            Assert.That(changed.SlotChanged, Is.True);
+            Assert.That(changed.Snapshot, Is.Null);
+            Assert.That(approved.ReadBackup().Money, Is.EqualTo(17));
+
+            string path = store.GetSlotPath(1);
+            File.WriteAllText(path, "damaged");
+            var backup = store.ReadPreview(1, IsCurrentVariant);
+            Assert.That(backup.RecoveredBackup, Is.True);
+            var approvedBackup = store.ReadForLoad(1, IsCurrentVariant, backup.Revision);
+            Assert.That(approvedBackup.RecoveredBackup, Is.True);
+            Assert.That(approvedBackup.Snapshot.Money, Is.EqualTo(42));
+
+            File.SetLastWriteTimeUtc(path + ".bak", File.GetLastWriteTimeUtc(path + ".bak").AddMinutes(1));
+            Assert.That(store.ReadForLoad(1, IsCurrentVariant, backup.Revision).SlotChanged, Is.True);
         }
 
         [Test]

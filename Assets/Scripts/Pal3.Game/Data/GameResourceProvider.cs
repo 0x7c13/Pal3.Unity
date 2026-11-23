@@ -131,6 +131,10 @@ namespace Pal3.Game.Data
             _textureCache = textureCache;
         }
 
+        internal string ReadBaseDataText(string relativePath) =>
+            System.Text.Encoding.GetEncoding(_codepage).GetString(
+                _fileSystem.ReadAllBytes(Path.GetFileName(FileConstants.BaseDataCpkFileRelativePath) + DIR_SEPARATOR + relativePath));
+
         public bool FileExists(string path)
         {
             return _fileSystem.FileExists(path);

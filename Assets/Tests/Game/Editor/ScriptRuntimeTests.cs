@@ -65,6 +65,52 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [TestCase(6, -1, 1)]
+        [TestCase(7, 1, -1)]
+        [TestCase(10, -1, 1)]
+        [TestCase(11, 1, -1)]
+        public void OrderedScriptComparisonsUseUnsignedValues(int opcode, int value, int operand)
+        {
+            var script = Bytes(w =>
+            {
+                Op(w, 5);
+                w.Write(0);
+                Op(w, (ushort)opcode, 1);
+                w.Write(operand);
+                w.Write(Marker);
+                Op(w, 12);
+                w.Write(int.MaxValue);
+                Set(w, OtherMarker, 1);
+            });
+            _host = new Host(Block(51, script));
+            _host.Variables.Set(Marker, value);
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TwoVariableComparisonUsesTheSameUnsignedOrdering()
+        {
+            var script = Bytes(w =>
+            {
+                Op(w, 5);
+                w.Write(0);
+                Op(w, 10, 3);
+                w.Write(OtherMarker);
+                w.Write(Marker);
+                Op(w, 12);
+                w.Write(int.MaxValue);
+                Set(w, Marker, 1);
+            });
+            _host = new Host(Block(51, script));
+            _host.Variables.Set(Marker, -1);
+            _host.Variables.Set(OtherMarker, 1);
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+        }
+
         [Test]
         public void GroupTimersAdvanceConcurrently()
         {

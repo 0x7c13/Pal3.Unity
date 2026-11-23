@@ -50,6 +50,11 @@ namespace Pal3.Game.Script
         public bool IsCompleted => _isDisposed || _isCompleted;
         internal ScriptVariableStore Variables => _userVariableStore;
 
+        internal PalScriptRunner CallRoot
+        {
+            get; private set;
+        }
+
         private readonly ISceCommandParser _sceCommandParser;
         private readonly IPalScriptPatcher _scriptPatcher;
         private readonly ScriptVariableStore _userVariableStore;
@@ -159,7 +164,11 @@ namespace Pal3.Game.Script
 
         internal void WaitForCalledScript(PalScriptRunner script)
         {
-            if (_isExecuting && !_isDisposed) _calledScript = script;
+            if (!_isExecuting || _isDisposed)
+                return;
+
+            script.CallRoot = CallRoot ?? this;
+            _calledScript = script;
         }
 
         internal bool IsWaitingFor(IScriptRunnerWaiter waiter)
@@ -167,6 +176,17 @@ namespace Pal3.Game.Script
             for (PalScriptRunner script = this; script != null; script = script._calledScript)
             {
                 if (script._waiters.Contains(waiter))
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal bool ContainsCall(PalScriptRunner runner)
+        {
+            for (PalScriptRunner script = this; script != null; script = script._calledScript)
+            {
+                if (ReferenceEquals(script, runner))
                     return true;
             }
 
@@ -316,19 +336,19 @@ namespace Pal3.Game.Script
         public void Execute(ScriptEvaluateVarIsGreaterThanCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) > command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) > unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsGreaterThanOrEqualToCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) >= command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) >= unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsGreaterThanOrEqualToAnotherVarCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.VariableA) >= GetVariableValue(command.VariableB));
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.VariableA)) >= unchecked((uint)GetVariableValue(command.VariableB)));
         }
 
         public void Execute(ScriptEvaluateVarIsEqualToCommand command)
@@ -346,13 +366,13 @@ namespace Pal3.Game.Script
         public void Execute(ScriptEvaluateVarIsLessThanCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) < command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) < unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsLessThanOrEqualToCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) <= command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) <= unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsInRangeCommand command)

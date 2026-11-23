@@ -287,9 +287,16 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         public void Execute(GameSwitchRenderingStateCommand command)
         {
-            if ((RenderingState)command.State == RenderingState.WorldMap)
+            switch ((RenderingState)command.State)
             {
-                Show();
+                case RenderingState.Gameplay when _isVisible:
+                    Hide();
+                    if (!_gameStateManager.TryGoToState(GameState.Gameplay))
+                        _gameStateManager.TryGoToState(GameState.Cutscene);
+                    break;
+                case RenderingState.WorldMap when !_isVisible:
+                    Show();
+                    break;
             }
         }
 

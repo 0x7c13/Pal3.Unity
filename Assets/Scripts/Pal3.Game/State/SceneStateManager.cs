@@ -35,6 +35,11 @@ namespace Pal3.Game.State
             get; set;
         }
         #elif PAL3A
+        public byte? ChestState
+        {
+            get; set;
+        }
+
         public int? ThreePhaseSwitchPreviousState { get; set; }
         public int? ThreePhaseSwitchCurrentState { get; set; }
 
@@ -194,6 +199,15 @@ namespace Pal3.Game.State
         {
             _sceneObjectStateOverrides.TryAdd(key, new SceneObjectStateOverride());
         }
+
+#if PAL3A
+        internal void SetChestState(ScnSceneInfo scene, int objectId, byte state)
+        {
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            InitKeyIfNotExists(key);
+            _sceneObjectStateOverrides[key].ChestState = state;
+        }
+#endif
 
         public void Execute(SceneSaveGlobalObjectActivationStateCommand command)
         {

@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
 using UnityEngine.InputSystem;
@@ -17,14 +18,29 @@ namespace SimpleFileBrowser
 		private Button okButton;
 #pragma warning restore 0649
 
-		internal void Show()
+		private string defaultMessage;
+		private int openedFrame;
+
+		internal void Show( string message = null )
 		{
+			defaultMessage ??= messageLabel.text;
+			messageLabel.text = message ?? defaultMessage;
+			openedFrame = Time.frameCount;
 			gameObject.SetActive( true );
+		}
+
+		internal void RestoreFocus( EventSystem events )
+		{
+			okButton.navigation = new Navigation { mode = Navigation.Mode.Explicit };
+			if( events.currentSelectedGameObject != okButton.gameObject )
+				okButton.Select();
 		}
 
 #if UNITY_EDITOR || UNITY_STANDALONE || UNITY_WSA || UNITY_WSA_10_0
 		private void LateUpdate()
 		{
+			if( openedFrame == Time.frameCount )
+				return;
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
 			if( Keyboard.current != null )
 #endif
@@ -53,6 +69,7 @@ namespace SimpleFileBrowser
 		public void OKButtonClicked()
 		{
 			gameObject.SetActive( false );
+			FileBrowser.RestoreFileListFocus( keepTextFocus: false );
 		}
 	}
 }

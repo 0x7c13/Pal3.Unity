@@ -131,8 +131,8 @@
 185|0000|MiniGameStartFortuneTellingCommand|Symbol1:Int32,Symbol2:Int32
 186|0001|ScriptVarSetFortuneTellingResultCommand|Variable:UInt16
 187|0000|SceneCloseDoorCommand|ObjectId:Int32
-188|0000|CameraMoveToLookAtPointCommand|GameBoxXPosition:Single,GameBoxYPosition:Single,GameBoxZPosition:Single,Synchronous:Int32
-189|0000|CameraMoveToDefaultLookAtPointCommand|Duration:Int32
+188|0000|CameraMoveToLookAtPointCommand|GameBoxXPosition:Single,GameBoxYPosition:Single,GameBoxZPosition:Single,EnableInput:Int32
+189|0000|CameraMoveToDefaultLookAtPointCommand|EnableInput:Int32
 192|0000|CombatPrepareNanGongHuangTransformCommand|
 193|0000|TeamAddOrRemoveActorSilentlyCommand|ActorId:Int32,IsIn:Int32
 194|0000|GameCompleteCommand|

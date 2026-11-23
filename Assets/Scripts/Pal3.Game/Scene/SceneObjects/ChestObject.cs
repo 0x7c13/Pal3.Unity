@@ -18,6 +18,8 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
+    using Engine.Services;
+    using State;
 
     [ScnSceneObject(SceneObjectType.Chest)]
     public sealed class ChestObject : SceneObject
@@ -58,16 +60,13 @@ namespace Pal3.Game.Scene.SceneObjects
             PlaySfx("wg011");
 
             if (ModelType == SceneObjectModelType.CvdModel)
-            {
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-                ExecuteScriptIfAny();
-                ChangeAndSaveActivationState(false);
-            }
-            else
-            {
-                ExecuteScriptIfAny();
-                ChangeAndSaveActivationState(false);
-            }
+
+#if PAL3A
+            ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 2);
+#endif
+            ChangeAndSaveActivationState(false);
+            ExecuteScriptIfAny();
 
             for (int i = 0; i < 4; i++)
             {

@@ -183,14 +183,13 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        private IEnumerator AnimateScaleAsync(float toScale, float duration, Action onFinished = null)
+        private IEnumerator AnimateScaleAsync(float toScale, float duration)
         {
             yield return CoreAnimation.EnumerateValueAsync(Transform.LocalScale.x,
                 toScale, duration, AnimationCurveType.Linear, value =>
                 {
                     Transform.LocalScale = new Vector3(value, value, value);
                 });
-            onFinished?.Invoke();
         }
 
         public void Execute(ActorSetFacingCommand command)
@@ -260,9 +259,7 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorChangeScaleCommand command)
         {
             if (command.ActorId != _actor.Id) return;
-            WaitUntilCanceled waiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
-            StartCoroutine(AnimateScaleAsync(command.Scale, 2f, () => waiter.CancelWait()));
+            StartCoroutine(AnimateScaleAsync(command.Scale, 2f));
         }
 
         public void Execute(ActorSetYPositionCommand command)

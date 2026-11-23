@@ -11,6 +11,9 @@ namespace Pal3.Core.Tests
     using System.Linq;
     using System.Security.Cryptography;
     using Command;
+#if PAL3
+    using Command.SceCommands;
+#endif
     using DataReader;
     using DataReader.Cpk;
     using DataReader.Cvd;
@@ -171,14 +174,22 @@ namespace Pal3.Core.Tests
                                 foreach (var block in sce.ScriptBlocks.Values)
                                 {
                                     using IBinaryReader code = new SafeBinaryReader(block.ScriptData);
-                                    if (Variant == "PAL3" && (key == "t01.cpk\\t01.sce" || key == "t02.cpk\\t02.sce") && block.Id == 1404)
+#if PAL3
+                                    if ((key == "t01.cpk\\t01.sce" || key == "t02.cpk\\t02.sce") && block.Id == 1404)
                                     {
-                                        // Old test scenes contain opcode 119 with one string; the released protocol has four parameters.
+                                        // The shipped dream rooms store only the hotel resource name, without callback IDs.
                                         Assert.That(Sha256(block.ScriptData), Is.EqualTo("2cf10e2d9f49edef9a9c2d80d0e97fa9310e59fee5fbc0555afdae0e71401890"));
-                                        Assert.Throws<EndOfStreamException>(() => parser.ParseNextCommand(code, 936, out _));
-                                        legacyRejections++;
+                                        var hotel = parser.ParseNextCommand(code, sce.Codepage, out _) as UIShowHotelMenuCommand;
+                                        Assert.That(hotel, Is.Not.Null);
+                                        Assert.That(hotel.HotelScriptName, Does.EndWith("q07rest.txt"));
+                                        Assert.That(hotel.CanRestScriptId, Is.Zero);
+                                        Assert.That(hotel.CannotRestScriptId, Is.Zero);
+                                        Assert.That(hotel.AfterRestScriptId, Is.Zero);
+                                        Assert.That(code.Position, Is.EqualTo(code.Length));
+                                        commands++;
                                         continue;
                                     }
+#endif
                                     while (code.Position < code.Length)
                                     {
                                         long offset = code.Position;

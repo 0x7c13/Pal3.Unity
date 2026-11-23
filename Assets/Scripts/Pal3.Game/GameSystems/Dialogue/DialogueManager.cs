@@ -26,6 +26,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Engine.UI;
     using Input;
     using Scene;
+    using Script;
     using Script.Waiter;
     using State;
     using TMPro;
@@ -41,6 +42,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         ICommandExecutor<DialogueRenderTextCommand>,
         ICommandExecutor<DialogueAddSelectionsCommand>,
         ICommandExecutor<DialogueRenderTextWithTimeLimitCommand>,
+        ICommandExecutor<ScriptFinishedRunningNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
         private const float LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS = 4f;
@@ -53,6 +55,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private readonly GameResourceProvider _resourceProvider;
         private readonly GameStateManager _gameStateManager;
         private readonly SceneManager _sceneManager;
+        private readonly ScriptManager _scriptManager;
         private readonly InputManager _inputManager;
         private readonly PlayerInputActions _inputActions;
 
@@ -70,7 +73,6 @@ namespace Pal3.Game.GameSystems.Dialogue
         private readonly TextMeshProUGUI _dialogueTextDefault;
 
         private Texture2D _avatarTexture;
-        private bool _isDialoguePresenting;
         private bool _isSkipDialogueRequested;
         private bool _isDialogueRenderingAnimationInProgress;
 
@@ -80,12 +82,18 @@ namespace Pal3.Game.GameSystems.Dialogue
         private readonly Stopwatch _reactionTimer = new ();
         private CancellationTokenSource _flashingAnimationCts = new ();
 
-        private DialogueRenderActorAvatarCommand _lastAvatarCommand;
-        private readonly Queue<IEnumerator> _dialogueRenderQueue = new();
+        private (PalScriptRunner Owner, DialogueRenderActorAvatarCommand Command) _pendingAvatar;
+        private readonly Queue<(PalScriptRunner Owner, IEnumerator Routine)> _dialogueRenderQueue = new();
+        private (PalScriptRunner Owner, IEnumerator Routine) _activeDialogue;
+        private IEnumerator _typingRoutine;
+        private IEnumerator _flashingRoutine;
+        private Vector3 _dialoguePosition;
+        private PalScriptRunner _selectionOwner;
 
         public DialogueManager(GameResourceProvider resourceProvider,
             GameStateManager gameStateManager,
             SceneManager sceneManager,
+            ScriptManager scriptManager,
             InputManager inputManager,
             EventSystem eventSystem,
             CanvasGroup dialogueCanvasGroup,
@@ -101,6 +109,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _resourceProvider = Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
+            _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
             _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
             _eventSystem = Requires.IsNotNull(eventSystem, nameof(eventSystem));
 
@@ -184,10 +193,11 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
-            if (!_isDialoguePresenting && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
+            if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
-                _isDialoguePresenting = true;
-               Pal3.Instance.StartCoroutine(_dialogueRenderQueue.Dequeue());
+                _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
+                _activeDialogue = _dialogueRenderQueue.Dequeue();
+                Pal3.Instance.StartCoroutine(_activeDialogue.Routine);
             }
         }
 
@@ -264,27 +274,28 @@ namespace Pal3.Game.GameSystems.Dialogue
                     _flashingAnimationCts.Cancel();
                 }
                 _flashingAnimationCts = new CancellationTokenSource();
-                Pal3.Instance.StartCoroutine(PlayDialogueBackgroundFlashingAnimationAsync(
-                     duration: LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS,
-                    _flashingAnimationCts.Token));
+                _flashingRoutine = PlayDialogueBackgroundFlashingAnimationAsync(
+                    duration: LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS,
+                    _flashingAnimationCts.Token);
+                Pal3.Instance.StartCoroutine(_flashingRoutine);
             }
 
             // Render dialogue text typing animation
             foreach (string dialogue in DialogueTextProcessor.GetSubDialoguesAsync(text))
             {
-                IEnumerator renderDialogue = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
-
-                Pal3.Instance.StartCoroutine(renderDialogue);
+                _typingRoutine = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
+                Pal3.Instance.StartCoroutine(_typingRoutine);
 
                 yield return SkipDialogueRequestedAsync();
 
                 if (_isDialogueRenderingAnimationInProgress)
                 {
                     _isDialogueRenderingAnimationInProgress = false;
-                    Pal3.Instance.StopCoroutine(renderDialogue);
+                    Pal3.Instance.StopCoroutine(_typingRoutine);
                     dialogueTextUI.text = dialogue;
                     yield return SkipDialogueRequestedAsync();
                 }
+                _typingRoutine = null;
             }
 
             if (trackReactionTime) // Stop flashing animation and timer
@@ -299,7 +310,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             ResetUI();
 
-            _isDialoguePresenting = false;
+            _activeDialogue = default;
 
             onFinished?.Invoke();
         }
@@ -384,8 +395,13 @@ namespace Pal3.Game.GameSystems.Dialogue
             _avatarImageLeft.sprite = null;
             _avatarImageRight.sprite = null;
 
-            _dialogueSelectionButtonsCanvas.enabled = false;
+            ClearSelections();
+        }
 
+        private void ClearSelections()
+        {
+            _dialogueSelectionButtonsCanvas.enabled = false;
+            _selectionOwner = null;
             foreach (GameObject button in _selectionButtons)
             {
                 button.GetComponentInChildren<Button>().onClick.RemoveAllListeners();
@@ -410,39 +426,38 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             WaitUntilCanceled skipDialogueWaiter = new();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(skipDialogueWaiter));
-            DialogueRenderActorAvatarCommand avatarCommand = _lastAvatarCommand;
-            _dialogueRenderQueue.Enqueue(RenderDialogueAndWaitAsync(
+            DialogueRenderActorAvatarCommand avatarCommand = _pendingAvatar.Command;
+            _dialogueRenderQueue.Enqueue((_scriptManager.ExecutingScript, RenderDialogueAndWaitAsync(
                 DialogueTextProcessor.GetDisplayText(command.DialogueText, INFORMATION_TEXT_COLOR_HEX),
                 false,
                 avatarCommand,
-                () => skipDialogueWaiter.CancelWait()));
-            _lastAvatarCommand = null;
+                () => skipDialogueWaiter.CancelWait())));
+            _pendingAvatar = default;
         }
 
         public void Execute(DialogueRenderTextWithTimeLimitCommand command)
         {
             WaitUntilCanceled skipDialogueWaiter = new();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(skipDialogueWaiter));
-            DialogueRenderActorAvatarCommand avatarCommand = _lastAvatarCommand;
-            _dialogueRenderQueue.Enqueue(RenderDialogueAndWaitAsync(
+            DialogueRenderActorAvatarCommand avatarCommand = _pendingAvatar.Command;
+            _dialogueRenderQueue.Enqueue((_scriptManager.ExecutingScript, RenderDialogueAndWaitAsync(
                 DialogueTextProcessor.GetDisplayText(command.DialogueText, INFORMATION_TEXT_COLOR_HEX),
                 true,
                 avatarCommand,
-                () => skipDialogueWaiter.CancelWait()));
-            _lastAvatarCommand = null;
+                () => skipDialogueWaiter.CancelWait())));
+            _pendingAvatar = default;
         }
 
         public void Execute(DialogueRenderActorAvatarCommand command)
         {
-            _lastAvatarCommand = command; // Save for later use, since avatar command is always
-                                          // followed by text command and we will render avatar
-                                          // when rendering text if avatar command is present
+            _pendingAvatar = (_scriptManager.ExecutingScript, command);
         }
 
         public void Execute(DialogueAddSelectionsCommand command)
         {
             _gameStateManager.TryGoToState(GameState.UI);
             GameState returnState = _gameStateManager.PreviousState;
+            _selectionOwner = _scriptManager.ExecutingScript;
 
             WaitUntilCanceled waiter = new ();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
@@ -516,11 +531,78 @@ namespace Pal3.Game.GameSystems.Dialogue
             ResetUI();
         }
 
+        public void Execute(ScriptFinishedRunningNotification command)
+        {
+            if (!command.IsCanceled)
+                return;
+
+            bool IsCanceled(PalScriptRunner owner) =>
+                owner != null && owner.ScriptId == command.ScriptId && owner.ScriptType == command.ScriptType;
+
+            if (IsCanceled(_pendingAvatar.Owner))
+                _pendingAvatar = default;
+
+            int count = _dialogueRenderQueue.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var dialogue = _dialogueRenderQueue.Dequeue();
+                if (!IsCanceled(dialogue.Owner))
+                    _dialogueRenderQueue.Enqueue(dialogue);
+            }
+
+            bool selectionCanceled = IsCanceled(_selectionOwner);
+            if (IsCanceled(_activeDialogue.Owner))
+            {
+                StopActiveDialogue();
+                if (_selectionOwner == null)
+                    ResetUI();
+            }
+
+            if (selectionCanceled)
+            {
+                if (_activeDialogue.Routine == null)
+                    ResetUI();
+                else
+                    ClearSelections();
+                if (_gameStateManager.GetCurrentState() == GameState.UI)
+                    _gameStateManager.TryGoToState(GameState.Cutscene);
+            }
+        }
+
+        private void StopActiveDialogue()
+        {
+            if (_activeDialogue.Routine == null)
+                return;
+
+            Pal3.Instance.StopCoroutine(_activeDialogue.Routine);
+            _activeDialogue = default;
+            if (_typingRoutine != null)
+            {
+                Pal3.Instance.StopCoroutine(_typingRoutine);
+                _typingRoutine = null;
+            }
+
+            if (_flashingRoutine != null)
+            {
+                Pal3.Instance.StopCoroutine(_flashingRoutine);
+                _flashingRoutine = null;
+            }
+
+            _isDialogueRenderingAnimationInProgress = false;
+            _isSkipDialogueRequested = false;
+            _reactionTimer.Reset();
+            _flashingAnimationCts.Cancel();
+            _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
+            _backgroundFrostedGlassImage.SetMaterialBlurAmount(_backgroundFrostedGlassImage.blurAmount);
+            _backgroundFrostedGlassImage.SetMaterialTransparency(_backgroundFrostedGlassImage.transparency);
+        }
+
         public void Execute(ResetGameStateCommand command)
         {
-            _lastAvatarCommand = null;
+            _pendingAvatar = default;
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
             _dialogueRenderQueue.Clear();
+            StopActiveDialogue();
             _reactionTimer?.Reset();
 
             if (!_flashingAnimationCts.IsCancellationRequested)

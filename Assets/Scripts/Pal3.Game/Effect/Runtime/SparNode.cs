@@ -15,11 +15,13 @@ namespace Pal3.Game.Effect.Runtime
         private readonly SparEmitter[] _emitters;
         private readonly EffectMeshBuffer[] _meshes;
         private bool _running;
+        private readonly bool _standalone;
         private float _dt;
 
         public SparNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth,
-            EffectResources resources, uint seed) : base(root, d, tasks, origin, birth)
+            EffectResources resources, uint seed, bool standalone = false) : base(root, d, tasks, origin, birth)
         {
+            _standalone = standalone;
             _file = resources.Spar(d.ParticleFileName);
             _emitters = new SparEmitter[_file.Groups.Length];
             _meshes = new EffectMeshBuffer[_emitters.Length];
@@ -39,6 +41,14 @@ namespace Pal3.Game.Effect.Runtime
                 foreach (EffectMeshBuffer mesh in _meshes)
                     mesh?.Dispose();
                 throw;
+            }
+
+            if (_standalone)
+            {
+                foreach (SparEmitter emitter in _emitters)
+                    emitter.Start();
+                _running = true;
+                Visible = true;
             }
         }
 
@@ -60,7 +70,8 @@ namespace Pal3.Game.Effect.Runtime
             if (_running)
                 foreach (SparEmitter emitter in _emitters)
                     emitter.Step(dt);
-            base.Step(time, dt);
+            if (!_standalone)
+                base.Step(time, dt);
         }
 
         protected override void Apply(EffectTask task, EffectTaskClock clock, float dt)

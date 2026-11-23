@@ -84,7 +84,7 @@ namespace Pal3.Game.Scene.SceneObjects
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(ActorConstants.PlayerActorVirtualID,
                     ObjectInfo.Parameters[0],
                     ObjectInfo.Parameters[1]));
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
+            ResetCamera();
             #elif PAL3A
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 0));
@@ -101,7 +101,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
             Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, worldPosition.x, worldPosition.z));
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
+            ResetCamera();
             #endif
         }
 

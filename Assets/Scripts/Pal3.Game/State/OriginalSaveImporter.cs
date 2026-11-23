@@ -27,11 +27,13 @@ namespace Pal3.Game.State
     using Scene;
     using UnityEngine;
     using BattleSkill = global::Pal3.Battle.BattleSkill;
+    using FieldEffects = GameSystems.Team.PlayerProgressManager.FieldEffects;
 
     internal static class OriginalSaveImporter
     {
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("PAL\0");
         private const int ActorCount = 5;
+        private const int RoleFightStateOffset = 0x2AC;
         private const int ActorPoseSize = 0x1C;
         private const int SceneInfoSize = 0x84;
         private const int GlobalSize = 0x18;
@@ -117,12 +119,19 @@ namespace Pal3.Game.State
                 Player = locale[0x12C],
                 ScriptMusic = scriptMusic,
                 ScreenEffect = locale[0x18B] != 0 ? 0 : locale[0x18A] != 0 ? 1 : -1,
+#if PAL3
+                SnowActive = locale[0x18D] != 0,
+                WaterMagicActive = locale[0x18E] != 0,
+#endif
                 Battle = new SavedBattleProgress(),
             };
 
             ReadCamera(locale, scene.SceneInfo.SceneType, save.Camera);
             ReadPlayers(file[playersOffset..globalsOffset], resources, progress, tilemap,
                 navigation.Layers.Length, save);
+            ReadFieldPoisonProgress(locale, save);
+            ReadFieldEffects(locale, file.Slice(playersOffset + ActorsOffset + RoleFightStateOffset, 31),
+                save.Progress[0]);
             for (int actor = 0; actor < ActorCount; actor++)
                 save.Actors.Add(actor, ReadPose(locale.Slice(0xA0 + actor * ActorPoseSize, ActorPoseSize),
                     tilemap, navigation.Layers.Length));
@@ -151,6 +160,51 @@ namespace Pal3.Game.State
             if (type == SceneType.InDoor)
                 camera.TransformOption = Mathf.Abs(Mathf.DeltaAngle(0f, yaw)) < 1f ? 3 :
                     Mathf.DeltaAngle(0f, yaw) > 0f ? 1 : 2;
+        }
+
+        private static void ReadFieldPoisonProgress(ReadOnlySpan<byte> locale, GameSaveSnapshot save)
+        {
+            // The originals resume the active actor's poison from the locale, independently of the role flags.
+            var poison = (ActorCombatStateType)Int32(locale, 0x164);
+            if (poison is < ActorCombatStateType.PoisonWind or > ActorCombatStateType.PoisonEarth ||
+                !save.Progress.TryGetValue(save.Player, out var actor))
+                return;
+
+            actor.SetFieldPoison(poison);
+            float distance = Float32(locale, 0x154);
+            float time = Float32(locale, 0x16C);
+            if (distance is >= 0f and < PlayerProgressManager.FieldPoisonTravelLimit)
+                actor.FieldPoisonDistance = distance;
+            if (time is >= 0f and < PlayerProgressManager.FieldPoisonDamageInterval)
+                actor.FieldPoisonTime = time;
+        }
+
+        private static void ReadFieldEffects(ReadOnlySpan<byte> locale, ReadOnlySpan<byte> states,
+            PlayerProgressManager.ActorProgress protagonist)
+        {
+            float elapsed = Float32(locale, 0x174);
+            if (!(elapsed is >= 0f and < PlayerProgressManager.FieldEffectsDuration))
+                return;
+
+            FieldEffects effects = FieldEffects.None;
+            if (states[(int)ActorCombatStateType.EvilResist] != 0)
+                effects |= FieldEffects.RepelDetection;
+            if (states[(int)ActorCombatStateType.DemonResist] != 0)
+                effects |= FieldEffects.Evade;
+#if PAL3
+            if (states[(int)ActorCombatStateType.GodsEye] != 0)
+                effects |= FieldEffects.RevealEnemyCount;
+#endif
+            if (states[(int)ActorCombatStateType.ExpIncrease] != 0)
+                effects |= FieldEffects.ExperienceBoost;
+            if (locale[0x170] != 0)
+                effects |= FieldEffects.LureMoreMonsters;
+
+            if (effects != FieldEffects.None)
+            {
+                protagonist.ActiveFieldEffects = effects;
+                protagonist.FieldExperienceBoostRemaining = PlayerProgressManager.FieldEffectsDuration - elapsed;
+            }
         }
 
         private static void ReadGlobals(ReadOnlySpan<byte> data, GameSaveSnapshot save)
@@ -204,6 +258,16 @@ namespace Pal3.Game.State
 
                 for (int vital = 0; vital < 3; vital++)
                     state.AttributeOverrides[vital] = Int32(record, 0x3CC + vital * 4);
+
+                // Both releases keep terrain poison in the player record independently of battle status.
+                for (int poison = (int)ActorCombatStateType.PoisonWind; poison <= (int)ActorCombatStateType.PoisonEarth; poison++)
+                {
+                    if (record[RoleFightStateOffset + poison] != 1)
+                        continue;
+
+                    state.FieldPoison = (ActorCombatStateType)poison;
+                    break;
+                }
 
                 ReadSkills(record, resources, state);
                 save.Progress.Add(actor, state);
@@ -532,6 +596,10 @@ namespace Pal3.Game.State
 
             // Original archives serialize mechanism state separately from object properties.
             byte mechanismState = data[SceneObjectSize - 8];
+#if PAL3A
+            if (info.Type is SceneObjectType.Chest or SceneObjectType.RareChest && mechanismState != 0)
+                state.ChestState = mechanismState;
+#endif
             switch (info.Type)
             {
                 case SceneObjectType.RareChest when mechanismState == 1:

@@ -255,7 +255,8 @@ namespace Pal3.Game.Rendering.Renderer
 
             StaticMeshRenderer meshRenderer = _meshEntities[index].AddComponent<StaticMeshRenderer>();
 
-            _materials[index] = CreateMaterials(textureName, _textures[index], hasAlphaChannel, _gbMaterials[index]);
+            string texturePath = _textureProvider.GetTexturePath(textureName);
+            _materials[index] = CreateMaterials(texturePath, _textures[index], hasAlphaChannel, _gbMaterials[index]);
             _materials[index].SetOpacity(_opacity);
 
             _renderMeshComponents[index] ??= new RenderMeshComponent();
@@ -314,9 +315,9 @@ namespace Pal3.Game.Rendering.Renderer
             StartCoroutine(PlayAnimationInternalAsync(loopCount, _animationCts.Token));
         }
 
-        private RenderModelOpacity CreateMaterials(string textureName, ITexture2D texture, bool hasAlphaChannel, GameBoxMaterial sourceMaterial)
+        private RenderModelOpacity CreateMaterials(string texturePath, ITexture2D texture, bool hasAlphaChannel, GameBoxMaterial sourceMaterial)
         {
-            return new RenderModelOpacity(_materialManager, RendererType.Mv3, (textureName, texture), default,
+            return new RenderModelOpacity(_materialManager, RendererType.Mv3, (texturePath, texture), default,
                 _tintColor, hasAlphaChannel ? GameBoxBlendFlag.AlphaBlend : GameBoxBlendFlag.Opaque,
                 configure: ApplyTextureScale, returnMaterials: ReturnMaterials, sourceMaterial: sourceMaterial);
         }
@@ -333,10 +334,9 @@ namespace Pal3.Game.Rendering.Renderer
                     renderer?.SetOpacity(_opacity);
         }
 
-        private void ApplyTextureScale(IMaterial[] materials, string textureName)
+        private static void ApplyTextureScale(IMaterial[] materials, string texturePath)
         {
 #if PAL3A
-            string texturePath = _textureProvider.GetTexturePath(textureName);
             float scaleY = Dev.TexturePatcher.TextureFileHasWrongTiling(texturePath) ? -1f : 1f;
             foreach (IMaterial material in materials)
             {
@@ -347,20 +347,25 @@ namespace Pal3.Game.Rendering.Renderer
 
         public void ChangeTexture(string textureName)
         {
-            if (!IsInitialized || _meshCount == 0)
+            if (!IsInitialized || _meshCount == 0 || string.IsNullOrEmpty(textureName))
                 return;
             if (!textureName.Contains("."))
                 textureName += MV3_MODEL_DEFAULT_TEXTURE_EXTENSION;
 
             ITexture2D texture = _textureProvider.GetTexture(textureName, out bool hasAlphaChannel);
-            if (texture == null)
+            ChangeTexture(_textureProvider.GetTexturePath(textureName), texture, hasAlphaChannel);
+        }
+
+        internal void ChangeTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel)
+        {
+            if (!IsInitialized || _meshCount == 0 || texture == null)
                 return;
 
             // ActorChangeTexture targets the first sub-mesh and all of its material passes.
             RenderModelOpacity materials = _materials[0];
             if (_textureHasAlphaChannel[0] != hasAlphaChannel)
             {
-                RenderModelOpacity replacement = CreateMaterials(textureName, texture, hasAlphaChannel, _gbMaterials[0]);
+                RenderModelOpacity replacement = CreateMaterials(texturePath, texture, hasAlphaChannel, _gbMaterials[0]);
                 replacement.SetOpacity(_opacity);
                 replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: _nativeLightAnchor,
                     vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
@@ -368,7 +373,7 @@ namespace Pal3.Game.Rendering.Renderer
                 materials.Dispose();
             }
             else
-                materials.ChangeTexture(textureName, texture);
+                materials.ChangeTexture(texturePath, texture);
 
             _textures[0] = texture;
             _textureHasAlphaChannel[0] = hasAlphaChannel;

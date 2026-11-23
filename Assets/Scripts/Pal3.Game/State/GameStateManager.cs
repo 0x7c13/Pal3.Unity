@@ -135,7 +135,7 @@ namespace Pal3.Game.State
             {
                 TryGoToState(GameState.Cutscene);
             }
-            else if (command.Enable == 1)
+            else
             {
                 TryGoToState(GameState.Gameplay);
             }

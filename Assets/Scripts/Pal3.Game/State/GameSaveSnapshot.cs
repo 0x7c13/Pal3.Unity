@@ -18,7 +18,7 @@ namespace Pal3.Game.State
     [Preserve]
     internal sealed class GameSaveSnapshot
     {
-        internal const int CurrentVersion = 1;
+        internal const int CurrentVersion = 2;
 #if PAL3
         internal const string CurrentGame = "PAL3";
 #elif PAL3A
@@ -47,6 +47,8 @@ namespace Pal3.Game.State
 #if PAL3
         [JsonProperty(Required = Required.Always)] public int LongKuiMode;
         [JsonProperty(Required = Required.Always)] public int HuaYingMode = 1;
+        [JsonProperty(Required = Required.Always)] public bool SnowActive;
+        [JsonProperty(Required = Required.Always)] public bool WaterMagicActive;
 #elif PAL3A
         [JsonProperty(Required = Required.Always)] public string[] OpenedTasks = System.Array.Empty<string>();
         [JsonProperty(Required = Required.Always)] public string[] CompletedTasks = System.Array.Empty<string>();

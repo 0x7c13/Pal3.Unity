@@ -72,13 +72,9 @@ namespace Pal3.BattleEditor
             {
                 Rect bar = new(position.x + 12, position.y + 17, 30, 86);
                 Sprite("state/swordbar", bar, scale);
-                float fraction = Mathf.Clamp01((actor.MagicSword?.Energy ?? 0) / 200);
-                if (fraction > 0)
-                {
-                    Rect fill = new(bar.x, bar.y + bar.height * (1 - fraction), bar.width, bar.height * fraction);
-                    using var group = new GUI.GroupScope(BattleHudCanvas.ScaleRect(fill, scale));
-                    Sprite("state/sword", new Rect(0, -bar.height * (1 - fraction), bar.width, bar.height), scale);
-                }
+                Rect fill = BattleHudCanvas.SwordChargeFill(bar, (actor.MagicSword?.Energy ?? 0) / 200);
+                if (fill.height > 0)
+                    Sprite("state/sword", fill, scale);
             }
             foreach (BattleStatusSnapshot state in actor.States.Where(state => state.LatentRounds == 0))
             {

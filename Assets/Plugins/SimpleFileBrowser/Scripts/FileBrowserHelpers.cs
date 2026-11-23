@@ -1,4 +1,7 @@
 ﻿using System.IO;
+#if UNITY_EDITOR_OSX || (!UNITY_EDITOR && UNITY_STANDALONE_OSX)
+using System.Runtime.InteropServices;
+#endif
 using UnityEngine;
 
 namespace SimpleFileBrowser
@@ -471,6 +474,10 @@ namespace SimpleFileBrowser
 				return AJC.CallStatic<string>( "RenameSAFEntry", Context, path, newName );
 #endif
 			string newPath = Path.Combine( Path.GetDirectoryName( path ), newName );
+#if UNITY_EDITOR_OSX || (!UNITY_EDITOR && UNITY_STANDALONE_OSX)
+			if( TryRenameWithoutReplacing( path, newPath ) )
+				return newPath;
+#endif
 			File.Move( path, newPath );
 
 			return newPath;
@@ -483,10 +490,35 @@ namespace SimpleFileBrowser
 				return AJC.CallStatic<string>( "RenameSAFEntry", Context, path, newName );
 #endif
 			string newPath = Path.Combine( new DirectoryInfo( path ).Parent.FullName, newName );
+#if UNITY_EDITOR_OSX || (!UNITY_EDITOR && UNITY_STANDALONE_OSX)
+			if( TryRenameWithoutReplacing( path, newPath ) )
+				return newPath;
+#endif
 			Directory.Move( path, newPath );
 
 			return newPath;
 		}
+
+#if UNITY_EDITOR_OSX || (!UNITY_EDITOR && UNITY_STANDALONE_OSX)
+		private const uint RENAME_EXCL = 0x00000004;
+
+		[DllImport( "/usr/lib/libSystem.B.dylib", EntryPoint = "renamex_np", CharSet = CharSet.Ansi, SetLastError = true )]
+		private static extern int RenameExclusive( string source, string destination, uint flags );
+
+		private static bool TryRenameWithoutReplacing( string source, string destination )
+		{
+			// Darwin checks for a collision as part of the rename, including when a target appears after the picker scan.
+			if( RenameExclusive( source, destination, RENAME_EXCL ) == 0 )
+				return true;
+
+			const int ENOTSUP = 45;
+			int error = Marshal.GetLastWin32Error();
+			if( error == ENOTSUP )
+				return false; // Keep the managed rename on volumes without exclusive rename support.
+
+			throw new IOException( $"Could not rename '{source}' to '{destination}' (errno {error})." );
+		}
+#endif
 
 		public static void DeleteFile( string path )
 		{

@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene
 {
     using System;
+    using System.Collections;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Linq;
@@ -18,11 +19,14 @@ namespace Pal3.Game.Scene
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Data;
     using Core.DataReader.Scn;
     using Core.Primitives;
     using Data;
+    using GamePlay;
     using GameSystems.Team;
     using Effect;
+    using Effect.Runtime;
     using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -46,6 +50,10 @@ namespace Pal3.Game.Scene
         ICommandExecutor<SceneActivateObjectCommand>,
         ICommandExecutor<SceneMoveObjectCommand>,
         ICommandExecutor<SceneOpenDoorCommand>,
+        ICommandExecutor<NavigationBeeFlyToCommand>,
+#if PAL3
+        ICommandExecutor<SceneInitDivineTreeFlowerCommand>,
+#endif
         #if PAL3A
         ICommandExecutor<FengYaSongCommand>,
         ICommandExecutor<SceneCloseDoorCommand>,
@@ -55,9 +63,16 @@ namespace Pal3.Game.Scene
         ICommandExecutor<ActorLookAtActorCommand>
     {
         private const float SCENE_CVD_ANIMATION_DEFAULT_TIMESCALE = .2f;
+        private const float NAVIGATION_BEE_SPEED = 80f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+#if PAL3A
+        private static readonly int FogReductionId = Shader.PropertyToID("_Pal3FogReduction");
+#endif
 
         private IGameEntity _parent;
         private IGameEntity _mesh;
+        private IGameEntity _navigationBee;
+        private bool _navigationBeePaused;
+        private ParticleNode _waterMagic;
 
         private Light _mainLight;
         private readonly Dictionary<int, Light> _fireLights = new();
@@ -102,10 +117,17 @@ namespace Pal3.Game.Scene
 
             // Remove fog when scene is disabled
             if (RenderSettings.fog) RenderSettings.fog = false;
+#if PAL3A
+            Shader.SetGlobalFloat(FogReductionId, 0f);
+#endif
 
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
 
             _mesh?.Destroy();
+            StopNavigationBee();
+            _navigationBeePaused = false;
+            _waterMagic?.Dispose();
+            _waterMagic = null;
 
             foreach (IGameEntity navMeshEntity in _navMeshEntities)
             {
@@ -213,6 +235,46 @@ namespace Pal3.Game.Scene
         {
             return SceneObjects.GetValueOrDefault(id);
         }
+
+        internal byte GetScriptSwitchState(string sceneName, int objectId)
+        {
+            if (string.Equals(sceneName, ScnFile.SceneInfo.SceneName, StringComparison.OrdinalIgnoreCase))
+                return GetSceneObject(objectId)?.ObjectInfo.SwitchState ?? 0;
+
+            _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
+                sceneName, objectId, out SceneObjectStateOverride state);
+
+            return state?.SwitchState ?? FindObjectInRoom(sceneName, objectId)?.SwitchState ?? 0;
+        }
+
+        private ScnObjectInfo? FindObjectInRoom(string sceneName, int objectId)
+        {
+            if (string.Equals(sceneName, ScnFile.SceneInfo.SceneName, StringComparison.OrdinalIgnoreCase))
+                return GetSceneObject(objectId)?.ObjectInfo;
+
+            string path = FileConstants.GetScnFileVirtualPath(ScnFile.SceneInfo.CityName, sceneName);
+            if (!_resourceProvider.FileExists(path))
+                return null;
+
+            ScnFile room = _resourceProvider.GetGameResourceFile<ScnFile>(path);
+            int index = Array.FindIndex(room.ObjectInfos, info => info.Id == objectId);
+            return index >= 0 ? room.ObjectInfos[index] : null;
+        }
+
+#if PAL3A
+        internal bool TryGetScriptChestState(string sceneName, int objectId, out byte state)
+        {
+            state = 0;
+            if (FindObjectInRoom(sceneName, objectId) is not { Type: SceneObjectType.Chest or SceneObjectType.RareChest })
+                return false;
+
+            if (_sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
+                    sceneName, objectId, out SceneObjectStateOverride saved))
+                state = saved.ChestState.GetValueOrDefault();
+
+            return true;
+        }
+#endif
 
         public HashSet<int> GetAllActivatedSceneObjects()
         {
@@ -612,6 +674,7 @@ namespace Pal3.Game.Scene
                 GetAllActiveActorBlockingTilePositions,
                 _parent);
             _actorEntities[actor.Id] = actorGameEntity;
+            actorGameEntity.GetComponent<ActorActionController>().GetSceneActors = () => _actorEntities.Values;
         }
 
         /// <summary>
@@ -625,7 +688,8 @@ namespace Pal3.Game.Scene
             foreach ((int id, IGameEntity actor) in allActors)
             {
                 if (excludeActorIds.Contains(id)) continue;
-                if (actor.GetComponent<ActorController>().IsActive)
+                if (actor.GetComponent<ActorController>().IsActive &&
+                    !actor.GetComponent<ActorActionController>().AllowsActorOverlap)
                 {
                     ActorMovementController actorMovementController = actor.GetComponent<ActorMovementController>();
                     if (actorMovementController.GetCurrentLayerIndex() != layerIndex) continue;
@@ -708,19 +772,183 @@ namespace Pal3.Game.Scene
                 lookAtActorPosition.z));
         }
 
-        public void Execute(SceneOpenDoorCommand command)
+        public void Execute(NavigationBeeFlyToCommand command)
         {
-            if (_activatedSceneObjects.Contains(command.ObjectId))
+            if (_navigationBeePaused)
+                return;
+
+            const string beeModel = "dxa";
+            int layer = command.NavLayerIndex;
+            Vector2Int tile = new(command.TileXPosition, command.TileYPosition);
+            if (layer < 0 || layer >= Tilemap.GetLayerCount() ||
+                !Tilemap.IsTilePositionInsideTileMap(tile, layer))
+                return;
+
+            int playerId = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
+            IGameEntity player = GetActorGameEntity(playerId);
+            if (player.IsNullOrDisposed() || _resourceProvider.GetActorActionConfig(beeModel, $"{beeModel}.ini") == null)
+                return;
+
+            StopNavigationBee();
+
+            GameActor actor = new(_resourceProvider, new ScnNpcInfo
             {
-                IGameEntity sceneObjectEntity = SceneObjects[command.ObjectId].GetGameEntity();
-                if (sceneObjectEntity.GetComponent<CvdModelRenderer>() is { } cvdMeshRenderer)
+                Id = 254,
+                Name = beeModel,
+                InitActive = 1,
+                InitBehaviour = ActorBehaviourType.None,
+                Type = ActorType.StoryNpc,
+            });
+            _navigationBee = GameEntityFactory.Create("Navigation bee", _parent, worldPositionStays: false);
+            var animation = _navigationBee.AddComponent<VertexAnimationActorActionController>();
+            animation.Init(_resourceProvider, actor, hasColliderAndRigidBody: false, isDropShadowEnabled: false,
+                autoStand: false, canPerformHoldAnimation: false);
+#if PAL3
+            animation.PerformAction("z2");
+#else
+            animation.PerformAction("dxa");
+#endif
+
+            // NAV coordinates are relative to the scene root, which is moved out of view during battle.
+            Vector3 height = Vector3.up * 80f.ToUnityDistance();
+            Vector3 start = transform.InverseTransformPoint(player.Transform.Position) + height;
+            Vector3 target = Tilemap.GetWorldPosition(tile, layer) + height;
+            StartCoroutine(FlyNavigationBee(_navigationBee, start, target));
+        }
+
+        private IEnumerator FlyNavigationBee(IGameEntity bee, Vector3 start, Vector3 target)
+        {
+            ITransform beeTransform = bee.Transform;
+            beeTransform.LocalPosition = start;
+            Vector3 direction = target - start;
+            direction.y = 0f;
+            if (direction.sqrMagnitude > 0f)
+                beeTransform.LocalRotation = Quaternion.LookRotation(direction);
+
+            while (ReferenceEquals(_navigationBee, bee) && !bee.IsNullOrDisposed())
+            {
+                if (!_navigationBeePaused)
                 {
-                    cvdMeshRenderer.StartOneTimeAnimation(true);
+                    if (beeTransform.LocalPosition == target)
+                        break;
+
+                    beeTransform.LocalPosition = Vector3.MoveTowards(beeTransform.LocalPosition, target,
+                        NAVIGATION_BEE_SPEED * GameTimeProvider.Instance.DeltaTime);
                 }
+
+                yield return null;
             }
-            else
+
+            if (ReferenceEquals(_navigationBee, bee))
+                StopNavigationBee();
+        }
+
+        internal void SetNavigationBeePaused(bool paused)
+        {
+            _navigationBeePaused = paused;
+        }
+
+        internal void StopNavigationBee()
+        {
+            _navigationBee?.Destroy();
+            _navigationBee = null;
+        }
+
+#if PAL3
+        internal void RefreshDivineTreeFlowers()
+        {
+            int[] activeFlowers = _activatedSceneObjects
+                .Where(id => SceneObjects[id] is DivineTreeFlowerObject)
+                .ToArray();
+            foreach (int id in activeFlowers)
             {
-                EngineLogger.LogError($"Scene object not found or not activated yet: {command.ObjectId}");
+                DeactivateSceneObject(id);
+                ActivateSceneObject(id);
+            }
+        }
+
+        public void Execute(SceneInitDivineTreeFlowerCommand command) => RefreshDivineTreeFlowers();
+#endif
+
+        internal void SetWaterMagicActive(bool active)
+        {
+            if (!active)
+            {
+                _waterMagic?.Dispose();
+                _waterMagic = null;
+                return;
+            }
+
+            const string particlePath = "effect\\gbparticle\\slht.par";
+            if (_waterMagic != null || !_resourceProvider.FileExists(EffectResources.Normalize(particlePath)))
+                return;
+
+            var root = new GameObject("Water magic") { hideFlags = HideFlags.DontSave };
+            root.transform.SetParent(transform, worldPositionStays: false);
+            try
+            {
+                var definition = new EffectDefinition
+                {
+                    ParticleFileName = particlePath,
+                    InitSize = 8f,
+                    InitColor = uint.MaxValue,
+                };
+                _waterMagic = new ParticleNode(root, definition, Array.Empty<EffectTask>(), Vector3.zero,
+                    0f, _resourceProvider.EffectResources, 1, edits: null, continuous: true);
+                StartCoroutine(UpdateWaterMagic(root, _waterMagic,
+                    ServiceLocator.Instance.Get<PlayerActorManager>()));
+            }
+            catch (Exception exception)
+            {
+                UnityEngine.Object.Destroy(root);
+                EngineLogger.LogWarning($"Unable to start water magic: {exception.Message}");
+            }
+        }
+
+        private IEnumerator UpdateWaterMagic(GameObject root, ParticleNode effect, PlayerActorManager player)
+        {
+            float time = 0f;
+            while (ReferenceEquals(_waterMagic, effect))
+            {
+                var playerEntity = GetActorGameEntity(player.GetPlayerActorId());
+                if (!playerEntity.IsNullOrDisposed())
+                {
+                    float step = GameTimeProvider.Instance.DeltaTime;
+                    time += step;
+                    root.transform.position = playerEntity.Transform.Position + Vector3.up * 40f.ToUnityDistance();
+                    effect.Step(time, step);
+                    effect.Render(_lightingCamera);
+                }
+
+                yield return null;
+            }
+        }
+
+        public void Execute(SceneOpenDoorCommand command) => SetScriptDoorState(command.ObjectId, open: true);
+
+        private void SetScriptDoorState(int objectId, bool open)
+        {
+            if (!_activatedSceneObjects.Contains(objectId))
+            {
+                EngineLogger.LogError($"Scene object not found or not activated yet: {objectId}");
+                return;
+            }
+
+            SceneObject sceneObject = SceneObjects[objectId];
+            if (sceneObject is DoorObject door)
+                door.SetOpenFromScript(open);
+            else if (sceneObject.GetGameEntity().GetComponent<CvdModelRenderer>() is { } model)
+            {
+                if (open)
+                {
+                    sceneObject.PlaySfxIfAny();
+                    model.StartOneTimeAnimation(true);
+                }
+                else
+                {
+                    model.StopCurrentAnimation();
+                    model.SetCurrentTime(0f);
+                }
             }
         }
 
@@ -774,34 +1002,24 @@ namespace Pal3.Game.Scene
         }
 
         #if PAL3A
-        public void Execute(SceneCloseDoorCommand command)
-        {
-            if (_activatedSceneObjects.Contains(command.ObjectId))
-            {
-                IGameEntity sceneObjectEntity = SceneObjects[command.ObjectId].GetGameEntity();
-                if (sceneObjectEntity.GetComponent<CvdModelRenderer>() is { } cvdMeshRenderer)
-                {
-                    cvdMeshRenderer.SetCurrentTime(cvdMeshRenderer.GetDefaultAnimationDuration());
-                    cvdMeshRenderer.StartOneTimeAnimation(true, timeScale: -1f);
-                }
-            }
-            else
-            {
-                EngineLogger.LogError($"Scene object not found or not activated yet: {command.ObjectId}");
-            }
-        }
+        public void Execute(SceneCloseDoorCommand command) => SetScriptDoorState(command.ObjectId, open: false);
 
         public void Execute(SceneEnableFogCommand command)
         {
+            float intensity = Mathf.Clamp01(command.Intensity);
+            Shader.SetGlobalFloat(FogReductionId, 1f - intensity);
+            RenderSettings.fog = intensity > 0f;
+            if (!RenderSettings.fog)
+                return;
+
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(
                 command.Red / 255f,
                 command.Green / 255f,
                 command.Blue / 255f,
-                command.Alpha).ToUnityColor();
+                command.Alpha / 255f).ToUnityColor();
             RenderSettings.fogStartDistance = command.StartDistance.ToUnityDistance();
             RenderSettings.fogEndDistance = command.EndDistance.ToUnityDistance();
-            RenderSettings.fog = true;
         }
 
         public void Execute(FengYaSongCommand command)

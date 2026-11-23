@@ -104,6 +104,68 @@ namespace Pal3.Game.GameSystems.Inventory
             return true;
         }
 
+        internal bool TrySpendMoney(int amount)
+        {
+            if (amount < 0 || amount > _money)
+                return false;
+
+            _money -= amount;
+            return true;
+        }
+
+        internal int GetShopPurchaseCapacity(int itemId)
+        {
+            const int shopStackLimit = 99;
+            return Math.Max(0, shopStackLimit - GetQuantity(itemId));
+        }
+
+        internal bool TryTrade(int itemId, int quantity, int unitPrice, bool purchase)
+        {
+            if (quantity <= 0 || unitPrice < 0 || !_gameItemInfos.ContainsKey(itemId))
+                return false;
+
+            long value = (long)quantity * unitPrice;
+            if (purchase)
+            {
+                if (unitPrice == 0 || quantity > GetShopPurchaseCapacity(itemId) || value > _money || !TryAdd(itemId, quantity))
+                    return false;
+
+                _money -= (int)value;
+            }
+            else
+            {
+                if (value > int.MaxValue - _money || !TryTake(itemId, quantity))
+                    return false;
+
+                _money += (int)value;
+            }
+
+            return true;
+        }
+
+#if PAL3
+        internal bool TryBuyShopOrder(IReadOnlyDictionary<int, int> items, long totalPrice)
+        {
+            if (items.Count == 0 || totalPrice <= 0 || totalPrice > _money)
+                return false;
+
+            foreach ((int itemId, int quantity) in items)
+            {
+                if (itemId <= 0 || quantity <= 0 || quantity > GetShopPurchaseCapacity(itemId) ||
+                    !_gameItemInfos.ContainsKey(itemId))
+                {
+                    return false;
+                }
+            }
+
+            foreach ((int itemId, int quantity) in items)
+                TryAdd(itemId, quantity);
+
+            _money -= (int)totalPrice;
+            return true;
+        }
+#endif
+
         internal bool TryApplyItemChanges(IReadOnlyDictionary<int, long> changes)
         {
             foreach ((int itemId, long delta) in changes)

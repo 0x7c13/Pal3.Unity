@@ -302,6 +302,26 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(17));
         }
 
+        [Test]
+        public void FieldPoisonAndItsProgressSurviveSaveCommands()
+        {
+            using var progress = Create(new Dictionary<int, GameItemInfo>());
+            var state = progress.CreateInitialProgress(0);
+            state.SetFieldPoison(ActorCombatStateType.PoisonWater);
+            state.FieldPoisonTime = 3.5f;
+            state.FieldPoisonDistance = 1199f;
+            progress.RestoreProgress(new Dictionary<int, PlayerProgressManager.ActorProgress> { [0] = state });
+
+            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            progress.Execute(new ResetGameStateCommand());
+            progress.Execute(saved);
+            var restored = progress.CaptureProgress()[0];
+
+            Assert.That(restored.FieldPoison, Is.EqualTo(ActorCombatStateType.PoisonWater));
+            Assert.That(restored.FieldPoisonTime, Is.EqualTo(3.5f));
+            Assert.That(restored.FieldPoisonDistance, Is.EqualTo(1199f));
+        }
+
         [Test, Category("LocalGameData")]
         public void RealDatabaseSupportsAllPlayerDefaultsAndEquipmentTransactions()
         {

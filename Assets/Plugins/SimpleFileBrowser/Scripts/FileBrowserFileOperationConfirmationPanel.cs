@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
 using UnityEngine.InputSystem;
@@ -43,6 +44,8 @@ namespace SimpleFileBrowser
 #pragma warning restore 0649
 
 		private OnOperationConfirmed onOperationConfirmed;
+		private int openedFrame;
+		private bool navigateButtons;
 
 		internal void Show( FileBrowser fileBrowser, List<FileSystemEntry> items, OperationType operationType, OnOperationConfirmed onOperationConfirmed )
 		{
@@ -52,6 +55,8 @@ namespace SimpleFileBrowser
 		internal void Show( FileBrowser fileBrowser, List<FileSystemEntry> items, List<int> selectedItemIndices, OperationType operationType, OnOperationConfirmed onOperationConfirmed )
 		{
 			this.onOperationConfirmed = onOperationConfirmed;
+			openedFrame = Time.frameCount;
+			navigateButtons = false;
 
 			int itemCount = ( selectedItemIndices != null ) ? selectedItemIndices.Count : items.Count;
 
@@ -79,6 +84,23 @@ namespace SimpleFileBrowser
 			gameObject.SetActive( true );
 		}
 
+		internal void EnableNavigation( EventSystem events )
+		{
+			navigateButtons = true;
+			Button yes = yesButtonTransform.GetComponent<Button>();
+			Button no = noButtonTransform.GetComponent<Button>();
+			yes.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = no, selectOnRight = no };
+			no.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = yes, selectOnRight = yes };
+			RestoreFocus( events );
+		}
+
+		internal void RestoreFocus( EventSystem events )
+		{
+			GameObject selection = events.currentSelectedGameObject;
+			if( navigateButtons && ( !selection || !selection.transform.IsChildOf( transform ) ) )
+				noButtonTransform.GetComponent<Button>().Select();
+		}
+
 		// Handles responsive user interface
 		internal void OnCanvasDimensionsChanged( Vector2 size )
 		{
@@ -99,6 +121,14 @@ namespace SimpleFileBrowser
 #if UNITY_EDITOR || UNITY_STANDALONE || UNITY_WSA || UNITY_WSA_10_0
 		private void LateUpdate()
 		{
+			if( Time.frameCount == openedFrame )
+				return;
+
+			GameObject selection = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
+			if( selection && ( selection.transform.IsChildOf( transform ) ||
+				( selection.TryGetComponent( out InputField input ) && input.isFocused ) ) )
+				return;
+
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
 			if( Keyboard.current != null )
 #endif
@@ -112,9 +142,9 @@ namespace SimpleFileBrowser
 					YesButtonClicked();
 
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
-				if( Keyboard.current[Key.Escape].wasPressedThisFrame )
+				else if( Keyboard.current[Key.Escape].wasPressedThisFrame )
 #else
-				if( Input.GetKeyDown( KeyCode.Escape ) )
+				else if( Input.GetKeyDown( KeyCode.Escape ) )
 #endif
 					NoButtonClicked();
 			}
@@ -146,14 +176,17 @@ namespace SimpleFileBrowser
 		{
 			gameObject.SetActive( false );
 
-			if( onOperationConfirmed != null )
-				onOperationConfirmed();
+			OnOperationConfirmed confirmed = onOperationConfirmed;
+			onOperationConfirmed = null;
+			confirmed?.Invoke();
+			FileBrowser.RestoreFileListFocus( keepTextFocus: false );
 		}
 
 		public void NoButtonClicked()
 		{
 			gameObject.SetActive( false );
 			onOperationConfirmed = null;
+			FileBrowser.RestoreFileListFocus( keepTextFocus: false );
 		}
 	}
 }

@@ -45,6 +45,7 @@ namespace Pal3.Game.Effect.Runtime
         private readonly System.Random _random;
         private float _spaceScale;
         private bool _loopEmission;
+        private readonly bool _continuous;
 
         public override int QuadCount
         {
@@ -58,9 +59,12 @@ namespace Pal3.Game.Effect.Runtime
         }
 
         public ParticleNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth,
-            EffectResources resources, uint seed, EffectOverrides edits) : base(root, d, tasks, origin, birth)
+            EffectResources resources, uint seed, EffectOverrides edits, bool continuous = false)
+            : base(root, d, tasks, origin, birth)
         {
             _random = new System.Random(unchecked((int)seed));
+            _continuous = continuous;
+            _loopEmission = continuous;
             _file = resources.Particle(d.ParticleFileName, edits);
             _spaceScale = d.InitSize;
             _controllers = new Controller[_file.Controllers.Length];
@@ -192,6 +196,9 @@ namespace Pal3.Game.Effect.Runtime
                     c.Count++;
                 }
             }
+            if (_continuous)
+                return;
+
             base.Step(time, dt);
             if (!Alive)
                 _loopEmission = false;

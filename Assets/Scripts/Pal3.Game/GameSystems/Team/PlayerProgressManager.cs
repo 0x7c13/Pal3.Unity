@@ -22,7 +22,7 @@ namespace Pal3.Game.GameSystems.Team
     using Newtonsoft.Json;
     using global::Pal3.Battle;
 
-    public sealed class PlayerProgressManager : IDisposable,
+    public sealed partial class PlayerProgressManager : IDisposable,
         ICommandExecutor<PlayerSetActorLevelCommand>,
         ICommandExecutor<ActorSetAttributeValueCommand>,
         ICommandExecutor<ActorSetAttributeToFullCommand>,
@@ -79,9 +79,24 @@ namespace Pal3.Game.GameSystems.Team
 
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] BaseAttributeAdjustments;
             public Dictionary<int, BattleSkill> BattleSkills = new();
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public ActorCombatStateType? FieldPoison;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldPoisonTime;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldPoisonDistance;
+            // Retain the archive key used when the shared clock only tracked 神炼水.
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldExperienceBoostRemaining;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public FieldEffects ActiveFieldEffects;
 
             [JsonIgnore] public int[] MaximumAttributes;
+
+            internal void SetFieldPoison(ActorCombatStateType? poison)
+            {
+                FieldPoison = poison;
+                FieldPoisonTime = 0f;
+                FieldPoisonDistance = 0f;
+            }
         }
+
+        private const int MaximumBaseAttributeAdjustment = 9999;
 
         private readonly IDictionary<int, CombatActorInfo> _actors;
         private readonly IDictionary<int, GameItemInfo> _items;
@@ -200,17 +215,24 @@ namespace Pal3.Game.GameSystems.Team
 
         public (int Id, string Name, int Uses, int Proficiency)[] GetSkills(int actorId)
         {
-            return Get(actorId).SkillUses.OrderBy(pair => pair.Key).Select(pair =>
+            ActorProgress progress = Get(actorId);
+            return progress.SkillUses.OrderBy(pair => pair.Key).Select(pair =>
             {
                 SkillInfo skill = _skills[pair.Key];
-                int tier = skill.Type is SkillType.AssistMagic or SkillType.DamageMagic or SkillType.RecoverMagic &&
-                    skill.CumulativeUseThresholds != null
-                    ? BattleSkill.CalculateProficiency(pair.Value, 1, skill.CumulativeUseThresholds.Select(value => (int)value).ToArray())
-                    : 1;
-                if (Get(actorId).BattleSkills.TryGetValue(pair.Key, out BattleSkill battleSkill))
-                    tier = Math.Max(tier, battleSkill.Level);
-                return (pair.Key, skill.Name, pair.Value, tier);
+                return (pair.Key, skill.Name, pair.Value, GetSkillProficiency(progress, pair.Key, skill));
             }).ToArray();
+        }
+
+        private static int GetSkillProficiency(ActorProgress progress, int id, SkillInfo skill)
+        {
+            int tier = skill.Type is SkillType.AssistMagic or SkillType.DamageMagic or SkillType.RecoverMagic &&
+                skill.CumulativeUseThresholds != null
+                ? BattleSkill.CalculateProficiency(progress.SkillUses[id], 1,
+                    skill.CumulativeUseThresholds.Select(value => (int)value).ToArray())
+                : 1;
+            return progress.BattleSkills.TryGetValue(id, out BattleSkill battleSkill)
+                ? Math.Max(tier, battleSkill.Level)
+                : tier;
         }
 
         public bool TrySetSkillUses(int actorId, int skillId, int uses)
@@ -511,10 +533,12 @@ namespace Pal3.Game.GameSystems.Team
             return values;
         }
 
-        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress, BattleMagicSwordSnapshot magicSword = null, bool usesNativeDefaultWeapon = false)
+        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress,
+            BattleMagicSwordSnapshot magicSword = null, bool usesNativeDefaultWeapon = false,
+            bool includePermanentBonuses = true)
         {
             int[] values = GetBaseAttributes(actorId, progress.Level);
-            if (progress.BaseAttributeAdjustments is { } adjustments)
+            if (includePermanentBonuses && progress.BaseAttributeAdjustments is { } adjustments)
             {
                 for (int index = 0; index < values.Length; index++)
                     values[index] = Math.Max(0, checked(values[index] + adjustments[index]));
@@ -597,6 +621,11 @@ namespace Pal3.Game.GameSystems.Team
             BaseAttributeAdjustments = (int[])source.BaseAttributeAdjustments?.Clone(),
             SkillUses = new Dictionary<int, int>(source.SkillUses),
             BattleSkills = source.BattleSkills.ToDictionary(pair => pair.Key, pair => pair.Value.Copy()),
+            FieldPoison = source.FieldPoison,
+            FieldPoisonTime = source.FieldPoisonTime,
+            FieldPoisonDistance = source.FieldPoisonDistance,
+            FieldExperienceBoostRemaining = source.FieldExperienceBoostRemaining,
+            ActiveFieldEffects = source.ActiveFieldEffects,
         };
 
         internal bool IsValidProgress(int actorId, ActorProgress progress)
@@ -604,8 +633,10 @@ namespace Pal3.Game.GameSystems.Team
             if (!TryGetActor(actorId, out _) ||
                 progress is not { Equipment: { Length: 6 }, AttributeOverrides: { Length: 12 }, SkillUses: not null } ||
                 progress.Level is < 1 or > MaximumLevel || progress.Experience < 0 ||
+                !IsValidFieldPoison(progress) ||
+                !IsValidFieldEffects(actorId, progress) ||
                 (progress.BaseAttributeAdjustments is { } adjustments &&
-                    (adjustments.Length != 12 || adjustments.Any(value => value is < -9999 or > 9999))) ||
+                    (adjustments.Length != 12 || adjustments.Any(value => value is < -MaximumBaseAttributeAdjustment or > MaximumBaseAttributeAdjustment))) ||
                 progress.SkillUses.Any(pair => pair.Value < 0 || !_skills.ContainsKey(pair.Key)) ||
                 progress.BattleSkills == null || progress.BattleSkills.Any(pair => !_skills.ContainsKey(pair.Key) ||
                     pair.Value == null || pair.Value.Id != pair.Key || pair.Value.Level is < 1 or > 10 ||

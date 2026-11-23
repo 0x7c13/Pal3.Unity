@@ -14,7 +14,6 @@ namespace Pal3.Game.Script
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
-    using Core.DataReader.Scn;
     using Core.Utilities;
     using Engine.Logging;
     using Engine.Services;
@@ -188,17 +187,8 @@ namespace Pal3.Game.Script
 
         public void Execute(ScriptVarSetMazeSwitchStatusCommand command)
         {
-            string currentCity = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene().GetSceneInfo().CityName;
-
-            if (ServiceLocator.Instance.Get<SceneStateManager>()
-                    .TryGetSceneObjectStateOverride(currentCity,
-                        command.SceneName,
-                        command.ObjectId,
-                        out SceneObjectStateOverride state) && state.SwitchState.HasValue)
-            {
-                Set(command.Variable, state.SwitchState.Value == 1 ? 1 : 0);
-            }
-            else Set(command.Variable, 0); // Default to off
+            GameScene scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
+            Set(command.Variable, scene.GetScriptSwitchState(command.SceneName, command.ObjectId));
         }
 
         public void Execute(ScriptVarSetMoneyCommand command)
@@ -232,18 +222,8 @@ namespace Pal3.Game.Script
         public void Execute(ScriptVarSetObjectUsageStatusCommand command)
         {
             GameScene scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
-            ScnSceneInfo sceneInfo = scene.GetSceneInfo();
-            SceneStateManager sceneStateManager = ServiceLocator.Instance.Get<SceneStateManager>();
-
-            if (sceneStateManager.TryGetSceneObjectStateOverride(sceneInfo.CityName,
-                    command.SceneName,
-                    command.ObjectId,
-                    out SceneObjectStateOverride state) && state.TimesCount.HasValue)
-            {
-                // Set variable to 1 if it's fully used, otherwise 0
-                Set(command.Variable, state.TimesCount.Value == 0 ? 1 : 0);
-            }
-            else Set(command.Variable, 0); // Default to not used
+            if (scene.TryGetScriptChestState(command.SceneName, command.ObjectId, out byte state))
+                Set(command.Variable, state);
         }
         #endif
 

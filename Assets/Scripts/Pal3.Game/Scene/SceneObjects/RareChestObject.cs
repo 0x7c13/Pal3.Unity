@@ -17,6 +17,8 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
+    using Engine.Services;
+    using State;
 
     using Color = Core.Primitives.Color;
 
@@ -71,6 +73,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
             }
 
+#if PAL3A
+            ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 1);
+#endif
             ChangeAndSaveActivationState(false);
         }
 

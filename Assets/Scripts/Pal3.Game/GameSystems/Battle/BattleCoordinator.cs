@@ -460,7 +460,8 @@ namespace Pal3.Game.GameSystems.Battle
             _battleContextBuilder.ResetContext();
             _battleContextBuilder.WithMeetType(CalculateMeetType(player, enemy));
             _battleContextBuilder.CurrentContext.MazeActorId = command.CombatActorId;
-            Execute(new CombatEnterNormalFightCommand(actor.Info.NumberOfMonsters,
+            uint monsterCount = _battleManager.Progress.GetContactEncounterCount(actor.Info.NumberOfMonsters);
+            Execute(new CombatEnterNormalFightCommand(monsterCount,
                 actor.Info.MonsterIds[0], actor.Info.MonsterIds[1], actor.Info.MonsterIds[2]));
         }
 

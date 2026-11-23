@@ -6,25 +6,29 @@
 namespace Pal3.Core.Command.SceCommands
 {
     #if PAL3A
-    [SceCommand(188, "移动相机并看向固定点")]
+    [SceCommand(188, "相机注视固定坐标，并设置玩家输入")]
     public sealed class CameraMoveToLookAtPointCommand : ICommand
     {
         public CameraMoveToLookAtPointCommand(
             float gameBoxXPosition,
             float gameBoxYPosition,
             float gameBoxZPosition,
-            int synchronous)
+            int enableInput)
         {
             GameBoxXPosition = gameBoxXPosition;
             GameBoxYPosition = gameBoxYPosition;
             GameBoxZPosition = gameBoxZPosition;
-            Synchronous = synchronous;
+            EnableInput = enableInput;
         }
 
         public float GameBoxXPosition { get; }
         public float GameBoxYPosition { get; }
         public float GameBoxZPosition { get; }
-        public int Synchronous { get; }
+
+        public int EnableInput
+        {
+            get;
+        }
     }
     #endif
 }

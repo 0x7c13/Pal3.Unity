@@ -6,12 +6,15 @@
 namespace Pal3.Game.GamePlay
 {
     using System;
+    using System.Collections.Generic;
+    using System.Linq;
     using Command;
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Engine.Logging;
+    using Script;
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
@@ -26,19 +29,31 @@ namespace Pal3.Game.GamePlay
         // Control state
         private bool _playerActorControlEnabled = true;
         private bool _playerInputEnabled;
+        private bool _inputEnabledBeforeScripts;
+        private readonly ScriptManager _scripts;
+        private readonly List<(PalScriptRunner Owner, bool Enabled)> _scriptInputChanges = new();
 
         // Position state
         public Vector3? LastKnownPosition { get; set; }
         public Vector2Int? LastKnownTilePosition { get; set; }
         public int? LastKnownLayerIndex { get; set; }
 
-        public PlayerActorManager()
+        public PlayerActorManager() : this(null)
         {
+        }
+
+        internal PlayerActorManager(ScriptManager scripts)
+        {
+            _scripts = scripts;
+            if (_scripts != null)
+                _scripts.ServiceScriptsCanceled += RestoreInputForCanceledScripts;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            if (_scripts != null)
+                _scripts.ServiceScriptsCanceled -= RestoreInputForCanceledScripts;
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -59,7 +74,39 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(PlayerEnableInputCommand command)
         {
-            _playerInputEnabled = (command.Enable == 1);
+            bool enabled = command.Enable != 0;
+            PalScriptRunner owner = _scripts?.GetCommandCallRoot(command);
+            if (owner == null)
+            {
+                _scriptInputChanges.Clear();
+                _inputEnabledBeforeScripts = enabled;
+            }
+            else
+            {
+                // A completed call's most recent change becomes the baseline for newer calls.
+                int completed = _scriptInputChanges.FindLastIndex(change => change.Owner.IsCompleted);
+                if (completed >= 0)
+                {
+                    _inputEnabledBeforeScripts = _scriptInputChanges[completed].Enabled;
+                    _scriptInputChanges.RemoveRange(0, completed + 1);
+                }
+
+                _scriptInputChanges.RemoveAll(change => ReferenceEquals(change.Owner, owner));
+                _scriptInputChanges.Add((owner, enabled));
+            }
+
+            _playerInputEnabled = enabled;
+        }
+
+        private void RestoreInputForCanceledScripts(IReadOnlyList<PalScriptRunner> scripts)
+        {
+            if (_scriptInputChanges.RemoveAll(change => scripts.Contains(change.Owner)) > 0)
+            {
+                // Scene loading will apply this value when it binds player control to the destination.
+                _playerInputEnabled = _scriptInputChanges.Count > 0
+                    ? _scriptInputChanges[^1].Enabled
+                    : _inputEnabledBeforeScripts;
+            }
         }
 
         public void Execute(ScenePreLoadingNotification command)
@@ -77,6 +124,8 @@ namespace Pal3.Game.GamePlay
 
             _playerActorControlEnabled = true;
             _playerInputEnabled = false;
+            _inputEnabledBeforeScripts = false;
+            _scriptInputChanges.Clear();
 
             LastKnownPosition = null;
             LastKnownTilePosition = null;

@@ -46,6 +46,33 @@ namespace Pal3.Game.Script
         private ICommand _executingCommand;
         private int _generation;
 
+        internal event Action<IReadOnlyList<PalScriptRunner>> ServiceScriptsCanceled;
+
+        internal PalScriptRunner ExecutingScript => _executingScript;
+
+        internal PalScriptRunner GetCommandCallRoot(ICommand command)
+        {
+            if (!ReferenceEquals(command, _executingCommand))
+                return null;
+
+            return _executingScript?.CallRoot ?? _executingScript;
+        }
+
+        internal void ExecuteDerivedCommand(ICommand source, ICommand command)
+        {
+            ICommand previous = _executingCommand;
+            if (ReferenceEquals(source, previous))
+                _executingCommand = command;
+            try
+            {
+                _executeCommand(command);
+            }
+            finally
+            {
+                _executingCommand = previous;
+            }
+        }
+
         internal Func<bool> SuspendUpdates
         {
             get; set;
@@ -96,7 +123,7 @@ namespace Pal3.Game.Script
             return TryAddScript(scriptId, isWorldMapScript, out _);
         }
 
-        private bool TryAddScript(uint scriptId, bool isWorldMapScript, out PalScriptRunner scriptRunner)
+        internal bool TryAddScript(uint scriptId, bool isWorldMapScript, out PalScriptRunner scriptRunner)
         {
             scriptRunner = null;
             if (scriptId == ScriptConstants.InvalidScriptId) return false;
@@ -234,25 +261,42 @@ namespace Pal3.Game.Script
         public bool TryAddSceneScript(SceFile sceFile, string sceneScriptDescription, out uint sceneScriptId,
             string scriptFile = null)
         {
-            sceneScriptId = ScriptConstants.InvalidScriptId;
-
             _currentSceFile = sceFile;
             _currentSceneScriptFile = scriptFile;
 
-            foreach (KeyValuePair<uint, SceScriptBlock> scriptBlock in _currentSceFile.ScriptBlocks
-                         .Where(scriptBlock =>
-                             string.Equals(scriptBlock.Value.Description,
-                                 sceneScriptDescription,
-                                 StringComparison.OrdinalIgnoreCase)))
-            {
-                sceneScriptId = scriptBlock.Key;
-                if (!AddScript(sceneScriptId)) return false;
-                _pendingSceneScriptExecution = true;
-                // This is to break the current running script from executing and let scene script to execute first
-                _executeCommand(new ScriptRunnerWaitUntilTimeCommand(0f));
-                return true;
-            }
+            if (!TryFindCurrentSceneScript(sceneScriptDescription, out sceneScriptId) || !AddScript(sceneScriptId))
+                return false;
 
+            _pendingSceneScriptExecution = true;
+            // This is to break the current running script from executing and let scene script to execute first
+            _executeCommand(new ScriptRunnerWaitUntilTimeCommand(0f));
+            return true;
+        }
+
+        internal bool TryAddCurrentSceneScript(string description)
+        {
+            return TryFindCurrentSceneScript(description, out uint scriptId) && AddScript(scriptId);
+        }
+
+        internal bool TryAddCurrentSceneScript(uint scriptId)
+        {
+            return _currentSceFile?.ScriptBlocks.ContainsKey(scriptId) == true && AddScript(scriptId);
+        }
+
+        private bool TryFindCurrentSceneScript(string description, out uint scriptId)
+        {
+            scriptId = ScriptConstants.InvalidScriptId;
+            if (_currentSceFile == null)
+                return false;
+
+            foreach ((uint id, SceScriptBlock script) in _currentSceFile.ScriptBlocks)
+            {
+                if (string.Equals(script.Description, description, StringComparison.OrdinalIgnoreCase))
+                {
+                    scriptId = id;
+                    return true;
+                }
+            }
             return false;
         }
 
@@ -299,11 +343,31 @@ namespace Pal3.Game.Script
             }
         }
 
+        internal bool IsExecutingSceneLoad(PalScriptRunner callback)
+        {
+            return _executingCommand is SceneLoadCommand && callback?.ContainsCall(_executingScript) == true;
+        }
+
         internal void CancelScriptsWaitingFor(IScriptRunnerWaiter waiter)
         {
+            CancelScriptsWaitingFor(waiter, callback: null, serviceCanceled: false);
+        }
+
+        internal void CancelServiceScripts(IScriptRunnerWaiter waiter, PalScriptRunner callback = null)
+        {
+            CancelScriptsWaitingFor(waiter, callback, serviceCanceled: true);
+        }
+
+        private void CancelScriptsWaitingFor(IScriptRunnerWaiter waiter, PalScriptRunner callback, bool serviceCanceled)
+        {
             // Capture synchronous callers before disposing any runner, which clears its call link.
-            PalScriptRunner[] canceled = _runningScripts.Where(script => script.IsWaitingFor(waiter)).ToArray();
-            if (canceled.Length == 0)
+            List<PalScriptRunner> canceled = _runningScripts
+                .Where(script => script.IsWaitingFor(waiter) || callback?.ContainsCall(script) == true)
+                .ToList();
+            if (callback != null)
+                canceled.AddRange(RemovePendingCallbacks(callback));
+
+            if (canceled.Count == 0)
                 return;
 
             _generation++;
@@ -314,8 +378,24 @@ namespace Pal3.Game.Script
                 DisposeRunner(script);
             }
 
+            if (serviceCanceled)
+                ServiceScriptsCanceled?.Invoke(canceled);
+
             foreach (PalScriptRunner script in canceled)
                 NotifyScriptCanceled(script);
+        }
+
+        private IEnumerable<PalScriptRunner> RemovePendingCallbacks(PalScriptRunner callback)
+        {
+            int count = _pendingScripts.Count;
+            for (int i = 0; i < count; i++)
+            {
+                PalScriptRunner script = _pendingScripts.Dequeue();
+                if (callback.ContainsCall(script))
+                    yield return script;
+                else
+                    _pendingScripts.Enqueue(script);
+            }
         }
 
         private void NotifyScriptCanceled(PalScriptRunner script)

@@ -58,6 +58,7 @@ namespace Pal3.Battle
         public int Seed = 1;
         public int RoundLimit = -1;
         public bool ScriptBattle;
+        public bool FieldExperienceBoost;
         public bool MustFail;
         public bool GameOverOnDefeat = true;
         public int Money;

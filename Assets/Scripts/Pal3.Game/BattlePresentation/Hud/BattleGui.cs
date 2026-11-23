@@ -11,6 +11,16 @@ namespace Pal3.BattleEditor
     {
         private static Font _runtimeFont;
 
+        internal static Font GameFont
+        {
+            get
+            {
+                if (_runtimeFont == null)
+                    _runtimeFont = Resources.Load<Font>("Fonts/LXGWWenKai-Regular");
+                return _runtimeFont;
+            }
+        }
+
         internal static GUIStyle Label => Style(button: false);
 
         internal static GUIStyle Button => Style(button: true);
@@ -22,9 +32,7 @@ namespace Pal3.BattleEditor
                 return button ? UnityEditor.EditorStyles.miniButton : UnityEditor.EditorStyles.label;
 #endif
             var style = new GUIStyle(button ? GUI.skin.button : GUI.skin.label);
-            if (_runtimeFont == null)
-                _runtimeFont = Resources.Load<Font>("Fonts/LXGWWenKai-Regular");
-            style.font = _runtimeFont;
+            style.font = GameFont;
             return style;
         }
 
