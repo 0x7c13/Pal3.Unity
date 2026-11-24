@@ -8,6 +8,7 @@ namespace Pal3.Game.Effect.Runtime
     using System;
     using System.Collections.Generic;
     using Core.DataReader.Data;
+    using Engine.Services;
     using Rendering.Native;
     using UnityEngine;
 
@@ -380,7 +381,7 @@ namespace Pal3.Game.Effect.Runtime
 
         private void Update()
         {
-            if (!AutoAdvance)
+            if (!AutoAdvance || GameTimeProvider.Instance.IsPaused)
                 return;
             AdvanceFrame(UnityEngine.Time.deltaTime);
             if (DestroyOnComplete && !Loop && !IsAlive && Time > 0)

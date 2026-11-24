@@ -5,7 +5,6 @@
 
 namespace Pal3.Core.Command.SceCommands
 {
-    #if PAL3
     [SceCommand(149, "把背包里所获的的服装给龙葵，" +
                     "参数：服装ID变量")]
     public sealed class ScriptVarSetLongKuiDressIdCommand : ICommand
@@ -17,5 +16,4 @@ namespace Pal3.Core.Command.SceCommands
 
         [SceUserVariable] public ushort Variable { get; }
     }
-    #endif
 }

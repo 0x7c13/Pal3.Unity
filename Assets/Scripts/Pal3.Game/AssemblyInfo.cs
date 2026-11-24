@@ -4,8 +4,12 @@
 // ------------------------------------------------------------------------
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.Game.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.NativeMenus.PlayMode.Tests")]
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.BattleEditor")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.BattleEditor.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.ResourceBrowser.Editor")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.ResourceBrowser.Tests")]
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.MiniGameEditor")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.MiniGameEditor.Tests")]

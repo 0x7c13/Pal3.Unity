@@ -98,6 +98,10 @@ namespace Pal3.Game.Actor
 
             Name = name;
 
+            _actionNameToFileNameMap.Clear();
+            _actionNameToMeshFileNameMap.Clear();
+            _actionNameToMaterialFileNameMap.Clear();
+
             // Re-init actor config since name is changed
             InitActorConfig(name);
         }

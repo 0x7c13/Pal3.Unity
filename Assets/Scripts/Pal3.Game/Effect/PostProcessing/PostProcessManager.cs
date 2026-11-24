@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -20,6 +20,7 @@ namespace Pal3.Game.Effect.PostProcessing
     public sealed class PostProcessManager : IDisposable,
         ICommandExecutor<EffectSetScreenEffectCommand>,
         ICommandExecutor<EffectShowSnowCommand>,
+        ICommandExecutor<SceneEnableRainCommand>,
 #if PAL3A
         ICommandExecutor<ScenePostLoadingNotification>,
 #endif
@@ -28,6 +29,10 @@ namespace Pal3.Game.Effect.PostProcessing
         ICommandExecutor<SettingChangedNotification>
     {
         private readonly Camera _camera;
+        private readonly GameObject _rain;
+
+        internal bool IsRainActive => _rain.activeSelf;
+
         private readonly UniversalAdditionalCameraData _cameraData;
         private readonly GameSettings _settings;
         private readonly VolumeFrameworkUpdateMode _originalVolumeUpdateMode;
@@ -50,6 +55,10 @@ namespace Pal3.Game.Effect.PostProcessing
         public PostProcessManager(VolumeProfile profile, Camera camera, GameSettings settings)
         {
             _camera = camera;
+            _rain = new GameObject("Native rain");
+            _rain.transform.SetParent(camera.transform, false);
+            _rain.AddComponent<RainRenderer>();
+            _rain.SetActive(false);
             _settings = settings;
             _cameraData = camera.GetUniversalAdditionalCameraData();
             _originalVolumeUpdateMode = camera.GetVolumeFrameworkUpdateMode();
@@ -127,6 +136,7 @@ namespace Pal3.Game.Effect.PostProcessing
         {
             if (_disposed) return;
             _disposed = true;
+            UnityEngine.Object.Destroy(_rain);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             RenderPipelineManager.beginCameraRendering -= RefreshVolumeStack;
             if (_screenEffects != null)
@@ -195,7 +205,10 @@ namespace Pal3.Game.Effect.PostProcessing
         {
             Execute(new EffectSetScreenEffectCommand(-1));
             _screenEffects.Snow = false;
+            _rain.SetActive(false);
         }
+
+        public void Execute(SceneEnableRainCommand command) => _rain.SetActive(command.Enable != 0);
 
 #if PAL3
         internal bool IsSnowActive => _screenEffects.Snow;

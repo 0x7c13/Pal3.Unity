@@ -1,0 +1,406 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using System.Security.Cryptography;
+    using System.Text;
+    using Core.DataReader;
+    using Core.DataReader.Cpk;
+    using Core.DataReader.Ui;
+    using Core.FileSystem;
+    using Dev;
+    using GameSystems.Team;
+    using NUnit.Framework;
+    using State;
+
+    public sealed class NativeSaveSlotTests
+    {
+        private string _root;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _root = Path.Combine(Path.GetTempPath(), $"pal3-native-save-test-{Guid.NewGuid():N}");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+        }
+
+        [Test]
+        public void NinetyNineManualSlotsKeepLegacyPathsAndRoundTripTheLastSlot()
+        {
+            var store = new SaveSlotStore(_root);
+            Assert.That(SaveSlotStore.ManualSlotCount, Is.EqualTo(99));
+
+            for (int slot = 0; slot <= 5; slot++)
+            {
+                Assert.That(Path.GetFileName(store.GetSlotPath(slot)), Is.EqualTo($"slot_{slot}.save"));
+            }
+
+            int lastSlot = SaveSlotStore.ManualSlotCount;
+            Assert.That(Path.GetFileName(store.GetSlotPath(lastSlot)), Is.EqualTo($"slot_{lastSlot}.save"));
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(-1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(lastSlot + 1));
+
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 321 };
+            Assert.That(store.Write(lastSlot, snapshot, IsCurrentVariant), Is.True);
+            var (restored, recoveredBackup) = store.Read(lastSlot, IsCurrentVariant);
+            Assert.That(recoveredBackup, Is.False);
+            Assert.That(restored.Money, Is.EqualTo(321));
+        }
+
+        [Test]
+        public void DeleteRemovesPrimaryBackupAndRestoreMarkerWithMatchingRevision()
+        {
+            var store = new SaveSlotStore(_root);
+            int slot = SaveSlotStore.ManualSlotCount;
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(slot, snapshot, IsCurrentVariant);
+            snapshot.Money = 42;
+            store.Write(slot, snapshot, IsCurrentVariant);
+
+            Assert.That(store.Read(slot, IsCurrentVariant, out string checksum).Snapshot.Money, Is.EqualTo(42));
+            store.MarkPrimaryRestoreFailed(slot, checksum);
+
+            string primaryPath = store.GetSlotPath(slot);
+            Assert.That(File.Exists(primaryPath), Is.True);
+            Assert.That(File.Exists(primaryPath + ".bak"), Is.True);
+            Assert.That(File.Exists(primaryPath + ".restore-failed"), Is.True);
+
+            var preview = store.ReadPreview(slot, IsCurrentVariant);
+            Assert.That(preview.Revision.Occupied, Is.True);
+            Assert.That(preview.Revision.CanVerify, Is.True);
+
+            SaveSlotStore.DeleteOutcome outcome = store.Delete(slot, IsCurrentVariant, preview.Revision);
+            Assert.That(outcome, Is.EqualTo(SaveSlotStore.DeleteOutcome.Deleted));
+            Assert.That(File.Exists(primaryPath), Is.False);
+            Assert.That(File.Exists(primaryPath + ".bak"), Is.False);
+            Assert.That(File.Exists(primaryPath + ".restore-failed"), Is.False);
+            Assert.That(store.GetVisibleSlotPath(slot), Is.Null);
+            Assert.That(store.Read(slot, IsCurrentVariant).Snapshot, Is.Null);
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(primaryPath), "*.del.tmp"), Is.Empty);
+
+            // Reusing the stale revision reports SlotChanged; an empty revision reports NotOccupied.
+            Assert.That(store.Delete(slot, IsCurrentVariant, preview.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            var emptyPreview = store.ReadPreview(slot, IsCurrentVariant);
+            Assert.That(store.Delete(slot, IsCurrentVariant, emptyPreview.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.NotOccupied));
+        }
+
+        [Test]
+        public void DeleteRejectsRevisionMismatchesOnPrimaryOrBackupWithoutTouchingFiles()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(2, snapshot, IsCurrentVariant);
+            snapshot.Money = 42;
+            store.Write(2, snapshot, IsCurrentVariant);
+
+            string primaryPath = store.GetSlotPath(2);
+            string backupPath = primaryPath + ".bak";
+
+            var displayed = store.ReadPreview(2, IsCurrentVariant);
+            File.SetLastWriteTimeUtc(primaryPath, File.GetLastWriteTimeUtc(primaryPath).AddMinutes(2));
+            Assert.That(store.Delete(2, IsCurrentVariant, displayed.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            Assert.That(File.Exists(primaryPath), Is.True);
+            Assert.That(File.Exists(backupPath), Is.True);
+
+            displayed = store.ReadPreview(2, IsCurrentVariant);
+            File.SetLastWriteTimeUtc(backupPath, File.GetLastWriteTimeUtc(backupPath).AddMinutes(2));
+            Assert.That(store.Delete(2, IsCurrentVariant, displayed.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            Assert.That(File.Exists(primaryPath), Is.True);
+            Assert.That(File.Exists(backupPath), Is.True);
+
+            displayed = store.ReadPreview(2, IsCurrentVariant);
+            snapshot.Money = 99;
+            new SaveSlotStore(_root).Write(2, snapshot, IsCurrentVariant);
+            Assert.That(store.Delete(2, IsCurrentVariant, displayed.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            Assert.That(store.Read(2, IsCurrentVariant).Snapshot.Money, Is.EqualTo(99));
+            Assert.That(store.ReadBackup(2, IsCurrentVariant).Money, Is.EqualTo(42));
+        }
+
+        [Test]
+        public void DeleteRemovesRecoveredBackupAndDamagedPrimaryTogether()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(3, snapshot, IsCurrentVariant);
+            snapshot.Money = 42;
+            store.Write(3, snapshot, IsCurrentVariant);
+
+            string primaryPath = store.GetSlotPath(3);
+            File.WriteAllBytes(primaryPath, new byte[] { 0xff, 0xfe });
+
+            var recovered = store.ReadPreview(3, IsCurrentVariant);
+            Assert.That(recovered.RecoveredBackup, Is.True);
+            Assert.That(recovered.Snapshot.Money, Is.EqualTo(17));
+
+            Assert.That(store.Delete(3, IsCurrentVariant, recovered.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.Deleted));
+            Assert.That(File.Exists(primaryPath), Is.False);
+            Assert.That(File.Exists(primaryPath + ".bak"), Is.False);
+        }
+
+        [Test]
+        public void CorruptUnverifiableAndNewerVersionSlotsAreNeverDeletedOrProtectedOverwritten()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(4, snapshot, IsCurrentVariant);
+            string primaryPath = store.GetSlotPath(4);
+            string backupPath = primaryPath + ".bak";
+
+            // Corrupt primary + corrupt backup: protected from both delete and allowOverwriteCorrupt=false write.
+            byte[] corruptBytes = { 0xde, 0xad, 0xbe, 0xef };
+            File.WriteAllBytes(primaryPath, corruptBytes);
+            File.WriteAllBytes(backupPath, corruptBytes);
+
+            var corruptPreview = store.ReadPreview(4, IsCurrentVariant);
+            Assert.That(corruptPreview.Revision.Occupied, Is.True);
+            Assert.That(corruptPreview.Revision.CanVerify, Is.True);
+            Assert.That(corruptPreview.Snapshot, Is.Null);
+
+            Assert.That(store.Delete(4, IsCurrentVariant, corruptPreview.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.ProtectedCorrupt));
+            Assert.Throws<InvalidDataException>(() => store.Write(4, snapshot, IsCurrentVariant,
+                expectedRevision: corruptPreview.Revision, allowOverwriteCorrupt: false));
+            Assert.That(File.ReadAllBytes(primaryPath), Is.EqualTo(corruptBytes));
+            Assert.That(File.ReadAllBytes(backupPath), Is.EqualTo(corruptBytes));
+
+            // Valid primary + newer-version backup: protected from delete.
+            File.Delete(backupPath);
+            store.Write(4, snapshot, IsCurrentVariant, allowOverwriteCorrupt: true);
+            string newerPayload = $"{{\"Version\":{GameSaveSnapshot.CurrentVersion + 1}}}";
+            using var sha256 = SHA256.Create();
+            string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(newerPayload)))
+                .Replace("-", string.Empty);
+            string futureFile = $"PAL3SAVE {digest}\n{newerPayload}";
+            File.WriteAllText(backupPath, futureFile);
+
+            var newerPreview = store.ReadPreview(4, IsCurrentVariant);
+            Assert.That(newerPreview.Revision.CanVerify, Is.True);
+            Assert.That(store.Delete(4, IsCurrentVariant, newerPreview.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.ProtectedNewerVersion));
+            Assert.That(File.Exists(primaryPath), Is.True);
+            Assert.That(File.ReadAllText(backupPath), Is.EqualTo(futureFile));
+
+            // Oversized backup -> unverifiable: protected from both delete and write.
+            using (var oversized = File.Open(backupPath, FileMode.Create))
+            {
+                oversized.SetLength(17 * 1024 * 1024);
+            }
+
+            var unverifiable = store.ReadPreview(4, IsCurrentVariant);
+            Assert.That(unverifiable.Revision.Occupied, Is.True);
+            Assert.That(unverifiable.Revision.CanVerify, Is.False);
+            Assert.That(store.Delete(4, IsCurrentVariant, unverifiable.Revision),
+                Is.EqualTo(SaveSlotStore.DeleteOutcome.Unverifiable));
+            Assert.That(store.Write(4, snapshot, IsCurrentVariant, expectedRevision: unverifiable.Revision,
+                allowOverwriteCorrupt: false), Is.False);
+            Assert.That(File.Exists(primaryPath), Is.True);
+            Assert.That(File.Exists(backupPath), Is.True);
+        }
+
+        [Test]
+        public void CompetingWriterLockPreventsDeleteWithoutModifyingFiles()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 55 };
+            store.Write(5, snapshot, IsCurrentVariant);
+            var preview = store.ReadPreview(5, IsCurrentVariant);
+
+            string primaryPath = store.GetSlotPath(5);
+            using var writerLock = new FileStream(primaryPath + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var otherStore = new SaveSlotStore(_root);
+            Assert.Catch<IOException>(() => otherStore.Delete(5, IsCurrentVariant, preview.Revision));
+            Assert.That(otherStore.Read(5, IsCurrentVariant).Snapshot.Money, Is.EqualTo(55));
+        }
+
+        [Test]
+        public void SlotCardDataUsesOnlyPersistedSnapshotPartyMoneyAndTimestamp()
+        {
+            var snapshot = new GameSaveSnapshot
+            {
+                City = "q01",
+                Scene = "yn09a",
+                Player = 0,
+                Money = 12345,
+                Formation = new Dictionary<int, int>
+                {
+                    [3] = 2,
+                    [0] = 0,
+                    [2] = 4,
+                },
+                Progress = new Dictionary<int, PlayerProgressManager.ActorProgress>
+                {
+                    [0] = new PlayerProgressManager.ActorProgress { Level = 24 },
+                    [3] = new PlayerProgressManager.ActorProgress { Level = 19 },
+                },
+            };
+
+            var modified = new DateTime(2026, 5, 1, 14, 35, 0, DateTimeKind.Local);
+            var revision = new SaveSlotStore.SlotRevision("primary-hash:1", null);
+            SaveManager.SaveSlotCardData card = SaveManager.BuildSlotCardData(
+                slot: 7,
+                revision,
+                snapshot,
+                modified,
+                recoveredBackup: true,
+                defaultLevelResolver: actorId => actorId == 2 ? 14 : 1);
+
+            Assert.That(card.Readable, Is.True);
+            Assert.That(card.RecoveredBackup, Is.True);
+            Assert.That(card.Money, Is.EqualTo(12345));
+            Assert.That(card.Modified, Is.EqualTo(modified));
+            Assert.That(card.LeaderActorId, Is.EqualTo(0));
+            Assert.That(card.LeaderLevel, Is.EqualTo(24));
+            Assert.That(card.Party.Length, Is.EqualTo(3));
+            Assert.That(card.Party[0].ActorId, Is.EqualTo(0));
+            Assert.That(card.Party[0].Level, Is.EqualTo(24));
+            Assert.That(card.Party[1].ActorId, Is.EqualTo(2));
+            Assert.That(card.Party[1].Level, Is.EqualTo(14));
+            Assert.That(card.Party[2].ActorId, Is.EqualTo(3));
+            Assert.That(card.Party[2].Level, Is.EqualTo(19));
+
+            string summary = MainMenu.FormatNativeSlotConfirmSummary(card);
+            Assert.That(summary, Does.Contain("存档位 07"));
+            Assert.That(summary, Does.Contain("12,345"));
+            Assert.That(summary, Does.Contain("2026/05/01 14:35"));
+            Assert.That(summary, Does.Contain("备份恢复"));
+        }
+
+        [Test]
+        public void VisibleSaveSlotRangesMatchVariantGroupsAndModes()
+        {
+            int[] group0Save = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group: 0);
+            Assert.That(group0Save, Is.EqualTo(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }));
+
+            int[] group0Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 0);
+            Assert.That(group0Load[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
+            Assert.That(group0Load.Length, Is.EqualTo(10));
+            Assert.That(group0Load[^1], Is.EqualTo(9));
+
+            int[] group0Delete = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Delete, group: 0);
+            Assert.That(group0Delete[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
+            Assert.That(group0Delete[^1], Is.EqualTo(9));
+
+            int[] group9Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 9);
+            Assert.That(group9Load, Is.EqualTo(new[] { 90, 91, 92, 93, 94, 95, 96, 97, 98, 99 }));
+            int[] allManual = Enumerable.Range(0, MainMenu.SaveGroupCount)
+                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group)).ToArray();
+            Assert.That(allManual, Is.EqualTo(Enumerable.Range(1, 99)));
+            int[] allReadable = Enumerable.Range(0, MainMenu.SaveGroupCount)
+                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group)).ToArray();
+            Assert.That(allReadable, Is.EqualTo(Enumerable.Range(0, 100)));
+        }
+
+        [Test, Category("LocalGameData")]
+        public void ReleasedAtlasContainsAllNativeSaveRowPortraitAndTabAssets()
+        {
+#if PAL3
+            string variant = "PAL3";
+#elif PAL3A
+            string variant = "PAL3A";
+#endif
+            string root = Environment.GetEnvironmentVariable(variant + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root))
+            {
+                Assert.Ignore("Set the game data root to validate native save UI atlas resources.");
+            }
+
+            var hash = new Crc32Hash();
+            hash.Init();
+            var files = new CpkFileSystem(root, hash, 936);
+            files.Mount(@"basedata/basedata.cpk", 936);
+
+#if PAL3
+            var atlas = UiAtlas.ReadTli(Encoding.GetEncoding(936).GetString(
+                files.ReadAllBytes(@"basedata.cpk\ui\UILib\UI_opt.tli")));
+            string[] expected =
+            {
+                @"ui\gamemainui\system\topbar.tga",
+                @"ui\gamemainui\system\bottombar.tga",
+                @"ui\gamemainui\system\save0.tga",
+                @"ui\gamemainui\system\save1.tga",
+                @"ui\gamemainui\system\saveon.tga",
+                @"ui\gamemainui\system\load0.tga",
+                @"ui\gamemainui\system\load1.tga",
+                @"ui\gamemainui\system\loadon.tga",
+                @"ui\gamemainui\system\note0.tga",
+                @"ui\gamemainui\system\note1.tga",
+                @"ui\gamemainui\system\note2.tga",
+                @"ui\gamemainui\system\cc.tga",
+                @"ui\gamemainui\system\dq.tga",
+            };
+#elif PAL3A
+            var atlas = UiAtlas.ReadUiArtist(Encoding.GetEncoding(936).GetString(
+                files.ReadAllBytes(@"basedata.cpk\ui\UIArtist.plug")));
+            var expectedList = new List<string>
+            {
+                @"ui\gamemainui\system\topbar.tga",
+                @"ui\gamemainui\system\bottombar.tga",
+                @"ui\gamemainui\system\bc.tga",
+                @"ui\gamemainui\communal\note0.tga",
+                @"ui\gamemainui\communal\note1.tga",
+                @"ui\gamemainui\communal\note2.tga",
+                @"ui\gamemainui\system\save0.tga",
+                @"ui\gamemainui\system\save1.tga",
+                @"ui\gamemainui\system\save2.tga",
+                @"ui\gamemainui\system\save3.tga",
+                @"ui\gamemainui\system\load0.tga",
+                @"ui\gamemainui\system\load1.tga",
+                @"ui\gamemainui\system\load2.tga",
+                @"ui\gamemainui\system\load3.tga",
+                @"ui\gamemainui\system\scjd0.tga",
+                @"ui\gamemainui\system\scjd1.tga",
+                @"ui\gamemainui\system\scjd2.tga",
+                @"ui\gamemainui\system\scjd3.tga",
+            };
+            for (int group = 0; group < MainMenu.SaveGroupCount; group++)
+            {
+                expectedList.Add($@"ui\gamemainui\system\sz{group}zc.tga");
+                expectedList.Add($@"ui\gamemainui\system\sz{group}ys.tga");
+                expectedList.Add($@"ui\gamemainui\system\sz{group}dx.tga");
+            }
+
+            string[] expected = expectedList.ToArray();
+#endif
+
+            foreach (string asset in expected)
+            {
+                Assert.That(atlas.ContainsKey(asset), Is.True, asset);
+            }
+
+            for (int actorId = 0; actorId < 5; actorId++)
+            {
+                string bright = UiAtlasEntry.Normalize(MainMenu.GetSavePortraitArtPath(actorId, selected: true));
+                string dark = UiAtlasEntry.Normalize(MainMenu.GetSavePortraitArtPath(actorId, selected: false));
+                Assert.That(atlas.ContainsKey(bright), Is.True, bright);
+                Assert.That(atlas.ContainsKey(dark), Is.True, dark);
+            }
+        }
+
+        private static bool IsCurrentVariant(GameSaveSnapshot snapshot)
+        {
+            return snapshot.Game == GameSaveSnapshot.CurrentGame &&
+                snapshot.Version == GameSaveSnapshot.CurrentVersion;
+        }
+    }
+}

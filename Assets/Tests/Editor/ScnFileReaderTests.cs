@@ -50,7 +50,7 @@ namespace Pal3.Core.Tests
                 #if PAL3A
                 Assert.That(obj.LinkedObjectGroupId, Is.EqualTo(0x3456)); Assert.That(obj.GameBoxZRotation, Is.EqualTo(45f));
                 Assert.That(obj.CanOnlyBeTriggeredOnce, Is.EqualTo(1)); Assert.That(obj.Reserved.Length, Is.EqualTo(44));
-                #else
+#elif PAL3
                 Assert.That(obj.Reserved.Length, Is.EqualTo(52));
                 #endif
             }
@@ -69,7 +69,7 @@ namespace Pal3.Core.Tests
             {
                 #if PAL3
                 w.Write(parameter);
-                #else
+#elif PAL3A
                 w.Write((float)parameter);
                 #endif
             }
@@ -91,7 +91,7 @@ namespace Pal3.Core.Tests
             w.FixedString("snd001", 8); w.Write(3u); w.Write(4u); w.Write(0x11223344u);
             #if PAL3A
             w.Write(1u); w.Write(new byte[176]); Assert.That(w.BaseStream.Position - start, Is.EqualTo(604));
-            #else
+#elif PAL3
             w.Write(new byte[208]); Assert.That(w.BaseStream.Position - start, Is.EqualTo(620));
             #endif
         }

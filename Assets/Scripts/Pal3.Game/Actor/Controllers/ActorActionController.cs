@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -214,6 +214,12 @@ namespace Pal3.Game.Actor.Controllers
             float time = 0f;
             while (time < duration && waiter.ShouldWait())
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 float progress = time / duration;
                 float eased = (1f - Mathf.Cos(Mathf.PI * progress)) * 0.5f;
                 SetOpacity(Mathf.Lerp(from, to, eased));
@@ -291,6 +297,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             _fieldMonsterOwnsWalk = false;
             _currentAction = actionName.ToLower();
+            Scene.ScenePlaneFog.ApplyActor(GameEntity);
             CurrentActionLoopCount = loopCount;
 
             if (_isDropShadowEnabled)

@@ -23,12 +23,13 @@ Shader "Pal3/PostEffectDistortion"
         float _TimeScale;
         float _XFactor;
         float _YFactor;
+        float _Pal3GameTime;
 
         float4 Frag(Varyings i) : SV_Target
         {
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
             float2 uv = i.texcoord;
-            const float time = _Time.y;
+            float time = _Pal3GameTime;
 
             uv.x += sin(uv.y * _XFactor + time * _TimeScale) / 400.0;
             uv.y += cos(uv.x * _YFactor + time * _TimeScale) / 450.0;

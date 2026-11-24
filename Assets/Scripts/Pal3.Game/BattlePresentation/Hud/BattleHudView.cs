@@ -50,6 +50,7 @@ namespace Pal3.BattleEditor
 
         public void Release()
         {
+            ReleaseNativeScrollbar();
             CancelInput();
             ReleasePointers();
             ClearHitControls();
@@ -89,6 +90,7 @@ namespace Pal3.BattleEditor
         {
             if (_battle != combat || _data != data || _preview != preview)
             {
+                ReleaseNativeScrollbar();
                 ClearHitControls();
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
@@ -265,6 +267,8 @@ namespace Pal3.BattleEditor
             if (!_spriteTextures.TryGetValue(name, out Texture2D texture))
             {
                 texture = _preview.View.GetTexture("basedata.cpk\\ui\\combat\\" + name.Replace('/', '\\') + ".tga");
+                if (name is "control/MagicList/MagicPanel" or "control/ItemList/ItemPanel" or "control/SkillList/SkillPanel")
+                    texture = RepairListPanel(texture);
                 _spriteTextures.Add(name, texture);
             }
             return texture;

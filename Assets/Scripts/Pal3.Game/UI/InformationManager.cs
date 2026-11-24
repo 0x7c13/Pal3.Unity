@@ -13,7 +13,6 @@ namespace Pal3.Game.UI
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Utilities;
-    using Engine.Animation;
     using Engine.Coroutine;
     using Engine.Services;
     using Engine.Utilities;
@@ -125,12 +124,13 @@ namespace Pal3.Game.UI
         {
             _noteCanvasGroup.alpha = 1f;
             yield return CoroutineYieldInstruction.WaitForSeconds(NOTE_LAST_TIME_IN_SECONDS);
-            yield return CoreAnimation.EnumerateValueAsync(
-                1f, 0f, NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS, AnimationCurveType.Linear,
-                alpha =>
-                {
-                    _noteCanvasGroup.alpha = alpha;
-                });
+            float elapsed = 0f;
+            while (elapsed < NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS)
+            {
+                _noteCanvasGroup.alpha = 1f - Mathf.Clamp01(elapsed / NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS);
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
             _noteCanvasGroup.alpha = 0f;
         }
 

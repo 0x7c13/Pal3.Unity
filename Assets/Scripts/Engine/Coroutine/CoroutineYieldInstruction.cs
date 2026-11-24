@@ -6,6 +6,7 @@
 namespace Engine.Coroutine
 {
     using System;
+    using Services;
     using UnityEngine;
 
     /// <summary>
@@ -21,6 +22,33 @@ namespace Engine.Coroutine
         public static object WaitForSeconds(float seconds)
         {
             return new WaitForSeconds(seconds);
+        }
+
+        /// <summary>
+        /// Waits on the pausable world clock. UI and audio delays use WaitForSeconds instead.
+        /// </summary>
+        public static object WaitForGameSeconds(float seconds) => new GameSecondsWaiter(seconds);
+
+        private sealed class GameSecondsWaiter : CustomYieldInstruction
+        {
+            private readonly float _seconds;
+            private double? _startedAt;
+
+            internal GameSecondsWaiter(float seconds) => _seconds = seconds;
+
+            public override bool keepWaiting
+            {
+                get
+                {
+                    GameTimeProvider clock = GameTimeProvider.Instance;
+                    _startedAt ??= clock.TimeSinceStartup;
+                    if (clock.IsPaused || clock.TimeSinceStartup - _startedAt.Value < _seconds)
+                        return true;
+                    // Some scene animations reuse one delay for each loop iteration.
+                    _startedAt = null;
+                    return false;
+                }
+            }
         }
 
         /// <summary>

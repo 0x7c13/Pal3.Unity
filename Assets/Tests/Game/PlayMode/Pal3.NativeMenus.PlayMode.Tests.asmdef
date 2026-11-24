@@ -1,0 +1,16 @@
+{
+    "name": "Pal3.NativeMenus.PlayMode.Tests",
+    "references": [
+        "Pal3.Core",
+        "Pal3.Game",
+        "Engine",
+        "SimpleFileBrowser.Runtime",
+        "Unity.InputSystem",
+        "Unity.TextMeshPro",
+        "UnityEngine.UI",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "optionalUnityReferences": ["TestAssemblies"],
+    "autoReferenced": false
+}

@@ -113,6 +113,9 @@ namespace Pal3.Game.Script
             ClearScripts();
         }
 
+        internal bool IsRunnerActive(PalScriptRunner runner) =>
+            runner != null && (_pendingScripts.Contains(runner) || _runningScripts.Contains(runner));
+
         public int GetNumberOfRunningScripts()
         {
             return _pendingScripts.Count + _runningScripts.Count;
@@ -128,30 +131,13 @@ namespace Pal3.Game.Script
             scriptRunner = null;
             if (scriptId == ScriptConstants.InvalidScriptId) return false;
 
-            if (_pendingScripts.Any(s => s.ScriptId == scriptId) ||
-                _runningScripts.Any(s => s.ScriptId == scriptId))
+            PalScriptType type = isWorldMapScript ? PalScriptType.WorldMap : GetSystemOrSceneScriptType(scriptId);
+            SceFile file = type switch
             {
-                EngineLogger.LogError($"Script is already running: {scriptId}");
-                return false;
-            }
-
-            SceFile file;
-            PalScriptType type;
-            if (isWorldMapScript)
-            {
-                file = _worldMapSceFile;
-                type = PalScriptType.WorldMap;
-            }
-            else if (scriptId < ScriptConstants.SystemScriptIdMax)
-            {
-                file = _systemSceFile;
-                type = PalScriptType.System;
-            }
-            else
-            {
-                file = _currentSceFile;
-                type = PalScriptType.Scene;
-            }
+                PalScriptType.System => _systemSceFile,
+                PalScriptType.WorldMap => _worldMapSceFile,
+                _ => _currentSceFile,
+            };
 
             if (file == null || !file.ScriptBlocks.ContainsKey(scriptId))
             {
@@ -166,6 +152,25 @@ namespace Pal3.Game.Script
             _pendingScripts.Enqueue(scriptRunner);
             return true;
         }
+
+        internal WaitUntilScriptFinished CreateInteractionScriptWaiter(uint scriptId)
+        {
+            PalScriptType type = GetSystemOrSceneScriptType(scriptId);
+            PalScriptRunner runner = _pendingScripts.LastOrDefault(script => script.ScriptId == scriptId && script.ScriptType == type) ??
+                _runningScripts.LastOrDefault(script => script.ScriptId == scriptId && script.ScriptType == type);
+            return runner != null ? new WaitUntilScriptFinished(runner) : null;
+        }
+
+        internal WaitUntilScriptFinished StartInteractionScript(uint scriptId)
+        {
+            if (TryAddScript(scriptId, false, out PalScriptRunner runner))
+                return new WaitUntilScriptFinished(runner);
+            _executeCommand(new ScriptFailedToRunNotification(scriptId));
+            return null;
+        }
+
+        private static PalScriptType GetSystemOrSceneScriptType(uint scriptId) =>
+            scriptId < ScriptConstants.SystemScriptIdMax ? PalScriptType.System : PalScriptType.Scene;
 
         private static void ExecuteScriptCommand(ICommand command)
         {
@@ -243,7 +248,7 @@ namespace Pal3.Game.Script
                           $"{finishedScript.ScriptDescription}] finished running");
                 _executeCommand(new ScriptFinishedRunningNotification(
                     finishedScript.ScriptId,
-                    finishedScript.ScriptType));
+                    finishedScript.ScriptType, runner: finishedScript));
                 if (generation != _generation) return;
             }
 
@@ -261,10 +266,19 @@ namespace Pal3.Game.Script
         public bool TryAddSceneScript(SceFile sceFile, string sceneScriptDescription, out uint sceneScriptId,
             string scriptFile = null)
         {
+            bool started = TryStartSceneScript(sceFile, sceneScriptDescription, out PalScriptRunner runner, scriptFile);
+            sceneScriptId = runner?.ScriptId ?? ScriptConstants.InvalidScriptId;
+            return started;
+        }
+
+        internal bool TryStartSceneScript(SceFile sceFile, string sceneScriptDescription, out PalScriptRunner runner,
+            string scriptFile = null)
+        {
+            runner = null;
             _currentSceFile = sceFile;
             _currentSceneScriptFile = scriptFile;
 
-            if (!TryFindCurrentSceneScript(sceneScriptDescription, out sceneScriptId) || !AddScript(sceneScriptId))
+            if (!TryFindCurrentSceneScript(sceneScriptDescription, out uint sceneScriptId) || !TryAddScript(sceneScriptId, false, out runner))
                 return false;
 
             _pendingSceneScriptExecution = true;
@@ -323,23 +337,23 @@ namespace Pal3.Game.Script
             _currentSceFile = null;
         }
 
-        internal void CancelPendingSceneScript(uint scriptId)
+        internal void CancelPendingSceneScript(PalScriptRunner runner)
         {
             int pendingCount = _pendingScripts.Count;
-            PalScriptRunner canceled = null;
+            bool canceled = false;
             for (int i = 0; i < pendingCount; i++)
             {
                 PalScriptRunner script = _pendingScripts.Dequeue();
-                if (script.ScriptId == scriptId && script.ScriptType == PalScriptType.Scene)
-                    canceled = script;
+                if (ReferenceEquals(script, runner))
+                    canceled = true;
                 else
                     _pendingScripts.Enqueue(script);
             }
 
-            if (canceled != null)
+            if (canceled)
             {
-                DisposeRunner(canceled);
-                NotifyScriptCanceled(canceled);
+                DisposeRunner(runner);
+                NotifyScriptCanceled(runner);
             }
         }
 
@@ -401,7 +415,7 @@ namespace Pal3.Game.Script
         private void NotifyScriptCanceled(PalScriptRunner script)
         {
             _executeCommand(new ScriptFinishedRunningNotification(script.ScriptId, script.ScriptType,
-                isCanceled: true));
+                isCanceled: true, runner: script));
         }
 
         private void DisposeRunner(PalScriptRunner script)

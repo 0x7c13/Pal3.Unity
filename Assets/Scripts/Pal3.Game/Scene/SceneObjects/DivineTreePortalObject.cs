@@ -83,7 +83,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator CountDownForInteractionAsync(CancellationToken cancellationToken)
         {
-            yield return CoroutineYieldInstruction.WaitForSeconds(3f);
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(3f);
             if (cancellationToken.IsCancellationRequested) yield break;
             _isInteractionInProgress = true;
             RequestForInteraction();

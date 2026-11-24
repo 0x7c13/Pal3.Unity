@@ -25,6 +25,7 @@ namespace Pal3.Game.GameSystems.Rest
     using State;
     using Team;
     using Trading;
+    using UI.NativeMenus;
 
     public sealed class HotelManager : IDisposable,
         ICommandExecutor<UIShowHotelMenuCommand>,
@@ -118,19 +119,24 @@ namespace Pal3.Game.GameSystems.Rest
 
             void Home()
             {
-                var rows = new List<(string, Action)>
-                {
-                    ($"住宿  ·  {price} 文", () => menu.RenderServicePage("确认住宿", hotel.Get("M_Rest"), Home,
-                        new[] { ($"确认支付 {price} 文", (Action)Confirm) })),
-                };
-                if (hotel.TalkScript != 0)
-                    rows.Add(("交谈", () => menu.TalkToServiceNpc(hotel.TalkScript)));
-
-                menu.RenderServicePage($"{hotel.Name}  ·  客栈  ·  {_inventory.GetTotalMoney()} 文",
-                    "住宿可恢复全队的精与神", Leave, rows);
+                Action talk = hotel.TalkScript != 0 ? () => menu.TalkToServiceNpc(hotel.TalkScript) : null;
+                menu.NativeRenderHotelHome(
+                    hotel.Name,
+                    price,
+                    _inventory.GetTotalMoney(),
+                    hotel.Get("BeginTalk"),
+                    () => menu.NativeRenderHotelConfirm(
+                        hotel.Name,
+                        price,
+                        _inventory.GetTotalMoney(),
+                        hotel.Get("M_Rest"),
+                        Confirm,
+                        Home),
+                    talk,
+                    Leave);
             }
 
-            menu.TryOpenServiceMenu(Home);
+            menu.TryOpenServiceMenu(Home, waitForScript: true, page: NativeMenuPage.Hotel);
         }
 
         private IEnumerator Stay(UIShowHotelMenuCommand command, ServiceScript hotel, int price, WaitUntilCanceled waiter)
@@ -215,7 +221,7 @@ namespace Pal3.Game.GameSystems.Rest
             _restCallback = callback;
             try
             {
-                using var completion = new WaitUntilScriptFinished(callback.ScriptType, callback.ScriptId);
+                using var completion = new WaitUntilScriptFinished(callback);
                 yield return completion;
             }
             finally

@@ -60,6 +60,9 @@ namespace Pal3.Game.GameSystems.Minimap
             _miniMapRectTransform = Requires.IsNotNull(_miniMapCanvasGroup.GetComponent<RectTransform>(), nameof(miniMapImage));
             _miniMapWidth = _miniMapRectTransform.rect.width;
             _miniMapCanvasGroup.alpha = 0f;
+            // The minimap is decorative and must never intercept menu pointer input.
+            _miniMapCanvasGroup.blocksRaycasts = false;
+            _miniMapCanvasGroup.interactable = false;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -77,7 +80,8 @@ namespace Pal3.Game.GameSystems.Minimap
 
         public void Execute(PlayerActorTilePositionUpdatedNotification command)
         {
-            if (_currentTilemap == null) return;
+            if (_currentTilemap == null)
+                return;
 
             NavLayer layer = _currentTilemap.GetLayer(command.LayerIndex);
 
@@ -112,7 +116,8 @@ namespace Pal3.Game.GameSystems.Minimap
 
         public void Execute(ScenePostLoadingNotification command)
         {
-            if (command.NewSceneInfo.SceneType == SceneType.InDoor) return;
+            if (command.NewSceneInfo.SceneType == SceneType.InDoor)
+                return;
 
             _currentTilemap = _sceneManager.GetCurrentScene().GetTilemap();
             _miniMapTextures = new ITexture2D[_currentTilemap.GetLayerCount()];

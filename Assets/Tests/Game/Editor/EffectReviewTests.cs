@@ -58,7 +58,7 @@ namespace Pal3.Game.Tests
             {
 #if PAL3
                 var fs = OpenFileSystem("PAL3");
-#else
+#elif PAL3A
                 var fs = OpenFileSystem("PAL3A");
 #endif
                 Root.SetActive(false);

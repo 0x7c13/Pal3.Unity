@@ -51,7 +51,7 @@ namespace Pal3.Core.Tests
         {
             #if PAL3
             const string variant = "PAL3";
-            #else
+#elif PAL3A
             const string variant = "PAL3A";
             #endif
             string actual = string.Join("\n", CommandTypes.Select(type =>

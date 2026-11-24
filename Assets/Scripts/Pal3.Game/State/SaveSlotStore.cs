@@ -34,7 +34,17 @@ namespace Pal3.Game.State
             internal bool Matches(string primary, string backup) => _primary == primary && _backup == backup;
         }
 
-        internal const int ManualSlotCount = 5;
+        internal enum DeleteOutcome
+        {
+            Deleted,
+            NotOccupied,
+            SlotChanged,
+            Unverifiable,
+            ProtectedCorrupt,
+            ProtectedNewerVersion,
+        }
+
+        internal const int ManualSlotCount = 99;
         internal const int ReadBufferSize = 64 * 1024;
         private const int MaximumFileBytes = 16 * 1024 * 1024;
         private const string HeaderPrefix = "PAL3SAVE ";
@@ -151,6 +161,16 @@ namespace Pal3.Game.State
 
         private static (byte[] Bytes, string Revision, DateTime Modified) ReadSlotFile(string path)
         {
+            if (Directory.Exists(path))
+            {
+                return (null, UnavailableRevision, default);
+            }
+
+            if (!File.Exists(path))
+            {
+                return default;
+            }
+
             try
             {
                 DateTime modified = File.GetLastWriteTimeUtc(path);
@@ -197,7 +217,7 @@ namespace Pal3.Game.State
         }
 
         internal bool Write(int slot, GameSaveSnapshot snapshot, Func<GameSaveSnapshot, bool> validate,
-            bool replaceExisting = true, SlotRevision expectedRevision = null)
+            bool replaceExisting = true, SlotRevision expectedRevision = null, bool allowOverwriteCorrupt = true)
         {
             if (validate == null)
                 throw new ArgumentNullException(nameof(validate));
@@ -214,10 +234,10 @@ namespace Pal3.Game.State
                 string path = GetSlotPath(slot);
                 Directory.CreateDirectory(_variantRoot);
                 using var writer = OpenWriterLock(path);
-                if (!replaceExisting && (File.Exists(path) || File.Exists(path + ".bak")))
+                string backup = path + ".bak";
+                if (!replaceExisting && (File.Exists(path) || File.Exists(backup)))
                     return false;
 
-                string backup = path + ".bak";
                 // Check both files under the same lock that protects backup and primary publication.
                 if (expectedRevision != null &&
                     (!expectedRevision.CanVerify ||
@@ -225,8 +245,13 @@ namespace Pal3.Game.State
                     return false;
 
                 GameSaveSnapshot primary = ReadValidated(path, validate, out byte[] previous, out bool newerPrimary);
-                if (newerPrimary || HasNewerVersion(ReadVerifiedPayload(backup).Payload))
+                GameSaveSnapshot backupSnapshot = ReadValidated(backup, validate, out _, out bool newerBackup);
+                if (newerPrimary || newerBackup)
                     throw new InvalidDataException("Cannot replace a save written by a newer version.");
+
+                if (!allowOverwriteCorrupt && primary == null && backupSnapshot == null &&
+                    (File.Exists(path) || File.Exists(backup)))
+                    throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
                 // Keep the backup if the primary failed validation or scene restoration.
                 if (primary != null && !ShouldPreserveBackup(slot, path, previous))
@@ -235,6 +260,102 @@ namespace Pal3.Game.State
                 Publish(path, header, payload);
                 _unsavedRestoreFailures.Remove(slot);
                 return true;
+            }
+        }
+
+        internal DeleteOutcome Delete(int slot, Func<GameSaveSnapshot, bool> validate, SlotRevision expectedRevision)
+        {
+            if (validate == null)
+                throw new ArgumentNullException(nameof(validate));
+            if (expectedRevision == null)
+                throw new ArgumentNullException(nameof(expectedRevision));
+
+            string path = GetSlotPath(slot);
+            if (!expectedRevision.CanVerify)
+                return DeleteOutcome.Unverifiable;
+            if (!expectedRevision.Occupied)
+                return DeleteOutcome.NotOccupied;
+
+            lock (SlotLock)
+            {
+                if (!Directory.Exists(_variantRoot))
+                    return DeleteOutcome.SlotChanged;
+
+                using var writer = OpenWriterLock(path);
+                string backup = path + ".bak";
+                string marker = path + ".restore-failed";
+
+                var primaryState = ReadSlotFile(path);
+                var backupState = ReadSlotFile(backup);
+                if (!expectedRevision.Matches(primaryState.Revision, backupState.Revision))
+                    return DeleteOutcome.SlotChanged;
+
+                GameSaveSnapshot primarySnapshot = ReadValidated(DecodePayload(primaryState.Bytes), validate, out bool newerPrimary);
+                GameSaveSnapshot backupSnapshot = ReadValidated(DecodePayload(backupState.Bytes), validate, out bool newerBackup);
+                if (newerPrimary || newerBackup)
+                    return DeleteOutcome.ProtectedNewerVersion;
+                if (primarySnapshot == null && backupSnapshot == null)
+                    return DeleteOutcome.ProtectedCorrupt;
+
+                var staged = new List<(string Original, string Staged)>(3);
+                try
+                {
+                    StageForDelete(path, staged);
+                    StageForDelete(backup, staged);
+                    StageForDelete(marker, staged);
+                }
+                catch
+                {
+                    RollbackStagedDeletes(staged);
+                    throw;
+                }
+
+                _unsavedRestoreFailures.Remove(slot);
+                CleanupStagedDeletes(staged);
+                return DeleteOutcome.Deleted;
+            }
+        }
+
+        private static void StageForDelete(string path, List<(string Original, string Staged)> staged)
+        {
+            if (!File.Exists(path))
+                return;
+
+            string stagedPath = path + $".{Guid.NewGuid():N}.del.tmp";
+            File.Move(path, stagedPath);
+            staged.Add((path, stagedPath));
+        }
+
+        private static void RollbackStagedDeletes(List<(string Original, string Staged)> staged)
+        {
+            for (int i = staged.Count - 1; i >= 0; i--)
+            {
+                (string original, string temp) = staged[i];
+                try
+                {
+                    if (File.Exists(temp) && !File.Exists(original))
+                        File.Move(temp, original);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Preserve the original staging error when rollback fails.
+                }
+            }
+        }
+
+        private static void CleanupStagedDeletes(List<(string Original, string Staged)> staged)
+        {
+            for (int i = 0; i < staged.Count; i++)
+            {
+                try
+                {
+                    File.Delete(staged[i].Staged);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Engine.Logging.EngineLogger.LogWarning(
+                        $"Unable to remove temporary deleted save file {staged[i].Staged}: {exception.Message}");
+                }
             }
         }
 

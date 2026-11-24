@@ -33,35 +33,171 @@ namespace Pal3.Game.State
     public sealed partial class SaveManager
     {
         private readonly Guid _loadLocker = Guid.NewGuid();
+        private readonly PlayTimeTracker _playTime = new();
         private int _loadGeneration;
         private bool _isRestoring;
         private Action<Exception> _sceneInitializationFailed;
+
+        internal bool IsRestoring => _isRestoring;
+
+        internal double PlayTimeSeconds => _playTime.TotalSeconds;
+
+        internal void TickPlayTime(float deltaTime, bool isActivePlay)
+        {
+            _playTime.Tick(deltaTime, isActivePlay);
+        }
 
         public bool SaveSlotExists(int slotIndex) => _slots.GetVisibleSlotPath(slotIndex) != null;
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
             File.GetLastWriteTime(_slots.GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
 
+        internal readonly struct SavedPartyMemberPreview
+        {
+            internal readonly int ActorId;
+            internal readonly int Level;
+
+            internal SavedPartyMemberPreview(int actorId, int level)
+            {
+                ActorId = actorId;
+                Level = level;
+            }
+        }
+
+        internal readonly struct SaveSlotCardData
+        {
+            internal readonly int Slot;
+            internal readonly SaveSlotStore.SlotRevision Revision;
+            internal readonly bool Readable;
+            internal readonly bool RecoveredBackup;
+            internal readonly string Location;
+            internal readonly int Money;
+            internal readonly DateTime Modified;
+            internal readonly int LeaderActorId;
+            internal readonly int? LeaderLevel;
+            internal readonly SavedPartyMemberPreview[] Party;
+
+            internal SaveSlotCardData(
+                int slot,
+                SaveSlotStore.SlotRevision revision,
+                bool readable,
+                bool recoveredBackup,
+                string location,
+                int money,
+                DateTime modified,
+                int leaderActorId,
+                int? leaderLevel,
+                SavedPartyMemberPreview[] party)
+            {
+                Slot = slot;
+                Revision = revision;
+                Readable = readable;
+                RecoveredBackup = recoveredBackup;
+                Location = location;
+                Money = money;
+                Modified = modified;
+                LeaderActorId = leaderActorId;
+                LeaderLevel = leaderLevel;
+                Party = party ?? Array.Empty<SavedPartyMemberPreview>();
+            }
+        }
+
         internal (SaveSlotStore.SlotRevision Revision, (string Location, int? Level, DateTime Modified, bool Backup)? Preview)
             GetSlotPreview(int slot)
         {
+            SaveSlotCardData card = GetSlotCardData(slot);
+            if (!card.Readable)
+                return (card.Revision, null);
+
+            return (card.Revision, (card.Location, card.LeaderLevel, card.Modified, card.RecoveredBackup));
+        }
+
+        internal SaveSlotCardData GetSlotCardData(int slot)
+        {
             var (revision, snapshot, modified, backup) = _slots.ReadPreview(slot, ValidateSnapshot);
+            return BuildSlotCardData(slot, revision, snapshot, modified, backup,
+                actorId => _playerProgress.CreateInitialProgress(actorId).Level);
+        }
+
+        internal static SaveSlotCardData BuildSlotCardData(
+            int slot,
+            SaveSlotStore.SlotRevision revision,
+            GameSaveSnapshot snapshot,
+            DateTime modified,
+            bool recoveredBackup,
+            Func<int, int> defaultLevelResolver)
+        {
             if (snapshot == null)
-                return (revision, null);
+            {
+                return new SaveSlotCardData(slot, revision, readable: false, recoveredBackup: false,
+                    location: null, money: 0, modified: default, leaderActorId: -1, leaderLevel: null,
+                    party: Array.Empty<SavedPartyMemberPreview>());
+            }
 
             string location = SceneConstants.SceneCpkNameInfos.FirstOrDefault(scene =>
                 string.Equals(scene.cpkName, snapshot.City + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
                 ?? $"{snapshot.City}/{snapshot.Scene}";
-            int? level = null;
-            if (snapshot.Progress.TryGetValue(snapshot.Player, out var progress))
-                level = progress.Level;
-            else if (ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)snapshot.Player))
-                level = _playerProgress.CreateInitialProgress(snapshot.Player).Level;
-            return (revision, (location, level, modified, backup));
+
+            int? leaderLevel = ResolveSavedActorLevel(snapshot, snapshot.Player, defaultLevelResolver);
+
+            var members = new List<SavedPartyMemberPreview>(5);
+            if (snapshot.Formation != null)
+            {
+                foreach (int actorId in snapshot.Formation.Keys
+                    .Where(id => ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))
+                    .OrderBy(id => id))
+                {
+                    if (members.Count >= 5)
+                        break;
+
+                    int level = ResolveSavedActorLevel(snapshot, actorId, defaultLevelResolver) ?? 1;
+                    members.Add(new SavedPartyMemberPreview(actorId, level));
+                }
+            }
+
+            if (members.Count == 0 && ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)snapshot.Player))
+            {
+                members.Add(new SavedPartyMemberPreview(snapshot.Player, leaderLevel ?? 1));
+            }
+
+            return new SaveSlotCardData(
+                slot,
+                revision,
+                readable: true,
+                recoveredBackup: recoveredBackup,
+                location: location,
+                money: snapshot.Money,
+                modified: modified,
+                leaderActorId: snapshot.Player,
+                leaderLevel: leaderLevel,
+                party: members.ToArray());
+        }
+
+        private static int? ResolveSavedActorLevel(
+            GameSaveSnapshot snapshot,
+            int actorId,
+            Func<int, int> defaultLevelResolver)
+        {
+            if (snapshot.Progress != null && snapshot.Progress.TryGetValue(actorId, out var progress))
+                return progress.Level;
+
+            if (defaultLevelResolver != null &&
+                ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actorId))
+                return defaultLevelResolver(actorId);
+
+            return null;
+        }
+
+        internal bool NativeSystemSaveEnabled
+        {
+            get; set;
         }
 
         internal bool CanSave()
         {
+            if (NativeSystemSaveEnabled && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
+                _gameStateManager.GetCurrentState() == GameState.UI)
+                return true;
             return !_isRestoring &&
                 _gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.UI &&
                 _sceneManager.GetCurrentScene() != null &&
@@ -87,13 +223,50 @@ namespace Pal3.Game.State
             try
             {
                 GameSaveSnapshot snapshot = CaptureSnapshot();
-                bool saved = _slots.Write(slotIndex, snapshot, ValidateSnapshot, expectedRevision: expectedRevision);
-                slotChanged = !saved;
-                return saved;
+                return WriteSlotSnapshot(_slots, slotIndex, snapshot, ValidateSnapshot, expectedRevision, out slotChanged);
             }
             catch (Exception exception) when (IsSaveException(exception))
             {
                 EngineLogger.LogWarning($"Unable to save slot {slotIndex}: {exception.Message}");
+                return false;
+            }
+        }
+
+        internal static bool WriteSlotSnapshot(
+            SaveSlotStore slots,
+            int slotIndex,
+            GameSaveSnapshot snapshot,
+            Func<GameSaveSnapshot, bool> validate,
+            SaveSlotStore.SlotRevision expectedRevision,
+            out bool slotChanged)
+        {
+            bool allowOverwriteCorrupt = slotIndex == AutoSaveSlotIndex && expectedRevision == null;
+            bool saved = slots.Write(
+                slotIndex,
+                snapshot,
+                validate,
+                expectedRevision: expectedRevision,
+                allowOverwriteCorrupt: allowOverwriteCorrupt);
+            slotChanged = !saved;
+            return saved;
+        }
+
+        internal bool TryDeleteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision,
+            out SaveSlotStore.DeleteOutcome outcome)
+        {
+            outcome = SaveSlotStore.DeleteOutcome.NotOccupied;
+            if (_isRestoring || expectedRevision == null)
+                return false;
+
+            try
+            {
+                outcome = _slots.Delete(slotIndex, ValidateSnapshot, expectedRevision);
+                return outcome == SaveSlotStore.DeleteOutcome.Deleted;
+            }
+            catch (Exception exception) when (IsSaveException(exception))
+            {
+                EngineLogger.LogWarning($"Unable to delete slot {slotIndex}: {exception.Message}");
+                outcome = SaveSlotStore.DeleteOutcome.Unverifiable;
                 return false;
             }
         }
@@ -307,7 +480,9 @@ namespace Pal3.Game.State
                     id => (int)id, id => (int)_teamManager.GetFormationPosition(id)),
                 Progress = _playerProgress.CaptureProgress(),
                 Money = _inventoryManager.GetTotalMoney(),
+                PlayTimeSeconds = _playTime.TotalSeconds,
                 Battle = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture(),
+                Special = ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Capture(),
                 Items = _inventoryManager.GetAllItems().ToDictionary(item => item.Key, item => item.Value),
                 Favor = new Dictionary<int, int>(_favorManager.GetAllActorFavorInfo()),
                 Variables = _userVariableStore
@@ -324,7 +499,10 @@ namespace Pal3.Game.State
                 Monsters = _sceneStateManager.CaptureMonsters().ToList(),
                 ScriptMusic = _audioManager.GetCurrentScriptMusic(),
                 ScreenEffect = _postProcessManager.GetCurrentAppliedEffectMode(),
+                RainActive = _postProcessManager.IsRainActive,
 #if PAL3
+                Pawnshop = ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Capture(),
+                Challenge = ServiceLocator.Instance.Get<GameSystems.Special.SceneChallengeManager>().Capture(),
                 SnowActive = _postProcessManager.IsSnowActive,
                 WaterMagicActive = _sceneManager.IsWaterMagicActive,
 #endif
@@ -332,6 +510,7 @@ namespace Pal3.Game.State
 
             Vector3 rotation = _cameraManager.GetCameraTransform().EulerAngles;
 #if PAL3A
+            _cameraManager.CaptureLegacyCamera(result.Camera);
             if (_cameraManager.HorizontalDirectionConstraint is { } direction)
             {
                 rotation = _cameraManager.GetUnconstrainedCameraEulerAngles();
@@ -373,9 +552,19 @@ namespace Pal3.Game.State
                 .GetComponent<LongKuiController>().GetCurrentMode();
             IGameEntity huaYing = scene.GetActorGameEntity((int)PlayerActorId.HuaYing);
             result.HuaYingMode = huaYing.GetComponent<HuaYingController>().GetCurrentMode();
-            if (result.HuaYingMode == 2 && result.Actors[(int)PlayerActorId.HuaYing].Active == true)
+            result.PetFollowing = huaYing.GetComponent<HuaYingController>().IsFollowingTarget;
+            if (result.PetFollowing == false && result.Actors[(int)PlayerActorId.HuaYing].Active == true)
                 CapturePose(huaYing, result.Actors[(int)PlayerActorId.HuaYing]);
 #elif PAL3A
+            result.LegacyFlowerToggled = ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled;
+            result.LegacyActorMode = scene.GetActorGameEntity((int)PlayerActorId.LeiYuanGe)
+                .GetComponent<LongKuiController>().GetCurrentMode();
+            var pet = scene.GetActorGameEntity((int)PlayerActorId.TaoZi);
+            result.PetMode = pet.GetComponent<HuaYingController>().GetCurrentMode();
+            result.PetFollowing = pet.GetComponent<HuaYingController>().IsFollowingTarget;
+            if (result.PetFollowing == false && result.Actors[(int)PlayerActorId.TaoZi].Active == true)
+                CapturePose(pet, result.Actors[(int)PlayerActorId.TaoZi]);
+            result.GhostHunt = ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Capture();
             result.OpenedTasks = _taskManager.GetOpenedTaskIds();
             result.CompletedTasks = _taskManager.GetCompletedTaskIds();
             var combat = ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState;
@@ -401,8 +590,13 @@ namespace Pal3.Game.State
         {
             if (save == null || save.Version != GameSaveSnapshot.CurrentVersion ||
                 (save.Battle != null && !save.Battle.IsValid()) ||
+                (save.Special != null && !save.Special.IsValid()) ||
+#if PAL3A
+                (save.GhostHunt != null && !save.GhostHunt.IsValid()) ||
+#endif
                 save.Game != GameSaveSnapshot.CurrentGame || !IsResourceName(save.City) || !IsResourceName(save.Scene) ||
                 !Enum.IsDefined(typeof(PlayerActorId), save.Player) || save.Money < 0 ||
+                !PlayTimeTracker.IsValid(save.PlayTimeSeconds) ||
                 !save.Actors.TryGetValue(save.Player, out SavedSceneActor leader) ||
                 leader is not { Active: true, Layer: not null, X: not null, Y: not null, Z: not null, Facing: not null } ||
                 save.Formation.Count > ActorConstants.MainActorCombatActorIdMap.Count ||
@@ -425,11 +619,15 @@ namespace Pal3.Game.State
                 return false;
 
 #if PAL3
-            if (save.LongKuiMode is < 0 or > 1 || save.HuaYingMode is < 0 or > 2)
+            if ((save.Challenge != null && !save.Challenge.IsValid()) ||
+                (save.Pawnshop != null && (!save.Pawnshop.IsValid() ||
+                save.Pawnshop.Stock.Values.SelectMany(stock => stock).Any(id => !_inventoryManager.TryGetItemInfo(id, out _)))) ||
+                save.LongKuiMode is < 0 or > 1 || save.HuaYingMode is < 0 or > 2)
                 return false;
 #elif PAL3A
-            if (save.CombatFlags is < 0 or > 31 || save.LostHp < 0 || save.LostMp < 0 ||
+            if (save.LegacyActorMode is < 0 or > 1 || save.PetMode is < 0 or > 2 || save.CombatFlags is < 0 or > 31 || save.LostHp < 0 || save.LostMp < 0 ||
                 !Finite(save.Camera.DirectionX) || !Finite(save.Camera.DirectionZ) ||
+                (save.Camera.Legacy != null && !save.Camera.Legacy.IsValid()) ||
                 save.Camera.DirectionX.HasValue != save.Camera.DirectionZ.HasValue ||
                 (save.Camera.DirectionX is { } x && save.Camera.DirectionZ is { } z &&
                     MathF.Abs(x) + MathF.Abs(z) <= 0.000001f) ||
@@ -528,6 +726,10 @@ namespace Pal3.Game.State
             return state.BidirectionalPushableObjectState is not { } direction ||
                 (direction is >= -1 and <= 1 && info.Type == SceneObjectType.Pushable && info.Parameters[0] == 2);
 #elif PAL3A
+            if (!Finite(state.GameBoxXRotation) || !Finite(state.GameBoxZRotation) ||
+                state.InteractionAnimationCompleted.HasValue && (info.Type is not (SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch) ||
+                !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
+                return false;
             if (state.ChestState.HasValue && info.Type is not (SceneObjectType.Chest or SceneObjectType.RareChest))
                 return false;
 
@@ -660,16 +862,41 @@ namespace Pal3.Game.State
 
         private void RestoreProgressState(GameSaveSnapshot snapshot)
         {
+            _playTime.Restore(snapshot.PlayTimeSeconds);
             _userVariableStore.RestoreGlobals(snapshot.Variables);
             _teamManager.RestoreFormation(snapshot.Formation);
             _playerProgress.RestoreProgress(snapshot.Progress);
             _inventoryManager.RestoreInventory(snapshot.Money, snapshot.Items);
-            ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle);
+            ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle, recalculateAttributes: false);
+            GameSystems.Special.SpecialGameplayState special = snapshot.Special;
+#if PAL3
+            if (special == null)
+            {
+                // Earlier v2 checkpoints lack both flags. The original story unlocks purification
+                // at 40100 and sword travel in Q11 script 1001 at 111000.
+                int story = snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId);
+                special = new GameSystems.Special.SpecialGameplayState
+                {
+                    SwordPurifyingEnabled = story >= 40100,
+                    SwordSkillEnabled = story >= 111000,
+                    SwordFacesKnown = snapshot.Battle?.MagicSword?.PurificationCount is null or 0,
+                };
+            }
+#endif
+            ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Restore(special);
             _favorManager.RestoreFavor(snapshot.Favor);
+            _postProcessManager.Execute(new SceneEnableRainCommand(snapshot.RainActive ? 1 : 0));
             _worldMapManager.RestoreRegionEnablement(snapshot.MapRegions);
+#if PAL3
+            ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Restore(snapshot.Pawnshop);
+            ServiceLocator.Instance.Get<GameSystems.Special.SceneChallengeManager>().Restore(snapshot.Challenge);
+#endif
 
 #if PAL3A
+            ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled = snapshot.LegacyFlowerToggled;
             _taskManager.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks);
+            ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Restore(
+                snapshot.GhostHunt, snapshot.CompletedTasks.Contains("041"));
             ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState.Restore(
                 snapshot.CombatFlags, snapshot.LostHp, snapshot.LostMp);
 #endif
@@ -747,9 +974,14 @@ namespace Pal3.Game.State
 #if PAL3
                 Pal3.Instance.Execute(new LongKuiSwitchModeCommand(snapshot.LongKuiMode));
                 Pal3.Instance.Execute(new HuaYingSwitchBehaviourModeCommand(snapshot.HuaYingMode));
+#elif PAL3A
+                Pal3.Instance.Execute(new LongKuiSwitchModeCommand(snapshot.LegacyActorMode));
+                Pal3.Instance.Execute(new HuaYingSwitchBehaviourModeCommand(snapshot.PetMode));
 #endif
                 foreach ((int actor, SavedSceneActor state) in snapshot.Actors)
                     RestoreActor(scene, actor, state);
+                if (snapshot.PetFollowing is { } following)
+                    scene.GetActorGameEntity(5).GetComponent<HuaYingController>().RestoreFollowing(following);
                 RestorePresentation(snapshot, scene);
                 Pal3.Instance.Execute(new CameraFadeInCommand());
             }
@@ -798,6 +1030,7 @@ namespace Pal3.Game.State
             {
                 Pal3.Instance.Execute(new CameraResetHorizontalDirectionCommand());
             }
+            _cameraManager.RestoreLegacyCamera(snapshot.Camera);
 #endif
         }
 
@@ -869,6 +1102,7 @@ namespace Pal3.Game.State
             EndRestore(_loadGeneration);
             _loadGeneration++;
             IsAutoSaveEnabled = false;
+            _playTime.Reset();
         }
     }
 }

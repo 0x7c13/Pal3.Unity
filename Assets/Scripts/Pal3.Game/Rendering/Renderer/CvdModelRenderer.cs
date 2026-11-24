@@ -496,6 +496,12 @@ namespace Pal3.Game.Rendering.Renderer
 
             while (!cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 // Calculate the elapsed time and adjust it based on the time scale.
                 float elapsed = (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
                 float adjustedTime = timeScale > 0 ? elapsed * timeScale : (duration - elapsed) * -timeScale;

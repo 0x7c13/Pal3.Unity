@@ -133,7 +133,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                yield return CoroutineYieldInstruction.WaitForSeconds(RandomGenerator.Range(0.5f, 3.5f));
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(RandomGenerator.Range(0.5f, 3.5f));
                 if (cancellationToken.IsCancellationRequested) yield break;
                 yield return cvdModelRenderer.PlayOneTimeAnimationAsync(true);
             }

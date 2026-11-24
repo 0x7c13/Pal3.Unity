@@ -176,18 +176,18 @@ namespace Pal3.Game.Scene
             }
 
             // Add the entry script before notifying listeners that the scene is ready.
-            if (!_scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}",
-                    out uint sceneScriptId, $"{sceneCityName}.sce"))
-                sceneScriptId = ScriptConstants.InvalidScriptId;
+            _scriptManager.TryStartSceneScript(sceFile, $"_{sceneCityName}_{sceneName}",
+                out PalScriptRunner sceneScript, $"{sceneCityName}.sce");
+            uint sceneScriptId = sceneScript?.ScriptId ?? ScriptConstants.InvalidScriptId;
 
             try
             {
-                Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId));
+                Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId, sceneScript));
             }
             catch
             {
-                if (sceneScriptId != ScriptConstants.InvalidScriptId)
-                    _scriptManager.CancelPendingSceneScript(sceneScriptId);
+                if (sceneScript != null)
+                    _scriptManager.CancelPendingSceneScript(sceneScript);
                 throw;
             }
 

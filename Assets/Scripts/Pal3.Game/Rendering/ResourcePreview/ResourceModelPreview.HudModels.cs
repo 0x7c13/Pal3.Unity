@@ -44,8 +44,7 @@ namespace Pal3.ResourceBrowser
                 Object.DestroyImmediate(previous.gameObject);
             }
             _renderers.Add(renderer);
-            foreach (Transform child in geometry.GetComponentsInChildren<Transform>(true))
-                child.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            ApplyEditorPreviewHideFlags(geometry);
             return renderer;
         }
     }

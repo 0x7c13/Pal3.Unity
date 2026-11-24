@@ -554,6 +554,12 @@ namespace Pal3.Game.Rendering.Renderer
 
             while (!cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 uint tick = ((float)(GameTimeProvider.Instance.TimeSinceStartup - startTime)).SecondsToGameBoxTick() + startTick;
 
                 // Trigger animation events

@@ -37,6 +37,7 @@ namespace Pal3.Game.State
         private const int ActorPoseSize = 0x1C;
         private const int SceneInfoSize = 0x84;
         private const int GlobalSize = 0x18;
+        private const int HeaderPlayTimeOffset = 0x48;
 #if PAL3
         private const int HeaderSize = 0xDC;
         private const int HeaderOffsets = 0x98;
@@ -117,8 +118,10 @@ namespace Pal3.Game.State
                 City = city,
                 Scene = room,
                 Player = locale[0x12C],
+                PlayTimeSeconds = ReadHeaderPlayTimeSeconds(file),
                 ScriptMusic = scriptMusic,
                 ScreenEffect = locale[0x18B] != 0 ? 0 : locale[0x18A] != 0 ? 1 : -1,
+                RainActive = locale[0x18C] != 0,
 #if PAL3
                 SnowActive = locale[0x18D] != 0,
                 WaterMagicActive = locale[0x18E] != 0,
@@ -144,6 +147,36 @@ namespace Pal3.Game.State
             save.LongKuiMode = locale.Slice(0x12D, 4).SequenceEqual(new byte[] { 49, 48, 54, 0 }) ? 1 : 0;
 #endif
             return save;
+        }
+
+        internal static double ReadHeaderPlayTimeSeconds(ReadOnlySpan<byte> header)
+        {
+            if (header.Length < HeaderSize)
+            {
+                throw new InvalidDataException("Truncated original save header.");
+            }
+
+#if PAL3
+            double seconds = Float32(header, HeaderPlayTimeOffset);
+#elif PAL3A
+            double seconds = Float64(header, HeaderPlayTimeOffset);
+#endif
+            return PlayTimeTracker.IsValid(seconds) ? seconds : 0d;
+        }
+
+        internal static HashSet<int> ReadOriginalMonsterCatalogue(ref ReadOnlySpan<byte> data)
+        {
+            int count = ReadCount(ref data, 4);
+            var monsters = new HashSet<int>();
+            for (int index = 0; index < count; index++)
+            {
+                int id = Int32(data, index * 4);
+                if (id <= 0)
+                    throw new InvalidDataException("Invalid original monster catalogue entry.");
+                monsters.Add(id);
+            }
+            data = data[(count * 4)..];
+            return monsters;
         }
 
         private static void ReadCamera(ReadOnlySpan<byte> locale, SceneType type, SavedCamera camera)
@@ -225,6 +258,20 @@ namespace Pal3.Game.State
             PlayerProgressManager progress, Tilemap map, int layers, GameSaveSnapshot save)
         {
             ReadOnlySpan<byte> inTeam = data.Slice(ActorsOffset + ActorCount * PlayerRecordSize, ActorCount);
+#if PAL3A
+            save.Special = new GameSystems.Special.SpecialGameplayState();
+            int blueprintTable = ActorsOffset + ActorCount * PlayerRecordSize + ActorCount;
+            for (int entry = 0; entry < 50; entry++)
+            {
+                int offset = blueprintTable + entry * 8;
+                int blueprint = Int32(data, offset);
+                if (blueprint is < 6301 or > 6340 || data[offset + 4] == 0)
+                    continue;
+                save.Special.KnownBlueprints.Add(blueprint);
+                if (data[offset + 5] != 0)
+                    save.Special.CraftedBlueprints.Add(blueprint);
+            }
+#endif
             var desiredSlots = new int[ActorCount];
             for (int actor = 0; actor < ActorCount; actor++)
             {
@@ -310,8 +357,7 @@ namespace Pal3.Game.State
 
             save.Money = Int32(inventory, 0);
             inventory = inventory[4..];
-            int capturedMonsters = ReadCount(ref inventory, 4);
-            inventory = inventory[(capturedMonsters * 4)..];
+            save.Battle.DefeatedMonsters = ReadOriginalMonsterCatalogue(ref inventory);
 #if PAL3
             save.HuaYingMode = Int32(data, 0);
             save.Actors[(int)PlayerActorId.HuaYing] = save.HuaYingMode == 2
@@ -328,18 +374,20 @@ namespace Pal3.Game.State
             save.Battle.MagicSword.ChargeCoefficient = BinaryPrimitives.ReadUInt32LittleEndian(sword[0x400..]);
             save.Battle.MagicSword.Energy = Math.Clamp(Float32(sword, 0x404), 0, 200);
 #elif PAL3A
-            foreach (int actor in new[] { 1, 2 })
-                save.Favor.Add(actor, checked(Int32(data, 0x20 + actor * 4) - 20));
+            save.PetMode = Int32(data, 0);
+            foreach (int actor in new[] { 1, 2, 3, 4, 5 })
+                save.Favor.Add(actor, unchecked(Int32(data, 0x20 + actor * 4) - 20));
             const int petRecordSize = 56;
             if (inventory.Length < petRecordSize)
                 throw new InvalidDataException("Truncated original save pet record.");
 
-            if (inventory[0] != 0)
-            {
-                SavedSceneActor pet = ReadPose(inventory[..ActorPoseSize], map, layers, flying: true);
-                pet.Script = null;
-                save.Actors[(int)PlayerActorId.TaoZi] = pet;
-            }
+            // Native OnLoad reapplies the saved mode after reading the pet record.
+            // Modern checkpoints preserve 165 visibility separately; original archives do not.
+            SavedSceneActor pet = inventory[0] != 0 && save.PetMode == 2
+                ? ReadPose(inventory[..ActorPoseSize], map, layers, flying: true)
+                : new SavedSceneActor { Active = save.PetMode != 0 };
+            pet.Script = null;
+            save.Actors[(int)PlayerActorId.TaoZi] = pet;
             ReadTasks(inventory[petRecordSize..], save);
 #endif
         }
@@ -414,6 +462,47 @@ namespace Pal3.Game.State
         }
 #endif
 
+#if PAL3
+        internal static GameSystems.Special.PawnshopState ReadOriginalPawnshop(ReadOnlySpan<byte> data)
+        {
+            var state = new GameSystems.Special.PawnshopState { Investment = Int32(data, 0) };
+            // PAL3 MSVC layout: LevelInfo 0xDC, FightItem 0x320, _Prop_Info 0x328.
+            const int stockStart = 0xE8, recordSize = 0x328, tail = stockStart + 4 * 50 * recordSize;
+            if (data.Length < tail + 32)
+                return state;
+            state.Period = Int32(data, tail + 16);
+            state.Accrual = Int32(data, tail + 20);
+            state.Unhock = Int32(data, tail + 24);
+            state.Manage = Int32(data, tail + 28);
+            for (int mode = 0; mode < 4; mode++)
+            {
+                int count = Int32(data, tail + mode * 4);
+                if (count is < 0 or > 50)
+                    throw new InvalidDataException("Invalid original pawnshop stock count.");
+                if (count == 0)
+                    continue;
+                var stock = state.Stock[mode] = new List<int>();
+                var purchased = state.Purchased[mode] = new HashSet<int>();
+                var visible = state.Visible[mode] = new List<int>();
+                for (int index = 0; index < count; index++)
+                {
+                    int offset = stockStart + (mode * 50 + index) * recordSize;
+                    int id = Int32(data, offset);
+                    if (!GameSystems.Special.PawnshopManager.IsAllowedStock(id))
+                        continue;
+                    stock.Add(id);
+                    if (data[offset + 0x320] != 0)
+                        purchased.Add(id);
+                    else if (data[offset + 0x321] != 0)
+                        visible.Add(id);
+                }
+            }
+            if (!state.IsValid())
+                throw new InvalidDataException("Invalid original pawnshop state.");
+            return state;
+        }
+#endif
+
         private static void ReadMisc(ReadOnlySpan<byte> data, GameSaveSnapshot save)
         {
             for (int index = 0; index < WorldMapConstants.WorldMapRegions.Length; index++)
@@ -423,6 +512,35 @@ namespace Pal3.Game.State
                     save.MapRegions.Add(index, status);
             }
 #if PAL3
+            save.Challenge = new GameSystems.Special.SceneChallengeState { WolfWins = Math.Max(0, Int32(data, 0x80)) };
+            if (data.Length > 0x27970 && data[0x27970] != 0)
+                save.Variables[GameSystems.MiniGames.AppraisalsMiniGame.StartedVariable] = 1;
+            save.Special = new GameSystems.Special.SpecialGameplayState
+            {
+                SwordPurifyingEnabled = Int32(data, 0x4C) != 0,
+                SwordSkillEnabled = data[0x20] != 0,
+                JusticeBookEnabled = Int32(data, 0x50) != 0,
+            };
+            for (int elementIndex = 0; elementIndex < 5; elementIndex++)
+                for (int side = 0; side < 2; side++)
+                    if (data[0xC + side * 5 + elementIndex] != 0 || data[0x16 + elementIndex] != 0)
+                        save.Special.PurifiedFaces |= 1 << (elementIndex * 2 + side);
+            for (int actor = 0; actor < 5; actor++)
+            {
+                var learned = new Dictionary<int, int>();
+                for (int recipe = 0; recipe < 8; recipe++)
+                    if (data[0x21 + actor * 8 + recipe] != 0)
+                    {
+                        int product = GameSystems.Special.CraftingRules.MedicineIds[recipe];
+                        int original = (int)MathF.Round(Float32(data, 0x84 + (recipe * 5 + actor) * 4) * 100);
+                        int basis = GameSystems.Special.CraftingRules.SuccessChance(actor, product, 0);
+                        learned[product] = Math.Clamp(original - basis, 0, 100);
+                    }
+                if (learned.Count > 0)
+                    save.Special.Compose[actor] = learned;
+            }
+            if (data.Length >= 0x134)
+                save.Pawnshop = ReadOriginalPawnshop(data[0x128..]);
             save.Battle.MagicSword.PurificationCount = Int32(data, 0x1C);
             save.Battle.MagicSword.AttackBonus = Int32(data, 0x54);
             // WuLing is in GDB order (Water, Fire, Wind, Thunder, Earth, None).
@@ -713,6 +831,11 @@ namespace Pal3.Game.State
 
         private static float Float32(ReadOnlySpan<byte> data, int offset) =>
             BitConverter.Int32BitsToSingle(Int32(data, offset));
+
+#if PAL3A
+        private static double Float64(ReadOnlySpan<byte> data, int offset) =>
+            BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(data[offset..]));
+#endif
 
         private static GameBoxVector3 Position(ReadOnlySpan<byte> data, int offset) =>
             new(Float32(data, offset), Float32(data, offset + 4), Float32(data, offset + 8));

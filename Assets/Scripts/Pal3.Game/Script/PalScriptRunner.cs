@@ -26,6 +26,8 @@ namespace Pal3.Game.Script
     public sealed class PalScriptRunner : IDisposable,
         ICommandExecutor<ScriptRunnerChangeExecutionModeCommand>,
         ICommandExecutor<ScriptRunnerSetOperatorCommand>,
+        ICommandExecutor<ScriptRunnerClearConditionCommand>,
+        ICommandExecutor<ScriptRunnerInvertConditionCommand>,
         ICommandExecutor<ScriptRunnerGotoCommand>,
         ICommandExecutor<ScriptRunnerGotoIfNotCommand>,
         ICommandExecutor<ScriptRunnerWaitUntilTimeCommand>,
@@ -291,6 +293,18 @@ namespace Pal3.Game.Script
             _isDisposed = true;
             _calledScript = null;
             _waiters.Clear();
+        }
+
+        public void Execute(ScriptRunnerClearConditionCommand command)
+        {
+            if (_isExecuting)
+                _tempVariable = false;
+        }
+
+        public void Execute(ScriptRunnerInvertConditionCommand command)
+        {
+            if (_isExecuting)
+                _tempVariable = !_tempVariable;
         }
 
         public void Execute(ScriptRunnerSetOperatorCommand command)

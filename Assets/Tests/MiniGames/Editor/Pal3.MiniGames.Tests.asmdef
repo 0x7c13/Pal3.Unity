@@ -1,0 +1,12 @@
+{
+    "name": "Pal3.MiniGames.Tests",
+    "references": [
+        "Pal3.MiniGames"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

@@ -79,7 +79,7 @@ namespace Pal3.Game.PlayMode.Tests
         {
 #if PAL3
             const string variant = "PAL3";
-#else
+#elif PAL3A
             const string variant = "PAL3A";
 #endif
             string directory = Environment.GetEnvironmentVariable(variant + "_TEST_DATA_ROOT");

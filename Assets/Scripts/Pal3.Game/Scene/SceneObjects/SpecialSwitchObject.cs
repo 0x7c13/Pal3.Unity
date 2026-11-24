@@ -87,7 +87,7 @@ namespace Pal3.Game.Scene.SceneObjects
             Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
                     ActorConstants.ActionToNameMap[ActorActionType.Skill], 1));
 
-            yield return CoroutineYieldInstruction.WaitForSeconds(1.2f); // Wait for actor animation to finish
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(1.2f); // Wait for actor animation to finish
 
             string sfxName = actorId switch
             {

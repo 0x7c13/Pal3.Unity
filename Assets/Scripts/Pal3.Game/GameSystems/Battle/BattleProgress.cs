@@ -35,15 +35,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal bool ScriptReportsSuccess => _state.LastOutcome != EncounterOutcome.Defeat;
 
-        internal bool IsStoryPreview => _state.StoryPreview;
-
-        internal void StartStoryPreview(int spiritWheelUses)
-        {
-            _state.StoryPreview = true;
-#if PAL3A
-            _state.SpiritWheelUseCount = spiritWheelUses;
-#endif
-        }
+        internal bool IsMonsterRecorded(int id) => _state.DefeatedMonsters.Contains(id);
 
 #if PAL3A
         internal int SpiritWheelUseCount => _state.SpiritWheelUseCount;
@@ -56,11 +48,11 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal SavedBattleProgress Capture() => _state.Copy();
 
-        internal void Restore(SavedBattleProgress snapshot)
+        internal void Restore(SavedBattleProgress snapshot, bool recalculateAttributes = true)
         {
             _state = snapshot?.Copy() ?? new SavedBattleProgress();
 #if PAL3
-            _actors.SetMagicSwordCultivation(_state.MagicSword.Capture());
+            _actors.SetMagicSwordCultivation(_state.MagicSword.Capture(), recalculateAttributes);
 #endif
         }
 
@@ -216,6 +208,9 @@ namespace Pal3.Game.GameSystems.Battle
                 if (_team.IsActorInTeam((PlayerActorId)identity))
                     formation.Add(identity, (int)actor.Slot);
             }
+            if (writeActorProgress)
+                _state.DefeatedMonsters.UnionWith(result.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Enemy && actor.Hp <= 0)
+                    .Select(actor => actor.ActorId));
             _team.RestoreFormation(formation);
             _inventory.RestoreInventory(writeActorProgress ? result.MoneyAfter : result.MoneyBefore, items);
             _state.TreasureUses = treasureUses;

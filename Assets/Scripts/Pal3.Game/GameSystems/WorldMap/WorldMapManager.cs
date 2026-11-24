@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -7,7 +7,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
+    using Audio;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -15,25 +15,24 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.Utilities;
-    using Engine.Extensions;
+    using Data;
+    using Engine.Services;
     using Input;
     using Script;
     using Scene;
     using State;
     using TMPro;
-    using UI;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.DualShock;
-    using UnityEngine.UI;
 
     public sealed class WorldMapManager : IDisposable,
         ICommandExecutor<WorldMapEnableRegionCommand>,
         ICommandExecutor<ResetGameStateCommand>,
-        ICommandExecutor<GameSwitchRenderingStateCommand>,
         ICommandExecutor<GameSwitchToMainMenuCommand>,
-        ICommandExecutor<ToggleWorldMapRequest>
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
+        ICommandExecutor<ToggleWorldMapRequest>,
+        ICommandExecutor<ActiveInputDeviceChangedNotification>
     {
         private readonly EventSystem _eventSystem;
         private readonly GameStateManager _gameStateManager;
@@ -41,276 +40,238 @@ namespace Pal3.Game.GameSystems.WorldMap
         private readonly PlayerInputActions _playerInputActions;
         private readonly ScriptManager _scriptManager;
         private readonly SceneManager _sceneManager;
-        private readonly CanvasGroup _worldMapCanvas;
-        private readonly GridLayoutGroup _worldMapCanvasGridLayoutGroup;
-        private readonly GameObject _worldMapRegionButtonPrefab;
-        private readonly RectTransform _worldMapBackgroundTransform;
-        private readonly CanvasGroup _worldMapBackgroundCanvasGroup;
-
-        private bool _isVisible;
-
+        private readonly GameResourceProvider _resources;
+        private readonly TMP_FontAsset _font;
         private readonly Guid _stateLockerGuid = Guid.NewGuid();
+        private readonly Dictionary<int, int> _regionEnablementInfo = new();
+        private readonly HashSet<int> _newRegions = new();
+        private WorldMapView _view;
+        private bool _isVisible;
+        private string _previousScriptMusic;
+#if PAL3
+        private Action _restoreMapNavigation;
+#endif
 
-        private readonly List<GameObject> _selectionButtons = new();
-        private readonly Dictionary<int, int> _regionEnablementInfo = new ();
-
-        public WorldMapManager(EventSystem eventSystem,
-            GameStateManager gameStateManager,
-            SceneManager sceneManager,
-            InputManager inputManager,
-            ScriptManager scriptManager,
-            CanvasGroup worldMapCanvas,
-            GameObject worldMapRegionButtonPrefab,
-            GameObject worldMapBackground)
+        public WorldMapManager(EventSystem eventSystem, GameStateManager gameStateManager,
+            SceneManager sceneManager, InputManager inputManager, ScriptManager scriptManager,
+            GameResourceProvider resources, CanvasGroup legacyCanvas, GameObject legacyButton, GameObject legacyBackground)
         {
             _eventSystem = Requires.IsNotNull(eventSystem, nameof(eventSystem));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
             _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
-            _worldMapCanvas = Requires.IsNotNull(worldMapCanvas, nameof(worldMapCanvas));
-            _worldMapCanvasGridLayoutGroup = Requires.IsNotNull(
-                _worldMapCanvas.GetComponent<GridLayoutGroup>(), "worldMapCanvasGridLayoutGroup");
-            _worldMapRegionButtonPrefab = Requires.IsNotNull(worldMapRegionButtonPrefab, nameof(worldMapRegionButtonPrefab));
-
-            Requires.IsNotNull(worldMapBackground, nameof(worldMapBackground));
-            _worldMapBackgroundTransform = Requires.IsNotNull(
-                worldMapBackground.GetComponent<RectTransform>(), "worldMapBackgroundRectTransform");
-            _worldMapBackgroundCanvasGroup = Requires.IsNotNull(
-                worldMapBackground.GetComponent<CanvasGroup>(), "worldMapBackgroundCanvasGroup");
-
+            _resources = Requires.IsNotNull(resources, nameof(resources));
+            _font = legacyButton.GetComponentInChildren<TextMeshProUGUI>().font;
+            legacyCanvas.alpha = 0;
+            legacyCanvas.interactable = legacyCanvas.blocksRaycasts = false;
+            legacyBackground.GetComponent<CanvasGroup>().alpha = 0;
             _playerInputActions = inputManager.GetPlayerInputActions();
-
-            _worldMapCanvas.alpha = 0f;
-            _worldMapCanvas.interactable = false;
-            _worldMapBackgroundCanvasGroup.alpha = 0f;
-            _isVisible = false;
-
             _playerInputActions.Gameplay.ToggleWorldMap.performed += ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ToggleWorldMap.performed += ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ExitCurrentShowingMenu.performed += HideWorldMapOnPerformed;
-
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            Hide(restoreMusic: false);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _playerInputActions.Gameplay.ToggleWorldMap.performed -= ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ToggleWorldMap.performed -= ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ExitCurrentShowingMenu.performed -= HideWorldMapOnPerformed;
         }
 
-        private void ToggleWorldMapOnPerformed(InputAction.CallbackContext _)
-        {
-            ToggleWorldMap();
-        }
+        private void ToggleWorldMapOnPerformed(InputAction.CallbackContext _) => ToggleWorldMap();
 
         private void HideWorldMapOnPerformed(InputAction.CallbackContext _)
         {
-            if (_isVisible)
-            {
-                Hide();
-                _gameStateManager.TryGoToState(GameState.Gameplay);
-            }
+            if (_isVisible && !_view.DismissDialog())
+                CloseForPlayer();
         }
 
-        public bool IsVisible()
-        {
-            return _isVisible;
-        }
+        public bool IsVisible() => _isVisible;
 
-        public Dictionary<int, int> GetRegionEnablementInfo()
-        {
-            return _regionEnablementInfo;
-        }
+        public Dictionary<int, int> GetRegionEnablementInfo() => _regionEnablementInfo;
 
         internal void RestoreRegionEnablement(Dictionary<int, int> values)
         {
             _regionEnablementInfo.Clear();
+            _newRegions.Clear();
             foreach ((int region, int state) in values)
                 _regionEnablementInfo.Add(region, state);
+            _view?.Refresh();
         }
 
         private void ToggleWorldMap()
         {
-            if (_sceneManager.GetCurrentScene() == null) return;
-
+            if (_sceneManager.GetCurrentScene() == null)
+                return;
             if (_isVisible)
-            {
-                Hide();
-                _gameStateManager.TryGoToState(GameState.Gameplay);
-            }
+                CloseForPlayer();
             else if (_gameStateManager.GetCurrentState() == GameState.Gameplay)
+                TryOpenForPlayer();
+        }
+
+        internal bool CanTravelFromCurrentScene(bool notify = true)
+        {
+            var scene = _sceneManager.GetCurrentScene();
+            if (scene == null)
+                return false;
+            var info = scene.GetSceneInfo();
+            if (_gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
+                return false;
+#if PAL3
+            if (!ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().SwordSkillEnabled)
+                return false;
+            if (info.IsCity("Q14"))
             {
-                // Only enable world map toggling in non-maze scenes.
-                if (_sceneManager.GetCurrentScene().GetSceneInfo().SceneType != SceneType.Maze)
-                {
-                    Show();
-                }
+                if (notify)
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand("鬼界外围不能御剑飞行"));
+                return false;
             }
+#endif
+            return true;
+        }
+
+        internal bool TryOpenForPlayer()
+        {
+            if (!CanTravelFromCurrentScene() || _gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return false;
+            Show();
+            return _isVisible;
         }
 
         private void Show()
         {
+            if (_isVisible)
+                return;
             if (_regionEnablementInfo.Count == 0)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("大地图尚未开启"));
                 return;
             }
-
             if (!_gameStateManager.TryGoToState(GameState.UI))
                 return;
-
-            // Scene script can execute GameSwitchRenderingStateCommand to toggle WorldMap
-            // After the script finishes, the state will be reset to Gameplay. Thus we need to
-            // block the state change.
             _gameStateManager.AddGamePlayStateLocker(_stateLockerGuid);
-
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-
-            GameObject exitButtonObj = UnityEngine.Object.Instantiate(_worldMapRegionButtonPrefab,
-                _worldMapCanvas.transform);
-            TextMeshProUGUI exitButtonTextUI = exitButtonObj.GetComponentInChildren<TextMeshProUGUI>();
-            exitButtonTextUI.text =  "关闭";
-            Button exitButton = exitButtonObj.GetComponent<Button>();
-            exitButton.colors = UITheme.GetButtonColors();
-            exitButton.onClick.AddListener(delegate { WorldMapButtonClicked(-1);});
-            _selectionButtons.Add(exitButtonObj);
-
-            for (int i = 0; i < WorldMapConstants.WorldMapRegions.Length; i++)
+            _previousScriptMusic = ServiceLocator.Instance.Get<AudioManager>().GetCurrentScriptMusic();
+            try
             {
-                if (!_regionEnablementInfo.ContainsKey(i) || _regionEnablementInfo[i] != 2) continue;
-                GameObject selectionButton = UnityEngine.Object.Instantiate(_worldMapRegionButtonPrefab,
-                    _worldMapCanvas.transform);
-                TextMeshProUGUI buttonTextUI = selectionButton.GetComponentInChildren<TextMeshProUGUI>();
-                buttonTextUI.text = WorldMapConstants.WorldMapRegions[i];
-                int buttonIndex = i;
-                Button button = selectionButton.GetComponent<Button>();
-                button.colors = UITheme.GetButtonColors();
-                button.onClick.AddListener(delegate { WorldMapButtonClicked(buttonIndex);});
-                _selectionButtons.Add(selectionButton);
-            }
-
-            Button firstButton = _selectionButtons.First().GetComponent<Button>();
-
-            InputDevice lastActiveInputDevice = _inputManager.GetLastActiveInputDevice();
-            if (lastActiveInputDevice == Keyboard.current ||
-                lastActiveInputDevice == Gamepad.current ||
-                lastActiveInputDevice == DualShockGamepad.current)
-            {
-                _eventSystem.firstSelectedGameObject = firstButton.gameObject;
-                firstButton.Select();
-            }
-            else
-            {
-                _eventSystem.firstSelectedGameObject = null;
-            }
-
-            if (_selectionButtons.Count > 1)
-            {
-                // Setup button navigation
-                void ConfigureButtonNavigation(Button button, int index, int count)
-                {
-                    Navigation buttonNavigation = button.navigation;
-                    buttonNavigation.mode = Navigation.Mode.Explicit;
-
-                    int leftIndex = index == 0 ? count - 1 : index - 1;
-                    int rightIndex = index == count - 1 ? 0 : index + 1;
-
-                    buttonNavigation.selectOnLeft = _selectionButtons[leftIndex].GetComponentInChildren<Button>();
-                    buttonNavigation.selectOnRight = _selectionButtons[rightIndex].GetComponentInChildren<Button>();
-
-                    button.navigation = buttonNavigation;
-                }
-
-                for (int i = 0; i < _selectionButtons.Count; i++)
-                {
-                    Button button = _selectionButtons[i].GetComponentInChildren<Button>();
-                    ConfigureButtonNavigation(button, i, _selectionButtons.Count);
-                }
-
-                float width = (_worldMapCanvasGridLayoutGroup.cellSize.x + _worldMapCanvasGridLayoutGroup.spacing.x) *
-                    _selectionButtons.Count - _worldMapCanvasGridLayoutGroup.spacing.x;
-                float height = _worldMapCanvasGridLayoutGroup.cellSize.y;
-
-                _worldMapBackgroundTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width + 50f);
-                _worldMapBackgroundTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height + 60f);
-                _worldMapBackgroundTransform.ForceUpdateRectTransforms();
-
-                _worldMapCanvas.alpha = 1f;
-                _worldMapCanvas.interactable = true;
-                _worldMapBackgroundCanvasGroup.alpha = 1f;
+#if PAL3
+                _restoreMapNavigation = _inputManager.ReserveUiRightStick(_eventSystem);
+#endif
+                _view = new WorldMapView(_resources, _font, _eventSystem, _regionEnablementInfo, _newRegions,
+                    _sceneManager.GetCurrentScene()?.GetSceneInfo().CityName,
+                    () => _inputManager.GetLastActiveInputDevice() == Mouse.current,
+                    _inputManager.GetLastActiveInputDevice() is Keyboard or Gamepad,
+                    SelectRegion, Arrive, CloseForPlayer);
                 _isVisible = true;
+#if PAL3
+                Pal3.Instance.Execute(new PlayScriptMusicCommand("PI01", 0));
+#elif PAL3A
+                Pal3.Instance.Execute(new PlayScriptMusicCommand("P01", 0));
+#endif
+            }
+            catch
+            {
+                Hide();
+                RestoreGameState();
+                throw;
             }
         }
 
-        private void WorldMapButtonClicked(int buttonIndex)
+        private void SelectRegion(int region)
         {
-            // Stop existing script music if any when changing scene from world map
+            if (!_isVisible || _view.IsFlying || _view.HasDialog)
+                return;
+            string name = WorldMapConstants.WorldMapRegions[region];
+            if (_regionEnablementInfo.GetValueOrDefault(region) != 2)
+                _view.ShowDialog($"现在不能前往{name}。");
+            else
+                _view.ShowDialog($"要前往{name}吗？", () =>
+                {
+                    if (_isVisible && _regionEnablementInfo.GetValueOrDefault(region) == 2)
+                        _view.BeginFlight(region);
+                    else
+                        _view?.DismissDialog();
+                });
+        }
+
+        private void Arrive(int region)
+        {
+            if (!_isVisible)
+                return;
+            Hide(restoreMusic: false);
             Pal3.Instance.Execute(new StopScriptMusicCommand());
-
-            if (buttonIndex != -1)
-            {
-                _scriptManager.AddScript((uint)(100 + buttonIndex), true);
-            }
-
-            Hide();
-            _gameStateManager.TryGoToState(GameState.Gameplay);
+            _scriptManager.AddScript((uint)(100 + region), true);
+            RestoreGameState();
         }
 
-        private void Hide()
+        private void CloseForPlayer()
         {
-            _worldMapCanvas.alpha = 0f;
-            _worldMapCanvas.interactable = false;
-            _worldMapBackgroundCanvasGroup.alpha = 0f;
-            _isVisible = false;
+            Hide();
+            RestoreGameState();
+        }
 
-            foreach (GameObject button in _selectionButtons)
-            {
-                button.GetComponent<Button>().onClick.RemoveAllListeners();
-                button.Destroy();
-            }
-            _selectionButtons.Clear();
+        private void RestoreGameState()
+        {
+            if (!_gameStateManager.TryGoToState(GameState.Gameplay))
+                _gameStateManager.TryGoToState(GameState.Cutscene);
+        }
+
+        private void Hide(bool restoreMusic = true)
+        {
+            bool wasVisible = _isVisible;
+            _isVisible = false;
+#if PAL3
+            _restoreMapNavigation?.Invoke();
+            _restoreMapNavigation = null;
+#endif
+            _view?.Dispose();
+            _view = null;
             _gameStateManager.RemoveGamePlayStateLocker(_stateLockerGuid);
+            if (wasVisible && restoreMusic)
+            {
+                if (string.IsNullOrEmpty(_previousScriptMusic))
+                    Pal3.Instance.Execute(new StopScriptMusicCommand());
+                else
+                    Pal3.Instance.Execute(new PlayScriptMusicCommand(_previousScriptMusic, 0));
+            }
+            _previousScriptMusic = null;
         }
 
         public void Execute(WorldMapEnableRegionCommand command)
         {
+            if (command.Region < 0 || command.Region >= WorldMapDefinition.Regions.Length || command.EnablementFlag < 0 || command.EnablementFlag > 2)
+                return;
+            if (command.EnablementFlag > _regionEnablementInfo.GetValueOrDefault(command.Region))
+                _newRegions.Add(command.Region);
             _regionEnablementInfo[command.Region] = command.EnablementFlag;
+            _view?.Refresh();
         }
 
         public void Execute(ResetGameStateCommand command)
         {
+            Hide(restoreMusic: false);
             _regionEnablementInfo.Clear();
+            _newRegions.Clear();
         }
 
-        public void Execute(GameSwitchRenderingStateCommand command)
+        public void Execute(SceneLeavingCurrentSceneNotification command) => Hide(restoreMusic: false);
+
+        internal void ShowScriptView() => Show();
+
+        internal void CloseScriptView() => Hide();
+
+        public void Execute(ToggleWorldMapRequest command) => ToggleWorldMap();
+
+        public void Execute(ActiveInputDeviceChangedNotification command)
         {
-            switch ((RenderingState)command.State)
-            {
-                case RenderingState.Gameplay when _isVisible:
-                    Hide();
-                    if (!_gameStateManager.TryGoToState(GameState.Gameplay))
-                        _gameStateManager.TryGoToState(GameState.Cutscene);
-                    break;
-                case RenderingState.WorldMap when !_isVisible:
-                    Show();
-                    break;
-            }
+            if (command.Device is Keyboard or Gamepad && _gameStateManager.GetCurrentState() == GameState.UI)
+                _view?.RestoreNavigationFocus();
         }
 
-        public void Execute(ToggleWorldMapRequest command)
-        {
-            ToggleWorldMap();
-        }
-
-        public void Execute(GameSwitchToMainMenuCommand command)
-        {
-            if (_worldMapCanvas.interactable)
-            {
-                Hide();
-            }
-        }
+        public void Execute(GameSwitchToMainMenuCommand command) => Hide();
     }
 }

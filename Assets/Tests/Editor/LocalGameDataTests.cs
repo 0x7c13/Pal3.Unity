@@ -31,7 +31,7 @@ namespace Pal3.Core.Tests
     {
         #if PAL3
         private const string Variant = "PAL3";
-        #else
+#elif PAL3A
         private const string Variant = "PAL3A";
         #endif
 
@@ -138,7 +138,7 @@ namespace Pal3.Core.Tests
             var crc = new Crc32Hash(); crc.Init();
             var resolver = new SceCommandTypeResolver(); resolver.Init();
             var parser = new SceCommandParser(resolver);
-            int files = 0, commands = 0, nonzeroTimes = 0, legacyRejections = 0;
+            int files = 0, commands = 0, nonzeroTimes = 0, compactScripts = 0;
             var failures = new List<string>();
             foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                          .Where(p => p.EndsWith(".cpk", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p))
@@ -158,9 +158,12 @@ namespace Pal3.Core.Tests
                             Assert.That(Sha256(data), Is.EqualTo("b0dfd3467ff956046beb278e407b686f52638678efe6cb560fb6f83a12089510"));
                             using IBinaryReader oldSafe = new SafeBinaryReader(data);
                             using IBinaryReader oldFast = new UnsafeBinaryReader(data);
-                            Assert.Throws<EndOfStreamException>(() => new SceFileReader().Read(oldSafe, 936));
-                            Assert.Throws<EndOfStreamException>(() => new SceFileReader().Read(oldFast, 936));
-                            legacyRejections++;
+                            SceFile compact = new SceFileReader().Read(oldSafe, 936);
+                            SceFile compactFast = new SceFileReader().Read(oldFast, 936);
+                            Assert.That(compact.ScriptBlocks.Keys, Is.EquivalentTo(new uint[] { 0, 1001 }));
+                            Assert.That(JsonConvert.SerializeObject(compactFast), Is.EqualTo(JsonConvert.SerializeObject(compact)));
+                            // The legacy instruction body is audited separately from its valid compact container.
+                            compactScripts++;
                             continue;
                         }
                         using IBinaryReader safe = new SafeBinaryReader(data);
@@ -225,7 +228,7 @@ namespace Pal3.Core.Tests
                     catch (Exception ex) { failures.Add($"{Path.GetFileName(path)}\\{name}: {ex}"); }
                 }
             }
-            TestContext.WriteLine($"{Variant}: {files} {extension} files, {commands} commands, {nonzeroTimes} animated CVD nodes; known legacy rejections: {legacyRejections}; failures: {failures.Count}");
+            TestContext.WriteLine($"{Variant}: {files} {extension} files, {commands} commands, {nonzeroTimes} animated CVD nodes; compact legacy scripts: {compactScripts}; failures: {failures.Count}");
             Assert.That(files, Is.GreaterThan(0));
             Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(20)));
         }

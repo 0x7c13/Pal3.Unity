@@ -123,6 +123,7 @@ namespace Pal3.Game.GameSystems.Team
                     return false;
 
                 ActorProgress protagonist = Get(0);
+                RecalculatePartyAttributes(clampVitals: true);
                 protagonist.ActiveFieldEffects = GetActiveFieldEffects(protagonist) | effect;
                 protagonist.FieldExperienceBoostRemaining = FieldEffectsDuration;
                 return true;
@@ -135,6 +136,7 @@ namespace Pal3.Game.GameSystems.Team
                     return false;
 
                 Get((int)target.Value).SkillUses.Add(taughtSkill, 0);
+                RecalculatePartyAttributes(clampVitals: true);
                 return true;
             }
 
@@ -149,6 +151,7 @@ namespace Pal3.Game.GameSystems.Team
                 Get((int)actor).SetFieldPoison(null);
             if (applyBoost)
                 ApplyPermanentItem((int)target.Value, item);
+            RecalculatePartyAttributes(clampVitals: true);
             return true;
         }
 
@@ -398,7 +401,7 @@ namespace Pal3.Game.GameSystems.Team
                             (long)adjustments[(int)attribute] + impact.Value);
                 }
             }
-            progress.MaximumAttributes = null;
+            InvalidateAttributes(progress);
 
             int[] maximum = MaximumAttributes(actorId, progress);
             for (int index = 0; index < 3; index++)

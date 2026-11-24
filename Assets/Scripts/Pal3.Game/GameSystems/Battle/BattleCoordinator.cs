@@ -51,7 +51,6 @@ namespace Pal3.Game.GameSystems.Battle
         ICommandExecutor<NanGongHuangEnableCombatAbilitiesCommand>,
         ICommandExecutor<WangPengXuEnableCombatTransformCommand>,
         ICommandExecutor<CombatPreserveDamageForLiaoRiCommand>,
-        ICommandExecutor<Pal3ARestoreCombatScriptStateCommand>,
 #endif
         ICommandExecutor<CombatSetUnbeatableCommand>,
         ICommandExecutor<CombatSetMaxRoundCommand>,
@@ -122,7 +121,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal bool IsWaitingForDestinationScene => _resumeAfterSceneLoad;
 
-        internal bool EncountersEnabled => _gameSettings.IsTurnBasedCombatEnabled && !_battleManager.Progress.IsStoryPreview;
+        internal bool EncountersEnabled => _gameSettings.IsTurnBasedCombatEnabled;
 
         private bool CanStartBattle()
         {
@@ -379,7 +378,6 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(CombatPreserveDamageForLiaoRiCommand command) => ScriptState.PreserveLosses = true;
 
-        public void Execute(Pal3ARestoreCombatScriptStateCommand command) => ScriptState.Restore(command.Flags, command.LostHp, command.LostMp);
 #endif
 
         public void Execute(CombatSetUnbeatableCommand command)

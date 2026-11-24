@@ -5,6 +5,7 @@
 
 namespace Pal3.Game.Rendering.ScreenEffects
 {
+    using Engine.Services;
     using Engine.UI;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -54,6 +55,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private sealed class ScreenEffectsPass : ScriptableRenderPass
         {
             private static readonly int SceneColorId = Shader.PropertyToID("_Pal3SceneColor");
+            private static readonly int GameTimeId = Shader.PropertyToID("_Pal3GameTime");
             private readonly Material _distortion;
             private readonly Material _snow;
 
@@ -70,13 +72,17 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
                 var cameraData = frameData.Get<UniversalCameraData>();
                 Pal3ScreenEffects effects = cameraData.camera.GetComponent<Pal3ScreenEffects>();
+                GameTimeProvider clock = GameTimeProvider.Instance;
+                float time = clock.PauseRequested == null ? Time.time : (float)clock.TimeSinceStartup;
                 if (effects.Distortion)
                 {
+                    _distortion.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _distortion, "Pal3 Distortion");
                 }
 
                 if (effects.Snow)
                 {
+                    _snow.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _snow, "Pal3 Snow");
                 }
 

@@ -197,10 +197,10 @@ namespace Pal3.Game.Scene.SceneObjects
         private IEnumerator StartMovementAsync(CancellationToken cancellationToken)
         {
             float startDelay = RandomGenerator.Range(0f, 3.5f);
-            yield return CoroutineYieldInstruction.WaitForSeconds(startDelay);
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(startDelay);
 
             Vector3 initPosition = Transform.LocalPosition;
-            object holdTimeWaiter = CoroutineYieldInstruction.WaitForSeconds(POSITION_HOLD_TIME);
+            object holdTimeWaiter = CoroutineYieldInstruction.WaitForGameSeconds(POSITION_HOLD_TIME);
 
             while (!cancellationToken.IsCancellationRequested)
             {

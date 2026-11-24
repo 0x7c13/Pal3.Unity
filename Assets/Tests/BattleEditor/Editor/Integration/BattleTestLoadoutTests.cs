@@ -89,7 +89,7 @@ namespace Pal3.BattleEditor.Tests
         [TestCase(2, 30, 5)]
         [TestCase(3, 34, 5)]
         [TestCase(4, 33, 5)]
-#else
+#elif PAL3A
         [TestCase(0, 32, 8)]
         [TestCase(1, 35, 7)]
         [TestCase(2, 33, 7)]
@@ -193,7 +193,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(actor.Skills.Any(skill => skill.Id == BattlePal3ARules.PengxuTransformSkill), Is.False);
             Assert.That(_data.CreateTestParticipant(103, BattleSide.Ally, BattleSlot.Water).Skills
                 .Any(skill => skill.Id == BattlePal3ARules.PengxuTransformSkill && skill.Mastered), Is.True);
-#else
+#elif PAL3
             Assert.That(actor.Skills.Any(skill => definitions.Skills[skill.Id].SkillTypeId == 4), Is.False);
 #endif
         }

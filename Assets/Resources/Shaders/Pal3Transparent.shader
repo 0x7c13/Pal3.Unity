@@ -63,6 +63,7 @@ Shader "Pal3/Transparent"
                 float2 texcoord1 : TEXCOORD1;
                 float fogFactor : TEXCOORD7;
                 float4 nativeColor : TEXCOORD2;
+                float3 positionWS : TEXCOORD6;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -85,6 +86,7 @@ Shader "Pal3/Transparent"
             CBUFFER_END
 
             #include "GameBoxNativeLighting.hlsl"
+            #include "Pal3PlaneFog.hlsl"
 
             v2f vert(appdata_t v)
             {
@@ -92,6 +94,7 @@ Shader "Pal3/Transparent"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.vertex = TransformObjectToHClip(v.vertex.xyz);
+                o.positionWS = TransformObjectToWorld(v.vertex.xyz);
                 o.nativeColor = GameBoxVertexColor(v.vertex.xyz, v.normal, v.color);
                 o.texcoord0 = TRANSFORM_TEX(v.texcoord0, _MainTex);
                 o.texcoord1 = TRANSFORM_TEX(v.texcoord1, _ShadowTex);
@@ -126,6 +129,7 @@ Shader "Pal3/Transparent"
                 if (_BattleSelection >= 0)
                     color.rgb = selectionTexture * _BattleSelection;
                 color.rgb = lerp(MixFog(color.rgb, i.fogFactor), color.rgb, _Pal3FogReduction);
+                color.rgb = ApplyPal3PlaneFog(color.rgb, i.positionWS);
                 return color;
             }
             ENDHLSL

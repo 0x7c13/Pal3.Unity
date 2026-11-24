@@ -5,7 +5,6 @@
 
 namespace Pal3.Core.Command.SceCommands
 {
-    #if PAL3
     [SceCommand(42, "设置龙葵形象，" +
                     "参数：0蓝，1红")]
     public sealed class LongKuiSwitchModeCommand : ICommand
@@ -17,5 +16,5 @@ namespace Pal3.Core.Command.SceCommands
 
         public int Mode { get; }
     }
-    #endif
+
 }

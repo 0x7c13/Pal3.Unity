@@ -199,7 +199,7 @@ namespace Pal3.BattleEditor.Tests
                 Add(id, image, new Vector2(46, 46));
 #if PAL3
             Add("sword", "mj0", new Vector2(84, 84));
-#else
+#elif PAL3A
             int[] ids = { 264, 265, 267, 266, 268 };
             for (int core = 0; core < 5; core++)
             {
@@ -278,7 +278,7 @@ namespace Pal3.BattleEditor.Tests
                     Assert.That(canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 83, points["formation"]), Is.True);
                     Assert.That(canvas.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Formation));
                     Assert.That(editor.Battle.Inputs.Skip(before).Any(input => input.Kind == BattleInputKind.Command && input.AbilityId == 2201), Is.False, "Opening formation must never fire the charged sword.");
-#else
+#elif PAL3A
                     foreach (int fullElement in Enumerable.Range(-1, 6))
                     {
                         canvas.ProbeCore = fullElement;

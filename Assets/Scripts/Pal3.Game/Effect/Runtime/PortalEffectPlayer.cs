@@ -7,6 +7,7 @@ namespace Pal3.Game.Effect.Runtime
 {
     using System;
     using System.Collections.Generic;
+    using Engine.Services;
     using UnityEngine;
 
     // MXTransport is a scene effect, not flexeff group zero.
@@ -88,7 +89,7 @@ namespace Pal3.Game.Effect.Runtime
 
         private void Update()
         {
-            if (AutoAdvance)
+            if (AutoAdvance && !GameTimeProvider.Instance.IsPaused)
                 Sample(_time + Time.deltaTime);
         }
 

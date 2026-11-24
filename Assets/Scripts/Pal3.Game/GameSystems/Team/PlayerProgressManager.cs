@@ -8,7 +8,6 @@ namespace Pal3.Game.GameSystems.Team
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Text;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -25,22 +24,20 @@ namespace Pal3.Game.GameSystems.Team
     public sealed partial class PlayerProgressManager : IDisposable,
         ICommandExecutor<PlayerSetActorLevelCommand>,
         ICommandExecutor<ActorSetAttributeValueCommand>,
+        ICommandExecutor<ActorAddAttributeValueCommand>,
+        ICommandExecutor<ActorEquipStorySwordCommand>,
         ICommandExecutor<ActorSetAttributeToFullCommand>,
         ICommandExecutor<TeamSetAttributeToFullCommand>,
         ICommandExecutor<ActorAddSkillCommand>,
         ICommandExecutor<PlayerSetProgressCommand>,
         ICommandExecutor<InventoryGrantEquipmentCommand>,
         ICommandExecutor<InventoryGrantRewardCommand>,
-        ICommandExecutor<PlayerRestoreProgressCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
 #if PAL3
         private const string Variant = "PAL3";
-        private const int WoodenSword = 6601;
         private const int DemonSuppressingSword = 6602;
         private const int DemonSword = 6603;
-        private const int WoodenSwordAwarded = 10600;
-        private const int DemonSwordAwarded = 11101;
 
         private static readonly (int Level, int Experience, int Weapon, (int Skill, int Uses)[] Skills)[] StartingProgress =
         {
@@ -85,6 +82,8 @@ namespace Pal3.Game.GameSystems.Team
             // Retain the archive key used when the shared clock only tracked 神炼水.
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldExperienceBoostRemaining;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public FieldEffects ActiveFieldEffects;
+
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] StorySwordAttributes;
 
             [JsonIgnore] public int[] MaximumAttributes;
 
@@ -140,7 +139,7 @@ namespace Pal3.Game.GameSystems.Team
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        private bool TryGetActor(int actorId, out CombatActorInfo actor)
+        internal bool TryGetActor(int actorId, out CombatActorInfo actor)
         {
             actor = default;
             return ActorConstants.MainActorCombatActorIdMap.TryGetValue((PlayerActorId)actorId, out int combatId)
@@ -270,13 +269,14 @@ namespace Pal3.Game.GameSystems.Team
         internal void SettleBattleActor(int actorId, BattleActorSnapshot actor)
         {
             ActorProgress progress = Get(actorId);
+            bool preserveVitals = progress.StorySwordAttributes != null;
             progress.Level = actor.Level;
             progress.Experience = Math.Max(0, actor.Experience);
-            progress.MaximumAttributes = null;
+            InvalidateAttributes(progress);
             int[] vitals = { actor.Hp, actor.Sp, actor.Mp };
             int[] maxima = MaximumAttributes(actorId, progress);
             for (int i = 0; i < vitals.Length; i++)
-                progress.AttributeOverrides[i] = Math.Clamp(vitals[i], 0, Math.Max(0, maxima[i]));
+                progress.AttributeOverrides[i] = preserveVitals ? Math.Max(0, vitals[i]) : Math.Clamp(vitals[i], 0, Math.Max(0, maxima[i]));
             foreach (BattleSkillSnapshot skill in actor.Skills)
             {
                 if (!_skills.ContainsKey(skill.Id))
@@ -304,8 +304,8 @@ namespace Pal3.Game.GameSystems.Team
                 Equipment = participant.Equipment,
                 BaseAttributeAdjustments = progress.BaseAttributeAdjustments
             };
-            return CalculateMaximumAttributes(actorId, loadout, cultivation, participant.UsesNativeDefaultWeapon)
-                .Select((value, index) => Math.Max(0, index < 3 ? value : progress.AttributeOverrides[index] ?? value))
+            return (progress.StorySwordAttributes ?? CalculateMaximumAttributes(actorId, loadout, cultivation, participant.UsesNativeDefaultWeapon))
+                .Select(value => Math.Max(0, value))
                 .ToArray();
         }
 
@@ -318,6 +318,34 @@ namespace Pal3.Game.GameSystems.Team
             for (int attribute = 0; attribute < values.Length; attribute++)
                 values[attribute] = progress.AttributeOverrides[attribute] ?? values[attribute];
             return values;
+        }
+
+        internal int[] PreviewEquipmentAttributes(int actorId, EquipmentSlot slot, int itemId)
+        {
+            int[] current = GetCurrentAttributes(actorId);
+            if ((uint)slot >= 6 || itemId != 0 && !CanEquip(actorId, slot, itemId))
+                return current;
+            if (GetEquipment(actorId, slot) == itemId)
+                return current;
+            int[] values = PreviewEquipmentMaximumAttributes(actorId, slot, itemId);
+            for (int index = 0; index < 3; index++)
+                values[index] = Math.Clamp(current[index], 0, Math.Max(0, values[index]));
+            return values;
+        }
+
+        internal int[] PreviewEquipmentMaximumAttributes(int actorId, EquipmentSlot slot, int itemId)
+        {
+            ActorProgress progress = Get(actorId);
+            if ((uint)slot >= 6 || itemId != 0 && !CanEquip(actorId, slot, itemId) || progress.Equipment[(int)slot] == itemId)
+                return GetMaximumAttributes(actorId);
+            var loadout = new ActorProgress
+            {
+                Level = progress.Level,
+                Equipment = progress.Equipment.ToArray(),
+                BaseAttributeAdjustments = progress.BaseAttributeAdjustments,
+            };
+            loadout.Equipment[(int)slot] = itemId;
+            return CalculateMaximumAttributes(actorId, loadout);
         }
 
         public bool CanEquip(int actorId, EquipmentSlot slot, int itemId)
@@ -350,31 +378,6 @@ namespace Pal3.Game.GameSystems.Team
             SetEquipment(actorId, progress, slot, itemId);
             return true;
         }
-
-#if PAL3
-        internal void RestoreLegacyStoryWeapon(int storyProgress)
-        {
-            const int actorId = (int)PlayerActorId.JingTian;
-            const EquipmentSlot slot = EquipmentSlot.Weapon;
-            if (storyProgress < WoodenSwordAwarded || !TryGetActor(actorId, out _) || GetEquipment(actorId, slot) != 0)
-                return;
-
-            int weapon = WoodenSword;
-            if (storyProgress >= DemonSwordAwarded)
-            {
-                // An older inventory can contain either sword after the late-game choice.
-                weapon = _inventory?.HaveItem(DemonSword) != true &&
-                    _inventory?.HaveItem(DemonSuppressingSword) == true ? DemonSuppressingSword : DemonSword;
-            }
-
-            if (!CanEquip(actorId, slot, weapon))
-                return;
-
-            if (_inventory?.HaveItem(weapon) == true)
-                _inventory.TryTake(weapon, 1);
-            SetEquipment(actorId, Get(actorId), slot, weapon);
-        }
-#endif
 
         internal bool TryHandleScriptReward(InventoryAddItemCommand command)
         {
@@ -431,7 +434,7 @@ namespace Pal3.Game.GameSystems.Team
                 changes[itemId] = changes.GetValueOrDefault(itemId) + quantity;
             }
 
-            if (!_inventory.TryApplyItemChanges(changes))
+            if (!_inventory.TryApplyInventoryChanges(changes))
                 return;
 
             // A reward without a usable equipment target stays in the bag.
@@ -502,7 +505,7 @@ namespace Pal3.Game.GameSystems.Team
             // Keep the current vitals on a gear swap, clamped to the new maxima.
             int[] before = GetCurrentAttributes(actorId);
             progress.Equipment[(int)slot] = itemId;
-            progress.MaximumAttributes = null;
+            InvalidateAttributes(progress);
             int[] maxima = MaximumAttributes(actorId, progress);
             for (int i = 0; i < 3; i++)
                 progress.AttributeOverrides[i] = Math.Clamp(before[i], 0, Math.Max(0, maxima[i]));
@@ -512,16 +515,51 @@ namespace Pal3.Game.GameSystems.Team
         }
 
 #if PAL3
-        internal void SetMagicSwordCultivation(BattleMagicSwordSnapshot cultivation)
+        internal void SetMagicSwordCultivation(BattleMagicSwordSnapshot cultivation, bool recalculate = true)
         {
+            _progress.TryGetValue(0, out ActorProgress jingtian);
+            int[] current = recalculate && jingtian != null ? GetCurrentAttributes(0) : null;
             _magicSwordCultivation = cultivation;
-            if (_progress.TryGetValue(0, out ActorProgress jingtian))
-                jingtian.MaximumAttributes = null;
+            if (jingtian != null)
+            {
+                if (recalculate)
+                {
+                    InvalidateAttributes(jingtian);
+                    for (int index = 0; index < 3; index++)
+                        jingtian.AttributeOverrides[index] = current[index];
+                }
+                else
+                    jingtian.MaximumAttributes = null;
+            }
         }
 #endif
 
         private int[] MaximumAttributes(int actorId, ActorProgress progress) =>
-            progress.MaximumAttributes ??= CalculateMaximumAttributes(actorId, progress);
+            progress.StorySwordAttributes ?? (progress.MaximumAttributes ??= CalculateMaximumAttributes(actorId, progress));
+
+        private static void InvalidateAttributes(ActorProgress progress)
+        {
+            progress.StorySwordAttributes = null;
+            progress.MaximumAttributes = null;
+            Array.Clear(progress.AttributeOverrides, 3, 9);
+        }
+
+        internal void RecalculateAttributes(int actorId, bool clampVitals = false)
+        {
+            ActorProgress progress = Get(actorId);
+            int[] current = GetCurrentAttributes(actorId);
+            InvalidateAttributes(progress);
+            int[] maximum = MaximumAttributes(actorId, progress);
+            for (int index = 0; index < 3; index++)
+                progress.AttributeOverrides[index] = clampVitals ? Math.Clamp(current[index], 0, maximum[index]) : current[index];
+        }
+
+        internal void RecalculatePartyAttributes(bool clampVitals = false)
+        {
+            foreach (PlayerActorId actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+                if (TryGetActor((int)actor, out _))
+                    RecalculateAttributes((int)actor, clampVitals);
+        }
 
         internal int[] GetBaseAttributes(int actorId, int level)
         {
@@ -585,19 +623,6 @@ namespace Pal3.Game.GameSystems.Team
             }), Variant);
         }
 
-        public IEnumerable<ICommand> GetSaveCommands() => _progress.OrderBy(pair => pair.Key).Select(pair =>
-            (ICommand)new PlayerRestoreProgressCommand(pair.Key,
-                Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(pair.Value)))));
-
-        public void Execute(PlayerRestoreProgressCommand command)
-        {
-            if (!TryGetActor(command.ActorId, out _))
-                return;
-
-            _progress[command.ActorId] = ReadSavedProgress(command);
-            WeaponChanged?.Invoke(command.ActorId);
-        }
-
         internal Dictionary<int, ActorProgress> CaptureProgress() =>
             _progress.ToDictionary(pair => pair.Key, pair => CopyProgress(pair.Value));
 
@@ -619,6 +644,7 @@ namespace Pal3.Game.GameSystems.Team
             Equipment = (int[])source.Equipment.Clone(),
             AttributeOverrides = (int?[])source.AttributeOverrides.Clone(),
             BaseAttributeAdjustments = (int[])source.BaseAttributeAdjustments?.Clone(),
+            StorySwordAttributes = (int[])source.StorySwordAttributes?.Clone(),
             SkillUses = new Dictionary<int, int>(source.SkillUses),
             BattleSkills = source.BattleSkills.ToDictionary(pair => pair.Key, pair => pair.Value.Copy()),
             FieldPoison = source.FieldPoison,
@@ -633,6 +659,7 @@ namespace Pal3.Game.GameSystems.Team
             if (!TryGetActor(actorId, out _) ||
                 progress is not { Equipment: { Length: 6 }, AttributeOverrides: { Length: 12 }, SkillUses: not null } ||
                 progress.Level is < 1 or > MaximumLevel || progress.Experience < 0 ||
+                (progress.StorySwordAttributes is { } storyAttributes && (storyAttributes.Length != 12 || storyAttributes.Any(value => value < 0))) ||
                 !IsValidFieldPoison(progress) ||
                 !IsValidFieldEffects(actorId, progress) ||
                 (progress.BaseAttributeAdjustments is { } adjustments &&
@@ -661,20 +688,10 @@ namespace Pal3.Game.GameSystems.Team
             (skill.NativeMagicGroup is >= 0 and < 6 && skill.NativeMagicSlot >= 0 &&
                 skill.NativeMagicSlot < (Variant == "PAL3A" ? 9 : 8));
 
-        private ActorProgress ReadSavedProgress(PlayerRestoreProgressCommand command)
-        {
-            var progress = JsonConvert.DeserializeObject<ActorProgress>(Encoding.UTF8.GetString(
-                Convert.FromBase64String(command.State)));
-            if (!IsValidProgress(command.ActorId, progress))
-                throw new ArgumentException("Invalid actor progress.");
-
-            return progress;
-        }
-
         private bool IsValidSavedWeapon(PlayerSetProgressCommand command) =>
             command.WeaponItemId == 0 || CanEquip(command.ActorId, EquipmentSlot.Weapon, command.WeaponItemId);
 
-        // Story initialization commands can set a level and weapon directly.
+        // Debug commands can set a level and weapon directly.
         public void Execute(PlayerSetProgressCommand command)
         {
             if (!TryGetActor(command.ActorId, out _))
@@ -693,12 +710,12 @@ namespace Pal3.Game.GameSystems.Team
             {
                 progress.Level = level;
                 progress.Experience = MinimumExperience(level);
-                progress.MaximumAttributes = null;
+                InvalidateAttributes(progress);
                 LearnTechniquesForLevel(command.ActorId, progress);
             }
-            // Legacy progress records carry no current vitals. Initialize them from the restored loadout.
+            // Reinitialize current vitals from the new loadout.
             progress.Equipment[(int)EquipmentSlot.Weapon] = command.WeaponItemId;
-            progress.MaximumAttributes = null;
+            InvalidateAttributes(progress);
             Array.Clear(progress.AttributeOverrides, 0, 3);
         }
 
@@ -719,10 +736,10 @@ namespace Pal3.Game.GameSystems.Team
             ActorProgress progress = Get(command.ActorId);
             int level = (int)Math.Clamp(target, progress.Level, MaximumLevel);
             progress.Level = level;
-            progress.MaximumAttributes = null;
+            InvalidateAttributes(progress);
 #if PAL3A
             progress.Experience = MinimumExperience(level);
-#else
+#elif PAL3
             progress.Experience = Math.Max(progress.Experience, MinimumExperience(level));
 #endif
             Array.Clear(progress.AttributeOverrides, 0, progress.AttributeOverrides.Length);
@@ -747,6 +764,35 @@ namespace Pal3.Game.GameSystems.Team
                     skill.ApplicableActors?.Contains((PlayerActorId)actorId) == true)
                     progress.SkillUses.TryAdd(id, 0);
             }
+        }
+
+        public void Execute(ActorAddAttributeValueCommand command)
+        {
+            if (command.AttributeType is >= 0 and < 12 && TryGetActor(command.ActorId, out _))
+                Execute(new ActorSetAttributeValueCommand(command.ActorId, command.AttributeType,
+                    unchecked(GetCurrentAttributes(command.ActorId)[command.AttributeType] + command.Value)));
+        }
+
+        public void Execute(ActorEquipStorySwordCommand command)
+        {
+            if (command.Mode is < 0 or > 1 || _inventory == null || !TryGetActor(0, out _))
+                return;
+            int weapon = command.Mode == 0 ? 6603 : 6602;
+            if ((Variant != "PAL3" && weapon == BattleMagicSwordRules.WeaponId) ||
+                !_items.TryGetValue(weapon, out var item) || item.Type != ItemType.Weapon)
+                return;
+            ActorProgress progress = Get(0);
+            int previous = progress.Equipment[(int)EquipmentSlot.Weapon];
+            if (previous != 0 && !_inventory.TryAdd(previous, 1))
+                return;
+            int[] current = GetCurrentAttributes(0);
+            int[] maximum = GetMaximumAttributes(0);
+            // Native 84 replaces only the equipment record, leaving all current attributes intact.
+            progress.Equipment[(int)EquipmentSlot.Weapon] = weapon;
+            progress.StorySwordAttributes = maximum;
+            for (int attribute = 0; attribute < current.Length; attribute++)
+                progress.AttributeOverrides[attribute] = current[attribute];
+            WeaponChanged?.Invoke(0);
         }
 
         public void Execute(ActorSetAttributeValueCommand command)

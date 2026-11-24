@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -37,9 +37,13 @@ namespace Pal3.Game.GameSystems.Dialogue
     using UnityEngine.InputSystem.DualShock;
     using UnityEngine.UI;
 
-    public sealed class DialogueManager : IDisposable,
+    public sealed partial class DialogueManager : IDisposable,
         ICommandExecutor<DialogueRenderActorAvatarCommand>,
         ICommandExecutor<DialogueRenderTextCommand>,
+        ICommandExecutor<DialogueMoveWindowCommand>,
+        ICommandExecutor<DialogueSetFontCommand>,
+        ICommandExecutor<DialogueRenderHeadTextCommand>,
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<DialogueAddSelectionsCommand>,
         ICommandExecutor<DialogueRenderTextWithTimeLimitCommand>,
         ICommandExecutor<ScriptFinishedRunningNotification>,
@@ -50,7 +54,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private const float DIALOGUE_SHOW_HIDE_ANIMATION_Y_OFFSET = -30f;
         private const float DIALOGUE_FLASHING_ANIMATION_DURATION = 0.5f;
 
-        private const string INFORMATION_TEXT_COLOR_HEX = "#ffff05";
+        private const string INFORMATION_TEXT_COLOR_HEX = "#8B3F24";
 
         private readonly GameResourceProvider _resourceProvider;
         private readonly GameStateManager _gameStateManager;
@@ -131,6 +135,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             _avatarImageLeft.preserveAspect = true;
             _avatarImageRight.preserveAspect = true;
 
+            _defaultDialoguePosition = _dialogueCanvasGroup.transform.localPosition;
+            _dialoguePosition = _defaultDialoguePosition;
+            StyleNativeDialogue();
             ResetUI();
 
             _inputActions = inputManager.GetPlayerInputActions();
@@ -141,6 +148,8 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Dispose()
         {
+            ClearHeadDialogues();
+            _paperSkin?.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.Cutscene.Continue.performed -= SkipDialoguePerformed;
         }
@@ -157,7 +166,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private IEnumerator TypeSentenceAsync(TextMeshProUGUI textUI, string sentence, float waitSecondsBeforeRenderingChar)
         {
-            object charTypingAnimationDelay = CoroutineYieldInstruction.WaitForSeconds(waitSecondsBeforeRenderingChar);
+            object charTypingAnimationDelay = CoroutineYieldInstruction.WaitForGameSeconds(waitSecondsBeforeRenderingChar);
 
             textUI.text = string.Empty;
 
@@ -193,6 +202,8 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
+            UpdateHeadDialogues();
+            UpdatePaperDialogueLayout();
             if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
@@ -257,6 +268,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
 
             TextMeshProUGUI dialogueTextUI = GetRenderingTextUI(isAvatarPresented, isRightAligned);
+            string[] pages = DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
+            SetPaperDialoguePage(dialogueTextUI, pages[0]);
 
             _dialogueBackgroundImage.enabled = true;
             _dialogueCanvasGroup.alpha = 0f;
@@ -281,8 +294,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
 
             // Render dialogue text typing animation
-            foreach (string dialogue in DialogueTextProcessor.GetSubDialoguesAsync(text))
+            foreach (string dialogue in pages)
             {
+                SetPaperDialoguePage(dialogueTextUI, dialogue);
                 _typingRoutine = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
                 Pal3.Instance.StartCoroutine(_typingRoutine);
 
@@ -318,8 +332,6 @@ namespace Pal3.Game.GameSystems.Dialogue
         private IEnumerator PlayDialogueBackgroundFlashingAnimationAsync(float duration, CancellationToken cancellationToken)
         {
             double startTime = GameTimeProvider.Instance.TimeSinceStartup;
-            float initialBlurAmount = _backgroundFrostedGlassImage.blurAmount;
-            float initialTransparency = _backgroundFrostedGlassImage.transparency;
             const float minThresholdPercentage = 0.65f;
 
             while (!cancellationToken.IsCancellationRequested)
@@ -327,8 +339,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 yield return CoreAnimation.EnumerateValueAsync(1f, minThresholdPercentage, DIALOGUE_FLASHING_ANIMATION_DURATION / 2f,
                     AnimationCurveType.Linear, value =>
                     {
-                        _backgroundFrostedGlassImage.SetMaterialBlurAmount(initialBlurAmount * value);
-                        _backgroundFrostedGlassImage.SetMaterialTransparency(initialTransparency * value);
+                        _nativeDialogueBackground.alpha = value;
                     }, cancellationToken);
 
                 if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration) break;
@@ -336,15 +347,13 @@ namespace Pal3.Game.GameSystems.Dialogue
                 yield return CoreAnimation.EnumerateValueAsync(minThresholdPercentage, 1f, DIALOGUE_FLASHING_ANIMATION_DURATION / 2f,
                     AnimationCurveType.Linear, value =>
                     {
-                        _backgroundFrostedGlassImage.SetMaterialBlurAmount(initialBlurAmount * value);
-                        _backgroundFrostedGlassImage.SetMaterialTransparency(initialTransparency * value);
+                        _nativeDialogueBackground.alpha = value;
                     }, cancellationToken);
 
                 if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration) break;
             }
 
-            _backgroundFrostedGlassImage.SetMaterialBlurAmount(initialBlurAmount);
-            _backgroundFrostedGlassImage.SetMaterialTransparency(initialTransparency);
+            _nativeDialogueBackground.alpha = 1;
         }
 
         private IEnumerator PlayDialogueBackgroundPopAnimationAsync(bool showDialogue)
@@ -362,18 +371,12 @@ namespace Pal3.Game.GameSystems.Dialogue
                 dialogueCanvasGroupTransform.localPosition = startPosition;
             }
 
-            float initialBlurAmount = _backgroundFrostedGlassImage.blurAmount;
-            float initialTransparency = _backgroundFrostedGlassImage.transparency;
             yield return CoreAnimation.EnumerateValueAsync(startValue, endValue, DIALOGUE_SHOW_HIDE_ANIMATION_DURATION,
                 AnimationCurveType.EaseIn, value =>
                 {
                     _dialogueCanvasGroup.transform.localPosition = finalPosition + new Vector3(0f, yOffset * (1 - value), 0);
                     _dialogueCanvasGroup.alpha = value;
-                    _backgroundFrostedGlassImage.SetMaterialBlurAmount(initialBlurAmount * value);
-                    _backgroundFrostedGlassImage.SetMaterialTransparency(initialTransparency * value);
                 });
-            _backgroundFrostedGlassImage.SetMaterialBlurAmount(initialBlurAmount);
-            _backgroundFrostedGlassImage.SetMaterialTransparency(initialTransparency);
 
             _dialogueCanvasGroup.transform.localPosition = finalPosition; // Always set to final position
             _dialogueCanvasGroup.alpha = showDialogue ? 1f : 0f;
@@ -381,8 +384,10 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void ResetUI()
         {
+            _paperText = null;
+            _paperFullText = null;
             _dialogueCanvasGroup.alpha = 0f;
-            _dialogueCanvasGroup.enabled = false;
+            _dialogueCanvasGroup.enabled = true;
 
             _dialogueTextLeft.text = string.Empty;
             _dialogueTextRight.text = string.Empty;
@@ -405,6 +410,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             foreach (GameObject button in _selectionButtons)
             {
                 button.GetComponentInChildren<Button>().onClick.RemoveAllListeners();
+                button.SetActive(false);
                 button.Destroy();
             }
             _selectionButtons.Clear();
@@ -418,6 +424,11 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void SkipDialoguePerformed(InputAction.CallbackContext _)
         {
+            if (_heads.Count > 0)
+            {
+                CloseHeadDialogue(_heads.Keys.Last());
+                return;
+            }
             if (_dialogueSelectionButtonsCanvas.enabled) return;
             _isSkipDialogueRequested = true;
         }
@@ -470,7 +481,6 @@ namespace Pal3.Game.GameSystems.Dialogue
                 buttonTextUI.text = DialogueTextProcessor.GetSelectionDisplayText((string)command.Selections[i]);
                 int buttonIndex = i;
                 Button button = selectionButton.GetComponentInChildren<Button>();
-                button.colors = UITheme.GetButtonColors();
                 button.onClick
                     .AddListener(delegate
                     {
@@ -483,6 +493,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                     });
                 _selectionButtons.Add(selectionButton);
             }
+
+            LayoutNativeChoices();
 
             // Setup button navigation
             void ConfigureButtonNavigation(Button button, int index, int count)
@@ -536,8 +548,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (!command.IsCanceled)
                 return;
 
-            bool IsCanceled(PalScriptRunner owner) =>
-                owner != null && owner.ScriptId == command.ScriptId && owner.ScriptType == command.ScriptType;
+            bool IsCanceled(PalScriptRunner owner) => command.Matches(owner);
 
             if (IsCanceled(_pendingAvatar.Owner))
                 _pendingAvatar = default;
@@ -549,6 +560,9 @@ namespace Pal3.Game.GameSystems.Dialogue
                 if (!IsCanceled(dialogue.Owner))
                     _dialogueRenderQueue.Enqueue(dialogue);
             }
+
+            foreach (int slot in _heads.Where(pair => IsCanceled(pair.Value.Owner)).Select(pair => pair.Key).ToArray())
+                CloseHeadDialogue(slot);
 
             bool selectionCanceled = IsCanceled(_selectionOwner);
             if (IsCanceled(_activeDialogue.Owner))
@@ -593,12 +607,19 @@ namespace Pal3.Game.GameSystems.Dialogue
             _reactionTimer.Reset();
             _flashingAnimationCts.Cancel();
             _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
-            _backgroundFrostedGlassImage.SetMaterialBlurAmount(_backgroundFrostedGlassImage.blurAmount);
-            _backgroundFrostedGlassImage.SetMaterialTransparency(_backgroundFrostedGlassImage.transparency);
+            _nativeDialogueBackground.alpha = 1;
+        }
+
+        public void Execute(SceneLeavingCurrentSceneNotification command)
+        {
+            ClearHeadDialogues();
         }
 
         public void Execute(ResetGameStateCommand command)
         {
+            ClearHeadDialogues();
+            _dialoguePosition = _defaultDialoguePosition;
+            _dialogueCanvasGroup.transform.localPosition = _defaultDialoguePosition;
             _pendingAvatar = default;
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
             _dialogueRenderQueue.Clear();

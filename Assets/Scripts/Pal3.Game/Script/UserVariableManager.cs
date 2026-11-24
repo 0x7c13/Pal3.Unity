@@ -21,15 +21,19 @@ namespace Pal3.Game.Script
     using GameSystems.Battle;
     using GameSystems.Favor;
     using GameSystems.Inventory;
+    using GameSystems.Team;
     using GameSystems.MiniGames;
     using Scene;
     using State;
 
     public sealed class UserVariableManager : IDisposable, IUserVariableStore<ushort, int>,
         ICommandExecutor<ScriptVarSetValueCommand>,
+        ICommandExecutor<ScriptVarSetLongKuiDressIdCommand>,
         ICommandExecutor<InventoryConsumeFirstCommand>,
         ICommandExecutor<ScriptVarSetRandomValueCommand>,
         ICommandExecutor<ScriptVarAddValueCommand>,
+        ICommandExecutor<ScriptVarSubtractValueCommand>,
+        ICommandExecutor<ScriptVarSetActorAttributeCommand>,
         ICommandExecutor<ScriptVarDistractAnotherVarCommand>,
         ICommandExecutor<ScriptVarSetDialogueSelectionResultCommand>,
         ICommandExecutor<ScriptVarSetLimitTimeDialogueSelectionResultCommand>,
@@ -41,7 +45,6 @@ namespace Pal3.Game.Script
         ICommandExecutor<ScriptVarSetCombatResultCommand>,
         #if PAL3
         ICommandExecutor<ScriptVarSetAppraisalsResultCommand>,
-        ICommandExecutor<ScriptVarSetLongKuiDressIdCommand>,
         #elif PAL3A
         ICommandExecutor<ScriptVarSetWheelOfTheFiveElementsUsageCountCommand>,
         ICommandExecutor<ScriptVarSetObjectUsageStatusCommand>,
@@ -49,9 +52,7 @@ namespace Pal3.Game.Script
         ICommandExecutor<ResetGameStateCommand>
     {
         private const int DEFAULT_VARIABLE_VALUE = 0;
-#if PAL3
         private static readonly int[] LongKuiDressItemIds = { 6308, 6309, 6310 };
-#endif
         private readonly Dictionary<ushort, int> _variables = new ();
         private ScriptVariableStore _scriptVariables;
 
@@ -115,10 +116,8 @@ namespace Pal3.Game.Script
         public void Execute(InventoryConsumeFirstCommand command) =>
             ConsumeFirstInventoryItem(command.Variable, command.ItemIds, missingValue: -1);
 
-#if PAL3
         public void Execute(ScriptVarSetLongKuiDressIdCommand command) =>
             ConsumeFirstInventoryItem(command.Variable, LongKuiDressItemIds, missingValue: null, consumeStack: true);
-#endif
 
         private void ConsumeFirstInventoryItem(ushort variable, IReadOnlyList<int> itemIds, int? missingValue,
             bool consumeStack = false)
@@ -157,6 +156,18 @@ namespace Pal3.Game.Script
             Set(command.Variable, Get(command.Variable) + command.Value);
         }
 
+        public void Execute(ScriptVarSubtractValueCommand command)
+        {
+            Set(command.Variable, unchecked(Get(command.Variable) - command.Value));
+        }
+
+        public void Execute(ScriptVarSetActorAttributeCommand command)
+        {
+            var actors = ServiceLocator.Instance.Get<PlayerProgressManager>();
+            if (command.AttributeType is >= 0 and < 12 && actors.TryGetActor(command.ActorId, out _))
+                Set(command.Variable, actors.GetCurrentAttributes(command.ActorId)[command.AttributeType]);
+        }
+
         public void Execute(ScriptVarDistractAnotherVarCommand command)
         {
             int result = Get(command.VariableA) - Get(command.VariableB);
@@ -164,7 +175,6 @@ namespace Pal3.Game.Script
         }
 
         #if PAL3
-        // TODO: Impl
         public void Execute(ScriptVarSetAppraisalsResultCommand command)
         {
             bool result = ServiceLocator.Instance.Get<AppraisalsMiniGame>().GetResult();

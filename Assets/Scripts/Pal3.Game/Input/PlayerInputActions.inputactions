@@ -132,7 +132,7 @@
                     "initialStateCheck": false
                 },
                 {
-                    "name": "ToggleStorySelector",
+                    "name": "ToggleMainMenu",
                     "type": "Button",
                     "id": "58d6c2f0-684c-4453-9d6c-261e37881b3f",
                     "expectedControlType": "Button",
@@ -440,7 +440,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -451,7 +451,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -462,7 +462,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -651,12 +651,12 @@
             "actions": [
                 {
                     "name": "Navigate",
-                    "type": "PassThrough",
+                    "type": "Value",
                     "id": "5c559bc6-fbe2-4a8b-ad85-f086001768ca",
                     "expectedControlType": "Vector2",
                     "processors": "",
                     "interactions": "",
-                    "initialStateCheck": false
+                    "initialStateCheck": true
                 },
                 {
                     "name": "Submit",
@@ -749,7 +749,7 @@
                     "initialStateCheck": false
                 },
                 {
-                    "name": "ToggleStorySelector",
+                    "name": "ToggleMainMenu",
                     "type": "Button",
                     "id": "ac2e00e5-0cba-4594-96e0-b8a39e97c5f7",
                     "expectedControlType": "Button",
@@ -1171,7 +1171,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -1182,7 +1182,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -1193,7 +1193,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "",
-                    "action": "ToggleStorySelector",
+                    "action": "ToggleMainMenu",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },

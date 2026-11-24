@@ -62,7 +62,7 @@ namespace Pal3.BattleEditor
                     _ => BattleMovementKind.Run
                 };
 
-#else
+#elif PAL3A
                 approach = ability.Id switch
                 {
                     4101 => BattleMovementKind.Teleport,

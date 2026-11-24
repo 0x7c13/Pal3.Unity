@@ -48,6 +48,8 @@ namespace Pal3.Game.Scene
 
     public sealed class GameScene : SceneBase,
         ICommandExecutor<SceneActivateObjectCommand>,
+        ICommandExecutor<SceneRefreshAntiqueDisplayCommand>,
+        ICommandExecutor<SceneEnablePlaneFogCommand>,
         ICommandExecutor<SceneMoveObjectCommand>,
         ICommandExecutor<SceneOpenDoorCommand>,
         ICommandExecutor<NavigationBeeFlyToCommand>,
@@ -114,6 +116,8 @@ namespace Pal3.Game.Scene
         {
             SetLightingActive(false);
             if (_lightingSettings != null) _lightingSettings.OnGameSettingsChanged -= OnLightingSettingsChanged;
+
+            ScenePlaneFog.Clear();
 
             // Remove fog when scene is disabled
             if (RenderSettings.fog) RenderSettings.fog = false;
@@ -719,6 +723,32 @@ namespace Pal3.Game.Scene
             return obstacles;
         }
 
+        public void Execute(SceneEnablePlaneFogCommand command)
+        {
+            RenderSettings.fog = false;
+            ScenePlaneFog.Set(command);
+            foreach (var actor in GetAllActorGameEntities().Values)
+                ScenePlaneFog.ApplyActor(actor);
+        }
+
+        public void Execute(SceneRefreshAntiqueDisplayCommand command)
+        {
+            var inventory = ServiceLocator.Instance.Get<GameSystems.Inventory.InventoryManager>();
+            var items = _resourceProvider.GetGameItemInfos();
+            bool all = true;
+            foreach (var item in GetAllSceneObjects().Values)
+            {
+                if (item.ObjectInfo.Id == 32 || (int)item.ObjectInfo.Type != 25)
+                    continue;
+                bool owned = inventory.GetAllItems().Any(pair => items.TryGetValue(pair.Key, out var info) &&
+                    string.Equals(info.ModelName, item.ObjectInfo.Name, StringComparison.OrdinalIgnoreCase));
+                Execute(new SceneActivateObjectCommand(item.ObjectInfo.Id, owned ? 1 : 0));
+                all &= owned;
+            }
+            if (GetSceneObject(32) != null)
+                Execute(new SceneActivateObjectCommand(32, all ? 1 : 0));
+        }
+
         public void Execute(SceneActivateObjectCommand command)
         {
             if (!SceneObjects.ContainsKey(command.ObjectId)) return;
@@ -805,7 +835,7 @@ namespace Pal3.Game.Scene
                 autoStand: false, canPerformHoldAnimation: false);
 #if PAL3
             animation.PerformAction("z2");
-#else
+#elif PAL3A
             animation.PerformAction("dxa");
 #endif
 
@@ -827,6 +857,12 @@ namespace Pal3.Game.Scene
 
             while (ReferenceEquals(_navigationBee, bee) && !bee.IsNullOrDisposed())
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 if (!_navigationBeePaused)
                 {
                     if (beeTransform.LocalPosition == target)
@@ -910,6 +946,12 @@ namespace Pal3.Game.Scene
             float time = 0f;
             while (ReferenceEquals(_waterMagic, effect))
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 var playerEntity = GetActorGameEntity(player.GetPlayerActorId());
                 if (!playerEntity.IsNullOrDisposed())
                 {
@@ -1006,6 +1048,7 @@ namespace Pal3.Game.Scene
 
         public void Execute(SceneEnableFogCommand command)
         {
+            ScenePlaneFog.Clear();
             float intensity = Mathf.Clamp01(command.Intensity);
             Shader.SetGlobalFloat(FogReductionId, 1f - intensity);
             RenderSettings.fog = intensity > 0f;

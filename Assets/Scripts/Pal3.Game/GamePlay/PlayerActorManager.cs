@@ -29,6 +29,7 @@ namespace Pal3.Game.GamePlay
         // Control state
         private bool _playerActorControlEnabled = true;
         private bool _playerInputEnabled;
+        private readonly HashSet<Guid> _actorControlLockers = new();
         private bool _inputEnabledBeforeScripts;
         private readonly ScriptManager _scripts;
         private readonly List<(PalScriptRunner Owner, bool Enabled)> _scriptInputChanges = new();
@@ -64,8 +65,12 @@ namespace Pal3.Game.GamePlay
 
         public bool IsPlayerActorControlEnabled()
         {
-            return _playerActorControlEnabled;
+            return _playerActorControlEnabled && _actorControlLockers.Count == 0;
         }
+
+        internal void AddControlLocker(Guid owner) => _actorControlLockers.Add(owner);
+
+        internal void RemoveControlLocker(Guid owner) => _actorControlLockers.Remove(owner);
 
         public bool IsPlayerInputEnabled()
         {
@@ -126,6 +131,7 @@ namespace Pal3.Game.GamePlay
             _playerInputEnabled = false;
             _inputEnabledBeforeScripts = false;
             _scriptInputChanges.Clear();
+            _actorControlLockers.Clear();
 
             LastKnownPosition = null;
             LastKnownTilePosition = null;

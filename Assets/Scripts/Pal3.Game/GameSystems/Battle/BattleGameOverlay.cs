@@ -19,6 +19,7 @@ namespace Pal3.Game.GameSystems.Battle
         private BattleManager _manager;
         private BattleData _data;
         private BattlePreview _view;
+        private UnityEngine.Camera _displayCamera;
         private BattleEditorGamepadInput _gamepad;
         private bool _touchEvents;
         private bool _touchInput;
@@ -33,6 +34,11 @@ namespace Pal3.Game.GameSystems.Battle
             _data = data;
             _view = view;
             _view.View.ExpandReferenceFraming = true;
+            // The battle is drawn from an offscreen render. Keep a display camera active for the Game view.
+            _displayCamera = gameObject.AddComponent<UnityEngine.Camera>();
+            _displayCamera.clearFlags = CameraClearFlags.SolidColor;
+            _displayCamera.backgroundColor = Color.black;
+            _displayCamera.cullingMask = 0;
             _touchInput = Application.isMobilePlatform || Touchscreen.current != null;
             _hud.AcceptGuiPointer = !Application.isMobilePlatform;
             EnhancedTouchSupport.Enable();
@@ -174,6 +180,8 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void Release()
         {
+            if (_displayCamera != null)
+                _displayCamera.enabled = false;
             if (_touchEvents)
             {
                 _touchEvents = false;

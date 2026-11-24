@@ -38,13 +38,13 @@ namespace Pal3.Game.Tests
             using var progress = Create(items);
 #if PAL3
             Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero);
-#else
+#elif PAL3A
             Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(82101));
 #endif
             Assert.DoesNotThrow(() => progress.Execute(new PlayerSetProgressCommand(0, 10, 5)));
-            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            var saved = progress.CaptureProgress();
             progress.Execute(new ResetGameStateCommand());
-            progress.Execute(saved);
+            progress.RestoreProgress(saved);
             Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(5));
             Assert.That(progress.GetLevel(0), Is.EqualTo(10));
         }
@@ -116,6 +116,131 @@ namespace Pal3.Game.Tests
             inventory.Execute(new InventoryRemoveItemCommand(8));
             Assert.That(inventory.HaveItem(8), Is.False);
         }
+
+        [Test]
+        public void EquipmentPreviewMatchesTheRealSwapWithoutConsumingOrChangingProgress()
+        {
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [7] = new()
+                {
+                    Name = "Preview armor",
+                    Type = ItemType.Cloth,
+                    ApplicableActors = new HashSet<PlayerActorId> { (PlayerActorId)0 },
+                    AttributeImpacts = new Dictionary<ActorAttributeType, AttributeImpact>
+                    {
+                        [ActorAttributeType.Hp] = new() { Type = AttributeImpactType.Absolute, Value = 10 },
+                        [ActorAttributeType.Defense] = new() { Type = AttributeImpactType.Absolute, Value = 25 },
+                    },
+                    ElementAttributes = new HashSet<ObjectElementType> { ObjectElementType.Water },
+                },
+            };
+            using var inventory = new InventoryManager(items);
+            using var progress = Create(items, inventory);
+            inventory.TryAdd(7, 2);
+            int[] before = progress.GetCurrentAttributes(0);
+            int[] preview = progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, 7);
+            int[] maximumPreview = progress.PreviewEquipmentMaximumAttributes(0, EquipmentSlot.Clothing, 7);
+            Assert.That(maximumPreview[0] - progress.GetMaximumAttributes(0)[0], Is.EqualTo(10));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Clothing), Is.Zero);
+            Assert.That(progress.GetCurrentAttributes(0), Is.EqualTo(before));
+            Assert.That(inventory.GetQuantity(7), Is.EqualTo(2));
+            Assert.That(progress.TryEquip(0, EquipmentSlot.Clothing, 7), Is.True);
+            Assert.That(progress.GetCurrentAttributes(0), Is.EqualTo(preview));
+            Assert.That(progress.GetMaximumAttributes(0), Is.EqualTo(maximumPreview));
+            Assert.That(progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, 7), Is.EqualTo(progress.GetCurrentAttributes(0)));
+            Assert.That(progress.PreviewEquipmentMaximumAttributes(0, EquipmentSlot.Clothing, 7), Is.EqualTo(maximumPreview));
+        }
+
+        [Test]
+        public void InventoryExchangeCommitsItemsAndMoneyTogetherAtExactBounds()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [1] = new(),
+                [2] = new(),
+                [3] = new(),
+            });
+            inventory.RestoreInventory(20, new Dictionary<int, int> { [1] = 2, [2] = int.MaxValue - 1 });
+
+            var exchange = new Dictionary<int, long> { [1] = -2, [2] = 1, [3] = 0 };
+            Assert.That(inventory.TryApplyInventoryChanges(exchange, -20), Is.True);
+            Assert.That(inventory.GetTotalMoney(), Is.Zero);
+            Assert.That(inventory.GetAllItems(), Is.EqualTo(new Dictionary<int, int> { [2] = int.MaxValue }));
+
+            Assert.That(inventory.TryApplyInventoryChanges(new Dictionary<int, long>(), long.MaxValue), Is.False);
+            Assert.That(inventory.TryApplyInventoryChanges(new Dictionary<int, long>(), int.MaxValue), Is.True);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(int.MaxValue));
+        }
+
+        [TestCase(2, 1L, -21L)]
+        [TestCase(2, 1L, long.MinValue)]
+        [TestCase(2, 1L, long.MaxValue)]
+        [TestCase(2, 2L, -20L)]
+        [TestCase(3, -1L, -20L)]
+        [TestCase(999, 1L, -20L)]
+        public void InventoryExchangeFailureLeavesTheEntireInventoryUnchanged(int itemId, long delta, long moneyDelta)
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [1] = new(),
+                [2] = new(),
+                [3] = new(),
+            });
+            var startingItems = new Dictionary<int, int> { [1] = 2, [2] = int.MaxValue - 1 };
+            inventory.RestoreInventory(20, startingItems);
+
+            var exchange = new Dictionary<int, long> { [1] = -2, [itemId] = delta };
+            Assert.That(inventory.TryApplyInventoryChanges(exchange, moneyDelta), Is.False);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(20));
+            Assert.That(inventory.GetAllItems(), Is.EqualTo(startingItems));
+        }
+
+        [Test]
+        public void TradeKeepsTheBuyLimitAndSettlesPaidAndFreeSales()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo> { [1] = new(), [2] = new() });
+            inventory.RestoreInventory(10, new Dictionary<int, int> { [1] = 98, [2] = 120 });
+
+            Assert.That(inventory.TryTrade(1, 2, 1, purchase: true), Is.False);
+            Assert.That(inventory.TryTrade(1, 1, 0, purchase: true), Is.False);
+            Assert.That(inventory.TryTrade(2, 2, int.MaxValue, purchase: false), Is.False);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(10));
+            Assert.That(inventory.GetQuantity(1), Is.EqualTo(98));
+            Assert.That(inventory.GetQuantity(2), Is.EqualTo(120));
+
+            Assert.That(inventory.TryTrade(1, 1, 10, purchase: true), Is.True);
+            Assert.That(inventory.TryTrade(2, 5, 0, purchase: false), Is.True);
+            Assert.That(inventory.GetTotalMoney(), Is.Zero);
+            Assert.That(inventory.GetQuantity(1), Is.EqualTo(99));
+            Assert.That(inventory.GetQuantity(2), Is.EqualTo(115));
+
+            Assert.That(inventory.TryTrade(2, 2, 7, purchase: false), Is.True);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(14));
+            Assert.That(inventory.GetQuantity(2), Is.EqualTo(113));
+        }
+
+#if PAL3
+        [Test]
+        public void ShopOrderCommitsOnlyWhenTheWholeCartCanBeBought()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo> { [1] = new(), [2] = new() });
+            inventory.RestoreInventory(10, new Dictionary<int, int> { [2] = 98 });
+
+            var order = new Dictionary<int, int> { [1] = 2, [2] = 2 };
+            Assert.That(inventory.TryBuyShopOrder(order, 10), Is.False);
+            Assert.That(inventory.GetQuantity(1), Is.Zero);
+            Assert.That(inventory.GetQuantity(2), Is.EqualTo(98));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(10));
+
+            order[2] = 1;
+            Assert.That(inventory.TryBuyShopOrder(order, 11), Is.False);
+            Assert.That(inventory.TryBuyShopOrder(order, 10), Is.True);
+            Assert.That(inventory.GetQuantity(1), Is.EqualTo(2));
+            Assert.That(inventory.GetQuantity(2), Is.EqualTo(99));
+            Assert.That(inventory.GetTotalMoney(), Is.Zero);
+        }
+#endif
 
         [Test]
         public void EquipmentRewardSwapsOneItemAndKeepsTheRestInTheBag()
@@ -247,10 +372,10 @@ namespace Pal3.Game.Tests
             Assert.That(progress.TrySetSkillUses(0, 9, 4), Is.True);
             progress.Execute(new ActorAddSkillCommand(0, 9));
 
-            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            var saved = progress.CaptureProgress();
             progress.Execute(new ResetGameStateCommand());
             Assert.That(progress.GetSkills(0), Is.Empty);
-            progress.Execute(saved);
+            progress.RestoreProgress(saved);
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(1));
             var skill = progress.GetSkills(0).Single();
             Assert.That(skill.Id, Is.EqualTo(9));
@@ -291,19 +416,8 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetExperience(0), Is.EqualTo(int.MaxValue));
         }
 
-        [TestCase("invalid-payload")]
-        [TestCase("e30=")]
-        public void CorruptProgressCommandsAreRejectedBeforeUpdatingActor(string payload)
-        {
-            using var progress = Create(new Dictionary<int, GameItemInfo>());
-            progress.Execute(new ActorSetAttributeValueCommand(0, 0, 17));
-
-            Assert.Catch(() => progress.Execute(new PlayerRestoreProgressCommand(0, payload)));
-            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(17));
-        }
-
         [Test]
-        public void FieldPoisonAndItsProgressSurviveSaveCommands()
+        public void FieldPoisonAndItsProgressSurviveSnapshotRestore()
         {
             using var progress = Create(new Dictionary<int, GameItemInfo>());
             var state = progress.CreateInitialProgress(0);
@@ -312,9 +426,9 @@ namespace Pal3.Game.Tests
             state.FieldPoisonDistance = 1199f;
             progress.RestoreProgress(new Dictionary<int, PlayerProgressManager.ActorProgress> { [0] = state });
 
-            var saved = progress.GetSaveCommands().Cast<PlayerRestoreProgressCommand>().Single();
+            var saved = progress.CaptureProgress();
             progress.Execute(new ResetGameStateCommand());
-            progress.Execute(saved);
+            progress.RestoreProgress(saved);
             var restored = progress.CaptureProgress()[0];
 
             Assert.That(restored.FieldPoison, Is.EqualTo(ActorCombatStateType.PoisonWater));

@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -36,8 +36,9 @@ namespace Pal3.Game.Camera
     using UnityEngine.UI;
     using Color = UnityEngine.Color;
 
-    public sealed class CameraManager : IDisposable,
+    public sealed partial class CameraManager : IDisposable,
         ICommandExecutor<CameraSetTransformCommand>,
+        ICommandExecutor<CameraInterpolateTransformCommand>,
         ICommandExecutor<CameraSetDefaultTransformCommand>,
         ICommandExecutor<CameraShakeEffectCommand>,
         ICommandExecutor<CameraOrbitCommand>,
@@ -61,9 +62,7 @@ namespace Pal3.Game.Camera
         ICommandExecutor<CameraFocusOnPositionCommand>,
         ICommandExecutor<CameraPushStateCommand>,
         ICommandExecutor<SceneRotateWorldCommand>,
-#if PAL3
         ICommandExecutor<SceneRotateWorldInverseCommand>,
-#endif
         ICommandExecutor<CameraPopStateCommand>,
         ICommandExecutor<CameraFocusOnActorCommand>,
         ICommandExecutor<CameraFocusOnSceneObjectCommand>,
@@ -117,6 +116,9 @@ namespace Pal3.Game.Camera
 #if PAL3A
             public Vector3? HorizontalDirection;
             public bool RestoreDirection;
+            public Vector3 LegacyConstraintPosition;
+            public Vector3 LegacyPositionArgument;
+            public bool LegacyPositionLocked;
 #endif
         }
 
@@ -287,6 +289,10 @@ namespace Pal3.Game.Camera
 
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
             Vector3 targetPosition = _lastLookAtPoint + followOffset;
+#if PAL3A
+            if (_legacyPositionLocked)
+                targetPosition = _legacyConstraintPosition;
+#endif
             Vector3 currentPosition = _cameraTransform.Position;
 
             Vector3 previousLookAtPoint = _lastLookAtPoint + (currentPosition - targetPosition);
@@ -326,7 +332,7 @@ namespace Pal3.Game.Camera
 
             if (!_freeToRotate
 #if PAL3A
-                || HorizontalDirectionConstraint.HasValue
+                || HorizontalDirectionConstraint.HasValue || _legacyPositionLocked
 #endif
                 )
             {
@@ -404,6 +410,13 @@ namespace Pal3.Game.Camera
             _cameraOffset = Quaternion.AngleAxis(yaw, Vector3.up) * _cameraOffset;
             _cameraTransform.Position = _actualLookAtPoint + _cameraOffset;
             _cameraTransform.LookAt(_actualLookAtPoint + yOffset);
+#if PAL3A
+            if (_legacyPositionLocked)
+            {
+                _scriptAngles = GetScriptAngles();
+                ApplyLegacyPositionLock(_actualLookAtPoint + yOffset);
+            }
+#endif
         }
 
         internal static float HorizontalToVerticalFov(float horizontalFov, float aspect)
@@ -481,6 +494,10 @@ namespace Pal3.Game.Camera
             if (!orbit)
                 _lastLookAtPoint = position + (rotation * Vector3.forward) * distance;
             _cameraOffset = position - _lastLookAtPoint;
+#if PAL3A
+            if (orbit)
+                ApplyLegacyPositionLock(_lastLookAtPoint);
+#endif
         }
 
         private IEnumerator AnimateScriptAngles(Vector2 target, float? distance, bool orbit,
@@ -495,6 +512,12 @@ namespace Pal3.Game.Camera
                 float elapsed = 0f;
                 while (elapsed < duration && !token.IsCancellationRequested)
                 {
+                    if (GameTimeProvider.Instance.IsPaused)
+                    {
+                        yield return null;
+                        continue;
+                    }
+
                     float fraction = Mathf.Clamp01(elapsed / duration);
                     float progress = curveType == 1 ? 0.5f * (1f - Mathf.Cos(fraction * Mathf.PI)) : fraction;
                     ApplyScriptAngles(Vector2.LerpUnclamped(start, target, progress),
@@ -526,10 +549,24 @@ namespace Pal3.Game.Camera
             Action onFinished = null,
             CancellationToken cancellationToken = default)
         {
-            Vector3 outward = (_cameraTransform.Position - _lastLookAtPoint).normalized;
-            Vector3 position = _lastLookAtPoint + outward * distance;
-            return AnimateCameraPositionAsync(position, duration, curveType, moveLookAtPoint: false,
-                cancellationToken, onFinished);
+            return AnimateDistanceAsync(distance, duration, curveType, cancellationToken, onFinished);
+        }
+
+        private IEnumerator AnimateDistanceAsync(float distance, float duration, AnimationCurveType curveType,
+            CancellationToken token, Action onFinished)
+        {
+            _cameraAnimationsInProgress++;
+            try
+            {
+                Vector2 angles = GetScriptAngles();
+                yield return CoreAnimation.EnumerateValueAsync(_cameraOffset.magnitude, distance, duration, curveType,
+                    value => ApplyScriptAngles(angles, value, orbit: true), token);
+            }
+            finally
+            {
+                _cameraAnimationsInProgress--;
+                onFinished?.Invoke();
+            }
         }
 
         private IEnumerator FadeAsync(bool fadeIn,
@@ -659,6 +696,24 @@ namespace Pal3.Game.Camera
             _cameraOffset = cameraPosition - _lastLookAtPoint;
         }
 
+        internal Action SetTeamTransitionDistance(float distance)
+        {
+            float previous = GetCheckpointDistance();
+            SetTeamDistance(distance);
+            return () => SetTeamDistance(previous);
+        }
+
+        private void SetTeamDistance(float distance)
+        {
+            Vector3 offset = Vector3.up * _lookAtPointYOffset;
+            _cameraOffset = (_cameraOffset - offset).normalized * distance + offset;
+            _cameraTransform.Position = _lastLookAtPoint + _cameraOffset;
+            _shouldResetVelocity = true;
+#if PAL3A
+            ApplyLegacyPositionLock(_lastLookAtPoint + offset);
+#endif
+        }
+
         internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
 
         internal void RestoreCheckpointView(Vector3 playerPosition, Vector3 rotation, int transformOption,
@@ -689,6 +744,50 @@ namespace Pal3.Game.Camera
 
             ApplyDefaultSettings(command.Option);
             _cameraFollowPlayer = true;
+        }
+
+        public void Execute(CameraInterpolateTransformCommand command)
+        {
+            FocusOnPlayer();
+            _cameraFollowPlayer = false;
+            CancellationToken token = StartScriptCameraMotion(synchronous: true);
+            Pal3.Instance.StartCoroutine(InterpolateTransform(command, token));
+        }
+
+        private IEnumerator InterpolateTransform(CameraInterpolateTransformCommand command, CancellationToken token)
+        {
+            _cameraAnimationsInProgress++;
+            try
+            {
+                Vector3 start = _cameraTransform.Position;
+                Vector3 end = new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
+                    command.GameBoxZPosition).ToUnityPosition();
+                Vector2 angles = GetScriptAngles();
+                float distance = _cameraOffset.magnitude;
+                float elapsed = 0;
+                do
+                {
+                    if (command.Duration > 0 && GameTimeProvider.Instance.IsPaused)
+                    {
+                        yield return null;
+                        continue;
+                    }
+
+                    float fraction = command.Duration > 0 ? Mathf.Clamp01(elapsed / command.Duration) : 1;
+                    float t = .5f * (1 - Mathf.Cos(fraction * Mathf.PI));
+                    _cameraTransform.Position = Vector3.LerpUnclamped(start, end, t);
+                    ApplyScriptAngles(Vector2.LerpUnclamped(angles, new Vector2(command.Yaw, command.Pitch), t),
+                        Mathf.LerpUnclamped(distance, command.Distance.ToUnityDistance(), t), orbit: false);
+                    if (fraction >= 1)
+                        break;
+                    yield return null;
+                    elapsed += GameTimeProvider.Instance.DeltaTime;
+                } while (!token.IsCancellationRequested);
+            }
+            finally
+            {
+                _cameraAnimationsInProgress--;
+            }
         }
 
         public void Execute(CameraSetTransformCommand command)
@@ -792,6 +891,9 @@ namespace Pal3.Game.Camera
 #if PAL3A
                 HorizontalDirection = HorizontalDirectionConstraint,
                 RestoreDirection = _restoreLookDirectionAfterConstraint,
+                LegacyConstraintPosition = _legacyConstraintPosition,
+                LegacyPositionArgument = _legacyPositionArgument,
+                LegacyPositionLocked = _legacyPositionLocked,
 #endif
             });
         }
@@ -843,6 +945,9 @@ namespace Pal3.Game.Camera
 #if PAL3A
                 HorizontalDirectionConstraint = state.HorizontalDirection;
                 _restoreLookDirectionAfterConstraint = state.RestoreDirection;
+                _legacyConstraintPosition = state.LegacyConstraintPosition;
+                _legacyPositionArgument = state.LegacyPositionArgument;
+                _legacyPositionLocked = state.LegacyPositionLocked;
 #endif
             }
         }
@@ -858,7 +963,7 @@ namespace Pal3.Game.Camera
         {
 #if PAL3
             const bool synchronous = true;
-#else
+#elif PAL3A
             bool synchronous = command.Synchronous > 0;
 #endif
             StartScriptAngleAnimation(command.Yaw, command.Pitch, command.Duration, command.CurveType,
@@ -870,12 +975,16 @@ namespace Pal3.Game.Camera
         {
             Vector3 direction = new GameBoxVector3(command.X2 - command.X1, 0, command.Z2 - command.Z1).ToUnityPosition();
             if (direction.sqrMagnitude > 0.000001f)
+            {
                 HorizontalDirectionConstraint = direction.normalized;
+                _legacyConstraintPosition = direction.normalized / 20f;
+            }
             _shouldResetVelocity = true;
         }
 
         public void Execute(CameraResetHorizontalDirectionCommand command)
         {
+            _legacyConstraintPosition = Vector3.up / 20f;
             _restoreLookDirectionAfterConstraint |= HorizontalDirectionConstraint.HasValue;
             HorizontalDirectionConstraint = null;
             _shouldResetVelocity = true;
@@ -894,7 +1003,7 @@ namespace Pal3.Game.Camera
         {
 #if PAL3
             const bool synchronous = true;
-#else
+#elif PAL3A
             bool synchronous = command.Synchronous > 0;
 #endif
             StartScriptAngleAnimation(command.Yaw, command.Pitch, command.Duration, command.CurveType,
@@ -960,7 +1069,7 @@ namespace Pal3.Game.Camera
         {
 #if PAL3
             const bool synchronous = true;
-#else
+#elif PAL3A
             bool synchronous = command.Synchronous > 0;
 #endif
             CancellationToken token = StartScriptCameraMotion(synchronous);
@@ -972,7 +1081,7 @@ namespace Pal3.Game.Camera
         {
 #if PAL3
             const bool synchronous = true;
-#else
+#elif PAL3A
             bool synchronous = command.Synchronous > 0;
 #endif
             Vector3 position = new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
@@ -1029,6 +1138,7 @@ namespace Pal3.Game.Camera
 #if PAL3A
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;
+            ResetLegacyPositionLock();
 #endif
             Quaternion? initRotation = _initRotationOnSceneLoad;
             int? initTransformOption = _initTransformOptionOnSceneLoad;
@@ -1089,6 +1199,7 @@ namespace Pal3.Game.Camera
 #if PAL3A
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;
+            ResetLegacyPositionLock();
 #endif
             CancelScriptCameraMotion();
             _cameraFadeAnimationCts.Cancel();
@@ -1120,6 +1231,12 @@ namespace Pal3.Game.Camera
             float elapsed = 0f;
             while (elapsed < duration && waiter.ShouldWait())
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 float progress = 0.5f * (1f - Mathf.Cos(Mathf.PI * elapsed / duration));
                 _sceneRotation = Vector3.LerpUnclamped(from, to, progress);
                 yield return null;
@@ -1150,7 +1267,7 @@ namespace Pal3.Game.Camera
             Vector3 angle = new(command.XDegrees, command.YDegrees, command.ZDegrees);
 #if PAL3
             StartSceneRotation(angle, Vector3.zero, 5f);
-#else
+#elif PAL3A
             if (command.Inverse != 0)
                 StartSceneRotation(Vector3.zero, angle, command.Duration);
             else
@@ -1158,12 +1275,10 @@ namespace Pal3.Game.Camera
 #endif
         }
 
-#if PAL3
         public void Execute(SceneRotateWorldInverseCommand command)
         {
             StartSceneRotation(Vector3.zero, new Vector3(command.XDegrees, command.YDegrees, command.ZDegrees), 5f);
         }
-#endif
 
         public void Execute(CameraSetFieldOfViewCommand command)
         {

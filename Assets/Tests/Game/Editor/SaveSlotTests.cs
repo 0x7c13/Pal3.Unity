@@ -11,6 +11,14 @@ namespace Pal3.Game.Tests
     using System.Text;
     using NUnit.Framework;
     using State;
+#if PAL3A
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Core.DataReader.Txt;
+    using GameSystems.Task;
+    using TMPro;
+    using UnityEngine;
+#endif
 
     public sealed class SaveSlotTests
     {
@@ -390,6 +398,85 @@ namespace Pal3.Game.Tests
             Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.Read(foreign, null, null));
             Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.Read(new byte[15], null, null));
         }
+
+#if PAL3A
+        [Test]
+        public void DisposingServicesUnregistersTheTaskManager()
+        {
+            var hud = new GameObject("Disposed task HUD");
+            try
+            {
+                hud.SetActive(false);
+                var manager = new TaskManager(new TaskDefinitionFile(Array.Empty<Task>()), hud.AddComponent<TextMeshProUGUI>());
+                var registry = Command.CommandExecutorRegistry<Core.Command.ICommand>.Instance;
+                Assert.That(registry.GetRegisteredExecutors<TaskOpenCommand>(), Has.Member(manager));
+                IDisposable service = manager;
+                service.Dispose();
+                Assert.That(registry.GetRegisteredExecutors<TaskOpenCommand>(), Has.No.Member(manager));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(hud); }
+        }
+
+        [Test]
+        public void MainTaskObjectiveProgressSurvivesStructuredSave()
+        {
+            var hud = new GameObject("Test objective HUD");
+            TaskManager tasks = null;
+            try
+            {
+                hud.SetActive(false);
+                var text = hud.AddComponent<TextMeshProUGUI>();
+                var definitions = new TaskDefinitionFile(new[]
+                {
+                    new Task { Id = "first", Type = "0", Description = "First objective" },
+                    new Task { Id = "second", Type = "0", Description = "Second objective" },
+                    new Task { Id = "side", Type = "1", Description = "Side objective" },
+                });
+
+                tasks = new TaskManager(definitions, text);
+                tasks.Execute(new TaskOpenCommand("first"));
+                tasks.Execute(new TaskOpenCommand("second"));
+                tasks.Execute(new TaskOpenCommand("side"));
+                tasks.Execute(new TaskOpenCommand("unknown"));
+                Assert.That(text.text, Is.EqualTo("Second objective"));
+                tasks.Execute(new TaskCompleteCommand("side"));
+                Assert.That(text.text, Is.EqualTo("Second objective"));
+                tasks.Execute(new TaskOpenCommand("first"));
+                Assert.That(text.text, Is.EqualTo("First objective"));
+
+                var snapshot = new GameSaveSnapshot
+                {
+                    City = "test",
+                    Scene = "test",
+                    OpenedTasks = tasks.GetOpenedTaskIds(),
+                    CompletedTasks = tasks.GetCompletedTaskIds(),
+                };
+                var store = new SaveSlotStore(_root);
+                store.Write(1, snapshot, IsCurrentVariant);
+
+                tasks.Execute(new ResetGameStateCommand());
+                Assert.That(text.text, Is.Empty);
+                Assert.That(tasks.GetOpenedTaskIds(), Is.Empty);
+                Assert.That(tasks.GetCompletedTaskIds(), Is.Empty);
+                var restored = new SaveSlotStore(_root).Read(1, IsCurrentVariant).Snapshot;
+                Assert.That(restored.OpenedTasks, Is.EqualTo(new[] { "second", "unknown", "first" }));
+
+                tasks.RestoreTasks(restored.OpenedTasks, restored.CompletedTasks);
+                Assert.That(text.text, Is.EqualTo("First objective"));
+                Assert.That(tasks.GetCompletedTaskIds(), Is.EqualTo(new[] { "side" }));
+                tasks.Execute(new TaskCompleteCommand("first"));
+                Assert.That(text.text, Is.EqualTo("Second objective"));
+                tasks.Execute(new TaskCompleteCommand("second"));
+                Assert.That(text.text, Is.Empty);
+                Assert.That(tasks.GetOpenedTaskIds(), Is.EqualTo(new[] { "unknown" }));
+            }
+            finally
+            {
+                tasks?.Dispose();
+                UnityEngine.Object.DestroyImmediate(hud);
+            }
+        }
+#endif
 
         private static bool IsCurrentVariant(GameSaveSnapshot snapshot) =>
             snapshot.Game == GameSaveSnapshot.CurrentGame && snapshot.Version == GameSaveSnapshot.CurrentVersion;

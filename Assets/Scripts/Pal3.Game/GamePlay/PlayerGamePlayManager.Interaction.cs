@@ -19,6 +19,7 @@ namespace Pal3.Game.GamePlay
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Logging;
+    using Engine.Services;
     using Scene;
     using Scene.SceneObjects;
     using Script;
@@ -89,6 +90,10 @@ namespace Pal3.Game.GamePlay
             }
 
             SceneObject sceneObject = currentScene.GetSceneObject(command.SceneObjectId);
+#if PAL3A
+            if (sceneObject.ObjectInfo.Type is SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch)
+                return;
+#endif
             if (_gameStateManager.GetCurrentState() == GameState.Combat)
             {
                 // Automatic triggers can already be committed to this interaction.
@@ -301,14 +306,13 @@ namespace Pal3.Game.GamePlay
                 actionController.PerformAction(actionController.GetCurrentAction(), false, 1);
             }
 
-            // Run dialogue script
-            Pal3.Instance.Execute(new ScriptExecuteCommand((int)targetActor.GetScriptId()));
-
-            // Wait until the dialogue script is finished
-            using (var completion = new WaitUntilScriptFinished(PalScriptType.Scene, targetActor.GetScriptId()))
+            uint scriptId = targetActor.GetScriptId();
+            using (var completion = ServiceLocator.Instance.Get<ScriptManager>().StartInteractionScript(scriptId))
             {
-                yield return completion;
-                if (completion.IsCanceled || actorGameEntity.IsNullOrDisposed()) yield break;
+                if (completion != null)
+                    yield return completion;
+                if (completion is { IsCanceled: true } || actorGameEntity.IsNullOrDisposed())
+                    yield break;
             }
 
             // Resume current path follow movement of the interacting actor

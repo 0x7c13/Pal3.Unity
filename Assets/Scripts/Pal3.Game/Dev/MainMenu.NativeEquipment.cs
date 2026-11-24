@@ -1,0 +1,661 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Dev
+{
+    using System;
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Text;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+    using GameSystems.Battle;
+    using GameSystems.Team;
+    using global::Pal3.Battle;
+    using TMPro;
+    using UI.NativeMenus;
+    using UnityEngine;
+    using UnityEngine.UI;
+
+    public sealed partial class MainMenu
+    {
+        private readonly struct NativeEquipTabSpec
+        {
+            public readonly EquipmentSlot Slot;
+            public readonly string Label;
+            public readonly string ArtPrefix;
+            public readonly string ActiveArtPath;
+            public readonly string WordArtPath;
+            public readonly float X;
+
+            public NativeEquipTabSpec(EquipmentSlot slot, string label, string artPrefix,
+                string activeArtPath, string wordArtPath, float x)
+            {
+                Slot = slot;
+                Label = label;
+                ArtPrefix = artPrefix;
+                ActiveArtPath = activeArtPath;
+                WordArtPath = wordArtPath;
+                X = x;
+            }
+        }
+
+#if PAL3
+        private static readonly NativeEquipTabSpec[] NativeEquipTabs =
+        {
+            new NativeEquipTabSpec(EquipmentSlot.Weapon, "武器", @"ui\GameMainUI\Equip\Weapon", @"ui\GameMainUI\Equip\Weapon2.tga", @"ui\GameMainUI\Communal\wq_word.tga", 266f),
+            new NativeEquipTabSpec(EquipmentSlot.Clothing, "防具", @"ui\GameMainUI\Equip\Cloth", @"ui\GameMainUI\Equip\Cloth2.tga", @"ui\GameMainUI\Communal\fj_word.tga", 332f),
+            new NativeEquipTabSpec(EquipmentSlot.Hat, "头戴", @"ui\GameMainUI\Equip\Hat", @"ui\GameMainUI\Equip\Hat2.tga", @"ui\GameMainUI\Communal\tb_word.tga", 398f),
+            new NativeEquipTabSpec(EquipmentSlot.Shoes, "足履", @"ui\GameMainUI\Equip\Shoes", @"ui\GameMainUI\Equip\Shoes2.tga", @"ui\GameMainUI\Communal\jb_word.tga", 464f),
+            new NativeEquipTabSpec(EquipmentSlot.Accessory1, "佩戴", @"ui\GameMainUI\Equip\Adorn", @"ui\GameMainUI\Equip\Adorn2.tga", @"ui\GameMainUI\Communal\Adorn_word.tga", 529f),
+        };
+#elif PAL3A
+        private static readonly NativeEquipTabSpec[] NativeEquipTabs =
+        {
+            new NativeEquipTabSpec(EquipmentSlot.Weapon, "武器", @"ui\gamemainui\equip\weapon", @"ui\gamemainui\equip\weapon2.tga", @"ui\gamemainui\communal\wz_wq.tga", 271f),
+            new NativeEquipTabSpec(EquipmentSlot.Clothing, "防具", @"ui\gamemainui\equip\cloth", @"ui\gamemainui\equip\cloth2.tga", @"ui\gamemainui\communal\wz_fj.tga", 337f),
+            new NativeEquipTabSpec(EquipmentSlot.Hat, "头戴", @"ui\gamemainui\equip\hat", @"ui\gamemainui\equip\hat2.tga", @"ui\gamemainui\communal\wz_tb.tga", 403f),
+            new NativeEquipTabSpec(EquipmentSlot.Shoes, "足履", @"ui\gamemainui\equip\shoes", @"ui\gamemainui\equip\shoes2.tga", @"ui\gamemainui\communal\wz_jb.tga", 469f),
+            new NativeEquipTabSpec(EquipmentSlot.Accessory1, "佩戴", @"ui\gamemainui\equip\adorn", @"ui\gamemainui\equip\adorn2.tga", @"ui\gamemainui\communal\wz_pd.tga", 535f),
+        };
+#endif
+
+        private static readonly string[] NativeEquipSlotIcons =
+        {
+            @"ui\GameMainUI\Equip\WeaponIcon.tga",
+            @"ui\GameMainUI\Equip\HatIcon.tga",
+            @"ui\GameMainUI\Equip\ClothIcon.tga",
+            @"ui\GameMainUI\Equip\ShoesIcon.tga",
+            @"ui\GameMainUI\Equip\AdornIcon.tga",
+            @"ui\GameMainUI\Equip\AdornIcon.tga",
+        };
+
+        private NativeInventorySortMode _nativeEquipSort = NativeInventorySortMode.Default;
+
+        internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int page = 0, int? selected = null)
+        {
+            if (!CheckPartyMember(actor))
+            {
+                return;
+            }
+
+            EquipmentSlot activeSlot = slot ?? EquipmentSlot.Weapon;
+            int actorId = (int)actor;
+            _nativeActor = actorId;
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+
+            NativeMenuView view = NativeBegin(NativeMenuPage.Equipment, "装备", CloseNativePartyPage);
+            DrawNativePartyRightFrame(view, @"ui\GameMainUI\Equip\Frame.tga");
+            TopAttributeLabels topStats = DrawNativeTopAttributeFrame(view, actor,
+                @"ui\GameMainUI\Communal\EquipTopFrame\TopFrameRM.tga",
+                @"ui\gamemainui\equip\topframezb.tga");
+
+            DrawNativeEquippedSlots(view, actor, activeSlot);
+
+#if PAL3
+            Rect infoRect = new Rect(10f, 125f, 232f, 414f);
+            DrawNativePicture(view, @"ui\GameMainUI\Communal\Info.tga", infoRect);
+            DrawNativePicture(view, GetNativeEquipWordArt(activeSlot), new Rect(198f, 142f, 14f, 31f), preserveAspect: true);
+
+            DrawNativePicture(view, @"ui\GameMainUI\Equip\ListFrame.tga", new Rect(251f, 125f, 334f, 394f));
+            const float tabY = 123f;
+            const float tabH = 53f;
+            const float sortY = 496f;
+            Rect scrollRect = new Rect(263f, 198f, 310f, 290f);
+            DrawNativePaperRows(view, scrollRect, @"ui\GameMainUI\Prop\List_Grid.tga", 30);
+#elif PAL3A
+            Rect infoRect = new Rect(5f, 121f, 248f, 418f);
+            DrawNativePicture(view, @"ui\gamemainui\communal\info.tga", infoRect);
+            DrawNativePicture(view, GetNativeEquipWordArt(activeSlot), new Rect(227f, 147f, 18f, 39f), preserveAspect: true);
+
+            DrawNativePicture(view, @"ui\gamemainui\communal\listframe.tga", new Rect(254f, 121f, 339f, 418f));
+            const float tabY = 117f;
+            const float tabH = 52f;
+            const float sortY = 513f;
+            Rect scrollRect = new Rect(266f, 196f, 314f, 308f);
+#endif
+
+            for (int i = 0; i < NativeEquipTabs.Length; i++)
+            {
+                NativeEquipTabSpec tab = NativeEquipTabs[i];
+                bool isCurrent = tab.Slot == activeSlot ||
+                    (tab.Slot == EquipmentSlot.Accessory1 && activeSlot == EquipmentSlot.Accessory2);
+                string art = isCurrent ? tab.ActiveArtPath : tab.ArtPrefix;
+                EquipmentSlot targetSlot = tab.Slot == EquipmentSlot.Accessory1 && activeSlot == EquipmentSlot.Accessory1
+                    ? EquipmentSlot.Accessory2
+                    : tab.Slot;
+                Button tabBtn = NativeButton(tab.Label, new Rect(tab.X, tabY, 42f, tabH), () =>
+                {
+                    PlayNativeSfx(NativeSfxOk);
+                    ShowNativeEquipment(actor, targetSlot, 0, null);
+                }, art);
+                tabBtn.gameObject.name = "EquipTab " + tab.Label;
+            }
+
+            List<KeyValuePair<int, int>> candidates = CollectNativeEquipmentCandidates(actorId, activeSlot);
+            int equippedId = _progress.GetEquipment(actorId, activeSlot);
+            int[] baseCurrent = _progress.GetCurrentAttributes(actorId);
+
+            int? selectedCandidate = null;
+            if (selected.HasValue && candidates.Any(pair => pair.Key == selected.Value))
+            {
+                selectedCandidate = selected.Value;
+            }
+            else if (candidates.Count > 0)
+            {
+                int pageIndex = Math.Clamp(page, 0, Math.Max(0, (candidates.Count - 1) / 10));
+                selectedCandidate = candidates[Math.Clamp(pageIndex * 10, 0, candidates.Count - 1)].Key;
+            }
+
+            TextMeshProUGUI colName = view.Text("EquipColName", $"候选 · {EquipmentLabels[(int)activeSlot]}",
+                new Rect(scrollRect.x + 8f, scrollRect.y - 20f, 224f, 18f), 13, NativeInk);
+            colName.alignment = TextAlignmentOptions.MidlineLeft;
+            colName.raycastTarget = false;
+
+            TextMeshProUGUI colQty = view.Text("EquipColQty", "数量",
+                new Rect(scrollRect.xMax - 64f, scrollRect.y - 20f, 56f, 18f), 13, NativeInk);
+            colQty.alignment = TextAlignmentOptions.MidlineRight;
+            colQty.raycastTarget = false;
+
+            // Left detail & live stat comparison panel.
+            float innerX = infoRect.x + 12f;
+            float innerW = infoRect.width - 24f;
+            RectTransform iconHost = view.Rect("EquipIconHost",
+                new Rect(infoRect.x + (infoRect.width - 188) * .5f, infoRect.y + 15, 188, 172));
+            TextMeshProUGUI detailName = view.Text("EquipDetailName", string.Empty,
+                new Rect(innerX, infoRect.y + 187, innerW, 22), 17, NativeLight);
+            detailName.alignment = TextAlignmentOptions.Center;
+            detailName.raycastTarget = false;
+
+#if PAL3
+            Color badgeColor = NativeInk;
+            const float descriptionOffset = 258;
+#elif PAL3A
+            Color badgeColor = NativeLight;
+            const float descriptionOffset = 268;
+#endif
+            TextMeshProUGUI detailBadge = view.Text("EquipDetailBadge", string.Empty,
+                new Rect(innerX, infoRect.y + 211, innerW, 20), 13, badgeColor);
+            detailBadge.alignment = TextAlignmentOptions.Center;
+            detailBadge.raycastTarget = false;
+
+            TextMeshProUGUI detailDesc = NativeDescription("EquipDetailDesc",
+                new Rect(innerX, infoRect.y + descriptionOffset, innerW, 68), 14, out ScrollRect descriptionScroll);
+
+            string deltaText = string.Empty;
+
+            Button equipActionButton = null;
+            Button unequipActionButton = null;
+            var rowHighlights = new Dictionary<int, Image>();
+            int? shownModel = null;
+            bool showingUnequipPreview = false;
+
+            void ApplyPreview(int? candidateId, bool lockSelection, bool previewUnequip = false)
+            {
+                showingUnequipPreview = previewUnequip;
+                if (lockSelection)
+                {
+                    selectedCandidate = candidateId;
+                }
+
+                foreach (KeyValuePair<int, Image> pair in rowHighlights)
+                {
+                    pair.Value.enabled = selectedCandidate.HasValue && pair.Key == selectedCandidate.Value;
+                }
+
+                int compareTargetId = previewUnequip ? 0 : (candidateId ?? selectedCandidate ?? equippedId);
+                bool comparingChange = previewUnequip || (candidateId ?? selectedCandidate).HasValue;
+                int[] deltas = comparingChange
+                    ? ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, compareTargetId)
+                    : new int[12];
+
+                UpdateTopAttributeComparison(topStats, baseCurrent, deltas);
+
+                int showItemId = previewUnequip ? equippedId : (candidateId ?? selectedCandidate ?? equippedId);
+                if (showItemId != 0 && _inventory.TryGetItemInfo(showItemId, out GameItemInfo item))
+                {
+                    if (shownModel != showItemId)
+                    {
+                        ClearNativeChildren(iconHost);
+                        NativeItemIcon(showItemId, new Rect(0, 0, 188, 172), iconHost);
+                        shownModel = showItemId;
+                    }
+                    detailName.text = item.Name;
+                    if (previewUnequip)
+                    {
+                        detailBadge.text = $"卸下预览 · {EquipmentLabels[(int)activeSlot]}";
+                    }
+                    else if ((candidateId ?? selectedCandidate).HasValue)
+                    {
+                        detailBadge.text = $"候选装备 · 持有 {_inventory.GetQuantity(showItemId)}";
+                    }
+                    else
+                    {
+                        detailBadge.text = $"当前已装备 · {EquipmentLabels[(int)activeSlot]}";
+                    }
+
+                    detailDesc.text = FormatNativeDescription(item.Description);
+                    int[] displayedBonuses = comparingChange ? deltas
+                        : ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, 0).Select(value => -value).ToArray();
+                    deltaText = BuildNativeEquipmentBonusText(item, displayedBonuses);
+                }
+                else
+                {
+                    ClearNativeChildren(iconHost);
+                    shownModel = null;
+                    detailName.text = $"{EquipmentLabels[(int)activeSlot]}：空";
+                    detailBadge.text = "当前未穿戴装备";
+                    detailDesc.text = candidates.Count > 0
+                        ? "悬停或点选右侧列表预览属性变化，点击“装备”按钮穿戴。"
+                        : "背包中没有此部位可穿戴的装备。";
+                    deltaText = string.Empty;
+                }
+
+                detailDesc.text += "\n" + deltaText;
+                ResizeNativeDescription(detailDesc, descriptionScroll);
+
+                if (equipActionButton != null)
+                {
+                    bool enabled = selectedCandidate.HasValue;
+                    if (equipActionButton.interactable != enabled)
+                    {
+                        equipActionButton.interactable = enabled;
+                        view.RefreshNavigation();
+                    }
+                }
+
+                if (unequipActionButton != null)
+                {
+                    unequipActionButton.interactable = equippedId != 0;
+                }
+            }
+
+            void PerformEquip(int itemId)
+            {
+                if (!CheckPartyMember(actor))
+                {
+                    return;
+                }
+
+                if (_progress.TryEquip(actorId, activeSlot, itemId))
+                {
+                    PlayNativeSfx(NativeSfxEquip);
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand(itemId == 0
+                        ? $"已卸下{EquipmentLabels[(int)activeSlot]}"
+                        : $"已装备{ItemName(itemId)}"));
+                }
+                else
+                {
+                    PlayNativeSfx(NativeSfxError);
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand("未能更换装备"));
+                }
+
+                ShowNativeEquipment(actor, activeSlot, page, null);
+            }
+
+            float btnHalfW = (innerW - 8f) * 0.5f;
+            equipActionButton = NativeButton("装备",
+                new Rect(innerX, infoRect.yMax - 74f, btnHalfW, 28f),
+                () =>
+                {
+                    if (selectedCandidate.HasValue)
+                    {
+                        PerformEquip(selectedCandidate.Value);
+                    }
+                }, enabled: selectedCandidate.HasValue);
+
+            unequipActionButton = NativeButton("卸下",
+                new Rect(innerX + btnHalfW + 8f, infoRect.yMax - 74f, btnHalfW, 28f),
+                () =>
+                {
+                    if (equippedId != 0)
+                    {
+                        PerformEquip(0);
+                    }
+                }, enabled: equippedId != 0);
+            bool CanRestoreSelectedPreview() =>
+                showingUnequipPreview && unequipActionButton != null && unequipActionButton.IsInteractable();
+
+            void RestoreSelectedPreview()
+            {
+                if (CanRestoreSelectedPreview())
+                    ApplyPreview(null, lockSelection: false);
+            }
+
+            IEnumerator RestoreSelectedPreviewAfterFocusChange()
+            {
+                // Layout changes can hide the scrollbar that is receiving focus.
+                yield return null;
+                if (CanRestoreSelectedPreview() && _eventSystem.currentSelectedGameObject != unequipActionButton.gameObject)
+                    ApplyPreview(null, lockSelection: false);
+            }
+
+            void OnUnequipDeselect()
+            {
+                if (CanRestoreSelectedPreview())
+                    Pal3.Instance.StartCoroutine(RestoreSelectedPreviewAfterFocusChange());
+            }
+
+            AttachNativeRowHook(equipActionButton.gameObject, () => ApplyPreview(null, lockSelection: false));
+            AttachNativeRowHook(unequipActionButton.gameObject, () =>
+            {
+                if (equippedId != 0)
+                {
+                    ApplyPreview(null, lockSelection: false, previewUnequip: true);
+                }
+            }, onHoverExit: RestoreSelectedPreview, onDeselect: OnUnequipDeselect);
+
+            NativeButton("填补空装备栏",
+                new Rect(innerX, infoRect.yMax - 35f, innerW, 28f),
+                () =>
+                {
+                    if (!CheckPartyMember(actor))
+                    {
+                        return;
+                    }
+
+                    int filled = _progress.FillEmptyEquipmentSlots(actorId);
+                    if (filled == 0)
+                    {
+                        PlayNativeSfx(NativeSfxError);
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand("没有可填补的装备栏"));
+                    }
+                    else
+                    {
+                        PlayNativeSfx(NativeSfxEquip);
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand($"已填补 {filled} 个装备栏"));
+                    }
+
+                    ShowNativeEquipment(actor, activeSlot, page, null);
+                });
+
+            // Optional X / Gamepad West unequip shortcut.
+            AttachNativeWestKeyHandler(view.Content, () =>
+            {
+                if (equippedId != 0)
+                {
+                    PerformEquip(0);
+                }
+                else
+                {
+                    PlayNativeSfx(NativeSfxError);
+                }
+            });
+
+            const float rowHeight = 28f;
+            const float rowStride = 30f;
+            float contentHeight = Math.Max(scrollRect.height, candidates.Count * rowStride + 4f);
+            ScrollRect scroll = view.Scroll("EquipScroll", scrollRect, contentHeight);
+            float rowWidth = Math.Max(140f, scroll.content.sizeDelta.x - 2f);
+
+            Button preferred = null;
+            if (candidates.Count == 0)
+            {
+                TextMeshProUGUI empty = view.Text("EmptyEquipList", "背包里没有可穿戴的物品",
+                    new Rect(12f, 24f, rowWidth - 24f, 28f), 15, NativeMutedInk, scroll.content);
+                empty.alignment = TextAlignmentOptions.Center;
+                empty.raycastTarget = false;
+            }
+            else
+            {
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    int itemId = candidates[i].Key;
+                    int count = candidates[i].Value;
+                    float rowY = i * rowStride;
+
+                    // Click/Tap/Gamepad-A selects and updates comparison; explicit Equip button or mouse double-click equips.
+                    Button row = NativeButton(string.Empty, new Rect(0f, rowY, rowWidth, rowHeight), () =>
+                    {
+                        PlayNativeSfx(NativeSfxSelect);
+                        ApplyPreview(itemId, lockSelection: true);
+                    }, @"ui\GameMainUI\Equip\List_Grid.tga", parent: scroll.content);
+                    row.gameObject.name = "EquipRow " + itemId;
+
+                    Image highlight = DrawNativeSolidBox(view, "SelectHighlight",
+                        new Rect(0f, 0f, rowWidth, rowHeight), NativeRowHighlight, row.transform);
+                    highlight.enabled = selectedCandidate == itemId;
+                    rowHighlights[itemId] = highlight;
+
+                    NativeItemIcon(itemId, new Rect(4f, 2f, 24f, 24f), row.transform);
+
+                    TextMeshProUGUI nameTxt = view.Text("Name", ItemName(itemId),
+                        new Rect(34f, 0f, rowWidth - 96f, rowHeight), 15, NativeInk, row.transform);
+                    nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
+                    nameTxt.raycastTarget = false;
+
+                    TextMeshProUGUI countTxt = view.Text("Qty", $"×{count}",
+                        new Rect(rowWidth - 60f, 0f, 52f, rowHeight), 14, NativeInk, row.transform);
+                    countTxt.alignment = TextAlignmentOptions.MidlineRight;
+                    countTxt.raycastTarget = false;
+
+                    AttachNativeRowHook(row.gameObject,
+                        () => ApplyPreview(itemId, lockSelection: false),
+                        onSelect: () => ApplyPreview(itemId, lockSelection: true),
+                        onHoverExit: () => ApplyPreview(null, lockSelection: false),
+                        onMouseDoubleClick: () => PerformEquip(itemId));
+
+                    if (selectedCandidate == itemId || preferred == null)
+                    {
+                        preferred = row;
+                    }
+                }
+            }
+
+            if (candidates.Count > 10 && page > 0)
+            {
+                float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
+                float offset = Math.Clamp(page * 10 * rowStride, 0f, maxScroll);
+                scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
+            }
+
+            DrawNativeEquipSortButtons(view, sortY, actor, activeSlot, page, () => selectedCandidate);
+            ApplyPreview(selectedCandidate, lockSelection: false);
+
+            DrawNativePartySidebar(view, team, actor, nextActor =>
+            {
+                PlayNativeSfx(NativeSfxOk);
+                ShowNativeEquipment(nextActor, activeSlot, 0, null);
+            });
+            WireNativeActorCycle(team, actor, nextActor => ShowNativeEquipment(nextActor, activeSlot, 0, null));
+
+            NativeComplete(preferred ?? equipActionButton);
+        }
+
+        private void DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor, EquipmentSlot activeSlot)
+        {
+            int actorId = (int)actor;
+            for (int i = 0; i < 6; i++)
+            {
+                EquipmentSlot slot = (EquipmentSlot)i;
+                int column = i / 3;
+                int row = i % 3;
+                float x = 338f + column * 124f;
+                float y = 8f + row * 36f;
+                Rect bounds = new Rect(x, y, 120f, 32f);
+
+                int equippedId = _progress.GetEquipment(actorId, slot);
+                string art = slot == activeSlot
+                    ? @"ui\GameMainUI\Equip\Equip_Ctrl2.tga"
+                    : @"ui\GameMainUI\Equip\Equip_Ctrl";
+
+                Button slotBtn = NativeButton(string.Empty, bounds, () =>
+                {
+                    PlayNativeSfx(NativeSfxOk);
+                    ShowNativeEquipment(actor, slot, 0, null);
+                }, art);
+                slotBtn.gameObject.name = "EquipSlot " + EquipmentLabels[i];
+
+                if (slot == activeSlot)
+                {
+                    DrawNativeOutline(view, new Rect(0f, 0f, bounds.width, bounds.height),
+                        NativeGoldBorder, 2f, slotBtn.transform);
+                }
+
+                DrawNativePicture(view, NativeEquipSlotIcons[i], new Rect(6f, 6f, 20f, 20f),
+                    slotBtn.transform, preserveAspect: true);
+
+                string equippedName = equippedId != 0 ? ItemName(equippedId) : $"{EquipmentLabels[i]}:空";
+                TextMeshProUGUI label = view.Text("SlotLabel", equippedName,
+                    new Rect(28f, 0f, 88f, 32f), 12,
+                    equippedId != 0 ? NativeInk : NativeMutedInk, slotBtn.transform);
+                label.alignment = TextAlignmentOptions.MidlineLeft;
+                label.raycastTarget = false;
+            }
+        }
+
+        private void DrawNativeEquipSortButtons(NativeMenuView view, float sortY, PlayerActorId actor,
+            EquipmentSlot activeSlot, int page, Func<int?> currentSelected)
+        {
+            var sortSpecs = new[]
+            {
+                (NativeInventorySortMode.Default, "默认排序", @"ui\GameMainUI\Communal\SortUse", 269f),
+                (NativeInventorySortMode.Price, "价格排序", @"ui\GameMainUI\Communal\SortPrice", 374f),
+                (NativeInventorySortMode.Function, "属性排序", @"ui\GameMainUI\Communal\SortFunc", 479f),
+            };
+
+            foreach ((NativeInventorySortMode mode, string label, string art, float x) in sortSpecs)
+            {
+                NativeInventorySortMode targetMode = mode;
+                string artPath = _nativeEquipSort == mode ? art + "2.tga" : art;
+                Button btn = NativeButton(label, new Rect(x, sortY, 93f, 20f), () =>
+                {
+                    PlayNativeSfx(NativeSfxOk);
+                    _nativeEquipSort = targetMode;
+                    ShowNativeEquipment(actor, activeSlot, page, currentSelected());
+                }, artPath);
+                btn.gameObject.name = "EquipSort " + label;
+            }
+        }
+
+        private List<KeyValuePair<int, int>> CollectNativeEquipmentCandidates(int actorId, EquipmentSlot slot)
+        {
+            var list = _inventory.GetAllItems()
+                .Where(pair => pair.Value > 0 && _progress.CanEquip(actorId, slot, pair.Key))
+                .ToList();
+
+            return _nativeEquipSort switch
+            {
+                NativeInventorySortMode.Price => list
+                    .OrderByDescending(pair => _inventory.TryGetItemInfo(pair.Key, out GameItemInfo info) ? info.Price : 0)
+                    .ThenBy(pair => pair.Key)
+                    .ToList(),
+                NativeInventorySortMode.Function => list
+                    .OrderByDescending(pair => ScoreNativeEquipment(actorId, slot, pair.Key))
+                    .ThenBy(pair => pair.Key)
+                    .ToList(),
+                _ => list,
+            };
+        }
+
+        private int ScoreNativeEquipment(int actorId, EquipmentSlot slot, int itemId)
+        {
+            int[] contribution = _progress.PreviewEquipmentAttributes(actorId, slot, itemId);
+            return contribution[3] * 3 + contribution[4] * 3 + contribution[5] * 2 + contribution[6] * 2 +
+                contribution[7] + contribution[8] + contribution[9] + contribution[10] + contribution[11];
+        }
+
+        private int[] ComputeNativeEquipmentDeltas(int actorId, EquipmentSlot slot, int currentItemId, int candidateItemId)
+        {
+            int[] current = _progress.GetCurrentAttributes(actorId);
+            int[] preview = _progress.PreviewEquipmentAttributes(actorId, slot, candidateItemId);
+            int[] currentMaximum = _progress.GetMaximumAttributes(actorId);
+            int[] previewMaximum = _progress.PreviewEquipmentMaximumAttributes(actorId, slot, candidateItemId);
+            return preview.Select((value, index) => index < 3
+                ? previewMaximum[index] - currentMaximum[index]
+                : value - current[index]).ToArray();
+        }
+
+        private static void UpdateTopAttributeComparison(TopAttributeLabels labels, int[] current, int[] deltas)
+        {
+            ApplyStatLabel(labels.Attack, "武", current[3], deltas[3]);
+            ApplyStatLabel(labels.Defense, "防", current[4], deltas[4]);
+            ApplyStatLabel(labels.Speed, "速", current[5], deltas[5]);
+            ApplyStatLabel(labels.Luck, "运", current[6], deltas[6]);
+            ApplyStatLabel(labels.Water, "水", current[7], deltas[7]);
+            ApplyStatLabel(labels.Fire, "火", current[8], deltas[8]);
+            ApplyStatLabel(labels.Wind, "风", current[9], deltas[9]);
+            ApplyStatLabel(labels.Thunder, "雷", current[10], deltas[10]);
+            ApplyStatLabel(labels.Earth, "土", current[11], deltas[11]);
+        }
+
+        private static void ApplyStatLabel(TextMeshProUGUI label, string prefix, int baseValue, int delta)
+        {
+            if (label == null)
+            {
+                return;
+            }
+
+            if (delta > 0)
+            {
+                label.text = $"{prefix} {baseValue + delta} (+{delta})";
+                label.color = NativeStatUp;
+            }
+            else if (delta < 0)
+            {
+                label.text = $"{prefix} {Math.Max(0, baseValue + delta)} ({delta})";
+                label.color = NativeStatDown;
+            }
+            else
+            {
+                label.text = $"{prefix} {baseValue}";
+                label.color = NativeInk;
+            }
+        }
+
+        private static string BuildNativeEquipmentBonusText(GameItemInfo item, int[] deltas)
+        {
+            var sb = new StringBuilder();
+            string[] names = { "精", "气", "神", "武", "防", "速", "运", "水", "火", "风", "雷", "土" };
+            for (int i = 0; i < 12; i++)
+            {
+                if (deltas[i] != 0)
+                {
+                    string sign = deltas[i] > 0 ? "+" : string.Empty;
+                    sb.Append($"{names[i]}{sign}{deltas[i]} ");
+                }
+            }
+
+            if (item.SpSavingPercentage > 0)
+            {
+                sb.Append($"气耗-{item.SpSavingPercentage}% ");
+            }
+
+            if (item.MpSavingPercentage > 0)
+            {
+                sb.Append($"神耗-{item.MpSavingPercentage}% ");
+            }
+
+            if (item.CriticalAttackAmplifyPercentage > 0)
+            {
+                sb.Append($"暴击+{item.CriticalAttackAmplifyPercentage}% ");
+            }
+
+            if (item.AttackHitCount > 1)
+            {
+                sb.Append($"连击×{item.AttackHitCount} ");
+            }
+
+            string result = sb.ToString().Trim();
+            return string.IsNullOrEmpty(result) ? "无属性变化" : result;
+        }
+
+        private static string GetNativeEquipWordArt(EquipmentSlot slot)
+        {
+            foreach (NativeEquipTabSpec tab in NativeEquipTabs)
+            {
+                if (tab.Slot == slot || (tab.Slot == EquipmentSlot.Accessory1 && slot == EquipmentSlot.Accessory2))
+                {
+                    return tab.WordArtPath;
+                }
+            }
+
+            return NativeEquipTabs[0].WordArtPath;
+        }
+    }
+}

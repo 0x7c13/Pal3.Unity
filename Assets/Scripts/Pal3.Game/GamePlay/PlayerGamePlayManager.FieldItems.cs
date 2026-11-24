@@ -24,6 +24,7 @@ namespace Pal3.Game.GamePlay
     using System.Linq;
     using Core.Command.SceCommands;
     using Engine.Core.Implementation;
+    using Engine.Coroutine;
     using Scene.SceneObjects;
 #endif
 
@@ -481,7 +482,7 @@ namespace Pal3.Game.GamePlay
                 Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
                 GameBoxVector3 focus = position.ToGameBoxPosition();
                 Pal3.Instance.Execute(new CameraFocusOnPositionCommand(focus.X, focus.Y, focus.Z));
-                yield return new WaitForSeconds(1f);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(1f);
             }
             finally
             {

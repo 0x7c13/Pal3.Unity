@@ -1,9 +1,7 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
-
-#if PAL3
 
 namespace Pal3.Game.Actor.Controllers
 {
@@ -44,11 +42,16 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(LongKuiSwitchModeCommand command)
         {
-            _currentMode = command.Mode;
+            _currentMode = command.Mode == 0 ? 0 : 1;
 
+#if PAL3
             _actor.ChangeName(command.Mode == 0 ?
                 ActorConstants.LongKuiBlueModeActorName :
                 ActorConstants.LongKuiRedModeActorName);
+#elif PAL3A
+            // The released PAL3A handler still changes actor 4 between these legacy models.
+            _actor.ChangeName(command.Mode == 0 ? "105" : "106");
+#endif
 
             if (_actor.IsActive)
             {
@@ -57,5 +60,3 @@ namespace Pal3.Game.Actor.Controllers
         }
     }
 }
-
-#endif

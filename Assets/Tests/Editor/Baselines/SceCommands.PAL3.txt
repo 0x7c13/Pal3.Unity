@@ -1,6 +1,7 @@
 001|0000|ScriptRunnerWaitUntilTimeCommand|Time:Single
 002|0000|ScriptRunnerChangeExecutionModeCommand|Mode:Int32
 003|0000|ScriptRunnerGotoCommand|Offset:Int32
+004|0000|ScriptRunnerClearConditionCommand|
 005|0000|ScriptRunnerSetOperatorCommand|OperatorType:Int32
 006|0001|ScriptEvaluateVarIsGreaterThanCommand|Variable:UInt16,Value:Int32
 007|0001|ScriptEvaluateVarIsLessThanCommand|Variable:UInt16,Value:Int32
@@ -12,8 +13,10 @@
 012|0000|ScriptRunnerGotoIfNotCommand|Offset:Int32
 013|0001|ScriptVarSetValueCommand|Variable:UInt16,Value:Int32
 014|0001|ScriptVarAddValueCommand|Variable:UInt16,Value:Int32
+015|0001|ScriptVarSubtractValueCommand|Variable:UInt16,Value:Int32
 016|0000|ScriptExecuteCommand|ScriptId:Int32
 017|0001|ScriptVarSetRandomValueCommand|Variable:UInt16,MaxExclusiveValue:Int32
+018|0000|ScriptRunnerInvertConditionCommand|
 019|0001|ScriptEvaluateVarIsInRangeCommand|Variable:UInt16,Min:Int32,Max:Int32
 020|0000|ActorPathToCommand|ActorId:Int32,TileXPosition:Int32,TileYPosition:Int32,Mode:Int32
 021|0000|ActorSetTilePositionCommand|ActorId:Int32,TileXPosition:Int32,TileYPosition:Int32
@@ -35,9 +38,12 @@
 037|0000|CameraSetDefaultTransformCommand|Option:Int32
 038|0000|CameraPushStateCommand|
 039|0000|CameraPopStateCommand|
+040|0001|ScriptVarSetActorAttributeCommand|Variable:UInt16,ActorId:Int32,AttributeType:Int32
 041|0000|ActorSetAttributeValueCommand|ActorId:Int32,AttributeType:Int32,Value:Int32
 042|0000|LongKuiSwitchModeCommand|Mode:Int32
 043|0000|FavorAddCommand|ActorId:Int32,ChangeAmount:Int32
+044|0000|TeamSetMembershipCommand|ActorId:Int32,IsIn:Int32
+045|0000|ActorAddAttributeValueCommand|ActorId:Int32,AttributeType:Int32,Value:Int32
 046|0000|InventoryAddItemCommand|ItemId:Int32,Count:Int32
 047|0000|InventoryRemoveItemCommand|ItemId:Int32
 048|0000|InventoryAddMoneyCommand|ChangeAmount:Int32
@@ -47,8 +53,11 @@
 052|0001|ScriptVarSetMostFavorableActorIdCommand|Variable:UInt16
 053|0001|ScriptVarSetLeastFavorableActorIdCommand|Variable:UInt16
 054|0000|ActorSetAttributeToFullCommand|ActorId:Int32,AttributeType:Int32
+060|0000|DialogueMoveWindowCommand|X:Int32,Y:Int32
+061|0000|DialogueSetFontCommand|Font:Int32
 062|0000|DialogueRenderTextCommand|DialogueText:String
 063|0000|SceneLoadCommand|SceneCityName:String,SceneName:String
+064|0000|DialogueRenderHeadTextCommand|Slot:Int32,Text:String
 065|0000|DialogueAddSelectionsCommand|Selections:Object[]
 066|0001|ScriptVarSetDialogueSelectionResultCommand|Variable:UInt16
 067|0000|DialogueRenderActorAvatarCommand|ActorId:Int32,AvatarTextureName:String,RightAligned:Int32
@@ -67,6 +76,7 @@
 081|0000|CameraFadeOutWhiteCommand|
 082|0000|CombatSetMaxRoundCommand|MaxRound:Int32
 083|0000|CombatSetUnbeatableCommand|
+084|0000|ActorEquipStorySwordCommand|Mode:Int32
 085|0000|SceneActivateObjectCommand|ObjectId:Int32,IsActive:Int32
 086|0000|UIDisplayCaptionCommand|TextureName:String,NumberOfLines:Int32
 087|0000|SceneOpenDoorCommand|ObjectId:Int32
@@ -88,6 +98,7 @@
 111|0000|PlayerLearnComposeCommand|ObjectId:Int32
 112|0000|MiniGameStartCaveExperienceCommand|
 113|0000|MiniGameStartHideFightCommand|
+114|0000|SceneRefreshAntiqueDisplayCommand|
 115|0000|PlayVideoCommand|Name:String
 116|0000|ActorChangeTextureCommand|ActorId:Int32,TextureName:String
 117|0000|SceneRotateWorldCommand|XDegrees:Int32,YDegrees:Int32,ZDegrees:Int32
@@ -102,6 +113,7 @@
 126|0004|ScriptVarSetMazeSwitchStatusCommand|SceneName:String,ObjectId:Int32,Variable:UInt16
 127|0000|MiniGameStartSailingCommand|StartSegment:Int32,EndScriptId:Int32
 128|0000|SceneRotateWorldInverseCommand|XDegrees:Int32,YDegrees:Int32,ZDegrees:Int32
+129|0000|MiniGameStartLegacySkiCommand|EndGameScriptId:Int32
 130|0003|ScriptVarDistractAnotherVarCommand|VariableA:UInt16,VariableB:UInt16
 131|0000|CombatSetNoGameOverWhenLoseCommand|
 132|0001|ScriptVarSetCombatResultCommand|Variable:UInt16
@@ -111,6 +123,7 @@
 136|0000|ActorFadeInCommand|ActorId:Int32
 137|0000|ScriptEvaluateVarIfActorInTeamCommand|ActorId:Int32
 138|0000|FeatureEnableSwordSkillCommand|Enable:Int32
+139|0000|SceneEnablePlaneFogCommand|Height:Single,Red:Int32,Green:Int32,Blue:Int32
 140|0000|EffectShowSnowCommand|Active:Int32
 141|0000|EffectSetScreenEffectCommand|Mode:Int32
 142|0000|EffectSetPositionCommand|GameBoxXPosition:Single,GameBoxYPosition:Single,GameBoxZPosition:Single
@@ -122,6 +135,7 @@
 148|0000|EffectPreLoadCommand|EffectGroupId:Int32
 149|0001|ScriptVarSetLongKuiDressIdCommand|Variable:UInt16
 150|0000|ActorLoadActionCommand|ActorId:Int32,ActionName:String
+151|0000|SceneEnableRainCommand|Enable:Int32
 152|0000|EffectShowWaterMagicCommand|Active:Int32
 153|0000|TeamSetAttributeToFullCommand|
 154|0000|NavigationBeeFlyToCommand|NavLayerIndex:Int32,TileXPosition:Int32,TileYPosition:Int32
@@ -145,7 +159,9 @@
 210|0000|ActorRotateFacingDirectionCommand|ActorId:Int32,Direction:Int32
 211|0000|TeamOpenOnSceneChangeCommand|
 212|0000|TeamCloseOnSceneChangeCommand|
+213|0000|ActorWalkInSpaceCommand|ActorId:Int32,GameBoxXPosition:Single,GameBoxYPosition:Single,GameBoxZPosition:Single
 214|0000|ActorMoveToCommand|ActorId:Int32,TileXPosition:Int32,TileYPosition:Int32,Mode:Int32
 221|0000|ActorStopActionCommand|ActorId:Int32
 250|0000|CameraFollowPlayerCommand|Follow:Int32
 251|0000|CameraFocusOnSceneObjectCommand|SceneObjectId:Int32
+360|0000|CameraInterpolateTransformCommand|Yaw:Single,Pitch:Single,Distance:Single,GameBoxXPosition:Single,GameBoxYPosition:Single,GameBoxZPosition:Single,Duration:Single

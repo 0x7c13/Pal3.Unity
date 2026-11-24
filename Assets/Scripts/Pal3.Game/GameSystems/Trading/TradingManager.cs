@@ -9,22 +9,28 @@ namespace Pal3.Game.GameSystems.Trading
     using System.Collections.Generic;
     using System.Linq;
     using Command;
-#if PAL3
     using Command.Extensions;
-#endif
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
     using Dev;
     using Inventory;
+    using UI.NativeMenus;
 
     public sealed class TradingManager : IDisposable, ICommandExecutor<UIShowDealerMenuCommand>
-#if PAL3
         , ICommandExecutor<ResetGameStateCommand>
-#endif
     {
-        private const int PageSize = 5;
+        private static readonly string[] SellCategories =
+        {
+            "全部", "恢复", "仙宝", "投掷", "装备", "其他",
+        };
+
+        private string _lastDealerScript;
+
+        internal bool HasCurrentDealer => _lastDealerScript != null;
+
+        internal void OpenCurrentDealer() => OpenShop(new UIShowDealerMenuCommand(_lastDealerScript), waitForScript: false);
 
         private readonly GameResourceProvider _resources;
         private readonly InventoryManager _inventory;
@@ -44,11 +50,17 @@ namespace Pal3.Game.GameSystems.Trading
 
         public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
 
+        public void Execute(ResetGameStateCommand command)
+        {
+            _lastDealerScript = null;
 #if PAL3
-        public void Execute(ResetGameStateCommand command) => _refusingDealer = null;
+            _refusingDealer = null;
 #endif
+        }
 
-        public void Execute(UIShowDealerMenuCommand command)
+        public void Execute(UIShowDealerMenuCommand command) => OpenShop(command, waitForScript: true);
+
+        private void OpenShop(UIShowDealerMenuCommand command, bool waitForScript)
         {
             ServiceScript shop = ServiceScript.Read(_resources, command.DealerScriptName);
             if (shop == null || shop.Stock.Count == 0)
@@ -57,6 +69,7 @@ namespace Pal3.Game.GameSystems.Trading
                 return;
             }
 
+            _lastDealerScript = command.DealerScriptName;
             MainMenu menu = _menu();
 #if PAL3
             var order = new Dictionary<int, int>();
@@ -70,15 +83,20 @@ namespace Pal3.Game.GameSystems.Trading
             {
 #if PAL3
                 ClearOrder();
+                bool refused = _refusingDealer != null;
+#elif PAL3A
+                bool refused = false;
 #endif
-                var rows = new List<(string, Action)>
-                {
-                    ("购买", Buy),
-                    ("出售", () => Browse(purchase: false, 0)),
-                };
-                if (shop.TalkScript != 0)
-                    rows.Add(("交谈", () => menu.TalkToServiceNpc(shop.TalkScript)));
-                menu.RenderServicePage(Heading("交易"), shop.Get("BeginTalk"), Leave, rows);
+                Action talk = shop.TalkScript != 0 ? () => menu.TalkToServiceNpc(shop.TalkScript) : null;
+                menu.NativeRenderTradeHome(
+                    shop.Name,
+                    shop.Get("BeginTalk"),
+                    _inventory.GetTotalMoney(),
+                    refused,
+                    Buy,
+                    () => Browse(purchase: false, category: 0, selectedId: 0, quantity: 1),
+                    talk,
+                    Leave);
             }
 
             void Buy()
@@ -90,134 +108,144 @@ namespace Pal3.Game.GameSystems.Trading
                     return;
                 }
 #endif
-                Browse(purchase: true, 0);
+                Browse(purchase: true, category: 0, selectedId: 0, quantity: 1);
             }
 
-            string Heading(string action) => $"{shop.Name}  ·  {action}  ·  {_inventory.GetTotalMoney()} 文";
-
-            void Browse(bool purchase, int page)
+            void Browse(bool purchase, int category, int selectedId, int quantity, string feedback = null)
             {
-                var items = (purchase ? shop.Stock : _inventory.GetAllItems().Select(item => item.Key))
-                    .Select(id => (Id: id, Price: GetUnitPrice(id, purchase)))
-                    .Where(offer => offer.Price.HasValue)
-                    .ToArray();
-                page = Math.Clamp(page, 0, Math.Max(0, (items.Length - 1) / PageSize));
-                var rows = new List<(string, Action)>();
-                foreach ((int id, int? price) in items.Skip(page * PageSize).Take(PageSize))
-                {
-                    _inventory.TryGetItemInfo(id, out var item);
-                    int unitPrice = price.Value;
-                    string label = $"{item.Name}  ·  {unitPrice} 文  ·  持有 {_inventory.GetQuantity(id)}";
-#if PAL3
-                    if (purchase && shop.AllowsBargaining && shop.SellsEquipment(id))
-                    {
-                        int selected = order.GetValueOrDefault(id);
-                        rows.Add(($"{label}  ·  待购 {selected}", () => SelectEquipment(id, page, Math.Max(1, selected))));
-                        continue;
-                    }
-#endif
-                    rows.Add((label, () => Quote(id, purchase, page, unitPrice, 1)));
-                }
-
-#if PAL3
-                if (purchase && order.Count != 0)
-                    rows.Add(($"结算装备  ·  {order.Values.Sum()} 件  ·  {Subtotal()} 文", () => Checkout(page)));
-#endif
-                if (items.Length == 0)
-                    rows.Add((purchase ? "暂无商品" : "没有可出售的物品", null));
-                if (page > 0)
-                    rows.Add(("上一页", () => Browse(purchase, page - 1)));
-                if ((page + 1) * PageSize < items.Length)
-                    rows.Add(("下一页", () => Browse(purchase, page + 1)));
-                menu.RenderServicePage(Heading(purchase ? "购买" : "出售"), null, Home, rows);
-            }
-
-            void Quote(int id, bool purchase, int page, int price, int quantity)
-            {
-                _inventory.TryGetItemInfo(id, out var item);
                 int money = _inventory.GetTotalMoney();
-                int maximum = purchase
-                    ? Math.Min(money / price, _inventory.GetShopPurchaseCapacity(id))
-                    : _inventory.GetQuantity(id);
-                if (!purchase && price > 0)
-                    maximum = Math.Min(maximum, (int.MaxValue - money) / price);
+                IEnumerable<int> sourceIds = purchase
+                    ? shop.Stock
+                    : _inventory.GetAllItems().Select(item => item.Key);
 
-                quantity = Math.Clamp(quantity, 1, Math.Max(1, maximum));
-                var rows = new List<(string, Action)>();
-                if (maximum > 0)
+                var offers = new List<MainMenu.NativeTradeOffer>();
+                foreach (int id in sourceIds)
                 {
-                    rows.Add(($"确认{(purchase ? "购买" : "出售")} {quantity} 件  ·  {(long)quantity * price} 文", () =>
-                    {
-                        if (!_inventory.TryTrade(id, quantity, price, purchase))
-                            Pal3.Instance.Execute(new UIDisplayNoteCommand("交易未完成，请核对钱款和数量"));
+                    int? price = GetUnitPrice(id, purchase);
+                    if (!price.HasValue || !_inventory.TryGetItemInfo(id, out var item))
+                        continue;
+                    if (!purchase && !MatchesSellCategory(item.Type, category))
+                        continue;
+
+                    int unitPrice = price.Value;
+                    int owned = _inventory.GetQuantity(id);
 #if PAL3
-                        else if (!purchase)
-                            _refusingDealer = null;
+                    bool usesCart = purchase && shop.AllowsBargaining && shop.SellsEquipment(id);
+                    int cartQty = usesCart ? order.GetValueOrDefault(id) : 0;
+                    int maximum = usesCart
+                        ? _inventory.GetShopPurchaseCapacity(id)
+                        : ComputeSingleMax(id, purchase, unitPrice, money, owned);
+#elif PAL3A
+                    bool usesCart = false;
+                    int cartQty = 0;
+                    int maximum = ComputeSingleMax(id, purchase, unitPrice, money, owned);
 #endif
-                        Browse(purchase, page);
-                    }
-                    ));
-                    if (quantity > 1)
-                        rows.Add(("减少 1", () => Quote(id, purchase, page, price, quantity - 1)));
-                    if (quantity < maximum)
-                        rows.Add(("增加 1", () => Quote(id, purchase, page, price, quantity + 1)));
-                    if (maximum > 1 && quantity != maximum)
-                        rows.Add(($"最大数量 {maximum}", () => Quote(id, purchase, page, price, maximum)));
-                }
-                else
-                {
-                    rows.Add((purchase ? "钱款不足或背包已满" : "无法出售", null));
-                }
-
-                menu.RenderServicePage(Heading(item.Name), item.Description?.Trim().Replace('$', '\n'), () => Browse(purchase, page), rows);
-            }
-
-#if PAL3
-            void SelectEquipment(int id, int page, int quantity)
-            {
-                _inventory.TryGetItemInfo(id, out var item);
-                int capacity = _inventory.GetShopPurchaseCapacity(id);
-                quantity = Math.Clamp(quantity, 1, Math.Max(1, capacity));
-                var rows = new List<(string, Action)>();
-                bool alreadySelected = order.ContainsKey(id);
-                if (capacity > 0)
-                {
-                    string action = alreadySelected ? "更新待购数量" : "加入待购";
-                    rows.Add(($"{action} {quantity} 件  ·  {(long)quantity * item.Price} 文", () =>
+                    offers.Add(new MainMenu.NativeTradeOffer
                     {
-                        if (quantity <= _inventory.GetShopPurchaseCapacity(id))
-                            order[id] = quantity;
-                        Browse(purchase: true, page);
-                    }
-                    ));
-                    if (quantity > 1)
-                        rows.Add(("减少 1", () => SelectEquipment(id, page, quantity - 1)));
-                    if (quantity < capacity)
-                        rows.Add(("增加 1", () => SelectEquipment(id, page, quantity + 1)));
-                    if (quantity != capacity)
-                        rows.Add(($"最大数量 {capacity}", () => SelectEquipment(id, page, capacity)));
-                }
-                else
-                {
-                    rows.Add(("已达到持有上限", null));
+                        ItemId = id,
+                        Name = item.Name,
+                        Type = item.Type,
+                        UnitPrice = unitPrice,
+                        Owned = owned,
+                        MaxQuantity = maximum,
+                        CartQuantity = cartQty,
+                        UsesCart = usesCart,
+                    });
                 }
 
-                if (alreadySelected)
+                MainMenu.NativeTradeOffer active = offers.FirstOrDefault(offer => offer.ItemId == selectedId)
+                    ?? offers.FirstOrDefault();
+                int activeId = active?.ItemId ?? 0;
+                int activeQty = active != null
+                    ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity))
+                    : 1;
+
+                menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
                 {
-                    rows.Add(("移除待购商品", () =>
+                    Page = NativeMenuPage.Trade,
+                    ShopName = shop.Name,
+                    Purchase = purchase,
+                    Money = money,
+                    CategoryIndex = category,
+                    Categories = purchase ? null : SellCategories,
+                    Offers = offers,
+                    SelectedItemId = activeId,
+                    Quantity = activeQty,
+#if PAL3
+                    AllowsBargaining = shop.AllowsBargaining,
+                    CartItemCount = order.Values.Sum(),
+                    CartSubtotal = order.Count != 0 ? Subtotal() : 0,
+                    UpdateCart = (id, qty) =>
+                    {
+                        int cap = _inventory.GetShopPurchaseCapacity(id);
+                        if (qty > 0 && qty <= cap)
+                            order[id] = qty;
+                        Browse(purchase: true, category, id, qty);
+                    },
+                    RemoveFromCart = id =>
                     {
                         order.Remove(id);
                         if (order.Count == 0)
                             ClearOrder();
-                        Browse(purchase: true, page);
-                    }
-                    ));
-                }
+                        Browse(purchase: true, category, id, 1);
+                    },
+                    OpenCheckout = () => Checkout(category, activeId, activeQty),
+#elif PAL3A
+                    AllowsBargaining = false,
+                    CartItemCount = 0,
+                    CartSubtotal = 0,
+#endif
+                    Feedback = feedback,
+                    SelectCategory = nextCat => Browse(purchase, nextCat, selectedId: 0, quantity: 1),
+                    SelectItem = nextId =>
+                    {
+                        int initialQty = 1;
+#if PAL3
+                        if (purchase && order.TryGetValue(nextId, out int existing) && existing > 0)
+                            initialQty = existing;
+#endif
+                        Browse(purchase, category, nextId, initialQty);
+                    },
+                    SetQuantity = nextQty => Browse(purchase, category, activeId, nextQty),
+                    CommitSingle = (id, qty) =>
+                    {
+                        int? unitPrice = GetUnitPrice(id, purchase);
+                        if (!unitPrice.HasValue)
+                        {
+                            Browse(purchase, category, id, 1);
+                            return;
+                        }
 
-                menu.RenderServicePage(Heading(item.Name), item.Description?.Trim().Replace('$', '\n'),
-                    () => Browse(purchase: true, page), rows);
+                        int currentMoney = _inventory.GetTotalMoney();
+                        int maxAllowed = ComputeSingleMax(id, purchase, unitPrice.Value, currentMoney, _inventory.GetQuantity(id));
+                        int clampedQty = Math.Clamp(qty, 1, Math.Max(1, maxAllowed));
+                        if (maxAllowed <= 0 || !_inventory.TryTrade(id, clampedQty, unitPrice.Value, purchase))
+                        {
+                            Pal3.Instance.Execute(new UIDisplayNoteCommand("交易未完成，请核对钱款和数量"));
+                        }
+#if PAL3
+                        else if (!purchase)
+                        {
+                            _refusingDealer = null;
+                        }
+#endif
+                        Browse(purchase, category, id, 1);
+                    },
+                    Back = Home,
+                });
             }
 
+            int ComputeSingleMax(int id, bool purchase, int price, int money, int owned)
+            {
+                int maximum = purchase
+                    ? Math.Min(money / price, _inventory.GetShopPurchaseCapacity(id))
+                    : owned;
+                if (!purchase && price > 0)
+                    maximum = Math.Min(maximum, (int.MaxValue - money) / price);
+                return Math.Max(0, maximum);
+            }
+
+#if PAL3
             void ClearOrder()
             {
                 order.Clear();
@@ -230,46 +258,76 @@ namespace Pal3.Game.GameSystems.Trading
             bool CanSettleOrder() => order.Count != 0 &&
                 order.All(line => line.Value <= _inventory.GetShopPurchaseCapacity(line.Key));
 
-            void Checkout(int page, string feedback = null)
+            void Checkout(int category, int selectedId, int quantity, string feedback = null)
             {
-                long subtotal = Subtotal();
-                bool canSettle = CanSettleOrder();
-                bool canPayFullPrice = canSettle && subtotal <= _inventory.GetTotalMoney();
-                var rows = new List<(string, Action)>
+                if (order.Count == 0)
                 {
-                    ($"按原价购买  ·  {subtotal} 文", canPayFullPrice ? () => BuyOrder(subtotal, shop.Get("NormalAcptTalk"), page) : null),
-                    ("议价", canSettle ? () => Bargain(page) : null),
-                    ("清空待购", () =>
-                    {
-                        ClearOrder();
-                        Browse(purchase: true, page);
-                    }),
-                };
-                if (!canSettle)
-                    feedback ??= "待购数量超出持有上限，请调整数量";
-                menu.RenderServicePage(Heading($"待购装备 {order.Values.Sum()} 件"), feedback,
-                    () => Browse(purchase: true, page), rows);
-            }
-
-            void Bargain(int page, string feedback = null)
-            {
-                long subtotal = Subtotal();
-                var rows = new List<(string, Action)>();
-                for (int fold = ServiceScript.FirstDiscount; fold <= ServiceScript.LastDiscount; fold++)
-                {
-                    int offer = fold;
-                    long amount = subtotal * offer / 10;
-                    rows.Add(($"{offer} 折  ·  {amount} 文", fold >= minimumFold ? () => MakeOffer(page, offer) : null));
+                    Browse(purchase: true, category, selectedId, quantity);
+                    return;
                 }
 
-                menu.RenderServicePage(Heading($"议价  ·  原价 {subtotal} 文"), feedback, () => Checkout(page), rows);
+                long subtotal = Subtotal();
+                bool canSettle = CanSettleOrder();
+                int money = _inventory.GetTotalMoney();
+                bool canPayFullPrice = canSettle && subtotal <= money;
+
+                var lines = new List<MainMenu.NativeTradeCartLine>();
+                foreach ((int id, int qty) in order)
+                {
+                    _inventory.TryGetItemInfo(id, out var item);
+                    int unitPrice = GetUnitPrice(id, purchase: true) ?? item.Price;
+                    lines.Add(new MainMenu.NativeTradeCartLine
+                    {
+                        ItemId = id,
+                        Name = item.Name,
+                        UnitPrice = unitPrice,
+                        Quantity = qty,
+                        Capacity = _inventory.GetShopPurchaseCapacity(id),
+                    });
+                }
+
+                if (!canSettle)
+                    feedback ??= "待购数量超出持有上限，请调整数量";
+
+                menu.NativeRenderTradeBargain(new MainMenu.NativeTradeBargainModel
+                {
+                    ShopName = shop.Name,
+                    Lines = lines,
+                    Subtotal = subtotal,
+                    Money = money,
+                    CanSettle = canSettle,
+                    CanPayFullPrice = canPayFullPrice,
+                    FirstDiscount = ServiceScript.FirstDiscount,
+                    LastDiscount = ServiceScript.LastDiscount,
+                    MinimumFold = minimumFold,
+                    Refusals = refusals,
+                    Patience = shop.Patience,
+                    Feedback = feedback,
+                    BuyFullPrice = () =>
+                    {
+                        if (!CanSettleOrder())
+                        {
+                            Checkout(category, selectedId, quantity, "待购数量超出持有上限，请调整数量");
+                            return;
+                        }
+
+                        BuyOrder(Subtotal(), shop.Get("NormalAcptTalk"), category, selectedId, quantity);
+                    },
+                    MakeOffer = fold => MakeOffer(category, selectedId, quantity, fold),
+                    ClearCart = () =>
+                    {
+                        ClearOrder();
+                        Browse(purchase: true, category, selectedId, 1);
+                    },
+                    Back = () => Browse(purchase: true, category, selectedId, quantity),
+                });
             }
 
-            void MakeOffer(int page, int fold)
+            void MakeOffer(int category, int selectedId, int quantity, int fold)
             {
                 if (fold < minimumFold || !CanSettleOrder())
                 {
-                    Checkout(page);
+                    Checkout(category, selectedId, quantity);
                     return;
                 }
 
@@ -278,7 +336,7 @@ namespace Pal3.Game.GameSystems.Trading
                 if (amount > _inventory.GetTotalMoney())
                 {
                     minimumFold = ServiceScript.FirstDiscount;
-                    Checkout(page, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足"));
+                    Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足"));
                     return;
                 }
 
@@ -287,7 +345,7 @@ namespace Pal3.Game.GameSystems.Trading
                 // The second roll runs only after failed acceptance. A failed refusal roll ends the sale.
                 if (RollProbability(acceptance))
                 {
-                    BuyOrder(amount, Response(fold, "AcptTalk"), page);
+                    BuyOrder(amount, Response(fold, "AcptTalk"), category, selectedId, quantity);
                 }
                 else if (!RollProbability(refusal))
                 {
@@ -301,27 +359,28 @@ namespace Pal3.Game.GameSystems.Trading
                     {
                         string response = Response(fold, "ForceAcptTalkto");
                         string reply = shop.GetDiscountField(fold, "ForceAcptTalkback");
-                        BuyOrder(subtotal, string.Join("\n", new[] { response, reply }.Where(text => text.Length != 0)), page);
+                        BuyOrder(subtotal, string.Join("\n", new[] { response, reply }.Where(text => text.Length != 0)),
+                            category, selectedId, quantity);
                     }
                     else
                     {
-                        Bargain(page, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足，无法按原价成交"));
+                        Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足，无法按原价成交"));
                     }
                 }
                 else
                 {
                     minimumFold = fold;
-                    Bargain(page, ShopTalk(Response(fold, "RfusTalk"), "店家拒绝了这个报价"));
+                    Checkout(category, selectedId, quantity, ShopTalk(Response(fold, "RfusTalk"), "店家拒绝了这个报价"));
                 }
             }
 
             string Response(int fold, string key) => shop.GetDiscountField(fold, key + UnityEngine.Random.Range(1, 3));
 
-            void BuyOrder(long amount, string response, int page)
+            void BuyOrder(long amount, string response, int category, int selectedId, int quantity)
             {
                 if (!_inventory.TryBuyShopOrder(order, amount))
                 {
-                    Checkout(page, "交易未完成，请核对钱款和数量");
+                    Checkout(category, selectedId, quantity, "交易未完成，请核对钱款和数量");
                     return;
                 }
 
@@ -330,7 +389,7 @@ namespace Pal3.Game.GameSystems.Trading
             }
 
             void ShowResult(string result, string response) =>
-                menu.RenderServicePage(Heading(result), response, Leave, Array.Empty<(string, Action)>());
+                menu.NativeRenderTradeResult(shop.Name, result, response, Leave);
 #endif
 
             menu.TryOpenServiceMenu(() =>
@@ -340,8 +399,19 @@ namespace Pal3.Game.GameSystems.Trading
                     _refusingDealer = null;
 #endif
                 Home();
-            });
+            }, waitForScript, page: NativeMenuPage.Trade);
         }
+
+        private static bool MatchesSellCategory(ItemType type, int category) => category switch
+        {
+            0 => true,
+            1 => type == ItemType.Healing,
+            2 => type == ItemType.Treasure,
+            3 => type == ItemType.Throwable,
+            4 => type is ItemType.Weapon or ItemType.Hat or ItemType.Cloth or ItemType.Shoes or ItemType.Wearable,
+            _ => type is not (ItemType.Healing or ItemType.Treasure or ItemType.Throwable or
+                ItemType.Weapon or ItemType.Hat or ItemType.Cloth or ItemType.Shoes or ItemType.Wearable),
+        };
 
 #if PAL3
         private static string ShopTalk(string dialogue, string fallback) =>

@@ -53,8 +53,10 @@ namespace Pal3.ResourceBrowser
         private Vector3 _center;
         private Quaternion? _cameraOrientation;
         private float? _horizontalFieldOfView;
+        private Vector2? _orthographicHalfExtents;
         private float _distance = 5;
         private Bounds? _fallbackBounds;
+        private bool _disposed;
 
         public GameObject Root
         {
@@ -135,11 +137,37 @@ namespace Pal3.ResourceBrowser
 
         private GameObject NewObject(string name, Transform parent = null)
         {
-            var go = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave };
+            var go = new GameObject(name);
+            if (!Application.isPlaying)
+            {
+                go.hideFlags = HideFlags.HideAndDontSave;
+            }
+
             SceneManager.MoveGameObjectToScene(go, _scene);
             if (parent != null)
+            {
                 go.transform.SetParent(parent, false);
+            }
+
             return go;
+        }
+
+        private static void ApplyEditorPreviewHideFlags(GameObject root)
+        {
+            // PlayMode preview objects live in a runtime scene managed by Dispose; assigning
+            // HideAndDontSave after Init triggers OnDisable and disposes GameEntityScript renderers.
+            if (Application.isPlaying || root == null)
+            {
+                return;
+            }
+
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (child.gameObject.hideFlags != HideFlags.HideAndDontSave)
+                {
+                    child.gameObject.hideFlags = HideFlags.HideAndDontSave;
+                }
+            }
         }
 
         // Composite previews share the same isolated scene, material pool and texture cache.
@@ -177,8 +205,7 @@ namespace Pal3.ResourceBrowser
                 Object.DestroyImmediate(previous.gameObject);
             }
             _renderers.Add(renderer);
-            foreach (Transform child in target.GetComponentsInChildren<Transform>(true))
-                child.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            ApplyEditorPreviewHideFlags(target);
             return renderer;
         }
 
@@ -186,6 +213,7 @@ namespace Pal3.ResourceBrowser
         {
             _cameraOrientation = null;
             _horizontalFieldOfView = null;
+            _orthographicHalfExtents = null;
             _center = target;
             _distance = Mathf.Max(0.05f, Vector3.Distance(position, target));
             Vector3 angles = Quaternion.LookRotation(target - position).eulerAngles;
@@ -209,6 +237,25 @@ namespace Pal3.ResourceBrowser
 
         public float HorizontalFieldOfView => _horizontalFieldOfView ?? Camera.VerticalToHorizontalFieldOfView(_camera.fieldOfView, _camera.aspect);
 
+        internal bool Project(Vector3 world, out Vector2 point)
+        {
+            Vector3 viewport = _camera.WorldToViewportPoint(world);
+            point = (new Vector2(viewport.x, viewport.y) - Vector2.one * .5f);
+            return viewport.z > 0 && viewport.x is >= 0 and <= 1 && viewport.y is >= 0 and <= 1;
+        }
+
+        internal bool GroundPoint(Vector2 viewport, out Vector3 point, float height = 0)
+        {
+            Ray ray = _camera.ViewportPointToRay(viewport);
+            if (new Plane(Vector3.up, new Vector3(0, height, 0)).Raycast(ray, out float distance))
+            {
+                point = ray.GetPoint(distance);
+                return true;
+            }
+            point = default;
+            return false;
+        }
+
         public void GetCamera(out Vector3 position, out Vector3 target, out float fieldOfView)
         {
             target = _center;
@@ -216,63 +263,107 @@ namespace Pal3.ResourceBrowser
             fieldOfView = _camera.fieldOfView;
         }
 
-        public void Load(ResourceEntry entry, object decoded)
+        public void Load(ResourceEntry entry, object decoded) => Load(entry, decoded, textureOverride: null);
+
+        public void Load(ResourceEntry entry, object decoded, string textureOverride)
         {
             GameObject go = NewObject(entry.Name, Root.transform);
-            var textures = new ModelTextures(this, DirectoryOf(entry.Path));
-            switch (decoded)
+            int previousRendererCount = _renderers.Count;
+            int previousSamplerCount = _samplers.Count;
+            float previousDuration = Duration;
+            try
             {
-                case PolFile pol:
-                    var poly = go.AddComponent<PolyModelRenderer>();
-                    _renderers.Add(poly);
-                    poly.Render(pol, textures, _materials, isStaticObject: true,
-                        textureFactory: new UnityTextureFactory(), animateWater: false);
-                    break;
-                case CvdFile cvd:
-                    var cvdRenderer = go.AddComponent<CvdModelRenderer>();
-                    _renderers.Add(cvdRenderer);
-                    cvdRenderer.Init(cvd, textures, _materials);
-                    Duration = Mathf.Max(Duration, cvd.AnimationDuration);
-                    _samplers.Add(t => cvdRenderer.SetCurrentTime(Mathf.Clamp(t, 0, cvd.AnimationDuration)));
-                    break;
-                case Mv3File mv3:
-                    var mv3Renderer = go.AddComponent<Mv3ModelRenderer>();
-                    _renderers.Add(mv3Renderer);
-                    mv3Renderer.Init(mv3, _materials, textures);
-                    Duration = Mathf.Max(Duration, (float)mv3.TotalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond);
-                    _samplers.Add(mv3Renderer.SampleAnimation);
-                    break;
-                case MshFile:
-                case MovFile:
-                    string directory = DirectoryOf(entry.Path);
-                    string folder = FileName(directory);
-                    string mshPath = decoded is MshFile ? entry.Path : Path.ChangeExtension(entry.Path, ".msh");
-                    if (_catalog.Find(mshPath) == null)
-                        mshPath = CombinePath(directory, folder + ".msh");
-                    string mtlPath = Path.ChangeExtension(mshPath, ".mtl");
-                    if (_catalog.Find(mtlPath) == null)
-                        mtlPath = CombinePath(directory, folder + ".mtl");
-                    var msh = decoded as MshFile ?? (MshFile)ReadDependency(mshPath);
-                    var mtl = (MtlFile)ReadDependency(mtlPath);
-                    var skeletal = go.AddComponent<SkeletalModelRenderer>();
-                    _renderers.Add(skeletal);
-                    skeletal.Init(msh, mtl, _materials, new ModelTextures(this, DirectoryOf(mtlPath)));
-                    if (decoded is MovFile mov)
-                    {
-                        Duration = mov.Duration;
-                        _samplers.Add(t => skeletal.SampleAnimation(mov, t));
-                    }
-                    break;
-                default:
-                    throw new NotSupportedException("No model preview for " + entry.Extension);
+                var textures = new ModelTextures(this, DirectoryOf(entry.Path));
+                switch (decoded)
+                {
+                    case PolFile pol:
+                        ITextureResourceProvider polyTextures = string.IsNullOrEmpty(textureOverride)
+                            ? textures
+                            : new ModelTextures(this, DirectoryOf(entry.Path), textureOverride);
+                        var poly = go.AddComponent<PolyModelRenderer>();
+                        _renderers.Add(poly);
+                        poly.Render(pol, polyTextures, _materials, isStaticObject: true,
+                            textureFactory: new UnityTextureFactory(), animateWater: false);
+                        break;
+                    case CvdFile cvd:
+                        var cvdRenderer = go.AddComponent<CvdModelRenderer>();
+                        _renderers.Add(cvdRenderer);
+                        cvdRenderer.Init(cvd, textures, _materials);
+                        Duration = Mathf.Max(Duration, cvd.AnimationDuration);
+                        _samplers.Add(t => cvdRenderer.SetCurrentTime(Mathf.Clamp(t, 0, cvd.AnimationDuration)));
+                        break;
+                    case Mv3File mv3:
+                        var mv3Renderer = go.AddComponent<Mv3ModelRenderer>();
+                        _renderers.Add(mv3Renderer);
+                        mv3Renderer.Init(mv3, _materials, textures);
+                        if (!mv3Renderer.IsInitialized)
+                        {
+                            throw new InvalidOperationException("MV3 model renderer was not initialized after Init.");
+                        }
+
+                        Duration = Mathf.Max(Duration, (float)mv3.TotalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond);
+                        _samplers.Add(mv3Renderer.SampleAnimation);
+                        break;
+                    case MshFile:
+                    case MovFile:
+                        string directory = DirectoryOf(entry.Path);
+                        string folder = FileName(directory);
+                        string mshPath = decoded is MshFile ? entry.Path : Path.ChangeExtension(entry.Path, ".msh");
+                        if (_catalog.Find(mshPath) == null)
+                        {
+                            mshPath = CombinePath(directory, folder + ".msh");
+                        }
+
+                        string mtlPath = Path.ChangeExtension(mshPath, ".mtl");
+                        if (_catalog.Find(mtlPath) == null)
+                        {
+                            mtlPath = CombinePath(directory, folder + ".mtl");
+                        }
+
+                        var msh = decoded as MshFile ?? (MshFile)ReadDependency(mshPath);
+                        var mtl = (MtlFile)ReadDependency(mtlPath);
+                        var skeletal = go.AddComponent<SkeletalModelRenderer>();
+                        _renderers.Add(skeletal);
+                        skeletal.Init(msh, mtl, _materials, new ModelTextures(this, DirectoryOf(mtlPath)));
+                        if (decoded is MovFile mov)
+                        {
+                            Duration = mov.Duration;
+                            _samplers.Add(t => skeletal.SampleAnimation(mov, t));
+                        }
+
+                        break;
+                    default:
+                        throw new NotSupportedException("No model preview for " + entry.Extension);
+                }
+
+                ApplyEditorPreviewHideFlags(go);
+                Sample(0);
+                Frame();
+                MeshFilter[] meshes = Root.GetComponentsInChildren<MeshFilter>();
+                Statistics = $"{meshes.Length} meshes · {meshes.Sum(m => m.sharedMesh != null ? m.sharedMesh.vertexCount : 0):N0} vertices · " +
+                    $"{Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Distinct().Count()} materials";
             }
-            foreach (Transform child in Root.GetComponentsInChildren<Transform>(true))
-                child.gameObject.hideFlags = HideFlags.HideAndDontSave;
-            Sample(0);
-            Frame();
-            MeshFilter[] meshes = Root.GetComponentsInChildren<MeshFilter>();
-            Statistics = $"{meshes.Length} meshes · {meshes.Sum(m => m.sharedMesh != null ? m.sharedMesh.vertexCount : 0):N0} vertices · " +
-                $"{Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Distinct().Count()} materials";
+            catch
+            {
+                for (int i = _renderers.Count - 1; i >= previousRendererCount; i--)
+                {
+                    _renderers[i].Dispose();
+                    _renderers.RemoveAt(i);
+                }
+
+                if (_samplers.Count > previousSamplerCount)
+                {
+                    _samplers.RemoveRange(previousSamplerCount, _samplers.Count - previousSamplerCount);
+                }
+
+                Duration = previousDuration;
+                if (go != null)
+                {
+                    Object.DestroyImmediate(go);
+                }
+
+                throw;
+            }
         }
 
         private object ReadDependency(string path)
@@ -368,15 +459,67 @@ namespace Pal3.ResourceBrowser
                 sample(time);
         }
 
-        public void Frame()
+        private Bounds ComputeRootBounds()
         {
-            _cameraOrientation = null;
             Renderer[] renderers = Root.GetComponentsInChildren<Renderer>();
             Bounds bounds = renderers.Length > 0 ? renderers[0].bounds : (_fallbackBounds ?? new Bounds(Vector3.zero, Vector3.one));
             foreach (Renderer renderer in renderers)
+            {
                 bounds.Encapsulate(renderer.bounds);
+            }
+
+            return bounds;
+        }
+
+        public void Frame()
+        {
+            _cameraOrientation = null;
+            _orthographicHalfExtents = null;
+            Bounds bounds = ComputeRootBounds();
             _center = bounds.center;
             _distance = Mathf.Max(0.5f, bounds.extents.magnitude / Mathf.Sin(_camera.fieldOfView * Mathf.Deg2Rad / 2) * 1.2f);
+        }
+
+        internal void SetOrbit(float yaw, float pitch)
+        {
+            _cameraOrientation = null;
+            _orthographicHalfExtents = null;
+            _orbit = new Vector2(yaw, pitch);
+        }
+
+        internal void FramePerspective(float yaw, float pitch, float aspect, float padding = 1.2f)
+        {
+            _cameraOrientation = null;
+            _orthographicHalfExtents = null;
+            _horizontalFieldOfView = null;
+            _orbit = new Vector2(yaw, pitch);
+            Bounds bounds = ComputeRootBounds();
+            _center = bounds.center;
+            float radius = Mathf.Max(0.1f, bounds.extents.magnitude);
+            float verticalHalfRadians = _camera.fieldOfView * Mathf.Deg2Rad * 0.5f;
+            float safeAspect = Mathf.Max(0.1f, aspect);
+            float horizontalHalfRadians = Mathf.Atan(Mathf.Tan(verticalHalfRadians) * safeAspect);
+            float limitingHalfRadians = Mathf.Min(verticalHalfRadians, horizontalHalfRadians);
+            _distance = Mathf.Max(0.5f, radius / Mathf.Sin(limitingHalfRadians) * padding);
+        }
+
+        internal void FrameOrthographicFront(float tiltXDegrees, float margin = 1.02f)
+        {
+            Bounds bounds = ComputeRootBounds();
+            Quaternion orientation = Quaternion.Euler(tiltXDegrees, 180f, 0f);
+            Vector3 right = orientation * Vector3.right;
+            Vector3 up = orientation * Vector3.up;
+            Vector3 extents = bounds.extents;
+            float halfWidth = Mathf.Abs(right.x) * extents.x + Mathf.Abs(right.y) * extents.y + Mathf.Abs(right.z) * extents.z;
+            float halfHeight = Mathf.Abs(up.x) * extents.x + Mathf.Abs(up.y) * extents.y + Mathf.Abs(up.z) * extents.z;
+            float safeMargin = Mathf.Max(1f, margin);
+            _center = bounds.center;
+            _distance = Mathf.Max(10f, extents.magnitude * 4f);
+            _cameraOrientation = orientation;
+            _horizontalFieldOfView = null;
+            _orthographicHalfExtents = new Vector2(
+                Mathf.Max(0.1f, halfWidth * safeMargin),
+                Mathf.Max(0.1f, halfHeight * safeMargin));
         }
 
         public void FramePoints(IEnumerable<Vector3> points)
@@ -464,6 +607,41 @@ namespace Pal3.ResourceBrowser
             GUI.DrawTexture(rect, _presented, ScaleMode.StretchToFill, false);
         }
 
+        internal void HideFromRuntimeCameras()
+        {
+            foreach (Renderer renderer in Root.GetComponentsInChildren<Renderer>(true))
+                renderer.forceRenderingOff = true;
+        }
+
+        internal RenderTexture RenderIsolated(int width, int height, Color? background = null)
+        {
+            // Runtime additive scenes share camera visibility. Keep these models hidden
+            // between explicit draws, and use an otherwise unused layer for this draw.
+            const int previewLayer = 31;
+            Renderer[] renderers = Root.GetComponentsInChildren<Renderer>(true);
+            int previousMask = _camera.cullingMask;
+            Color previousBackground = _camera.backgroundColor;
+            try
+            {
+                if (background.HasValue)
+                    _camera.backgroundColor = background.Value;
+                foreach (Transform child in Root.GetComponentsInChildren<Transform>(true))
+                    child.gameObject.layer = previewLayer;
+                foreach (Renderer renderer in renderers)
+                    renderer.forceRenderingOff = false;
+                _camera.cullingMask = 1 << previewLayer;
+                return Render(width, height);
+            }
+            finally
+            {
+                _camera.cullingMask = previousMask;
+                _camera.backgroundColor = previousBackground;
+                foreach (Renderer renderer in renderers)
+                    if (renderer != null)
+                        renderer.forceRenderingOff = true;
+            }
+        }
+
         public RenderTexture Render(int width, int height)
         {
             Vector2Int size = FrameEffect?.TargetSize(width, height) ?? new Vector2Int(width, height);
@@ -493,8 +671,20 @@ namespace Pal3.ResourceBrowser
             _camera.transform.SetPositionAndRotation(_center + orientation * new Vector3(0, 0, -_distance), orientation);
             _camera.rect = viewport;
             _camera.aspect = width / (float)height;
-            if (_horizontalFieldOfView.HasValue)
-                _camera.fieldOfView = PreviewVerticalFieldOfView(_horizontalFieldOfView.Value, _camera.aspect, ExpandReferenceFraming);
+            if (_orthographicHalfExtents.HasValue)
+            {
+                _camera.orthographic = true;
+                Vector2 half = _orthographicHalfExtents.Value;
+                _camera.orthographicSize = Mathf.Max(0.1f, Mathf.Max(half.y, half.x / Mathf.Max(0.01f, _camera.aspect)));
+            }
+            else
+            {
+                _camera.orthographic = false;
+                if (_horizontalFieldOfView.HasValue)
+                {
+                    _camera.fieldOfView = PreviewVerticalFieldOfView(_horizontalFieldOfView.Value, _camera.aspect, ExpandReferenceFraming);
+                }
+            }
         }
 
         private void EnsureTarget(int width, int height)
@@ -512,36 +702,77 @@ namespace Pal3.ResourceBrowser
 
         public void Dispose()
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             if (Root != null)
+            {
                 DisposeEffects(Root);
+            }
+
             // Capture partially initialized resources too: runtime renderers may not yet be IsInitialized.
             Mesh[] meshes = Root != null ? Root.GetComponentsInChildren<MeshFilter>().Select(m => m.sharedMesh).Where(m => m != null).Distinct().ToArray() : Array.Empty<Mesh>();
             Material[] materials = Root != null ? Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct().ToArray() : Array.Empty<Material>();
             foreach (IDisposable renderer in _renderers)
+            {
                 renderer.Dispose();
+            }
+
             _renderers.Clear();
             _samplers.Clear();
             Rendering = null;
             PostComposite = null;
             FrameEffect = null;
             if (Root != null)
+            {
                 Object.DestroyImmediate(Root);
+            }
+
+            if (_camera != null)
+            {
+                _camera.enabled = false;
+                _camera.targetTexture = null;
+                Object.DestroyImmediate(_camera.gameObject);
+            }
+
             _materials?.Dispose();
             foreach (Mesh mesh in meshes)
+            {
                 if (mesh != null)
+                {
                     Object.DestroyImmediate(mesh);
+                }
+            }
+
             foreach (Material material in materials)
+            {
                 if (material != null)
+                {
                     Object.DestroyImmediate(material);
+                }
+            }
+
             foreach (var texture in _textures.Values)
-                Object.DestroyImmediate((Texture2D)texture.texture.NativeObject);
+            {
+                if (texture.texture.NativeObject is Texture2D nativeTexture && nativeTexture != Texture2D.whiteTexture)
+                {
+                    Object.DestroyImmediate(nativeTexture);
+                }
+            }
+
             _textures.Clear();
+            _presented = null;
+            _presentedSize = default;
             if (_target != null)
             {
                 _target.Release();
                 Object.DestroyImmediate(_target);
                 _target = null;
             }
+
             ResourcePreviewScene.Close(_scene);
         }
     }

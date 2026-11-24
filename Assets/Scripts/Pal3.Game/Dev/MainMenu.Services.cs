@@ -8,15 +8,34 @@ namespace Pal3.Game.Dev
     using System;
     using System.Collections;
     using System.Collections.Generic;
+    using System.Linq;
     using Command.Extensions;
+    using Engine.Services;
+    using GameSystems.WorldMap;
     using Script;
     using Script.Waiter;
     using State;
     using UnityEngine;
+    using UI.NativeMenus;
 
     public sealed partial class MainMenu
     {
+        internal void OpenSwordTravel()
+        {
+            var map = ServiceLocator.Instance.Get<WorldMapManager>();
+            if (!map.CanTravelFromCurrentScene())
+                return;
+            CloseServiceMenu();
+            HideMenu();
+            if (_gameStateManager.TryGoToState(GameState.Gameplay))
+                map.TryOpenForPlayer();
+        }
+
         private Action _pageBack;
+        private readonly Guid _serviceStateLock = Guid.NewGuid();
+        private bool _nativeSystemMenu;
+        private bool _previousNativeSavePermission;
+        private bool _nativePartySession;
         private WaitUntilCanceled _serviceWaiter;
         private GameState _serviceReturnState;
         private WaitUntilCanceled _talkWaiter;
@@ -24,7 +43,11 @@ namespace Pal3.Game.Dev
 
         internal bool IsServiceMenuOpen => _serviceWaiter != null;
 
-        internal bool TryOpenServiceMenu(Action render)
+        internal bool HasNativeToolbarSession => !IsServiceMenuOpen || _nativePartySession;
+
+        internal bool TryOpenServiceMenu(Action render) => TryOpenServiceMenu(render, waitForScript: true);
+
+        internal bool TryOpenServiceMenu(Action render, bool waitForScript, NativeMenuPage page = NativeMenuPage.Dialog)
         {
             GameState previous = _gameStateManager.GetCurrentState();
             if (IsOpen || _talkWaiter != null || previous is not (GameState.Gameplay or GameState.Cutscene) ||
@@ -33,14 +56,17 @@ namespace Pal3.Game.Dev
                 return false;
             }
 
-            _serviceReturnState = previous;
+            _serviceReturnState = waitForScript ? previous : GameState.Gameplay;
+            _gameStateManager.AddGamePlayStateLocker(_serviceStateLock);
             _serviceWaiter = new WaitUntilCanceled();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_serviceWaiter, interruptsGroup: true));
+            if (waitForScript)
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_serviceWaiter, interruptsGroup: true));
             _mainMenuCanvasGroup.alpha = 1f;
             _mainMenuCanvasGroup.blocksRaycasts = true;
             _mainMenuCanvasGroup.interactable = true;
             try
             {
+                _nativeServicePage = page;
                 render();
                 // Gameplay interaction and UI submit share the gamepad confirm button.
                 GameObject selection = _eventSystem.currentSelectedGameObject;
@@ -53,6 +79,34 @@ namespace Pal3.Game.Dev
                 CloseServiceMenu();
                 throw;
             }
+        }
+
+        internal void OpenNativeSystemMenu()
+        {
+            if (_isInInitView)
+                return;
+
+            if (IsOpen)
+            {
+                HideMenu();
+                if (_gameStateManager.GetCurrentState() == GameState.UI)
+                    _gameStateManager.TryGoToState(GameState.Cutscene);
+            }
+            TryOpenServiceMenu(() =>
+            {
+                _nativeSystemMenu = true;
+                _previousNativeSavePermission = _saveManager.NativeSystemSaveEnabled;
+                _saveManager.NativeSystemSaveEnabled = true;
+                ShowNativeSystem();
+            }, waitForScript: false);
+        }
+
+        private void RestoreNativeSavePermission()
+        {
+            if (!_nativeSystemMenu)
+                return;
+            _saveManager.NativeSystemSaveEnabled = _previousNativeSavePermission;
+            _nativeSystemMenu = false;
         }
 
         private IEnumerator FocusNewServiceMenu(WaitUntilCanceled waiter, GameObject selection)
@@ -71,12 +125,20 @@ namespace Pal3.Game.Dev
             if (waiter == null)
                 return null;
 
+            _releaseOriginalSaveReadMenu?.Invoke(false);
+            CancelNativeGallerySession();
+            _nativeSettingsReturn = null;
             _serviceWaiter = null;
+            _nativePartySession = false;
+            _gameStateManager.RemoveGamePlayStateLocker(_serviceStateLock);
+            RestoreNativeSavePermission();
+            RestoreNativeTitleState();
+            _nativeView?.Hide();
             _pageBack = null;
+            _gameSettings.SaveSettings();
             _mainMenuCanvasGroup.alpha = 0f;
             _mainMenuCanvasGroup.blocksRaycasts = false;
             _mainMenuCanvasGroup.interactable = false;
-            DestroyAllMenuItems();
 
             if (!keepWaiting)
                 waiter.CancelWait();
@@ -109,7 +171,7 @@ namespace Pal3.Game.Dev
             {
                 if (_scriptManager.TryAddScript(scriptId, false, out _talkCallback))
                 {
-                    using var completion = new WaitUntilScriptFinished(_talkCallback.ScriptType, _talkCallback.ScriptId);
+                    using var completion = new WaitUntilScriptFinished(_talkCallback);
                     yield return completion;
                 }
             }
@@ -131,16 +193,11 @@ namespace Pal3.Game.Dev
             _talkCallback = null;
         }
 
+        internal void RenderServiceText(string title, string text, Action back, int page = 0) =>
+            NativeRenderServiceText(title, text, back, page);
+
         internal void RenderServicePage(string title, string description, Action back,
-            IEnumerable<(string Text, Action Select)> rows)
-        {
-            BeginProgressPage(back, title);
-            if (!string.IsNullOrWhiteSpace(description))
-                CreateMenuButton(description, null);
-            foreach ((string text, Action select) in rows)
-                CreateMenuButton(text, select == null ? null : _ => () => select());
-            EndProgressPage();
-        }
+            IEnumerable<(string Text, Action Select)> rows) => NativeRenderServicePage(title, description, back, rows);
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
@@ -157,6 +214,12 @@ namespace Pal3.Game.Dev
                 {
                     menuWaiter.CancelWait();
                 }
+            }
+            else if (IsOpen && !_isInInitView)
+            {
+                HideMenu();
+                if (_gameStateManager.GetCurrentState() == GameState.UI)
+                    _gameStateManager.TryGoToState(GameState.Cutscene);
             }
 
             if (_talkWaiter != null && !_scriptManager.IsExecutingSceneLoad(_talkCallback))

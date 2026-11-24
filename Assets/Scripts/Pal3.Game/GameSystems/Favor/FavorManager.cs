@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -36,7 +36,7 @@ namespace Pal3.Game.GameSystems.Favor
 
         private void Init()
         {
-            // Only female characters are supported (by OG game design)
+            // Keep native legacy slots too: PAL3A extrema query 1, 3, 4, and 5.
             #if PAL3
             _actorFavor[(int)PlayerActorId.XueJian] = 0;
             _actorFavor[(int)PlayerActorId.LongKui] = 0;
@@ -45,6 +45,9 @@ namespace Pal3.Game.GameSystems.Favor
             #elif PAL3A
             _actorFavor[(int)PlayerActorId.WenHui] = 0;
             _actorFavor[(int)PlayerActorId.WangPengXu] = 0;
+            _actorFavor[3] = -BASE_FAVOR_AMOUNT;
+            _actorFavor[4] = -BASE_FAVOR_AMOUNT;
+            _actorFavor[5] = -BASE_FAVOR_AMOUNT;
             #endif
         }
 
@@ -92,16 +95,30 @@ namespace Pal3.Game.GameSystems.Favor
             Init(); // Re-init the favor values.
         }
 
-        public int GetMostFavorableActorId()
-        {
-            return _actorFavor.First(
-                favor => favor.Value == _actorFavor.Max(f => f.Value)).Key;
-        }
+        public int GetMostFavorableActorId() => FindExtremeFavor(most: true);
 
-        public int GetLeastFavorableActorId()
+        public int GetLeastFavorableActorId() => FindExtremeFavor(most: false);
+
+        private int FindExtremeFavor(bool most)
         {
-            return _actorFavor.First(
-                favor => favor.Value == _actorFavor.Min(f => f.Value)).Key;
+#if PAL3
+            int[] candidates = { 1, 2, 3, 5 };
+#elif PAL3A
+            // The released EXE retains the original index loop but skips slot 2.
+            int[] candidates = { 1, 3, 4, 5 };
+#endif
+            int result = most ? 1 : 0;
+            int best = most ? -10000 : 10000;
+            foreach (int actor in candidates)
+            {
+                int value = GetFavorByActor(actor);
+                if (most ? value > best : value < best)
+                {
+                    best = value;
+                    result = actor;
+                }
+            }
+            return result;
         }
     }
 }

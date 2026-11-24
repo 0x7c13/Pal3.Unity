@@ -80,13 +80,8 @@ namespace Pal3.Game.Effect
 
         public void Execute(EffectPreLoadCommand command)
         {
-            // In PAL3A, PreLoad command is always issued right before the effect is played.
-            // So it is pointless to pre-load the effect here for PAL3A.
-            // Even with a waiter, we need to make sure waiter's current execution mode is set
-            // to synchronous otherwise the effect will be played before the pre-load is finished.
-#if PAL3
+            // Playback also loads on demand if asynchronous preloading has not completed.
             Pal3.Instance.StartCoroutine(_effects.PreloadAsync(command.EffectGroupId));
-#endif
         }
 
         public void Execute(EffectPlayCommand command)
@@ -154,6 +149,12 @@ namespace Pal3.Game.Effect
             UnityEngine.Camera camera = UnityEngine.Camera.main;
             while (ReferenceEquals(_transformAura, aura) && !actor.IsNullOrDisposed())
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 GameActor model = scene.GetActor(actorId);
                 bool visible = model.IsActive && !_sceneManager.IsDisposing &&
                     !_sceneManager.IsOverworldSuspendedForBattle;

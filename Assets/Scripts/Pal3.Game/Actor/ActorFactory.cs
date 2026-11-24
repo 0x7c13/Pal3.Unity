@@ -102,8 +102,11 @@ namespace Pal3.Game.Actor
             #elif PAL3A
             switch ((PlayerActorId)actor.Id)
             {
+                case PlayerActorId.LeiYuanGe:
+                    actorGameEntity.AddComponent<LongKuiController>().Init(actor, actionController);
+                    break;
                 case PlayerActorId.TaoZi:
-                    actorGameEntity.AddComponent<FlyingActorController>().Init(actor, actorController, actionController);
+                    actorGameEntity.AddComponent<HuaYingController>().Init(actor, actorController, actionController);
                     break;
             }
             #endif

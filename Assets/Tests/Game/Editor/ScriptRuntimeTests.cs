@@ -23,7 +23,6 @@ namespace Pal3.Game.Tests
     using Core.FileSystem;
     using Engine.Services;
     using GameSystems.Inventory;
-    using GameSystems.MiniGames;
     using GameSystems.Team;
     using Core.DataReader.Sce;
     using NUnit.Framework;
@@ -31,6 +30,7 @@ namespace Pal3.Game.Tests
     using Script;
     using Script.Patcher;
     using Script.Waiter;
+    using UnityEngine.TestTools;
 
     public sealed class ScriptRuntimeTests
     {
@@ -40,30 +40,6 @@ namespace Pal3.Game.Tests
 
         [TearDown]
         public void TearDown() => _host?.Dispose();
-
-#if PAL3
-        [Test]
-        public void LegacyAppraisalMigrationGrantsOnlyOutstandingRewardsOnce()
-        {
-            using var variables = new UserVariableManager();
-            using var inventory = new InventoryManager(Enumerable.Range(6301, 5)
-                .ToDictionary(id => id, _ => new GameItemInfo { Type = ItemType.Plot }));
-            variables.Set(ScriptConstants.MainStoryVariableId, 10200);
-            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
-            Assert.That(inventory.GetAllItems(), Is.Empty);
-
-            variables.Set(ScriptConstants.MainStoryVariableId, 10300);
-            variables.Set(32797, 1); // 6301 was already exchanged in the legacy save.
-            Assert.That(inventory.TryAdd(6303, 1), Is.True);
-            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
-            Assert.That(inventory.GetAllItems().Select(item => item.Key), Is.EqualTo(new[] { 6302, 6303, 6304, 6305 }));
-            Assert.That(inventory.GetQuantity(6303), Is.EqualTo(1));
-            Assert.That(inventory.TryTake(6302, 1), Is.True);
-
-            AppraisalsMiniGame.RestoreSkippedRewards(inventory, variables);
-            Assert.That(inventory.HaveItem(6302), Is.False);
-        }
-#endif
 
         [TestCase(6, -1, 1)]
         [TestCase(7, 1, -1)]
@@ -110,6 +86,70 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(0);
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
         }
+
+        [TestCase(1, false)]
+        [TestCase(2, true)]
+        public void ConditionClearAndInvertBypassTheCurrentBooleanOperator(int operation, bool clear)
+        {
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Op(w, 5);
+                w.Write(operation);
+                if (clear)
+                {
+                    Op(w, 8, 1);
+                    w.Write(0);
+                    w.Write(Marker);
+                    Op(w, 4);
+                }
+                Op(w, 18);
+                Op(w, 12);
+                w.Write(int.MaxValue);
+                Set(w, OtherMarker, 1);
+            })));
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+        }
+
+        [TestCase(int.MinValue, 1, int.MaxValue)]
+        [TestCase(4, -7, 11)]
+        public void SubtractCommandPreservesNativeSignedWraparound(int initial, int amount, int expected)
+        {
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Set(w, Marker, initial);
+                Op(w, 15, 1);
+                w.Write(amount);
+                w.Write(Marker);
+            })));
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(expected));
+        }
+
+#if PAL3A
+        [Test]
+        public void NativeEmptyHandlersPreserveTheFollowingInstructionAndDoNotWait()
+        {
+            using var legacy = new Pal3ALegacyCommandExecutor(null, null, null, null);
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                foreach (ushort id in new ushort[] { 101, 103, 104, 105, 106, 107, 108, 120, 121, 122, 123, 127, 129 })
+                {
+                    Op(w, id);
+                    int count = id is 104 or 105 ? 0 : id == 127 ? 2 : 1;
+                    for (int index = count - 1; index >= 0; index--)
+                        w.Write(100 + index);
+                }
+                Set(w, Marker, 7);
+            })));
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(7));
+            Assert.That(legacy.LastUnavailableNativeState, Is.Zero);
+        }
+#endif
 
         [Test]
         public void GroupTimersAdvanceConcurrently()
@@ -604,7 +644,7 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(0);
             #if PAL3A
             Assert.That(_host.Variables.Get(Marker), Is.Zero, "PAL3A parent pauses even in grouped execution");
-            #else
+#elif PAL3
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1), "PAL3 calls remain asynchronous");
             #endif
             _host.Manager.Update(0);
@@ -770,6 +810,98 @@ namespace Pal3.Game.Tests
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
             Assert.That(_host.Completions, Is.EqualTo(2));
             Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
+        }
+
+        [Test]
+        public void InteractionWaitFollowsTheSystemScriptEvenWhenStartedTwice()
+        {
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Wait(w, 1);
+                Set(w, Marker, 1);
+            })));
+            _host.Dispatch(new ScriptExecuteCommand(51));
+            using var queued = _host.Manager.CreateInteractionScriptWaiter(51);
+            Assert.That(queued, Is.Not.Null);
+            Assert.That(queued.keepWaiting, Is.True);
+
+            _host.Manager.Update(0);
+            _host.Dispatch(new ScriptExecuteCommand(51));
+            using var running = _host.Manager.CreateInteractionScriptWaiter(51);
+            Assert.That(running, Is.Not.Null);
+            Assert.That(_host.Failures, Is.Zero);
+
+            _host.Manager.Update(1);
+            Assert.That(queued.keepWaiting, Is.False);
+            Assert.That(running.keepWaiting, Is.True);
+            _host.Manager.Update(1);
+            Assert.That(running.keepWaiting, Is.False);
+            Assert.That(running.IsCanceled, Is.False);
+            Assert.That(_host.Completions, Is.EqualTo(2));
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InteractionDoesNotWaitWhenTheRequestedSceneScriptWasNotStarted(bool worldMapAlreadyRunning)
+        {
+            const int scriptId = 1050;
+            _host = new Host(Block(scriptId, Bytes(w => Set(w, Marker, 1))));
+            if (worldMapAlreadyRunning)
+                Assert.That(_host.Manager.AddScript(scriptId, isWorldMapScript: true), Is.True);
+
+            string expectedError = "[ScriptManager] Script not found: Scene 1050";
+            LogAssert.Expect(UnityEngine.LogType.Error, expectedError);
+            _host.Dispatch(new ScriptExecuteCommand(scriptId));
+            Assert.That(_host.Manager.CreateInteractionScriptWaiter(scriptId), Is.Null);
+            Assert.That(_host.Failures, Is.EqualTo(1));
+
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(worldMapAlreadyRunning ? 1 : 0));
+        }
+
+        [Test]
+        public void ConcurrentInstancesOfOneScriptHaveIndependentCompletionWaiters()
+        {
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Wait(w, 1);
+                Set(w, Marker, 1);
+            })));
+            _host.Manager.TryAddScript(51, false, out var first);
+            using var firstWait = new WaitUntilScriptFinished(first);
+            _host.Manager.Update(0);
+            _host.Manager.Update(.5f);
+            _host.Manager.TryAddScript(51, false, out var second);
+            using var secondWait = new WaitUntilScriptFinished(second);
+            Assert.That(second, Is.Not.SameAs(first));
+            _host.Manager.Update(.5f);
+            Assert.That(firstWait.keepWaiting, Is.False);
+            Assert.That(secondWait.keepWaiting, Is.True, "The older instance cannot release a newer call");
+            _host.Manager.Update(1);
+            Assert.That(secondWait.keepWaiting, Is.False);
+            Assert.That(_host.Completions, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void SceneEntryRollbackCancelsOnlyItsOwnPendingInstance()
+        {
+            _host = new Host();
+            var entry = Block(1050, Bytes(w => Set(w, Marker, 1)));
+            var file = new SceFile(Array.Empty<SceIndex>(), new[] { entry }, 936);
+            Assert.That(_host.Manager.TryStartSceneScript(file, entry.Description, out var first), Is.True);
+            using var firstWait = new WaitUntilScriptFinished(first);
+            Assert.That(_host.Manager.TryStartSceneScript(file, entry.Description, out var second), Is.True);
+            using var secondWait = new WaitUntilScriptFinished(second);
+            _host.Manager.CancelPendingSceneScript(first);
+            Assert.That(firstWait.keepWaiting, Is.False);
+            Assert.That(firstWait.IsCanceled, Is.True);
+            Assert.That(secondWait.keepWaiting, Is.True);
+            _host.Manager.Update(0);
+            Assert.That(secondWait.keepWaiting, Is.False);
+            Assert.That(secondWait.IsCanceled, Is.False);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+            Assert.That(_host.Completions, Is.EqualTo(2));
         }
 
         [Test]

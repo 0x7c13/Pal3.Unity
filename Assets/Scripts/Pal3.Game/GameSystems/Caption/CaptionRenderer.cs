@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -11,9 +11,7 @@ namespace Pal3.Game.GameSystems.Caption
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-#if PAL3
     using Core.Contract.Constants;
-#endif
     using Core.Utilities;
     using Data;
     using Engine.Core.Abstraction;
@@ -28,9 +26,8 @@ namespace Pal3.Game.GameSystems.Caption
     public sealed class CaptionRenderer : IDisposable,
 #if PAL3A
         ICommandExecutor<UIDisplayNextCaptionCommand>,
-#else
-        ICommandExecutor<UIDisplayXueJianPictureCommand>,
 #endif
+        ICommandExecutor<UIDisplayXueJianPictureCommand>,
         ICommandExecutor<UIDisplayCaptionCommand>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>
@@ -40,7 +37,7 @@ namespace Pal3.Game.GameSystems.Caption
 #if PAL3A
         private const float HOLD_SECONDS = 3f;
         private const float NEXT_ROW_GAP_PIXELS = 6f;
-#else
+#elif PAL3
         private const float HOLD_SECONDS = 5f;
 #endif
         private const float FADE_SECONDS = 3f;
@@ -255,7 +252,7 @@ namespace Pal3.Game.GameSystems.Caption
         {
 #if PAL3A
             bool hasNextPage = command.HasNextRow > 0;
-#else
+#elif PAL3
             const bool hasNextPage = false;
 #endif
             ShowPage(command.TextureName, command.NumberOfLines, hasNextPage);
@@ -299,7 +296,6 @@ namespace Pal3.Game.GameSystems.Caption
         }
 #endif
 
-#if PAL3
         public void Execute(UIDisplayXueJianPictureCommand command)
         {
             ClearPage();
@@ -347,7 +343,6 @@ namespace Pal3.Game.GameSystems.Caption
             _playback = null;
             ClearPage();
         }
-#endif
 
         public void Execute(SceneLeavingCurrentSceneNotification command) => ClearPage();
 

@@ -89,8 +89,11 @@ namespace Pal3.BattleEditor
             BattleHudAbility[] abilities = _presenter.Abilities().ToArray();
             Rect list = BattleHudText.ListBounds(_presenter.Page, _layout.IsPal3A);
             list.position += panel.position;
-            float height = list.height;
             const float rowHeight = 19;
+            // Keep complete rows inside the artwork, clear of its description strip.
+            list.y += 1;
+            list.height = Mathf.Floor((list.height - 2) / rowHeight) * rowHeight;
+            float height = list.height;
             string focus = _renderFocusedId;
             int focusedIndex = Array.FindIndex(abilities, row => "ability:" + row.Definition.Id == focus);
             if (_scrollFocus != focus && focusedIndex >= 0)
@@ -100,7 +103,9 @@ namespace Pal3.BattleEditor
                 _scrollFocus = focus;
             }
             RegisterTouchList(list, Math.Max(height, abilities.Length * rowHeight));
-            _listScroll = GUI.BeginScrollView(list, _listScroll, new Rect(0, 0, list.width - 15, Math.Max(height, abilities.Length * rowHeight)), false, false);
+            PrepareNativeScrollbar();
+            _listScroll = GUI.BeginScrollView(list, _listScroll, new Rect(0, 0, list.width - 15, Math.Max(height, abilities.Length * rowHeight)),
+                false, false, GUIStyle.none, GUIStyle.none);
             BattleHudAbility hovered = null, focused = null;
             GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
             GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.35f, .37f, .35f));
@@ -156,6 +161,12 @@ namespace Pal3.BattleEditor
             {
                 GUI.EndScrollView();
             }
+            float maximumScroll = Math.Max(0, abilities.Length * rowHeight - height);
+            bool enabled = GUI.enabled;
+            GUI.enabled &= maximumScroll > 0;
+            _listScroll.y = GUI.VerticalSlider(new Rect(list.xMax - 13, list.y, 13, list.height), _listScroll.y,
+                0, Math.Max(1, maximumScroll), _scrollbarTrack, _scrollbarThumb);
+            GUI.enabled = enabled;
             BattleHudAbility described = hovered ?? focused;
             string description = abilities.Length == 0 ? "此分类没有可用条目" : described != null ? Description(described.Definition) : "";
             string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described.Definition, detailed: true) ?? description : description;

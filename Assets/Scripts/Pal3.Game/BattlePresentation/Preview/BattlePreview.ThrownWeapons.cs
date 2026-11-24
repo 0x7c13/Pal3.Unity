@@ -112,7 +112,7 @@ namespace Pal3.BattleEditor
                     view.Blade.RenderFlush(camera, _thrownBladeMaterial, view.Object.layer, flush, update);
                 }
                 view.HasNativeFlush = true;
-#else
+#elif PAL3A
                 view.Blade.Render(camera, _thrownBladeMaterial, view.Object.layer);
 #endif
             }

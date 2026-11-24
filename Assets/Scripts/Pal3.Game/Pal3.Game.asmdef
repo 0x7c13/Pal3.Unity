@@ -11,7 +11,8 @@
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "GUID:3de88c88fbbb8f944b9210d496af9762",
-        "GUID:c685d05731421f64287ad6d13be5af0e"
+        "GUID:c685d05731421f64287ad6d13be5af0e",
+        "Pal3.MiniGames"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

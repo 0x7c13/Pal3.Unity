@@ -36,7 +36,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Rendering.Material;
     using Rendering.Renderer;
     using Script;
-    using Script.Waiter;
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
@@ -331,12 +330,12 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal IEnumerator ExecuteScriptAndWaitForFinishIfAnyAsync()
         {
-            if (ObjectInfo.ScriptId == ScriptConstants.InvalidScriptId) yield break;
-            Pal3.Instance.Execute(new ScriptExecuteCommand((int)ObjectInfo.ScriptId));
-            using (var completion = new WaitUntilScriptFinished(PalScriptType.Scene, ObjectInfo.ScriptId))
-            {
+            uint scriptId = ObjectInfo.ScriptId;
+            if (scriptId == ScriptConstants.InvalidScriptId)
+                yield break;
+            using var completion = ServiceLocator.Instance.Get<ScriptManager>().StartInteractionScript(scriptId);
+            if (completion != null)
                 yield return completion;
-            }
         }
 
         internal void PlaySfxIfAny()
@@ -388,7 +387,7 @@ namespace Pal3.Game.Scene.SceneObjects
             ushort nextLinkedObjectId = linkedObject.ObjectInfo.LinkedObjectId;
             if (nextLinkedObjectId != INVALID_SCENE_OBJECT_ID)
             {
-                yield return CoroutineYieldInstruction.WaitForSeconds(0.5f);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(0.5f);
                 yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextLinkedObjectId);
             }
             #elif PAL3A
@@ -407,7 +406,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
                     if (linkedObject.ObjectInfo.Type != nextLinkedObject.ObjectInfo.Type)
                     {
-                        yield return CoroutineYieldInstruction.WaitForSeconds(1);
+                        yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
                         ResetCamera(); // Make sure camera is looking at the player before moving
                         yield return null; // Wait for one frame to make sure camera is reset
 
@@ -416,7 +415,7 @@ namespace Pal3.Game.Scene.SceneObjects
                             ctx.PlayerActorGameEntity.Transform);
 
                         yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextLinkedObjectId);
-                        yield return CoroutineYieldInstruction.WaitForSeconds(1);
+                        yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
 
                         ResetCamera(); // Reset again
                         yield return null; // Wait for one frame to make sure camera is reset

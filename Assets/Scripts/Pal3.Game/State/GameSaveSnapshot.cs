@@ -34,7 +34,11 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public Dictionary<int, PlayerProgressManager.ActorProgress> Progress = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Items = new();
         [JsonProperty(Required = Required.Always)] public int Money;
+        public double PlayTimeSeconds;
         public SavedBattleProgress Battle;
+        public GameSystems.Special.SpecialGameplayState Special;
+        public bool RainActive;
+        public bool? PetFollowing;
         [JsonProperty(Required = Required.Always)] public Dictionary<ushort, int> Variables = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Favor = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> MapRegions = new();
@@ -45,11 +49,17 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.AllowNull)] public string ScriptMusic;
         [JsonProperty(Required = Required.Always)] public int ScreenEffect = -1;
 #if PAL3
+        public GameSystems.Special.PawnshopState Pawnshop;
+        public GameSystems.Special.SceneChallengeState Challenge;
         [JsonProperty(Required = Required.Always)] public int LongKuiMode;
         [JsonProperty(Required = Required.Always)] public int HuaYingMode = 1;
         [JsonProperty(Required = Required.Always)] public bool SnowActive;
         [JsonProperty(Required = Required.Always)] public bool WaterMagicActive;
 #elif PAL3A
+        public bool LegacyFlowerToggled;
+        public int LegacyActorMode;
+        public int PetMode = 2;
+        public GameSystems.MiniGames.GhostHuntProgress GhostHunt;
         [JsonProperty(Required = Required.Always)] public string[] OpenedTasks = System.Array.Empty<string>();
         [JsonProperty(Required = Required.Always)] public string[] CompletedTasks = System.Array.Empty<string>();
         [JsonProperty(Required = Required.Always)] public int CombatFlags;
@@ -70,9 +80,18 @@ namespace Pal3.Game.State
     internal sealed class SavedBattleProgress
     {
         public EncounterOutcome LastOutcome;
-        public bool StoryPreview;
+
+        // A previous v2 build could save a synthetic story checkpoint. Only accept played or imported progress.
+        [Preserve]
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        private bool StoryPreview
+        {
+            get; set;
+        }
+
         public Dictionary<int, int> TreasureUses = new();
         public Dictionary<int, int> AiProfiles = new();
+        public HashSet<int> DefeatedMonsters = new();
 #if PAL3
         public BattleModel.BattleMagicSword MagicSword = new();
 #elif PAL3A
@@ -82,7 +101,8 @@ namespace Pal3.Game.State
 
         internal bool IsValid()
         {
-            if (!Enum.IsDefined(typeof(EncounterOutcome), LastOutcome) ||
+            if (StoryPreview || !Enum.IsDefined(typeof(EncounterOutcome), LastOutcome) ||
+                DefeatedMonsters == null || DefeatedMonsters.Any(id => id <= 0) ||
                 AiProfiles == null || AiProfiles.Any(profile => profile.Value is < 0 or > 63 ||
                     !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)profile.Key)) ||
                 TreasureUses == null || TreasureUses.Any(item =>
@@ -106,9 +126,9 @@ namespace Pal3.Game.State
         internal SavedBattleProgress Copy() => new()
         {
             LastOutcome = LastOutcome,
-            StoryPreview = StoryPreview,
             TreasureUses = new Dictionary<int, int>(TreasureUses),
             AiProfiles = new Dictionary<int, int>(AiProfiles),
+            DefeatedMonsters = new HashSet<int>(DefeatedMonsters),
 #if PAL3
             MagicSword = MagicSword.Copy(),
 #elif PAL3A
@@ -164,6 +184,25 @@ namespace Pal3.Game.State
 #if PAL3A
         public float? DirectionX;
         public float? DirectionZ;
+        public SavedLegacyCamera Legacy;
 #endif
     }
+
+#if PAL3A
+    [Preserve]
+    internal sealed class SavedLegacyCamera
+    {
+        public bool PositionLocked;
+        public float[] ConstraintPosition;
+        public float[] PositionArgument;
+        public float[] Offset;
+        public float Yaw, Pitch;
+
+        internal bool IsValid() => FiniteVector(ConstraintPosition) && FiniteVector(PositionArgument) && FiniteVector(Offset) &&
+            float.IsFinite(Yaw) && float.IsFinite(Pitch);
+
+        private static bool FiniteVector(float[] vector) => vector is { Length: 3 } && vector.All(float.IsFinite);
+    }
+#endif
+
 }

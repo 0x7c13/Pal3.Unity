@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -35,6 +35,21 @@ namespace Pal3.Game.State
             get; set;
         }
         #elif PAL3A
+        public float? GameBoxXRotation
+        {
+            get; set;
+        }
+
+        public float? GameBoxZRotation
+        {
+            get; set;
+        }
+
+        public bool? InteractionAnimationCompleted
+        {
+            get; set;
+        }
+
         public byte? ChestState
         {
             get; set;
@@ -58,57 +73,15 @@ namespace Pal3.Game.State
             if (LayerIndex.HasValue) objectInfo.LayerIndex = LayerIndex.Value;
             if (GameBoxPosition.HasValue) objectInfo.GameBoxPosition = GameBoxPosition.Value;
             if (GameBoxYRotation.HasValue) objectInfo.GameBoxYRotation = GameBoxYRotation.Value;
+#if PAL3A
+            if (GameBoxXRotation.HasValue)
+                objectInfo.GameBoxXRotation = GameBoxXRotation.Value;
+            if (GameBoxZRotation.HasValue)
+                objectInfo.GameBoxZRotation = GameBoxZRotation.Value;
+#endif
             return objectInfo;
         }
 
-        public IEnumerable<ICommand> ToCommands((string cityName, string sceneName, int objectId) info)
-        {
-            if (IsActivated.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectActivationStateCommand(
-                    info.cityName, info.sceneName, info.objectId, IsActivated.Value);
-            }
-            if (SwitchState.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectSwitchStateCommand(
-                    info.cityName, info.sceneName, info.objectId, SwitchState.Value);
-            }
-            if (TimesCount.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectTimesCountCommand(
-                    info.cityName, info.sceneName, info.objectId, TimesCount.Value);
-            }
-            if (LayerIndex.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectLayerIndexCommand(
-                    info.cityName, info.sceneName, info.objectId, LayerIndex.Value);
-            }
-            if (GameBoxPosition.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectPositionCommand(
-                    info.cityName, info.sceneName, info.objectId,
-                    GameBoxPosition.Value.X, GameBoxPosition.Value.Y, GameBoxPosition.Value.Z);
-            }
-            if (GameBoxYRotation.HasValue)
-            {
-                yield return new SceneSaveGlobalObjectYRotationCommand(
-                    info.cityName, info.sceneName, info.objectId, GameBoxYRotation.Value);
-            }
-            #if PAL3
-            if (BidirectionalPushableObjectState.HasValue)
-            {
-                yield return new SceneSaveGlobalBidirectionalPushableObjectStateCommand(
-                    info.cityName, info.sceneName, info.objectId, BidirectionalPushableObjectState.Value);
-            }
-            #elif PAL3A
-            if (ThreePhaseSwitchPreviousState.HasValue && ThreePhaseSwitchCurrentState.HasValue)
-            {
-                yield return new SceneSaveGlobalThreePhaseSwitchStateCommand(
-                    info.cityName, info.sceneName, info.objectId,
-                    ThreePhaseSwitchPreviousState.Value, ThreePhaseSwitchCurrentState.Value);
-            }
-            #endif
-        }
     }
 
     public sealed class SceneStateManager : IDisposable,
@@ -122,6 +95,8 @@ namespace Pal3.Game.State
         ICommandExecutor<SceneSaveGlobalBidirectionalPushableObjectStateCommand>,
         #elif PAL3A
         ICommandExecutor<SceneSaveGlobalThreePhaseSwitchStateCommand>,
+        ICommandExecutor<SceneSaveGlobalObjectAnimationCompletedCommand>,
+        ICommandExecutor<SceneSaveGlobalObjectRotationCommand>,
         #endif
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -201,6 +176,23 @@ namespace Pal3.Game.State
         }
 
 #if PAL3A
+        public void Execute(SceneSaveGlobalObjectAnimationCompletedCommand command)
+        {
+            var key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
+            InitKeyIfNotExists(key);
+            _sceneObjectStateOverrides[key].InteractionAnimationCompleted = command.Completed;
+        }
+
+        public void Execute(SceneSaveGlobalObjectRotationCommand command)
+        {
+            var key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
+            InitKeyIfNotExists(key);
+            var state = _sceneObjectStateOverrides[key];
+            state.GameBoxXRotation = command.XRotation;
+            state.GameBoxYRotation = command.YRotation;
+            state.GameBoxZRotation = command.ZRotation;
+        }
+
         internal void SetChestState(ScnSceneInfo scene, int objectId, byte state)
         {
             var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);

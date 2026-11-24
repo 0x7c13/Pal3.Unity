@@ -339,7 +339,7 @@ namespace Pal3.Game.Rendering.Renderer
                     : _textureProvider.GetTexture(name);
             }
 
-            object delay = CoroutineYieldInstruction.WaitForSeconds(1 / ANIMATED_WATER_ANIMATION_FPS);
+            object delay = CoroutineYieldInstruction.WaitForGameSeconds(1 / ANIMATED_WATER_ANIMATION_FPS);
             while (true)
             {
                 foreach (var (materials, firstFrame) in _waterSurfaces)

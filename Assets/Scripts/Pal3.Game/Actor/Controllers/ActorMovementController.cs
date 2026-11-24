@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -60,6 +60,7 @@ namespace Pal3.Game.Actor.Controllers
         #endif
         ICommandExecutor<ActorMoveBackwardsCommand>,
         ICommandExecutor<ActorMoveToCommand>,
+        ICommandExecutor<ActorWalkInSpaceCommand>,
         ICommandExecutor<ActorStopActionAndStandCommand>,
         ICommandExecutor<ActorMoveOutOfScreenCommand>,
         ICommandExecutor<ActorActivateCommand>,
@@ -216,12 +217,14 @@ namespace Pal3.Game.Actor.Controllers
 
         public void CancelMovement()
         {
+            _movementGeneration++;
             _movementWaiter?.CancelWait();
             _movementWaiter = null;
             _movementCts?.Cancel();
             _movementCts?.Dispose();
             _movementCts = null;
             FinishTeamMovement();
+            _spaceMovement = false;
             _currentPath.Clear();
         }
 
@@ -257,9 +260,32 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        private bool _spaceMovement;
+        private int _movementGeneration;
+        private Vector3 _spaceStart;
+        private float _spaceElapsed, _spaceDuration;
+
         protected override void OnUpdateGameEntity(float deltaTime)
         {
             if (_isMovementOnHold || _currentPath.IsEndOfPath()) return;
+
+            if (_spaceMovement)
+            {
+                Vector3 target = _currentPath.GetCurrentWayPoint();
+                _spaceElapsed += deltaTime;
+                float t = _spaceDuration > 0 ? Mathf.Clamp01(_spaceElapsed / _spaceDuration) : 1;
+                Vector3 position = Vector3.LerpUnclamped(_spaceStart, target, t);
+                if (t < 1 && _actor.Id != 5 && !string.Equals(_actor.Name, "DXA", StringComparison.OrdinalIgnoreCase))
+                    position = ProjectSpaceMovementToGround(_tilemap, _currentLayerIndex, position);
+                Transform.Position = position;
+                if (t >= 1)
+                {
+                    _spaceMovement = false;
+                    _actionController.PerformAction(_actor.GetIdleAction());
+                    ReachingToEndOfPath();
+                }
+                return;
+            }
 
             MovementResult result = MoveTowards(_currentPath.GetCurrentWayPoint(),
                 _currentPath.MovementMode,
@@ -285,6 +311,9 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnLateUpdateGameEntity(float deltaTime)
         {
+            if (_spaceMovement)
+                return;
+
             // To sync with the platform movement
             if (IsNearOrOnTopOfPlatform() && TryGetLastEnteredStandingPlatform(
                     out ActiveStandingPlatformInfo platformInfo))
@@ -794,7 +823,7 @@ namespace Pal3.Game.Actor.Controllers
             MovementMode movementMode,
             CancellationToken cancellationToken)
         {
-            yield return CoroutineYieldInstruction.WaitForSeconds(RandomGenerator.Range(3f, 8f));
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(RandomGenerator.Range(3f, 8f));
             yield return CoroutineYieldInstruction.WaitUntil(() => !_isMovementOnHold);
             if (!cancellationToken.IsCancellationRequested)
             {
@@ -1078,6 +1107,52 @@ namespace Pal3.Game.Actor.Controllers
                 movementMode: 0, EndOfPathActionType.Idle, MovementToken, specialAction: command.Action));
         }
         #endif
+
+        internal int MoveInSpace(Vector3 target, MovementMode mode, bool teamTransition = false)
+        {
+            CancelMovement();
+            SetupPath(new[] { target }, mode, EndOfPathActionType.DisposeSelf, ignoreObstacle: true);
+            _spaceStart = Transform.Position;
+            _spaceElapsed = 0;
+            _spaceDuration = Vector3.Distance(_spaceStart, target) / _actor.GetMovementSpeed(mode);
+            RotateTowards(_spaceStart, target, mode, float.PositiveInfinity);
+            _spaceMovement = true;
+            _teamMovement = teamTransition;
+            return _movementGeneration;
+        }
+
+        internal static Vector3 ProjectSpaceMovementToGround(Tilemap map, int layer, Vector3 position, bool addRoleOffset = true)
+        {
+            if (map.TryGetTile(position, layer, out var tile))
+            {
+#if PAL3
+                const float offset = 1f / 20f;
+#elif PAL3A
+                const float offset = 2f / 20f;
+#endif
+                position.y = tile.GameBoxYPosition.ToUnityYPosition() + (addRoleOffset ? offset : 0);
+            }
+            return position;
+        }
+
+        internal bool IsSpaceMovement(int generation) => _spaceMovement && _movementGeneration == generation;
+
+        internal void CancelSpaceMovement(int generation)
+        {
+            if (!IsSpaceMovement(generation))
+                return;
+            CancelMovement();
+            if (_actor.IsActive)
+                _actionController.PerformAction(_actor.GetIdleAction());
+        }
+
+        public void Execute(ActorWalkInSpaceCommand command)
+        {
+            if (_actor.Id != command.ActorId)
+                return;
+            MoveInSpace(new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
+                command.GameBoxZPosition).ToUnityPosition(), MovementMode.Walk);
+        }
 
         public void Execute(ActorMoveToCommand command)
         {

@@ -29,13 +29,16 @@ namespace Pal3.Game.GameSystems.Team
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
-    public sealed class TeamManager : IDisposable,
+    public sealed partial class TeamManager : IDisposable,
         ICommandExecutor<TeamOpenCommand>,
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
+        ICommandExecutor<ScriptFinishedRunningNotification>,
         ICommandExecutor<TeamCloseCommand>,
         ICommandExecutor<TeamOpenOnSceneChangeCommand>,
         ICommandExecutor<TeamCloseOnSceneChangeCommand>,
         ICommandExecutor<TeamSetFormationCommand>,
         ICommandExecutor<TeamAddOrRemoveActorCommand>,
+        ICommandExecutor<TeamSetMembershipCommand>,
         #if PAL3A
         ICommandExecutor<TeamAddOrRemoveActorSilentlyCommand>,
         #endif
@@ -80,6 +83,7 @@ namespace Pal3.Game.GameSystems.Team
 
         public void Dispose()
         {
+            EndSceneTransition(cancel: true);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -118,15 +122,9 @@ namespace Pal3.Game.GameSystems.Team
         public void Execute(TeamSetFormationCommand command) =>
             TrySetFormationPosition((PlayerActorId)command.ActorId, (ElementPosition)command.Position);
 
-        // The open command runs after the destination and leader placement have been applied.
-        public void Execute(TeamOpenOnSceneChangeCommand command) => Execute(new TeamOpenCommand());
+        public void Execute(TeamOpenOnSceneChangeCommand command) => StartSceneTransition(open: true);
 
-#if PAL3
-        public void Execute(TeamCloseOnSceneChangeCommand command) =>
-            CloseTeam(stageHiddenCompanions: true);
-#else
-        public void Execute(TeamCloseOnSceneChangeCommand command) => CloseTeam();
-#endif
+        public void Execute(TeamCloseOnSceneChangeCommand command) => StartSceneTransition(open: false);
 
         public void Execute(TeamOpenCommand command)
         {
@@ -136,6 +134,7 @@ namespace Pal3.Game.GameSystems.Team
             if (playerActor == null)
                 return;
 
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(playerActorId));
             int currentNavLayer = playerActor.GetComponent<ActorMovementController>().GetCurrentLayerIndex();
 
             Tilemap tilemap = scene.GetTilemap();
@@ -182,58 +181,29 @@ namespace Pal3.Game.GameSystems.Team
                 var movement = actorEntity.GetComponent<ActorMovementController>();
                 var controller = actorEntity.GetComponent<ActorController>();
                 movement.CancelMovement();
-                int previousLayer = movement.GetCurrentLayerIndex();
-                Vector3 previousPosition = actorEntity.Transform.Position;
-                bool shouldStage = !controller.IsActive || previousLayer != currentNavLayer ||
-                    !tilemap.TryGetTile(previousPosition, currentNavLayer, out _) ||
-                    Vector3.Distance(playerActor.Transform.Position, previousPosition) > TEAM_WALK_RADIUS;
-                Vector2Int origin = shouldStage ? playerTile : tilemap.GetTilePosition(previousPosition, currentNavLayer);
-                HashSet<Vector2Int> reachable = origin == playerTile ? leaderReachable :
-                    tilemap.GetReachableFormationTiles(origin, playerTile, currentNavLayer, TEAM_WALK_RADIUS, obstacles);
-                Vector2Int? target = FindFormationTile(desiredTile, reachable, assignedTiles, radius: 2) ??
-                    FindFormationTile(playerTile, reachable, assignedTiles, radius: 8);
+                // Native TeamOpen always stages companions at the leader before spreading out.
+                // A visible actor may still carry a stale position from an earlier scene or cutscene.
+                movement.SetNavLayer(currentNavLayer);
+                actorEntity.Transform.Position = playerActor.Transform.Position;
+                controller.IsActive = true;
+                Vector2Int? target = FindFormationTile(desiredTile, leaderReachable, assignedTiles, radius: 2) ??
+                    FindFormationTile(playerTile, leaderReachable, assignedTiles, radius: 8);
                 if (!target.HasValue)
                 {
-                    if (controller.IsActive)
-                        Pal3.Instance.Execute(new ActorStopActionAndStandCommand((int)actor));
+                    Pal3.Instance.Execute(new ActorStopActionAndStandCommand((int)actor));
                     continue;
                 }
 
-                Action onUnreachable = null;
-                if (shouldStage)
+                Vector2Int? entry = FindFormationEntryTile(tilemap, currentNavLayer, playerActor.Transform,
+                    playerTile, target.Value, assignedTiles, occupiedEntryTiles, obstacles);
+                if (entry is Vector2Int entryTile)
                 {
-                    if (controller.IsActive)
-                    {
-                        onUnreachable = () =>
-                        {
-                            movement.SetNavLayer(previousLayer);
-                            actorEntity.Transform.Position = previousPosition;
-                        };
-                    }
-                    else
-                    {
-                        onUnreachable = () => Pal3.Instance.Execute(new ActorActivateCommand((int)actor, 0));
-                    }
-
-                    Vector2Int? entry = FindFormationEntryTile(tilemap, currentNavLayer, playerActor.Transform,
-                        playerTile, target.Value, assignedTiles, occupiedEntryTiles, obstacles);
-                    if (entry is Vector2Int entryTile)
-                    {
-                        occupiedEntryTiles.Add(entryTile);
-                        actorEntity.Transform.Position = tilemap.GetWorldPosition(entryTile, currentNavLayer);
-                    }
-                    else
-                    {
-                        actorEntity.Transform.Position = playerActor.Transform.Position;
-                    }
+                    occupiedEntryTiles.Add(entryTile);
+                    actorEntity.Transform.Position = tilemap.GetWorldPosition(entryTile, currentNavLayer);
                 }
 
-                movement.SetNavLayer(currentNavLayer);
-                controller.IsActive = true;
-
                 assignedTiles.Add(target.Value);
-                movement.MoveForTeam(target.Value, obstacles, leaderAction, hideOnArrival: false,
-                    onUnreachable: onUnreachable);
+                movement.MoveForTeam(target.Value, obstacles, leaderAction, hideOnArrival: false);
             }
 
             #if PAL3
@@ -399,6 +369,11 @@ namespace Pal3.Game.GameSystems.Team
                 .GetComponent<ActorMovementController>()?.CancelTeamMovement();
         }
 
+        public void Execute(TeamSetMembershipCommand command)
+        {
+            Execute(new TeamAddOrRemoveActorCommand(command.ActorId, command.IsIn));
+        }
+
         public void Execute(TeamAddOrRemoveActorCommand command)
         {
             SetMembership(command.ActorId, command.IsIn, notify: true);
@@ -452,6 +427,7 @@ namespace Pal3.Game.GameSystems.Team
 
         public void Execute(ResetGameStateCommand command)
         {
+            EndSceneTransition(cancel: true);
             _formation.Clear();
         }
     }

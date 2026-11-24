@@ -284,6 +284,12 @@ namespace Pal3.Game.Rendering.Renderer
 
             while (!cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 float seconds = from + (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
 
                 bool finished = seconds >= to;

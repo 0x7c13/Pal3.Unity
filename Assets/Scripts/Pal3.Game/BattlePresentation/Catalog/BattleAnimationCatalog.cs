@@ -20,7 +20,7 @@ namespace Pal3.BattleEditor
     {
 #if PAL3
         private const double ActivePlaybackRate = 1.3f;
-#else
+#elif PAL3A
         private const double ActivePlaybackRate = 1.0;
 #endif
 
@@ -296,7 +296,7 @@ namespace Pal3.BattleEditor
             {
 #if PAL3
                 bool second = ability.Id == 4101;
-#else
+#elif PAL3A
                 bool second = ability.Id == 4106;
 #endif
                 action = ability.IsMagic ? ActorActionType.Magic : second ? ActorActionType.Skill2 : ActorActionType.Skill1;

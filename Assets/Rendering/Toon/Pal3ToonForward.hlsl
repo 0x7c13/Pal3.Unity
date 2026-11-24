@@ -4,6 +4,7 @@
 // ------------------------------------------------------------------------
 
 #include "Pal3ToonInput.hlsl"
+#include "Assets/Resources/Shaders/Pal3PlaneFog.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
 float _Pal3ToonCharacterLighting;
@@ -200,5 +201,6 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
             color.rgb = selectionTexture * _BattleSelection;
     #endif
     color.rgb = lerp(MixFog(color.rgb, input.fogFactor), color.rgb, _Pal3FogReduction);
+    color.rgb = ApplyPal3PlaneFog(color.rgb, input.positionWS);
     return color;
 }

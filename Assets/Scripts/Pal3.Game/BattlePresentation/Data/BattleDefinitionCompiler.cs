@@ -41,7 +41,7 @@ namespace Pal3.BattleEditor
             Enumerable.Range(0, 12).Select(index => combo.AttributeImpacts.TryGetValue((ActorAttributeType)index, out AttributeImpact effect) ? (int)effect.Value : 0),
 #if PAL3A
             combo.PowerMultiplierPercentage
-#else
+#elif PAL3
             0
 #endif
         );
