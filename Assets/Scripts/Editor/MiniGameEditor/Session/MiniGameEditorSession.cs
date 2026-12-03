@@ -180,8 +180,11 @@ namespace Pal3.MiniGameEditor
                 _pressed = ExecuteEvents.GetEventHandler<IPointerDownHandler>(hit);
                 ExecuteEvents.Execute<IPointerDownHandler>(_pressed, _pointer, (handler, data) =>
                 {
-                    // Selectable would write to EventSystem.current. Clicks need no selection.
-                    if (handler is not Selectable)
+                    // Selectable would write to EventSystem.current. Keep the
+                    // minigame press latch without changing global selection.
+                    if (handler is MiniGameButton button)
+                        button.HandlePointerPress((PointerEventData)data);
+                    else if (handler is not Selectable)
                         handler.OnPointerDown((PointerEventData)data);
                 });
             }

@@ -25,6 +25,7 @@ namespace Pal3.Game.MiniGames
         private readonly GameObject _canvas;
         private readonly int _openedFrame;
         private readonly NativeMenuArt _art;
+        private readonly TextMeshProUGUI _title;
         private int _manualFrames;
         internal MiniGameInput Input;
 
@@ -35,19 +36,34 @@ namespace Pal3.Game.MiniGames
         internal Canvas Canvas => _canvas.GetComponent<Canvas>();
 
         private bool _closed;
+        private object _nativeLayoutOwner;
         private Vector2 _heldDirection;
         internal readonly RectTransform Root;
         internal readonly RectTransform Board;
         internal readonly TextMeshProUGUI Status;
         internal Action<float> Tick;
+        internal Action<float> PrepareInput;
         internal Action Primary;
         internal Action Cancel;
         internal Action<Vector2> Point;
+#if PAL3
+        internal Action<Vector2> PointerMoved;
+        internal Action PointerLeft;
+#endif
         internal Action<bool> Closing;
+        internal Action HeldInputCleared;
+        internal bool PointerPressConfirms;
+        internal Func<bool> IgnorePointerPress;
+        internal int ConsumedInformationPointerFrame = int.MinValue;
 
         internal bool IsOpen => !_closed;
+        internal bool IsManual => _host.Manual;
+        internal bool IsInputBlocked => !_host.Manual && MiniGameInput.IsRuntimeDebugging;
+        internal bool CanAcceptInput => IsOpen && IsReady && !IsInputBlocked;
+        internal int InputFrame => _host.Manual ? _manualFrames : Time.frameCount;
         internal bool IsReady => _host.Manual ? _manualFrames > 1 : Time.frameCount > _openedFrame + 1;
         internal MiniGameData Resources => _host.Resources;
+        internal NativeMenuArt Art => _art;
 
         internal MiniGameScreen(MiniGameRuntimeHost host, string title)
         {
@@ -69,16 +85,244 @@ namespace Pal3.Game.MiniGames
             background.sizeDelta = Vector2.zero;
             background.gameObject.AddComponent<Image>().color = NativeMenuSkin.PanelColor;
             Root = Rect("Game", background, new Vector2(800, 600), Vector2.zero);
-            Label(title, Root, new Vector2(740, 42), new Vector2(0, 272), 28);
+            _title = Label(title, Root, new Vector2(740, 42), new Vector2(0, 272), 28);
             Status = Label("", Root, new Vector2(760, 58), new Vector2(0, 216), 20);
             Board = Rect("Board", Root, new Vector2(760, 360), new Vector2(0, 0));
             var surface = Board.gameObject.AddComponent<Image>();
             NativeMenuSkin.Frame(Board, _art);
             var pointer = Board.gameObject.AddComponent<MiniGamePointer>();
-            pointer.Pressed = position => { if (IsReady) Point?.Invoke(position); };
+            pointer.IsInputBlocked = () => IsInputBlocked;
+            pointer.Pressed = position =>
+            {
+                if (CanAcceptInput)
+                {
+                    Point?.Invoke(position);
+                }
+            };
+#if PAL3
+            pointer.Moved = position =>
+            {
+                if (CanAcceptInput)
+                {
+                    PointerMoved?.Invoke(position);
+                }
+            };
+            pointer.Left = () =>
+            {
+                if (IsOpen)
+                {
+                    PointerLeft?.Invoke();
+                }
+            };
+#endif
             var driver = _canvas.AddComponent<MiniGameDriver>();
-            driver.Step = delta => { if (!_host.Manual) Advance(delta, MiniGameInput.Devices()); };
+            driver.IsExternallyPaused = () => IsInputBlocked;
+            driver.Step = delta =>
+            {
+                if (!_host.Manual)
+                {
+                    Advance(delta, MiniGameInput.Devices());
+                }
+            };
+            driver.ResumeStep = () =>
+            {
+                if (!_host.Manual)
+                {
+                    Advance(0f, default);
+                }
+            };
+            driver.Paused = ClearHeldInputs;
             host.Events.SetSelectedGameObject(null);
+        }
+
+        internal void UseWorldView()
+        {
+            var shade = Root.parent.GetComponent<Image>();
+            shade.color = Color.clear;
+            shade.raycastTarget = false;
+            Board.gameObject.SetActive(false);
+        }
+
+        internal IDisposable UseAppraisalLayout() => UseNativeLayout();
+
+        internal IDisposable UseSkiLayout() => UseNativeLayout();
+
+        internal IDisposable UseEncampLayout() => UseNativeLayout();
+
+#if PAL3
+        internal IDisposable UseFlyLayout()
+        {
+            // Borrow the existing pointer surface, preserving Board.Find and all
+            // callback coordinates. Other native layouts keep their old lease.
+            var graphic = Board.GetComponent<Image>();
+            Vector2 size = Board.sizeDelta, position = Board.anchoredPosition;
+            Vector2 min = Board.anchorMin, max = Board.anchorMax, pivot = Board.pivot;
+            Vector3 scale = Board.localScale;
+            Quaternion rotation = Board.localRotation;
+            Color color = graphic.color;
+            bool enabled = graphic.enabled, raycast = graphic.raycastTarget;
+            float alphaHit = graphic.alphaHitTestMinimumThreshold;
+            RectMask2D clip = Board.GetComponent<RectMask2D>();
+            bool ownsClip = clip == null;
+            bool clipEnabled = clip != null && clip.enabled;
+            Vector4 clipPadding = clip != null ? clip.padding : Vector4.zero;
+            Vector2Int clipSoftness = clip != null ? clip.softness : Vector2Int.zero;
+            var decorations = new List<(GameObject Object, bool Active)>();
+            for (int index = 0; index < Board.childCount; index++)
+            {
+                GameObject child = Board.GetChild(index).gameObject;
+                decorations.Add((child, child.activeSelf));
+            }
+            IDisposable native = UseNativeLayout();
+            try
+            {
+                Board.anchorMin = Board.anchorMax = Board.pivot = Vector2.one * .5f;
+                Board.sizeDelta = new Vector2(800, 600);
+                Board.anchoredPosition = Vector2.zero;
+                Board.localScale = Vector3.one;
+                Board.localRotation = Quaternion.identity;
+                graphic.color = Color.clear;
+                graphic.enabled = true;
+                graphic.raycastTarget = true;
+                graphic.alphaHitTestMinimumThreshold = 0;
+                Board.gameObject.SetActive(true);
+                if (ownsClip)
+                    clip = Board.gameObject.AddComponent<RectMask2D>();
+                clip.padding = Vector4.zero;
+                clip.softness = Vector2Int.zero;
+                clip.enabled = true;
+                foreach (var decoration in decorations)
+                    decoration.Object.SetActive(false);
+            }
+            catch
+            {
+                Restore();
+                throw;
+            }
+            return new LayoutLease(Restore);
+
+            void Restore()
+            {
+                try
+                {
+                    if (clip != null)
+                    {
+                        if (ownsClip)
+                        {
+                            // Destroy is deferred in Play Mode; stop clipping now.
+                            clip.enabled = false;
+                            DestroyOwned(clip);
+                        }
+                        else
+                        {
+                            clip.padding = clipPadding;
+                            clip.softness = clipSoftness;
+                            clip.enabled = clipEnabled;
+                        }
+                    }
+                    if (Board != null)
+                    {
+                        Board.anchorMin = min;
+                        Board.anchorMax = max;
+                        Board.pivot = pivot;
+                        Board.sizeDelta = size;
+                        Board.anchoredPosition = position;
+                        Board.localScale = scale;
+                        Board.localRotation = rotation;
+                    }
+                    if (graphic != null)
+                    {
+                        graphic.color = color;
+                        graphic.enabled = enabled;
+                        graphic.raycastTarget = raycast;
+                        graphic.alphaHitTestMinimumThreshold = alphaHit;
+                    }
+                    foreach (var decoration in decorations)
+                        if (decoration.Object != null)
+                            decoration.Object.SetActive(decoration.Active);
+                }
+                finally
+                {
+                    native.Dispose();
+                }
+            }
+        }
+#endif
+
+        // Native layouts borrow the common status label and art owner. A lease
+        // restores the generic board/title for the other minigames.
+        private IDisposable UseNativeLayout()
+        {
+            if (_closed)
+                throw new ObjectDisposedException(nameof(MiniGameScreen));
+            if (_nativeLayoutOwner != null)
+                throw new InvalidOperationException("The native minigame layout already has an owner.");
+            object owner = new();
+            var shade = Root.parent.GetComponent<Image>();
+            Color shadeColor = shade.color;
+            bool shadeRaycast = shade.raycastTarget;
+            bool titleActive = _title.gameObject.activeSelf;
+            bool boardActive = Board.gameObject.activeSelf;
+            bool statusActive = Status.gameObject.activeSelf;
+            int sibling = Status.transform.GetSiblingIndex();
+            Vector2 statusSize = Status.rectTransform.sizeDelta;
+            Vector2 statusPosition = Status.rectTransform.anchoredPosition;
+            float fontSize = Status.fontSize;
+            Color statusColor = Status.color;
+            string statusText = Status.text;
+            TextAlignmentOptions alignment = Status.alignment;
+            Vector4 margin = Status.margin;
+            TextOverflowModes overflow = Status.overflowMode;
+            TextWrappingModes wrapping = Status.textWrappingMode;
+            _nativeLayoutOwner = owner;
+            shade.color = Color.black;
+            shade.raycastTarget = true;
+            _title.gameObject.SetActive(false);
+            Board.gameObject.SetActive(false);
+            Status.gameObject.SetActive(false);
+            return new LayoutLease(() =>
+            {
+                if (!ReferenceEquals(_nativeLayoutOwner, owner))
+                    return;
+                _nativeLayoutOwner = null;
+                _heldDirection = Vector2.zero;
+                if (shade != null)
+                {
+                    shade.color = shadeColor;
+                    shade.raycastTarget = shadeRaycast;
+                }
+                if (_title != null)
+                    _title.gameObject.SetActive(titleActive);
+                if (Board != null)
+                    Board.gameObject.SetActive(boardActive);
+                if (Status == null)
+                    return;
+                Status.rectTransform.sizeDelta = statusSize;
+                Status.rectTransform.anchoredPosition = statusPosition;
+                Status.fontSize = fontSize;
+                Status.color = statusColor;
+                Status.text = statusText;
+                Status.alignment = alignment;
+                Status.margin = margin;
+                Status.overflowMode = overflow;
+                Status.textWrappingMode = wrapping;
+                Status.transform.SetSiblingIndex(sibling);
+                Status.gameObject.SetActive(statusActive);
+            });
+        }
+
+        private sealed class LayoutLease : IDisposable
+        {
+            private Action _restore;
+
+            internal LayoutLease(Action restore) => _restore = restore;
+
+            public void Dispose()
+            {
+                Action restore = _restore;
+                _restore = null;
+                restore?.Invoke();
+            }
         }
 
         internal static RectTransform Rect(string name, Transform parent, Vector2 size, Vector2 position)
@@ -109,25 +353,61 @@ namespace Pal3.Game.MiniGames
         {
             var rect = Rect(text, Root, new Vector2(width, 48), position);
             var image = rect.gameObject.AddComponent<Image>();
-            var button = rect.gameObject.AddComponent<Button>();
+            var button = rect.gameObject.AddComponent<MiniGameButton>();
+            button.IsInputBlocked = () => IsInputBlocked;
+            button.PressOnPointerDown = () => PointerPressConfirms || ConsumedInformationPointerFrame == InputFrame;
+            button.IgnorePointerPress = () => IgnorePointerPress?.Invoke() == true;
             button.targetGraphic = image;
             // Games consume keyboard/gamepad actions directly; touch and mouse use these buttons.
             button.navigation = new Navigation { mode = Navigation.Mode.None };
             Label(text, rect, new Vector2(width - 8, 44), Vector2.zero, 18);
             NativeMenuSkin.ApplyButton(button, _art);
-            button.onClick.AddListener(() => { if (IsReady && IsOpen) action(); });
+            button.onClick.AddListener(() =>
+            {
+                if (CanAcceptInput)
+                {
+                    action();
+                }
+            });
             return button;
         }
 
-        internal void DirectionButton(string text, Vector2 position, Vector2 direction, float width = 62)
+        internal Button DirectionButton(string text, Vector2 position, Vector2 direction, float width = 62)
         {
             Button button = Button(text, position, () => { }, width);
             var hold = button.gameObject.AddComponent<MiniGamePointer>();
-            hold.Pressed = _ => _heldDirection = direction;
+            hold.IsInputBlocked = () => IsInputBlocked;
+            hold.Pressed = _ =>
+            {
+                if (CanAcceptInput && button.isActiveAndEnabled && button.IsInteractable())
+                {
+                    _heldDirection = direction;
+                }
+            };
             hold.Released = () => _heldDirection = Vector2.zero;
+            return button;
         }
 
-        internal Vector2 Direction => Vector2.ClampMagnitude(_heldDirection + Input.Direction, 1);
+        internal Vector2 Direction
+        {
+            get
+            {
+                if (IsInputBlocked)
+                {
+                    ClearHeldInputs();
+                    return Vector2.zero;
+                }
+
+                return Vector2.ClampMagnitude(_heldDirection + Input.Direction, 1);
+            }
+        }
+
+        internal void ClearHeldInputs()
+        {
+            _heldDirection = Vector2.zero;
+            Input = default;
+            HeldInputCleared?.Invoke();
+        }
 
         internal RawImage Picture(string path, Transform parent, Vector2 size, Vector2 position)
         {
@@ -138,6 +418,21 @@ namespace Pal3.Game.MiniGames
             image.texture = texture.NativeObject as Texture;
             image.raycastTarget = false;
             return image;
+        }
+
+        internal IDisposable PlayLoop(string name)
+        {
+            IDisposable sound = Context.LoopSound?.Invoke(name);
+            if (sound != null)
+                Own(sound);
+            return sound;
+        }
+
+        internal void PlayMusic(string name)
+        {
+            IDisposable music = Context.Music?.Invoke(name);
+            if (music != null)
+                Own(music);
         }
 
         internal T Own<T>(T resource) where T : IDisposable
@@ -165,11 +460,19 @@ namespace Pal3.Game.MiniGames
         {
             if (_closed)
                 return;
+            if (IsInputBlocked)
+            {
+                ClearHeldInputs();
+                return;
+            }
             Input = input;
             _manualFrames++;
             if (!_host.Manual)
                 FitToSafeArea(Root, (RectTransform)_canvas.transform);
             if (!IsReady)
+                return;
+            PrepareInput?.Invoke(deltaTime);
+            if (_closed)
                 return;
             if (input.Cancel)
                 Cancel?.Invoke();
@@ -225,19 +528,168 @@ namespace Pal3.Game.MiniGames
 
     internal sealed class MiniGameDriver : MonoBehaviour
     {
-        internal Action<float> Step;
+        internal const float MaxLiveStepSeconds = 0.1f;
 
-        private void Update() => Step?.Invoke(Time.unscaledDeltaTime);
+        internal Action<float> Step;
+        internal Action ResumeStep;
+        internal Action Paused;
+        internal Func<bool> IsExternallyPaused;
+        private bool _paused;
+        private bool _externallyPaused;
+        private bool _resetNextStep;
+
+        internal void OnApplicationPause(bool paused)
+        {
+            _paused = paused;
+            if (paused)
+            {
+                _resetNextStep = true;
+                Paused?.Invoke();
+            }
+        }
+
+        private void Update() => Pump(Time.unscaledDeltaTime, Time.maximumDeltaTime);
+
+        internal void Pump(float unscaledDeltaTime, float maximumDeltaTime)
+        {
+            bool externallyPaused = IsExternallyPaused?.Invoke() == true;
+            if (externallyPaused)
+            {
+                if (!_externallyPaused)
+                {
+                    _externallyPaused = true;
+                    _resetNextStep = true;
+                    Paused?.Invoke();
+                }
+
+                return;
+            }
+
+            if (_externallyPaused)
+            {
+                _externallyPaused = false;
+                _resetNextStep = true;
+            }
+
+            if (_paused)
+                return;
+
+            if (_resetNextStep)
+            {
+                _resetNextStep = false;
+                if (ResumeStep != null)
+                {
+                    ResumeStep();
+                }
+                else
+                {
+                    Step?.Invoke(0f);
+                }
+
+                return;
+            }
+
+            float maxStep = maximumDeltaTime > 0f
+                ? Mathf.Min(maximumDeltaTime, MaxLiveStepSeconds)
+                : MaxLiveStepSeconds;
+            float delta = float.IsFinite(unscaledDeltaTime)
+                ? Mathf.Clamp(unscaledDeltaTime, 0f, maxStep)
+                : 0f;
+            Step?.Invoke(delta);
+        }
+    }
+
+    // Information panels consume a press edge. Suppress that same pointer's
+    // later Button.onClick release, even if the press opened a Yes/No panel.
+    internal sealed class MiniGameButton : Button
+    {
+        internal Func<bool> IsInputBlocked;
+        internal Func<bool> PressOnPointerDown;
+        internal Func<bool> IgnorePointerPress;
+        private readonly HashSet<int> _consumedPresses = new();
+
+        public override void OnPointerDown(PointerEventData data)
+        {
+            if (IsInputBlocked?.Invoke() == true)
+            {
+                HandlePointerPress(data);
+                return;
+            }
+
+            base.OnPointerDown(data);
+            HandlePointerPress(data);
+        }
+
+        internal void HandlePointerPress(PointerEventData data)
+        {
+            if (data.button != PointerEventData.InputButton.Left)
+                return;
+            _consumedPresses.Remove(data.pointerId);
+            if (IsInputBlocked?.Invoke() == true)
+            {
+                _consumedPresses.Add(data.pointerId);
+                return;
+            }
+
+            bool consume = IsActive() && IsInteractable() && PressOnPointerDown?.Invoke() == true;
+            if (IgnorePointerPress?.Invoke() == true)
+            {
+                _consumedPresses.Add(data.pointerId);
+                return;
+            }
+            if (consume)
+            {
+                _consumedPresses.Add(data.pointerId);
+                onClick.Invoke();
+            }
+        }
+
+        public override void OnPointerClick(PointerEventData data)
+        {
+            if (data.button != PointerEventData.InputButton.Left)
+                return;
+            if (_consumedPresses.Remove(data.pointerId))
+                return;
+            if (IsInputBlocked?.Invoke() == true)
+                return;
+            base.OnPointerClick(data);
+        }
+
+        public override void OnSubmit(BaseEventData eventData)
+        {
+            if (IsInputBlocked?.Invoke() == true)
+                return;
+            base.OnSubmit(eventData);
+        }
     }
 
     internal sealed class MiniGamePointer : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+#if PAL3
+        , IPointerEnterHandler, IPointerMoveHandler
+#endif
     {
+        internal Func<bool> IsInputBlocked;
         internal Action<Vector2> Pressed;
         internal Action Released;
+#if PAL3
+        internal Action<Vector2> Moved;
+        internal Action Left;
+
+        public void OnPointerEnter(PointerEventData data) => OnPointerMove(data);
+
+        public void OnPointerMove(PointerEventData data)
+        {
+            if (Moved == null || IsInputBlocked?.Invoke() == true)
+                return;
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform, data.position,
+                data.enterEventCamera, out Vector2 point))
+                Moved(point);
+        }
+#endif
 
         public void OnPointerDown(PointerEventData data)
         {
-            if (data.button != PointerEventData.InputButton.Left)
+            if (data.button != PointerEventData.InputButton.Left || IsInputBlocked?.Invoke() == true)
                 return;
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform, data.position, data.pressEventCamera, out Vector2 point);
             Pressed?.Invoke(point);
@@ -245,8 +697,26 @@ namespace Pal3.Game.MiniGames
 
         public void OnPointerUp(PointerEventData data) => Released?.Invoke();
 
-        public void OnPointerExit(PointerEventData data) => Released?.Invoke();
+        public void OnPointerExit(PointerEventData data)
+        {
+            Released?.Invoke();
+#if PAL3
+            Left?.Invoke();
+#endif
+        }
 
         private void OnDisable() => Released?.Invoke();
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused)
+                Released?.Invoke();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused)
+                Released?.Invoke();
+        }
     }
 }

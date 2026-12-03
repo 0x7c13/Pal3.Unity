@@ -90,23 +90,170 @@ namespace Pal3.MiniGameEditor.Tests
         public void EncampPointerButtonsSettleOnlyTheSandboxAndRestartReproducesRandomness()
         {
             var options = new MiniGameOptions { UseFixedSeed = true, Seed = 1977 };
+            EventSystem events = EventSystem.current;
+            GameObject selected = events?.currentSelectedGameObject;
             int[][] outcomes = new int[2][];
             for (int run = 0; run < 2; run++)
             {
                 using var session = Open(MiniGameKind.Encamp, options);
-                for (int step = 0; step < 20; step++)
-                    session.Advance(.05f, default);
-                // The visible confirm control is a real GraphicRaycaster + Button route.
+                var round = (EncampSession)session.Screen.Tick.Target;
+                uint random = Game.Scene.SceneObjects.NativeType17Random.State;
+                int[] before = session.State.Members.SelectMany(session.State.GetCurrentAttributes).ToArray();
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Instructions));
+                // Real GraphicRaycaster + Button routes through each native phase.
                 session.Render();
-                session.Pointer(new Vector2(400, 75), true, false);
-                session.Pointer(new Vector2(400, 75), false, true);
-                for (int step = 0; step < 30; step++)
+                Capture(session, "EncampInstructions" + run);
+                Click(new Vector2(400, 300));
+                session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Prompt));
+                Click(new Vector2(400, 300));
+                session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Prompt), "The early click cannot dismiss the timed prompt.");
+                session.Pointer(new Vector2(400, 300), true, false);
+                AssertSelectionUnchanged();
+                for (int step = 0; step < 14; step++)
                     session.Advance(.05f, default);
-                Assert.That(session.Screen.Status.text, Does.Contain("全队恢复"));
+                session.Render();
+                Capture(session, "EncampPrompt" + run);
+                session.Pointer(new Vector2(400, 300), false, true);
+                AssertSelectionUnchanged();
+                session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Prompt), "A rejected early press cannot become an accepted release after the gate opens.");
+                Click(new Vector2(400, 300));
+                session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Wheel));
+                for (int step = 0; step < 40; step++)
+                    session.Advance(.05f, default);
+                session.Render();
+                Capture(session, "EncampWheel" + run);
+                Click(new Vector2(410, 250));
+                for (int step = 0; step < 100 && round.State.Phase == EncampPhase.Wheel; step++)
+                    session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Result));
+                Assert.That(round.State.SettlementCount, Is.EqualTo(1));
+                Assert.That(round.Display.ResultText, Does.Contain("%"));
+                session.Render();
+                Capture(session, "EncampResult" + run);
                 outcomes[run] = session.State.Members.SelectMany(session.State.GetCurrentAttributes).ToArray();
-                Assert.That(outcomes[run].Any(value => value > 50), Is.True);
+                Assert.That(outcomes[run].Zip(before, (after, old) => after >= old).All(value => value), Is.True);
+                for (int step = 0; step < 15; step++)
+                    session.Advance(.05f, default);
+                session.Render();
+                Click(new Vector2(400, 265));
+                session.Advance(.05f, default);
+                Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Statistics));
+                session.Render();
+                Capture(session, "EncampStatistics" + run);
+                for (int step = 0; step < 60 && !round.State.CanExitStatistics; step++)
+                    session.Advance(.05f, default);
+                Assert.That(round.State.CanExitStatistics, Is.True);
+                Assert.That(round.State.SettlementCount, Is.EqualTo(1));
+                Assert.That(session.State.Members.SelectMany(session.State.GetCurrentAttributes), Is.EqualTo(outcomes[run]));
+                Assert.That(Game.Scene.SceneObjects.NativeType17Random.State, Is.EqualTo(random), "The sandbox must not reseed the live game's CRT stream.");
+                session.Render();
+                Click(new Vector2(410, 250));
+                session.Advance(.05f, default);
+                Assert.That(session.Running, Is.False);
+
+                void Click(Vector2 point)
+                {
+                    session.Pointer(point, true, false);
+                    AssertSelectionUnchanged();
+                    session.Pointer(point, false, true);
+                    AssertSelectionUnchanged();
+                }
+
+                void AssertSelectionUnchanged()
+                {
+                    Assert.That(EventSystem.current, Is.SameAs(events));
+                    Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
+                }
             }
             Assert.That(outcomes[1], Is.EqualTo(outcomes[0]));
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        [Category("LocalGameData")]
+        public void EncampOriginalCampFlagsSeatsCameraAndFireRenderAndReleaseTheirPrivateOwners(int direction)
+        {
+            int previews = EditorSceneManager.previewSceneCount;
+            GameObject fire = null;
+            Material fireMaterial = null;
+            Mesh fireMesh = null;
+            Texture2D fireTexture = null;
+            using (var session = Open(MiniGameKind.Encamp, new MiniGameOptions { UseFixedSeed = true, EncampDirection = direction }))
+            {
+                const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+                object Read(object owner, string field) => owner.GetType().GetField(field, fields).GetValue(owner);
+                var round = (EncampSession)session.Screen.Tick.Target;
+                var stage = (EncampStage)Read(round, "_stage");
+                var models = (MiniGameModelStage)Read(stage, "_stage");
+                var actors = (MiniGameModelStage.Character[])Read(stage, "_actors");
+                Vector3[] seats = { new(-5.3f, 0, -10.2f), new(-.2f, 0, -8.35f), new(4.45f, 0, -9.8f), new(4.3f, 0, -13.8f), new(-4.45f, 0, -13.5f) };
+                for (int actor = 0; actor < actors.Length; actor++)
+                {
+                    Assert.That(Vector3.Distance(actors[actor].Root.transform.localPosition, seats[actor]), Is.LessThan(.00001f));
+                    Assert.That(actors[actor].Root.GetComponentsInChildren<Renderer>(true).All(renderer => renderer.enabled == session.State.Members.Contains(actor)), Is.True);
+                    Assert.That(actors[actor].Action, Is.EqualTo("c09"));
+                }
+                var flag = (GameObject)Read(models, "_encampFlag");
+                Assert.That(flag.name, Does.Contain("WZ" + (direction + 7).ToString("00")));
+                Assert.That(flag.GetComponentsInChildren<MeshFilter>(true).Length, Is.GreaterThanOrEqualTo(new[] { 2, 2, 1, 3 }[direction]));
+                var preview = (ResourceBrowser.ResourceModelPreview)Read(models, "_preview");
+                preview.GetCamera(out Vector3 eye, out _, out float fieldOfView);
+                Assert.That(Vector3.Distance(eye, new Vector3(-30.5037563f, 8.2769092f, -15.5424401f)), Is.LessThan(.0001f));
+                Assert.That(fieldOfView, Is.EqualTo(38.5526028f).Within(.0001f));
+                var camera = (Camera)Read(preview, "_camera");
+                Assert.That(camera.nearClipPlane, Is.EqualTo(2.5f));
+                Assert.That(camera.farClipPlane, Is.EqualTo(300));
+                fire = (GameObject)Read(models, "_encampFireRoot");
+                fireMesh = fire.GetComponent<MeshFilter>().sharedMesh;
+                fireMaterial = fire.GetComponent<MeshRenderer>().sharedMaterial;
+                fireTexture = (Texture2D)fireMaterial.mainTexture;
+                Assert.That(Vector3.Distance(fire.transform.localPosition, new Vector3(.13f, .39f, -11.85f)), Is.LessThan(.00001f));
+                Assert.That(fireTexture.width, Is.EqualTo(64));
+                Assert.That(fireTexture.height, Is.EqualTo(64));
+                var image = (RawImage)Read(models, "_image");
+                int frame = (int)Read(models, "_encampFireIndex");
+                float debt = (float)Read(models, "_encampFireTime");
+                Color32[] visible = Pixels((RenderTexture)image.texture);
+                Assert.That(visible.Select(color => (color.r, color.g, color.b)).Distinct().Take(20).Count(), Is.GreaterThan(10));
+                fire.GetComponent<MeshRenderer>().enabled = false;
+                stage.Render();
+                Color32[] hidden = Pixels((RenderTexture)image.texture);
+                int changed = visible.Zip(hidden, (a, b) => a.r != b.r || a.g != b.g || a.b != b.b).Count(value => value);
+                Assert.That(changed, Is.GreaterThan(100), "Disabling the actual fire renderer must change real GPU pixels, independently of texture/header checks.");
+                fire.GetComponent<MeshRenderer>().enabled = true;
+                stage.Render();
+                stage.Render();
+                Assert.That(Read(models, "_encampFireIndex"), Is.EqualTo(frame));
+                Assert.That(Read(models, "_encampFireTime"), Is.EqualTo(debt), "Drawing cannot advance native callbacks.");
+                session.Render();
+                Capture(session, "EncampDirection" + direction);
+            }
+            Assert.That(fire == null && fireMaterial == null && fireMesh == null && fireTexture == null, Is.True);
+            Assert.That(EditorSceneManager.previewSceneCount, Is.EqualTo(previews));
+
+            static Color32[] Pixels(RenderTexture target)
+            {
+                RenderTexture previous = RenderTexture.active;
+                var texture = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
+                try
+                {
+                    RenderTexture.active = target;
+                    texture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                    texture.Apply();
+                    return texture.GetPixels32();
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    Object.DestroyImmediate(texture);
+                }
+            }
         }
 
         [Test, Category("LocalGameData")]

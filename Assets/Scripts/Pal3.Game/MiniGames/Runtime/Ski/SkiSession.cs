@@ -8,226 +8,566 @@ namespace Pal3.Game.MiniGames
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
+    using System.Text.RegularExpressions;
     using Core.Contract.Constants;
+    using Core.DataReader.Ini;
+    using Core.DataReader.Mv3;
+    using Core.DataReader.Pol;
     using UnityEngine;
+    using UnityEngine.UI;
 
-    internal static class SkiSession
+    internal sealed class SkiSession
     {
+        private enum MotionMode
+        {
+            Sliding, Jumping, Tumbling, Finishing
+        }
+
         private const float NativeRate = 46.68f;
         private const float BaseSpeed = 10.86f * NativeRate / 20;
         private const float MaximumSpeed = 28.86f * NativeRate / 20;
+        private static readonly int[] Treasures = { 6019, 6029, 6017 };
+        private readonly MiniGameScreen _screen;
+        private readonly uint _endCallback;
+        private readonly SkiRoundState _state;
+        private readonly SkiWarningCamera _warningCamera;
+        private readonly SkiPresentation _view;
+        private readonly MiniGameModelStage _stage;
+        private readonly MiniGameModelStage.Character _skier;
+        private readonly SkiRoute _route;
+        private readonly GameObject[] _obstacles = new GameObject[6];
+        private readonly Bounds[] _obstacleBounds = new Bounds[6];
+        private readonly GameObject[] _treasureModels = new GameObject[3];
+        private readonly Bounds[] _treasureBounds = new Bounds[3];
+        private readonly Dictionary<Mv3File, Bounds> _actionBounds = new();
+        private readonly GameObject _ball;
+        private readonly float _height;
+        private readonly float _ballRadius;
+        private readonly float _baseSpeed;
+        private readonly float _maximumSpeed;
+        private MotionMode _motion;
+        private MotionMode _previousMotion;
+        private double _motionMilliseconds;
+        private double _actionStarted;
+        private int _actionDelay;
+        private bool _actionArmed;
+        private bool _jumpRequested;
+        private bool _accelerateRequested;
+        private bool _stopAtFinish;
+        private bool _allowPendingBall;
+        private bool _ballVisible;
+        private bool _ballRetired;
+        private float _ballSpawnDistance;
+        private float _ballSpin;
+        private float _treasureSpin;
+        private float _jumpWorldY;
+        private float _jumpHeight;
+        private float _distance;
+        private float _speed;
+        private float _jump;
+        private float _jumpSpeed = 6 * NativeRate / 20;
+        private float _ballDistance;
+        private bool _descending;
+        private bool _ballStarted;
+        private bool _settled;
+        private bool _overflow;
+        private bool _suppressPrimary;
+        private bool _standing;
+        private int _previousDirection;
 
-        internal static void Open(MiniGameRuntimeHost host, uint endCallback = 0) => host.Open("滑雪 · 冰风谷", screen => Initialize(screen, endCallback));
+        internal SkiRoundState State => _state;
 
-        private static void Initialize(MiniGameScreen screen, uint endCallback)
+        internal static float RecoverSpeed(float speed, float baseSpeed, float delta)
         {
-            var _inventory = screen.Context.Economy;
-            float baseSpeed = BaseSpeed * screen.Options.SkiSpeedScale;
-            float maximumSpeed = MaximumSpeed * screen.Options.SkiSpeedScale;
-            var stage = screen.Own(new MiniGameModelStage(screen));
-            var route = new SkiRoute(screen.Resources.ReadBaseDataText("Skee_path.ASE"));
-            stage.AddPol(@"basedata.cpk\SubGame\Skee\SkeeScene\Scene\m22-6.POL");
-            var skier = stage.AddCharacter("101", "h02", @"basedata.cpk\SubGame\Skee\Weapon\J13.POL");
-            float height = MiniGameModelStage.Bounds(skier.Root).size.y;
-            var obstacles = new GameObject[6];
-            var obstacleDistances = new float[6];
-            for (int index = 0; index < obstacles.Length; index++)
+            if (!float.IsFinite(delta) || delta < 0)
+                throw new ArgumentOutOfRangeException(nameof(delta));
+            return speed < baseSpeed ? Math.Min(baseSpeed, speed + .12f * NativeRate * NativeRate / 20 * delta) : speed;
+        }
+
+        internal static void Open(MiniGameRuntimeHost host, uint endCallback = 0) =>
+            host.Open("滑雪 · 冰风谷", screen => _ = new SkiSession(screen, endCallback));
+
+        private SkiSession(MiniGameScreen screen, uint endCallback)
+        {
+            _screen = screen;
+            _endCallback = endCallback;
+            screen.PlayMusic("PI24");
+            _state = new SkiRoundState(screen.Options.SkiSeconds, screen.Options.SkiBallDelay);
+            _warningCamera = screen.Own(new SkiWarningCamera());
+            _baseSpeed = BaseSpeed * screen.Options.SkiSpeedScale;
+            _maximumSpeed = MaximumSpeed * screen.Options.SkiSpeedScale;
+            _speed = _baseSpeed;
+            _stage = screen.Own(new MiniGameModelStage(screen, fullViewport: true));
+            _route = new SkiRoute(screen.Resources.ReadBaseDataText("Skee_path.ASE"));
+            _stage.AddPol(@"basedata.cpk\SubGame\Skee\SkeeScene\Scene\m22-6.POL");
+            _skier = _stage.AddCharacter("101", "h02", @"basedata.cpk\SubGame\Skee\Weapon\J13.POL");
+            // Native LoadSlider samples the initial index-zero action before
+            // selecting a ski action. The ordinary idle lookup selects z01.
+            string actorFolder = FileConstants.GetActorFolderVirtualPath("101");
+            var initialActions = screen.Resources.GetGameResourceFile<Mv3ActionConfig>(actorFolder + "101.ini");
+            _height = SkiCollisionGeometry.Actor(screen.Resources.GetGameResourceFile<Mv3File>(
+                actorFolder + initialActions.ActorActions[0].ActionFileName)).size.y;
+            _jumpWorldY = _route.Points[0].y;
+            _actionDelay = screen.Random.Range(0, 2600);
+            for (int index = 0; index < _obstacles.Length; index++)
             {
-                obstacles[index] = stage.AddPol($@"basedata.cpk\SubGame\Skee\SkeeScene\Obstruct\obstruct{index}.POL");
-                int node = (index + 1) * ((route.Points.Length - 6 * 260) / 6) + 300;
-                obstacleDistances[index] = route.Distances[node];
-                obstacles[index].transform.position = route.Points[node];
+                _obstacles[index] = _stage.AddPol($@"basedata.cpk\SubGame\Skee\SkeeScene\Obstruct\obstruct{index}.POL");
+                int node = (index + 1) * ((_route.Points.Length - 6 * 260) / 6) + 300;
+                _obstacleBounds[index] = SkiCollisionGeometry.SingleNodePol(screen.Resources.GetGameResourceFile<PolFile>(
+                    $@"basedata.cpk\SubGame\Skee\SkeeScene\Obstruct\obstruct{index}.POL"));
+                _obstacles[index].transform.position = _route.Points[node];
             }
-            int[] treasures = { 6019, 6029, 6017 };
             var items = screen.Resources.GetGameItemInfos();
-            var treasureModels = new GameObject[3];
-            var treasureDistances = new float[3];
-            for (int index = 0; index < treasures.Length; index++)
+            for (int index = 0; index < Treasures.Length; index++)
             {
-                treasureModels[index] = stage.AddPol(FileConstants.GetGameItemModelFileVirtualPath(items[treasures[index]].ModelName));
-                int node = screen.Random.Range(100, route.Points.Length);
-                treasureDistances[index] = route.Distances[node];
-                treasureModels[index].transform.position = route.Points[node] + Vector3.up * (height * 4 / 3);
+                _treasureModels[index] = _stage.AddPol(FileConstants.GetGameItemModelFileVirtualPath(items[Treasures[index]].ModelName));
+                int node = screen.Random.Range(100, _route.Points.Length);
+                _treasureBounds[index] = SkiCollisionGeometry.SingleNodePol(screen.Resources.GetGameResourceFile<PolFile>(
+                    FileConstants.GetGameItemModelFileVirtualPath(items[Treasures[index]].ModelName)));
+                _treasureModels[index].transform.position = _route.Points[node] + Vector3.up * (_height * 4 / 3);
             }
-            GameObject ball = stage.AddPol(@"basedata.cpk\SubGame\Skee\SkeeScene\Ball\Ball.POL");
-            float ballRadius = MiniGameModelStage.Bounds(ball).extents.magnitude;
-            MiniGameModelStage.SetVisible(ball, false);
-            float distance = 0, speed = baseSpeed, time = screen.Options.SkiSeconds, jump = 0, jumpSpeed = 6 * NativeRate / 20;
-            float tumble = 0, ballDistance = -1, ballWait = 0;
-            bool descending = false, ballStarted = false, finished = false, won = false, settled = false, overflow = false;
-            var collected = new HashSet<int>();
-            var passedObstacles = new HashSet<int>();
-            UnityEngine.UI.Button abandon = null;
-            void Finish(bool success)
+            _ball = _stage.AddPol(@"basedata.cpk\SubGame\Skee\SkeeScene\Ball\Ball.POL");
+            _ballRadius = SkiCollisionGeometry.SingleNodePol(screen.Resources.GetGameResourceFile<PolFile>(
+                @"basedata.cpk\SubGame\Skee\SkeeScene\Ball\Ball.POL")).extents.magnitude;
+            MiniGameModelStage.SetVisible(_ball, false);
+            var pointer = MiniGameScreen.Rect("Ski world input", screen.Root, new Vector2(800, 600), Vector2.zero);
+            pointer.gameObject.AddComponent<Image>().color = Color.clear;
+            var worldPointer = pointer.gameObject.AddComponent<MiniGamePointer>();
+            worldPointer.IsInputBlocked = () => screen.IsInputBlocked;
+            worldPointer.Pressed = _ => Accelerate();
+            string language = screen.Resources.ReadBaseDataText("AssisLang.lang");
+            string Text(int id)
             {
-                if (finished)
-                    return;
-                finished = true;
-                won = success;
-                skier.SetAction("h01");
-                int score = won ? (int)time * 30 + collected.Count * 100 : 0;
-                screen.Status.text = (won ? "滑雪成功" : "滑雪结束") + $" · 得分 {score}";
-                screen.Label(won && collected.Count > 0 ? "获得：" + string.Join("、", collected.Select(id => items[id].Name)) : "未获得古董",
-                    screen.Board, new Vector2(700, 80), new Vector2(0, -110));
+                Match match = Regex.Match(language, $@"(?m)^\s*Lang{id:000}\s+\$([^&]+)&");
+                if (!match.Success)
+                    throw new InvalidDataException("Missing native Ski text: " + id);
+                return match.Groups[1].Value;
             }
-            void Leave(bool discard = false)
-            {
-                if (!finished)
+            _view = screen.Own(new SkiPresentation(screen, _state,
+                Enumerable.Range(254, 4).Select(Text).ToArray(),
+                new[] { 246, 188, 189, 190, 192, 74 }.Select(Text).ToArray(), Text(157), id => items[id].Name,
+                new SkiActions
                 {
-                    Finish(false);
-                    return;
-                }
-                if (settled)
-                    return;
-                var rewards = (won && !discard ? collected : Enumerable.Empty<int>()).ToDictionary(id => id, _ => 1L);
-                if (!_inventory.TryApplyInventoryChanges(rewards))
-                {
-                    overflow = true;
-                    abandon.gameObject.SetActive(true);
-                    screen.Status.text = "古董持有已满，可选择放弃奖励，或按取消放弃并继续。";
-                    return;
-                }
-                settled = true;
-                foreach (int item in rewards.Keys)
-                    _inventory.NotifyItemGranted(item, 1);
-                screen.Close(callback: endCallback);
-            }
-            void Jump()
-            {
-                if (finished)
-                {
-                    Leave();
-                    return;
-                }
-                if (tumble > 0 || jump > 0)
-                    return;
-                jumpSpeed = 6 * NativeRate / 20;
-                descending = false;
-                jump = .001f;
-                skier.SetAction("h05");
-            }
-            void Accelerate()
-            {
-                if (ballStarted && !finished && tumble <= 0 && jump <= 0)
-                    speed = Math.Min(maximumSpeed, speed + .2f * NativeRate / 20);
-            }
-            screen.Primary = Jump;
-            screen.Point = _ => Accelerate();
-            screen.Cancel = () => Leave(discard: overflow);
-            screen.Button("跳跃 · 空格 / A", new Vector2(-205, -225), Jump, 240);
-            screen.Button("加速 · E / X", new Vector2(85, -225), Accelerate, 240);
-            screen.Button("结束", new Vector2(300, -225), () => Leave(discard: overflow), 110);
-            abandon = screen.Button("放弃奖励并继续", new Vector2(0, -270), () => Leave(discard: true), 240);
-            abandon.gameObject.SetActive(false);
-            void Render(float delta)
-            {
-                Vector3 ground = route.Sample(distance);
-                Vector3 forward = (route.Sample(Math.Min(route.Length, distance + 4)) - ground).normalized;
-                if (forward.sqrMagnitude < .1f)
-                    forward = Vector3.forward;
-                skier.Root.transform.position = ground + Vector3.up * jump;
-                skier.Root.transform.rotation = Quaternion.LookRotation(forward);
-                skier.Sample(delta);
-                Vector3 target = ground + Vector3.up * 10;
-                stage.Render(target - forward * 27 + Vector3.up * 22, target, 45);
-            }
-            screen.Tick = delta =>
-            {
-                if (finished)
-                {
-                    Render(delta);
-                    return;
-                }
-                if (screen.Input.Secondary)
-                    Jump();
-                if (screen.Input.Next || screen.Input.Alternate)
-                    Accelerate();
-                float remaining = delta;
-                while (remaining > 0 && !finished)
-                {
-                    float step = Math.Min(remaining, 1f / 120);
-                    remaining -= step;
-                    time = Math.Max(0, time - step);
-                    if (tumble > 0)
-                    {
-                        tumble -= step;
-                        speed = Mathf.MoveTowards(speed, 0, .12f * NativeRate * NativeRate / 20 * step);
-                        if (tumble <= 0)
-                        {
-                            skier.SetAction("h02");
-                        }
-                    }
-                    else if (speed < baseSpeed)
-                        speed = Mathf.MoveTowards(speed, baseSpeed, .12f * NativeRate * NativeRate / 20 * step);
-                    if (jump > 0)
-                    {
-                        jump += (descending ? -1 : 1) * jumpSpeed * step;
-                        if (!descending && jump >= height * 4 / 3)
-                            descending = true;
-                        if (descending)
-                            jumpSpeed += .03f * NativeRate * NativeRate / 20 * step;
-                        if (jump <= 0)
-                        {
-                            jump = 0;
-                            skier.SetAction("h02");
-                        }
-                    }
-                    distance = Math.Min(route.Length, distance + speed * step);
-                    Vector3 position = route.Sample(distance) + Vector3.up * jump;
-                    var body = new Bounds(position + Vector3.up * height / 2, new Vector3(height * .4f, height, height * .4f));
-                    for (int index = 0; index < obstacles.Length; index++)
-                    {
-                        if (passedObstacles.Contains(index) || Math.Abs(obstacleDistances[index] - distance) > height * 3)
-                            continue;
-                        if (body.Intersects(MiniGameModelStage.Bounds(obstacles[index])))
-                        {
-                            passedObstacles.Add(index);
-                            tumble = speed / (.12f * NativeRate * NativeRate / 20);
-                            jump = 0;
-                            skier.SetAction("h06");
-                        }
-                    }
-                    for (int index = 0; index < treasures.Length; index++)
-                    {
-                        if (!collected.Contains(treasures[index]) && Math.Abs(treasureDistances[index] - distance) < height * 3 &&
-                            body.Intersects(MiniGameModelStage.Bounds(treasureModels[index])))
-                        {
-                            collected.Add(treasures[index]);
-                            MiniGameModelStage.SetVisible(treasureModels[index], false);
-                        }
-                    }
-                    if (!ballStarted && distance >= route.Length / 2)
-                    {
-                        ballStarted = true;
-                        ballWait = screen.Options.SkiBallDelay;
-                        ballDistance = distance;
-                    }
-                    if (ballStarted)
-                    {
-                        ballWait -= step;
-                        if (ballWait <= 0)
-                        {
-                            MiniGameModelStage.SetVisible(ball, true);
-                            ballDistance += baseSpeed * screen.Options.SkiBallSpeedScale * step;
-                            ball.transform.position = route.Sample(ballDistance);
-                            ball.transform.Rotate(Vector3.right, 16 * NativeRate * step);
-                            if (distance - ballDistance < ballRadius)
-                                Finish(false);
-                        }
-                    }
-                    if (!finished && distance >= route.Length)
-                        Finish(true);
-                    else if (!finished && time <= 0)
-                        Finish(false);
-                }
-                if (!finished)
-                    screen.Status.text = $"剩余 {Mathf.CeilToInt(time)} 秒 · 路程 {distance / route.Length:P0} · 古董 {collected.Count}/3" +
-                        (ballStarted ? " · 雪球追来，连续加速！" : " · 看准障碍起跳");
-                Render(delta);
-            };
-            screen.Status.text = "看准障碍跳跃；后半段雪球追来时连续加速。";
+                    Acknowledge = Acknowledge,
+                    CanAcknowledge = () => _state.CanAcceptModal,
+                    Jump = Jump,
+                    Accelerate = Accelerate,
+                    Cancel = Cancel,
+                    AbandonRewards = () => Settle(discard: true),
+                }));
+            screen.PrepareInput = PrepareInput;
+            screen.Primary = Primary;
+            screen.Cancel = Cancel;
+            screen.Tick = Tick;
             Render(0);
+        }
+
+        private bool AcceptsActions => _screen.CanAcceptInput;
+
+        private void Acknowledge()
+        {
+            if (!AcceptsActions || !_state.CanAcceptModal)
+                return;
+            if (_state.Mode == SkiRoundMode.Instructions)
+                _state.Start();
+            else if (_state.Mode == SkiRoundMode.Result)
+                Settle(discard: false);
+            _view.Refresh(_overflow);
+        }
+
+        private void Settle(bool discard)
+        {
+            if (!AcceptsActions || _settled || _state.Mode != SkiRoundMode.Result || !_state.CanAcceptModal || discard && !_overflow)
+                return;
+            var rewards = (_state.Success && !discard && _screen.Context.SkiRewardsAllowed
+                ? _state.Collected : Array.Empty<int>()).ToDictionary(id => id, _ => 1L);
+            if (!_screen.Context.Economy.TryApplyInventoryChanges(rewards))
+            {
+                _overflow = true;
+                _view.Refresh(overflow: true);
+                return;
+            }
+            _settled = true;
+            foreach (int id in rewards.Keys)
+                _screen.Context.Economy.NotifyItemGranted(id, 1);
+            _screen.Close(callback: _endCallback);
+        }
+
+        private void Finish(bool success, bool stopAtPosition = false, bool timeout = false)
+        {
+            if (!_state.Finish(success))
+                return;
+            _jump = 0;
+            _jumpRequested = false;
+            _accelerateRequested = false;
+            _stopAtFinish = stopAtPosition;
+            _allowPendingBall = timeout;
+            ChangeMotion(MotionMode.Finishing);
+            _skier.SetAction("h02");
+            if (_state.Success)
+                RetireBall();
+            _view.Refresh(_overflow);
+        }
+
+        private void Cancel()
+        {
+            if (!AcceptsActions)
+                return;
+            if (_state.Mode == SkiRoundMode.Instructions)
+                Acknowledge();
+            else if (_state.Mode == SkiRoundMode.Running)
+                Finish(false);
+            else if (_state.Mode == SkiRoundMode.Result)
+                Settle(discard: _overflow);
+        }
+
+        private void Jump()
+        {
+            if (AcceptsActions && _state.Mode == SkiRoundMode.Running)
+                _jumpRequested = true;
+        }
+
+        private void Accelerate()
+        {
+            if (AcceptsActions && _state.Mode == SkiRoundMode.Running)
+                _accelerateRequested = true;
+        }
+
+        private void PrepareInput(float delta)
+        {
+            _suppressPrimary = false;
+            Vector2 direction = _screen.Input.Direction;
+            int mask = (direction.x < -.5f ? 1 : direction.x > .5f ? 2 : 0) |
+                (direction.y < -.5f ? 4 : direction.y > .5f ? 8 : 0);
+            if ((_state.Mode is SkiRoundMode.Instructions or SkiRoundMode.Result) &&
+                (_screen.Input.Previous || _screen.Input.Next || _screen.Input.Alternate || mask != 0 && mask != _previousDirection))
+            {
+                _suppressPrimary = true;
+                Acknowledge();
+            }
+            _previousDirection = mask;
+        }
+
+        private void Primary()
+        {
+            if (!AcceptsActions || _suppressPrimary)
+                return;
+            if (_state.Mode is SkiRoundMode.Instructions or SkiRoundMode.Result)
+                Acknowledge();
+            else if (_state.Mode == SkiRoundMode.Running)
+                Jump();
+        }
+
+        private void Tick(float delta)
+        {
+            _state.Tick(delta, advanceEffects: false, advancePendingBall: _allowPendingBall && !_stopAtFinish);
+            // The original manager updates its warning camera before the slider
+            // can trigger it. In particular the half-course callback renders0.
+            _warningCamera.Tick(delta);
+            _motionMilliseconds += delta * 1000d;
+            if (_state.Mode == SkiRoundMode.Running && _state.Seconds == 0)
+                Finish(false, timeout: true);
+            if (_state.Mode == SkiRoundMode.Finishing)
+                AdvanceFinishing(delta);
+            else if (_state.Mode == SkiRoundMode.Running)
+            {
+                float previousJumpY = _motion == MotionMode.Jumping ? _jumpWorldY : _route.Sample(_distance).y;
+                AdvanceMotion(delta);
+                AdvanceCourse(delta, previousJumpY);
+            }
+            // Snowball collision above reads the previous obstacle phase. A
+            // released ball only starts travelling in this later phase.
+            AdvanceObjects(delta);
+            _state.TickEffects(delta);
+            Render(_state.Mode == SkiRoundMode.Instructions ? 0 : delta);
+            _view.Refresh(_overflow);
+        }
+
+        private void ChangeMotion(MotionMode mode)
+        {
+            _previousMotion = _motion;
+            _motion = mode;
+        }
+
+        private void AdvanceMotion(float delta)
+        {
+            if (_motion == MotionMode.Tumbling)
+            {
+                _speed -= .12f * NativeRate * NativeRate / 20 * delta;
+                if (_speed <= 0)
+                {
+                    // Clamp the source's one-callback negative-speed overshoot.
+                    _speed = 0;
+                    _skier.SetAction("h01");
+                    ChangeMotion(MotionMode.Sliding);
+                }
+            }
+            else if (_motion == MotionMode.Jumping)
+            {
+                float ground = _route.Sample(_distance).y;
+                if (!_descending)
+                {
+                    _jumpHeight += _jumpSpeed * delta;
+                    _jumpWorldY = ground + _jumpHeight;
+                    if (_jumpHeight >= _height * 4 / 3)
+                        _descending = true;
+                }
+                else
+                {
+                    _jumpWorldY -= _jumpSpeed * delta;
+                    // Native descent gravity is per callback, not scaled delta.
+                    _jumpSpeed += .03f * NativeRate / 20;
+                    if (_jumpWorldY <= ground)
+                    {
+                        _jumpWorldY = ground;
+                        _jumpHeight = 0;
+                        _descending = false;
+                        ChangeMotion(MotionMode.Sliding);
+                    }
+                }
+            }
+        }
+
+        private void AdvanceFinishing(float delta)
+        {
+            _speed = Mathf.MoveTowards(_speed, 0, .5f * NativeRate * NativeRate / 20 * delta);
+            if (_speed == 0 && !_standing)
+            {
+                _standing = true;
+                _skier.SetAction(_screen.Resources.IdleAction("101"));
+            }
+            // Timeout leaves native over-game false. Course end and collision
+            // stop travel; all three still wait for actual speed0 and the fade.
+            if (!_stopAtFinish)
+            {
+                _distance = Math.Min(_route.Length, _distance + _speed * delta);
+                if (_distance >= _route.Length)
+                {
+                    _stopAtFinish = true;
+                    RetireBall();
+                }
+                else if (BallTouchesSlider())
+                    _stopAtFinish = true;
+            }
+            _state.ShowResult(_speed == 0);
+        }
+
+        private void AdvanceCourse(float delta, float previousJumpY)
+        {
+            float start = _distance;
+            _distance = Math.Min(_route.Length, _distance + _speed * delta);
+            if (_distance >= _route.Length)
+            {
+                Finish(true, stopAtPosition: true);
+                return;
+            }
+            // Native input/action decisions use the completed callback's travel,
+            // not the first sample of a collision sweep.
+            if (_motion is not (MotionMode.Jumping or MotionMode.Tumbling) &&
+                (_jumpRequested || _screen.Input.Secondary || _screen.Input.SecondaryHeld))
+                StartJump();
+            UpdateActorActions();
+            if (_motion == MotionMode.Sliding && _ballStarted &&
+                (_accelerateRequested || _screen.Input.Next || _screen.Input.Alternate))
+                _speed = Math.Min(_maximumSpeed, _speed + .2f * NativeRate / 20);
+            float beforeRecovery = _distance;
+            RecoverFromObstacle();
+            if (_state.Mode != SkiRoundMode.Running)
+                return;
+            if (_motion != MotionMode.Tumbling && _speed < _baseSpeed)
+                _speed = RecoverSpeed(_speed, _baseSpeed, delta);
+            _jumpRequested = false;
+            _accelerateRequested = false;
+            // Keep the existing continuous-route anti-tunnelling sweep. Native
+            // recovery is a placement jump and must not sweep through that rock.
+            if (_distance != beforeRecovery)
+                start = _distance;
+            int samples = Math.Max(1, Mathf.CeilToInt(delta * 120));
+            for (int sample = 1; sample <= samples; sample++)
+            {
+                float fraction = sample / (float)samples;
+                Vector3 position = _route.Sample(Mathf.Lerp(start, _distance, fraction));
+                if (_motion == MotionMode.Jumping)
+                    position.y = Mathf.Lerp(previousJumpY, _jumpWorldY, fraction);
+                CheckWorldCollisions(position);
+            }
+            if (BallTouchesSlider())
+            {
+                Finish(false, stopAtPosition: true);
+                return;
+            }
+            if (!_ballStarted && _distance >= _route.Length / 2)
+            {
+                _ballStarted = true;
+                int node = Array.BinarySearch(_route.Distances, _distance);
+                node = node >= 0 ? node : ~node;
+                _ballSpawnDistance = _route.Distances[Math.Min(node, _route.Distances.Length - 1)];
+                _state.NotifySnowball();
+                _warningCamera.Begin();
+            }
+        }
+
+        private void StartJump()
+        {
+            _jumpSpeed = 6 * NativeRate / 20;
+            _jumpHeight = 0;
+            _jumpWorldY = _route.Sample(_distance).y;
+            _jump = 0;
+            _descending = false;
+            ChangeMotion(MotionMode.Jumping);
+            _skier.SetAction("h05");
+        }
+
+        private void UpdateActorActions()
+        {
+            if (_previousMotion == MotionMode.Jumping && _skier.ConsumeEvent("over"))
+            {
+                _skier.SetAction("h04");
+                _previousMotion = MotionMode.Sliding;
+            }
+            if (_previousMotion == MotionMode.Sliding && _skier.ConsumeEvent("over"))
+            {
+                double now = Math.Floor(_motionMilliseconds);
+                bool ready = _actionArmed && now - _actionStarted > _actionDelay;
+                if (!_actionArmed)
+                {
+                    _actionArmed = true;
+                    _actionStarted = now;
+                }
+                if (ready)
+                {
+                    _actionArmed = false;
+                    _actionDelay = 1000 + _screen.Random.Range(0, 2600);
+                    _skier.SetAction(new[] { "h02", "h03", "h04" }[_screen.Random.Range(0, 300) / 100]);
+                }
+                else
+                    _skier.SetAction("h02");
+            }
+        }
+
+        private void RecoverFromObstacle()
+        {
+            if (_previousMotion != MotionMode.Tumbling)
+                return;
+            if (_skier.ConsumeEvent("over"))
+            {
+                _previousMotion = MotionMode.Sliding;
+                _skier.SetAction("h02");
+            }
+            Bounds body = ActorBox(_route.Sample(_distance));
+            for (int index = 0; index < _obstacles.Length; index++)
+            {
+                if (!body.Intersects(SkiCollisionGeometry.At(_obstacleBounds[index], _obstacles[index].transform.position)))
+                    continue;
+                Vector3 size = _obstacleBounds[index].size;
+                _distance = Math.Min(_route.Length, _distance + 2 * Math.Max(size.x, Math.Max(size.y, size.z)));
+                if (_distance >= _route.Length)
+                    Finish(true, stopAtPosition: true);
+                break;
+            }
+        }
+
+        private Bounds ActorBox(Vector3 position)
+        {
+            Mv3File model = _skier.Model;
+            if (!_actionBounds.TryGetValue(model, out Bounds local))
+            {
+                local = SkiCollisionGeometry.Actor(model);
+                _actionBounds.Add(model, local);
+            }
+            return SkiCollisionGeometry.At(local, position);
+        }
+
+        private void CheckWorldCollisions(Vector3 position)
+        {
+            if (_motion is MotionMode.Tumbling or MotionMode.Finishing)
+                return;
+            // Native collider axes are identity and exclude the board. Cache the
+            // pre-collision action box for the subsequent treasure check too.
+            Bounds body = ActorBox(position);
+            for (int index = 0; index < _obstacles.Length; index++)
+            {
+                if (!body.Intersects(SkiCollisionGeometry.At(_obstacleBounds[index], _obstacles[index].transform.position)))
+                    continue;
+                ChangeMotion(MotionMode.Tumbling);
+                _jump = 0;
+                _skier.SetAction("h06");
+                break;
+            }
+            for (int index = 0; index < Treasures.Length; index++)
+            {
+                if (!body.Intersects(SkiCollisionGeometry.At(_treasureBounds[index], _treasureModels[index].transform.position)))
+                    continue;
+                MiniGameModelStage.SetVisible(_treasureModels[index], false);
+                if (_state.Collect(Treasures[index]))
+                    _screen.Context.PlaySound?.Invoke("wa006");
+                break;
+            }
+        }
+
+        private void RetireBall()
+        {
+            _ballRetired = true;
+            _ballVisible = false;
+            MiniGameModelStage.SetVisible(_ball, false);
+        }
+
+        private bool BallTouchesSlider() => _ballVisible && Math.Abs(_distance - _ballDistance) < _ballRadius;
+
+        private void AdvanceObjects(float delta)
+        {
+            _treasureSpin = Mathf.Repeat(_treasureSpin + 6 * NativeRate * delta, 360);
+            foreach (GameObject item in _treasureModels)
+                item.transform.rotation = Quaternion.AngleAxis(-_treasureSpin, Vector3.up);
+            if (!_ballVisible && !_ballRetired && _state.BallReleased)
+            {
+                _ballVisible = true;
+                _ballDistance = _ballSpawnDistance;
+                MiniGameModelStage.SetVisible(_ball, true);
+            }
+            if (!_ballVisible)
+                return;
+            _ballDistance += _baseSpeed * _screen.Options.SkiBallSpeedScale * delta;
+            if (_ballDistance > _route.Length)
+            {
+                RetireBall();
+                return;
+            }
+            _ballSpin += 16;
+            if (_ballSpin >= 360)
+                _ballSpin = 360 - _ballSpin;
+            Vector3 position = _route.Sample(_ballDistance);
+            Vector3 direction = _route.Direction(_ballDistance);
+            _ball.transform.SetPositionAndRotation(position,
+                Quaternion.AngleAxis(-StepAngle(direction), Vector3.up) * Quaternion.AngleAxis(_ballSpin, Vector3.right));
+        }
+
+        private static float StepAngle(Vector3 forward)
+        {
+            float angle = Mathf.Acos(Mathf.Clamp(forward.z, -1, 1)) * Mathf.Rad2Deg;
+            return forward.x > 0 ? 360 - angle : angle;
+        }
+
+        private void Render(float delta)
+        {
+            Vector3 ground = _route.Sample(_distance);
+            Vector3 forward = _route.Direction(_distance);
+            float angle = StepAngle(forward);
+            bool finishing = _state.Mode is SkiRoundMode.Finishing or SkiRoundMode.Result;
+            _jump = _motion == MotionMode.Jumping ? _jumpWorldY - ground.y : 0;
+            Quaternion pose = finishing ? Quaternion.AngleAxis(90 - angle, Vector3.up) :
+                Quaternion.AngleAxis(-angle, Vector3.up) * (_motion == MotionMode.Tumbling ? Quaternion.identity :
+                    Quaternion.AngleAxis(90 - Mathf.Acos(Mathf.Clamp(forward.y, -1, 1)) * Mathf.Rad2Deg, Vector3.forward));
+            _skier.Root.transform.SetPositionAndRotation(ground + Vector3.up * _jump, pose);
+            _skier.SampleNativeLoop(delta);
+            _skier.SetWeaponVisible(!finishing);
+            float yaw = (180 - angle + _warningCamera.YawOffset) * Mathf.Deg2Rad;
+            float pitch = -56 * Mathf.Deg2Rad;
+            Vector3 cameraForward = new(-Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), -Mathf.Cos(yaw) * Mathf.Cos(pitch));
+            Vector3 target = ground + Vector3.up * 10;
+            _stage.RenderSki(target - cameraForward * 39, target);
         }
     }
 }

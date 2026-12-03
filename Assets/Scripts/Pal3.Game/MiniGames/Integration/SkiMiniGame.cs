@@ -28,6 +28,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         {
             _lastCallback = command.EndGameScriptId;
             SkiSession.Open(_host.Runtime, (uint)Math.Max(0, command.EndGameScriptId));
+            _host.Progress?.UnlockMiniGame(State.TitleMiniGame.Ski);
         }
 
         internal void OpenCurrentView() => Execute(new MiniGameStartSkiCommand(_lastCallback));

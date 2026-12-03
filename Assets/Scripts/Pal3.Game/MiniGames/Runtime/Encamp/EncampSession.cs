@@ -7,121 +7,300 @@
 namespace Pal3.Game.MiniGames
 {
     using System;
+    using System.IO;
     using System.Linq;
+    using System.Text.RegularExpressions;
+    using global::Pal3.MiniGames;
     using UnityEngine;
-    using UnityEngine.UI;
 
-    internal static class EncampSession
+    internal sealed class EncampSession
     {
-        internal static int RecoveryPercent(float angle)
-        {
-            angle = Mathf.Repeat(angle, 360);
-            return angle <= 180 ? 0 : angle <= 270 ? 30 : angle <= 318.6f ? 50 : angle <= 354.2f ? 75 : angle <= 359 ? 100 : 0;
-        }
+        private readonly MiniGameScreen _screen;
+        private readonly EncampRoundState _state;
+        private readonly EncampDisplay _display = new();
+        private readonly EncampStage _stage;
+        private readonly EncampPresentation _view;
+        private readonly Func<int, string> _text;
+        private IDisposable _turning;
+        private uint _sandboxCrt;
+        private double _manualMilliseconds;
+        private int _acceptedInputFrame = int.MinValue;
+        private bool _directionHeld;
+        private bool _retired;
 
-        internal static string ApplyResult(global::Pal3.MiniGames.IMiniGameParty _actors, int[] portraits, int percent)
+        internal EncampRoundState State => _state;
+
+        internal EncampDisplay Display => _display;
+
+        internal static void Open(MiniGameRuntimeHost host, int direction) =>
+            host.Open("宿营", screen => _ = new EncampSession(screen, direction));
+
+        private EncampSession(MiniGameScreen screen, int direction)
         {
-            int[] actors = _actors.Members;
-            int same = portraits.Length == 4 && portraits.All(actor => actor == portraits[0]) && actors.Contains(portraits[0]) ? portraits[0] : -1;
-            foreach (int actor in actors)
+            _screen = screen;
+            if (direction is < 0 or > 3)
+                throw new ArgumentOutOfRangeException(nameof(direction));
+            MiniGameContext context = screen.Context;
+            bool productionRandom = context.EncampSeed != null && context.EncampNext != null;
+            if ((context.EncampSeed != null) != (context.EncampNext != null))
+                throw new InvalidOperationException("Encampment seed and rand must share one owner.");
+            uint UiMilliseconds() => context.EncampUiMilliseconds?.Invoke() ??
+                (screen.IsManual ? unchecked((uint)_manualMilliseconds) : unchecked((uint)Environment.TickCount));
+            uint SeedMilliseconds() => context.EncampSeedMilliseconds?.Invoke() ??
+                (screen.Options.UseFixedSeed
+                    ? unchecked((uint)screen.Options.Seed + (uint)_manualMilliseconds)
+                    : unchecked((uint)Environment.TickCount));
+            void Seed(uint value)
             {
-                if (actor == same && actor is 0 or 4)
-                {
-                    for (int attribute = 0; attribute < 3; attribute++)
-                        _actors.SetAttribute(actor, attribute, _actors.GetMaximumAttributes(actor)[attribute]);
-                }
+                if (productionRandom)
+                    context.EncampSeed(value);
                 else
-                {
-                    int maximum = _actors.GetMaximumAttributes(actor)[0];
-                    int healing = maximum * percent / 100;
-                    int current = _actors.GetCurrentAttributes(actor)[0];
-                    _actors.SetAttribute(actor, 0, (int)Math.Min(maximum, (long)current + healing * (actor == same ? 2L : 1L)));
-                }
+                    _sandboxCrt = value;
             }
-            if (same is >= 1 and <= 3)
-                _actors.AddFavor(same, 10);
-            return $"全队恢复精 {percent}%" + (same is 0 or 4 ? $"\n{_actors.GetName(same)}的精、气、神全部恢复" :
-                same >= 0 ? $"\n{_actors.GetName(same)}额外恢复精，好感 +10" : "");
+            int Next()
+            {
+                if (productionRandom)
+                    return context.EncampNext();
+                _sandboxCrt = unchecked(_sandboxCrt * 214013u + 2531011u);
+                return (int)((_sandboxCrt >> 16) & 32767u);
+            }
+            _state = new EncampRoundState(() => context.Party.Members, UiMilliseconds, SeedMilliseconds, Seed, Next,
+                StartTurning, StopTurning, Settle, CaptureStatistics, screen.Options.EncampSpeedScale);
+            string language = screen.Resources.ReadBaseDataText("AssisLang.lang");
+            _text = id =>
+            {
+                Match match = Regex.Match(language, $@"(?m)^\s*Lang{id:000}\s+\$([^&]+)&");
+                if (!match.Success)
+                    throw new InvalidDataException("Missing native Encampment text: " + id);
+                return match.Groups[1].Value.Replace("\\n", "\n");
+            };
+            float emissive = context.EncampActorEmissiveFactor?.Invoke() ?? .7f;
+            _stage = screen.Own(new EncampStage(screen, direction, context.Party.Members, emissive));
+            screen.PlayMusic(string.Empty);
+            var actions = new EncampActions
+            {
+                Instructions = () => Accept(EncampPhase.Instructions, _state.Instructions),
+                Prompt = () => Accept(EncampPhase.Prompt, _state.AcknowledgeMessage),
+                Stop = () => Accept(EncampPhase.Wheel, _state.Stop),
+                Result = () => Accept(EncampPhase.Result, () =>
+                {
+                    _state.AcknowledgeMessage();
+                    context.PlaySound?.Invoke("wa001");
+                }),
+                Continue = () => Accept(EncampPhase.Statistics, _state.Continue)
+            };
+            _view = screen.Own(new EncampPresentation(screen, _display, actions,
+                ReadRemarks(screen.Resources.ReadBaseDataText(@"SubGame\Encampment\Encamp.rmk")), _text(380)));
+            screen.PrepareInput = Prepare;
+            screen.Tick = Tick;
+            screen.Primary = Primary;
+            screen.Cancel = Cancel;
+            screen.IgnorePointerPress = () => _retired || _acceptedInputFrame == screen.InputFrame;
+            screen.Closing += _ => Retire();
+            Project();
+            _stage.Advance(0);
+            _stage.Render();
+            _view.Render();
+            context.PlaySound?.Invoke("wa032");
         }
 
-        internal static void Open(MiniGameRuntimeHost host, int direction) => host.Open("四方象枢 · " + new[] { "东", "西", "南", "北" }[Math.Clamp(direction, 0, 3)], Initialize);
-
-        private static void Initialize(MiniGameScreen screen)
+        private void Accept(EncampPhase phase, Action action)
         {
-            var _actors = screen.Context.Party;
-            screen.Status.text = "停下星轮，积蓄天地灵气。四张相同头像另有恢复或好感奖励。";
-            // Remove power-of-two padding and rotate the pointer about its ring, not the texture center.
-            RawImage wheel = screen.Picture(@"SubGame\Encampment\TurnTable.tga", screen.Board, new Vector2(260, 256.25f), new Vector2(0, 20));
-            wheel.uvRect = new Rect(0, 0, 416f / 512, 410f / 512);
-            RawImage pointer = screen.Picture(@"SubGame\Encampment\Pointer.tga", screen.Board, new Vector2(28.125f, 84.375f), new Vector2(0, 20));
-            pointer.uvRect = new Rect(1f / 64, 57f / 256, 45f / 64, 135f / 256);
-            pointer.rectTransform.pivot = new Vector2(22f / 45, 38f / 135);
-            int[] members = _actors.Members;
-            if (members.Length == 0)
-                throw new InvalidOperationException("Encampment requires a party member.");
-            var portraits = new int[4];
-            var images = new RawImage[5];
+            if (_retired || !_screen.IsOpen || !_screen.IsReady || _state.Phase != phase ||
+                _acceptedInputFrame == _screen.InputFrame)
+                return;
+            if ((phase is EncampPhase.Prompt or EncampPhase.Result) && !_state.DialogAdmitted)
+                return;
+            if (phase == EncampPhase.Statistics && !_state.CanExitStatistics)
+                return;
+            _acceptedInputFrame = _screen.InputFrame;
+            action();
+            Project();
+        }
+
+        private void Primary()
+        {
+            switch (_state.Phase)
+            {
+                case EncampPhase.Instructions:
+                    Accept(EncampPhase.Instructions, _state.Instructions);
+                    break;
+                case EncampPhase.Prompt:
+                    Accept(EncampPhase.Prompt, _state.AcknowledgeMessage);
+                    break;
+                case EncampPhase.Wheel:
+                    Accept(EncampPhase.Wheel, _state.Stop);
+                    break;
+                case EncampPhase.Result:
+                    Accept(EncampPhase.Result, () =>
+                    {
+                        _state.AcknowledgeMessage();
+                        _screen.Context.PlaySound?.Invoke("wa001");
+                    });
+                    break;
+                case EncampPhase.Statistics:
+                    Accept(EncampPhase.Statistics, _state.Continue);
+                    break;
+            }
+        }
+
+        private void Cancel()
+        {
+            // Native Escape acknowledges the admitted information message;
+            // it is not a cancellation of the whole camping game.
+            if (_state.Phase == EncampPhase.Prompt)
+                Accept(EncampPhase.Prompt, _state.AcknowledgeMessage);
+        }
+
+        private void Prepare(float delta)
+        {
+            if (_retired)
+                return;
+            if (!float.IsFinite(delta) || delta < 0)
+                throw new ArgumentOutOfRangeException(nameof(delta));
+            _manualMilliseconds += delta * 1000.0;
+            _state.BeginParent(delta);
+            if (_state.Phase == EncampPhase.Closed)
+            {
+                _screen.Close();
+                return;
+            }
+            bool direction = _screen.Input.Direction.sqrMagnitude > .16f;
+            bool tab = _screen.Input.Alternate;
+            if (_state.Phase == EncampPhase.Prompt && (direction && !_directionHeld || tab))
+                Accept(EncampPhase.Prompt, _state.AcknowledgeMessage);
+            _directionHeld = direction;
+            Project();
+        }
+
+        private void Tick(float delta)
+        {
+            if (_retired)
+                return;
+            _state.AdvanceChildren(delta);
+            _stage.Advance(delta);
+            _stage.Render();
+            Project();
+            _view.Render();
+        }
+
+        private void StartTurning() => _turning = _screen.PlayLoop("wa033");
+
+        private void StopTurning()
+        {
+            _turning?.Dispose();
+            _turning = null;
+        }
+
+        private void Settle(int percent, int[] portraits)
+        {
+            if (_retired || !_screen.IsOpen)
+                return;
+            int[] members = _screen.Context.Party.Members;
+            int same = portraits.All(actor => actor == portraits[0]) && members.Contains(portraits[0]) ? portraits[0] : -1;
+            ApplyResult(_screen.Context.Party, portraits, percent, name =>
+            {
+                if (!_retired && _screen.IsOpen)
+                    _screen.Context.PlaySound?.Invoke(name);
+            });
+            string ordinary = _text(185) + _text(156) + _text(14) + percent + "%";
+            _display.ResultText = same is 0 or 4 ? _text(64 + same) + _text(154) + "\n" + ordinary :
+                same >= 0 ? _text(64 + same) + _text(155) + "+10\n" + ordinary : ordinary;
+        }
+
+        private EncampMemberValues[] CaptureStatistics() => _screen.Context.Party.Members.Distinct().OrderBy(actor => actor)
+            .Select(actor =>
+            {
+                int[] current = _screen.Context.Party.GetCurrentAttributes(actor);
+                int[] maximum = _screen.Context.Party.GetMaximumAttributes(actor);
+                return new EncampMemberValues(actor, current[0], maximum[0], current[2], maximum[2]);
+            }).ToArray();
+
+        private void Project()
+        {
+            _display.Phase = _state.Phase;
+            _display.PointerAngle = _state.PointerAngle;
+            _display.Portraits = _state.Portraits;
+            _display.MessageExpansion = _state.MessageExpansion;
+            _display.DialogAdmitted = _state.DialogAdmitted;
+            _display.CanExitStatistics = _state.CanExitStatistics;
+            if (_display.Members.Length != _state.Statistics.Length)
+                _display.Members = _state.Statistics.Select(member => new EncampMemberDisplay
+                {
+                    ActorId = member.Values.ActorId,
+                    Name = _screen.Context.Party.GetName(member.Values.ActorId),
+                    MaxJing = member.Values.MaxJing,
+                    MaxShen = member.Values.MaxShen
+                }).ToArray();
+            for (int index = 0; index < _state.Statistics.Length; index++)
+            {
+                EncampMemberProgress member = _state.Statistics[index];
+                EncampMemberDisplay display = _display.Members[index];
+                display.DisplayedJing = member.DisplayedJing;
+                display.DisplayedShen = member.DisplayedShen;
+                display.JingPixels = member.Jing.Pixels;
+                display.ShenPixels = member.Shen.Pixels;
+            }
+            _screen.PointerPressConfirms = _state.Phase == EncampPhase.Prompt;
+        }
+
+        private void Retire()
+        {
+            if (_retired)
+                return;
+            _retired = true;
+            _state.Retire();
+            StopTurning();
+        }
+
+        internal static int RecoveryPercent(float angle) => EncampRoundState.RecoveryPercent(Mathf.Repeat(angle, 360));
+
+        internal static string ReadRemarks(string source)
+        {
+            Match section = Regex.Match(source ?? string.Empty,
+                @"(?ims)^\s*Begin\s*,\s*sec1\s*$\s*(.*?)^\s*end\s*$");
+            Match remark = Regex.Match(section.Groups[1].Value,
+                @"(?ms)^\s*EncampRemark\s+\$([^&]*)&");
+            if (!section.Success || !remark.Success || string.IsNullOrWhiteSpace(remark.Groups[1].Value))
+                throw new InvalidDataException("Missing native Encampment remarks.");
+            return remark.Groups[1].Value.Replace("\\n", "\n");
+        }
+
+        internal static string ApplyResult(IMiniGameParty party, int[] portraits, int percent, Action<string> sound = null)
+        {
+            if (percent is < 0 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(percent));
+            int[] members = party.Members;
+            int same = portraits.Length == 4 && portraits.All(actor => actor == portraits[0]) && members.Contains(portraits[0]) ? portraits[0] : -1;
+            if (same is 0 or 4)
+            {
+                int[] maximum = party.GetMaximumAttributes(same);
+                for (int attribute = 0; attribute < 3; attribute++)
+                    party.SetAttribute(same, attribute, maximum[attribute]);
+                sound?.Invoke("wd003");
+            }
+            else if (same is >= 1 and <= 3)
+            {
+                Heal(same);
+                party.AddFavor(same, 10);
+                sound?.Invoke("wa009");
+            }
             for (int actor = 0; actor < 5; actor++)
             {
-                images[actor] = screen.Picture($@"SubGame\Encampment\head{actor}.tga", screen.Board, new Vector2(55, 65), Vector2.zero);
-                images[actor].gameObject.SetActive(false);
+                if (members.Contains(actor))
+                    Heal(actor);
+                sound?.Invoke("wd001");
             }
-            var slots = Enumerable.Range(0, 4).Select(index =>
+            return $"全队恢复精 {percent}%" + (same is 0 or 4 ? $"\n{party.GetName(same)}的精、气、神全部恢复" :
+                same >= 0 ? $"\n{party.GetName(same)}额外恢复精，好感 +10" : "");
+
+            void Heal(int actor)
             {
-                var image = MiniGameScreen.Rect("Portrait" + index, screen.Board, new Vector2(55, 65), new Vector2(-120 + index * 80, -125))
-                    .gameObject.AddComponent<RawImage>();
-                image.raycastTarget = false;
-                return image;
-            }).ToArray();
-            void Shuffle()
-            {
-                for (int slot = 0; slot < 4; slot++)
-                {
-                    portraits[slot] = members[screen.Random.Range(0, members.Length)];
-                    slots[slot].texture = images[portraits[slot]].texture;
-                }
+                int maximum = party.GetMaximumAttributes(actor)[0];
+                int current = party.GetCurrentAttributes(actor)[0];
+                int healing = (int)((long)maximum * percent / 100);
+                party.SetAttribute(actor, 0, (int)Math.Min(maximum, (long)current + healing));
             }
-            Shuffle();
-            float speed = 0, angle = 0, shuffleTime = 0;
-            bool stopping = false, finished = false;
-            Button stop = screen.Button("停轮 · 确认", new Vector2(0, -225), () => screen.Primary());
-            screen.Primary = () =>
-            {
-                if (finished)
-                    screen.Close();
-                else
-                    stopping = true;
-            };
-            screen.Point = _ => screen.Primary();
-            screen.Cancel = () => { if (finished) screen.Close(); };
-            screen.Tick = delta =>
-            {
-                if (finished)
-                    return;
-                // Native 36.6 Hz acceleration and angular speed, integrated in bounded steps.
-                float remaining = delta * screen.Options.EncampSpeedScale;
-                while (remaining > 0)
-                {
-                    float step = Math.Min(remaining, 1f / 120);
-                    remaining -= step;
-                    speed = Mathf.Clamp(speed + (stopping ? -1 : 1) * .08f * 36.6f * step, 0, 5);
-                    angle = Mathf.Repeat(angle + speed * 36.6f * step, 360);
-                }
-                pointer.rectTransform.localRotation = Quaternion.Euler(0, 0, angle);
-                shuffleTime += delta;
-                if (shuffleTime >= .08f)
-                {
-                    shuffleTime = 0;
-                    Shuffle();
-                }
-                if (stopping && speed <= 0)
-                {
-                    Shuffle();
-                    finished = true;
-                    screen.Status.text = ApplyResult(_actors, portraits, RecoveryPercent(360 - angle));
-                    stop.GetComponentInChildren<TMPro.TextMeshProUGUI>().text = "继续";
-                }
-            };
         }
     }
 }

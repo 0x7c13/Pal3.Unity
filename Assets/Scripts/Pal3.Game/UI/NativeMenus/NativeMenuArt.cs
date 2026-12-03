@@ -78,6 +78,9 @@ namespace Pal3.Game.UI.NativeMenus
             _fileExists("basedata.cpk\\" + path) ||
             _fileExists("basedata.cpk\\" + Path.ChangeExtension(path, ".dds"));
 
+        internal bool ContainsAtlasEntry(string path) =>
+            !string.IsNullOrEmpty(path) && _entries.ContainsKey(UiAtlasEntry.Normalize(path));
+
         internal Texture GetItemThumbnail(string modelPath, string textureOverride)
         {
             _itemThumbnails ??= new NativeMenuItemThumbnails(Models, _codepage);

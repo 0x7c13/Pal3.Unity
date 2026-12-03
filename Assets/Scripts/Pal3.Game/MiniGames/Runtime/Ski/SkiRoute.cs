@@ -39,6 +39,23 @@ namespace Pal3.Game.MiniGames
             }
         }
 
+        internal Vector3 Direction(float distance)
+        {
+            distance = Mathf.Clamp(distance, 0, Length);
+            Vector3 forward = Sample(Math.Min(Length, distance + 4)) - Sample(distance);
+            if (forward.sqrMagnitude > .00000001f)
+                return forward.normalized;
+            // Finishing preserves the course's final heading. A world+Z
+            // fallback here made ordinary course completion snap the camera.
+            for (int index = Points.Length - 1; index > 0; index--)
+            {
+                forward = Points[index] - Points[index - 1];
+                if (forward.sqrMagnitude > .00000001f)
+                    return forward.normalized;
+            }
+            return Vector3.forward;
+        }
+
         internal Vector3 Sample(float distance)
         {
             distance = Mathf.Clamp(distance, 0, Length);

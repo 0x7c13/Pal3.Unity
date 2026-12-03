@@ -111,6 +111,9 @@ namespace Pal3.Game.Dev
 #if PAL3A
             DisposeInheritanceInput();
 #endif
+#if PAL3
+            TitleReplays?.Dispose();
+#endif
             CancelNativeGallerySession();
             ReleaseServicePresentation();
             _nativeView?.Dispose();
@@ -200,6 +203,9 @@ namespace Pal3.Game.Dev
 
         public void ShowInitView()
         {
+#if PAL3
+            TitleReplays?.Cancel(returnToMenu: false);
+#endif
             _isInInitView = true;
             ShowMenu();
             Pal3.Instance.Execute(new PlayScriptMusicCommand(AudioConstants.ThemeMusicName, -1));
@@ -226,6 +232,9 @@ namespace Pal3.Game.Dev
         {
 #if PAL3A
             CancelInheritancePrompt();
+#endif
+#if PAL3
+            TitleReplays?.Cancel(returnToMenu: false);
 #endif
             CancelNativeGallerySession();
             _nativeSettingsReturn = null;

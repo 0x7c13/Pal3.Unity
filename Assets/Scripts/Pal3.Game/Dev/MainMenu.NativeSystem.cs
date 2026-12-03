@@ -197,7 +197,7 @@ namespace Pal3.Game.Dev
             NativeButton("新的故事", new Rect(152, 0, 236, 156), NativeNewGame, @"ui\menu\btn_xindegushi");
             NativeButton("旧的回忆", new Rect(416, 0, 236, 156), SetupLoadMenuButtons, @"ui\menu\btn_jiudehuiyi");
             NativeButton("前尘忆梦", new Rect(59, 175, 128, 256), ShowNativeGallery, @"ui\menu\btn_qianchenyimeng");
-            NativeButton("把臂同游", new Rect(585, 179, 128, 256), ShowNativeSettings, @"ui\menu\btn_babitongyou");
+            NativeButton("把臂同游", new Rect(585, 179, 128, 256), ShowNativeTitleReplays, @"ui\menu\btn_babitongyou");
             NativeButton("制作群", new Rect(142, 446, 236, 154), ShowNativeCredits, @"ui\menu\btn_zhizuoqun");
             NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeQuit, @"ui\menu\btn_likaiyouxi");
 #elif PAL3A

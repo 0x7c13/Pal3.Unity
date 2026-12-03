@@ -368,10 +368,25 @@ namespace Pal3.Game
 #if PAL3 || PAL3A
             var miniGameContext = new MiniGames.MiniGameContext(new GameMiniGameEconomy(_inventoryManager),
                 new GameMiniGameParty(_teamManager, _playerProgressManager, _favorManager), new global::Pal3.MiniGames.MiniGameOptions());
-#if PAL3A
+            miniGameContext.PlaySound = name => _audioManager.Execute(new PlaySfxCommand(name, 1));
+            miniGameContext.LoopSound = _audioManager.BeginMiniGameSound;
+            miniGameContext.Music = _audioManager.BeginMiniGameMusic;
+#if PAL3
+            miniGameContext.CaptureFlyBackground = () => MiniGames.MiniGameWorldSnapshot.Capture(mainCamera);
+            miniGameContext.EncampSeed = Scene.SceneObjects.NativeType17Random.Seed;
+            miniGameContext.EncampNext = Scene.SceneObjects.NativeType17Random.Next;
+            miniGameContext.EncampUiMilliseconds = () => unchecked((uint)Environment.TickCount);
+            miniGameContext.EncampSeedMilliseconds = miniGameContext.EncampUiMilliseconds;
+            miniGameContext.EncampActorEmissiveFactor = () =>
+            {
+                var scene = _sceneManager.GetCurrentScene() ?? throw new InvalidOperationException("Encampment requires its entry scene lighting.");
+                var info = scene.GetSceneInfo();
+                return info.LightMap != 1 || info.Is("m19", null) || info.Is("m20", null) || info.Is("m25", null) ? .7f : 0f;
+            };
+#elif PAL3A
             miniGameContext.TaskCompleted = id => Execute(new TaskCompleteCommand(id));
 #endif
-            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, taskInfoText.font, eventSystem, miniGameContext);
+            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, taskInfoText.font, eventSystem, miniGameContext, _gameSettings.Progress);
             ServiceLocator.Instance.Register(miniGames);
 #endif
 
@@ -539,6 +554,9 @@ namespace Pal3.Game
 #if PAL3
             ServiceLocator.Instance.Register(_sceneChallenges = new GameSystems.Special.SceneChallengeManager(
                 _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, taskInfoText, _gameSettings.Progress));
+            ServiceLocator.Instance.Register(_mainMenu.TitleReplays = new TitleReplayManager(
+                _gameResourceProvider, _gameStateManager, _scriptManager, _sceneManager, _teamManager,
+                _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, menuFont, eventSystem));
             ServiceLocator.Instance.Register(new GameSystems.Special.PawnshopManager(_gameResourceProvider, _inventoryManager,
                 _userVariableManager, () => _mainMenu));
 #endif

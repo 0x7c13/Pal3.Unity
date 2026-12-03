@@ -23,6 +23,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         ICommandExecutor<ResetGameStateCommand>, ICommandExecutor<SceneLeavingCurrentSceneNotification>
     {
         internal readonly MiniGameRuntimeHost Runtime;
+        internal readonly GlobalProgress Progress;
         private readonly MiniGameData _data;
         private readonly GameStateManager _states;
         private readonly ScriptManager _scripts;
@@ -36,8 +37,9 @@ namespace Pal3.Game.GameSystems.MiniGames
         internal MiniGameScreen Current => Runtime.Current;
 
         internal MiniGameHost(GameResourceProvider resources, GameStateManager states, ScriptManager scripts,
-            TMP_FontAsset font, EventSystem events, MiniGameContext context)
+            TMP_FontAsset font, EventSystem events, MiniGameContext context, GlobalProgress progress = null)
         {
+            Progress = progress;
             _states = states;
             _scripts = scripts;
             _events = events;

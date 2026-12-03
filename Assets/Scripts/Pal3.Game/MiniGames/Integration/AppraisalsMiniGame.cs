@@ -37,7 +37,10 @@ namespace Pal3.Game.GameSystems.MiniGames
         public void Execute(MiniGameStartAppraisalsCommand command)
         {
             if (_variables.Get(StartedVariable) == 0 && _variables.Get(ResultVariable) == 0)
+            {
                 AppraisalSession.Open(_host.Runtime);
+                _host.Progress?.UnlockMiniGame(State.TitleMiniGame.Appraisal);
+            }
         }
 
         public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);

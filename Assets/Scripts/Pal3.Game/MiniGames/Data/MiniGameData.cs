@@ -96,6 +96,10 @@ namespace Pal3.Game.MiniGames
 
         internal IDictionary<int, GameItemInfo> GetGameItemInfos() => _database.GameItemInfos;
 
+#if PAL3A
+        internal IDictionary<int, CombatActorInfo> GetCombatActorInfos() => _database.CombatActorInfos;
+#endif
+
         internal string ReadBaseDataText(string path) => Encoding.GetEncoding(Codepage).GetString(Bytes("basedata.cpk\\" + path));
 
         internal ITextureResourceProvider CreateTextureResourceProvider(string path, bool useCache = false, TextureUsage usage = TextureUsage.Sprite) =>
