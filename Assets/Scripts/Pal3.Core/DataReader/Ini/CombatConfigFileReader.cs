@@ -21,7 +21,9 @@ namespace Pal3.Core.DataReader.Ini
 
         public CombatConfigFile Read(IBinaryReader reader, int codepage)
         {
-            throw new NotImplementedException();
+            if (reader == null)
+                throw new ArgumentNullException(nameof(reader));
+            return Read(reader.ReadExactly(checked((int)(reader.Length - reader.Position))), codepage);
         }
 
         public CombatConfigFile Read(byte[] data, int codepage)

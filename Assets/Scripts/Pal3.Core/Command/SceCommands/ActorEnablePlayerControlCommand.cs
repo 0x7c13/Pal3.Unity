@@ -14,6 +14,16 @@ namespace Pal3.Core.Command.SceCommands
             ActorId = actorId;
         }
 
+#if PAL3A
+        private bool _copyNativePose = true;
+
+        // Methods/private fields do not add SCE constructor parameters.
+        public bool CopiesNativePose() => _copyNativePose;
+
+        public static ActorEnablePlayerControlCommand ForBindingOnly(int actorId) =>
+            new ActorEnablePlayerControlCommand(actorId) { _copyNativePose = false };
+#endif
+
         [SceActorId] public int ActorId { get; set; }
     }
 }

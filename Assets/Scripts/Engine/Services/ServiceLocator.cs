@@ -23,6 +23,15 @@ namespace Engine.Services
         private readonly Dictionary<Type, object> _services = new ();
 
         /// <summary>
+        /// Looks up an existing service without creating a locator during teardown.
+        /// </summary>
+        public static T GetExisting<T>() where T : class
+        {
+            ServiceLocator locator = FindAnyObjectByType<ServiceLocator>(UnityEngine.FindObjectsInactive.Include);
+            return locator != null && locator._services.TryGetValue(typeof(T), out object service) ? (T)service : null;
+        }
+
+        /// <summary>
         /// Gets the service instance of the given type.
         /// </summary>
         /// <typeparam name="T">The type of the service to lookup</typeparam>

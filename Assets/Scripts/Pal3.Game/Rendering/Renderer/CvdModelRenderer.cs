@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -34,12 +34,14 @@ namespace Pal3.Game.Rendering.Renderer
         private sealed class CvdNodeRenderState
         {
             public readonly CvdGeometryNode Node;
+            public readonly int NativeNodeIndex;
             public readonly List<(int index, RenderMeshComponent renderMesh)> Sections = new();
             public (Matrix4x4 matrix, int frameIndex, float influence) Pose;
 
-            public CvdNodeRenderState(CvdGeometryNode node, (Matrix4x4 matrix, int frameIndex, float influence) pose)
+            public CvdNodeRenderState(CvdGeometryNode node, int nativeNodeIndex, (Matrix4x4 matrix, int frameIndex, float influence) pose)
             {
                 Node = node;
+                NativeNodeIndex = nativeNodeIndex;
                 Pose = pose;
             }
         }
@@ -48,6 +50,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         private float _currentAnimationTime;
         private float _animationDuration;
+        private CvdFile _cvdFile;
         private CancellationTokenSource _animationCts;
         private IGameEntity _meshRoot;
 
@@ -71,6 +74,7 @@ namespace Pal3.Game.Rendering.Renderer
             Dispose();
             _materialManager = materialManager;
             _animationDuration = cvdFile.AnimationDuration;
+            _cvdFile = cvdFile;
             _tintColor = tintColor ?? Color.White;
             _currentAnimationTime = initTime;
 
@@ -82,6 +86,7 @@ namespace Pal3.Game.Rendering.Renderer
             _meshRoot = GameEntityFactory.Create("Cvd Mesh",
                 GameEntity, worldPositionStays: false);
 
+            int nativeNodeIndex = 0;
             for (int i = 0; i < cvdFile.RootNodes.Length; i++)
             {
                 string hashKey = $"{i}";
@@ -90,9 +95,22 @@ namespace Pal3.Game.Rendering.Renderer
                     hashKey,
                     cvdFile.RootNodes[i],
                     _textureCache,
-                    _meshRoot);
+                    _meshRoot,
+                    ref nativeNodeIndex);
             }
         }
+
+#if PAL3A
+        internal void ChangeNativeChestTexture(ITexture2D texture)
+        {
+            if (texture == null)
+                throw new ArgumentNullException(nameof(texture));
+            foreach (var node in _renderers)
+                foreach (var (_, section) in node.Sections)
+                    foreach (IMaterial material in section.Materials)
+                        material.SetMainTexture(texture);
+        }
+#endif
 
         public float GetCurrentAnimationTime()
         {
@@ -169,6 +187,8 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 foreach (CvdMeshSection meshSection in node.Mesh.MeshSections)
                 {
+                    if (meshSection.GameBoxTriangles.Length == 0)
+                        continue;
                     string textureName = meshSection.Material.TextureFileNames[0];
                     if (string.IsNullOrEmpty(textureName))
                         continue;
@@ -186,7 +206,7 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
-        private int GetFrameIndex(float[] keyTimes, float time)
+        private static int GetFrameIndex(float[] keyTimes, float time)
         {
             int frameIndex = 0;
 
@@ -203,7 +223,7 @@ namespace Pal3.Game.Rendering.Renderer
             return frameIndex;
         }
 
-        private Matrix4x4 GetFrameMatrix(float time, CvdGeometryNode node)
+        private static Matrix4x4 GetFrameMatrix(float time, CvdGeometryNode node)
         {
             Vector3 position = GetPosition(time, node.PositionKeyInfos);
             Quaternion rotation = GetRotation(time, node.RotationKeyInfos);
@@ -225,19 +245,23 @@ namespace Pal3.Game.Rendering.Renderer
             string meshName,
             CvdGeometryNode node,
             Dictionary<string, ITexture2D> textureCache,
-            IGameEntity parent)
+            IGameEntity parent,
+            ref int nativeNodeIndex)
         {
+            int fileNodeIndex = nativeNodeIndex++;
             IGameEntity meshEntity = GameEntityFactory.Create(meshName, parent, worldPositionStays: false);
 
             if (node.IsGeometryNode)
             {
-                var nodeMeshes = new CvdNodeRenderState(node, SamplePose(node, initTime));
+                var nodeMeshes = new CvdNodeRenderState(node, fileNodeIndex, SamplePose(node, initTime));
                 var (frameMatrix, frameIndex, influence) = nodeMeshes.Pose;
                 bool usesToon = _materialManager.UsesToonRendering;
 
                 for (int i = 0; i < node.Mesh.MeshSections.Length; i++)
                 {
                     CvdMeshSection meshSection = node.Mesh.MeshSections[i];
+                    if (meshSection.GameBoxTriangles.Length == 0)
+                        continue;
 
                     string sectionHashKey = $"{meshName}_{i}";
 
@@ -311,7 +335,8 @@ namespace Pal3.Game.Rendering.Renderer
                     childMeshName,
                     node.Children[i],
                     textureCache,
-                    meshEntity);
+                    meshEntity,
+                    ref nativeNodeIndex);
             }
         }
 
@@ -374,40 +399,124 @@ namespace Pal3.Game.Rendering.Renderer
         private void UpdateMesh(float time)
         {
             _currentAnimationTime = time;
-            if (_renderers.Count == 0)
-                return;
+            foreach (CvdNodeRenderState node in _renderers)
+                ApplyNodePose(node, SamplePose(node.Node, time));
+        }
 
-            bool usesToon = _materialManager.UsesToonRendering;
+        internal void SetNativePlaybackSamples(CvdFile file, CvdNativeTiming timing,
+            IReadOnlyList<NativeCvdNodeSample> samples, float rootTime)
+        {
+            if (!ReferenceEquals(file, _cvdFile))
+                throw new ArgumentException("Native CVD samples belong to a different model.", nameof(file));
+            if (samples.Count != timing.Nodes.Count)
+                throw new ArgumentException("Every CVD file node requires a sample.", nameof(samples));
+            StopCurrentAnimation();
+            _currentAnimationTime = rootTime;
             foreach (CvdNodeRenderState node in _renderers)
             {
-                var pose = SamplePose(node.Node, time);
-                var previous = node.Pose;
-                bool matrixChanged = !pose.matrix.Equals(previous.matrix);
-                bool vertexFrameChanged = pose.frameIndex != previous.frameIndex || pose.influence != previous.influence;
-                if (!matrixChanged && !vertexFrameChanged)
-                    continue;
-                node.Pose = pose;
-
-                bool normalTransformChanged = usesToon &&
-                    (!pose.matrix.GetColumn(0).Equals(previous.matrix.GetColumn(0)) ||
-                     !pose.matrix.GetColumn(1).Equals(previous.matrix.GetColumn(1)) ||
-                     !pose.matrix.GetColumn(2).Equals(previous.matrix.GetColumn(2)));
-
+                CvdNativeTiming.Node nativeNode = timing.Nodes[node.NativeNodeIndex];
+                NativeCvdNodeSample sample = samples[node.NativeNodeIndex];
+                ApplyNodePose(node, SampleNativePose(nativeNode, sample));
                 foreach (var (sectionIndex, renderMesh) in node.Sections)
                 {
-                    Mesh mesh = renderMesh.Mesh;
-                    MeshDataBuffer buffer = renderMesh.MeshDataBuffer;
-                    CvdMeshSection source = node.Node.Mesh.MeshSections[sectionIndex];
-                    UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix, vertexFrameChanged);
-                    mesh.SetVertices(buffer.VertexBuffer);
-                    if (_materialManager.NativeLighting != null)
-                        mesh.SetNormals(buffer.NormalBuffer);
-                    if (usesToon && (vertexFrameChanged || normalTransformChanged))
-                        mesh.RecalculateNormals();
-                    if (vertexFrameChanged)
-                        mesh.SetUVs(0, buffer.UvBuffer);
-                    mesh.RecalculateBounds();
+                    if (nativeNode.MaterialTimes[sectionIndex].Length == 0)
+                        continue;
+                    var material = SampleNativeMaterial(node.Node.Mesh.MeshSections[sectionIndex],
+                        nativeNode.MaterialTimes[sectionIndex], sample.MeshTime);
+                    ApplyNativeMaterial(renderMesh.Materials, material);
                 }
+            }
+        }
+
+        internal static (Matrix4x4 matrix, int frameIndex, float influence) SampleNativePose(
+            CvdNativeTiming.Node node, NativeCvdNodeSample sample)
+        {
+            float[] times = node.VertexTimes;
+            int frame = GetFrameIndex(times, sample.MeshTime);
+            float influence = sample.MeshTime > float.Epsilon && frame + 1 < times.Length
+                ? (sample.MeshTime - times[frame]) / (times[frame + 1] - times[frame])
+                : 0f;
+            // File-parent entities carry no local transform: all native nodes
+            // share the synthetic root. The matrix is baked into mesh vertices.
+            return (GetFrameMatrix(sample.CachedTransformTime, node.SamplingGeometry), frame, influence);
+        }
+
+        internal static Core.Primitives.GameBoxMaterial SampleNativeMaterial(CvdMeshSection section,
+            float[] times, float meshTime)
+        {
+            if (times.Length == 0)
+                return section.Material;
+            int frame = GetFrameIndex(times, meshTime);
+            var from = section.AnimationMaterials[frame];
+            if (frame + 1 == times.Length)
+                return from;
+            var to = section.AnimationMaterials[frame + 1];
+            float t = (meshTime - times[frame]) / (times[frame + 1] - times[frame]);
+            float inverse = 1f - t;
+            return new Core.Primitives.GameBoxMaterial
+            {
+                // gbIpolMesh::IpolColorFlt uses these reversed weights.
+                Diffuse = Interpolate(from.Diffuse, to.Diffuse),
+                Ambient = Interpolate(from.Ambient, to.Ambient),
+                Specular = Interpolate(from.Specular, to.Specular),
+                Emissive = Interpolate(from.Emissive, to.Emissive),
+                SpecularPower = from.SpecularPower * t + to.SpecularPower * inverse,
+                TextureFileNames = section.Material.TextureFileNames
+            };
+
+            Color Interpolate(Color a, Color b)
+            {
+                return new Color(a.R * t + b.R * inverse, a.G * t + b.G * inverse,
+                    a.B * t + b.B * inverse, a.A * t + b.A * inverse);
+            }
+        }
+
+        private void ApplyNativeMaterial(IMaterial[] materials, Core.Primitives.GameBoxMaterial source)
+        {
+            // These are the existing shader's material inputs. Each section owns
+            // its rented materials; resource/shared template materials stay intact.
+            foreach (IMaterial material in materials)
+            {
+                if (_materialManager.UsesToonRendering)
+                {
+                    material.SetFloat(ShaderUtility.GetPropertyIdByName("_SourceDiffuseAlpha"), source.Diffuse.A);
+                }
+                else
+                {
+                    material.SetColor(ShaderUtility.GetPropertyIdByName("_GbMaterialDiffuse"), source.Diffuse);
+                    material.SetColor(ShaderUtility.GetPropertyIdByName("_GbMaterialAmbient"), source.Ambient);
+                }
+            }
+        }
+
+        private void ApplyNodePose(CvdNodeRenderState node,
+            (Matrix4x4 matrix, int frameIndex, float influence) pose)
+        {
+            var previous = node.Pose;
+            bool matrixChanged = !pose.matrix.Equals(previous.matrix);
+            bool vertexFrameChanged = pose.frameIndex != previous.frameIndex || pose.influence != previous.influence;
+            if (!matrixChanged && !vertexFrameChanged)
+                return;
+            node.Pose = pose;
+            bool usesToon = _materialManager.UsesToonRendering;
+            bool normalTransformChanged = usesToon &&
+                (!pose.matrix.GetColumn(0).Equals(previous.matrix.GetColumn(0)) ||
+                 !pose.matrix.GetColumn(1).Equals(previous.matrix.GetColumn(1)) ||
+                 !pose.matrix.GetColumn(2).Equals(previous.matrix.GetColumn(2)));
+            foreach (var (sectionIndex, renderMesh) in node.Sections)
+            {
+                Mesh mesh = renderMesh.Mesh;
+                MeshDataBuffer buffer = renderMesh.MeshDataBuffer;
+                CvdMeshSection source = node.Node.Mesh.MeshSections[sectionIndex];
+                UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix, vertexFrameChanged);
+                mesh.SetVertices(buffer.VertexBuffer);
+                if (_materialManager.NativeLighting != null)
+                    mesh.SetNormals(buffer.NormalBuffer);
+                if (usesToon && (vertexFrameChanged || normalTransformChanged))
+                    mesh.RecalculateNormals();
+                if (vertexFrameChanged)
+                    mesh.SetUVs(0, buffer.UvBuffer);
+                mesh.RecalculateBounds();
             }
         }
 
@@ -519,7 +628,7 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
-        private Vector3 GetPosition(float time, CvdAnimationPositionKeyFrame[] nodePositionInfo)
+        private static Vector3 GetPosition(float time, CvdAnimationPositionKeyFrame[] nodePositionInfo)
         {
             if (nodePositionInfo.Length == 1)
                 return nodePositionInfo[0].GameBoxPosition.CvdPositionToUnityPosition();
@@ -549,7 +658,7 @@ namespace Pal3.Game.Rendering.Renderer
                 toKeyFrame.GameBoxPosition.CvdPositionToUnityPosition(), influence);
         }
 
-        private (Vector3 Scale, Quaternion Rotation) GetScale(float time,
+        private static (Vector3 Scale, Quaternion Rotation) GetScale(float time,
             CvdAnimationScaleKeyFrame[] nodeScaleInfo)
         {
             if (nodeScaleInfo.Length == 1)
@@ -589,7 +698,7 @@ namespace Pal3.Game.Rendering.Renderer
             return (calculatedScale, calculatedRotation);
         }
 
-        private Quaternion GetRotation(float time,
+        private static Quaternion GetRotation(float time,
             CvdAnimationRotationKeyFrame[] nodeRotationInfo)
         {
             if (nodeRotationInfo.Length == 1)
@@ -655,6 +764,7 @@ namespace Pal3.Game.Rendering.Renderer
             // Textures are borrowed from the provider; release only our references.
             _textureCache.Clear();
             _materialManager = null;
+            _cvdFile = null;
         }
     }
 }

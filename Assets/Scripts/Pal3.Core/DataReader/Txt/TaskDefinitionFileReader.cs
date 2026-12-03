@@ -13,7 +13,9 @@ namespace Pal3.Core.DataReader.Txt
     {
         public TaskDefinitionFile Read(IBinaryReader reader, int codepage)
         {
-            throw new NotImplementedException();
+            if (reader == null)
+                throw new ArgumentNullException(nameof(reader));
+            return Read(reader.ReadExactly(checked((int)(reader.Length - reader.Position))), codepage);
         }
 
         public TaskDefinitionFile Read(byte[] data, int codepage)

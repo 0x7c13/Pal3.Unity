@@ -223,10 +223,12 @@ namespace Pal3.Game.Camera
             _joyStickRectTransform = joyStickImage.rectTransform;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
+            SubscribeNativeCvdRenderClock();
         }
 
         public void Dispose()
         {
+            UnsubscribeNativeCvdRenderClock();
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
             _cameraFadeAnimationCts.Cancel();

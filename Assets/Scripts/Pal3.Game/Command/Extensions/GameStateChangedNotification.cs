@@ -10,13 +10,26 @@ namespace Pal3.Game.Command.Extensions
 
     public sealed class GameStateChangedNotification : ICommand
     {
-        public GameStateChangedNotification(GameState previousState, GameState newState)
+        public GameStateChangedNotification(GameState previousState, GameState newState, long transitionGeneration = 0)
         {
             PreviousState = previousState;
             NewState = newState;
+            TransitionGeneration = transitionGeneration;
         }
 
-        public GameState PreviousState { get; }
-        public GameState NewState { get; }
+        public GameState PreviousState
+        {
+            get;
+        }
+
+        public GameState NewState
+        {
+            get;
+        }
+
+        public long TransitionGeneration
+        {
+            get;
+        }
     }
 }

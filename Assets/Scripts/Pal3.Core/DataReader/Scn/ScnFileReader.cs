@@ -15,7 +15,7 @@ namespace Pal3.Core.DataReader.Scn
         public ScnFile Read(IBinaryReader reader, int codepage)
         {
             char[] header = reader.ReadChars(4);
-            string headerStr = new (header[..^1]);
+            string headerStr = new(header[..^1]);
 
             if (headerStr != "SCN")
             {
@@ -33,7 +33,7 @@ namespace Pal3.Core.DataReader.Scn
                 CityName = reader.ReadString(32, codepage),
                 SceneName = reader.ReadString(32, codepage),
                 Model = reader.ReadString(32, codepage),
-                SceneType = (SceneType) reader.ReadInt32(),
+                SceneType = (SceneType)reader.ReadInt32(),
                 LightMap = reader.ReadInt32(),
                 SkyBox = reader.ReadUInt32(),
                 Reserved = reader.ReadUInt32s(6),
@@ -70,7 +70,7 @@ namespace Pal3.Core.DataReader.Scn
                 GameBoxXPosition = reader.ReadSingle(),
                 GameBoxZPosition = reader.ReadSingle(),
                 InitActive = reader.ReadInt32(),
-                InitBehaviour = (ActorBehaviourType) reader.ReadInt32(),
+                InitBehaviour = (ActorBehaviourType)reader.ReadInt32(),
                 ScriptId = reader.ReadUInt32(),
                 GameBoxYPosition = reader.ReadSingle(),
                 InitAction = reader.ReadString(16, codepage),
@@ -119,19 +119,16 @@ namespace Pal3.Core.DataReader.Scn
             byte layerIndex = reader.ReadByte();
             ObjectElementType elementType = (ObjectElementType)reader.ReadByte();
 
-            #if PAL3
+#if PAL3
             int[] parameters = reader.ReadInt32s(6);
-            #elif PAL3A
-            int[] parameters = Array.ConvertAll(reader.ReadSingles(6), Convert.ToInt32);
-            #endif
-
-            #if PAL3A
-            uint notUsed = reader.ReadUInt32();
-            #endif
+#elif PAL3A
+            float[] rawParameters = reader.ReadSingles(6);
+            int[] parameters = Array.ConvertAll(rawParameters, Convert.ToInt32);
+#endif
 
             byte requireSpecialAction = reader.ReadByte();
+            _ = reader.ReadByte(); // Native byte65 aligns the WORD at66.
             ushort requireItem = reader.ReadUInt16();
-            _ = reader.ReadByte(); // Empty padding byte to complete 4-byte alignment
 
             ushort requireMoney = reader.ReadUInt16();
             ushort requireLevel = reader.ReadUInt16();
@@ -141,10 +138,11 @@ namespace Pal3.Core.DataReader.Scn
             string failedMessage = reader.ReadString(16, codepage);
             _ = reader.ReadByte(); // Empty padding byte to complete 4-byte alignment
 
-            #if PAL3A
-            ushort linkedObjectGroupId = reader.ReadUInt16();
-            _ = reader.ReadBytes(2); // Empty padding bytes to complete 4-byte alignment
-            #endif
+#if PAL3A
+            uint notUsed = reader.ReadUInt32(); // Native opaque DWORD at80.
+            byte linkedObjectGroupId = reader.ReadByte(); // Native group BYTE at84.
+            _ = reader.ReadBytes(3); // Native padding85..87, not group bits.
+#endif
 
             uint scriptId = reader.ReadUInt32();
 
@@ -164,9 +162,9 @@ namespace Pal3.Core.DataReader.Scn
 
             float xRotation = reader.ReadSingle();
 
-            #if PAL3A
+#if PAL3A
             float zRotation = reader.ReadSingle();
-            #endif
+#endif
 
             string sfxName = reader.ReadString(8, codepage);
 
@@ -175,15 +173,16 @@ namespace Pal3.Core.DataReader.Scn
             uint scriptActivated = reader.ReadUInt32();
             uint scriptMoved = reader.ReadUInt32();
 
-            #if PAL3A
-            uint canOnlyBeTriggeredOnce = reader.ReadUInt32();
-            #endif
+#if PAL3A
+            byte canOnlyBeTriggeredOnce = reader.ReadByte();
+            _ = reader.ReadBytes(3); // Native padding1A9..1AB is not a flag.
+#endif
 
-            #if PAL3
+#if PAL3
             uint[] reserved = reader.ReadUInt32s(52);
-            #elif PAL3A
+#elif PAL3A
             uint[] reserved = reader.ReadUInt32s(44);
-            #endif
+#endif
 
             return new ScnObjectInfo()
             {
@@ -208,9 +207,13 @@ namespace Pal3.Core.DataReader.Scn
 
                 Parameters = parameters,
 
-                #if PAL3A
+#if PAL3A
+                RawParameters = rawParameters,
+#endif
+
+#if PAL3A
                 NotUsed = notUsed,
-                #endif
+#endif
 
                 RequireSpecialAction = requireSpecialAction,
                 RequireItem = requireItem,
@@ -221,9 +224,9 @@ namespace Pal3.Core.DataReader.Scn
 
                 FailedMessage = failedMessage,
 
-                #if PAL3A
+#if PAL3A
                 LinkedObjectGroupId = linkedObjectGroupId,
-                #endif
+#endif
 
                 ScriptId = scriptId,
 
@@ -238,9 +241,9 @@ namespace Pal3.Core.DataReader.Scn
 
                 GameBoxXRotation = xRotation,
 
-                #if PAL3A
+#if PAL3A
                 GameBoxZRotation = zRotation,
-                #endif
+#endif
 
                 SfxName = sfxName,
                 EffectModelType = effectModelType,
@@ -248,9 +251,9 @@ namespace Pal3.Core.DataReader.Scn
                 ScriptActivated = scriptActivated,
                 ScriptMoved = scriptMoved,
 
-                #if PAL3A
+#if PAL3A
                 CanOnlyBeTriggeredOnce = canOnlyBeTriggeredOnce,
-                #endif
+#endif
 
                 Reserved = reserved,
             };

@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -322,6 +322,7 @@ namespace Pal3.Core.DataReader.Cvd
             }
 
             float[] animationTimeKeys = reader.ReadSingles(numberOfFrames);
+            float[] rawAnimationTimeKeys = (float[])animationTimeKeys.Clone();
             float firstTime = numberOfFrames == 0 ? 0 : animationTimeKeys[0];
             for (int i = 0; i < numberOfFrames; i++)
             {
@@ -338,6 +339,7 @@ namespace Pal3.Core.DataReader.Cvd
             return new CvdMesh()
             {
                 AnimationTimeKeys = animationTimeKeys,
+                RawAnimationTimeKeys = rawAnimationTimeKeys,
                 MeshSections = meshSections
             };
         }
@@ -371,12 +373,14 @@ namespace Pal3.Core.DataReader.Cvd
             }
 
             float[] animationTimeKeys = {};
+            float[] rawAnimationTimeKeys = Array.Empty<float>();
             GameBoxMaterial[] animationMaterials = Array.Empty<GameBoxMaterial>();
             if (version >= 0.5)
             {
                 int numberOfFrames = reader.ReadInt32();
 
                 animationTimeKeys = reader.ReadSingles(numberOfFrames);
+                rawAnimationTimeKeys = (float[])animationTimeKeys.Clone();
                 float firstTime = numberOfFrames == 0 ? 0 : animationTimeKeys[0];
                 for (int i = 0; i < numberOfFrames; i++)
                 {
@@ -421,6 +425,7 @@ namespace Pal3.Core.DataReader.Cvd
                 FrameVertices = frameVertices,
                 GameBoxTriangles = triangles,
                 AnimationTimeKeys = animationTimeKeys,
+                RawAnimationTimeKeys = rawAnimationTimeKeys,
                 AnimationMaterials = animationMaterials
             };
         }
