@@ -6,14 +6,23 @@
 namespace Pal3.BattleEditor
 {
     using System;
-    using System.Linq;
     using System.Collections.Generic;
+    using System.Linq;
+    using System.Runtime.CompilerServices;
     using Battle;
     using Battle.Presentation;
     using UnityEngine;
 
     public sealed partial class BattleHudView
     {
+        // Measured white-plate inner cavities strictly inside the black inner borders of
+        // StatePanel / StatePanel0 drawn at (0, 0, 157, 106) in logical card coordinates.
+        private const float StateNameInnerMargin = 1f;
+        private static readonly Rect Pal3StateNameCavity = new(24f, 39f, 18f, 37f);
+        private static readonly Rect Pal3SwordStateNameCavity = new(39f, 37f, 18f, 37f);
+        private static readonly Rect Pal3AStateNameCavity = new(23f, 35f, 19f, 50f);
+        private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds> StateNameBoundsCache = new();
+
         private void DrawStateCards(IReadOnlyList<BattleActorSnapshot> actors)
         {
             int partyCount = actors.Count(actor => actor.Side == BattleSide.Ally);
@@ -56,7 +65,7 @@ namespace Pal3.BattleEditor
                 GUI.color *= BattleHudLayout.FaceTint(actor);
                 Sprite(_layout.StateFace(identity), new Rect(position.x + faceX, position.y + 14, 64, _layout.IsPal3A ? 93 : 82), scale);
                 GUI.color = previous;
-                Sprite(_layout.StateName(identity), new Rect(position.x + (sword ? 38 : 24), position.y + 39, 20, _layout.IsPal3A ? 50 : 32), scale);
+                DrawStateName(_layout.StateName(identity), position, sword, scale);
             }
             else
             {
@@ -90,6 +99,93 @@ namespace Pal3.BattleEditor
                 GUI.Label(BattleHudCanvas.ScaleRect(icon, scale),
                     new GUIContent("", state.State + (state.Permanent ? "" : $" · {state.RemainingRounds}回合")));
             }
+        }
+
+        private void DrawStateName(string name, Vector2 position, bool sword, float scale)
+        {
+            Texture2D texture = SpriteTexture(name);
+            if (texture == null || texture.width <= 0 || texture.height <= 0)
+            {
+                return;
+            }
+
+            bool isPal3A = _layout.IsPal3A;
+            StateNameGlyphBounds glyph = StateNameBoundsCache.GetValue(texture,
+                key => ComputeStateNameGlyphBounds(key, isPal3A));
+            Rect cavity = isPal3A
+                ? Pal3AStateNameCavity
+                : sword ? Pal3SwordStateNameCavity : Pal3StateNameCavity;
+
+            float availableWidth = Mathf.Max(1f, cavity.width - StateNameInnerMargin * 2f);
+            float availableHeight = Mathf.Max(1f, cavity.height - StateNameInnerMargin * 2f);
+            float fitScale = Mathf.Min(1f, Mathf.Min(availableWidth / glyph.Width, availableHeight / glyph.Height));
+            float drawWidth = glyph.Width * fitScale;
+            float drawHeight = glyph.Height * fitScale;
+            Rect drawRect = new(
+                position.x + cavity.x + (cavity.width - drawWidth) * 0.5f,
+                position.y + cavity.y + (cavity.height - drawHeight) * 0.5f,
+                drawWidth,
+                drawHeight);
+            Rect uv = new(
+                glyph.X / (float)texture.width,
+                glyph.Y / (float)texture.height,
+                glyph.Width / (float)texture.width,
+                glyph.Height / (float)texture.height);
+            GUI.DrawTextureWithTexCoords(BattleHudCanvas.ScaleRect(drawRect, scale), texture, uv, true);
+        }
+
+        private static StateNameGlyphBounds ComputeStateNameGlyphBounds(Texture2D texture, bool isPal3A)
+        {
+            int width = texture.width;
+            int height = texture.height;
+            if (!texture.isReadable)
+            {
+                return new StateNameGlyphBounds(0, 0, Math.Min(20, width), Math.Min(isPal3A ? 50 : 32, height));
+            }
+
+            Color32[] pixels = texture.GetPixels32();
+            int minX = width;
+            int minY = height;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < height; y++)
+            {
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    if (pixels[rowOffset + x].a == 0)
+                    {
+                        continue;
+                    }
+
+                    if (x < minX)
+                    {
+                        minX = x;
+                    }
+
+                    if (x > maxX)
+                    {
+                        maxX = x;
+                    }
+
+                    if (y < minY)
+                    {
+                        minY = y;
+                    }
+
+                    if (y > maxY)
+                    {
+                        maxY = y;
+                    }
+                }
+            }
+
+            if (maxX < minX || maxY < minY)
+            {
+                return new StateNameGlyphBounds(0, 0, width, height);
+            }
+
+            return new StateNameGlyphBounds(minX, minY, maxX - minX + 1, maxY - minY + 1);
         }
 
         private void DrawVital(float x, float y, int value, int maximum, string name, float scale)
@@ -151,5 +247,21 @@ namespace Pal3.BattleEditor
             BattleState.PoisonResist => "immunity",
             _ => null
         };
+
+        private sealed class StateNameGlyphBounds
+        {
+            public readonly int X;
+            public readonly int Y;
+            public readonly int Width;
+            public readonly int Height;
+
+            public StateNameGlyphBounds(int x, int y, int width, int height)
+            {
+                X = x;
+                Y = y;
+                Width = width;
+                Height = height;
+            }
+        }
     }
 }

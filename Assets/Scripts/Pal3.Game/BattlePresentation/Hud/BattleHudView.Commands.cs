@@ -102,9 +102,11 @@ namespace Pal3.BattleEditor
                 _listScroll.y = Math.Clamp(_listScroll.y, Math.Max(0, rowTop + rowHeight - list.height), rowTop);
                 _scrollFocus = focus;
             }
-            RegisterTouchList(list, Math.Max(height, abilities.Length * rowHeight));
-            PrepareNativeScrollbar();
-            _listScroll = GUI.BeginScrollView(list, _listScroll, new Rect(0, 0, list.width - 15, Math.Max(height, abilities.Length * rowHeight)),
+            float contentHeight = Math.Max(height, abilities.Length * rowHeight);
+            float maximumScroll = contentHeight - height;
+            _listScroll.y = Math.Clamp(_listScroll.y, 0, maximumScroll);
+            RegisterTouchList(list, contentHeight);
+            _listScroll = GUI.BeginScrollView(list, _listScroll, new Rect(0, 0, list.width - 15, contentHeight),
                 false, false, GUIStyle.none, GUIStyle.none);
             BattleHudAbility hovered = null, focused = null;
             GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
@@ -161,12 +163,12 @@ namespace Pal3.BattleEditor
             {
                 GUI.EndScrollView();
             }
-            float maximumScroll = Math.Max(0, abilities.Length * rowHeight - height);
-            bool enabled = GUI.enabled;
-            GUI.enabled &= maximumScroll > 0;
-            _listScroll.y = GUI.VerticalSlider(new Rect(list.xMax - 13, list.y, 13, list.height), _listScroll.y,
-                0, Math.Max(1, maximumScroll), _scrollbarTrack, _scrollbarThumb);
-            GUI.enabled = enabled;
+            if (maximumScroll > 0)
+            {
+                PrepareNativeScrollbar();
+                _listScroll.y = GUI.VerticalSlider(new Rect(list.xMax - 13, list.y, 13, list.height), _listScroll.y,
+                    0, maximumScroll, _scrollbarTrack, _scrollbarThumb);
+            }
             BattleHudAbility described = hovered ?? focused;
             string description = abilities.Length == 0 ? "此分类没有可用条目" : described != null ? Description(described.Definition) : "";
             string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described.Definition, detailed: true) ?? description : description;

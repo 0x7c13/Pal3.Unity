@@ -17,8 +17,8 @@ namespace Pal3.Game.UI.NativeMenus
     internal sealed class NativeMenuModelPreview : MonoBehaviour
     {
         // Front-facing slight 3/4 view: MV3 actors face +Z in Unity, so yaw 180 looks straight at them.
-        private const float DefaultPreviewYaw = 160f;
-        private const float DefaultPreviewPitch = 12f;
+        internal const float DefaultPreviewYaw = 160f;
+        internal const float DefaultPreviewPitch = 12f;
 
         // Matches JusticeBookUI.cpp SetRotX(-9.8f) orthographic front camera on pgup.cvd.
         private const float JusticeBookTiltXDegrees = 9.8f;
@@ -33,6 +33,7 @@ namespace Pal3.Game.UI.NativeMenus
         private float _pitch;
         private bool _freezeAtEnd;
         private bool _book;
+        private bool _nativeTitle;
 
         internal static bool TryCreate(
             GameResourceProvider resources,
@@ -42,7 +43,8 @@ namespace Pal3.Game.UI.NativeMenus
             float rotationSpeed = 24,
             bool freezeAtEnd = false,
             string textureOverride = null,
-            bool book = false)
+            bool book = false,
+            bool nativeTitle = false)
         {
             if (resources == null || art == null || string.IsNullOrWhiteSpace(path) || host == null)
             {
@@ -66,9 +68,10 @@ namespace Pal3.Game.UI.NativeMenus
 
                 component._preview = new ResourceModelPreview(catalog, false);
                 component._preview.Load(entry, decoded, resolvedTextureOverride);
-                component._rotationSpeed = book ? 0f : rotationSpeed;
-                component._freezeAtEnd = freezeAtEnd || book;
+                component._rotationSpeed = book || nativeTitle ? 0f : rotationSpeed;
+                component._freezeAtEnd = freezeAtEnd || book || nativeTitle;
                 component._book = book;
+                component._nativeTitle = nativeTitle;
                 component._baseYaw = DefaultPreviewYaw;
                 component._pitch = DefaultPreviewPitch;
 
@@ -87,7 +90,11 @@ namespace Pal3.Game.UI.NativeMenus
                 component._image.raycastTarget = false;
 
                 Vector2Int targetSize = component.ComputeTargetSize();
-                if (book)
+                if (nativeTitle)
+                {
+                    component.ConfigureNativeTitleProjection();
+                }
+                else if (book)
                 {
                     component._preview.FrameOrthographicFront(JusticeBookTiltXDegrees, JusticeBookFitMargin);
                 }
@@ -119,7 +126,7 @@ namespace Pal3.Game.UI.NativeMenus
             return exception is IOException or InvalidDataException or NotSupportedException;
         }
 
-        private static string ResolveTextureOverride(ResourceCatalog catalog, string modelPath, string textureOverride)
+        internal static string ResolveTextureOverride(ResourceCatalog catalog, string modelPath, string textureOverride)
         {
             if (string.IsNullOrWhiteSpace(textureOverride))
             {
@@ -192,7 +199,7 @@ namespace Pal3.Game.UI.NativeMenus
                 rawHeight = Mathf.Max(64f, Mathf.Abs(rect.sizeDelta.y));
             }
 
-            float maxEdge = _book ? 1024f : 512f;
+            float maxEdge = _nativeTitle ? SystemInfo.maxTextureSize : _book ? 1024f : 512f;
             float maxCurrent = Mathf.Max(rawWidth, rawHeight);
             if (maxCurrent > maxEdge)
             {
@@ -210,6 +217,20 @@ namespace Pal3.Game.UI.NativeMenus
             int width = Mathf.Clamp(Mathf.RoundToInt(rawWidth), 32, (int)maxEdge);
             int height = Mathf.Clamp(Mathf.RoundToInt(rawHeight), 32, (int)maxEdge);
             return new Vector2Int(width, height);
+        }
+
+        private void ConfigureNativeTitleProjection()
+        {
+            // Use the original 800x600/S80 client as the reference, then let
+            // the existing menu viewport fit the complete image to its safe area.
+            // Mixing physical-client dx/dy with that fit clips widescreen titles.
+            const float halfWidth = 80f / 20f;
+            float x = 2f * 33 / NativeMenuView.LogicalWidth - 1f;
+            float y = 1f - 2f * 103 / NativeMenuView.LogicalHeight;
+            var center = new Vector3(halfWidth * x, -halfWidth * y, 0);
+            _preview.SetFixedOrthographicCamera(center + new Vector3(0, 0, 80), center, Vector3.up,
+                halfWidth * NativeMenuView.LogicalHeight / NativeMenuView.LogicalWidth,
+                NativeMenuView.LogicalWidth / NativeMenuView.LogicalHeight, 2.5f, 300f);
         }
 
         private void Render(Vector2Int size)

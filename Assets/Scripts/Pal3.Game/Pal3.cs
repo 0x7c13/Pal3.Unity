@@ -116,9 +116,6 @@ namespace Pal3.Game
 
         // Touch control
         [SerializeField] private Canvas touchControlUI;
-        [SerializeField] private Button interactionButton;
-        [SerializeField] private Button multiFunctionButton;
-        [SerializeField] private Button mainMenuButton;
 
         // Event system
         [SerializeField] private EventSystem eventSystem;
@@ -302,11 +299,8 @@ namespace Pal3.Game
             _playerProgressManager.WeaponChanged += RefreshSceneWeapon;
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
-                new TouchControlUIManager(_sceneManager,
-                    touchControlUI,
-                    interactionButton,
-                    multiFunctionButton,
-                    mainMenuButton)
+                new TouchControlUIManager(_gameResourceProvider, _sceneManager,
+                    _gameStateManager, _playerActorManager, touchControlUI)
             );
 
             ServiceLocator.Instance.Register(_favorManager =
@@ -416,7 +410,7 @@ namespace Pal3.Game
                     _playerActorManager,
                     mainCamera,
                     cameraEntity.Transform,
-                    touchControlUI,
+                    _touchControlUIManager,
                     curtainImage,
                     _scriptManager)
             );
@@ -639,6 +633,7 @@ namespace Pal3.Game
 #endif
             _informationManager.Update(deltaTime);
             _renderingSettingsManager.Update(deltaTime);
+            _touchControlUIManager.Update();
         }
 
         private bool ShouldAdvancePlayTime(GameState currentState)

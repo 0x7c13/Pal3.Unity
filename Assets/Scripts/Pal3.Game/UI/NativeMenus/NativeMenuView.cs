@@ -32,6 +32,8 @@ namespace Pal3.Game.UI.NativeMenus
         internal static readonly Color DefaultTextColor = new Color32(255, 234, 177, 255);
         internal static readonly Color DarkTextColor = new Color32(0, 31, 12, 255);
 
+        private readonly List<Texture2D> _pageImages = new();
+
         private const float TriggerPressThreshold = 0.55f;
         private const float TriggerReleaseThreshold = 0.30f;
 
@@ -90,6 +92,11 @@ namespace Pal3.Game.UI.NativeMenus
         internal IReadOnlyList<ScrollRect> Scrolls => _scrolls;
 
         internal Action<int> TabRequested
+        {
+            get; set;
+        }
+
+        internal Action<int> SystemPageRequested
         {
             get; set;
         }
@@ -209,6 +216,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal void Clear()
         {
+            SystemPageRequested = null;
             Transform oldContent = Content;
             Content = null;
             _preferred = null;
@@ -242,6 +250,10 @@ namespace Pal3.Game.UI.NativeMenus
                 oldContent.gameObject.SetActive(false);
                 DestroyObject(oldContent.gameObject);
             }
+            foreach (Texture2D image in _pageImages)
+                SaveScreenshot.Destroy(image);
+            _pageImages.Clear();
+            Art?.ReleasePageThumbnails();
         }
 
         internal void Hide()
@@ -357,6 +369,14 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
+            int systemPage = Keyboard.current?.pageUpKey.wasPressedThisFrame == true ? -1 :
+                Keyboard.current?.pageDownKey.wasPressedThisFrame == true ? 1 : 0;
+            if (systemPage != 0 && SystemPageRequested is { } systemPageHandler)
+            {
+                systemPageHandler(systemPage);
+                return;
+            }
+
             PollScrollInput();
 
             if (_back != null &&
@@ -466,15 +486,28 @@ namespace Pal3.Game.UI.NativeMenus
             _scalerModified = false;
         }
 
-        private bool IsParentInteractive()
+        private bool CanAcceptUiInput()
         {
-            var state = TryGetInputManager() == null ? null : ServiceLocator.Instance.Get<GameStateManager>();
-            return (state == null || !state.IsDebugging && state.GetCurrentState() == GameState.UI) && !_disposed &&
+            GameStateManager state = TryGetGameStateManager();
+            return (state == null || (!state.IsDebugging && state.GetCurrentState() == GameState.UI)) &&
+                !_disposed &&
                 IsVisible &&
                 _parent != null &&
                 _parent.gameObject.activeInHierarchy &&
-                _parent.interactable &&
                 _parent.alpha > 0f;
+        }
+
+        private bool IsParentInteractive()
+        {
+            return CanAcceptUiInput() && _parent.interactable;
+        }
+
+        private bool CanActivateControl(Selectable control)
+        {
+            return CanAcceptUiInput() &&
+                control != null &&
+                control.IsInteractable() &&
+                control.gameObject.activeInHierarchy;
         }
 
         private bool PollGamepadShortcuts()
@@ -594,6 +627,19 @@ namespace Pal3.Game.UI.NativeMenus
             foreach (object service in ServiceLocator.Instance.GetAllRegisteredServices())
             {
                 if (service is InputManager manager)
+                {
+                    return manager;
+                }
+            }
+
+            return null;
+        }
+
+        private static GameStateManager TryGetGameStateManager()
+        {
+            foreach (object service in ServiceLocator.Instance.GetAllRegisteredServices())
+            {
+                if (service is GameStateManager manager)
                 {
                     return manager;
                 }

@@ -6,7 +6,6 @@
 namespace Pal3.Game.Dev
 {
     using System;
-    using System.IO;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.Contract.Constants;
@@ -161,10 +160,6 @@ namespace Pal3.Game.Dev
             };
             return $"精 {current[0]}/{maximum[0]}  气 {current[1]}/{maximum[1]}  神 {current[2]}/{maximum[2]}{status}";
         }
-
-        private bool HasItemTexture(string directory, string textureName) =>
-            _partyResources.FileExists(directory + '\\' + textureName) ||
-            _partyResources.FileExists(directory + '\\' + Path.ChangeExtension(textureName, ".dds"));
 
         private bool CheckPartyMember(PlayerActorId actor)
         {

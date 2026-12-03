@@ -463,7 +463,12 @@ namespace Pal3.Game.Dev
                 : "存档文件不存在或读取失败"));
         }
 
-        public void Execute(ToggleMainMenuRequest command) => ToggleMainMenu();
+        public void Execute(ToggleMainMenuRequest command)
+        {
+            if (command.ActorId is { } actor && _gameStateManager.GetCurrentState() == GameState.Gameplay)
+                _nativeActor = actor;
+            ToggleMainMenu();
+        }
 
         public void Execute(GameSwitchToMainMenuCommand command)
         {

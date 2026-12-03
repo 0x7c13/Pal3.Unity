@@ -12,7 +12,6 @@ namespace Pal3.Game.Dev
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.Contract.Constants;
-    using Core.Utilities;
     using Core.DataReader.Gdb;
     using Engine.Services;
     using Engine.Extensions;
@@ -33,7 +32,7 @@ namespace Pal3.Game.Dev
         private static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
-        private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true)
+        private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)
         {
             _nativeView ??= new NativeMenuView(_partyResources,
                 _menuFont, _eventSystem, _mainMenuCanvasGroup);
@@ -43,7 +42,7 @@ namespace Pal3.Game.Dev
             _mainMenuCanvasGroup.interactable = true;
             _nativePage = page;
             _pageBack = back;
-            _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView);
+            _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView, darkBackdrop: darkBackdrop);
             _nativeView.TabRequested = null;
             _nativeView.ActorRequested = null;
             if (navigation)
@@ -146,29 +145,26 @@ namespace Pal3.Game.Dev
         {
             if (!_inventory.TryGetItemInfo(itemId, out var item) || string.IsNullOrEmpty(item.ModelName))
                 return;
+            string model = FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+            if (!_partyResources.FileExists(model) && item.Type == ItemType.Weapon)
+                model = FileConstants.GetWeaponModelFileVirtualPath(item.ModelName);
+            if (!_partyResources.FileExists(model))
+                return;
+
+            string textureOverride = item.ModelName + item.ImageId + ".tga";
             if (bounds.width >= 70 && bounds.height >= 70)
             {
-                string model = FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                if (!_partyResources.FileExists(model) && item.Type == ItemType.Weapon)
-                    model = FileConstants.GetWeaponModelFileVirtualPath(item.ModelName);
-                if (_partyResources.FileExists(model))
+                var host = _nativeView.Rect("Item model " + itemId, bounds, parent);
+                if (!NativeMenuModelPreview.TryCreate(_partyResources, _nativeView.Art, model, host,
+                    textureOverride: textureOverride))
                 {
-                    var host = _nativeView.Rect("Item model " + itemId, bounds, parent);
-                    if (NativeMenuModelPreview.TryCreate(_partyResources, _nativeView.Art, model, host,
-                        textureOverride: item.ModelName + item.ImageId + ".tga"))
-                        return;
                     host.gameObject.SetActive(false);
                     host.gameObject.Destroy();
                 }
-            }
-            string directory = CoreUtility.GetDirectoryName(FileConstants.GetGameItemModelFileVirtualPath(item.ModelName), '\\');
-            string name = item.ModelName + item.ImageId + ".tga";
-            if (!HasItemTexture(directory, name) && item.Type == ItemType.Weapon)
-                directory = CoreUtility.GetDirectoryName(FileConstants.GetWeaponModelFileVirtualPath(item.ModelName), '\\');
-            if (!HasItemTexture(directory, name))
                 return;
-            var provider = _partyResources.CreateTextureResourceProvider(directory, usage: Data.TextureUsage.Sprite);
-            if (provider.GetTexture(name)?.NativeObject is Texture texture)
+            }
+
+            if (_nativeView.Art.GetItemThumbnail(model, textureOverride) is Texture texture)
             {
                 var image = _nativeView.Rect("Item " + itemId, bounds, parent).gameObject.AddComponent<RawImage>();
                 image.texture = texture;

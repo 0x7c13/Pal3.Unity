@@ -159,6 +159,16 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.SendMouseHover(new Vector2(screen.x, Screen.height - screen.y));
         }
 
+        private void LateUpdate()
+        {
+            if (_manager?.CanAcceptInput != true || _view == null)
+                return;
+            Rect viewport = FitViewport(new Rect(0, 0, Screen.width, Screen.height));
+            _view.View.SetViewportContext(viewport);
+            _hud.PreparePointers(_manager.Session, _data, _view);
+            _view.View.PrepareFrame(Mathf.CeilToInt(viewport.width), Mathf.CeilToInt(viewport.height));
+        }
+
         private bool SyncGamepadBlock()
         {
             var battle = _manager?.Session;
@@ -307,7 +317,7 @@ namespace Pal3.Game.GameSystems.Battle
                     DrawHud();
                 _hud.PreparePointers(battle, _data, _view);
                 _hud.CompleteGuiInput(input, rect);
-                _view.View.Draw(rect, allowCameraInput: false);
+                _view.View.DrawPrepared(rect);
                 if (battle.IsPreparingPresentation)
                 {
                     GUI.Label(rect, "正在准备战斗影片…", BattleGui.Label);

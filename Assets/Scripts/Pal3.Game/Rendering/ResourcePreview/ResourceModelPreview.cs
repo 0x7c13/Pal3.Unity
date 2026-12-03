@@ -31,6 +31,8 @@ namespace Pal3.ResourceBrowser
 
     public sealed partial class ResourceModelPreview : IDisposable
     {
+        private const int PreviewLayer = 31;
+
         private readonly ResourceCatalog _catalog;
         private readonly Scene _scene;
         private readonly Camera _camera;
@@ -54,6 +56,7 @@ namespace Pal3.ResourceBrowser
         private Quaternion? _cameraOrientation;
         private float? _horizontalFieldOfView;
         private Vector2? _orthographicHalfExtents;
+        private (float HalfHeight, float Aspect, float PreviousNear, float PreviousFar)? _fixedOrthographic;
         private float _distance = 5;
         private Bounds? _fallbackBounds;
         private bool _disposed;
@@ -111,6 +114,13 @@ namespace Pal3.ResourceBrowser
                 {
                     _toonKey = Pal3.Game.Rendering.Toon.ToonLighting.CreateKey(Root.transform, Quaternion.Euler(58, -30, 0),
                         new Color(1, .94f, .86f), 1, .95f);
+                    ApplyEditorPreviewHideFlags(_toonKey.gameObject);
+                    if (Application.isPlaying)
+                    {
+                        _toonKey.cullingMask = 1 << PreviewLayer;
+                        _toonKey.enabled = false;
+                    }
+
                     Pal3.Game.Rendering.Toon.ToonCameraLighting.AttachPreview(_camera);
                 }
                 _materials = new GameMaterialManager(new UnityMaterialFactory(), toon, nativeLighting);
@@ -147,6 +157,7 @@ namespace Pal3.ResourceBrowser
             if (parent != null)
             {
                 go.transform.SetParent(parent, false);
+                go.layer = parent.gameObject.layer;
             }
 
             return go;
@@ -211,6 +222,7 @@ namespace Pal3.ResourceBrowser
 
         public void SetCamera(Vector3 position, Vector3 target, float fieldOfView)
         {
+            ClearFixedOrthographic();
             _cameraOrientation = null;
             _horizontalFieldOfView = null;
             _orthographicHalfExtents = null;
@@ -219,6 +231,42 @@ namespace Pal3.ResourceBrowser
             Vector3 angles = Quaternion.LookRotation(target - position).eulerAngles;
             _orbit = new Vector2(angles.y, angles.x);
             _camera.fieldOfView = fieldOfView;
+        }
+
+        internal void SetClipPlanes(float near, float far)
+        {
+            if (!(near > 0) || !(far > near) || !float.IsFinite(far))
+                throw new ArgumentOutOfRangeException(nameof(far));
+            _camera.nearClipPlane = near;
+            _camera.farClipPlane = far;
+        }
+
+        internal void SetFixedOrthographicCamera(Vector3 position, Vector3 target, Vector3 up,
+            float halfHeight, float aspect, float near, float far)
+        {
+            if (!(halfHeight > 0) || !(aspect > 0) || !(near > 0) || !(far > near) ||
+                float.IsInfinity(halfHeight) || float.IsInfinity(aspect) || float.IsInfinity(far) ||
+                (target - position).sqrMagnitude < float.Epsilon || Vector3.Cross(target - position, up).sqrMagnitude < float.Epsilon)
+                throw new ArgumentException("Invalid fixed orthographic camera.");
+            var previous = _fixedOrthographic;
+            _fixedOrthographic = (halfHeight, aspect, previous?.PreviousNear ?? _camera.nearClipPlane,
+                previous?.PreviousFar ?? _camera.farClipPlane);
+            _center = target;
+            _distance = Vector3.Distance(position, target);
+            _cameraOrientation = Quaternion.LookRotation(target - position, up);
+            _horizontalFieldOfView = null;
+            _orthographicHalfExtents = null;
+            _camera.nearClipPlane = near;
+            _camera.farClipPlane = far;
+        }
+
+        private void ClearFixedOrthographic()
+        {
+            if (_fixedOrthographic is not { } fixedCamera)
+                return;
+            _camera.nearClipPlane = fixedCamera.PreviousNear;
+            _camera.farClipPlane = fixedCamera.PreviousFar;
+            _fixedOrthographic = null;
         }
 
         public void SetCameraOrientation(Vector3 position, Vector3 forward, Vector3 up, float fieldOfView)
@@ -244,6 +292,50 @@ namespace Pal3.ResourceBrowser
             return viewport.z > 0 && viewport.x is >= 0 and <= 1 && viewport.y is >= 0 and <= 1;
         }
 
+        internal bool ProjectInsideDepth(Vector3 world, out Vector2 point)
+        {
+            Vector3 viewport = _camera.WorldToViewportPoint(world);
+            point = new Vector2(viewport.x - .5f, viewport.y - .5f);
+            // P gbCamera::Project accepts both clip planes. XY is intentionally
+            // unrestricted so a partially visible UI quad can still be clipped.
+            return viewport.z >= _camera.nearClipPlane && viewport.z <= _camera.farClipPlane;
+        }
+
+#if PAL3A
+        private Plane[] _lastNativeRenderFrustum;
+
+        // Called only after the actual isolated game-camera draw. Keep this
+        // cache separate from queued framing settings and other Unity cameras.
+        internal void CaptureNativeRenderFrustum()
+        {
+            _lastNativeRenderFrustum = GeometryUtility.CalculateFrustumPlanes(_camera.projectionMatrix * _camera.worldToCameraMatrix);
+        }
+
+        internal bool BoxInsideLastNativeRender(Vector3 localCenter, Vector3 localSize, Matrix4x4 modelToWorld)
+        {
+            if (_lastNativeRenderFrustum == null)
+                throw new InvalidOperationException("The preview has not captured a native game-camera frame.");
+            Vector3 half = localSize * .5f;
+            var corners = new Vector3[8];
+            for (int i = 0; i < corners.Length; i++)
+                corners[i] = modelToWorld.MultiplyPoint3x4(localCenter + new Vector3(
+                    (i & 1) == 0 ? -half.x : half.x, (i & 2) == 0 ? -half.y : half.y, (i & 4) == 0 ? -half.z : half.z));
+            foreach (Plane plane in _lastNativeRenderFrustum)
+            {
+                bool inside = false;
+                foreach (Vector3 corner in corners)
+                    if (plane.GetDistanceToPoint(corner) >= 0f)
+                    {
+                        inside = true;
+                        break;
+                    }
+                if (!inside)
+                    return false;
+            }
+            return true;
+        }
+#endif
+
         internal bool GroundPoint(Vector2 viewport, out Vector3 point, float height = 0)
         {
             Ray ray = _camera.ViewportPointToRay(viewport);
@@ -254,6 +346,34 @@ namespace Pal3.ResourceBrowser
             }
             point = default;
             return false;
+        }
+
+        // Native NDC is centered and points upward. Use the actual camera that
+        // drew the image; queued framing settings may describe a later frame.
+        // This is Unity/P-source projection compatibility, not A engine ULP fidelity.
+        internal Vector3 PointScrToWorld(Vector2 ndc)
+        {
+            return _camera.ViewportToWorldPoint(new Vector3((ndc.x + 1f) * .5f,
+                (ndc.y + 1f) * .5f, _camera.nearClipPlane));
+        }
+
+        internal void ProjectionRay(Vector2 ndc, out Vector3 eye, out Vector3 origin, out Vector3 direction)
+        {
+            eye = _camera.transform.position;
+            Vector3 sample = PointScrToWorld(ndc);
+            if (_camera.orthographic)
+            {
+                origin = sample;
+                direction = _camera.transform.forward;
+            }
+            else
+            {
+                origin = eye;
+                // Read the camera's direction without subtracting nearly equal
+                // world positions at a small near plane far from the origin.
+                direction = _camera.ViewportPointToRay(new Vector3((ndc.x + 1f) * .5f,
+                    (ndc.y + 1f) * .5f, 0f)).direction;
+            }
         }
 
         public void GetCamera(out Vector3 position, out Vector3 target, out float fieldOfView)
@@ -473,6 +593,7 @@ namespace Pal3.ResourceBrowser
 
         public void Frame()
         {
+            ClearFixedOrthographic();
             _cameraOrientation = null;
             _orthographicHalfExtents = null;
             Bounds bounds = ComputeRootBounds();
@@ -482,6 +603,7 @@ namespace Pal3.ResourceBrowser
 
         internal void SetOrbit(float yaw, float pitch)
         {
+            ClearFixedOrthographic();
             _cameraOrientation = null;
             _orthographicHalfExtents = null;
             _orbit = new Vector2(yaw, pitch);
@@ -489,6 +611,7 @@ namespace Pal3.ResourceBrowser
 
         internal void FramePerspective(float yaw, float pitch, float aspect, float padding = 1.2f)
         {
+            ClearFixedOrthographic();
             _cameraOrientation = null;
             _orthographicHalfExtents = null;
             _horizontalFieldOfView = null;
@@ -505,6 +628,7 @@ namespace Pal3.ResourceBrowser
 
         internal void FrameOrthographicFront(float tiltXDegrees, float margin = 1.02f)
         {
+            ClearFixedOrthographic();
             Bounds bounds = ComputeRootBounds();
             Quaternion orientation = Quaternion.Euler(tiltXDegrees, 180f, 0f);
             Vector3 right = orientation * Vector3.right;
@@ -589,80 +713,238 @@ namespace Pal3.ResourceBrowser
             if (e.type != EventType.Repaint || rect.width < 2 || rect.height < 2)
                 return;
             float pixels = 1f;
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+                pixels = UnityEditor.EditorGUIUtility.pixelsPerPoint;
+#endif
+            PrepareFrame(Mathf.CeilToInt(rect.width * pixels), Mathf.CeilToInt(rect.height * pixels));
+            DrawPrepared(rect);
+        }
+
+        // Player OnGUI runs inside the display camera's render submission. Submit
+        // offscreen work from LateUpdate, before URP enters that camera context.
+        public RenderTexture PrepareFrame(int width, int height)
+        {
+            if (width < 2 || height < 2)
+                return _presented;
             double time = Time.realtimeSinceStartupAsDouble;
 #if UNITY_EDITOR
             if (!Application.isPlaying)
-            {
-                pixels = UnityEditor.EditorGUIUtility.pixelsPerPoint;
                 time = UnityEditor.EditorApplication.timeSinceStartup;
-            }
 #endif
-            var size = new Vector2Int(Mathf.CeilToInt(rect.width * pixels), Mathf.CeilToInt(rect.height * pixels));
+            var size = new Vector2Int(width, height);
             bool due = _drawPacer.TryAdvance(time, DisplayFrameRate.RefreshRate);
             if (!LimitToDisplayRefreshRate || due || _presented == null || _presentedSize != size)
             {
-                _presented = Render(size.x, size.y);
+                _presented = Application.isPlaying ? RenderIsolated(size.x, size.y) : Render(size.x, size.y);
                 _presentedSize = size;
             }
-            GUI.DrawTexture(rect, _presented, ScaleMode.StretchToFill, false);
+            return _presented;
+        }
+
+        public void DrawPrepared(Rect rect)
+        {
+            if (Event.current.type == EventType.Repaint && _presented != null && rect.width >= 2 && rect.height >= 2)
+                GUI.DrawTexture(rect, _presented, ScaleMode.StretchToFill, false);
+        }
+
+        private GameObject[] GetPreviewRoots()
+        {
+            if (_scene.IsValid() && _scene.isLoaded)
+            {
+                return _scene.GetRootGameObjects();
+            }
+
+            if (Root != null && _camera != null && _camera.gameObject != Root)
+            {
+                return new[]
+                {
+                    Root,
+                    _camera.gameObject,
+                };
+            }
+
+            if (Root != null)
+            {
+                return new[]
+                {
+                    Root,
+                };
+            }
+
+            return _camera != null
+                ? new[]
+                {
+                    _camera.gameObject,
+                }
+                : Array.Empty<GameObject>();
+        }
+
+        private static int RestoreLateLayer(Transform transform, Dictionary<Transform, int> previousLayers, int fallbackLayer)
+        {
+            for (Transform parent = transform.parent; parent != null; parent = parent.parent)
+            {
+                if (previousLayers.TryGetValue(parent, out int layer))
+                {
+                    return layer;
+                }
+
+                if (parent.gameObject.layer != PreviewLayer)
+                {
+                    return parent.gameObject.layer;
+                }
+            }
+
+            return fallbackLayer;
         }
 
         internal void HideFromRuntimeCameras()
         {
-            foreach (Renderer renderer in Root.GetComponentsInChildren<Renderer>(true))
-                renderer.forceRenderingOff = true;
+            foreach (GameObject root in GetPreviewRoots())
+            {
+                foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    renderer.forceRenderingOff = true;
+                }
+            }
+
+            if (_toonKey != null)
+            {
+                _toonKey.enabled = false;
+            }
         }
 
         internal RenderTexture RenderIsolated(int width, int height, Color? background = null)
         {
             // Runtime additive scenes share camera visibility. Keep these models hidden
             // between explicit draws, and use an otherwise unused layer for this draw.
-            const int previewLayer = 31;
-            Renderer[] renderers = Root.GetComponentsInChildren<Renderer>(true);
             int previousMask = _camera.cullingMask;
             Color previousBackground = _camera.backgroundColor;
+            int previousRootLayer = Root.layer;
+            bool previousToonKeyEnabled = _toonKey != null && _toonKey.enabled;
+            int previousToonKeyMask = _toonKey != null ? _toonKey.cullingMask : 0;
+            var previousLayers = new Dictionary<Transform, int>();
+
+            void SyncLateIsolation()
+            {
+                foreach (GameObject root in GetPreviewRoots())
+                {
+                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (!previousLayers.ContainsKey(child) && child.gameObject.layer != PreviewLayer)
+                        {
+                            previousLayers[child] = child.gameObject.layer;
+                        }
+
+                        child.gameObject.layer = PreviewLayer;
+                    }
+
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        renderer.forceRenderingOff = false;
+                    }
+                }
+            }
+
             try
             {
                 if (background.HasValue)
+                {
                     _camera.backgroundColor = background.Value;
-                foreach (Transform child in Root.GetComponentsInChildren<Transform>(true))
-                    child.gameObject.layer = previewLayer;
-                foreach (Renderer renderer in renderers)
-                    renderer.forceRenderingOff = false;
-                _camera.cullingMask = 1 << previewLayer;
-                return Render(width, height);
+                }
+
+                foreach (GameObject root in GetPreviewRoots())
+                {
+                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        previousLayers[child] = child.gameObject.layer;
+                        child.gameObject.layer = PreviewLayer;
+                    }
+
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        renderer.forceRenderingOff = false;
+                    }
+                }
+
+                if (_toonKey != null)
+                {
+                    _toonKey.cullingMask = 1 << PreviewLayer;
+                    _toonKey.enabled = true;
+                }
+
+                _camera.cullingMask = 1 << PreviewLayer;
+                return RenderCore(width, height, SyncLateIsolation);
             }
             finally
             {
                 _camera.cullingMask = previousMask;
                 _camera.backgroundColor = previousBackground;
-                foreach (Renderer renderer in renderers)
-                    if (renderer != null)
-                        renderer.forceRenderingOff = true;
+                if (_toonKey != null)
+                {
+                    _toonKey.cullingMask = previousToonKeyMask;
+                    _toonKey.enabled = Application.isPlaying ? false : previousToonKeyEnabled;
+                }
+
+                foreach (KeyValuePair<Transform, int> entry in previousLayers)
+                {
+                    if (entry.Key != null)
+                    {
+                        entry.Key.gameObject.layer = entry.Value;
+                    }
+                }
+
+                foreach (GameObject root in GetPreviewRoots())
+                {
+                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (!previousLayers.ContainsKey(child) && child.gameObject.layer == PreviewLayer)
+                        {
+                            child.gameObject.layer = RestoreLateLayer(child, previousLayers, previousRootLayer);
+                        }
+                    }
+
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (renderer != null)
+                        {
+                            renderer.forceRenderingOff = true;
+                        }
+                    }
+                }
             }
         }
 
-        public RenderTexture Render(int width, int height)
+        public RenderTexture Render(int width, int height) => RenderCore(width, height, beforeSubmit: null);
+
+        private RenderTexture RenderCore(int width, int height, Action beforeSubmit)
         {
             Vector2Int size = FrameEffect?.TargetSize(width, height) ?? new Vector2Int(width, height);
             EnsureTarget(size.x, size.y);
             // Projection belongs to the presented image; the history viewport
             // only packs that image into its fixed native render texture.
             ConfigureCamera(width, height, FrameEffect?.Viewport ?? new Rect(0, 0, 1, 1));
-            RenderTexture output;
+            bool worldFog = RenderSettings.fog;
             try
             {
+                RenderSettings.fog = false;
                 Rendering?.Invoke(_camera);
+                beforeSubmit?.Invoke();
                 NativeLighting?.Apply(_camera);
-                RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest { destination = _target });
-                output = FrameEffect?.Composite(_target, width, height) ?? _target;
+                RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
+                {
+                    destination = _target,
+                });
+                RenderTexture output = FrameEffect?.Composite(_target, width, height) ?? _target;
+                _camera.rect = new Rect(0, 0, 1, 1);
+                PostComposite?.Invoke(_camera, output);
+                return output;
             }
             finally
             {
                 _camera.rect = new Rect(0, 0, 1, 1);
+                RenderSettings.fog = worldFog;
             }
-            PostComposite?.Invoke(_camera, output);
-            return output;
         }
 
         private void ConfigureCamera(int width, int height, Rect viewport)
@@ -670,8 +952,13 @@ namespace Pal3.ResourceBrowser
             Quaternion orientation = _cameraOrientation ?? Quaternion.Euler(_orbit.y, _orbit.x, 0);
             _camera.transform.SetPositionAndRotation(_center + orientation * new Vector3(0, 0, -_distance), orientation);
             _camera.rect = viewport;
-            _camera.aspect = width / (float)height;
-            if (_orthographicHalfExtents.HasValue)
+            _camera.aspect = _fixedOrthographic?.Aspect ?? width / (float)height;
+            if (_fixedOrthographic is { } fixedCamera)
+            {
+                _camera.orthographic = true;
+                _camera.orthographicSize = fixedCamera.HalfHeight;
+            }
+            else if (_orthographicHalfExtents.HasValue)
             {
                 _camera.orthographic = true;
                 Vector2 half = _orthographicHalfExtents.Value;
@@ -729,6 +1016,12 @@ namespace Pal3.ResourceBrowser
             if (Root != null)
             {
                 Object.DestroyImmediate(Root);
+            }
+
+            if (_toonKey != null)
+            {
+                _toonKey.enabled = false;
+                Object.DestroyImmediate(_toonKey.gameObject);
             }
 
             if (_camera != null)

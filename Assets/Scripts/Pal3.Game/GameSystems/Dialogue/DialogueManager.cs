@@ -25,6 +25,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Engine.Services;
     using Engine.UI;
     using Input;
+    using IngameDebugConsole;
     using Scene;
     using Script;
     using Script.Waiter;
@@ -54,7 +55,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private const float DIALOGUE_SHOW_HIDE_ANIMATION_Y_OFFSET = -30f;
         private const float DIALOGUE_FLASHING_ANIMATION_DURATION = 0.5f;
 
-        private const string INFORMATION_TEXT_COLOR_HEX = "#8B3F24";
+        private const string INFORMATION_TEXT_COLOR_HEX = "#F0D6A4";
 
         private readonly GameResourceProvider _resourceProvider;
         private readonly GameStateManager _gameStateManager;
@@ -139,6 +140,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialoguePosition = _defaultDialoguePosition;
             StyleNativeDialogue();
             ResetUI();
+            DebugLogConsole.AddCommand<int>("Dialogue.Tint", "对白配色：0作品主题，1头像取色（默认），2融合取色，3备用配色", SetTintPreset);
 
             _inputActions = inputManager.GetPlayerInputActions();
             _inputActions.Cutscene.Continue.performed += SkipDialoguePerformed;
@@ -148,8 +150,10 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Dispose()
         {
+            DebugLogConsole.RemoveCommand("Dialogue.Tint");
             ClearHeadDialogues();
-            _paperSkin?.Dispose();
+            ClearDialogueBodyShadows();
+            _dialogueSkin?.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.Cutscene.Continue.performed -= SkipDialoguePerformed;
         }
@@ -169,6 +173,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             object charTypingAnimationDelay = CoroutineYieldInstruction.WaitForGameSeconds(waitSecondsBeforeRenderingChar);
 
             textUI.text = string.Empty;
+            _visibleDialogueText = string.Empty;
+            string visibleText = string.Empty;
+            bool hasSpeakerName = sentence.Contains('\n');
 
             yield return charTypingAnimationDelay;
 
@@ -179,7 +186,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 {
                     if (letter.Equals('>') && richText.Contains('>'))
                     {
-                        textUI.text += richText + letter;
+                        visibleText += richText + letter;
+                        SetDialogueText(textUI, visibleText, hasSpeakerName);
                         richText = string.Empty;
                         yield return charTypingAnimationDelay;
                         continue;
@@ -195,7 +203,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 }
 
                 if (_isDialogueRenderingAnimationInProgress == false) yield break;
-                textUI.text += letter;
+                visibleText += letter;
+                SetDialogueText(textUI, visibleText, hasSpeakerName);
                 yield return charTypingAnimationDelay;
             }
         }
@@ -203,7 +212,8 @@ namespace Pal3.Game.GameSystems.Dialogue
         public void Update(float deltaTime)
         {
             UpdateHeadDialogues();
-            UpdatePaperDialogueLayout();
+            UpdateDialogueLayout();
+            UpdateChoiceLayout();
             if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
@@ -224,7 +234,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             if (waitSecondsBeforeRenderingChar < float.Epsilon)
             {
-                dialogueTextUI.text = text;
+                SetDialogueText(dialogueTextUI, text, text.Contains('\n'));
             }
             else
             {
@@ -246,22 +256,24 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             bool isRightAligned = true;
             bool isAvatarPresented = false;
+            _dialogueSkin.ClearPortrait();
 
             if (avatarCommand != null &&
                 _sceneManager.GetCurrentScene().GetActor(avatarCommand.ActorId) is { } actor &&
                 _resourceProvider.GetActorAvatarSprite(actor.Name, avatarCommand.AvatarTextureName) is { } avatarSprite)
             {
                 isRightAligned = avatarCommand.RightAligned == 1;
+                Sprite portrait = _dialogueSkin.UsePortrait(avatarSprite);
 
                 if (isRightAligned)
                 {
                     _avatarImageRight.color = Color.white;
-                    _avatarImageRight.sprite = avatarSprite.NativeObject as Sprite;
+                    _avatarImageRight.sprite = portrait;
                 }
                 else
                 {
                     _avatarImageLeft.color = Color.white;
-                    _avatarImageLeft.sprite = avatarSprite.NativeObject as Sprite;
+                    _avatarImageLeft.sprite = portrait;
                 }
 
                 isAvatarPresented = true;
@@ -269,7 +281,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             TextMeshProUGUI dialogueTextUI = GetRenderingTextUI(isAvatarPresented, isRightAligned);
             string[] pages = DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
-            SetPaperDialoguePage(dialogueTextUI, pages[0]);
+            SetDialoguePage(dialogueTextUI, pages[0]);
 
             _dialogueBackgroundImage.enabled = true;
             _dialogueCanvasGroup.alpha = 0f;
@@ -296,7 +308,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             // Render dialogue text typing animation
             foreach (string dialogue in pages)
             {
-                SetPaperDialoguePage(dialogueTextUI, dialogue);
+                SetDialoguePage(dialogueTextUI, dialogue);
                 _typingRoutine = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
                 Pal3.Instance.StartCoroutine(_typingRoutine);
 
@@ -306,7 +318,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 {
                     _isDialogueRenderingAnimationInProgress = false;
                     Pal3.Instance.StopCoroutine(_typingRoutine);
-                    dialogueTextUI.text = dialogue;
+                    SetDialogueText(dialogueTextUI, dialogue, dialogue.Contains('\n'));
                     yield return SkipDialogueRequestedAsync();
                 }
                 _typingRoutine = null;
@@ -384,8 +396,10 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void ResetUI()
         {
-            _paperText = null;
-            _paperFullText = null;
+            _layoutText = null;
+            _pageText = null;
+            _visibleDialogueText = string.Empty;
+            _dialogueSkin.ClearPortrait();
             _dialogueCanvasGroup.alpha = 0f;
             _dialogueCanvasGroup.enabled = true;
 

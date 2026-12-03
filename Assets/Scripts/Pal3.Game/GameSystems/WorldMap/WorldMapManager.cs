@@ -17,6 +17,7 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Core.Utilities;
     using Data;
     using Engine.Services;
+    using GamePlay;
     using Input;
     using Script;
     using Scene;
@@ -86,7 +87,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         private void HideWorldMapOnPerformed(InputAction.CallbackContext _)
         {
-            if (_isVisible && !_view.DismissDialog())
+            if (_isVisible && !_view.CancelDialog())
                 CloseForPlayer();
         }
 
@@ -113,10 +114,16 @@ namespace Pal3.Game.GameSystems.WorldMap
                 TryOpenForPlayer();
         }
 
+        private static bool HasPlayerMapControl()
+        {
+            PlayerActorManager player = ServiceLocator.GetExisting<PlayerActorManager>();
+            return player == null || (player.IsPlayerInputEnabled() && player.IsPlayerActorControlEnabled());
+        }
+
         internal bool CanTravelFromCurrentScene(bool notify = true)
         {
             var scene = _sceneManager.GetCurrentScene();
-            if (scene == null)
+            if (scene == null || !HasPlayerMapControl())
                 return false;
             var info = scene.GetSceneInfo();
             if (_gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
@@ -136,7 +143,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         internal bool TryOpenForPlayer()
         {
-            if (!CanTravelFromCurrentScene() || _gameStateManager.GetCurrentState() != GameState.Gameplay)
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay || !CanTravelFromCurrentScene())
                 return false;
             Show();
             return _isVisible;
@@ -189,13 +196,19 @@ namespace Pal3.Game.GameSystems.WorldMap
             if (_regionEnablementInfo.GetValueOrDefault(region) != 2)
                 _view.ShowDialog($"现在不能前往{name}。");
             else
+            {
+                Action answerAccepted = null;
+#if PAL3
+                answerAccepted = () => Pal3.Instance.Execute(new PlaySfxCommand("wa001", 1));
+#endif
                 _view.ShowDialog($"要前往{name}吗？", () =>
                 {
                     if (_isVisible && _regionEnablementInfo.GetValueOrDefault(region) == 2)
                         _view.BeginFlight(region);
                     else
                         _view?.DismissDialog();
-                });
+                }, answerAccepted);
+            }
         }
 
         private void Arrive(int region)

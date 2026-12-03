@@ -29,7 +29,9 @@ namespace Pal3.Game.UI.NativeMenus
         private readonly Dictionary<(string, int, Rect?), Sprite> _sprites = new();
         private readonly Dictionary<string, Sprite> _frameSprites = new();
         private readonly List<Texture2D> _frameTextures = new();
+        private readonly HashSet<Texture2D> _isolatedTextures = new();
         private ResourceCatalog _models;
+        private NativeMenuItemThumbnails _itemThumbnails;
         private bool _disposed;
 
         internal ResourceCatalog Models
@@ -76,6 +78,14 @@ namespace Pal3.Game.UI.NativeMenus
             _fileExists("basedata.cpk\\" + path) ||
             _fileExists("basedata.cpk\\" + Path.ChangeExtension(path, ".dds"));
 
+        internal Texture GetItemThumbnail(string modelPath, string textureOverride)
+        {
+            _itemThumbnails ??= new NativeMenuItemThumbnails(Models, _codepage);
+            return _itemThumbnails.Get(modelPath, textureOverride);
+        }
+
+        internal void ReleasePageThumbnails() => _itemThumbnails?.ReleasePage();
+
         internal Sprite Get(string path, int border = 0, Rect? crop = null)
         {
             if (string.IsNullOrEmpty(path))
@@ -120,11 +130,128 @@ namespace Pal3.Game.UI.NativeMenus
                 rectangle = new Rect(rectangle.x + region.x, rectangle.y + region.y, region.width, region.height);
             }
             float edge = Mathf.Min(border, Mathf.Min(rectangle.width, rectangle.height) * .5f);
-            sprite = Sprite.Create((Texture2D)texture.NativeObject, rectangle, Vector2.one * .5f, 100, 0,
+            Texture2D spriteTexture = (Texture2D)texture.NativeObject;
+            Rect spriteRect = rectangle;
+            if (IsSubRegion(texture, rectangle) && HasOpaqueAtlasNeighbor(texture, rectangle))
+            {
+                spriteTexture = IsolateAtlasRegion(texture, rectangle);
+                spriteRect = new Rect(0f, 0f, rectangle.width, rectangle.height);
+            }
+
+            sprite = Sprite.Create(spriteTexture, spriteRect, Vector2.one * .5f, 100, 0,
                 SpriteMeshType.FullRect, Vector4.one * edge);
             sprite.name = path;
             _sprites.Add((path, border, crop), sprite);
             return sprite;
+        }
+
+        private static bool IsSubRegion(ITexture2D texture, Rect region)
+        {
+            return (int)region.x > 0 ||
+                (int)region.y > 0 ||
+                (int)region.width < texture.Width ||
+                (int)region.height < texture.Height;
+        }
+
+        private static bool HasOpaqueAtlasNeighbor(ITexture2D texture, Rect region)
+        {
+            int xMin = (int)region.x;
+            int yMin = (int)region.y;
+            int xMax = xMin + (int)region.width;
+            int yMax = yMin + (int)region.height;
+
+            int leftX = xMin - 1;
+            int rightX = xMax;
+            int bottomY = yMin - 1;
+            int topY = yMax;
+
+            int scanYStart = Math.Max(0, bottomY);
+            int scanYEnd = Math.Min(texture.Height - 1, topY);
+            if (leftX >= 0)
+            {
+                for (int y = scanYStart; y <= scanYEnd; y++)
+                {
+                    if (texture.GetPixel(leftX, y).a > 0f)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (rightX < texture.Width)
+            {
+                for (int y = scanYStart; y <= scanYEnd; y++)
+                {
+                    if (texture.GetPixel(rightX, y).a > 0f)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            int scanXStart = Math.Max(0, xMin);
+            int scanXEnd = Math.Min(texture.Width - 1, xMax - 1);
+            if (bottomY >= 0)
+            {
+                for (int x = scanXStart; x <= scanXEnd; x++)
+                {
+                    if (texture.GetPixel(x, bottomY).a > 0f)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (topY < texture.Height)
+            {
+                for (int x = scanXStart; x <= scanXEnd; x++)
+                {
+                    if (texture.GetPixel(x, topY).a > 0f)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private Texture2D IsolateAtlasRegion(ITexture2D source, Rect region)
+        {
+            int xMin = (int)region.x;
+            int yMin = (int)region.y;
+            int width = (int)region.width;
+            int height = (int)region.height;
+
+            Color[] pixels;
+            if (source.NativeObject is Texture2D nativeTexture && nativeTexture.isReadable)
+            {
+                pixels = nativeTexture.GetPixels(xMin, yMin, width, height);
+            }
+            else
+            {
+                pixels = new Color[width * height];
+                for (int y = 0; y < height; y++)
+                {
+                    int rowOffset = y * width;
+                    for (int x = 0; x < width; x++)
+                    {
+                        (float r, float g, float b, float a) pixel = source.GetPixel(xMin + x, yMin + y);
+                        pixels[rowOffset + x] = new Color(pixel.r, pixel.g, pixel.b, pixel.a);
+                    }
+                }
+            }
+
+            Texture2D isolated = new(width, height, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            isolated.SetPixels(pixels);
+            isolated.Apply();
+            _frameTextures.Add(isolated);
+            _isolatedTextures.Add(isolated);
+            return isolated;
         }
 
         internal Sprite Frame(string path)
@@ -171,6 +298,14 @@ namespace Pal3.Game.UI.NativeMenus
         {
             if (sprite == null || uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1)
                 return false;
+            if (_isolatedTextures.Contains(sprite.texture))
+            {
+                Rect rect = sprite.rect;
+                int x = (int)rect.x + Mathf.Clamp((int)(uv.x * rect.width), 0, (int)rect.width - 1);
+                int y = (int)rect.y + Mathf.Clamp((int)(uv.y * rect.height), 0, (int)rect.height - 1);
+                return sprite.texture.GetPixel(x, y).a >= 6 / 255f;
+            }
+
             foreach (ITexture2D texture in _textures.Values)
             {
                 if (!ReferenceEquals(texture.NativeObject, sprite.texture))
@@ -203,12 +338,15 @@ namespace Pal3.Game.UI.NativeMenus
             foreach (Texture2D texture in _frameTextures)
                 texture.Destroy();
             _frameTextures.Clear();
+            _isolatedTextures.Clear();
             foreach (ITexture2D texture in _textures.Values)
             {
                 texture.Destroy();
             }
 
             _textures.Clear();
+            _itemThumbnails?.Dispose();
+            _itemThumbnails = null;
             _models?.Dispose();
             _models = null;
         }

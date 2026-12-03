@@ -6,6 +6,8 @@
 namespace Pal3.Game.UI.NativeMenus
 {
     using System;
+    using System.Collections.Generic;
+    using State;
     using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
@@ -55,6 +57,8 @@ namespace Pal3.Game.UI.NativeMenus
         private static readonly Color FallbackTrackColor = new(0.10f, 0.08f, 0.06f, 0.90f);
         private static readonly Color FallbackFillColor = new Color32(226, 186, 98, 255);
 
+        private readonly HashSet<ScrollRect> _alwaysShowScrollbarTracks = new();
+
         internal RectTransform Rect(string name, Rect bounds, Transform parent = null)
         {
             Transform container = parent ?? Content ?? Viewport;
@@ -72,6 +76,18 @@ namespace Pal3.Game.UI.NativeMenus
             rect.sizeDelta = new Vector2(bounds.width, bounds.height);
             rect.anchoredPosition = new Vector2(bounds.x, -bounds.y);
             return rect;
+        }
+
+        internal RawImage Screenshot(byte[] bytes, Rect bounds, Transform parent)
+        {
+            Texture2D texture = SaveScreenshot.Decode(bytes);
+            if (texture == null)
+                return null;
+            _pageImages.Add(texture);
+            RawImage image = Rect("SaveScreenshot", bounds, parent).gameObject.AddComponent<RawImage>();
+            image.texture = texture;
+            image.raycastTarget = false;
+            return image;
         }
 
         internal Image Picture(string path, Rect bounds, Transform parent = null, bool sliced = false, Rect? crop = null, bool trim = false)
@@ -197,7 +213,8 @@ namespace Pal3.Game.UI.NativeMenus
                 int fontSize = Mathf.Clamp(Mathf.RoundToInt(resolved.height * 0.5f), 14, 20);
                 float padX = Mathf.Min(10f, resolved.width * 0.1f);
                 Rect textBounds = new(padX, 0f, Mathf.Max(0f, resolved.width - padX * 2f), resolved.height);
-                bool paperFrame = normal != null && normal.name.EndsWith("\\rawbtn0.tga", StringComparison.OrdinalIgnoreCase);
+                bool paperFrame = normal != null && (normal.name.EndsWith("\\rawbtn0.tga", StringComparison.OrdinalIgnoreCase) ||
+                    artPrefix?.Replace('\\', '/').EndsWith("/BBTY/btn", StringComparison.OrdinalIgnoreCase) == true);
                 Color textColor = paperFrame ? enabled ? DarkTextColor : DisabledPaperTextColor :
                     enabled ? DefaultTextColor : DisabledTextColor;
                 if (paperFrame)
@@ -209,6 +226,10 @@ namespace Pal3.Game.UI.NativeMenus
                 TextMeshProUGUI text = Text("Label", label, textBounds, fontSize, textColor, rect);
                 text.alignment = TextAlignmentOptions.Midline;
                 text.overflowMode = TextOverflowModes.Truncate;
+                if (resolved.height <= 30f)
+                {
+                    text.textWrappingMode = TextWrappingModes.NoWrap;
+                }
             }
 
             if (clicked != null)
@@ -323,7 +344,12 @@ namespace Pal3.Game.UI.NativeMenus
         }
 
         internal ScrollRect Scroll(
-            string name, Rect bounds, float contentHeight, Transform parent = null, bool focusScrollbar = false)
+            string name,
+            Rect bounds,
+            float contentHeight,
+            Transform parent = null,
+            bool focusScrollbar = false,
+            bool alwaysShowScrollbarTrack = false)
         {
             RectTransform rootRect = Rect(string.IsNullOrEmpty(name) ? "Scroll" : name, bounds, parent);
             bool reserveBar = bounds.width > ScrollbarWidth * 2f;
@@ -351,12 +377,24 @@ namespace Pal3.Game.UI.NativeMenus
 
             if (reserveBar)
             {
-                BuildScrollbar(rootRect, scrollRect, bounds.width - ScrollbarWidth, bounds.height, scrollable);
+                BuildScrollbar(
+                    rootRect,
+                    scrollRect,
+                    bounds.width - ScrollbarWidth,
+                    bounds.height,
+                    scrollable,
+                    alwaysShowScrollbarTrack);
                 if (focusScrollbar)
                     AttachControl(scrollRect.verticalScrollbar, name);
             }
 
             scrollRect.verticalNormalizedPosition = 1f;
+            _alwaysShowScrollbarTracks.RemoveWhere(existing => existing == null);
+            if (alwaysShowScrollbarTrack)
+            {
+                _alwaysShowScrollbarTracks.Add(scrollRect);
+            }
+
             _scrolls.Add(scrollRect);
             return scrollRect;
         }
@@ -364,19 +402,37 @@ namespace Pal3.Game.UI.NativeMenus
         internal void SetScrollContentHeight(ScrollRect scroll, float height)
         {
             if (scroll == null || scroll.content == null || scroll.viewport == null)
+            {
                 return;
+            }
+
             scroll.content.sizeDelta = new Vector2(scroll.content.sizeDelta.x, Mathf.Max(scroll.viewport.rect.height, height));
             if (scroll.verticalScrollbar == null)
+            {
                 return;
+            }
+
             GameObject bar = scroll.verticalScrollbar.transform.parent.gameObject;
-            bool scrollable = height > scroll.viewport.rect.height + .5f;
-            bool changed = bar.activeSelf != scrollable;
-            bar.SetActive(scrollable);
+            bool scrollable = height > scroll.viewport.rect.height + 0.5f;
+            bool alwaysShowTrack = _alwaysShowScrollbarTracks.Contains(scroll);
+            bool showBar = scrollable || alwaysShowTrack;
+            bool changed = bar.activeSelf != showBar || scroll.verticalScrollbar.interactable != scrollable;
+            bar.SetActive(showBar);
             scroll.verticalScrollbar.interactable = scrollable;
+            if (scroll.verticalScrollbar.handleRect != null)
+            {
+                scroll.verticalScrollbar.handleRect.gameObject.SetActive(scrollable);
+            }
+
             foreach (Button button in bar.GetComponentsInChildren<Button>(true))
+            {
                 button.interactable = scrollable;
+            }
+
             if (changed)
+            {
                 RefreshNavigation();
+            }
         }
 
         internal Slider Slider(
@@ -498,7 +554,8 @@ namespace Pal3.Game.UI.NativeMenus
             ScrollRect scrollRect,
             float x,
             float height,
-            bool scrollable)
+            bool scrollable,
+            bool alwaysShowTrack = false)
         {
             RectTransform barContainer = Rect("Scrollbar", new Rect(x, 0f, ScrollbarWidth, height), parent);
             float arrowHeight = Mathf.Min(24f, height * 0.25f);
@@ -581,7 +638,8 @@ namespace Pal3.Game.UI.NativeMenus
 
             upButton.interactable = scrollable;
             downButton.interactable = scrollable;
-            barContainer.gameObject.SetActive(scrollable);
+            handleGo.SetActive(scrollable);
+            barContainer.gameObject.SetActive(scrollable || alwaysShowTrack);
 
             scrollRect.verticalScrollbar = scrollbar;
             scrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
@@ -657,6 +715,25 @@ namespace Pal3.Game.UI.NativeMenus
                 !selectable.TryGetComponent<NativeMenuHitTest>(out _))
                 control.FocusVisual = CreateFocusVisual((RectTransform)selectable.transform);
             _selectables.Add(selectable);
+        }
+
+        internal static void SetFocusVisualInsets(
+            Selectable selectable,
+            float left,
+            float right,
+            float top = 0f,
+            float bottom = 0f)
+        {
+            if (selectable == null || !selectable.TryGetComponent(out NativeMenuControl control) ||
+                control.FocusVisual == null)
+            {
+                return;
+            }
+
+            RectTransform frameRect = (RectTransform)control.FocusVisual.transform;
+            frameRect.offsetMin = new Vector2(left, bottom);
+            frameRect.offsetMax = new Vector2(-right, -top);
+            frameRect.SetAsLastSibling();
         }
 
         private GameObject CreateFocusVisual(RectTransform parent)
@@ -812,6 +889,7 @@ namespace Pal3.Game.UI.NativeMenus
             return normalized.IndexOf("/flex/", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normalized.StartsWith("ui/flex/", StringComparison.OrdinalIgnoreCase) ||
                 normalized.EndsWith("/Bar.tga", StringComparison.OrdinalIgnoreCase) ||
+                normalized.EndsWith("/BBTY/btn", StringComparison.OrdinalIgnoreCase) ||
                 normalized.EndsWith("/ListBoxSelPic.tga", StringComparison.OrdinalIgnoreCase) ||
                 normalized.EndsWith("/ListBoxSelPic2.tga", StringComparison.OrdinalIgnoreCase);
         }

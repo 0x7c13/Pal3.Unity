@@ -12,6 +12,18 @@ namespace Pal3.BattleEditor
     public readonly struct BattleHudCanvas : IDisposable
     {
         private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color, bool Tight, bool Wrap, TextAnchor? Alignment), GUIStyle> Labels = new();
+        private static readonly Color VitalOutlineColor = new(0.03f, 0.04f, 0.06f, 0.85f);
+        private static readonly Vector2[] VitalOutlineDirections =
+        {
+            new(-1f, -1f),
+            new(0f, -1f),
+            new(1f, -1f),
+            new(-1f, 0f),
+            new(1f, 0f),
+            new(-1f, 1f),
+            new(0f, 1f),
+            new(1f, 1f),
+        };
 
         private readonly Matrix4x4 _matrix;
         private readonly Color _color;
@@ -49,8 +61,52 @@ namespace Pal3.BattleEditor
             int x = kind == "GP" ? 31 : kind == "MP" ? 23 : 22;
             Color color = kind == "GP" ? new Color32(251, 224, 162, 255) : kind == "MP" ? new Color32(250, 168, 213, 255) : new Color32(160, 188, 250, 255);
             Rect number = new(track.x + x, track.y + 5 - 15.6f, track.width - x, 15.6f);
-            GUI.Label(ScaleRect(number, scale), value.ToString(),
-                LabelStyle(Math.Max(1, Mathf.RoundToInt(12 * scale)), color, tight: true));
+            Rect rect = ScaleRect(number, scale);
+            string text = value.ToString();
+            int fontSize = Math.Max(1, Mathf.RoundToInt(12 * scale));
+            var style = new GUIStyle(LabelStyle(fontSize, Color.white, tight: true))
+            {
+                clipping = TextClipping.Overflow
+            };
+
+            Color previousColor = GUI.color;
+            try
+            {
+                if (Event.current == null || Event.current.type == EventType.Repaint)
+                {
+                    Vector2 offset = VitalOutlineOffset();
+                    GUI.color = previousColor * VitalOutlineColor;
+                    for (int i = 0; i < VitalOutlineDirections.Length; i++)
+                    {
+                        Vector2 direction = VitalOutlineDirections[i];
+                        GUI.Label(
+                            new Rect(
+                                rect.x + direction.x * offset.x,
+                                rect.y + direction.y * offset.y,
+                                rect.width,
+                                rect.height),
+                            text,
+                            style);
+                    }
+                }
+
+                GUI.color = previousColor * color;
+                GUI.Label(rect, text, style);
+            }
+            finally
+            {
+                GUI.color = previousColor;
+            }
+        }
+
+        private static Vector2 VitalOutlineOffset()
+        {
+            Matrix4x4 matrix = GUI.matrix;
+            float scaleX = new Vector2(matrix.m00, matrix.m10).magnitude;
+            float scaleY = new Vector2(matrix.m01, matrix.m11).magnitude;
+            float offsetX = scaleX > 0.001f ? Mathf.Clamp(1f / scaleX, 0.25f, 1.25f) : 1f;
+            float offsetY = scaleY > 0.001f ? Mathf.Clamp(1f / scaleY, 0.25f, 1.25f) : 1f;
+            return new Vector2(offsetX, offsetY);
         }
 
         internal static GUIStyle LabelStyle(int size, Color color, bool tight = false, bool wrap = false,

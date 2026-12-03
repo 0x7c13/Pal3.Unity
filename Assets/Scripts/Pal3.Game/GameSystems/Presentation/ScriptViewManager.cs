@@ -85,6 +85,13 @@ namespace Pal3.Game.GameSystems.Presentation
             }
             if (_frame == command.State && _games.Current != null && ReferenceEquals(_frameGame, _games.Current))
                 return;
+#if PAL3A
+            // Native frame4 is already active across all main-menu tabs.
+            // Re-entering it must not reset the selected page or re-run the
+            // status window's title evaluation, including hotkey-opened menus.
+            if (view == ScriptViewKind.Party && _menu.IsOpen && _menu.HasNativeToolbarSession && !_menu.IsInInitView)
+                return;
+#endif
             if (view == ScriptViewKind.Trade && !ServiceLocator.Instance.Get<TradingManager>().HasCurrentDealer ||
                 view == ScriptViewKind.Battle && ServiceLocator.Instance.Get<BattleManager>().Session == null)
             {

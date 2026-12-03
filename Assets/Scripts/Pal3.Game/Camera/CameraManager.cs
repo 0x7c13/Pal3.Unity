@@ -32,7 +32,7 @@ namespace Pal3.Game.Camera
     using Script.Waiter;
     using State;
     using UnityEngine;
-    using UnityEngine.InputSystem.OnScreen;
+    using UI;
     using UnityEngine.UI;
     using Color = UnityEngine.Color;
 
@@ -152,8 +152,7 @@ namespace Pal3.Game.Camera
         private readonly GameStateManager _gameStateManager;
         private readonly PlayerActorManager _playerActorManager;
 
-        private readonly RectTransform _joyStickRectTransform;
-        private readonly float _joyStickMovementRange;
+        private readonly TouchControlUIManager _touchControls;
         private readonly bool _isTouchEnabled;
 
         private int _cameraAnimationsInProgress;
@@ -194,7 +193,7 @@ namespace Pal3.Game.Camera
             PlayerActorManager playerActorManager,
             Camera mainCamera,
             ITransform cameraTransform,
-            Canvas touchControlUI,
+            TouchControlUIManager touchControls,
             Image curtainImage,
             ScriptManager scripts = null)
         {
@@ -217,10 +216,7 @@ namespace Pal3.Game.Camera
 
             _isTouchEnabled = UnityEngineUtility.IsHandheldDevice();
 
-            OnScreenStick onScreenStick = touchControlUI.GetComponentInChildren<OnScreenStick>();
-            _joyStickMovementRange = onScreenStick.movementRange;
-            Image joyStickImage = onScreenStick.gameObject.GetComponent<Image>();
-            _joyStickRectTransform = joyStickImage.rectTransform;
+            _touchControls = Requires.IsNotNull(touchControls, nameof(touchControls));
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
             SubscribeNativeCvdRenderClock();
@@ -371,7 +367,7 @@ namespace Pal3.Game.Camera
             {
                 Vector2 startPosition = _inputActions.Gameplay.Touch0Start.ReadValue<Vector2>();
 
-                if (IsTouchPositionOutsideVirtualJoyStickRange(startPosition))
+                if (_touchControls.AllowsCameraDrag(startPosition))
                 {
                     RotateToOrbitPoint(touch0Delta * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
                 }
@@ -382,27 +378,11 @@ namespace Pal3.Game.Camera
             {
                 Vector2 startPosition = _inputActions.Gameplay.Touch1Start.ReadValue<Vector2>();
 
-                if (IsTouchPositionOutsideVirtualJoyStickRange(startPosition))
+                if (_touchControls.AllowsCameraDrag(startPosition))
                 {
                     RotateToOrbitPoint(touch1Delta * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
                 }
             }
-        }
-
-        private bool IsTouchPositionOutsideVirtualJoyStickRange(Vector2 touchPosition)
-        {
-            if (touchPosition == Vector2.zero)
-                return false;
-
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                _joyStickRectTransform, touchPosition, null, out Vector2 localPoint);
-
-            Rect joyStickRect = _joyStickRectTransform.rect;
-
-            return localPoint.x < -_joyStickMovementRange ||
-                   localPoint.x > joyStickRect.width + _joyStickMovementRange ||
-                   localPoint.y < -_joyStickMovementRange ||
-                   localPoint.y > joyStickRect.height + _joyStickMovementRange;
         }
 
         private void RotateToOrbitPoint(float yaw)

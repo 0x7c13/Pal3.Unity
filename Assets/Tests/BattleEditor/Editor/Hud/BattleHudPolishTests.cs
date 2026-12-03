@@ -6,6 +6,7 @@
 namespace Pal3.BattleEditor.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Linq;
     using System.Reflection;
@@ -41,6 +42,8 @@ namespace Pal3.BattleEditor.Tests
             public Vector2? Pointer;
             public int Repaints;
             public string Tooltip;
+            public bool InspectionEnabled = true;
+            public string InspectedActor;
 
             public Canvas(BattleEditorSession editor)
             {
@@ -69,7 +72,8 @@ namespace Pal3.BattleEditor.Tests
                     Event.current.mousePosition = pointer;
                 EditorGUI.DrawRect(Area, new Color(.28f, .28f, .28f));
                 using (new EditorGUI.DisabledScope(!Enabled))
-                    Hud.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => Editor.SyncBattle(), _ => { },
+                    Hud.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => Editor.SyncBattle(),
+                        InspectionEnabled ? actor => InspectedActor = actor : null,
                         interaction: new BattleHudInteractionProfile(Touch));
                 HotControl = GUIUtility.hotControl;
                 if (Event.current.type == EventType.Repaint)
@@ -121,6 +125,77 @@ namespace Pal3.BattleEditor.Tests
         }
 
         private T Field<T>(string name) => (T)typeof(BattleHudView).GetField(name, Members).GetValue(_canvas.Hud);
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EnabledBattleControlPrecedesAnOverlappingInspectorPortrait(bool inspectionEnabled)
+        {
+            _canvas.InspectionEnabled = inspectionEnabled;
+#if PAL3A
+            BattleScenario scenario = _session.CapturedScenario;
+            scenario.Pal3A.SpiritWheel.Charges = new[] { 9, 9, 9, 9, 9 };
+            _session.StartBattle(scenario);
+            _session.Preview.Audio.Muted = _session.Preview.Effects.Muted = true;
+            _canvas.Hud.Presenter.Synchronize(_session.Battle);
+            const string controlId = "wheel:264";
+#elif PAL3
+            const string controlId = "attack";
+#endif
+            _canvas.Paint();
+            var controls = Field<List<(string Id, Rect Rect)>>("_hitControls");
+            Rect control = controls.Single(item => item.Id == controlId).Rect;
+            MethodInfo hit = typeof(BattleHudView).GetMethod("HitControl", Members);
+            Vector2? opaque = null;
+            for (float y = control.yMin + .5f; y < control.yMax && !opaque.HasValue; y++)
+                for (float x = control.xMin + .5f; x < control.xMax; x++)
+                {
+                    var point = new Vector2(x, y);
+                    if ((string)hit.Invoke(_canvas.Hud, new object[] { point, false, false, false }) == controlId)
+                    {
+                        opaque = point;
+                        break;
+                    }
+                }
+            Assert.That(opaque.HasValue, Is.True, "Use an actual opaque, enabled control pixel.");
+            // Sequence portraits register after the wheel. Reproduce their
+            // passive overlap without requiring a particular cast clock tick.
+            controls.Add(("inspect:" + _session.Battle.Actors.Last().Id, control));
+            Vector2 viewport = Field<BattleHudViewport>("_viewport").ToViewport(opaque.Value);
+            Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 88, viewport), Is.True);
+            Assert.That(_canvas.Hud.Presenter.FocusedId, Is.EqualTo(controlId));
+            Assert.That(_canvas.InspectedActor, Is.Null);
+            Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerCancel, 88, viewport), Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AiOutsideCardTapDismissesWithOrWithoutAnInspectorCallback(bool inspectionEnabled)
+        {
+            _canvas.InspectionEnabled = inspectionEnabled;
+            _canvas.Hud.Presenter.Open(BattleHudPage.Ai);
+            _canvas.Paint();
+            Rect card = Field<List<(string Id, Rect Rect)>>("_hitControls")
+                .First(item => item.Id.StartsWith("inspect:", StringComparison.Ordinal) && item.Rect.yMin > 480).Rect;
+            Vector2 point = Field<BattleHudViewport>("_viewport").ToViewport(card.center);
+            Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 89, point), Is.True);
+            Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 89, point), Is.True);
+            Assert.That(_canvas.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(_canvas.InspectedActor, Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PassiveCardSelectionRequiresAnInspectorCallback(bool inspectionEnabled)
+        {
+            _canvas.InspectionEnabled = inspectionEnabled;
+            _canvas.Paint();
+            var card = Field<List<(string Id, Rect Rect)>>("_hitControls")
+                .First(item => item.Id.StartsWith("inspect:", StringComparison.Ordinal) && item.Rect.yMin > 480);
+            Vector2 point = Field<BattleHudViewport>("_viewport").ToViewport(card.Rect.center);
+            Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 90, point), Is.EqualTo(inspectionEnabled));
+            Assert.That(_canvas.InspectedActor, Is.EqualTo(inspectionEnabled ? card.Id[8..] : null));
+            Assert.That(_canvas.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+        }
 
         [Test]
         public void EmptyAndDisabledDescriptionsStayInTheBottomStripWithReadableHoverText()

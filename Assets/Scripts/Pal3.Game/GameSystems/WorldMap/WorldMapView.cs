@@ -11,6 +11,8 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Core.Contract.Constants;
     using Data;
     using Engine.Core.Abstraction;
+    using Engine.Services;
+    using State;
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
@@ -49,6 +51,7 @@ namespace Pal3.Game.GameSystems.WorldMap
         private GameObject _dialog;
         private Button _dialogDefaultButton;
         private GameObject _selectionBeforeDialog;
+        private Action _dialogAnswerAccepted;
         private Vector2 _offset;
         private float _elapsed;
         private bool _disposed;
@@ -160,16 +163,22 @@ namespace Pal3.Game.GameSystems.WorldMap
             colors.disabledColor = colors.normalColor;
             colors.fadeDuration = 0;
             button.colors = colors;
-            button.onClick.AddListener(() => _select(region.Id));
+            button.onClick.AddListener(() =>
+            {
+                if (!_disposed && !HasDialog && !IsFlying && CanAcceptInput() && IsUsableFocus(button))
+                    _select(region.Id);
+            });
             _buttons.Add(region.Id, button);
         }
 
         internal void Refresh()
         {
+            if (_disposed)
+                return;
             foreach ((int id, Button button) in _buttons)
             {
                 button.gameObject.SetActive(_states.GetValueOrDefault(id) > 0);
-                button.interactable = !IsFlying;
+                button.interactable = !IsFlying && !HasDialog;
                 Navigation navigation = button.navigation;
                 navigation.mode = Navigation.Mode.Explicit;
                 Button Neighbor(Vector2 direction)
@@ -186,6 +195,7 @@ namespace Pal3.Game.GameSystems.WorldMap
             Button first = _buttons.Values.FirstOrDefault(button => button.gameObject.activeSelf);
             if (_exit != null)
             {
+                _exit.interactable = !HasDialog;
                 Navigation navigation = _exit.navigation;
                 navigation.mode = Navigation.Mode.Explicit;
                 navigation.selectOnLeft = navigation.selectOnDown = first;
@@ -215,9 +225,15 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         private static bool IsUsableFocus(Button button) => button != null && button.isActiveAndEnabled && button.IsInteractable();
 
+        private bool CanAcceptInput()
+        {
+            GameStateManager state = ServiceLocator.GetExisting<GameStateManager>();
+            return state == null || !state.IsDebugging && state.GetCurrentState() == GameState.UI;
+        }
+
         internal void FocusRegion(int region, bool reveal)
         {
-            if (_dialog != null || IsFlying)
+            if (_dialog != null || IsFlying || !CanAcceptInput())
                 return;
             _caption.text = WorldMapConstants.WorldMapRegions[region];
             if (reveal)
@@ -237,51 +253,211 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         internal bool DismissDialog()
         {
-            if (_dialog == null)
+            if (_disposed || _dialog == null)
                 return false;
+            GameObject previousSelection = _selectionBeforeDialog;
             _dialog.SetActive(false);
             Object.Destroy(_dialog);
             _dialog = null;
             _dialogDefaultButton = null;
-            _events.SetSelectedGameObject(_selectionBeforeDialog != null && _selectionBeforeDialog.activeInHierarchy
-                ? _selectionBeforeDialog : _exit.gameObject);
+            _selectionBeforeDialog = null;
+            _dialogAnswerAccepted = null;
+            Refresh();
+            if (previousSelection != null && previousSelection.transform.IsChildOf(_root.transform) &&
+                previousSelection.TryGetComponent(out Button previousButton) && IsUsableFocus(previousButton))
+                _events.SetSelectedGameObject(previousSelection);
+            else
+                RestoreNavigationFocus();
             return true;
         }
 
-        internal void ShowDialog(string message, Action confirm = null)
+        internal bool CancelDialog()
         {
+            if (_disposed || _dialog == null)
+                return false;
+            _dialogAnswerAccepted?.Invoke();
+            return DismissDialog();
+        }
+
+        internal void ShowDialog(string message, Action confirm = null, Action answerAccepted = null)
+        {
+            if (_disposed || !_root.activeInHierarchy)
+                return;
+            // Resolve all seven images before choosing a layout. Missing art is compatible;
+            // malformed artwork or actual construction failures still propagate to the owner.
+            Sprite[] artwork = TryGetDialogArtwork(out string missingArtwork);
             DismissDialog();
             _selectionBeforeDialog = _events.currentSelectedGameObject;
             RectTransform blocker = Rect("Travel confirmation", _viewport, WorldMapDefinition.ViewSize, Vector2.zero);
-            blocker.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .35f);
-            _dialog = blocker.gameObject;
-            var box = Rect("Dialog", blocker, new Vector2(360, 156), new Vector2(220, 182));
-            NativeMenuSkin.Frame(box, _art);
-            Text("Question", box, new Rect(24, 16, 312, 64), message, 22).alignment = TextAlignmentOptions.Center;
-            Button first;
+            blocker.gameObject.SetActive(false);
+            try
+            {
+                blocker.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .35f);
+                Action acceptedConfirm = confirm == null ? null : () =>
+                {
+                    answerAccepted?.Invoke();
+                    confirm();
+                };
+                Button first = artwork != null
+                    ? BuildNativeDialog(blocker, message, acceptedConfirm, artwork)
+                    : BuildCompatibleDialog(blocker, message, acceptedConfirm, missingArtwork);
+                if (confirm == null)
+                    first.navigation = new Navigation { mode = Navigation.Mode.None };
+                _dialog = blocker.gameObject;
+                _dialogDefaultButton = first;
+                _dialogAnswerAccepted = confirm != null ? answerAccepted : null;
+                blocker.gameObject.SetActive(true);
+                Refresh();
+                _events.SetSelectedGameObject(first.gameObject);
+            }
+            catch
+            {
+                blocker.gameObject.SetActive(false);
+                Object.Destroy(blocker.gameObject);
+                _dialog = null;
+                _dialogDefaultButton = null;
+                _selectionBeforeDialog = null;
+                _dialogAnswerAccepted = null;
+                Refresh();
+                RestoreNavigationFocus();
+                throw;
+            }
+        }
+
+        private Sprite[] TryGetDialogArtwork(out string missingArtwork)
+        {
+            const string folder = @"ui\GameMainUI\MUIDialog\Normal\";
+            string[] names = { "DlgBackground.tga", "Yes0.tga", "Yes1.tga", "Yes2.tga", "No0.tga", "No1.tga", "No2.tga" };
+            foreach (string name in names)
+            {
+                if (!_art.Contains(folder + name))
+                {
+                    missingArtwork = folder + name;
+                    return null;
+                }
+            }
+            var artwork = new Sprite[names.Length];
+            for (int index = 0; index < names.Length; index++)
+            {
+                artwork[index] = _art.Get(folder + names[index], 0);
+                if (artwork[index] == null)
+                {
+                    missingArtwork = folder + names[index];
+                    return null;
+                }
+            }
+            missingArtwork = null;
+            return artwork;
+        }
+
+        private Button BuildNativeDialog(Transform parent, string message, Action confirm, Sprite[] artwork)
+        {
+#if PAL3
+            Rect bounds = new(250, 200, 308, 109);
+            Rect textBounds = new(14, 14, 280, 49);
+            Rect yesBounds = new(26, 77, 90, 26);
+            Rect noBounds = new(192, 77, 90, 26);
+            Rect singleBounds = new(109, 77, 90, 26);
+            Color textColor = new Color32(31, 251, 255, 255);
+            float dualHitShift = 0;
+#elif PAL3A
+            Rect bounds = new(250, 200, 256, 128);
+            Rect textBounds = new(14, 14, 228, 68);
+            Rect yesBounds = new(26, 98, 90, 25);
+            Rect noBounds = new(140, 98, 90, 25);
+            Rect singleBounds = new(83, 98, 90, 25);
+            Color textColor = Color.white;
+            float dualHitShift = 5;
+#endif
+            RectTransform box = Rect("Dialog", parent, bounds.size, bounds.position);
+            Image background = Rect("Native dialog background", box, bounds.size, Vector2.zero).gameObject.AddComponent<Image>();
+            background.sprite = artwork[0];
+            background.type = Image.Type.Simple;
+            background.color = Color.white;
+            background.raycastTarget = false;
+            TextMeshProUGUI question = Text("Question", box, textBounds, message, 16);
+            question.alignment = TextAlignmentOptions.Center;
+            question.color = textColor;
+            question.margin = Vector4.zero;
             if (confirm != null)
             {
-                first = TextButton("确定", box, new Rect(38, 92, 124, 44), confirm);
-                var cancel = TextButton("取消", box, new Rect(198, 92, 124, 44), () => DismissDialog());
-                Link(first, cancel);
+                Button yes = NativeDialogButton("确定", box, yesBounds, -dualHitShift, artwork[1], artwork[2], artwork[3], confirm);
+                Button no = NativeDialogButton("取消", box, noBounds, dualHitShift, artwork[4], artwork[5], artwork[6], () => CancelDialog());
+                Link(yes, no);
+                return yes;
             }
-            else
-                first = TextButton("确定", box, new Rect(118, 92, 124, 44), () => DismissDialog());
-            _dialogDefaultButton = first;
-            _events.SetSelectedGameObject(first.gameObject);
+            // PAL3 keeps the existing accessible single confirmation using common DLG_YES art;
+            // its original map MSGBOX had no button. PAL3A's single Yes is native.
+            return NativeDialogButton("确定", box, singleBounds, 0, artwork[1], artwork[2], artwork[3], () => DismissDialog());
+        }
+
+        private Button NativeDialogButton(string name, Transform parent, Rect visualBounds, float hitShift,
+            Sprite normal, Sprite highlighted, Sprite pressed, Action clicked)
+        {
+            Vector2 hitSize = new(124, 44);
+            Vector2 hitPosition = visualBounds.center - hitSize * .5f + new Vector2(hitShift, 0);
+            RectTransform hit = Rect(name, parent, hitSize, hitPosition);
+            Image target = hit.gameObject.AddComponent<Image>();
+            target.color = Color.clear;
+            target.raycastTarget = true;
+            Image visual = Rect("Native visual", hit, visualBounds.size, visualBounds.position - hitPosition).gameObject.AddComponent<Image>();
+            visual.sprite = normal;
+            visual.type = Image.Type.Simple;
+            visual.color = Color.white;
+            visual.raycastTarget = false;
+            Button button = hit.gameObject.AddComponent<Button>();
+            button.targetGraphic = visual;
+            button.transition = Selectable.Transition.SpriteSwap;
+            button.spriteState = new SpriteState
+            {
+                highlightedSprite = highlighted,
+                selectedSprite = highlighted,
+                pressedSprite = pressed,
+                disabledSprite = normal,
+            };
+            button.onClick.AddListener(() =>
+            {
+                if (!_disposed && CanAcceptInput() && IsUsableFocus(button))
+                    clicked();
+            });
+            return button;
+        }
+
+        private Button BuildCompatibleDialog(Transform parent, string message, Action confirm, string missingArtwork)
+        {
+            var box = Rect("Dialog (compatible art missing: " + missingArtwork + ")", parent,
+                new Vector2(360, 156), new Vector2(220, 182));
+            NativeMenuSkin.Frame(box, _art);
+            Text("Question", box, new Rect(24, 16, 312, 64), message, 22).alignment = TextAlignmentOptions.Center;
+            if (confirm != null)
+            {
+                Button yes = TextButton("确定", box, new Rect(38, 92, 124, 44), confirm);
+                Button no = TextButton("取消", box, new Rect(198, 92, 124, 44), () => CancelDialog());
+                Link(yes, no);
+                return yes;
+            }
+            return TextButton("确定", box, new Rect(118, 92, 124, 44), () => DismissDialog());
         }
 
         private static void Link(Button first, Button second)
         {
-            var navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = second, selectOnRight = second };
+            var navigation = new Navigation
+            {
+                mode = Navigation.Mode.Explicit,
+                selectOnLeft = second,
+                selectOnRight = second,
+                selectOnUp = first,
+                selectOnDown = first,
+            };
             first.navigation = navigation;
             navigation.selectOnLeft = navigation.selectOnRight = first;
+            navigation.selectOnUp = navigation.selectOnDown = second;
             second.navigation = navigation;
         }
 
         internal void Pan(Vector2 delta)
         {
-            if (IsFlying || HasDialog)
+            if (IsFlying || HasDialog || !CanAcceptInput())
                 return;
             _offset = WorldMapDefinition.ClampOffset(_offset + delta);
             ApplyPositions();
@@ -293,7 +469,7 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
             Fit();
             _elapsed += delta;
-            if (!HasDialog && !IsFlying)
+            if (!HasDialog && !IsFlying && CanAcceptInput())
             {
                 Vector2 pan = Gamepad.current?.rightStick.ReadValue() ?? Vector2.zero;
                 pan.y = -pan.y;
@@ -362,7 +538,11 @@ namespace Pal3.Game.GameSystems.WorldMap
             var rect = Rect(text, parent, bounds.size, bounds.position);
             rect.gameObject.AddComponent<Image>();
             var button = rect.gameObject.AddComponent<Button>();
-            button.onClick.AddListener(() => clicked());
+            button.onClick.AddListener(() =>
+            {
+                if (!_disposed && CanAcceptInput() && IsUsableFocus(button))
+                    clicked();
+            });
             Text(text, rect, new Rect(Vector2.zero, bounds.size), text, 21).alignment = TextAlignmentOptions.Center;
             NativeMenuSkin.ApplyButton(button, _art);
             return button;
@@ -394,6 +574,10 @@ namespace Pal3.Game.GameSystems.WorldMap
                 _root.SetActive(false);
                 Object.Destroy(_root);
             }
+            _dialog = null;
+            _dialogDefaultButton = null;
+            _selectionBeforeDialog = null;
+            _dialogAnswerAccepted = null;
             foreach (ITexture2D texture in _textures)
                 texture.Destroy();
             _textures.Clear();
