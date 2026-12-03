@@ -51,18 +51,52 @@ namespace Pal3.Game.Scene.SceneObjects
         public bool StartedByPlayer;
     }
 
-    public abstract class SceneObject
+    public abstract partial class SceneObject
     {
         internal const ushort INVALID_SCENE_OBJECT_ID = 0xFFFF;
         internal const byte INFINITE_TIMES_COUNT = 0xFF;
 
         public ScnObjectInfo ObjectInfo;
         public ScnSceneInfo SceneInfo;
-        public GraphicsEffectType GraphicsEffectType { get; }
-        public SceneObjectModelType ModelType { get; }
+
+        public GraphicsEffectType GraphicsEffectType
+        {
+            get;
+        }
+
+        public SceneObjectModelType ModelType
+        {
+            get;
+        }
 
         internal bool IsActivated;
         internal string ModelFileVirtualPath;
+
+        // Visibility toggles and scene owner maps retain the last runtime pose.
+        // ObjectInfo is the current runtime/save anchor; raw SCN stays read-only.
+        internal RuntimePose? RetainedRuntimePose
+        {
+            get; private set;
+        }
+
+        private RuntimePose? _displayActivationPose;
+        private bool _activatingForDisplay;
+
+        protected bool IsActivatingForDisplay => _activatingForDisplay;
+
+        internal readonly struct RuntimePose
+        {
+            internal readonly Vector3 Position;
+            internal readonly Quaternion Rotation;
+            internal readonly string ModelPath;
+
+            internal RuntimePose(Vector3 position, Quaternion rotation, string modelPath)
+            {
+                Position = position;
+                Rotation = rotation;
+                ModelPath = modelPath;
+            }
+        }
 
         private IEffect _effectComponent;
         private IGameEntity _sceneObjectGameEntity;
@@ -71,13 +105,15 @@ namespace Pal3.Game.Scene.SceneObjects
         private CvdModelRenderer _cvdModelRenderer;
 
         private readonly Lazy<ITransform> _cameraTransformLazy =
-            new (() => ServiceLocator.Instance.Get<CameraManager>().GetCameraTransform());
+            new(() => ServiceLocator.Instance.Get<CameraManager>().GetCameraTransform());
+
         private ITransform CameraTransform => _cameraTransformLazy.Value;
 
         protected SceneObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo, bool hasModel = true)
         {
             ObjectInfo = objectInfo;
             SceneInfo = sceneInfo;
+            NativeMapLayer = objectInfo.LayerIndex;
 
             ModelFileVirtualPath = hasModel && !string.IsNullOrEmpty(objectInfo.Name) ?
                 GetModelFilePath(objectInfo, sceneInfo) : string.Empty;
@@ -90,7 +126,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private GraphicsEffectType GetEffectType(ScnObjectInfo objectInfo)
         {
-            if (!objectInfo.Name.StartsWith('+')) return GraphicsEffectType.None;
+            if (!objectInfo.Name.StartsWith('+'))
+                return GraphicsEffectType.None;
 
             if (objectInfo.Parameters[1] == 1 && ModelType == SceneObjectModelType.CvdModel)
             {
@@ -125,18 +162,42 @@ namespace Pal3.Game.Scene.SceneObjects
             return modelFilePath;
         }
 
+        // Only scene visibility restoration enters this scope. Direct subclass
+        // rebuilds must still initialize their explicit state from ObjectInfo.
+        internal IGameEntity ActivateForDisplay(GameResourceProvider resourceProvider, Color tintColor)
+        {
+            if (IsActivated)
+                return GetGameEntity();
+            _displayActivationPose = RetainedRuntimePose;
+            _activatingForDisplay = true;
+            try
+            {
+                IGameEntity entity = Activate(resourceProvider, tintColor);
+#if PAL3A
+                SynchronizeNativeAnimationPose();
+#endif
+                return entity;
+            }
+            finally
+            {
+                _displayActivationPose = null;
+                _activatingForDisplay = false;
+            }
+        }
+
         public virtual IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
-            if (IsActivated) return _sceneObjectGameEntity;
+            if (IsActivated)
+                return _sceneObjectGameEntity;
 
             _sceneObjectGameEntity = GameEntityFactory.Create($"Object_{ObjectInfo.Id}_{ObjectInfo.Type}");
 
             // Attach SceneObjectInfo to the GameEntity for better debuggability
-            #if UNITY_EDITOR
+#if UNITY_EDITOR
             SceneObjectInfoPresenter infoPresenter = _sceneObjectGameEntity.AddComponent<SceneObjectInfoPresenter>();
             infoPresenter.sceneObjectInfo = ObjectInfo;
-            #endif
+#endif
 
             IMaterialManager materialManager = resourceProvider.GetMaterialManager();
 
@@ -170,34 +231,42 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             Vector3 newPosition = ObjectInfo.GameBoxPosition.ToUnityPosition();
-            #if PAL3
+#if PAL3
             Quaternion newRotation = new GameBoxVector3(
                     ObjectInfo.GameBoxXRotation,
                     ObjectInfo.GameBoxYRotation,
                     0f).ToUnityQuaternion();
-            #elif PAL3A
+#elif PAL3A
             Quaternion newRotation = new GameBoxVector3(
                     ObjectInfo.GameBoxXRotation,
                     ObjectInfo.GameBoxYRotation,
                     ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
-            #endif
+#endif
 
+            if (_displayActivationPose is { } retained)
+            {
+                newPosition = retained.Position;
+                newRotation = retained.Rotation;
+            }
             _sceneObjectGameEntity.Transform.SetPositionAndRotation(newPosition, newRotation);
 
             if (GraphicsEffectType != GraphicsEffectType.None &&
-                EffectTypeResolver.GetEffectComponentType(GraphicsEffectType) is {} effectComponentType)
+                EffectTypeResolver.GetEffectComponentType(GraphicsEffectType) is { } effectComponentType)
             {
                 _effectComponent = _sceneObjectGameEntity.AddComponent(effectComponentType) as IEffect;
-                #if PAL3
+#if PAL3
                 uint effectParameter = ObjectInfo.EffectModelType;
-                #elif PAL3A
+#elif PAL3A
                 uint effectParameter = (uint)ObjectInfo.Parameters[5];
-                #endif
+#endif
                 EngineLogger.Log($"Adding {GraphicsEffectType} [{effectParameter}] effect for scene object {ObjectInfo.Id}");
                 _effectComponent!.Init(resourceProvider, effectParameter);
             }
 
             IsActivated = true;
+#if PAL3A
+            SynchronizeNativeAnimationPose();
+#endif
             return _sceneObjectGameEntity;
         }
 
@@ -220,7 +289,7 @@ namespace Pal3.Game.Scene.SceneObjects
             };
         }
 
-        public Bounds GetRendererBounds()
+        public virtual Bounds GetRendererBounds()
         {
             if (_polyModelRenderer != null)
             {
@@ -256,6 +325,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public abstract bool IsDirectlyInteractable(float distance);
 
+        protected bool IsOnPlayerNavigationLayer()
+        {
+            var scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
+            int player = ServiceLocator.Instance.Get<GamePlay.PlayerActorManager>().GetPlayerActorId();
+            return scene?.GetActorGameEntity(player)?.GetComponent<Actor.Controllers.ActorMovementController>()
+                ?.GetCurrentLayerIndex() == ObjectInfo.LayerIndex;
+        }
+
         public abstract bool ShouldGoToCutsceneWhenInteractionStarted();
 
         public abstract IEnumerator InteractAsync(InteractionContext ctx);
@@ -265,8 +342,14 @@ namespace Pal3.Game.Scene.SceneObjects
         /// </summary>
         public virtual void Deactivate()
         {
-            if (!IsActivated) return;
+            if (!IsActivated)
+                return;
 
+            if (!_sceneObjectGameEntity.IsNullOrDisposed())
+            {
+                RetainedRuntimePose = new RuntimePose(_sceneObjectGameEntity.Transform.Position,
+                    _sceneObjectGameEntity.Transform.Rotation, ModelFileVirtualPath);
+            }
             IsActivated = false;
 
             if (_effectComponent != null)
@@ -324,7 +407,18 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void ExecuteScriptIfAny()
         {
-            if (ObjectInfo.ScriptId == ScriptConstants.InvalidScriptId) return;
+            if (ObjectInfo.ScriptId == ScriptConstants.InvalidScriptId)
+                return;
+#if PAL3A
+            // Type0 registers its own runner before linked activation, even
+            // when the caller does not wait for that runner to finish.
+            if ((int)ObjectInfo.Type == 0)
+            {
+                if (!ServiceLocator.Instance.Get<ScriptManager>().TryAddRegisteredScript(ObjectInfo.ScriptId, out _))
+                    Pal3.Instance.Execute(new ScriptFailedToRunNotification(ObjectInfo.ScriptId));
+                return;
+            }
+#endif
             Pal3.Instance.Execute(new ScriptExecuteCommand((int)ObjectInfo.ScriptId));
         }
 
@@ -333,7 +427,16 @@ namespace Pal3.Game.Scene.SceneObjects
             uint scriptId = ObjectInfo.ScriptId;
             if (scriptId == ScriptConstants.InvalidScriptId)
                 yield break;
+#if PAL3A
+            // Only native type0 has Add(null, ownScript) at this entry. Other
+            // objects can use this coroutine without acquiring ObjLockInput.
+            var scripts = ServiceLocator.Instance.Get<ScriptManager>();
+            using var completion = (int)ObjectInfo.Type == 0
+                ? scripts.StartRegisteredInteractionScript(scriptId)
+                : scripts.StartInteractionScript(scriptId);
+#elif PAL3
             using var completion = ServiceLocator.Instance.Get<ScriptManager>().StartInteractionScript(scriptId);
+#endif
             if (completion != null)
                 yield return completion;
         }
@@ -360,7 +463,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void FlipAndSaveSwitchState()
         {
-            ObjectInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte) 1 : (byte) 0;
+            ObjectInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte)1 : (byte)0;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand(SceneInfo.CityName,
                     SceneInfo.SceneName,
                     ObjectInfo.Id,
@@ -369,8 +472,43 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal IEnumerator ActivateOrInteractWithObjectIfAnyAsync(InteractionContext ctx, ushort objectId)
         {
-            if (objectId == INVALID_SCENE_OBJECT_ID) yield break;
+            if (objectId == INVALID_SCENE_OBJECT_ID)
+                yield break;
+#if PAL3A
+            // Linked dispatch is native touch2, including self-links. Neither
+            // A26 nor A41 admits touch2; it must not become generic85/show.
+            if (ctx.CurrentScene.GetSceneObject(objectId) is { UsesNativeChest: true })
+                yield break;
+#endif
 
+#if PAL3A
+            if (ctx.CurrentScene.GetSceneObject(objectId) is DoorObject door)
+            {
+                door.EnqueueNativeDoorInteraction(ctx);
+                yield break;
+            }
+#endif
+#if PAL3A
+            if (ctx.CurrentScene.GetSceneObject(objectId) is RoadElevatorOrBlockerObject road)
+            {
+                road.EnqueueNativeRoadInteraction(ctx);
+                yield break;
+            }
+#endif
+            if (ctx.CurrentScene.GetSceneObject(objectId) is StaticOrAnimatedObject { UsesNativeType17: true } animated)
+            {
+                animated.EnqueueNativeType17Interaction(ctx);
+                yield break;
+            }
+#if PAL3A
+            if (ctx.CurrentScene.GetSceneObject(objectId) is WaterSurfaceObject { UsesNativeWater: true } water)
+            {
+                // Native LinkObject dispatches touch2 even to a hidden water
+                // allocation; it does not turn that dispatch into85/show.
+                water.EnqueueNativeWaterInteraction(ctx);
+                yield break;
+            }
+#endif
             HashSet<int> allActivatedSceneObjects = ctx.CurrentScene.GetAllActivatedSceneObjects();
 
             if (!allActivatedSceneObjects.Contains(objectId))
@@ -382,7 +520,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return ctx.CurrentScene.GetSceneObject(objectId).InteractAsync(ctx);
             }
 
-            #if PAL3
+#if PAL3
             SceneObject linkedObject = ctx.CurrentScene.GetSceneObject(objectId);
             ushort nextLinkedObjectId = linkedObject.ObjectInfo.LinkedObjectId;
             if (nextLinkedObjectId != INVALID_SCENE_OBJECT_ID)
@@ -390,7 +528,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return CoroutineYieldInstruction.WaitForGameSeconds(0.5f);
                 yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextLinkedObjectId);
             }
-            #elif PAL3A
+#elif PAL3A
             // PAL3A has additional activation logic for chained objects
             // When all objects linked to a child object are activated, the child object will be activated
             SceneObject linkedObject = ctx.CurrentScene.GetSceneObject(objectId);
@@ -426,7 +564,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     }
                 }
             }
-            #endif
+#endif
         }
 
         internal void ChangeAndSaveNavLayerIndex(byte layerIndex)
@@ -486,7 +624,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 foreach (StaticMeshRenderer renderer in
                          _sceneObjectGameEntity.GetComponentsInChildren<StaticMeshRenderer>())
                 {
-                    if (!renderer.IsVisible) return false;
+                    if (!renderer.IsVisible)
+                        return false;
                 }
 
                 return true;

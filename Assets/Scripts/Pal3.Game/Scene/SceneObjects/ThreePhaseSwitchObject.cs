@@ -26,7 +26,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Quaternion = UnityEngine.Quaternion;
 
     [ScnSceneObject(SceneObjectType.ThreePhaseSwitch)]
-    public sealed class ThreePhaseSwitchObject : SceneObject,
+    public sealed partial class ThreePhaseSwitchObject : NativeThreePhaseObject,
         ICommandExecutor<ThreePhaseSwitchStateChangedNotification>
     {
         private const float MAX_INTERACTION_DISTANCE = 3f;
@@ -57,17 +57,22 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance)
         {
+            if (IsNativeThreePhase)
+                return IsActivated && ObjectInfo.Times != 0 && NativeInteractionState == 0;
             return IsActivated &&
                    distance < MAX_INTERACTION_DISTANCE &&
                    ObjectInfo is {Times: > 0};
         }
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() => !IsNativeThreePhase;
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+
+            if (IsNativeThreePhase)
+                return sceneObjectGameEntity;
 
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
@@ -81,6 +86,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            if (IsNativeThreePhase)
+            {
+                EnqueueNativeThreePhaseInteraction(ctx);
+                yield break;
+            }
             if (ctx.StartedByPlayer && ctx.InitObjectId == ObjectInfo.Id)
             {
                 Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
@@ -120,6 +130,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public void Execute(ThreePhaseSwitchStateChangedNotification notification)
         {
+            if (IsNativeThreePhase)
+                return;
             if (notification.ObjectId == ObjectInfo.Id) return; // Ignore self
 
             if (_previousState != notification.PreviousState ||

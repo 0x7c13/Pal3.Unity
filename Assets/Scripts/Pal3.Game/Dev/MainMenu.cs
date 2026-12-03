@@ -106,6 +106,7 @@ namespace Pal3.Game.Dev
         public void Dispose()
         {
             CancelNativeGallerySession();
+            ReleaseServicePresentation();
             _nativeView?.Dispose();
             _nativeView = null;
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);

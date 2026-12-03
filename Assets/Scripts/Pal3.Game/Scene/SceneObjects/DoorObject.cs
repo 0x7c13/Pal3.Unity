@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -18,7 +18,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Color = Core.Primitives.Color;
 
     [ScnSceneObject(SceneObjectType.Door)]
-    public sealed class DoorObject : SceneObject
+    public sealed partial class DoorObject : SceneObject
     {
         private TilemapTriggerController _triggerController;
         private bool _isInteractionInProgress;
@@ -31,12 +31,18 @@ namespace Pal3.Game.Scene.SceneObjects
         public DoorObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+#if PAL3A
+            ObjectInfo.IsNonBlocking = objectInfo.GetParameterValue(2) <= 0f ? (byte)1 : (byte)0;
+#endif
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
             if (IsActivated) return GetGameEntity();
 
+#if PAL3A
+            PrepareNativeAnimation(resourceProvider);
+#endif
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             if (!ObjectInfo.TileMapTriggerRect.IsEmpty)
@@ -52,8 +58,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             #if PAL3A
-            if (HasPersistentBarrier)
-                ApplyBarrierState(ObjectInfo.SwitchState != 0);
+            ApplyNativeDoorVisualState();
             #endif
 
             return sceneObjectGameEntity;
@@ -61,12 +66,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void SetOpenFromScript(bool open)
         {
+#if PAL3A
+            if (open)
+                OpenNativeScriptAnimation();
+            else if (ModelType == SceneObjectModelType.CvdModel)
+                ResetNativeAnimation(completedPose: false);
+            PersistNativeDoorState();
+#elif PAL3
             CvdModelRenderer animatedModel = ModelType == SceneObjectModelType.CvdModel ? GetCvdModelRenderer() : null;
             float duration = animatedModel?.GetDefaultAnimationDuration() ?? 0f;
-#if PAL3A
-            if (HasPersistentBarrier && (ObjectInfo.SwitchState != 0) == open)
-                return;
-#endif
             int version = ++_doorAnimationVersion;
             if (duration > 0f)
             {
@@ -86,19 +94,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
             }
 
-#if PAL3A
-            if (HasPersistentBarrier)
-            {
-                FlipAndSaveSwitchState();
-                ApplyBarrierState(open, setAnimatedPose: duration <= 0f);
-                if (open && duration <= 0f)
-                    PlaySfxIfAny();
-            }
 #endif
         }
 
 #if PAL3A
-        private bool HasPersistentBarrier => ObjectInfo.Parameters[1] == 1 && ObjectInfo.Parameters[2] == 1;
+        private bool HasPersistentBarrier => ObjectInfo.GetParameterValue(1) != 0f;
 
         private void ApplyBarrierState(bool open, bool setAnimatedPose = true)
         {
@@ -140,35 +140,24 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted()
+        {
+#if PAL3A
+            return false;
+#elif PAL3
+            return true;
+#endif
+        }
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
             #if PAL3A
-            if (HasPersistentBarrier)
-            {
-                if (ObjectInfo.SwitchState != 0)
-                {
-                    _isInteractionInProgress = false;
-                    yield break;
-                }
-
-                PlaySfxIfAny();
-
-                if (ModelType == SceneObjectModelType.CvdModel)
-                {
-                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-                }
-
-                FlipAndSaveSwitchState();
-                ApplyBarrierState(open: true);
-
-                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-
-                _isInteractionInProgress = false;
-                yield break;
-            }
-            #endif
+            int version = EnqueueNativeDoorInteraction(ctx);
+            while (version == _nativeDoorVersion && HasNativeDoorAction)
+                yield return null;
+            _isInteractionInProgress = false;
+            yield break;
+#elif PAL3
 
             // There are doors controlled by the script for it's behaviour & animation which have
             // parameters[0] set to 1, so we are only playing the animation if parameters[0] == 0.
@@ -182,6 +171,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
             _isInteractionInProgress = false;
+#endif
         }
 
         public override void Deactivate()

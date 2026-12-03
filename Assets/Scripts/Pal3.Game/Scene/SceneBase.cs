@@ -46,10 +46,26 @@ namespace Pal3.Game.Scene
         protected (PolFile PolFile, ITextureResourceProvider TextureProvider) ScenePolyMesh;
         protected (CvdFile CvdFile, ITextureResourceProvider TextureProvider)? SceneCvdMesh;
 
-        protected readonly Dictionary<int, SceneObject> SceneObjects = new ();
-        protected readonly Dictionary<int, GameActor> Actors = new ();
+        // Native Scene.dc is an allocation sequence, not an ID-keyed set.
+        // Keep the dictionary as the existing first-owner command index.
+        protected readonly List<SceneObject> SceneObjectAllocations = new();
+        protected readonly Dictionary<int, SceneObject> SceneObjects = new();
+        protected readonly Dictionary<int, GameActor> Actors = new();
+
+        internal SceneObject GetNativeAllocation(int ordinal) => SceneObjectAllocations[ordinal];
+
+        internal ScnObjectInfo[] GetAuthoredNativeObjects() => ScnFile.ObjectInfos;
 
         private HashSet<int> _sceneObjectIdsToNotLoadFromSaveState;
+
+#if PAL3A
+        // A checkpoint restores its current live child without publishing it.
+        // Normal room entries consume the independently published archive.
+        internal bool RestoreCheckpointObjects
+        {
+            get; set;
+        }
+#endif
 
         private GameResourceProvider _resourceProvider;
         private ISceneObjectFactory _sceneObjectFactory;
@@ -81,23 +97,23 @@ namespace Pal3.Game.Scene
             ActorMovementMaxYDifferentialCrossLayer = ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_LAYER_DEFAULT;
             ActorMovementMaxYDifferentialCrossPlatform = ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_PLATFORM_DEFAULT;
 
-            #if PAL3 // Make sure actor cannot walk out of the trap holes in m10_2
+#if PAL3 // Make sure actor cannot walk out of the trap holes in m10_2
             if (ScnFile.SceneInfo.Is("m10", "2"))
             {
                 ActorMovementMaxYDifferentialCrossLayer = 0.2f;
             }
-            #endif
+#endif
         }
 
         protected bool IsNightScene()
         {
-            #if PAL3
+#if PAL3
             if (ScnFile.SceneInfo.LightMap == 1)
-            #elif PAL3A
+#elif PAL3A
             if (ScnFile.SceneInfo.LightMap == 1 ||
                 ScnFile.SceneInfo.SceneName.EndsWith("y", StringComparison.OrdinalIgnoreCase) ||
                 ScnFile.SceneInfo.IsCity("q11")) // 蜀山深夜场景
-            #endif
+#endif
             {
                 return true;
             }
@@ -154,44 +170,156 @@ namespace Pal3.Game.Scene
 
         private void InitSceneObjectData()
         {
-            foreach (ScnObjectInfo originalObjectInfo in ScnFile.ObjectInfos)
+#if PAL3A
+            var stagedCarried = new HashSet<int>();
+            var stagedPlatformIds = new HashSet<int>();
+            foreach (ScnObjectInfo platform in ScnFile.ObjectInfos)
             {
+                if (!stagedPlatformIds.Add(platform.Id))
+                    continue;
+                if ((int)platform.Type == 22 && platform.Parameters[2] != 0 &&
+                    !IgnoresSavedObjectState(platform.Id) &&
+                    _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
+                        ScnFile.SceneInfo.SceneName, platform.Id, out var platformState) &&
+                    NativeScriptObjectRestore.Create(platform, platformState, _sceneStateManager.UseNativeType17) != null)
+                    stagedCarried.Add(platform.Parameters[2]);
+            }
+#endif
+            var restoredIds = new HashSet<int>();
+            for (int allocationOrdinal = 0; allocationOrdinal < ScnFile.ObjectInfos.Length; allocationOrdinal++)
+            {
+                ScnObjectInfo originalObjectInfo = ScnFile.ObjectInfos[allocationOrdinal];
                 ScnObjectInfo objectInfo = originalObjectInfo;
 
+                // Legacy remake overrides have a single ID key. Apply one only
+                // to the first allocation, exactly like an ID-addressed command.
+                // Raw ordered archive records have a separate record consumer.
+                bool firstWithId = restoredIds.Add(originalObjectInfo.Id);
                 // Load scene object state from state manager if it exists.
                 SceneObjectStateOverride state = null;
-                if (!IgnoresSavedObjectState(objectInfo.Id) &&
+                NativeScriptObjectRestore scriptRestore = null;
+                bool hasState = firstWithId && !IgnoresSavedObjectState(objectInfo.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
-                        ScnFile.SceneInfo.SceneName, objectInfo.Id, out state))
+                        ScnFile.SceneInfo.SceneName, objectInfo.Id, out state);
+#if PAL3A
+                if (firstWithId && !IgnoresSavedObjectState(objectInfo.Id) &&
+                    (int)originalObjectInfo.Type == 53 && !RestoreCheckpointObjects)
                 {
-                    objectInfo = state.ApplyOverrides(objectInfo);
+                    state = ReadWaterRestoreState(originalObjectInfo.Id, state);
+                    hasState = state != null;
+                }
+#endif
+                if (hasState)
+                {
+                    scriptRestore = NativeScriptObjectRestore.Create(originalObjectInfo, state, _sceneStateManager.UseNativeType17);
+#if PAL3A
+                    if (scriptRestore == null && stagedCarried.Contains(objectInfo.Id))
+                        scriptRestore = NativeScriptObjectRestore.CreateCarried(originalObjectInfo, state);
+#endif
+                    objectInfo = scriptRestore?.CreateInfo ?? state.ApplyOverrides(objectInfo);
                 }
 
-                if (_sceneObjectFactory.Create(objectInfo, ScnFile.SceneInfo) is { } sceneObject)
-                {
-                    RestoreMechanismState(sceneObject, originalObjectInfo, state);
-                    SceneObjects[objectInfo.Id] = sceneObject;
-                }
-                else
-                {
-                    EngineLogger.LogError($"Scene object type: {objectInfo.Type} is not " +
-                                          $"supported or implemented.");
-                }
+                SceneObject sceneObject = CreateSceneObjectAllocation(objectInfo);
+                sceneObject.ScriptMovementRestore = scriptRestore;
+                if (sceneObject is StaticOrAnimatedObject animated)
+                    animated.PrepareNativeType17(_resourceProvider, _sceneStateManager.UseNativeType17);
+#if PAL3A
+                if (sceneObject is NativeThreePhaseObject threePhase)
+                    threePhase.BindNativeThreePhase(_sceneStateManager.NativeThreePhase, allocationOrdinal);
+                sceneObject.NativeStagedCarriedRestore = firstWithId && stagedCarried.Contains(objectInfo.Id) &&
+                    !IgnoresSavedObjectState(objectInfo.Id) && (int)originalObjectInfo.Type == 27 &&
+                    originalObjectInfo.GetParameterValue(0) != 1f;
+#endif
+                RestoreMechanismState(sceneObject, originalObjectInfo, scriptRestore != null ? null : state);
+                RegisterSceneObjectAllocation(sceneObject);
             }
+        }
+
+#if PAL3A
+        protected SceneObjectStateOverride ReadWaterRestoreState(byte id, SceneObjectStateOverride checkpoint)
+        {
+            if (_sceneStateManager.UseLegacyWaterCheckpoint)
+                return checkpoint;
+            if ((_sceneStateManager.Compatibility & LegacySaveCompatibility.SceneQueryCheckpoint) != 0)
+            {
+                NativeArchiveQueryResult archived = _sceneStateManager.NativeArchiveQueries.Lookup(
+                    ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, id);
+                // Old v2 checkpoints can have a known process counter but no
+                // qualified raw water archive. Keep that checkpoint source;
+                // neither branch upgrades unknown history to an absent row.
+                if (archived.Status == NativeArchiveQueryStatus.Unknown ||
+                    archived.Status == NativeArchiveQueryStatus.Found && archived.Record.Type == 53 &&
+                    archived.Record.RuntimeRecord == null)
+                    return checkpoint;
+            }
+            return NativeWaterArchiveValues.Read(_sceneStateManager.NativeArchiveQueries, ScnFile.SceneInfo, id);
+        }
+#endif
+
+        protected SceneObject CreateSceneObjectAllocation(ScnObjectInfo info) =>
+            _sceneObjectFactory.Create(info, ScnFile.SceneInfo) ?? new NativeGenericSceneObject(info, ScnFile.SceneInfo);
+
+        protected void RegisterSceneObjectAllocation(SceneObject sceneObject)
+        {
+            if (sceneObject == null)
+                throw new ArgumentNullException(nameof(sceneObject));
+            SceneObjectAllocations.Add(sceneObject);
+            SceneObjects.TryAdd(sceneObject.ObjectInfo.Id, sceneObject);
+        }
+
+        protected SceneObject FindNativeQueryLive(ushort id)
+        {
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
+                if (sceneObject.ObjectInfo.Id == id)
+                    return sceneObject;
+            return null;
+        }
+
+        protected bool ReplaceSceneObjectAllocation(SceneObject previous, SceneObject replacement)
+        {
+            if (replacement == null)
+                throw new ArgumentNullException(nameof(replacement));
+            int index = SceneObjectAllocations.FindIndex(item => ReferenceEquals(item, previous));
+            if (index < 0)
+                return false;
+            SceneObjectAllocations[index] = replacement;
+            // Rebuild only the small ID index, never allocations or owner grids.
+            // Replacement Info may change ID; the first live allocation wins.
+            SceneObjects.Clear();
+            foreach (SceneObject item in SceneObjectAllocations)
+                SceneObjects.TryAdd(item.ObjectInfo.Id, item);
+            return true;
         }
 
         protected static void RestoreMechanismState(SceneObject sceneObject, ScnObjectInfo authored,
             SceneObjectStateOverride state)
         {
 #if PAL3
-            if (sceneObject is StaticOrAnimatedObject animated)
+            if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: false } animated)
                 animated.StoryAnimationStarted = state?.StoryAnimationStarted == true;
 #elif PAL3A
+            if ((int)sceneObject.ObjectInfo.Type is 26 or 41)
+                sceneObject.ConfigureNativeChest(state);
+            if (sceneObject is DoorObject door && state != null)
+                door.RestoreNativeDoorState(state);
+            if (sceneObject is LiftingPlatformObject)
+            {
+                // Old remake snapshots only recorded the modern switch value.
+                // This fallback is compatibility, not a native state inference.
+                sceneObject.ScriptMovementSpecialState = state?.ScriptMovementSpecialState ??
+                    (state?.ScriptMoved == null && state?.SwitchState == 1 ? (byte)2 : (byte)0);
+            }
+            if (sceneObject is NativeThreePhaseObject nativeThreePhase && state != null)
+                nativeThreePhase.RestoreNativeThreePhaseRecord(state);
             if (sceneObject is ThreePhaseBridgeObject bridge)
                 bridge.RestoreMotionState(authored.GameBoxPosition, state);
             if (sceneObject is ThreePhaseSwitchObject threePhaseSwitch)
                 threePhaseSwitch.RestorePhase(state);
+            if (sceneObject is RoadElevatorOrBlockerObject road && state != null)
+                road.RestoreNativeRoadState(state);
 #endif
+            if (sceneObject is LiftingPlatformObject platform && state?.LiftingPlatformNonBlocking is { } nonBlocking)
+                platform.RuntimeNonBlocking = nonBlocking;
         }
 
         protected PlayerProgressManager PlayerProgress
@@ -219,7 +347,7 @@ namespace Pal3.Game.Scene
                 }
             }
 
-            #if PAL3A
+#if PAL3A
             foreach (ScnNpcInfo fengYaSongInfo in NpcInfoFactory.CreateAllFengYaSongNpcInfos())
             {
                 if (!Actors.ContainsKey(fengYaSongInfo.Id))
@@ -227,7 +355,7 @@ namespace Pal3.Game.Scene
                     Actors[fengYaSongInfo.Id] = new GameActor(_resourceProvider, fengYaSongInfo);
                 }
             }
-            #endif
+#endif
         }
     }
 }

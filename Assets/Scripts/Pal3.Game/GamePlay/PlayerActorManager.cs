@@ -26,6 +26,10 @@ namespace Pal3.Game.GamePlay
     {
         private PlayerActorId _playerActor = 0;
 
+#if PAL3A
+        internal NativeMainActorPoseState NativePoses => NativeMainActorPoseState.Process;
+#endif
+
         // Control state
         private bool _playerActorControlEnabled = true;
         private bool _playerInputEnabled;
@@ -35,9 +39,20 @@ namespace Pal3.Game.GamePlay
         private readonly List<(PalScriptRunner Owner, bool Enabled)> _scriptInputChanges = new();
 
         // Position state
-        public Vector3? LastKnownPosition { get; set; }
-        public Vector2Int? LastKnownTilePosition { get; set; }
-        public int? LastKnownLayerIndex { get; set; }
+        public Vector3? LastKnownPosition
+        {
+            get; set;
+        }
+
+        public Vector2Int? LastKnownTilePosition
+        {
+            get; set;
+        }
+
+        public int? LastKnownLayerIndex
+        {
+            get; set;
+        }
 
         public PlayerActorManager() : this(null)
         {
@@ -68,6 +83,9 @@ namespace Pal3.Game.GamePlay
             return _playerActorControlEnabled && _actorControlLockers.Count == 0;
         }
 
+        internal bool IsPlayerActorControlEnabledExcept(Guid owner) =>
+            _playerActorControlEnabled && _actorControlLockers.All(locker => locker == owner);
+
         internal void AddControlLocker(Guid owner) => _actorControlLockers.Add(owner);
 
         internal void RemoveControlLocker(Guid owner) => _actorControlLockers.Remove(owner);
@@ -77,10 +95,16 @@ namespace Pal3.Game.GamePlay
             return _playerInputEnabled;
         }
 
-        public void Execute(PlayerEnableInputCommand command)
+        public void Execute(PlayerEnableInputCommand command) =>
+            SetPlayerInputEnabled(command.Enable != 0, _scripts?.GetCommandCallRoot(command));
+
+#if PAL3A
+        internal void ExecuteNativeFrameInput(PlayerEnableInputCommand command) =>
+            SetPlayerInputEnabled(command.Enable == 1, _scripts?.GetCommandCallRoot(command));
+#endif
+
+        private void SetPlayerInputEnabled(bool enabled, PalScriptRunner owner)
         {
-            bool enabled = command.Enable != 0;
-            PalScriptRunner owner = _scripts?.GetCommandCallRoot(command);
             if (owner == null)
             {
                 _scriptInputChanges.Clear();
@@ -119,6 +143,9 @@ namespace Pal3.Game.GamePlay
             // Need to set main actor as player actor for non-maze scenes
             if (command.NewSceneInfo.SceneType != SceneType.Maze && _playerActor != 0)
             {
+#if PAL3A
+                NativePoses.UnprovenSelection((int)_playerActor, 0);
+#endif
                 _playerActor = 0;
             }
         }
@@ -138,10 +165,26 @@ namespace Pal3.Game.GamePlay
             LastKnownLayerIndex = null;
         }
 
+#if PAL3A
+        // Native CG uses its own current-role binding while the independent
+        // stage owns the scene. Normal return selects0 before a real reload;
+        // do not dispatch an entity activation cycle into the frozen old scene.
+        internal void SelectNativeFrameReturnRoleZero()
+        {
+            _playerActor = PlayerActorId.NanGongHuang;
+            _playerActorControlEnabled = true;
+        }
+#endif
+
         public void Execute(ActorEnablePlayerControlCommand command)
         {
             if (Enum.IsDefined(typeof(PlayerActorId), command.ActorId))
             {
+#if PAL3A
+                // A20443FCF8 passes copy=true; modern rebinding opts out.
+                if (command.CopiesNativePose())
+                    NativePoses.CopyRole((int)_playerActor, command.ActorId);
+#endif
                 _playerActor = (PlayerActorId)command.ActorId;
                 _playerActorControlEnabled = true;
             }

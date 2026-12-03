@@ -13,13 +13,11 @@ namespace Pal3.Game.Scene.SceneObjects
     /// <summary>
     /// Disabled scene objects will not be loaded to the scene.
     /// </summary>
-    [ScnSceneObject(SceneObjectType.SavingPoint)]
-    #if PAL3
-    [ScnSceneObject(SceneObjectType.WishPool)]
-    #endif
+#if PAL3A
     [ScnSceneObject(SceneObjectType.FallableWeapon)]
     [ScnSceneObject(SceneObjectType.Arrow)]
     [ScnSceneObject(SceneObjectType.ColdWeapon)]
+#endif
     [ScnSceneObject(SceneObjectType.WindBlower)]
     [ScnSceneObject(SceneObjectType.Billboard)]
     [ScnSceneObject(SceneObjectType.PreciseTrigger)]

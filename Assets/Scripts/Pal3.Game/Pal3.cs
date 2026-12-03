@@ -433,15 +433,11 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_minimapManager =
-                new MinimapManager(cameraEntity.Transform,
+                new MinimapManager(_gameResourceProvider, cameraEntity.Transform,
                     _sceneManager,
                     miniMapCanvasGroup,
                     miniMapImage,
-                    new MinimapTextureCreator(
-                        textureFactory,
-                        UITheme.MinimapObstacleColor,
-                        UITheme.MinimapWallColor,
-                        UITheme.MinimapFloorColor))
+                    new MinimapTextureCreator(textureFactory))
             );
 
             ServiceLocator.Instance.Register(_informationManager =
@@ -637,7 +633,13 @@ namespace Pal3.Game
                 _battleManager.Update(deltaTime);
             }
 
+#if PAL3A
+            TickScriptObjectMovements();
+#endif
             _playerGamePlayManager.Update(_gameTimeProvider.DeltaTime);
+#if PAL3
+            TickScriptObjectMovements();
+#endif
 #if PAL3
             _sceneChallenges.Update(_gameTimeProvider.DeltaTime);
             _sailingMiniGame.Update(_gameTimeProvider.DeltaTime);
@@ -645,6 +647,13 @@ namespace Pal3.Game
             _informationManager.Update(deltaTime);
             _renderingSettingsManager.Update(deltaTime);
             _touchControlUIManager.Update();
+        }
+
+        private void TickScriptObjectMovements()
+        {
+            if (!_gameTimeProvider.IsPaused &&
+                _gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.Cutscene)
+                _sceneManager.GetCurrentScene()?.TickScriptObjectMovements(_gameTimeProvider.DeltaTime);
         }
 
         private bool ShouldAdvancePlayTime(GameState currentState)
@@ -673,6 +682,7 @@ namespace Pal3.Game
         /// </summary>
         private void LateUpdate()
         {
+            _minimapManager?.RefreshObjectOwnership();
             if (_gameTimeProvider.IsPaused)
                 return;
             float deltaTime = _gameTimeProvider.DeltaTime;

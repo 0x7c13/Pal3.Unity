@@ -40,6 +40,8 @@ namespace Pal3.Game.Dev
             _mainMenuCanvasGroup.alpha = 1f;
             _mainMenuCanvasGroup.blocksRaycasts = true;
             _mainMenuCanvasGroup.interactable = true;
+            if (page is not (NativeMenuPage.Save or NativeMenuPage.Dialog))
+                _saveManager.NativeSaveShortcutEnabled = false;
             _nativePage = page;
             _pageBack = back;
             _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView, darkBackdrop: darkBackdrop);

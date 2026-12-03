@@ -59,7 +59,7 @@ namespace Pal3.Game.Scene
             get; private set;
         }
 
-        private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new ();
+        private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new();
 
         internal event Action<bool> SceneLoadFinished;
 
@@ -118,12 +118,32 @@ namespace Pal3.Game.Scene
             return null;
         }
 
-        public GameScene LoadScene(string sceneCityName, string sceneName)
+        // A virtual native frame owns a different live scene from the hidden
+        // overworld. The exact frame lease installs/removes this sampler.
+        internal Func<NativeArchiveQueryScene> NativeArchiveQuerySceneProvider
+        {
+            get; set;
+        }
+
+        internal NativeArchiveQueryLedger.PreparedPublication PrepareNativeArchiveQueryPublication()
+        {
+            NativeArchiveQueryScene scene = NativeArchiveQuerySceneProvider != null
+                ? NativeArchiveQuerySceneProvider() : _currentGameScene?.CaptureNativeArchiveQueryScene();
+            if (scene == null)
+                return null;
+            return _sceneStateManager.NativeArchiveQueries.PreparePublication(scene.City, scene.Room, scene.Records);
+        }
+
+        public GameScene LoadScene(string sceneCityName, string sceneName) =>
+            LoadScene(sceneCityName, sceneName, saveCurrentScene: true);
+
+        internal GameScene LoadScene(string sceneCityName, string sceneName, bool saveCurrentScene,
+            bool restoreCheckpointObjects = false)
         {
             bool completed = false;
             try
             {
-                GameScene scene = LoadSceneCore(sceneCityName, sceneName);
+                GameScene scene = LoadSceneCore(sceneCityName, sceneName, saveCurrentScene, restoreCheckpointObjects);
                 completed = scene != null;
                 return scene;
             }
@@ -133,7 +153,7 @@ namespace Pal3.Game.Scene
             }
         }
 
-        private GameScene LoadSceneCore(string sceneCityName, string sceneName)
+        private GameScene LoadSceneCore(string sceneCityName, string sceneName, bool saveCurrentScene, bool restoreCheckpointObjects)
         {
             Stopwatch timer = Stopwatch.StartNew();
 
@@ -142,6 +162,18 @@ namespace Pal3.Game.Scene
             SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
                 FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
 
+            // Only an ordinary transition archives current native object state.
+            // Reset and failed-candidate disposal deliberately discard it.
+            _currentGameScene?.CaptureNativeType17States();
+#if PAL3A
+            _currentGameScene?.CaptureNativeChestStates();
+            if (saveCurrentScene)
+                _currentGameScene?.CaptureNativeWaterStates();
+            else
+                _currentGameScene?.DiscardNativeWaterCheckpoints();
+#endif
+            if (saveCurrentScene)
+                PrepareNativeArchiveQueryPublication()?.Commit();
             DisposeCurrentScene();
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
 
@@ -160,6 +192,9 @@ namespace Pal3.Game.Scene
                     _cameraEntity,
                     _sceneObjectIdsToNotLoadFromSaveState,
                     ServiceLocator.Instance.Get<PlayerProgressManager>());
+#if PAL3A
+                _currentGameScene.RestoreCheckpointObjects = restoreCheckpointObjects;
+#endif
                 _currentGameScene.Load(scnFile, _currentSceneRoot);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
             }
@@ -277,6 +312,7 @@ namespace Pal3.Game.Scene
 
         private readonly IList<Renderer> _temporarilyDisabledRenderers = new List<Renderer>();
         private readonly IList<GameObject> _temporarilyDisabledGameObjects = new List<GameObject>();
+
         private void HideCurrentScene()
         {
             IsOverworldSuspendedForBattle = true;
@@ -322,12 +358,14 @@ namespace Pal3.Game.Scene
 
             foreach (GameObject disabledGo in _temporarilyDisabledGameObjects)
             {
-                if (disabledGo != null) disabledGo.SetActive(true);
+                if (disabledGo != null)
+                    disabledGo.SetActive(true);
             }
 
             foreach (Renderer renderer in _temporarilyDisabledRenderers)
             {
-                if (renderer != null) renderer.enabled = true;
+                if (renderer != null)
+                    renderer.enabled = true;
             }
 
             foreach (ActorMovementController movementController in

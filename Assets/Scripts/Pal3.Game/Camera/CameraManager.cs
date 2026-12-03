@@ -285,6 +285,13 @@ namespace Pal3.Game.Camera
                 _lastLookAtPoint = _playerActorManager.LastKnownPosition.Value;
             }
 
+#if PAL3A
+            if (_nativeThreePhaseSpring)
+            {
+                UpdateNativeThreePhaseSpring(deltaTime, _lastLookAtPoint, followOffset);
+                return;
+            }
+#endif
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
             Vector3 targetPosition = _lastLookAtPoint + followOffset;
 #if PAL3A
@@ -591,6 +598,14 @@ namespace Pal3.Game.Camera
             return _currentAppliedDefaultTransformOption;
         }
 
+        internal Ray GetScreenPointRay(Vector2 point)
+        {
+            Ray ray = _camera.ScreenPointToRay(point);
+            return _camera.orthographic ? ray : new Ray(_cameraTransform.Position, ray.direction);
+        }
+
+        internal Plane[] GetInteractionFrustumPlanes() => GeometryUtility.CalculateFrustumPlanes(_camera);
+
         public ITransform GetCameraTransform()
         {
             return _cameraTransform;
@@ -818,6 +833,11 @@ namespace Pal3.Game.Camera
 
         private void CancelScriptCameraMotion()
         {
+#if PAL3A
+            // An explicit camera command takes ownership of its normal path.
+            // Native55 target binding itself never calls this cancellation.
+            _nativeThreePhaseSpring = false;
+#endif
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
             _scriptCameraAnimationCts = new CancellationTokenSource();
@@ -1110,6 +1130,9 @@ namespace Pal3.Game.Camera
 
         public void Execute(ScenePreLoadingNotification notification)
         {
+#if PAL3A
+            _nativeThreePhaseSpring = false;
+#endif
             ResetSceneRotation();
             CancelScriptCameraMotion();
             _sceneVersion++;
@@ -1178,6 +1201,9 @@ namespace Pal3.Game.Camera
 
         public void Execute(ResetGameStateCommand command)
         {
+#if PAL3A
+            _nativeThreePhaseSpring = false;
+#endif
 #if PAL3A
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;

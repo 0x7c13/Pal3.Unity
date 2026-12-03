@@ -109,119 +109,167 @@ namespace Pal3.Game.GamePlay
 
         private IEnumerator JumpAsync(Vector3? jumpTargetPosition = null)
         {
-            _gameStateManager.TryGoToState(GameState.Cutscene);
-            _playerActorMovementController.CancelMovement();
+            // Capture at routine creation, before a caller can enqueue it and
+            // reset/rebind the mutable player fields before the first MoveNext.
+            GameScene ownerScene = _sceneManager.GetCurrentScene();
+            var jumpActor = _playerActor;
+            var jumpEntity = _playerActorGameEntity;
+            var jumpMovement = _playerActorMovementController;
+            var jumpAction = _playerActorActionController;
+            int jumpActorId = jumpActor?.Id ?? -1;
+            int interactionGeneration = _interactionGeneration;
+            int queuedSpecialGeneration = _specialActionGeneration;
+            bool HasSameOwner() => ownerScene != null &&
+                interactionGeneration == _interactionGeneration &&
+                ReferenceEquals(ownerScene, _sceneManager.GetCurrentScene()) &&
+                ReferenceEquals(jumpActor, _playerActor) && ReferenceEquals(jumpEntity, _playerActorGameEntity) &&
+                ReferenceEquals(jumpMovement, _playerActorMovementController) &&
+                ReferenceEquals(jumpAction, _playerActorActionController) && !jumpEntity.IsNullOrDisposed();
+            return RunJumpAsync();
 
-            Vector3 currentPosition = _playerActorMovementController.GetWorldPosition();
-
-            GameScene currentScene = _sceneManager.GetCurrentScene();
-            Tilemap tilemap = currentScene.GetTilemap();
-
-            bool IsPositionCanJumpTo(Vector3 position, int layerIndex, out float yPosition, out int distanceToObstacle)
+            IEnumerator RunJumpAsync()
             {
-                Vector2Int tilePosition = tilemap.GetTilePosition(position, layerIndex);
+                if (!HasSameOwner() || queuedSpecialGeneration != _specialActionGeneration)
+                    yield break;
+                int specialGeneration = ++_specialActionGeneration;
+                bool IsCurrentJump() => HasSameOwner() && specialGeneration == _specialActionGeneration;
+                _gameStateManager.TryGoToState(GameState.Cutscene);
+                if (!IsCurrentJump())
+                    yield break;
+                jumpMovement.CancelMovement();
 
-                if (tilemap.TryGetTile(position, layerIndex, out NavTile tile) &&
-                    tile.IsWalkable())
+                Vector3 currentPosition = jumpMovement.GetWorldPosition();
+
+                GameScene currentScene = ownerScene;
+                Tilemap tilemap = currentScene.GetTilemap();
+
+                bool IsPositionCanJumpTo(Vector3 position, int layerIndex, out float yPosition, out int distanceToObstacle)
                 {
-                    distanceToObstacle = tile.DistanceToNearestObstacle;
-                    yPosition = tile.GameBoxYPosition.ToUnityYPosition();
+                    Vector2Int tilePosition = tilemap.GetTilePosition(position, layerIndex);
 
-                    if (MathF.Abs(yPosition - currentPosition.y) > MAX_JUMP_Y_DIFFERENTIAL) return false;
-
-                    if (currentScene.IsPositionInsideJumpableArea(layerIndex, tilePosition))
+                    if (tilemap.TryGetTile(position, layerIndex, out NavTile tile) &&
+                        tile.IsWalkable())
                     {
-                        return true;
+                        distanceToObstacle = tile.DistanceToNearestObstacle;
+                        yPosition = tile.GameBoxYPosition.ToUnityYPosition();
+
+                        if (MathF.Abs(yPosition - currentPosition.y) > MAX_JUMP_Y_DIFFERENTIAL)
+                            return false;
+
+                        if (currentScene.IsPositionInsideJumpableArea(layerIndex, tilePosition))
+                        {
+                            return true;
+                        }
+
+#if PAL3
+                        // Special case for PAL3 M15-B1
+                        if (_sceneManager.GetCurrentScene().GetSceneInfo().Is("m15", "b1"))
+                        {
+                            return true;
+                        }
+#endif
                     }
 
-                    #if PAL3
-                    // Special case for PAL3 M15-B1
-                    if (_sceneManager.GetCurrentScene().GetSceneInfo().Is("m15", "b1"))
-                    {
-                        return true;
-                    }
-                    #endif
+                    yPosition = 0f;
+                    distanceToObstacle = 0;
+                    return false;
                 }
 
-                yPosition = 0f;
-                distanceToObstacle = 0;
-                return false;
-            }
+                Vector3 jumpDirection = jumpEntity.Transform.Forward;
 
-            Vector3 jumpDirection = _playerActorGameEntity.Transform.Forward;
-
-            if (jumpTargetPosition != null)
-            {
-                jumpDirection = jumpTargetPosition.Value - _playerActorGameEntity.Transform.Position;
-                jumpDirection.y = 0f;
-                jumpDirection.Normalize();
-                _playerActorGameEntity.Transform.Forward = jumpDirection;
-            }
-
-            List<(Vector3 position, int layerIndex, int distanceToObstacle)> validJumpTargetPositions = new();
-
-            for (float i = MIN_JUMP_DISTANCE; i <= MAX_JUMP_DISTANCE; i += 0.1f)
-            {
-                Vector3 targetPosition = currentPosition + jumpDirection * i;
-
-                for (int j = 0; j < tilemap.GetLayerCount(); j++)
+                if (jumpTargetPosition != null)
                 {
-                    if (IsPositionCanJumpTo(targetPosition, j,
-                            out float yPosition, out int distanceToObstacle))
+                    jumpDirection = jumpTargetPosition.Value - jumpEntity.Transform.Position;
+                    jumpDirection.y = 0f;
+                    jumpDirection.Normalize();
+                    jumpEntity.Transform.Forward = jumpDirection;
+                }
+
+                List<(Vector3 position, int layerIndex, int distanceToObstacle)> validJumpTargetPositions = new();
+
+                for (float i = MIN_JUMP_DISTANCE; i <= MAX_JUMP_DISTANCE; i += 0.1f)
+                {
+                    Vector3 targetPosition = currentPosition + jumpDirection * i;
+
+                    for (int j = 0; j < tilemap.GetLayerCount(); j++)
                     {
-                        Vector3 position = targetPosition;
-                        position.y = yPosition;
-                        validJumpTargetPositions.Add((position, j, distanceToObstacle));
+                        if (IsPositionCanJumpTo(targetPosition, j,
+                                out float yPosition, out int distanceToObstacle))
+                        {
+                            Vector3 position = targetPosition;
+                            position.y = yPosition;
+                            validJumpTargetPositions.Add((position, j, distanceToObstacle));
+                        }
                     }
                 }
-            }
 
-            int currentLayer = _playerActorMovementController.GetCurrentLayerIndex();
-            int jumpTargetLayer = currentLayer;
-            if (validJumpTargetPositions.Count > 0)
-            {
-                // If there are valid jump target positions in different layers,
-                // only pick positions in the other layer
-                if (validJumpTargetPositions.Any(_ => _.layerIndex != currentLayer))
+                int currentLayer = jumpMovement.GetCurrentLayerIndex();
+                int jumpTargetLayer = currentLayer;
+                if (validJumpTargetPositions.Count > 0)
                 {
-                    validJumpTargetPositions = validJumpTargetPositions.Where(_ => _.layerIndex != currentLayer).ToList();
+                    // If there are valid jump target positions in different layers,
+                    // only pick positions in the other layer
+                    if (validJumpTargetPositions.Any(_ => _.layerIndex != currentLayer))
+                    {
+                        validJumpTargetPositions = validJumpTargetPositions.Where(_ => _.layerIndex != currentLayer).ToList();
+                    }
+
+                    // Pick a position that is farthest from obstacles
+                    int maxDistanceToObstacle = validJumpTargetPositions.Max(_ => _.distanceToObstacle);
+                    (jumpTargetPosition, jumpTargetLayer, _) = validJumpTargetPositions
+                        .First(_ => _.distanceToObstacle == maxDistanceToObstacle);
+                }
+                else
+                {
+                    jumpTargetPosition = currentPosition;
                 }
 
-                // Pick a position that is farthest from obstacles
-                int maxDistanceToObstacle = validJumpTargetPositions.Max(_ => _.distanceToObstacle);
-                (jumpTargetPosition, jumpTargetLayer, _) = validJumpTargetPositions
-                    .First(_ => _.distanceToObstacle == maxDistanceToObstacle);
+                jumpAction.PerformAction(ActorConstants.ActionToNameMap[ActorActionType.Jump],
+                     overwrite: true, loopCount: 1);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(0.7f);
+                if (!IsCurrentJump())
+                    yield break;
+
+                float xzOffset = Vector2.Distance(
+                    new Vector2(jumpTargetPosition.Value.x, jumpTargetPosition.Value.z),
+                    new Vector2(currentPosition.x, currentPosition.z));
+                float startingYPosition = currentPosition.y;
+                float yOffset = jumpTargetPosition.Value.y - currentPosition.y;
+
+                yield return RunInteractionAsync(CoreAnimation.EnumerateValueAsync(0f, 1f, 1.1f, AnimationCurveType.Sine,
+                    value =>
+                    {
+                        if (!IsCurrentJump())
+                            return;
+                        Vector3 calculatedPosition = currentPosition + jumpDirection * (xzOffset * value);
+                        calculatedPosition.y = startingYPosition + (0.5f - MathF.Abs(value - 0.5f)) * JUMP_HEIGHT + yOffset * value;
+                        jumpEntity.Transform.Position = calculatedPosition;
+#if PAL3A
+                        // Native special0 flight (and its landing position) writes
+                        // logicalY0; crouch/setup above must retain the prior value.
+                        NativeMainActorPoseState.Process.SetLogicalY(jumpActorId, 0f);
+#endif
+                    }), () => !IsCurrentJump());
+                if (!IsCurrentJump())
+                    yield break;
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(0.7f);
+                if (!IsCurrentJump())
+                    yield break;
+
+#if PAL3A
+                // Native flag3 IsOver writes logicalY0 again after landing hold;
+                // this is separate from the final flight callback.
+                NativeMainActorPoseState.Process.SetLogicalY(jumpActorId, 0f);
+#endif
+                jumpMovement.SetNavLayer(jumpTargetLayer);
+
+                PlayerActorTilePositionChanged(jumpTargetLayer,
+                    tilemap.GetTilePosition(jumpTargetPosition.Value, jumpTargetLayer), false);
+
+                if (IsCurrentJump())
+                    _gameStateManager.TryGoToState(GameState.Gameplay);
             }
-            else
-            {
-                jumpTargetPosition = currentPosition;
-            }
-
-            _playerActorActionController.PerformAction(ActorConstants.ActionToNameMap[ActorActionType.Jump],
-                 overwrite: true, loopCount: 1);
-            yield return CoroutineYieldInstruction.WaitForGameSeconds(0.7f);
-
-            float xzOffset = Vector2.Distance(
-                new Vector2(jumpTargetPosition.Value.x, jumpTargetPosition.Value.z),
-                new Vector2(currentPosition.x, currentPosition.z));
-            float startingYPosition = currentPosition.y;
-            float yOffset = jumpTargetPosition.Value.y - currentPosition.y;
-
-            yield return CoreAnimation.EnumerateValueAsync(0f, 1f, 1.1f, AnimationCurveType.Sine,
-                value =>
-                {
-                    Vector3 calculatedPosition = currentPosition + jumpDirection * (xzOffset * value);
-                    calculatedPosition.y = startingYPosition + (0.5f - MathF.Abs(value - 0.5f)) * JUMP_HEIGHT + yOffset * value;
-                    _playerActorGameEntity.Transform.Position = calculatedPosition;
-                });
-            yield return CoroutineYieldInstruction.WaitForGameSeconds(0.7f);
-
-            _playerActorMovementController.SetNavLayer(jumpTargetLayer);
-
-            PlayerActorTilePositionChanged(jumpTargetLayer,
-                tilemap.GetTilePosition(jumpTargetPosition.Value, jumpTargetLayer), false);
-
-            _gameStateManager.TryGoToState(GameState.Gameplay);
         }
+
     }
 }

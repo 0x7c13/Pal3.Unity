@@ -23,9 +23,12 @@ namespace Pal3.Game.Script
     using Patcher;
     using Waiter;
 
-    public sealed class ScriptManager : IDisposable,
+    public sealed partial class ScriptManager : IDisposable,
         ICommandExecutor<ScriptExecuteCommand>,
         ICommandExecutor<ResetGameStateCommand>
+#if PAL3A
+        , ICommandExecutor<SceneLeavingCurrentSceneNotification>
+#endif
     {
         private readonly ISceCommandParser _sceCommandParser;
         private readonly IPalScriptPatcher _scriptPatcher;
@@ -37,9 +40,9 @@ namespace Pal3.Game.Script
         private SceFile _currentSceFile;
         private string _currentSceneScriptFile;
 
-        private readonly Queue<PalScriptRunner> _pendingScripts = new ();
-        private readonly List<PalScriptRunner> _runningScripts = new ();
-        private readonly List<PalScriptRunner> _finishedScripts = new ();
+        private readonly Queue<PalScriptRunner> _pendingScripts = new();
+        private readonly List<PalScriptRunner> _runningScripts = new();
+        private readonly List<PalScriptRunner> _finishedScripts = new();
 
         private bool _pendingSceneScriptExecution = false;
         private PalScriptRunner _executingScript;
@@ -129,7 +132,8 @@ namespace Pal3.Game.Script
         internal bool TryAddScript(uint scriptId, bool isWorldMapScript, out PalScriptRunner scriptRunner)
         {
             scriptRunner = null;
-            if (scriptId == ScriptConstants.InvalidScriptId) return false;
+            if (scriptId == ScriptConstants.InvalidScriptId)
+                return false;
 
             PalScriptType type = isWorldMapScript ? PalScriptType.WorldMap : GetSystemOrSceneScriptType(scriptId);
             SceFile file = type switch
@@ -194,7 +198,10 @@ namespace Pal3.Game.Script
             var previousCommand = _executingCommand;
             _executingScript = script;
             _executingCommand = command;
-            try { _userVariableStore.ExecuteInScope(script.Variables, command, _executeCommand); }
+            try
+            {
+                _userVariableStore.ExecuteInScope(script.Variables, command, _executeCommand);
+            }
             finally
             {
                 _executingScript = previous;
@@ -207,60 +214,85 @@ namespace Pal3.Game.Script
             if (SuspendUpdates?.Invoke() == true)
                 return;
 
-            // A previous update may have been interrupted by a command/notification
-            // exception. Completed runners still in the running list are collected
-            // again below; never carry over a partially processed completion batch.
-            _finishedScripts.Clear();
-            while (_pendingScripts.Count > 0)
+#if PAL3A
+            NativeFrameUpdate previousNativeFrame = _nativeFrameUpdate;
+            var frame = new NativeFrameUpdate();
+            _nativeFrameUpdate = frame;
+            try
             {
-                _runningScripts.Insert(0, _pendingScripts.Dequeue());
-            }
-
-            if (_runningScripts.Count == 0) return;
-
-            int generation = _generation;
-            for (int i = 0; i < _runningScripts.Count; i++)
-            {
-                PalScriptRunner script = _runningScripts[i];
-                bool running = script.Update(deltaTime);
-                // A command can remove and dispose runners during this update.
-                if (generation != _generation) return;
-                if (!running)
-                {
-                    _finishedScripts.Add(script);
-                }
-                if (SuspendUpdates?.Invoke() == true)
-                {
-                    // Completed runners remain in _runningScripts. Deliver their
-                    // notifications and the pending scene-script flush after combat.
-                    _finishedScripts.Clear();
+#endif
+                // Recover a completion batch interrupted by a previous exception.
+                _finishedScripts.Clear();
+                while (_pendingScripts.Count > 0)
+                    _runningScripts.Insert(0, _pendingScripts.Dequeue());
+                if (_runningScripts.Count == 0)
                     return;
-                }
-            }
 
+                int generation = _generation;
+                // RunScript appends new instances for the next update. A native
+                // frame transition finishes this original pool snapshot only.
+                PalScriptRunner[] snapshot = _runningScripts.ToArray();
+                foreach (PalScriptRunner script in snapshot)
+                {
+                    bool running = script.Update(deltaTime);
+                    if (generation != _generation)
+                        return;
+                    if (!running)
+                        _finishedScripts.Add(script);
+#if PAL3A
+                    bool nativeFrame = frame.OwnsFrame?.Invoke() == true;
+                    if (nativeFrame && !RetireFinishedScripts(generation))
+                        return;
+                    if (SuspendUpdates?.Invoke() == true && frame.OwnsFrame?.Invoke() != true)
+#elif PAL3
+                if (SuspendUpdates?.Invoke() == true)
+#endif
+                    {
+                        // Combat still defers completion notifications and the
+                        // pending scene-script flush until its own state ends.
+                        _finishedScripts.Clear();
+                        return;
+                    }
+                }
+                if (!RetireFinishedScripts(generation))
+                    return;
+
+#if PAL3A
+                // Native frame entry does not recursively execute scripts added
+                // after the snapshot, or release unrelated suspended scripts.
+                if (frame.OwnsFrame?.Invoke() == true)
+                    return;
+#endif
+                if (_pendingSceneScriptExecution)
+                {
+                    _pendingSceneScriptExecution = false;
+                    Update(0f);
+                }
+#if PAL3A
+            }
+            finally
+            {
+                _nativeFrameUpdate = previousNativeFrame;
+            }
+#endif
+        }
+
+        private bool RetireFinishedScripts(int generation)
+        {
             for (int i = 0; i < _finishedScripts.Count; i++)
             {
                 PalScriptRunner finishedScript = _finishedScripts[i];
                 _runningScripts.Remove(finishedScript);
                 DisposeRunner(finishedScript);
-
                 EngineLogger.Log($"Script [{finishedScript.ScriptId} " +
-                          $"{finishedScript.ScriptDescription}] finished running");
+                    $"{finishedScript.ScriptDescription}] finished running");
                 _executeCommand(new ScriptFinishedRunningNotification(
-                    finishedScript.ScriptId,
-                    finishedScript.ScriptType, runner: finishedScript));
-                if (generation != _generation) return;
+                    finishedScript.ScriptId, finishedScript.ScriptType, runner: finishedScript));
+                if (generation != _generation)
+                    return false;
             }
-
             _finishedScripts.Clear();
-
-            // Scene script can be added during above script execution.
-            // Call update again to trigger the execution of the scene script.
-            if (_pendingSceneScriptExecution)
-            {
-                _pendingSceneScriptExecution = false;
-                Update(0f);
-            }
+            return true;
         }
 
         public bool TryAddSceneScript(SceFile sceFile, string sceneScriptDescription, out uint sceneScriptId,
@@ -318,16 +350,20 @@ namespace Pal3.Game.Script
         {
             if (TryAddScript((uint)command.ScriptId, false, out PalScriptRunner child))
             {
-                #if PAL3A
+#if PAL3A
                 // Only the command decoded by this runner is a synchronous call.
                 // Object interactions may dispatch another 16 during command 124.
                 if (ReferenceEquals(command, _executingCommand))
+                {
+                    if (_executingScript != null && NativeInteractions.ContainsScript(_executingScript))
+                        NativeInteractions.Register(null, child);
                     _executingScript?.WaitForCalledScript(child);
-                #endif
+                }
+#endif
             }
             else
             {
-                _executeCommand(new ScriptFailedToRunNotification((uint) command.ScriptId));
+                _executeCommand(new ScriptFailedToRunNotification((uint)command.ScriptId));
             }
         }
 

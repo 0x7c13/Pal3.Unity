@@ -14,6 +14,7 @@ namespace Pal3.Game.Scene
     using Actor.Controllers;
     using Command;
     using Command.Extensions;
+    using Camera;
     using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
@@ -46,7 +47,7 @@ namespace Pal3.Game.Scene
     using UnityEngine.Rendering.Universal;
     using Color = Core.Primitives.Color;
 
-    public sealed class GameScene : SceneBase,
+    public sealed partial class GameScene : SceneBase,
         ICommandExecutor<SceneActivateObjectCommand>,
         ICommandExecutor<SceneRefreshAntiqueDisplayCommand>,
         ICommandExecutor<SceneEnablePlaneFogCommand>,
@@ -56,11 +57,11 @@ namespace Pal3.Game.Scene
 #if PAL3
         ICommandExecutor<SceneInitDivineTreeFlowerCommand>,
 #endif
-        #if PAL3A
+#if PAL3A
         ICommandExecutor<FengYaSongCommand>,
         ICommandExecutor<SceneCloseDoorCommand>,
         ICommandExecutor<SceneEnableFogCommand>,
-        #endif
+#endif
         ICommandExecutor<ActorActivateCommand>,
         ICommandExecutor<ActorLookAtActorCommand>
     {
@@ -77,7 +78,7 @@ namespace Pal3.Game.Scene
         private ParticleNode _waterMagic;
 
         private Light _mainLight;
-        private readonly Dictionary<int, Light> _fireLights = new();
+        private readonly Dictionary<SceneObject, Light> _fireLights = new();
         private readonly Light[] _shadowedFires = new Light[SettingsBase.MaximumFireShadowBudget];
         private readonly Light[] _shadowCandidates = new Light[SettingsBase.MaximumFireShadowBudget];
         private readonly float[] _shadowCandidateScores = new float[SettingsBase.MaximumFireShadowBudget];
@@ -92,10 +93,11 @@ namespace Pal3.Game.Scene
         private bool _enhancedFire;
         private float _nextFireUpdate;
 
-        private readonly List<IGameEntity> _navMeshEntities = new ();
+        private readonly List<IGameEntity> _navMeshEntities = new();
 
-        private readonly HashSet<int> _activatedSceneObjects = new ();
-        private readonly Dictionary<int, IGameEntity> _actorEntities = new ();
+        private readonly HashSet<int> _activatedSceneObjects = new();
+        private readonly HashSet<SceneObject> _activatedSceneObjectAllocations = new();
+        private readonly Dictionary<int, IGameEntity> _actorEntities = new();
 
         private HashSet<int> _sceneObjectIdsToNotLoadFromSaveState;
 
@@ -103,6 +105,16 @@ namespace Pal3.Game.Scene
         private ISceneObjectFactory _sceneObjectFactory;
         private SceneStateManager _sceneStateManager;
         private bool _usesToonRendering;
+#if PAL3A
+        private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
+        private SceneObject _nativeDoorControlSource;
+
+        internal bool CanInitializeNativeObjectOwnership
+        {
+            get; private set;
+        }
+
+#endif
         private IGameEntity _cameraEntity;
         private SkyBoxRenderer _skyBoxRenderer;
         private IMaterialManager _materialManager;
@@ -114,13 +126,18 @@ namespace Pal3.Game.Scene
 
         protected override void OnDisableGameEntity()
         {
+#if PAL3A
+            CanInitializeNativeObjectOwnership = false;
+#endif
             SetLightingActive(false);
-            if (_lightingSettings != null) _lightingSettings.OnGameSettingsChanged -= OnLightingSettingsChanged;
+            if (_lightingSettings != null)
+                _lightingSettings.OnGameSettingsChanged -= OnLightingSettingsChanged;
 
             ScenePlaneFog.Clear();
 
             // Remove fog when scene is disabled
-            if (RenderSettings.fog) RenderSettings.fog = false;
+            if (RenderSettings.fog)
+                RenderSettings.fog = false;
 #if PAL3A
             Shader.SetGlobalFloat(FogReductionId, 0f);
 #endif
@@ -138,10 +155,29 @@ namespace Pal3.Game.Scene
                 navMeshEntity.Destroy();
             }
 
-            foreach (int sceneObjectId in _activatedSceneObjects)
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
+                if (_activatedSceneObjectAllocations.Contains(sceneObject))
+                    sceneObject.Deactivate();
+            _activatedSceneObjectAllocations.Clear();
+            _activatedSceneObjects.Clear();
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
-                SceneObjects[sceneObjectId].Deactivate();
+                sceneObject.DisposeScriptMovement();
+#if PAL3A
+                sceneObject.CancelNativeChestActions();
+                if (sceneObject is WaterSurfaceObject water)
+                    water.CancelNativeWaterActions();
+                if (sceneObject is DoorObject door)
+                    door.CancelNativeDoorActions();
+                if (sceneObject is RoadElevatorOrBlockerObject road)
+                    road.CancelNativeRoadActions();
+                if (sceneObject is ThreePhaseSwitchObject threePhaseSwitch)
+                    threePhaseSwitch.CancelNativeThreePhaseActions();
+#endif
             }
+#if PAL3A
+            SetNativeDoorPlayerControl(true);
+#endif
 
             foreach (KeyValuePair<int, IGameEntity> actor in _actorEntities)
             {
@@ -152,6 +188,9 @@ namespace Pal3.Game.Scene
             {
                 _skyBoxRenderer.Destroy();
             }
+            SceneObjectAllocations.Clear();
+            SceneObjects.Clear();
+            _fireLights.Clear();
         }
 
         public void Init(GameResourceProvider resourceProvider,
@@ -181,6 +220,9 @@ namespace Pal3.Game.Scene
 
         public void Load(ScnFile scnFile, IGameEntity parent)
         {
+#if PAL3A
+            CanInitializeNativeObjectOwnership = false;
+#endif
             _parent = parent;
 
             Stopwatch timer = Stopwatch.StartNew();
@@ -221,7 +263,47 @@ namespace Pal3.Game.Scene
             EngineLogger.Log($"Actors initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
 
+#if PAL3A
+            foreach (SceneObject chest in SceneObjectAllocations.Where(item => (int)item.ObjectInfo.Type is 26 or 41))
+                chest.PrepareNativeChest(this, _resourceProvider);
+            foreach (DoorObject door in SceneObjectAllocations.OfType<DoorObject>())
+                door.PrepareNativeAnimation(_resourceProvider);
+            foreach (RoadElevatorOrBlockerObject road in SceneObjectAllocations.OfType<RoadElevatorOrBlockerObject>())
+                road.PrepareNativeRoad(_resourceProvider);
+            foreach (var item in SceneObjectAllocations.OfType<NativeThreePhaseObject>())
+                item.PrepareNativeThreePhase(_resourceProvider);
+#endif
+#if PAL3A
+            foreach (WaterSurfaceObject water in SceneObjectAllocations.OfType<WaterSurfaceObject>())
+                BindWaterObject(water);
+#endif
             InitSceneObjects();
+#if PAL3A
+            CanInitializeNativeObjectOwnership = true;
+#endif
+            var ownership = ScriptObjectOwnership();
+            ownership?.EnsureSceneObjectOwnership(this);
+            foreach (StaticOrAnimatedObject animated in SceneObjectAllocations.OfType<StaticOrAnimatedObject>())
+                animated.CompleteNativeType17MapCreation();
+#if PAL3A
+            foreach (var bridge in SceneObjectAllocations.OfType<ThreePhaseBridgeObject>())
+                bridge.InitializeNativeStoredRect(this, ownership);
+#endif
+            BindCreatedPlatformObjects(ownership);
+            ApplyNativeObjectRecords(ownership);
+#if PAL3A
+            CaptureNativeWaterStates();
+#endif
+#if PAL3A
+            foreach (DoorObject door in SceneObjectAllocations.OfType<DoorObject>())
+                door.PersistNativeDoorState();
+            foreach (RoadElevatorOrBlockerObject road in SceneObjectAllocations.OfType<RoadElevatorOrBlockerObject>())
+                road.PersistNativeRoadState();
+            foreach (var source in GetSceneObjects().OfType<ThreePhaseSwitchObject>())
+                source.ApplyNativeThreePhasePostArchive(this);
+            foreach (var item in SceneObjectAllocations.OfType<NativeThreePhaseObject>())
+                item.PersistNativeThreePhaseState();
+#endif
             EngineLogger.Log($"Objects initialized in {timer.ElapsedMilliseconds} ms");
         }
 
@@ -235,21 +317,18 @@ namespace Pal3.Game.Scene
             return Tilemap;
         }
 
+        internal IEnumerable<SceneObject> GetSceneObjects() => SceneObjectAllocations;
+
+        internal bool ContainsNativeAllocation(SceneObject sceneObject) =>
+            sceneObject != null && SceneObjectAllocations.Exists(item => ReferenceEquals(item, sceneObject));
+
         public SceneObject GetSceneObject(int id)
         {
             return SceneObjects.GetValueOrDefault(id);
         }
 
-        internal byte GetScriptSwitchState(string sceneName, int objectId)
-        {
-            if (string.Equals(sceneName, ScnFile.SceneInfo.SceneName, StringComparison.OrdinalIgnoreCase))
-                return GetSceneObject(objectId)?.ObjectInfo.SwitchState ?? 0;
-
-            _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
-                sceneName, objectId, out SceneObjectStateOverride state);
-
-            return state?.SwitchState ?? FindObjectInRoom(sceneName, objectId)?.SwitchState ?? 0;
-        }
+        internal byte GetScriptSwitchState(string sceneName, int objectId) =>
+            GetCompatibleScriptSwitchState(sceneName, objectId);
 
         private ScnObjectInfo? FindObjectInRoom(string sceneName, int objectId)
         {
@@ -266,18 +345,8 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3A
-        internal bool TryGetScriptChestState(string sceneName, int objectId, out byte state)
-        {
-            state = 0;
-            if (FindObjectInRoom(sceneName, objectId) is not { Type: SceneObjectType.Chest or SceneObjectType.RareChest })
-                return false;
-
-            if (_sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
-                    sceneName, objectId, out SceneObjectStateOverride saved))
-                state = saved.ChestState.GetValueOrDefault();
-
-            return true;
-        }
+        internal bool TryGetScriptChestState(string sceneName, int objectId, out byte state) =>
+            TryGetCompatibleScriptChestState(sceneName, objectId, out state);
 #endif
 
         public HashSet<int> GetAllActivatedSceneObjects()
@@ -312,9 +381,8 @@ namespace Pal3.Game.Scene
 
         public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition)
         {
-            foreach (int objectId in _activatedSceneObjects)
+            foreach (SceneObject sceneObject in _activatedSceneObjectAllocations)
             {
-                SceneObject sceneObject = SceneObjects[objectId];
                 if (sceneObject.ObjectInfo.Type == SceneObjectType.JumpableArea &&
                     layerIndex == sceneObject.ObjectInfo.LayerIndex &&
                     sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y))
@@ -352,20 +420,21 @@ namespace Pal3.Game.Scene
 
         private static bool HasOpaqueToonWater(ScnSceneInfo sceneInfo)
         {
-            #if PAL3
+#if PAL3
             return sceneInfo.Is("q17", "q17");
-            #elif PAL3A
+#elif PAL3A
             return sceneInfo.IsCity("m07") || sceneInfo.IsCity("m12");
-            #else
+#else
             return false;
-            #endif
+#endif
         }
 
         private void RenderSkyBox()
         {
-            if (ScnFile.SceneInfo.SkyBox == 0) return;
+            if (ScnFile.SceneInfo.SkyBox == 0)
+                return;
             _skyBoxRenderer = _cameraEntity.AddComponent<SkyBoxRenderer>();
-            ITexture2D[] skyBoxTextures = _resourceProvider.GetSkyBoxTextures((int) ScnFile.SceneInfo.SkyBox);
+            ITexture2D[] skyBoxTextures = _resourceProvider.GetSkyBoxTextures((int)ScnFile.SceneInfo.SkyBox);
             IMaterial skyboxMaterial = _materialManager.CreateSkyboxMaterial(
                 skyBoxTextures[0],
                 skyBoxTextures[1],
@@ -429,7 +498,8 @@ namespace Pal3.Game.Scene
                 _cameraLighting?.ClearScene(this);
                 ClearFireShadows();
             }
-            if (_mainLight == null) return;
+            if (_mainLight == null)
+                return;
 
             _mainLight.enabled = active;
             if (active)
@@ -439,12 +509,14 @@ namespace Pal3.Game.Scene
             }
             else
             {
-                if (RenderSettings.sun == _mainLight) RenderSettings.sun = null;
+                if (RenderSettings.sun == _mainLight)
+                    RenderSettings.sun = null;
             }
 
             foreach (Light light in _fireLights.Values)
             {
-                if (light != null) light.enabled = active;
+                if (light != null)
+                    light.enabled = active;
             }
 
             _nextFireUpdate = 0f;
@@ -458,9 +530,11 @@ namespace Pal3.Game.Scene
 
         private void LateUpdate()
         {
-            if (_mainLight == null || !_mainLight.enabled) return;
+            if (_mainLight == null || !_mainLight.enabled)
+                return;
             float now = Time.unscaledTime;
-            if (now < _nextFireUpdate) return;
+            if (now < _nextFireUpdate)
+                return;
             _nextFireUpdate = now + 0.2f;
 
             if (_lightingDirty)
@@ -481,8 +555,10 @@ namespace Pal3.Game.Scene
             bool fireShadows = _lightingSettings.ToonRealtimeShadows && _lightingSettings.ToonFireLighting &&
                                _lightingSettings.ToonFireShadows && _lightingSettings.ToonShadowStrength > 0f &&
                                _lightingSettings.ToonFireIntensityScale > 0f && _lightingSettings.ToonFireRangeScale > 0f;
-            if (fireShadows && _lightingSettings.ToonFireShadowBudget > 0) SelectFireShadows();
-            else ClearFireShadows();
+            if (fireShadows && _lightingSettings.ToonFireShadowBudget > 0)
+                SelectFireShadows();
+            else
+                ClearFireShadows();
         }
 
         private void SelectFireShadows()
@@ -497,7 +573,8 @@ namespace Pal3.Game.Scene
             Array.Fill(_shadowCandidateScores, float.PositiveInfinity);
             foreach (Light light in _fireLights.Values)
             {
-                if (light == null || !light.isActiveAndEnabled || light.intensity <= 0f) continue;
+                if (light == null || !light.isActiveAndEnabled || light.intensity <= 0f)
+                    continue;
 
                 Vector3 position = light.transform.position;
                 if (!IsFireInView(position, light.range) ||
@@ -509,12 +586,14 @@ namespace Pal3.Game.Scene
                 float depth = Vector3.Dot(toLight, forward);
                 float lateral = (toLight - depth * forward).sqrMagnitude;
                 float score = lateral / Mathf.Max(depth * depth, 1f) + Mathf.Abs(depth) * 0.005f;
-                if (Array.IndexOf(_shadowedFires, light) >= 0) score *= 0.8f;
+                if (Array.IndexOf(_shadowedFires, light) >= 0)
+                    score *= 0.8f;
 
                 // Keep the best candidates without allocating or sorting the whole light set.
                 for (int index = 0; index < budget; index++)
                 {
-                    if (score >= _shadowCandidateScores[index]) continue;
+                    if (score >= _shadowCandidateScores[index])
+                        continue;
                     for (int next = budget - 1; next > index; next--)
                     {
                         _shadowCandidates[next] = _shadowCandidates[next - 1];
@@ -543,7 +622,8 @@ namespace Pal3.Game.Scene
         {
             foreach (Plane plane in _fireFrustum)
             {
-                if (plane.GetDistanceToPoint(position) < -range) return false;
+                if (plane.GetDistanceToPoint(position) < -range)
+                    return false;
             }
             return true;
         }
@@ -552,16 +632,18 @@ namespace Pal3.Game.Scene
         {
             foreach (Light previous in _shadowedFires)
             {
-                if (previous != null) previous.shadows = LightShadows.None;
+                if (previous != null)
+                    previous.shadows = LightShadows.None;
             }
             Array.Clear(_shadowedFires, 0, _shadowedFires.Length);
         }
 
         private void InitSceneObjects()
         {
-            foreach (SceneObject sceneObject in SceneObjects.Values)
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
-                if (!_sceneObjectIdsToNotLoadFromSaveState.Contains(sceneObject.ObjectInfo.Id) &&
+                if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject) &&
+                    !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(sceneObject.ObjectInfo.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
                         ScnFile.SceneInfo.SceneName,
                         sceneObject.ObjectInfo.Id,
@@ -569,12 +651,12 @@ namespace Pal3.Game.Scene
                 {
                     if (state.IsActivated.Value)
                     {
-                        ActivateSceneObject(sceneObject.ObjectInfo.Id);
+                        ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                     }
                 }
                 else if (sceneObject.ObjectInfo.InitActive == 1)
                 {
-                    ActivateSceneObject(sceneObject.ObjectInfo.Id);
+                    ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                 }
             }
         }
@@ -587,28 +669,202 @@ namespace Pal3.Game.Scene
             }
         }
 
-        internal void RestoreObjectState(int id)
+        internal void RestoreObjectState(int id, bool restoreCheckpointObjects = false)
         {
             if (!SceneObjects.ContainsKey(id) || IgnoresSavedObjectState(id))
                 return;
 
-            ScnObjectInfo authored = ScnFile.ObjectInfos.Last(item => item.Id == id);
+            SceneObject previous = SceneObjects[id];
+            int allocationOrdinal = SceneObjectAllocations.FindIndex(item => ReferenceEquals(item, previous));
+            if (allocationOrdinal < 0)
+                throw new InvalidOperationException("A scene object is missing its native allocation.");
+            ScnObjectInfo authored = ScnFile.ObjectInfos[allocationOrdinal];
             _sceneStateManager.TryGetSceneObjectStateOverride(
                 ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, id, out SceneObjectStateOverride state);
-            ScnObjectInfo info = state?.ApplyOverrides(authored) ?? authored;
+#if PAL3A
+            if ((int)authored.Type == 53 && !restoreCheckpointObjects)
+                state = ReadWaterRestoreState(authored.Id, state);
+#endif
+            NativeScriptObjectRestore scriptRestore = NativeScriptObjectRestore.Create(authored, state, _sceneStateManager.UseNativeType17);
+            ScnObjectInfo info = scriptRestore?.CreateInfo ?? state?.ApplyOverrides(authored) ?? authored;
 
-            SceneObject restored = _sceneObjectFactory.Create(info, ScnFile.SceneInfo);
-            RestoreMechanismState(restored, authored, state);
-            DeactivateSceneObject(id);
-            SceneObjects[id] = restored;
-            if (state?.IsActivated ?? info.InitActive == 1)
-                ActivateSceneObject(id);
+            SceneObject restored = CreateSceneObjectAllocation(info);
+            restored.ScriptMovementRestore = scriptRestore;
+            if (restored is StaticOrAnimatedObject restoredType17)
+            {
+                restoredType17.PrepareNativeType17(_resourceProvider, _sceneStateManager.UseNativeType17);
+                restoredType17.CompleteNativeType17MapCreation();
+            }
+#if PAL3A
+            if ((int)restored.ObjectInfo.Type is 26 or 41)
+                restored.PrepareNativeChest(this, _resourceProvider);
+            if (restored is WaterSurfaceObject restoredWater)
+                BindWaterObject(restoredWater);
+            if (restored is NativeThreePhaseObject threePhase)
+            {
+                threePhase.BindNativeThreePhase(_sceneStateManager.NativeThreePhase, allocationOrdinal);
+                threePhase.PrepareNativeThreePhase(_resourceProvider);
+            }
+            if (restored is DoorObject preparedDoor)
+                preparedDoor.PrepareNativeAnimation(_resourceProvider);
+            if (restored is RoadElevatorOrBlockerObject preparedRoad)
+                preparedRoad.PrepareNativeRoad(_resourceProvider);
+#endif
+            RestoreMechanismState(restored, authored, scriptRestore != null ? null : state);
+#if PAL3A
+            // Rebuilding an allocation reuses its created ownership grid.
+            // Reproduce the post-Fill byte before any typed record is copied;
+            // typed OnLoad remains free to restore0/1/255 afterwards.
+            if ((int)restored.ObjectInfo.Type is 26 or 41 && Tilemap != null &&
+                restored.ObjectInfo.LayerIndex < Tilemap.GetLayerCount())
+                restored.CompleteNativeChestMapCreation();
+            previous.CancelNativeChestActions();
+            if (previous is WaterSurfaceObject previousWater)
+                previousWater.CancelNativeWaterActions();
+            if (previous is ThreePhaseSwitchObject previousSwitch)
+            {
+                previousSwitch.CancelNativeThreePhaseActions();
+                if (ReferenceEquals(_nativeDoorControlSource, previousSwitch))
+                    SetNativeMechanismPlayerControl(true);
+            }
+            if (previous is RoadElevatorOrBlockerObject previousRoad)
+                previousRoad.CancelNativeRoadActions();
+            if (previous is DoorObject previousDoor)
+            {
+                previousDoor.CancelNativeDoorActions();
+                if (ReferenceEquals(_nativeDoorControlSource, previousDoor))
+                    SetNativeDoorPlayerControl(true);
+            }
+#endif
+            previous.DisposeScriptMovement();
+            DeactivateSceneObjectAllocation(previous);
+            if (!ReplaceSceneObjectAllocation(previous, restored))
+                throw new InvalidOperationException("The scene object allocation changed during restore.");
+            bool active = scriptRestore != null ? authored.InitActive == 1 : state?.IsActivated ?? info.InitActive == 1;
+            if (active)
+                ActivateSceneObjectAllocation(restored, restoreRuntimePose: false);
+            ApplyNativeObjectRecord(restored, ScriptObjectOwnership());
         }
 
-        public void ActivateSceneObject(int id)
+        private void ApplyNativeObjectRecords(GameSystems.Minimap.MinimapManager ownership)
         {
-            if (_activatedSceneObjects.Contains(id)) return;
-            SceneObject sceneObject = SceneObjects[id];
+            // Per-allocation remake metadata was attached during Create. This
+            // is not the original archive's ordered-record/first-ID consumer.
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
+                ApplyNativeObjectRecord(sceneObject, ownership);
+        }
+
+        private void ApplyNativeObjectRecord(SceneObject sceneObject, GameSystems.Minimap.MinimapManager ownership)
+        {
+            if (sceneObject.ScriptMovementRestore is not { } restore)
+                return;
+#if PAL3A
+            if (!restore.IgnoreSavedRecord && sceneObject is WaterSurfaceObject water &&
+                restore.SavedState.NativeWaterRecord != null)
+            {
+                water.RestoreNativeWaterRecord(restore.SavedState.NativeWaterRecord);
+                if (water.ObjectInfo.InitActive != 0 && !water.IsActivated)
+                    ActivateSceneObjectAllocation(water, restoreRuntimePose: true);
+                else if (water.ObjectInfo.InitActive == 0 && water.IsActivated)
+                    DeactivateSceneObjectAllocation(water);
+                return;
+            }
+            if (sceneObject.UsesNativeChest && restore.SavedState.NativeChestRecord != null)
+            {
+                // Suppress observation-driven repaint across the whole native
+                // record copy. Only the typed OnLoad Fill(false) may write.
+                int objectId = sceneObject.ObjectInfo.Id;
+                ownership?.BeginNativeObjectPoseUpdate(this, objectId);
+                try
+                {
+                    sceneObject.ApplyScriptMovementRestore();
+                    sceneObject.CompleteNativeChestRestore(this, ownership);
+                    if (sceneObject.ObjectInfo.InitActive != 0 && !sceneObject.IsActivated)
+                        ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: true);
+                    else if (sceneObject.ObjectInfo.InitActive == 0 && sceneObject.IsActivated)
+                        DeactivateSceneObjectAllocation(sceneObject);
+                }
+                finally
+                {
+                    ownership?.EndNativeObjectPoseUpdate(this, objectId);
+                }
+                return;
+            }
+#endif
+            object preCopyToken = null;
+#if PAL3A
+            if (!restore.IgnoreSavedRecord && restore.ClearBeforeRecordCopy)
+                preCopyToken = ownership?.CaptureScriptObjectRestore(this, sceneObject.ObjectInfo.Id,
+                    sceneObject.NativeMapLayer);
+#endif
+#if PAL3A
+            bool threePhase = !restore.IgnoreSavedRecord && sceneObject is NativeThreePhaseObject { IsNativeThreePhase: true };
+            if (threePhase)
+            {
+                ownership?.BeginNativeObjectPoseUpdate(this, sceneObject.ObjectInfo.Id);
+                if (sceneObject is ThreePhaseBridgeObject)
+                    ownership?.PrepareNativeThreePhaseRestore(this, sceneObject.ObjectInfo.Id);
+            }
+#endif
+            sceneObject.ApplyScriptMovementRestore();
+#if PAL3A
+            if (!restore.IgnoreSavedRecord && sceneObject is DoorObject door)
+                door.RestoreNativeDoorState(restore.SavedState);
+#endif
+#if PAL3A
+            if (threePhase)
+            {
+                ((NativeThreePhaseObject)sceneObject).RestoreNativeThreePhaseRecord(restore.SavedState);
+                if (sceneObject is ThreePhaseBridgeObject bridge)
+                    bridge.WriteNativeThreePhaseFootprint(this, ownership);
+                ownership?.EndNativeObjectPoseUpdate(this, sceneObject.ObjectInfo.Id);
+            }
+            else if (!restore.IgnoreSavedRecord && sceneObject is RoadElevatorOrBlockerObject road)
+                road.ReplayNativeRoadRestore(this, ownership, restore.SavedState);
+            else
+#endif
+                ReplayScriptObjectRestore(sceneObject, ownership, preCopyToken);
+#if PAL3
+            if (!restore.IgnoreSavedRecord && sceneObject is StaticOrAnimatedObject animated)
+                animated.RestoreStoryAnimation(restore.SavedState.StoryAnimationStarted == true);
+#endif
+            if (restore.IgnoreSavedRecord || restore.SavedState.IsActivated is not { } active)
+                return;
+            if (active && !sceneObject.IsActivated)
+                ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: true);
+            else if (!active && sceneObject.IsActivated)
+                DeactivateSceneObjectAllocation(sceneObject);
+            ownership?.ReplayScriptObjectRestore(this, sceneObject.ObjectInfo.Id,
+                GameSystems.Minimap.NativeObjectRestorePlacement.RetainCreated);
+        }
+
+        private void BindCreatedPlatformObjects(GameSystems.Minimap.MinimapManager ownership)
+        {
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
+            {
+#if PAL3
+                if (sceneObject is LiftingPlatformObject platform)
+                    platform.BindCreatedCarriedObject(this, ownership);
+#elif PAL3A
+                if (sceneObject is LiftingPlatformObject platform)
+                    platform.BindCreatedNativeObjects(this, ownership);
+                else if (sceneObject is DoorObject door)
+                    door.BindCreatedNativeDoor(this);
+#endif
+            }
+        }
+
+        public void ActivateSceneObject(int id) => ActivateSceneObjectCore(id, restoreRuntimePose: false);
+
+        private void ActivateSceneObjectCore(int id, bool restoreRuntimePose) =>
+            ActivateSceneObjectAllocation(SceneObjects[id], restoreRuntimePose);
+
+        private void ActivateSceneObjectAllocation(SceneObject sceneObject, bool restoreRuntimePose)
+        {
+            if (!ContainsNativeAllocation(sceneObject) || _activatedSceneObjectAllocations.Contains(sceneObject))
+                return;
+            bool wasActive = sceneObject.IsActivated;
+            SceneObject.RuntimePose? retained = restoreRuntimePose && !wasActive ? sceneObject.RetainedRuntimePose : null;
 
             Color tintColor = Color.White;
             if (IsNightScene())
@@ -619,12 +875,23 @@ namespace Pal3.Game.Scene
             IGameEntity sceneObjectGameEntity;
             try
             {
-                sceneObjectGameEntity = sceneObject.Activate(_resourceProvider, tintColor);
+                sceneObjectGameEntity = restoreRuntimePose
+                    ? sceneObject.ActivateForDisplay(_resourceProvider, tintColor)
+                    : sceneObject.Activate(_resourceProvider, tintColor);
             }
             finally
             {
                 // Scene disposal must also own an object whose activation threw.
                 sceneObject.GetGameEntity()?.SetParent(_parent, worldPositionStays: false);
+            }
+
+            // A visibility toggle does not reapply a subclass's initial state
+            // offset (for example, a lifted platform). Explicit model/state
+            // rebuilds use the other activation path and keep their own result.
+            if (retained is { } pose && sceneObject.IsActivated && !sceneObjectGameEntity.IsNullOrDisposed() &&
+                string.Equals(pose.ModelPath, sceneObject.ModelFileVirtualPath, StringComparison.OrdinalIgnoreCase))
+            {
+                sceneObjectGameEntity.Transform.SetPositionAndRotation(pose.Position, pose.Rotation);
             }
 
             if (_usesToonRendering)
@@ -637,20 +904,32 @@ namespace Pal3.Game.Scene
                     var parent = (Transform)fireEffect.EffectGameEntity.Transform.NativeObject;
                     var light = ToonLighting.CreateFireFill(parent, yOffset, _enhancedFire, _isIndoors, _lightingSettings);
                     light.enabled = _mainLight.enabled;
-                    _fireLights.Add(id, light);
+                    _fireLights.Add(sceneObject, light);
                     _nextFireUpdate = 0f;
                 }
             }
 
-            _activatedSceneObjects.Add(sceneObject.ObjectInfo.Id);
+            _activatedSceneObjectAllocations.Add(sceneObject);
+            if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
+                _activatedSceneObjects.Add(sceneObject.ObjectInfo.Id);
         }
 
         public void DeactivateSceneObject(int id)
         {
-            if (!_activatedSceneObjects.Contains(id)) return;
-            _activatedSceneObjects.Remove(id);
+            if (SceneObjects.TryGetValue(id, out SceneObject sceneObject))
+                DeactivateSceneObjectAllocation(sceneObject);
+        }
 
-            if (_fireLights.Remove(id, out Light light))
+        private void DeactivateSceneObjectAllocation(SceneObject sceneObject)
+        {
+            if (!_activatedSceneObjectAllocations.Remove(sceneObject))
+            {
+                return;
+            }
+            if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
+                _activatedSceneObjects.Remove(sceneObject.ObjectInfo.Id);
+
+            if (_fireLights.Remove(sceneObject, out Light light))
             {
                 if (light != null)
                 {
@@ -660,12 +939,13 @@ namespace Pal3.Game.Scene
                 _nextFireUpdate = 0f;
             }
 
-            SceneObjects[id].Deactivate();
+            sceneObject.Deactivate();
         }
 
         private void CreateActorObject(GameActor actor, Color tintColor, Tilemap tileMap)
         {
-            if (_actorEntities.ContainsKey(actor.Id)) return;
+            if (_actorEntities.ContainsKey(actor.Id))
+                return;
 
             IGameEntity actorGameEntity = ActorFactory.CreateActorGameEntity(_resourceProvider,
                 actor,
@@ -691,12 +971,14 @@ namespace Pal3.Game.Scene
             HashSet<Vector2Int> actorTiles = new HashSet<Vector2Int>();
             foreach ((int id, IGameEntity actor) in allActors)
             {
-                if (excludeActorIds.Contains(id)) continue;
+                if (excludeActorIds.Contains(id))
+                    continue;
                 if (actor.GetComponent<ActorController>().IsActive &&
                     !actor.GetComponent<ActorActionController>().AllowsActorOverlap)
                 {
                     ActorMovementController actorMovementController = actor.GetComponent<ActorMovementController>();
-                    if (actorMovementController.GetCurrentLayerIndex() != layerIndex) continue;
+                    if (actorMovementController.GetCurrentLayerIndex() != layerIndex)
+                        continue;
                     Vector2Int tilePosition = actorMovementController.GetTilePosition();
                     actorTiles.Add(tilePosition);
                 }
@@ -705,7 +987,8 @@ namespace Pal3.Game.Scene
             HashSet<Vector2Int> obstacles = new();
             foreach (Vector2Int actorTile in actorTiles)
             {
-                if (!Tilemap.IsTilePositionInsideTileMap(actorTile, layerIndex)) continue;
+                if (!Tilemap.IsTilePositionInsideTileMap(actorTile, layerIndex))
+                    continue;
 
                 obstacles.Add(actorTile);
 
@@ -751,28 +1034,38 @@ namespace Pal3.Game.Scene
 
         public void Execute(SceneActivateObjectCommand command)
         {
-            if (!SceneObjects.ContainsKey(command.ObjectId)) return;
+            SceneObject sceneObject = FindNativeQueryLive(unchecked((ushort)command.ObjectId));
+            if (sceneObject == null)
+                return;
+            int objectId = sceneObject.ObjectInfo.Id;
+            sceneObject.ObjectInfo.ScriptActivated = 1;
+            sceneObject.ObjectInfo.InitActive = unchecked((byte)command.IsActive);
 
-            if (command.IsActive == 1)
+            if (sceneObject.ObjectInfo.InitActive != 0)
             {
-                ActivateSceneObject(command.ObjectId);
+                ActivateSceneObjectCore(objectId, restoreRuntimePose: true);
             }
             else
             {
-                DeactivateSceneObject(command.ObjectId);
+                DeactivateSceneObject(objectId);
             }
 
             // Save the activation state since it is activated/de-activated by the script
             _sceneStateManager.Execute(new SceneSaveGlobalObjectActivationStateCommand(
                 ScnFile.SceneInfo.CityName,
                 ScnFile.SceneInfo.SceneName,
-                command.ObjectId,
-                command.IsActive == 1));
+                objectId,
+                sceneObject.ObjectInfo.InitActive != 0));
+#if PAL3A
+            if (sceneObject is WaterSurfaceObject water)
+                water.PersistNativeWaterState();
+#endif
         }
 
         public void Execute(ActorActivateCommand command)
         {
-            if (!_actorEntities.TryGetValue(command.ActorId, out IGameEntity actorGameEntity)) return;
+            if (!_actorEntities.TryGetValue(command.ActorId, out IGameEntity actorGameEntity))
+                return;
 
             bool active = command.IsActive == 1;
             actorGameEntity.GetComponent<ActorController>().IsActive = active;
@@ -784,7 +1077,8 @@ namespace Pal3.Game.Scene
         public void Execute(ActorLookAtActorCommand command)
         {
             if (!_actorEntities.ContainsKey(command.ActorId) ||
-                !_actorEntities.ContainsKey(command.LookAtActorId)) return;
+                !_actorEntities.ContainsKey(command.LookAtActorId))
+                return;
 
             if (command.ActorId == command.LookAtActorId)
             {
@@ -971,6 +1265,40 @@ namespace Pal3.Game.Scene
 
         private void SetScriptDoorState(int objectId, bool open)
         {
+            if (SceneObjects.TryGetValue(objectId, out SceneObject type17Object) &&
+                type17Object is StaticOrAnimatedObject { UsesNativeType17: true } animated)
+            {
+                //187 is type14-only.87 works even while17 is hidden, and waits
+                // on its original reverse state query, not model completion.
+                if (open)
+                {
+                    animated.OpenNativeType17ScriptAnimation();
+                    ServiceLocator.Instance.Get<Script.ScriptManager>().ExecutingScript?.Execute(
+                        new ScriptRunnerAddWaiterRequest(new Script.Waiter.WaitForNativeObjectPoll(() =>
+                            SceneObjects.GetValueOrDefault(objectId) == animated && animated.NativeType17Record.SubState == 0)));
+                }
+                return;
+            }
+#if PAL3A
+            if (!SceneObjects.TryGetValue(objectId, out SceneObject nativeObject))
+                return;
+            if (!open && (nativeObject is not DoorObject || nativeObject.ModelType != SceneObjectModelType.CvdModel))
+                return;
+            nativeObject.PrepareNativeAnimation(_resourceProvider);
+            if (open)
+            {
+                nativeObject.OpenNativeScriptAnimation();
+                if (nativeObject is DoorObject nativeDoor)
+                    nativeDoor.PersistNativeDoorState();
+                else if (nativeObject is RoadElevatorOrBlockerObject nativeRoad)
+                    nativeRoad.PersistNativeRoadAnimationState();
+                ServiceLocator.Instance.Get<Script.ScriptManager>().ExecutingScript?.Execute(
+                    new ScriptRunnerAddWaiterRequest(new Script.Waiter.WaitForNativeObjectPoll(() =>
+                        SceneObjects.GetValueOrDefault(objectId) == nativeObject && nativeObject.ScriptMovementSpecialState == 0)));
+            }
+            else
+                nativeObject.ResetNativeAnimation(completedPose: false);
+#elif PAL3
             if (!_activatedSceneObjects.Contains(objectId))
             {
                 EngineLogger.LogError($"Scene object not found or not activated yet: {objectId}");
@@ -993,58 +1321,191 @@ namespace Pal3.Game.Scene
                     model.SetCurrentTime(0f);
                 }
             }
+#endif
         }
+
+#if PAL3A
+        internal void SetNativeDoorPlayerControl(bool enabled, DoorObject source = null) =>
+            SetNativeMechanismPlayerControl(enabled, source);
+
+        internal void SetNativeMechanismPlayerControl(bool enabled, SceneObject source = null)
+        {
+            _nativeDoorControlSource = enabled ? null : source;
+            var player = ServiceLocator.GetExisting<PlayerActorManager>();
+            if (enabled)
+                player?.RemoveControlLocker(_nativeDoorControlOwner);
+            else
+                player?.AddControlLocker(_nativeDoorControlOwner);
+        }
+
+        internal void SetNativeDoorActivation(DoorObject door, bool active)
+        {
+            if (!ContainsNativeAllocation(door))
+                return;
+            door.ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            if (active)
+                ActivateSceneObjectAllocation(door, restoreRuntimePose: true);
+            else
+                DeactivateSceneObjectAllocation(door);
+            // This is native Info.active, not a script85 ScriptActivated write.
+            _sceneStateManager.Execute(new SceneSaveGlobalObjectActivationStateCommand(
+                ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, door.ObjectInfo.Id, active));
+        }
+#endif
 
         public void Execute(SceneMoveObjectCommand command)
         {
-            if (_activatedSceneObjects.Contains(command.ObjectId))
+            if (SceneObjects.TryGetValue(command.ObjectId, out SceneObject sceneObject))
             {
-                SceneObject sceneObject = SceneObjects[command.ObjectId];
-
                 GameBoxVector3 gameBoxPositionOffset = new(
                     command.GameBoxXOffset,
                     command.GameBoxYOffset,
                     command.GameBoxZOffset);
-
-                GameBoxVector3 originalPosition = ScnFile.ObjectInfos.First(_ => _.Id == command.ObjectId).GameBoxPosition;
-
-                // There are some objects that moved by scene scripts right after scene load which are persisted by
-                // SceneStateManager. Next time when the scene is loaded, SceneStateManager will set these objects to
-                // their final position. Thus we need to ignore these particular SceneMoveObject command issued by
-                // scene script. We are doing this by checking if the object current position is the same as the
-                // original position + SceneMoveObjectCommand offset.
-                // Example: The climbable object in PAL3 scene m08 3.
-                if (sceneObject.ObjectInfo.GameBoxPosition != originalPosition &&
-                    GameBoxVector3.Distance(originalPosition + gameBoxPositionOffset, sceneObject.ObjectInfo.GameBoxPosition) < 0.01f)
+                try
                 {
-                    // Don't do anything since this object has already been moved by the SceneStateManager
-                    EngineLogger.LogWarning($"Won't move object {command.ObjectId} since it has already been " +
-                                   "moved by the SceneStateManager on scene load");
+                    sceneObject.EnqueueScriptMovement(gameBoxPositionOffset.ToUnityPosition(), command.Duration, clear =>
+                    {
+                        var ownership = ScriptObjectOwnership();
+                        if (clear)
+                            ownership?.BeginScriptObjectMovement(this, command.ObjectId);
+                        else
+                        {
+                            ownership?.EndScriptObjectMovement(this, command.ObjectId);
+#if PAL3A
+                            if (sceneObject is ThreePhaseBridgeObject nativeBridge)
+                            {
+                                nativeBridge.InitializeNativeStoredRect(this, ownership);
+                                nativeBridge.PersistNativeThreePhaseState();
+                            }
+#endif
+                        }
+                    }, _ => _sceneStateManager.SetScriptObjectMovement(ScnFile.SceneInfo, command.ObjectId,
+                        sceneObject.ObjectInfo.ScriptMoved, sceneObject.ObjectInfo.GameBoxPosition,
+                        IsScriptMovedObjectArchiveEligible(sceneObject)));
+                }
+                catch (ArgumentException exception)
+                {
+                    EngineLogger.LogWarning($"Rejected object movement {command.ObjectId}: {exception.Message}");
                     return;
                 }
-
-                IGameEntity sceneObjectEntity = sceneObject.GetGameEntity();
-                Vector3 offset = gameBoxPositionOffset.ToUnityPosition();
-                Vector3 toPosition = sceneObjectEntity.Transform.Position + offset;
-                StartCoroutine(sceneObjectEntity.Transform.MoveAsync(toPosition, command.Duration));
-
-                // Save the new position since it is moved by the script
-                GameBoxVector3 toGameBoxPosition = toPosition.ToGameBoxPosition();
-                Pal3.Instance.Execute(
-                    new SceneSaveGlobalObjectPositionCommand(ScnFile.SceneInfo.CityName,
-                        ScnFile.SceneInfo.SceneName,
-                        command.ObjectId,
-                        toGameBoxPosition.X,
-                        toGameBoxPosition.Y,
-                        toGameBoxPosition.Z));
+                if (MarksScriptObjectMoved())
+                    sceneObject.ObjectInfo.ScriptMoved = 1;
+#if PAL3A
+                if (sceneObject is LiftingPlatformObject platform && sceneObject.ScriptMovementSpecialState is 0 or 2)
+                {
+                    sceneObject.ScriptMovementSpecialState = sceneObject.ScriptMovementSpecialState == 0 ? (byte)2 : (byte)0;
+                    sceneObject.ObjectInfo.IsNonBlocking = 1;
+                    platform.RuntimeNonBlocking = true;
+                    _sceneStateManager.SetLiftingPlatformNonBlocking(ScnFile.SceneInfo, command.ObjectId, true);
+                }
+                if (sceneObject is LiftingPlatformObject)
+                    _sceneStateManager.SetScriptObjectSpecialState(ScnFile.SceneInfo, command.ObjectId, sceneObject.ScriptMovementSpecialState);
+#endif
+                _sceneStateManager.SetScriptObjectMovement(ScnFile.SceneInfo, command.ObjectId, sceneObject.ObjectInfo.ScriptMoved,
+                    recordEligible: IsScriptMovedObjectArchiveEligible(sceneObject));
             }
             else
             {
-                EngineLogger.LogError($"Scene object not found or not activated yet: {command.ObjectId}");
+                EngineLogger.LogError($"Scene object not found: {command.ObjectId}");
             }
         }
 
-        #if PAL3A
+        private GameSystems.Minimap.MinimapManager ScriptObjectOwnership() =>
+            ServiceLocator.GetExisting<GameSystems.Minimap.MinimapManager>();
+
+        private void ReplayScriptObjectRestore(SceneObject sceneObject, GameSystems.Minimap.MinimapManager ownership,
+            object preCopyToken = null)
+        {
+            if (sceneObject.ScriptMovementRestore is not { } restore)
+                return;
+#if PAL3A
+            if (sceneObject is LiftingPlatformObject platform)
+            {
+                platform.ReplayNativePlatformRestore(this, ownership, restore, preCopyToken);
+                return;
+            }
+#endif
+            ownership?.ReplayScriptObjectRestore(this, sceneObject.ObjectInfo.Id, restore.Placement,
+                restore.PlacementPosition, restore.ClearBeforeRecordCopy);
+        }
+
+        private bool MarksScriptObjectMoved()
+        {
+#if PAL3
+            return !ScnFile.SceneInfo.Is("m08", "3") &&
+                !(ScnFile.SceneInfo.CityName.Equals("m15", StringComparison.OrdinalIgnoreCase) &&
+                    new[] { "A", "B", "C", "D", "A1", "B1", "C1", "D1" }.Contains(ScnFile.SceneInfo.SceneName, StringComparer.OrdinalIgnoreCase));
+#elif PAL3A
+            return true;
+#endif
+        }
+
+        private bool IsScriptMovedObjectArchiveEligible(SceneObject sceneObject)
+        {
+            if (_sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName,
+                    sceneObject.ObjectInfo.Id, out SceneObjectStateOverride saved) && saved.ScriptMovementRecordEligible == true)
+                return true;
+            if (sceneObject.ObjectInfo.ScriptMoved != 0)
+                return true;
+#if PAL3
+            if (sceneObject.ObjectInfo.ScriptActivated != 0 || saved?.IsActivated.HasValue == true)
+                return true;
+            return (int)sceneObject.ObjectInfo.Type switch
+            {
+                0 => ScnFile.SceneInfo.Is("m22", "4"),
+                1 or 2 or 3 or 13 or 14 or 15 or 18 or 21 or 25 or 27 or 42 or 43 => false,
+                17 => sceneObject.ObjectInfo.Parameters[1] == 1,
+                _ => true,
+            };
+#elif PAL3A
+            // Every valid A90 sets ScriptMoved before this query. Do not copy
+            // PAL3's ActiveChanged shortcut into the different A IfNeedSave.
+            return false;
+#endif
+        }
+
+        internal void CaptureNativeType17States()
+        {
+            foreach (StaticOrAnimatedObject animated in SceneObjectAllocations.OfType<StaticOrAnimatedObject>())
+                animated.CaptureNativeType17State();
+        }
+
+        internal void TickScriptObjectMovements(float deltaTime, double? nativeType17EngineDelta = null)
+        {
+            double engineDelta = nativeType17EngineDelta ?? ServiceLocator.Instance.GetAllRegisteredServices().OfType<CameraManager>()
+                .FirstOrDefault()?.NativeCvdFrameDelta ?? 0d;
+            foreach (SceneObject sceneObject in SceneObjectAllocations)
+            {
+#if PAL3A
+                if (sceneObject is WaterSurfaceObject water)
+                    water.TickNativeWaterActions(this, deltaTime);
+                sceneObject.TickNativeChestActions(deltaTime);
+                sceneObject.TickNativeChestModel(engineDelta);
+                if (sceneObject is DoorObject door)
+                    door.TickNativeDoorActions(this);
+                else if (sceneObject is RoadElevatorOrBlockerObject road)
+                    road.TickNativeRoadActions(this, deltaTime);
+                if (sceneObject is ThreePhaseSwitchObject threePhase)
+                    threePhase.TickNativeThreePhaseActions(this, deltaTime);
+                sceneObject.TickNativeAnimation(deltaTime);
+#endif
+                if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: true } animated)
+                    animated.TickNativeType17Model(engineDelta);
+                sceneObject.TickScriptMovement(deltaTime);
+                if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: true } nativeType17)
+                    nativeType17.TickNativeType17Body(deltaTime);
+#if PAL3A
+                sceneObject.TickNativeChestCommon(deltaTime);
+                sceneObject.TickNativeChestBody();
+                if (sceneObject is LiftingPlatformObject platform)
+                    platform.TickNativePlatform(this, deltaTime);
+#endif
+            }
+        }
+
+        internal void StartNativeObjectAction(IEnumerator action) => StartCoroutine(action);
+
+#if PAL3A
         public void Execute(SceneCloseDoorCommand command) => SetScriptDoorState(command.ObjectId, open: false);
 
         public void Execute(SceneEnableFogCommand command)
@@ -1118,6 +1579,6 @@ namespace Pal3.Game.Scene
                 }
             }
         }
-        #endif
+#endif
     }
 }

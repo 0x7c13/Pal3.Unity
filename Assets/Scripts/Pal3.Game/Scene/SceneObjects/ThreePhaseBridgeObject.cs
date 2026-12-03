@@ -26,7 +26,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Vector3 = UnityEngine.Vector3;
 
     [ScnSceneObject(SceneObjectType.ThreePhaseBridge)]
-    public sealed class ThreePhaseBridgeObject : SceneObject,
+    public sealed partial class ThreePhaseBridgeObject : NativeThreePhaseObject,
         ICommandExecutor<ThreePhaseSwitchStateChangedNotification>
     {
         private const float BRIDGE_ANIMATION_DURATION = 2f;
@@ -63,6 +63,12 @@ namespace Pal3.Game.Scene.SceneObjects
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
+            if (IsNativeThreePhase)
+            {
+                ActivateNativeThreePhaseStanding(sceneObjectGameEntity);
+                return sceneObjectGameEntity;
+            }
+
             Bounds bounds = GetMeshBounds();
 
             // Parameters[5] == 1 means not walkable
@@ -85,10 +91,12 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() => !IsNativeThreePhase;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            if (IsNativeThreePhase)
+                yield break;
             ITransform transform = GetGameEntity().Transform;
 
             Vector3 movingDirection = _isMovingAlongYAxis ? transform.Up : transform.Right;
@@ -112,6 +120,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public void Execute(ThreePhaseSwitchStateChangedNotification notification)
         {
+            if (IsNativeThreePhase)
+                return;
             _isMovingAlongYAxis = notification.IsBridgeMovingAlongYAxis;
             _targetPhase = notification.CurrentState;
             RequestForInteraction();

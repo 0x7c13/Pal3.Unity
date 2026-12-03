@@ -32,6 +32,7 @@ namespace Pal3.Game.Dev
         }
 
         private Action _pageBack;
+        private Action _serviceClosed;
         private readonly Guid _serviceStateLock = Guid.NewGuid();
         private bool _nativeSystemMenu;
         private bool _previousNativeSavePermission;
@@ -47,7 +48,7 @@ namespace Pal3.Game.Dev
 
         internal bool TryOpenServiceMenu(Action render) => TryOpenServiceMenu(render, waitForScript: true);
 
-        internal bool TryOpenServiceMenu(Action render, bool waitForScript, NativeMenuPage page = NativeMenuPage.Dialog)
+        internal bool TryOpenServiceMenu(Action render, bool waitForScript, NativeMenuPage page = NativeMenuPage.Dialog, Action onClosed = null)
         {
             GameState previous = _gameStateManager.GetCurrentState();
             if (IsOpen || _talkWaiter != null || previous is not (GameState.Gameplay or GameState.Cutscene) ||
@@ -59,6 +60,7 @@ namespace Pal3.Game.Dev
             _serviceReturnState = waitForScript ? previous : GameState.Gameplay;
             _gameStateManager.AddGamePlayStateLocker(_serviceStateLock);
             _serviceWaiter = new WaitUntilCanceled();
+            _serviceClosed = onClosed;
             if (waitForScript)
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_serviceWaiter, interruptsGroup: true));
             _mainMenuCanvasGroup.alpha = 1f;
@@ -79,6 +81,15 @@ namespace Pal3.Game.Dev
                 CloseServiceMenu();
                 throw;
             }
+        }
+
+        internal bool TryOpenSavingPointMenu()
+        {
+            if (_isInInitView || IsOpen || _saveManager.IsTitleReplayActive ||
+                _gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return false;
+            OpenNativeSystemMenu();
+            return _nativeSystemMenu && IsServiceMenuOpen;
         }
 
         internal void OpenNativeSystemMenu()
@@ -130,6 +141,7 @@ namespace Pal3.Game.Dev
             _nativeSettingsReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;
+            _saveManager.NativeSaveShortcutEnabled = false;
             _gameStateManager.RemoveGamePlayStateLocker(_serviceStateLock);
             RestoreNativeSavePermission();
             RestoreNativeTitleState();
@@ -149,7 +161,15 @@ namespace Pal3.Game.Dev
                 _gameStateManager.TryGoToState(GameState.Cutscene);
             }
 
+            ReleaseServicePresentation();
             return waiter;
+        }
+
+        private void ReleaseServicePresentation()
+        {
+            Action closed = _serviceClosed;
+            _serviceClosed = null;
+            closed?.Invoke();
         }
 
         internal void TalkToServiceNpc(uint scriptId)

@@ -42,7 +42,7 @@ namespace Pal3.Game.Data
     /// Single resource provider for accessing game data.
     /// Also manages the lifecycle of the resource it provides.
     /// </summary>
-    public sealed class GameResourceProvider : IDisposable,
+    public sealed partial class GameResourceProvider : IDisposable,
         ICommandExecutor<ScenePreLoadingNotification>
     {
         private const string CACHE_FOLDER_NAME = "CacheData";

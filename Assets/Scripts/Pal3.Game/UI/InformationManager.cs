@@ -22,7 +22,7 @@ namespace Pal3.Game.UI
     using UnityEngine;
     using UnityEngine.Profiling;
 
-    public sealed class InformationManager : IDisposable,
+    public sealed partial class InformationManager : IDisposable,
         ICommandExecutor<UIDisplayNoteCommand>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<SettingChangedNotification>,
@@ -66,20 +66,20 @@ namespace Pal3.Game.UI
             _heapSize = GC.GetTotalMemory(false) / (1024f * 1024f);
             _heapSizeLastQueryTime = GameTimeProvider.Instance.RealTimeSinceStartup;
 
-            #if ENABLE_IL2CPP
+#if ENABLE_IL2CPP
             const string scriptingBackend = "IL2CPP";
-            #else
+#else
             const string scriptingBackend = "Mono";
-            #endif
+#endif
 
             _defaultText = $"{GameConstants.ContactInfo} v{Application.version} {GameConstants.TestingType} ({Application.platform}-{scriptingBackend})\n";
             _debugInfo.SetText(_defaultText);
 
-            #if UNITY_2022_1_OR_NEWER
+#if UNITY_2022_1_OR_NEWER
             int refreshRate = (int)Screen.currentResolution.refreshRateRatio.value;
-            #else
+#else
             var refreshRate = Screen.currentResolution.refreshRate;
-            #endif
+#endif
 
             string deviceInfo =
                 $"Device: {SystemInfo.deviceModel.Trim()} OS: {SystemInfo.operatingSystem.Trim()}\n" +
@@ -95,13 +95,21 @@ namespace Pal3.Game.UI
 
         public void Dispose()
         {
-            if (_noteAnimation != null) Pal3.Instance.StopCoroutine(_noteAnimation);
+#if PAL3A
+            DisposeNativeChestSpeech();
+#endif
+            if (_noteAnimation != null)
+                Pal3.Instance.StopCoroutine(_noteAnimation);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
         public void Update(float deltaTime)
         {
-            if (!_gameSettings.IsDebugInfoEnabled) return;
+#if PAL3A
+            UpdateNativeChestSpeech(deltaTime);
+#endif
+            if (!_gameSettings.IsDebugInfoEnabled)
+                return;
 
             double currentTime = GameTimeProvider.Instance.RealTimeSinceStartup;
             if (currentTime - _heapSizeLastQueryTime > 5f)
@@ -141,7 +149,8 @@ namespace Pal3.Game.UI
 
         public void Execute(UIDisplayNoteCommand command)
         {
-            if (!_isNoteShowingEnabled) return;
+            if (!_isNoteShowingEnabled)
+                return;
 
             if (_noteCanvasGroup.alpha > 0f)
             {
@@ -167,6 +176,9 @@ namespace Pal3.Game.UI
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+#if PAL3A
+            ClearNativeChestSpeech();
+#endif
             if (_noteAnimation != null)
             {
                 Pal3.Instance.StopCoroutine(_noteAnimation);

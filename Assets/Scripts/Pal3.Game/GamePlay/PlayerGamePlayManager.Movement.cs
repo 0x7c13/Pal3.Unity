@@ -16,6 +16,8 @@ namespace Pal3.Game.GamePlay
     using Engine.Core.Abstraction;
     using Scene;
     using Scene.SceneObjects.Common;
+    using UnityEngine.EventSystems;
+    using UnityEngine.UI;
 
     using Quaternion = UnityEngine.Quaternion;
     using Vector2 = UnityEngine.Vector2;
@@ -29,10 +31,12 @@ namespace Pal3.Game.GamePlay
         private void ReadInputAndMovePlayerIfNeeded(float deltaTime)
         {
             Vector2 movement = _inputActions.Gameplay.Movement.ReadValue<Vector2>();
-            if (movement.magnitude <= 0.01f) return;
+            if (movement.magnitude <= 0.01f)
+                return;
 
             MovementMode movementMode = movement.magnitude < 0.7f ? MovementMode.Walk : MovementMode.Run;
             ActorActionType movementAction = movementMode == MovementMode.Walk ? ActorActionType.Walk : ActorActionType.Run;
+            CancelNpcPointerApproach();
             _playerActorMovementController.CancelMovement();
             ITransform cameraTransform = _cameraManager.GetCameraTransform();
             Vector2 normalizedDirection = movement.normalized;
@@ -46,10 +50,12 @@ namespace Pal3.Game.GamePlay
 
         private void PortalToTapPosition()
         {
-            if (!_lastInputTapPosition.HasValue) return;
+            if (!_lastInputTapPosition.HasValue)
+                return;
 
             if (!_physicsManager.TryCameraRaycastFromScreenPoint(_lastInputTapPosition.Value,
-                    out (Vector3 hitPoint, IGameEntity colliderGameEntity) hitResult)) return;
+                    out (Vector3 hitPoint, IGameEntity colliderGameEntity) hitResult))
+                return;
 
             int layerIndex;
             bool isPositionOnStandingPlatform;
@@ -74,18 +80,48 @@ namespace Pal3.Game.GamePlay
 
         // Raycast caches to avoid GC
         private readonly (Vector3 hitPoint, IGameEntity colliderGameEntity)[] _hitResults = new (Vector3, IGameEntity)[10];
-        private readonly Dictionary<int, (Vector3 point, bool isPlatform)> _validTapPoints = new ();
+        private readonly Dictionary<int, (Vector3 point, bool isPlatform)> _validTapPoints = new();
+
+        private readonly List<RaycastResult> _tapUiHits = new();
+
+        private bool IsTapOnSelectable()
+        {
+            EventSystem events = EventSystem.current;
+            if (events == null)
+                return false;
+            _tapUiHits.Clear();
+            events.RaycastAll(new PointerEventData(events) { position = _lastInputTapPosition.Value }, _tapUiHits);
+            bool blocked = false;
+            foreach (RaycastResult hit in _tapUiHits)
+            {
+                if (hit.gameObject.GetComponentInParent<Selectable>() is { } selectable && selectable.IsActive())
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            _tapUiHits.Clear();
+            return blocked;
+        }
+
         private void MoveToTapPosition(bool isDoubleTap)
         {
-            if (!_lastInputTapPosition.HasValue) return;
+            if (!_lastInputTapPosition.HasValue)
+                return;
 
+            if (IsTapOnSelectable())
+                return;
+            CancelNpcPointerApproach();
             GameScene currentScene = _sceneManager.GetCurrentScene();
+            if (TryInteractWithTappedTarget())
+                return;
 
             int hitCount = _physicsManager.CameraRaycastFromScreenPoint(
                 _lastInputTapPosition.Value,
                 _hitResults);
 
-            if (hitCount == 0) return;
+            if (hitCount == 0)
+                return;
 
             Tilemap tilemap = currentScene.GetTilemap();
 
@@ -164,15 +200,18 @@ namespace Pal3.Game.GamePlay
                 maxDistanceDelta,
                 maxRadiansDelta);
 
-            if (result != MovementResult.Blocked) return result;
+            if (result != MovementResult.Blocked)
+                return result;
 
-            if (_playerActorMovementController.IsDuringCollision()) return result;
+            if (_playerActorMovementController.IsDuringCollision())
+                return result;
 
             // Don't adjust direction if player actor is inside jumpable area
-            if (IsPlayerActorInsideJumpableArea()) return result;
+            if (IsPlayerActorInsideJumpableArea())
+                return result;
 
             // Try change direction a little bit to see if it works
-            for (int degrees = 2; degrees <= 80; degrees+= 2)
+            for (int degrees = 2; degrees <= 80; degrees += 2)
             {
                 // + degrees
                 {
@@ -183,7 +222,8 @@ namespace Pal3.Game.GamePlay
                         ignoreObstacle: false,
                         maxDistanceDelta,
                         maxRadiansDelta);
-                    if (result != MovementResult.Blocked) return result;
+                    if (result != MovementResult.Blocked)
+                        return result;
                 }
                 // - degrees
                 {
@@ -194,7 +234,8 @@ namespace Pal3.Game.GamePlay
                         ignoreObstacle: false,
                         maxDistanceDelta,
                         maxRadiansDelta);
-                    if (result != MovementResult.Blocked) return result;
+                    if (result != MovementResult.Blocked)
+                        return result;
                 }
             }
 
@@ -203,9 +244,10 @@ namespace Pal3.Game.GamePlay
 
         private string GetMovementSfxName(ActorActionType movementAction)
         {
-            if (movementAction is not (ActorActionType.Walk or ActorActionType.Run)) return string.Empty;
+            if (movementAction is not (ActorActionType.Walk or ActorActionType.Run))
+                return string.Empty;
 
-            #if PAL3
+#if PAL3
             string sfxPrefix = movementAction == ActorActionType.Walk ?
                 AudioConstants.MainActorWalkSfxNamePrefix : AudioConstants.MainActorRunSfxNamePrefix;
 
@@ -227,7 +269,7 @@ namespace Pal3.Game.GamePlay
             {
                 return sfxPrefix + 'a';
             }
-            #elif PAL3A
+#elif PAL3A
             if (movementAction == ActorActionType.Walk)
             {
                 return AudioConstants.MainActorWalkSfxName;
@@ -237,7 +279,7 @@ namespace Pal3.Game.GamePlay
                 return _playerActor.Id == (int)PlayerActorId.WangPengXu ?
                     AudioConstants.WangPengXuFlySfxName : AudioConstants.MainActorRunSfxName;
             }
-            #endif
+#endif
         }
 
         private void UpdatePlayerActorMovementSfx(string playerActorAction)
@@ -256,7 +298,8 @@ namespace Pal3.Game.GamePlay
                 actionType = ActorActionType.Run;
             }
 
-            if (string.Equals(_currentMovementSfxAudioName, newMovementSfxAudioFileName)) return;
+            if (string.Equals(_currentMovementSfxAudioName, newMovementSfxAudioFileName))
+                return;
 
             _currentMovementSfxAudioName = newMovementSfxAudioFileName;
 

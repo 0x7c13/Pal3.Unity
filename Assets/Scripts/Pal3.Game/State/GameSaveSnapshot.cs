@@ -38,12 +38,25 @@ namespace Pal3.Game.State
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] Screenshot;
         public SavedBattleProgress Battle;
         public GameSystems.Special.SpecialGameplayState Special;
+        public GameSystems.Minimap.MinimapExplorationState Minimap;
         public bool RainActive;
         public bool? PetFollowing;
         [JsonProperty(Required = Required.Always)] public Dictionary<ushort, int> Variables = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Favor = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> MapRegions = new();
         [JsonProperty(Required = Required.Always)] public List<SavedSceneObject> World = new();
+        // Native restores object records before executing map entry scripts.
+        // Missing in older remake v2 slots, which retain checkpoint reapplication.
+        public bool? KeepSceneEntryObjectChanges;
+        // Null keeps older v2 slots on their existing object-animation rules.
+        // The original archive has logical SubObj data, never model clock state.
+        public bool? NativeType17Semantics;
+        // Null is unknown history in older v2 saves, not an empty Archive.
+        public NativeArchiveQuerySnapshot NativeArchiveQueries;
+        // Optional in older v2 files; new captures preserve their selected
+        // continuation capabilities without inventing original native history.
+        public LegacySaveCompatibility? Compatibility;
+
         public List<SavedSceneMonster> Monsters = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, SavedSceneActor> Actors = new();
         [JsonProperty(Required = Required.Always)] public SavedCamera Camera = new();
@@ -57,6 +70,11 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public bool SnowActive;
         [JsonProperty(Required = Required.Always)] public bool WaterMagicActive;
 #elif PAL3A
+        // Older A v2 slots omit snow: null preserves scene-entry fallback.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? SnowActive;
+        public int? NativeThreePhaseCycle;
+        // Missing in old v2 saves means unknown, not native process initialization.
+        public int? NativeWater53Count;
         public bool LegacyFlowerToggled;
         public int LegacyActorMode;
         public int PetMode = 2;

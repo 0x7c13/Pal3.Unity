@@ -23,7 +23,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Color = Core.Primitives.Color;
 
     [ScnSceneObject(SceneObjectType.RareChest)]
-    public sealed class RareChestObject : SceneObject
+    public sealed partial class RareChestObject : SceneObject
     {
         private const float MAX_INTERACTION_DISTANCE = 3f;
 
@@ -32,25 +32,48 @@ namespace Pal3.Game.Scene.SceneObjects
         public RareChestObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+#if PAL3A
+            ConfigureNativeChest(null);
+#endif
         }
 
         public override bool IsDirectlyInteractable(float distance)
         {
+#if PAL3A
+            if (UsesNativeChest)
+                return IsActivated && distance < 600f / 20f && NativeChestRecord.SubState == 0 && NativeChestRecord.SubBoxState != 3;
+#endif
             return IsActivated && distance < MAX_INTERACTION_DISTANCE;
         }
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() =>
+#if PAL3A
+            !UsesNativeChest;
+#elif PAL3
+            true;
+#endif
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+#if PAL3A
+            SynchronizeNativeChestPose();
+#endif
             return sceneObjectGameEntity;
         }
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+#if PAL3A
+            if (UsesNativeChest)
+            {
+                EnqueueNativeRareChestInteraction(ctx);
+                yield break;
+            }
+#endif
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
             Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
@@ -74,6 +97,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
 #if PAL3A
+            RememberLegacyChestCompletion(1);
             ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 1);
 #endif
             ChangeAndSaveActivationState(false);

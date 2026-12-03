@@ -35,11 +35,37 @@ namespace Pal3.Game.GamePlay
         ICommandExecutor<PlayerInteractionRequest>,
         ICommandExecutor<PlayerInteractWithObjectCommand>
     {
+        internal bool IsTitleReplay
+        {
+            get; set;
+        }
+
+#if PAL3A
+        // Virtual CG SceneChange cannot leave old world Jump/Climb or
+        // interaction coroutine callbacks qualified to write the shared role
+        // bank. Invalidate ownership without activating or moving old entities.
+        internal void InvalidateWorldInteractionWritersForNativeFrame()
+        {
+            CancelNpcPointerApproach();
+            _interactionGeneration++;
+            _specialActionGeneration++;
+        }
+
+        // Ordinary world RoleCtrl and the CG player phase observe the same
+        // registered owners. No getter/Reset/lifecycle shortcut prunes them.
+        private void UpdateNativeInteractionOwners() =>
+            ServiceLocator.Instance.Get<ScriptManager>().NativeInteractions.Update();
+#endif
+
         private int _interactionGeneration;
+
+#if PAL3A
+        internal event Action ActorInteractionStarted;
+#endif
 
         private void StartInteraction(IEnumerator routine)
         {
-            if (_gameStateManager.GetCurrentState() == GameState.Combat)
+            if (IsTitleReplay || _gameStateManager.GetCurrentState() == GameState.Combat)
                 return;
 
             int generation = _interactionGeneration;
@@ -69,27 +95,99 @@ namespace Pal3.Game.GamePlay
                     }
                     else
                     {
-                        if (isCanceled()) yield break;
+                        if (isCanceled())
+                            yield break;
                         yield return current.Current;
                     }
                 }
             }
             finally
             {
-                while (stack.Count > 0) (stack.Pop() as IDisposable)?.Dispose();
+                while (stack.Count > 0)
+                    (stack.Pop() as IDisposable)?.Dispose();
             }
         }
 
         public void Execute(PlayerInteractWithObjectCommand command)
         {
+#if PAL3A
+            // A124 reads the lowWORD; do not wrap it further to its byte ID.
+            int objectId = unchecked((ushort)command.SceneObjectId);
+#elif PAL3
+            int objectId = command.SceneObjectId;
+#endif
             GameScene currentScene = _sceneManager.GetCurrentScene();
-            if (currentScene == null || !currentScene.GetAllActivatedSceneObjects().Contains(command.SceneObjectId))
+#if PAL3A
+            if (currentScene?.GetSceneObject(objectId) is WaterSurfaceObject { UsesNativeWater: true } water)
             {
-                EngineLogger.LogError($"Scene object not found or not activated yet: {command.SceneObjectId}");
+                water.EnqueueNativeWaterInteraction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = water.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+#endif
+#if PAL3A
+            if (currentScene?.GetSceneObject(objectId) is DoorObject door)
+            {
+                door.EnqueueNativeDoorInteraction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = door.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+#endif
+#if PAL3A
+            if (currentScene?.GetSceneObject(objectId) is RoadElevatorOrBlockerObject road)
+            {
+                road.EnqueueNativeRoadInteraction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = road.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+#endif
+            if (currentScene?.GetSceneObject(objectId) is StaticOrAnimatedObject { UsesNativeType17: true } animated)
+            {
+                animated.EnqueueNativeType17Interaction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = animated.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+#if PAL3A
+            if (currentScene?.GetSceneObject(objectId) is { UsesNativeChest: true })
+                return; // actual opcode124 is touch2, rejected by both chest branches
+#endif
+#if PAL3A
+            // Native124 ignores an absent lowWORD ID. In particular,0103 is
+            // not a byte-wrapped alias of03.
+            if (currentScene?.GetSceneObject(objectId) == null)
+                return;
+#endif
+            if (currentScene == null || !currentScene.GetAllActivatedSceneObjects().Contains(objectId))
+            {
+                EngineLogger.LogError($"Scene object not found or not activated yet: {objectId}");
                 return;
             }
 
-            SceneObject sceneObject = currentScene.GetSceneObject(command.SceneObjectId);
+            SceneObject sceneObject = currentScene.GetSceneObject(objectId);
 #if PAL3A
             if (sceneObject.ObjectInfo.Type is SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch)
                 return;
@@ -119,6 +217,9 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(PlayerInteractionRequest _)
         {
+            if (IsApproachingSavingPoint)
+                return;
+            CancelNpcPointerApproach();
             if (IsPlayerActorInsideJumpableArea())
             {
                 StartInteraction(JumpAsync());
@@ -137,6 +238,7 @@ namespace Pal3.Game.GamePlay
                 return;
             }
 
+            CancelNpcPointerApproach();
             if (IsPlayerActorInsideJumpableArea())
             {
                 StartInteraction(JumpAsync());
@@ -171,13 +273,28 @@ namespace Pal3.Game.GamePlay
                     new Vector2(actorFacingDirection.x, actorFacingDirection.z),
                     new Vector2(actorToObjectFacing.x, actorToObjectFacing.z));
 
-                if (sceneObject.IsDirectlyInteractable(distanceToActor) &&
-                    facingAngle < nearestInteractableFacingAngle)
+                if (sceneObject is SavingPointObject
+#if PAL3A
+                    or ThreePhaseSwitchObject { IsNativeThreePhase: true } or { UsesNativeChest: true }
+#endif
+                    || !sceneObject.IsDirectlyInteractable(distanceToActor))
+                    continue;
+                if (facingAngle < nearestInteractableFacingAngle)
                 {
                     //Debug.DrawLine(actorCenterPosition, closetPointOnObject, Color.white, 1000);
                     nearestInteractableFacingAngle = facingAngle;
                     interactionRoutine = InteractWithSceneObjectAsync(sceneObject, startedByPlayer: true);
                 }
+            }
+
+            if (TrySelectNativeSpaceSavingPoint(out SceneObject savingPoint))
+            {
+                var actor = SelectNativeInteractionActor();
+                if (actor is { } selectedActor)
+                    InteractWithSelectedNativeActor(selectedActor);
+                else if (savingPoint != null)
+                    StartInteraction(InteractWithSceneObjectAsync(savingPoint, startedByPlayer: true));
+                return;
             }
 
             foreach (KeyValuePair<int, IGameEntity> actorInfo in
@@ -189,10 +306,11 @@ namespace Pal3.Game.GamePlay
 
                 if (actorMovementController.GetCurrentLayerIndex() != currentLayerIndex ||
                     actorInfo.Key == _playerActorManager.GetPlayerActorId() ||
-                    !actorController.IsActive) continue;
+                    !actorController.IsActive)
+                    continue;
 
                 Vector3 targetActorCenterPosition = actorActionController.GetRendererBounds().center;
-                float distance = Vector3.Distance(actorCenterPosition,targetActorCenterPosition);
+                float distance = Vector3.Distance(actorCenterPosition, targetActorCenterPosition);
                 Vector3 actorToActorFacing = targetActorCenterPosition - actorCenterPosition;
                 float facingAngle = Vector2.Angle(
                     new Vector2(actorFacingDirection.x, actorFacingDirection.z),
@@ -211,6 +329,50 @@ namespace Pal3.Game.GamePlay
             {
                 StartInteraction(interactionRoutine);
             }
+        }
+
+        private readonly List<SavingPointInteractionRules.SpaceCandidate> _nativeSpaceCandidates = new();
+
+        private bool TrySelectNativeSpaceSavingPoint(out SceneObject selected)
+        {
+            selected = null;
+            GameScene scene = _sceneManager.GetCurrentScene();
+            var sceneInfo = scene.GetSceneInfo();
+            var authored = _resourceProvider.GetGameResourceFile<Core.DataReader.Scn.ScnFile>(
+                FileConstants.GetScnFileVirtualPath(sceneInfo.CityName, sceneInfo.SceneName)).ObjectInfos;
+            _nativeSpaceCandidates.Clear();
+            foreach (var info in authored)
+            {
+                SceneObject current = scene.GetSceneObject(info.Id);
+                IGameEntity entity = current?.GetGameEntity();
+                bool active = current != null && current.IsActivated && !entity.IsNullOrDisposed();
+                _nativeSpaceCandidates.Add(new SavingPointInteractionRules.SpaceCandidate(current?.ObjectInfo ?? info,
+                    active, active ? entity.Transform.Position : Vector3.zero));
+            }
+            int index = SavingPointInteractionRules.FindNativeSpaceCandidate(_nativeSpaceCandidates,
+                _playerActorGameEntity.Transform.Position, _playerActorGameEntity.Transform.Forward,
+                _playerActorMovementController.GetCurrentLayerIndex(), out float lastDistance);
+            if (index < 0)
+                return false;
+#if PAL3A
+            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is { UsesNativeChest: true } nativeChest)
+            {
+                if (nativeChest.PassesNativeChestSpaceRange(lastDistance))
+                    selected = nativeChest;
+                return true;
+            }
+            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is ThreePhaseSwitchObject { IsNativeThreePhase: true } nativeSwitch)
+            {
+                if (nativeSwitch.PassesNativeSpaceRange(lastDistance))
+                    selected = nativeSwitch;
+                return true;
+            }
+#endif
+            if (_nativeSpaceCandidates[index].Info.Type != SceneObjectType.SavingPoint)
+                return false;
+            if (SavingPointInteractionRules.PassesSavingPointSpaceRange(lastDistance))
+                selected = scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) as SavingPointObject;
+            return true;
         }
 
         private IEnumerator InteractWithSceneObjectAsync(SceneObject sceneObject, bool startedByPlayer)
@@ -272,6 +434,10 @@ namespace Pal3.Game.GamePlay
             ActorMovementController movementController = actorGameEntity.GetComponent<ActorMovementController>();
             ActorActionController actionController = actorGameEntity.GetComponent<ActorActionController>();
             ActorBehaviourType behaviourBeforeInteraction = actorController?.GetCurrentBehaviour() ?? targetActor.Info.InitBehaviour;
+#if PAL3A
+            if (targetActor.Info.Type != ActorType.CombatNpc && behaviourBeforeInteraction != ActorBehaviourType.Seek)
+                ActorInteractionStarted?.Invoke();
+#endif
             string actionBeforeInteraction = actionController?.GetCurrentAction();
             bool restoreLoopingAction = actionController?.CurrentActionLoopCount == -1;
 
@@ -307,7 +473,11 @@ namespace Pal3.Game.GamePlay
             }
 
             uint scriptId = targetActor.GetScriptId();
+#if PAL3A
+            using (var completion = ServiceLocator.Instance.Get<ScriptManager>().StartRegisteredInteractionScript(scriptId))
+#elif PAL3
             using (var completion = ServiceLocator.Instance.Get<ScriptManager>().StartInteractionScript(scriptId))
+#endif
             {
                 if (completion != null)
                     yield return completion;

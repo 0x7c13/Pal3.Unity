@@ -70,6 +70,9 @@ namespace Pal3.Game.GamePlay
         private int _longKuiLastKnownMode = 0;
 #endif
 
+        // Jump/climb ownership is narrower than the interaction-script epoch.
+        private int _specialActionGeneration;
+
         private GameActor _playerActor;
         private IGameEntity _playerActorGameEntity;
         private ActorController _playerActorController;
@@ -116,6 +119,10 @@ namespace Pal3.Game.GamePlay
 
         public void Dispose()
         {
+            _interactionGeneration++;
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _inputActions.Gameplay.OnTap.performed -= OnTapPerformed;
             _inputActions.Gameplay.OnMove.performed -= OnMovePerformed;
@@ -141,11 +148,18 @@ namespace Pal3.Game.GamePlay
 
             if (state == GameState.Gameplay &&
                 _playerActorManager.IsPlayerInputEnabled() &&
-                _playerActorManager.IsPlayerActorControlEnabled())
+                (_playerActorManager.IsPlayerActorControlEnabled() || IsApproachingSavingPoint))
             {
-                isPlayerInControl = true;
-                ReadInputAndMovePlayerIfNeeded(deltaTime);
-                UpdateFieldMonsters(deltaTime);
+                isPlayerInControl = !IsApproachingSavingPoint;
+                if (isPlayerInControl)
+                {
+#if PAL3A
+                    UpdateNativeInteractionOwners();
+#endif
+                    ReadInputAndMovePlayerIfNeeded(deltaTime);
+                }
+                if (!IsTitleReplay)
+                    UpdateFieldMonsters(deltaTime);
             }
             else
             {
@@ -216,7 +230,23 @@ namespace Pal3.Game.GamePlay
 
         private void MovementCanceled(InputAction.CallbackContext _)
         {
-            _playerActorActionController.PerformAction(ActorActionType.Stand);
+            // Removing an on-screen device can cancel input after scene actors have been disabled.
+            if (IsApproachingSavingPoint ||
+                _gameStateManager.GetCurrentState() != GameState.Gameplay ||
+                !_playerActorManager.IsPlayerActorControlEnabled() ||
+                !_playerActorManager.IsPlayerInputEnabled() ||
+                _playerActor is not { IsActive: true } ||
+                _playerActorGameEntity.IsNullOrDisposed() ||
+                _playerActorActionController == null ||
+                !_playerActorActionController.isActiveAndEnabled)
+                return;
+
+            string action = _playerActorActionController.GetCurrentAction();
+            if (string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Walk], StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Run], StringComparison.OrdinalIgnoreCase))
+            {
+                _playerActorActionController.PerformAction(ActorActionType.Stand);
+            }
         }
 
         private void OnTapPerformed(InputAction.CallbackContext _)
@@ -291,6 +321,8 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ActorEnablePlayerControlCommand command)
         {
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
             // Check if actor is player actor.
             if (!Enum.IsDefined(typeof(PlayerActorId), command.ActorId))
             {
@@ -298,6 +330,18 @@ namespace Pal3.Game.GamePlay
                                $"{command.ActorId} since actor is not a player actor");
                 return;
             }
+
+            // Native initialization scripts can select the protagonist before loading their scene.
+            // PlayerActorManager keeps that selection; bind the entity after ScenePostLoadingNotification.
+            if (_sceneManager.GetCurrentScene() == null)
+                return;
+
+#if PAL3A
+            if (command.CopiesNativePose())
+                _specialActionGeneration++;
+#elif PAL3
+            _specialActionGeneration++;
+#endif
 
             // Stop & dispose current player actor movement sfx
             if (!_playerActorGameEntity.IsNullOrDisposed())
@@ -384,6 +428,11 @@ namespace Pal3.Game.GamePlay
         public void Execute(GameStateChangedNotification command)
         {
             if (command.NewState != GameState.Gameplay)
+            {
+                CancelNpcPointerApproach();
+                CancelSavingPointApproach();
+            }
+            if (command.NewState != GameState.Gameplay)
                 StandDownFieldMonsters(overworldHidden: command.NewState == GameState.Combat);
         }
 
@@ -391,6 +440,8 @@ namespace Pal3.Game.GamePlay
         {
             if (command.Enable == 0)
             {
+                CancelNpcPointerApproach();
+                CancelSavingPointApproach();
                 StandDownFieldMonsters(overworldHidden: _gameStateManager.GetCurrentState() == GameState.Combat);
                 if (_playerActorMovementController != null)
                 {
@@ -422,6 +473,9 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
             ResetFieldItemPresentation();
             if (_sceneManager.GetCurrentScene() is not { } currentScene)
                 return;
@@ -473,7 +527,11 @@ namespace Pal3.Game.GamePlay
 
             if (_playerActorManager.IsPlayerActorControlEnabled())
             {
+#if PAL3A
+                Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(playerActorId));
+#elif PAL3
                 Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(playerActorId));
+#endif
             }
 
             if (_playerActorManager.IsPlayerInputEnabled())
@@ -490,6 +548,9 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ResetGameStateCommand command)
         {
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _interactionGeneration++;
             ResetAndDisposeJumpIndicators();

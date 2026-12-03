@@ -27,7 +27,7 @@ namespace Pal3.Game.Scene
             // All SceneObject types are in Pal3.Game.Scene.SceneObjects namespace
             // So we can just search for all types in current assembly.
             IEnumerable<Type> sceneObjectTypes = Assembly.GetExecutingAssembly().GetTypes()
-                .Where(t => t.IsClass && t.BaseType == typeof(SceneObject));
+                .Where(t => t.IsClass && !t.IsAbstract && typeof(SceneObject).IsAssignableFrom(t));
 
             // Populate SceneObjectTypeCache with all SceneObject types
             foreach (Type objectType in sceneObjectTypes)

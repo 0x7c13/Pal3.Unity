@@ -193,6 +193,19 @@ namespace Pal3.Game.State
             get; set;
         }
 
+        internal bool IsTitleReplayActive
+        {
+            get; set;
+        }
+
+        // The native PAL3 PgUp route can enter Save even when the m02
+        // interior button is disabled. Keep that page permission separate
+        // from SeekToSaveLoad, which also permits scripted UI entry.
+        internal bool NativeSaveShortcutEnabled
+        {
+            get; set;
+        }
+
         internal bool CanSave()
         {
             if (NativeSystemSaveEnabled && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
@@ -726,11 +739,32 @@ namespace Pal3.Game.State
             return state.BidirectionalPushableObjectState is not { } direction ||
                 (direction is >= -1 and <= 1 && info.Type == SceneObjectType.Pushable && info.Parameters[0] == 2);
 #elif PAL3A
-            if (!Finite(state.GameBoxXRotation) || !Finite(state.GameBoxZRotation) ||
-                state.InteractionAnimationCompleted.HasValue && (info.Type is not (SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch) ||
+            bool nativeRoad = state.HasNativeRoadState;
+            if (nativeRoad && (info.Type != SceneObjectType.RoadElevatorOrBlocker ||
+                !state.HasCompleteNativeRoadState || state.ScriptMovementRecordEligible == false ||
+                state.InteractionAnimationCompleted == true &&
                 !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
                 return false;
+            if (state.ScriptMovementSpecialState is { } specialState &&
+                !((info.Type == SceneObjectType.LiftingPlatform && specialState <= 3) ||
+                  (info.Type == SceneObjectType.RoadElevatorOrBlocker && nativeRoad) ||
+                  (state.HasNativeThreePhaseState &&
+                   info.Type is SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch)))
+                return false;
+            bool statefulDoor = info.Type == SceneObjectType.Door && info.GetParameterValue(1) != 0f;
+            if ((state.DoorInteractionCount.HasValue || state.DoorInteractionState.HasValue ||
+                 state.DoorSubState.HasValue || state.DoorNonBlocking.HasValue) && !statefulDoor)
+                return false;
+            if (!Finite(state.GameBoxXRotation) || !Finite(state.GameBoxZRotation) ||
+                state.InteractionAnimationCompleted.HasValue && !statefulDoor && !nativeRoad &&
+                (info.Type is not (SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch) ||
+                 !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
+                return false;
             if (state.ChestState.HasValue && info.Type is not (SceneObjectType.Chest or SceneObjectType.RareChest))
+                return false;
+
+            if (state.RoadMechanismInteractionCount is { } count &&
+                (info.Type != SceneObjectType.RoadElevatorOrBlocker || !nativeRoad && count < 0))
                 return false;
 
             if (state.ThreePhaseBridgeMotionOrigin is { } origin &&
