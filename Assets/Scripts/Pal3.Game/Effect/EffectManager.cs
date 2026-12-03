@@ -10,6 +10,7 @@ namespace Pal3.Game.Effect
     using System.Collections;
     using Core.Contract.Enums;
     using Core.DataReader.Data;
+    using Engine.Core.Implementation;
     using Engine.Logging;
     using Engine.Services;
     using Runtime;
@@ -133,6 +134,7 @@ namespace Pal3.Game.Effect
                 var definition = new EffectDefinition { ParticleFileName = path, InitSize = 1, InitColor = uint.MaxValue };
                 _transformAura = new SparNode(root, definition, Array.Empty<EffectTask>(), Vector3.zero, 0,
                     _resources.EffectResources, 1, standalone: true);
+                _effects.TrackSceneEffect(new GameEntity(root));
                 Pal3.Instance.StartCoroutine(UpdateTransformAura(scene, actor, id, root, _transformAura));
             }
             catch (Exception exception)

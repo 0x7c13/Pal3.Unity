@@ -341,8 +341,13 @@ namespace Pal3.Game
                    worldMapBackground)
             );
 
+#if PAL3
+            Func<Texture2D> snowTextureSource = () => _gameResourceProvider.EffectResources.Texture("effect\\snow.tga");
+#elif PAL3A
+            Func<Texture2D> snowTextureSource = null;
+#endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings)
+                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings, snowTextureSource)
             );
 
             ServiceLocator.Instance.Register(_effectManager =
@@ -602,6 +607,12 @@ namespace Pal3.Game
 
             GameState currentState = _gameStateManager.GetCurrentState();
             _saveManager.TickPlayTime(deltaTime, ShouldAdvancePlayTime(currentState));
+#if PAL3
+            // Native underwater updates before script commands can enable or
+            // disable it, preserving the newly enabled frame's retained UV.
+            if (!_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene)
+                _postProcessManager.Update(_gameTimeProvider.DeltaTime);
+#endif
             if (currentState != GameState.VideoPlaying &&
                 currentState != GameState.Combat)
             {

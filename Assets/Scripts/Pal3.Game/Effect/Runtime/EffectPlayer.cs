@@ -37,7 +37,15 @@ namespace Pal3.Game.Effect.Runtime
         private bool _pendingAlive;
 
         public float Time => (float)_time;
+
         public bool AutoAdvance { get; set; } = true;
+
+        internal Func<bool> SuspendAutoAdvance
+        {
+            get; set;
+        }
+
+        private bool IsAutoAdvanceSuspended => SuspendAutoAdvance?.Invoke() == true;
 
         public bool Paused
         {
@@ -381,17 +389,26 @@ namespace Pal3.Game.Effect.Runtime
 
         private void Update()
         {
-            if (!AutoAdvance || GameTimeProvider.Instance.IsPaused)
+            if (!AutoAdvance || GameTimeProvider.Instance.IsPaused || IsAutoAdvanceSuspended)
+            {
                 return;
+            }
+
             AdvanceFrame(UnityEngine.Time.deltaTime);
             if (DestroyOnComplete && !Loop && !IsAlive && Time > 0)
+            {
                 EffectResources.Destroy(gameObject);
+            }
         }
 
         private void LateUpdate()
         {
-            if (AutoAdvance)
-                Render(Camera.main);
+            if (!AutoAdvance || IsAutoAdvanceSuspended)
+            {
+                return;
+            }
+
+            Render(Camera.main);
         }
 
         private void ClearNodes()
@@ -411,6 +428,7 @@ namespace Pal3.Game.Effect.Runtime
                 return;
             _disposed = true;
             AutoAdvance = false;
+            SuspendAutoAdvance = null;
             IsAlive = false;
             _pendingNode = -1;
             _accumulator = 0;

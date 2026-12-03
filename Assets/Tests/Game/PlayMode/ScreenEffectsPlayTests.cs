@@ -26,6 +26,8 @@ namespace Pal3.Game.Tests
         [UnityTest]
         public IEnumerator WeatherAndPostEffectsRenderAcrossLongRunningSessions()
         {
+            using var clockIsolation = new ScreenEffectClockIsolation(requireNoGameHost: true);
+            ScreenEffectClockIsolation.AssertQaMuted();
             var root = new GameObject("Screen effect regression camera");
             var camera = root.AddComponent<Camera>();
             camera.transform.position = Vector3.one * 10000;
@@ -41,9 +43,18 @@ namespace Pal3.Game.Tests
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
             using var settings = new GameSettings(new InMemoryKeyValueStore());
             settings.BloomEnabled = false;
-            using var manager = new PostProcessManager(profile, camera, settings);
+            PostProcessManager manager = null;
+#if PAL3
+            Effect.Runtime.EffectResources snowResources = null;
+#endif
             try
             {
+#if PAL3
+                snowResources = SnowParticlesPlayTests.OpenResources();
+                manager = new PostProcessManager(profile, camera, settings, () => snowResources.Texture("effect\\snow.tga"));
+#elif PAL3A
+                manager = new PostProcessManager(profile, camera, settings);
+#endif
                 foreach (float advance in new[] { 0f, 15.5786276f, 120f, 3600f })
                 {
                     clock.PauseRequested = () => false;
@@ -53,10 +64,26 @@ namespace Pal3.Game.Tests
                     yield return null;
                     Color32[] plain = Read(target);
                     manager.Execute(new EffectShowSnowCommand(1));
+#if PAL3
+                    // Empty P pools need actual enabled/unpaused emission. The
+                    // complete clock memento above restores these controlled ticks.
+                    clock.PauseRequested = () => false;
+                    for (int frame = 0; frame < 60; frame++)
+                    {
+                        clock.Tick(1f / 60f);
+                        yield return null;
+                    }
+                    clock.PauseRequested = () => true;
+                    Assert.That(camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow.AliveCount, Is.GreaterThan(100));
                     yield return null;
+#elif PAL3A
+                    yield return null;
+#endif
                     Color32[] snow = Read(target, "snow-" + (int)clock.TimeSinceStartup);
                     AssertSnowCoverage(plain, snow, target.width, clock.TimeSinceStartup);
+#if PAL3A
                     AssertSnowEdgesAreSmooth(snow, target.width);
+#endif
                 }
                 foreach (var size in new[] { new Vector2Int(1600, 720), new Vector2Int(720, 1280), new Vector2Int(800, 600) })
                 {
@@ -69,6 +96,10 @@ namespace Pal3.Game.Tests
                     Color32[] plain = Read(target);
                     manager.Execute(new EffectShowSnowCommand(1));
                     yield return null;
+#if PAL3
+                    Assert.That(camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow.AliveCount, Is.GreaterThan(100),
+                        "Ordinary off/on preserves already-emitted particles at every target ratio.");
+#endif
                     AssertSnowCoverage(plain, Read(target, $"snow-{size.x}x{size.y}"), target.width, clock.TimeSinceStartup);
                 }
                 manager.Execute(new EffectShowSnowCommand(0));
@@ -149,6 +180,10 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                manager?.Dispose();
+#if PAL3
+                snowResources?.Dispose();
+#endif
                 clock.PauseRequested = pause;
                 camera.targetTexture = null;
                 UnityEngine.Object.Destroy(root);
@@ -169,6 +204,155 @@ namespace Pal3.Game.Tests
             {
                 UnityEngine.Object.Destroy(target);
             }
+        }
+
+        // A normal frame is required: UnityTest Update resumes before the
+        // snow owner's LateUpdate DrawMesh submission. State transitions need
+        // separate frames so an old queued additive draw is not the negative.
+        internal static IEnumerator CaptureCameraAfterFrames(Camera camera, string name, Action<Color32[]> captured)
+        {
+            var previous = camera.targetTexture;
+            bool wasEnabled = camera.enabled;
+            var target = new RenderTexture(800, 600, 24);
+            try
+            {
+                target.Create();
+                camera.targetTexture = target;
+                camera.enabled = true;
+                TraceNativeSnowCapture(camera, name, "before-normal-frame");
+                yield return null;
+                TraceNativeSnowCapture(camera, name, "after-first-normal-frame");
+                yield return null;
+                TraceNativeSnowCapture(camera, name, "before-readback");
+                Color32[] pixels = Read(target, name);
+                Debug.Log($"SNOW_CAPTURE_PIXELS name={name} frame={Time.frameCount} size={target.width}x{target.height} brightRgt10={pixels.Count(pixel => pixel.r > 10)} maxR={pixels.Max(pixel => pixel.r)}");
+                captured(pixels);
+            }
+            finally
+            {
+                camera.targetTexture = previous;
+                camera.enabled = wasEnabled;
+                UnityEngine.Object.Destroy(target);
+            }
+        }
+
+        // Passive diagnostics for a real production submission. No Render,
+        // Advance, matrix/mesh/material setters or synthetic pixels are used.
+        private static void TraceNativeSnowCapture(Camera camera, string name, string phase)
+        {
+#if PAL3
+            var owner = camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>();
+            var snow = owner != null ? owner.ParticleSnow : null;
+            string Vector(Vector3 point) => point.ToString("R");
+            object FieldValue(string field) => snow != null ? snow.GetType().GetField(field,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(snow) : null;
+            var mesh = FieldValue("_mesh") as Mesh;
+            var material = FieldValue("_material") as Material;
+            var texture = FieldValue("_texture") as Texture2D;
+            float[] life = FieldValue("_life") as float[] ?? Array.Empty<float>();
+            Vector3[] positions = FieldValue("_positions") as Vector3[] ?? Array.Empty<Vector3>();
+            var projections = Enumerable.Range(0, Math.Min(life.Length, positions.Length)).Where(index => life[index] > 0).Select(index =>
+            {
+                Vector3 gb = positions[index];
+                Vector3 local = new(gb.x / 20, gb.y / 20, -gb.z / 20);
+                Vector3 world = camera.transform.TransformPoint(local);
+                Vector3 viewport = camera.WorldToViewportPoint(world);
+                bool inDepth = viewport.z >= camera.nearClipPlane && viewport.z <= camera.farClipPlane;
+                return new
+                {
+                    index,
+                    gb = Vector(gb),
+                    local = Vector(local),
+                    world = Vector(world),
+                    viewport = Vector(viewport),
+                    inDepth,
+                    inView = inDepth && viewport.x >= 0 && viewport.x <= 1 && viewport.y >= 0 && viewport.y <= 1
+                };
+            }).ToArray();
+            var cameraData = camera.GetComponent<UniversalAdditionalCameraData>();
+            var record = new
+            {
+                name,
+                phase,
+                frame = Time.frameCount,
+                camera = new
+                {
+                    camera.name,
+                    camera.enabled,
+                    camera.isActiveAndEnabled,
+                    camera.orthographic,
+                    near = camera.nearClipPlane,
+                    far = camera.farClipPlane,
+                    fov = camera.fieldOfView,
+                    camera.aspect,
+                    mask = camera.cullingMask,
+                    layer = camera.gameObject.layer,
+                    target = camera.targetTexture != null ? camera.targetTexture.name : null,
+                    camera.pixelWidth,
+                    camera.pixelHeight,
+                    camera.allowHDR,
+                    camera.allowMSAA,
+                    position = Vector(camera.transform.position),
+                    rotation = Vector(camera.transform.eulerAngles),
+                    localToWorld = camera.transform.localToWorldMatrix.ToString("R"),
+                    cameraToWorld = camera.cameraToWorldMatrix.ToString("R"),
+                    worldToCamera = camera.worldToCameraMatrix.ToString("R"),
+                    projection = camera.projectionMatrix.ToString("R"),
+                    culling = camera.cullingMatrix.ToString("R"),
+                    renderType = cameraData != null ? cameraData.renderType.ToString() : null,
+                },
+                owner = owner == null ? null : new
+                {
+                    owner.Snow,
+                    owner.enabled,
+                    owner.isActiveAndEnabled,
+                    binding = ReferenceEquals(owner.ParticleSnow, snow)
+                },
+                renderer = snow == null ? null : new
+                {
+                    snow.AliveCount,
+                    snow.enabled,
+                    snow.isActiveAndEnabled,
+                    cameraMatches = ReferenceEquals(FieldValue("_camera"), camera),
+                    ownerMatches = ReferenceEquals(FieldValue("_owner"), owner),
+                    lastSubmittedFrame = FieldValue("_lastSubmittedFrame"),
+                    lastSimulatedFrame = FieldValue("_lastSimulatedFrame"),
+                    lastSimulationTime = FieldValue("_lastSimulationTime"),
+                    emission = FieldValue("_emission"),
+                    disposed = FieldValue("_disposed")
+                },
+                geometry = mesh == null ? null : new
+                {
+                    mesh.vertexCount,
+                    mesh.subMeshCount,
+                    indices = mesh.subMeshCount > 0 ? mesh.GetIndexCount(0) : 0,
+                    boundsCenter = Vector(mesh.bounds.center),
+                    boundsSize = Vector(mesh.bounds.size),
+                    firstVertices = mesh.vertices.Take(8).Select(Vector).ToArray(),
+                    firstIndices = mesh.subMeshCount > 0 ? mesh.GetIndices(0).Take(12).ToArray() : Array.Empty<int>()
+                },
+                shader = material != null && material.shader != null ? material.shader.name : null,
+                shaderSupported = material != null && material.shader != null && material.shader.isSupported,
+                materialQueue = material != null ? material.renderQueue : -1,
+                texture = texture == null ? null : new
+                {
+                    texture.name,
+                    texture.width,
+                    texture.height,
+                    texture.isReadable,
+                    materialMatches = material != null && ReferenceEquals(material.mainTexture, texture)
+                },
+                simulatedAlive = projections.Length,
+                depthEligible = projections.Count(item => item.inDepth),
+                centerInViewport = projections.Count(item => item.inView),
+                projectedSamples = projections.Take(3).ToArray(),
+                visibleSamples = projections.Where(item => item.inView).Take(5).ToArray(),
+                clockPaused = GameTimeProvider.Instance.IsPaused,
+                gameTime = GameTimeProvider.Instance.TimeSinceStartup,
+                graphics = SystemInfo.graphicsDeviceType.ToString(),
+            };
+            Debug.Log("SNOW_CAPTURE_DIAGNOSTIC " + Newtonsoft.Json.JsonConvert.SerializeObject(record));
+#endif
         }
 
         private static void AssertSnowCoverage(Color32[] plain, Color32[] snow, int width, double time)
@@ -215,7 +399,7 @@ namespace Pal3.Game.Tests
             Assert.That(maximumRowEdges, Is.LessThan(100), "Snowflakes must not be clipped along lattice rows");
         }
 
-        private static Color32[] Read(RenderTexture target, string name = null)
+        internal static Color32[] Read(RenderTexture target, string name = null)
         {
             RenderTexture previous = RenderTexture.active;
             var pixels = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);

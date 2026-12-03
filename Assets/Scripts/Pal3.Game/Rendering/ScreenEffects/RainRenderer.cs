@@ -20,7 +20,25 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private readonly System.Random _random = new(151);
         private Mesh _mesh;
         private Material _material;
+        private MeshRenderer _renderer;
         private float _emission;
+
+        internal Func<bool> SuspendRequested
+        {
+            get; set;
+        }
+
+        internal bool IsSuspended => SuspendRequested?.Invoke() == true;
+
+        internal bool IsRendererEnabled => _renderer != null && _renderer.enabled;
+
+        internal void SyncVisibility()
+        {
+            if (_renderer != null)
+            {
+                _renderer.enabled = !IsSuspended;
+            }
+        }
 
         private float Range(float min, float max) => min + (float)_random.NextDouble() * (max - min);
 
@@ -48,10 +66,10 @@ namespace Pal3.Game.Rendering.ScreenEffects
             _mesh.bounds = new Bounds(new Vector3(0, 0, 3.75f), new Vector3(6, 10, 6));
             gameObject.AddComponent<MeshFilter>().sharedMesh = _mesh;
             _material = new Material(Resources.Load<Shader>("Shaders/Pal3Rain"));
-            var renderer = gameObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = _material;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            _renderer = gameObject.AddComponent<MeshRenderer>();
+            _renderer.sharedMaterial = _material;
+            _renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _renderer.receiveShadows = false;
         }
 
         private void OnEnable()
@@ -60,12 +78,21 @@ namespace Pal3.Game.Rendering.ScreenEffects
             Array.Clear(_vertices, 0, _vertices.Length);
             _mesh.vertices = _vertices;
             _emission = 0;
+            SyncVisibility();
         }
 
         private void LateUpdate()
         {
-            if (GameTimeProvider.Instance.IsPaused)
+            bool suspended = IsSuspended;
+            if (_renderer != null && _renderer.enabled == suspended)
+            {
+                _renderer.enabled = !suspended;
+            }
+
+            if (suspended || GameTimeProvider.Instance.IsPaused)
+            {
                 return;
+            }
             float delta = Mathf.Min(Time.deltaTime, .2f);
             _emission += delta * 500;
             int emit = (int)_emission;
@@ -101,6 +128,8 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
         private void OnDestroy()
         {
+            SuspendRequested = null;
+            _renderer = null;
             Destroy(_mesh);
             Destroy(_material);
         }

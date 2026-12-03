@@ -11,6 +11,8 @@
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime"
     ],
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll", "Newtonsoft.Json.dll"],
     "optionalUnityReferences": ["TestAssemblies"],
     "autoReferenced": false
 }

@@ -22,6 +22,15 @@ namespace Pal3.Game.Effect.Runtime
 
         public bool AutoAdvance { get; set; } = true;
 
+        internal float CurrentTime => _time;
+
+        internal Func<bool> SuspendAutoAdvance
+        {
+            get; set;
+        }
+
+        private bool IsAutoAdvanceSuspended => SuspendAutoAdvance?.Invoke() == true;
+
         public void Initialize(EffectResources resources, uint type = 0)
         {
             if (_disposed)
@@ -89,16 +98,22 @@ namespace Pal3.Game.Effect.Runtime
 
         private void Update()
         {
-            if (AutoAdvance && !GameTimeProvider.Instance.IsPaused)
+            if (AutoAdvance && !GameTimeProvider.Instance.IsPaused && !IsAutoAdvanceSuspended)
+            {
                 Sample(_time + Time.deltaTime);
+            }
         }
 
         public void Dispose()
         {
             if (_disposed)
+            {
                 return;
+            }
+
             _disposed = true;
             AutoAdvance = false;
+            SuspendAutoAdvance = null;
             _base?.Dispose();
             _outer?.Dispose();
             _inner?.Dispose();

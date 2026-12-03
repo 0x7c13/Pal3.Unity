@@ -25,6 +25,7 @@ namespace Pal3.Game.Tests
     using global::Pal3.ResourceBrowser;
     using NUnit.Framework;
     using Scene;
+    using Scene.SceneObjects;
     using Script;
     using Settings;
     using SimpleFileBrowser;
@@ -39,14 +40,21 @@ namespace Pal3.Game.Tests
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
-    public sealed class NativeMenuPlayTests
+    public sealed partial class NativeMenuPlayTests
     {
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
         private readonly List<string> _menuExceptions = new();
+        private uint _crtBeforeTest;
+        private uint _battleRandomBeforeTest;
+        private uint _battleRandomCallsBeforeTest;
 
         [SetUp]
         public void CollectMenuExceptions()
         {
+            InitializeQaAudioProfile();
+            _crtBeforeTest = NativeType17Random.State;
+            _battleRandomBeforeTest = NativeBattleRandom.State;
+            _battleRandomCallsBeforeTest = NativeBattleRandom.CallCount;
             _menuExceptions.Clear();
             Application.logMessageReceived += RecordException;
         }
@@ -55,6 +63,12 @@ namespace Pal3.Game.Tests
         public void AssertNoMenuExceptions()
         {
             Application.logMessageReceived -= RecordException;
+            AudioListener.pause = true;
+            AudioListener.volume = 0f;
+            // Battle entry and original world callbacks mutate process streams.
+            // Every menu test restores both, including tests outside CG/type17.
+            NativeType17Random.Restore(_crtBeforeTest);
+            NativeBattleRandom.Restore(_battleRandomBeforeTest, _battleRandomCallsBeforeTest);
             Assert.That(_menuExceptions, Is.Empty);
         }
 
@@ -1038,6 +1052,8 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalWeatherTransitionsAndSaveLoadPreserveWeatherState()
         {
             yield return BootAndEnter();
+            using var progressAndFiles = new WeatherCheckpointIsolation();
+            using var clockIsolation = new ScreenEffectClockIsolation();
             var effects = Get<Effect.PostProcessing.PostProcessManager>();
             var scripts = Get<ScriptManager>();
 #if PAL3
@@ -1052,12 +1068,26 @@ namespace Pal3.Game.Tests
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original Snow Ridge to Icewind Valley transition");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m22", "1"), Is.True);
             Assert.That(effects.IsSnowActive, Is.True, "Original exit script 2051 enables snow after loading Icewind Valley");
-            yield return null;
-            var snowPixels = ScreenEffectsPlayTests.CaptureCamera(UnityEngine.Camera.main, "icewind-valley-snow");
-            Pal3.Instance.Execute(new EffectShowSnowCommand(0));
-            var clearPixels = ScreenEffectsPlayTests.CaptureCamera(UnityEngine.Camera.main, "icewind-valley-clear");
-            Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100),
-                "The actual game camera renders snow after the original scene transition");
+            var pCamera = UnityEngine.Camera.main;
+            var nativeSnow = pCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
+            Assert.That(nativeSnow, Is.Not.Null);
+            yield return Wait(() => nativeSnow.AliveCount > 100, "actual enabled Icewind world callbacks emit original snow particles");
+            Func<bool> pause = GameTimeProvider.Instance.PauseRequested;
+            try
+            {
+                GameTimeProvider.Instance.PauseRequested = () => true;
+                Color32[] snowPixels = null, clearPixels = null;
+                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-native-snow", pixels => snowPixels = pixels);
+                Assert.That(((Material)Field(nativeSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
+                Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-clear", pixels => clearPixels = pixels);
+                Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100),
+                    "Original script2051 enables the real textured owner; the negative is a distinct normal render frame.");
+            }
+            finally
+            {
+                GameTimeProvider.Instance.PauseRequested = pause;
+            }
             Pal3.Instance.Execute(new EffectShowSnowCommand(1));
             Pal3.Instance.Execute(new SceneLoadCommand("m22", "4"));
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Icewind Valley setup");
@@ -1089,6 +1119,7 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             var layer = Get<SceneManager>().GetCurrentScene().GetTilemap().GetLayer(0);
             int spawn = Array.FindIndex(layer.Tiles, tile => tile.IsWalkable());
+            Assert.That(spawn, Is.GreaterThanOrEqualTo(0));
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, spawn % layer.Width, spawn / layer.Width));
             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
@@ -1101,10 +1132,44 @@ namespace Pal3.Game.Tests
             Assert.That(effects.IsSnowActive, Is.True);
 #endif
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(1));
+#if PAL3
+            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True);
+#endif
+#if PAL3
+            var restoredSnow = activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
+            Assert.That(restoredSnow, Is.Not.Null);
+            yield return Wait(() => restoredSnow.AliveCount > 100, "cross-city and saved-weather restore keeps a live textured snow owner");
+            Func<bool> restoredPause = GameTimeProvider.Instance.PauseRequested;
+            try
+            {
+                GameTimeProvider.Instance.PauseRequested = () => true;
+                // Filter and rain are intentionally removed only after their
+                // preserved restore assertions, to isolate actual snow pixels.
+                Pal3.Instance.Execute(new SceneEnableRainCommand(0));
+                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(-1));
+                Color32[] restoredPixels = null, restoredClear = null;
+                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-native-snow", pixels => restoredPixels = pixels);
+                Assert.That(((Material)Field(restoredSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
+                Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-snow-clear", pixels => restoredClear = pixels);
+                Assert.That(restoredPixels.Where((pixel, i) => pixel.r > restoredClear[i].r + 10).Count(), Is.GreaterThan(100));
+                Pal3.Instance.Execute(new EffectShowSnowCommand(1));
+                Pal3.Instance.Execute(new SceneEnableRainCommand(1));
+                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(1));
+            }
+            finally
+            {
+                GameTimeProvider.Instance.PauseRequested = restoredPause;
+            }
+#endif
             Pal3.Instance.Execute(new ResetGameStateCommand());
             Assert.That(effects.IsRainActive, Is.False);
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.False);
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(-1));
+#if PAL3
+            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow.AliveCount, Is.Zero);
+#endif
+            AssertQaAudioMuted();
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -1245,11 +1310,106 @@ namespace Pal3.Game.Tests
             Assert.That(background.alpha, Is.EqualTo(1));
         }
 
+        private const string MutedMusicProfile = "music-binding-muted-v1";
+        private const string MutedMusicCompany = "Pal3 Native Menus QA Video Music Binding 20261130 v5 game-only";
+
+        private static bool UsesMutedMusicBindingProfile()
+        {
+            string profile = Environment.GetEnvironmentVariable("PAL3_QA_AUDIO_PROFILE");
+            if (string.IsNullOrEmpty(profile))
+                return false;
+            Assert.That(profile, Is.EqualTo(MutedMusicProfile), "Unknown audio profiles must fail closed.");
+            Assert.That(Application.companyName, Is.EqualTo(MutedMusicCompany));
+            Assert.That(new string[]
+            {
+            }.Contains(TestContext.CurrentContext.Test.MethodName), Is.True,
+                "Native audio initialization is restricted to the named silent resource-binding tests.");
+            return true;
+        }
+
+        private static void InitializeQaAudioProfile()
+        {
+            if (!UsesMutedMusicBindingProfile())
+                return;
+            // The QA-only editor bootstrap establishes these before Game loads.
+            // Read first: a drifting live mixer must not be hidden by this guard.
+            Assert.That(AudioListener.pause, Is.True);
+            Assert.That(AudioListener.volume, Is.Zero);
+            Assert.That(PlayerPrefs.GetFloat(nameof(GameSettings.MusicVolume), -1f), Is.Zero);
+            Assert.That(PlayerPrefs.GetFloat(nameof(GameSettings.SfxVolume), -1f), Is.Zero);
+            AssertQaAudioMuted();
+        }
+
+        private static void AssertMutedMusicBindingOutputs()
+        {
+            foreach (AudioSource source in Resources.FindObjectsOfTypeAll<AudioSource>())
+            {
+                Assert.That(source.ignoreListenerPause, Is.False, source.name);
+                Assert.That(source.ignoreListenerVolume, Is.False, source.name);
+            }
+            foreach (var video in Resources.FindObjectsOfTypeAll<UnityEngine.Video.VideoPlayer>())
+                Assert.That(video.audioOutputMode, Is.EqualTo(UnityEngine.Video.VideoAudioOutputMode.None), video.name);
+            var locator = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>();
+            if (locator == null)
+                return;
+            var services = locator.GetAllRegisteredServices().ToArray();
+            var settings = services.OfType<GameSettings>().FirstOrDefault();
+            if (settings != null)
+            {
+                Assert.That(settings.MusicVolume, Is.Zero);
+                Assert.That(settings.SfxVolume, Is.Zero);
+            }
+            var audio = services.OfType<Audio.AudioManager>().FirstOrDefault();
+            if (audio != null)
+            {
+                Assert.That((float)Field(audio, "_musicVolume"), Is.Zero);
+                Assert.That((float)Field(audio, "_sfxVolume"), Is.Zero);
+                Assert.That(((AudioSource)Field(audio, "_musicPlayer")).volume, Is.Zero);
+            }
+        }
+
+        private static bool _recordedQaAudioState;
+
+        private static void AssertQaAudioMuted()
+        {
+            Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
+            bool bindingProfile = UsesMutedMusicBindingProfile();
+            if (!bindingProfile)
+            {
+                AudioListener.pause = true;
+                AudioListener.volume = 0f;
+            }
+            var nativeDisabled = typeof(AudioSettings).GetProperty("unityAudioDisabled",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(nativeDisabled, Is.Not.Null, "The installed Unity version must expose its native audio-disabled state.");
+            bool disabled = (bool)nativeDisabled.GetValue(null);
+            if (!_recordedQaAudioState)
+            {
+                Debug.Log($"QA audio guard: nativeDisabled={disabled}, paused={AudioListener.pause}, requestedVolume=0, immediateReadback={AudioListener.volume}.");
+                _recordedQaAudioState = true;
+            }
+            if (bindingProfile)
+            {
+                Assert.That(disabled, Is.False, "The dedicated silent binding profile must create real native clips.");
+                Assert.That(AudioListener.volume, Is.Zero, "A live mixer must report actual zero gain.");
+                AssertMutedMusicBindingOutputs();
+            }
+            else
+            {
+                Assert.That(disabled, Is.True, "Ordinary QA requires the native Unity audio engine to be disabled.");
+            }
+            Assert.That(AudioListener.pause, Is.True);
+        }
+
         private static IEnumerator BootAndEnter()
         {
             Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"), "Run only in the isolated QA project");
+            if (UsesMutedMusicBindingProfile())
+                AssertQaAudioMuted();
             LogAssert.ignoreFailingMessages = true;
             Time.timeScale = 1;
+            AudioListener.pause = true;
+            AudioListener.volume = 0f;
             Application.runInBackground = true;
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
@@ -1262,7 +1422,14 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                     .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "title setup");
             }
+            foreach (var video in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Video.VideoPlayer>())
+                video.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
             typeof(EventSystem).GetMethod("OnApplicationFocus", Members)?.Invoke(EventSystem.current, new object[] { true });
+            // Verify the native engine state after boot, independently of a
+            // listener-volume readback from an engine with no active mixer.
+            AssertQaAudioMuted();
+            Get<GameSettings>().MusicVolume = 0f;
+            Get<GameSettings>().SfxVolume = 0f;
             var menu = Get<MainMenu>();
             menu.HideMenu();
             Pal3.Instance.Execute(new ResetGameStateCommand());
@@ -1287,6 +1454,7 @@ namespace Pal3.Game.Tests
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
             yield return null;
+            AssertQaAudioMuted();
         }
 
         private static void AssertVisibleControlsFit(NativeMenuView view, string page)
@@ -1408,7 +1576,9 @@ namespace Pal3.Game.Tests
             try
             {
                 return target.GetType().GetMethods(Members)
-                    .Single(method => method.Name == name && method.GetParameters().Length == args.Length).Invoke(target, args);
+                    .Single(method => method.Name == name && method.GetParameters().Length == args.Length &&
+                        method.GetParameters().Select((parameter, index) => args[index] == null ||
+                            parameter.ParameterType.IsInstanceOfType(args[index])).All(matches => matches)).Invoke(target, args);
             }
             catch (TargetInvocationException exception) when (exception.InnerException != null)
             {
@@ -1431,6 +1601,43 @@ namespace Pal3.Game.Tests
         {
 #if UNITY_EDITOR
             var assembly = typeof(UnityEditor.Editor).Assembly;
+            if (Application.isBatchMode)
+            {
+                // The batch runner has no GameView window. Unity 6000.6 exposes
+                // its native size setter on GUIView; an undisplayed instance
+                // supplies the native handle without opening an editor window.
+                var previousSize = new Vector2(Screen.width, Screen.height);
+                var batchView = ScriptableObject.CreateInstance(assembly.GetType("UnityEditor.GUIView"));
+                batchView.hideFlags = HideFlags.HideAndDontSave;
+                MethodInfo setSize = batchView.GetType().GetMethod(
+                    "SetMainPlayModeViewSize", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    ?? throw new MissingMethodException("UnityEditor.GUIView.SetMainPlayModeViewSize");
+                MethodInfo setDisplay = batchView.GetType().GetMethod(
+                    "SetDisplayViewSize", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    ?? throw new MissingMethodException("UnityEditor.GUIView.SetDisplayViewSize");
+                try
+                {
+                    setSize.Invoke(batchView, new object[] { new Vector2(size.x, size.y) });
+                    setDisplay.Invoke(batchView, new object[] { 0, new Vector2(size.x, size.y) });
+                }
+                catch
+                {
+                    UnityEngine.Object.DestroyImmediate(batchView);
+                    throw;
+                }
+                return () =>
+                {
+                    try
+                    {
+                        setSize.Invoke(batchView, new object[] { previousSize });
+                        setDisplay.Invoke(batchView, new object[] { 0, previousSize });
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(batchView);
+                    }
+                };
+            }
             Type viewType = assembly.GetType("UnityEditor.GameView");
             var view = Resources.FindObjectsOfTypeAll(viewType).OfType<UnityEditor.EditorWindow>().FirstOrDefault()
                 ?? throw new InvalidOperationException("Render QA requires an existing Game view and never opens an editor window.");
