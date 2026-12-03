@@ -7,6 +7,7 @@ namespace Pal3.MiniGameEditor
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using Game.MiniGames;
     using MiniGames;
     using ResourceBrowser;
@@ -33,12 +34,14 @@ namespace Pal3.MiniGameEditor
         private TMP_FontAsset _font;
         private RenderTexture _target;
         private GameObject _pressed;
+        private GameObject _dragged;
         private PointerEventData _pointer;
         private bool _disposed;
 
         internal string Result { get; private set; } = "运行中";
         internal RenderTexture Texture => _target;
         internal bool Running => Host?.Current != null;
+        internal bool HasPointerCapture => _pressed != null || _dragged != null;
         internal MiniGameScreen Screen => Host.Current;
 
         internal MiniGameEditorSession(string dataRoot, int codepage, MiniGameKind kind,
@@ -170,13 +173,22 @@ namespace Pal3.MiniGameEditor
             if (!Running || !Screen.IsReady)
                 return;
             _pointer ??= new PointerEventData(_events) { button = PointerEventData.InputButton.Left };
+            _pointer.delta = down ? Vector2.zero : position - _pointer.position;
             _pointer.position = position;
             var hits = new List<RaycastResult>();
             Screen.Canvas.GetComponent<GraphicRaycaster>().Raycast(_pointer, hits);
             GameObject hit = hits.Count == 0 ? null : hits[0].gameObject;
+            _pointer.pointerCurrentRaycast = hits.Count == 0 ? default : hits[0];
+            UpdatePointerHover(hit);
+            if (_pointer.delta.sqrMagnitude > 0f || down)
+                foreach (GameObject hovered in _pointer.hovered.ToArray())
+                    ExecuteEvents.Execute(hovered, _pointer, ExecuteEvents.pointerMoveHandler);
             if (down)
             {
-                _pointer.pointerPressRaycast = hits.Count == 0 ? default : hits[0];
+                _pointer.pressPosition = position;
+                _pointer.dragging = false;
+                _pointer.useDragThreshold = true;
+                _pointer.pointerPressRaycast = _pointer.pointerCurrentRaycast;
                 _pressed = ExecuteEvents.GetEventHandler<IPointerDownHandler>(hit);
                 ExecuteEvents.Execute<IPointerDownHandler>(_pressed, _pointer, (handler, data) =>
                 {
@@ -187,8 +199,22 @@ namespace Pal3.MiniGameEditor
                     else if (handler is not Selectable)
                         handler.OnPointerDown((PointerEventData)data);
                 });
+                _dragged = ExecuteEvents.GetEventHandler<IDragHandler>(hit);
+                _pointer.pointerDrag = _dragged;
+                ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.initializePotentialDrag);
             }
-            if (up || (_pressed != null && !down && hit != _pressed && !IsChild(hit, _pressed)))
+            else if (!up && _dragged != null && _pointer.delta.sqrMagnitude > 0f)
+            {
+                if (!_pointer.dragging && (!_pointer.useDragThreshold ||
+                    (position - _pointer.pressPosition).sqrMagnitude >= _events.pixelDragThreshold * _events.pixelDragThreshold))
+                {
+                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.beginDragHandler);
+                    _pointer.dragging = true;
+                }
+                if (_pointer.dragging)
+                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.dragHandler);
+            }
+            if (up || (_dragged == null && _pressed != null && !down && hit != _pressed && !IsChild(hit, _pressed)))
             {
                 GameObject pressed = _pressed;
                 _pressed = null;
@@ -197,9 +223,40 @@ namespace Pal3.MiniGameEditor
                     if (handler is not Selectable)
                         handler.OnPointerUp((PointerEventData)data);
                 });
-                if (up && IsChild(hit, pressed))
+                if (_pointer.dragging)
+                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.endDragHandler);
+                else if (up && IsChild(hit, pressed))
                     ExecuteEvents.Execute(pressed, _pointer, ExecuteEvents.pointerClickHandler);
+                _dragged = null;
+                _pointer.pointerDrag = null;
+                _pointer.dragging = false;
             }
+        }
+
+        internal void PointerLeave()
+        {
+            if (_pointer == null)
+                return;
+            _pointer.pointerCurrentRaycast = default;
+            UpdatePointerHover(null);
+        }
+
+        private void UpdatePointerHover(GameObject hit)
+        {
+            GameObject previous = _pointer.pointerEnter;
+            if (previous == hit)
+                return;
+            Transform common = hit != null ? hit.transform : null;
+            while (common != null && (previous == null || !previous.transform.IsChildOf(common)))
+                common = common.parent;
+            for (Transform node = previous != null ? previous.transform : null; node != null && node != common; node = node.parent)
+                ExecuteEvents.Execute(node.gameObject, _pointer, ExecuteEvents.pointerExitHandler);
+            _pointer.pointerEnter = hit;
+            for (Transform node = hit != null ? hit.transform : null; node != null && node != common; node = node.parent)
+                ExecuteEvents.Execute(node.gameObject, _pointer, ExecuteEvents.pointerEnterHandler);
+            _pointer.hovered.Clear();
+            for (Transform node = hit != null ? hit.transform : null; node != null; node = node.parent)
+                _pointer.hovered.Add(node.gameObject);
         }
 
         private static bool IsChild(GameObject item, GameObject parent) => item != null && parent != null && item.transform.IsChildOf(parent.transform);

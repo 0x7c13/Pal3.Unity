@@ -67,7 +67,7 @@ namespace Pal3.Game
     /// <summary>
     /// Pal3 game model
     /// </summary>
-    public sealed class Pal3 : Singleton<Pal3>
+    public sealed partial class Pal3 : Singleton<Pal3>
     {
         // Camera
         [SerializeField] private UnityEngine.Camera mainCamera;
@@ -180,6 +180,7 @@ namespace Pal3.Game
         private CaveExperienceMiniGame _caveExperienceMiniGame;
 #elif PAL3A // PAL3A specific components
         private GhostHuntingMiniGame _ghostHuntingMiniGame;
+        private Pal3ALegacyCommandExecutor _legacyCommandExecutor;
         private SkyboxEffectManager _skyboxEffects;
         private TaskManager _taskManager;
 #endif
@@ -385,6 +386,66 @@ namespace Pal3.Game
             };
 #elif PAL3A
             miniGameContext.TaskCompleted = id => Execute(new TaskCompleteCommand(id));
+            miniGameContext.PrepareGhostNativeScene = PrepareGhostNativeScene;
+            miniGameContext.BeginGhostNativeFrame = BeginGhostNativeFrame;
+            miniGameContext.GhostNativeControlChanged = PublishGhostNativeControl;
+            miniGameContext.EndGhostNativeFrame = EndGhostNativeFrame;
+            miniGameContext.AllowGhostWorldReturn = () => _sceneManager.GetCurrentScene() != null &&
+                _gameStateManager.GetCurrentState() != GameState.Combat && _mainMenu?.IsInInitView != true;
+            miniGameContext.PrepareGhostCombatReturn = requester =>
+            {
+                if (requester == null || !requester.IsOpen || !ReferenceEquals(_miniGameHost?.Current, requester) ||
+                    !ReferenceEquals(_ghostNativeFrameScreen, requester) ||
+                    !ReferenceEquals(_ghostNativeFrameScene, _sceneManager.GetCurrentScene()) ||
+                    _gameStateManager.GetCurrentState() != GameState.Combat)
+                    return null;
+                var world = _ghostNativeFrameScene;
+                var scripts = _scriptManager;
+                var worldSource = _ghostNativeWorldScriptSource;
+                return _battleCoordinator?.CaptureNativeGhostBattleReturn(() =>
+                {
+                    // Battle retains the modern overworld allocation. Restore
+                    // only its SCE source; no CG normal-close reload or pool
+                    // reset may discard the real battle waiter/decoder.
+                    if (ReferenceEquals(_sceneManager.GetCurrentScene(), world) &&
+                        ReferenceEquals(_scriptManager, scripts))
+                        scripts.RestoreNativeFrameSceneSource(worldSource);
+                });
+            };
+            miniGameContext.ExecuteGhostNativeFrameCommand = ExecuteGhostNativeFrameCommand;
+            miniGameContext.GhostPlayerContactAllowed = requester =>
+                requester != null && requester.IsOpen && ReferenceEquals(_miniGameHost?.Current, requester) &&
+                _sceneManager.GetCurrentScene() != null && _gameStateManager.GetCurrentState() == GameState.UI &&
+                _scriptManager.NativeInteractions.IsContactClear;
+            miniGameContext.UpdateGhostInteractionRegistry = requester =>
+            {
+                if (requester != null && requester.IsOpen && ReferenceEquals(_miniGameHost?.Current, requester) &&
+                    _sceneManager.GetCurrentScene() != null && _gameStateManager.GetCurrentState() == GameState.UI)
+                    _scriptManager.NativeInteractions.Update();
+            };
+            miniGameContext.CaptureGhostPlayerEntryPose = requester =>
+            {
+                if (requester == null || _miniGameHost?.Current != requester || !requester.IsOpen)
+                    return default;
+                var scene = _sceneManager.GetCurrentScene();
+                if (scene == null)
+                    return default;
+                if (ReferenceEquals(_ghostNativeFrameScreen, requester) && ReferenceEquals(_ghostNativeFrameScene, scene))
+                    return CaptureGhostNativeFrameStart();
+                int current = _playerActorManager.GetPlayerActorId();
+                var entity = scene.GetActorGameEntity(current);
+                if (entity.IsNullOrDisposed())
+                    return default;
+                var poses = _playerActorManager.NativePoses;
+                var state = poses.Read(current);
+                float physicalYaw = -entity.Transform.EulerAngles.y;
+                if (!state.NativeYawDegrees.HasValue || Quaternion.Angle(entity.Transform.Rotation,
+                        Quaternion.Euler(0f, -state.NativeYawDegrees.Value, 0f)) > .001f)
+                    poses.SetNativeYaw(current, physicalYaw, compatible: true);
+                // True native Start40D3CF(0,true), not constructor/edit preview.
+                Execute(new ActorEnablePlayerControlCommand(0));
+                return poses.Read(0);
+            };
 #endif
             var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, taskInfoText.font, eventSystem, miniGameContext, _gameSettings.Progress);
             ServiceLocator.Instance.Register(miniGames);
@@ -539,12 +600,25 @@ namespace Pal3.Game
             );
 
 #if PAL3A
-            ServiceLocator.Instance.Register(new Pal3ALegacyCommandExecutor(_gameResourceProvider, _sceneManager, _sceneStateManager, _mainMenu));
+            ServiceLocator.Instance.Register(_legacyCommandExecutor =
+                new Pal3ALegacyCommandExecutor(_gameResourceProvider, _sceneManager, _sceneStateManager, _mainMenu));
             var titles = new GameSystems.Special.TitleAchievementManager(
                 GameSystems.Special.TitleAchievementRules.Parse(_gameResourceProvider.ReadBaseDataText(@"datascript\NameSys.txt")),
                 item => _inventoryManager.TryAdd(item, 1));
             titles.TrackFieldEvents(_inventoryManager, _playerProgressManager, _playerGamePlayManager);
             _battleManager.TrackTitleProgress(titles, _inventoryManager);
+            miniGameContext.GhostLevelWon = _gameSettings.Progress.RecordGhostWin;
+            miniGameContext.BeginGhostAllClear = () =>
+            {
+                long generation = titles.Generation;
+                return () =>
+                {
+                    if (titles.Generation != generation)
+                        return;
+                    titles.RecordEvent(27);
+                    Execute(new TaskCompleteCommand("041"));
+                };
+            };
             ServiceLocator.Instance.Register(titles);
 #endif
             ServiceLocator.Instance.Register(new GameSystems.Special.CraftingManager(_gameResourceProvider, _inventoryManager,
@@ -739,9 +813,15 @@ namespace Pal3.Game
 #if PAL3A
             if (command is ResetGameStateCommand or GameSwitchToMainMenuCommand)
                 _battleManager?.InvalidateTitleProgress();
+            if (_miniGameHost?.TryExecuteNativeGhostFrameCommand(command) == true)
+                return;
 #endif
             // Preprocess the command
+#if PAL3A
+            _commandPreprocessor.Process(command, CommandPlayerActorId());
+#elif PAL3
             _commandPreprocessor.Process(command, _playerActorManager.GetPlayerActorId());
+#endif
 
             // Dispatch and execute the command
             bool success = _commandDispatcher.TryDispatchAndExecute(command);

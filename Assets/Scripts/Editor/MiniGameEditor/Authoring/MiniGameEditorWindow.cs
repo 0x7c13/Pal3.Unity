@@ -41,6 +41,8 @@ namespace Pal3.MiniGameEditor
 
         private void OnEnable()
         {
+            wantsMouseMove = true;
+            wantsMouseEnterLeaveWindow = true;
             minSize = new Vector2(1020, 680);
             string saved = EditorPrefs.GetString(Preferences, "");
             if (!string.IsNullOrEmpty(saved))
@@ -231,10 +233,35 @@ namespace Pal3.MiniGameEditor
                             _session.Render();
                         GUI.DrawTexture(viewport, _session.Texture, ScaleMode.StretchToFill);
                         Event evt = Event.current;
-                        if (!_paused && (viewport.Contains(evt.mousePosition) || evt.type == EventType.MouseUp))
+                        bool sidebarHasKeyboardFocus = GUIUtility.keyboardControl != 0 || EditorGUIUtility.editingTextField;
+                        // Sidebar controls own their keys, including releases of
+                        // movement keys that were held before changing focus.
+                        if (sidebarHasKeyboardFocus)
+                            _input.Reset();
+                        if (evt.type == EventType.MouseDown && viewport.Contains(evt.mousePosition))
+                        {
+                            GUIUtility.keyboardControl = 0;
+                            EditorGUIUtility.editingTextField = false;
+                            sidebarHasKeyboardFocus = false;
+                        }
+                        if (evt.type == EventType.MouseLeaveWindow ||
+                            evt.type == EventType.MouseMove && !viewport.Contains(evt.mousePosition))
+                        {
+                            _input.Pointer(null);
+                            _session.PointerLeave();
+                        }
+                        if (!_paused && (viewport.Contains(evt.mousePosition) || evt.type == EventType.MouseUp ||
+                            evt.type == EventType.MouseDrag && _session.HasPointerCapture))
                         {
                             Vector2 point = new((evt.mousePosition.x - viewport.x) / scale, 600 - (evt.mousePosition.y - viewport.y) / scale);
-                            if (evt.button == 0 && (evt.type is EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag))
+                            if (evt.type is EventType.MouseMove or EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag)
+                                _input.Pointer(point);
+                            if (evt.type == EventType.MouseMove)
+                            {
+                                _session.Pointer(point, false, false);
+                                evt.Use();
+                            }
+                            else if (evt.button == 0 && (evt.type is EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag))
                             {
                                 _session.Pointer(point, evt.type == EventType.MouseDown, evt.type == EventType.MouseUp);
                                 evt.Use();
@@ -246,7 +273,8 @@ namespace Pal3.MiniGameEditor
                                 evt.Use();
                             }
                         }
-                        if (evt.type is EventType.KeyDown or EventType.KeyUp)
+                        if (!_paused && !sidebarHasKeyboardFocus && evt.keyCode != KeyCode.None &&
+                            evt.type is EventType.KeyDown or EventType.KeyUp)
                         {
                             _input.Key(evt.keyCode, evt.type == EventType.KeyDown);
                             evt.Use();

@@ -150,6 +150,10 @@ namespace Pal3.Game.MiniGames
             if (_disposed)
                 return;
             _disposed = true;
+            DisposeNativeEffects();
+#if PAL3A
+            ClearNativeFrameShadow();
+#endif
             _preview.Dispose();
             MiniGameScreen.DestroyOwned(_image.gameObject);
         }

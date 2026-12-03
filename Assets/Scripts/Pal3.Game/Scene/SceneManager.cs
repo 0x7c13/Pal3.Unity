@@ -54,6 +54,19 @@ namespace Pal3.Game.Scene
             get; private set;
         }
 
+        internal event Action<bool> OverworldBattleSuspensionChanged;
+
+        private void SetOverworldSuspendedForBattle(bool suspended)
+        {
+            if (IsOverworldSuspendedForBattle == suspended)
+            {
+                return;
+            }
+
+            IsOverworldSuspendedForBattle = suspended;
+            OverworldBattleSuspensionChanged?.Invoke(suspended);
+        }
+
         internal (string City, string Scene) CurrentSceneAddress
         {
             get; private set;
@@ -133,6 +146,31 @@ namespace Pal3.Game.Scene
                 return null;
             return _sceneStateManager.NativeArchiveQueries.PreparePublication(scene.City, scene.Room, scene.Records);
         }
+
+#if PAL3A
+        internal ScnObjectInfo[] ReadNativeGhostSceneObjects(ScnFile scene)
+        {
+            try
+            {
+                NativeArchiveQuerySnapshot history = _sceneStateManager.NativeArchiveQueries.Capture();
+                if ((_sceneStateManager.Compatibility & LegacySaveCompatibility.GhostAuthoredInitial) != 0)
+                {
+                    if (NativeGhostArchiveReplay.TryReadRetainedObjects(scene, history,
+                        out ScnObjectInfo[] retained, out NativeGhostArchiveReplayFailure failure, _sceneObjectIdsToNotLoadFromSaveState))
+                        return retained;
+                    if (failure is NativeGhostArchiveReplayFailure.MissingHistory or NativeGhostArchiveReplayFailure.MissingObjectInfo or
+                        NativeGhostArchiveReplayFailure.MissingPlatformState or NativeGhostArchiveReplayFailure.MissingDependencyHistory)
+                        return NativeGhostArchiveReplay.ReadLegacyInitialObjects(scene);
+                    throw new InvalidOperationException("An unclassified CG replay failure cannot select an old layout.");
+                }
+                return NativeGhostArchiveReplay.ReadRetainedObjects(scene, history, _sceneObjectIdsToNotLoadFromSaveState);
+            }
+            finally
+            {
+                _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            }
+        }
+#endif
 
         public GameScene LoadScene(string sceneCityName, string sceneName) =>
             LoadScene(sceneCityName, sceneName, saveCurrentScene: true);
@@ -315,7 +353,7 @@ namespace Pal3.Game.Scene
 
         private void HideCurrentScene()
         {
-            IsOverworldSuspendedForBattle = true;
+            SetOverworldSuspendedForBattle(true);
             _currentGameScene?.SetNavigationBeePaused(true);
             _currentGameScene?.SetLightingActive(false);
             _temporarilyDisabledRenderers.Clear();
@@ -346,15 +384,11 @@ namespace Pal3.Game.Scene
                 }
             }
 
-            // Move the scene root to a lower position just to be safe.
-            _currentSceneRoot.Transform.LocalPosition = Vector3.down * 100f;
         }
 
         private void ShowCurrentScene()
         {
             _currentGameScene?.SetLightingActive(true);
-            // Move the scene root back to the original position.
-            _currentSceneRoot.Transform.LocalPosition = Vector3.zero;
 
             foreach (GameObject disabledGo in _temporarilyDisabledGameObjects)
             {
@@ -377,7 +411,7 @@ namespace Pal3.Game.Scene
             }
 
             _currentGameScene?.SetNavigationBeePaused(false);
-            IsOverworldSuspendedForBattle = false;
+            SetOverworldSuspendedForBattle(false);
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
         }
@@ -403,7 +437,7 @@ namespace Pal3.Game.Scene
             }
 
             _currentSceneRoot = null;
-            IsOverworldSuspendedForBattle = false;
+            SetOverworldSuspendedForBattle(false);
             CurrentSceneAddress = default;
         }
 

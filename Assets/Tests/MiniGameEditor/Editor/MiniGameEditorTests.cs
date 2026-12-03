@@ -87,6 +87,68 @@ namespace Pal3.MiniGameEditor.Tests
 
 #if PAL3
         [Test, Category("LocalGameData")]
+        public void FlyEditorHoverMovesItsSwatterAndLeavesWithoutChangingSelection()
+        {
+            EventSystem events = EventSystem.current;
+            GameObject selected = events?.currentSelectedGameObject;
+            using var session = Open(MiniGameKind.Fly);
+            session.Render();
+            var swatter = session.Screen.Board.Find("Native fly swatter").GetComponent<Image>();
+            Vector2 aim = new(80, 40);
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(session.Screen.Canvas.worldCamera,
+                session.Screen.Board.TransformPoint(aim));
+            session.Pointer(point, false, false);
+            Assert.That(swatter.enabled, Is.True);
+            Assert.That(Vector2.Distance(swatter.rectTransform.anchoredPosition, aim + new Vector2(.25f, .75f)), Is.LessThan(.01f));
+            session.Advance(0, new MiniGameInput { Primary = true });
+            Assert.That(swatter.sprite, Is.SameAs(session.Screen.Art.Get(@"SubGame\KillFlyer\Kill_pa.tga")));
+            Assert.That(Vector2.Distance(swatter.rectTransform.anchoredPosition, aim + new Vector2(.25f, .75f)), Is.LessThan(.01f));
+            session.PointerLeave();
+            Assert.That(swatter.enabled, Is.False);
+            Assert.That(EventSystem.current, Is.SameAs(events));
+            Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
+        }
+
+        [Test, Category("LocalGameData")]
+        public void AppraisalEditorPointerDragRotatesTheModelWithoutChangingGlobalSelection()
+        {
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            object Read(object owner, string name) => owner.GetType().GetField(name, members).GetValue(owner);
+            EventSystem events = EventSystem.current;
+            GameObject selected = events?.currentSelectedGameObject;
+            using var session = Open(MiniGameKind.Appraisal);
+            var round = (AppraisalSession)session.Screen.Tick.Target;
+            var view = (AppraisalPresentation)Read(round, "_view");
+            session.Render();
+            var camera = session.Screen.Canvas.worldCamera;
+            Vector2 Point(Button button) => RectTransformUtility.WorldToScreenPoint(camera,
+                button.transform.TransformPoint(((RectTransform)button.transform).rect.center));
+            var study = Point(view.StudyTargets[0]);
+            session.Pointer(study, true, false);
+            session.Pointer(study, false, true);
+            Assert.That(round.State.StudyZoomed, Is.True);
+            session.Advance(0, default);
+            session.Render();
+            var models = (Array)Read(Read(round, "_models"), "_models");
+            var model = (GameObject)Read(models.GetValue(0, 0), "Object");
+            Quaternion before = model.transform.localRotation;
+            Vector2 start = Point(view.ZoomTarget);
+            session.Pointer(start, true, false);
+            session.Pointer(start + new Vector2(12, 8), false, false);
+            session.Pointer(start + new Vector2(72, 38), false, false);
+            session.Advance(0, default);
+            Assert.That(Quaternion.Angle(before, model.transform.localRotation), Is.GreaterThan(1f));
+            session.Pointer(start + new Vector2(72, 38), false, true);
+            Assert.That(session.HasPointerCapture, Is.False);
+            before = model.transform.localRotation;
+            session.Pointer(start + new Vector2(100, 70), false, false);
+            session.Advance(0, default);
+            Assert.That(Quaternion.Angle(before, model.transform.localRotation), Is.LessThan(.001f), "Released drags cannot keep manipulating the model.");
+            Assert.That(EventSystem.current, Is.SameAs(events));
+            Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
+        }
+
+        [Test, Category("LocalGameData")]
         public void EncampPointerButtonsSettleOnlyTheSandboxAndRestartReproducesRandomness()
         {
             var options = new MiniGameOptions { UseFixedSeed = true, Seed = 1977 };
@@ -280,18 +342,51 @@ namespace Pal3.MiniGameEditor.Tests
         [Test, Category("LocalGameData")]
         public void GhostTransientUiAndRoundRestartWorkOutsidePlay()
         {
-            using var session = Open(MiniGameKind.GhostHunt);
-            var round = (GhostHuntRound)session.Screen.Tick.Target;
-            MethodInfo spawn = typeof(GhostHuntRound).GetMethod("SpawnBait", BindingFlags.NonPublic | BindingFlags.Instance);
-            spawn.Invoke(round, new object[] { 1, Vector3.zero });
-            var bait = (IList)typeof(GhostHuntRound).GetField("_bait", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(round);
-            Assert.That(bait.Count, Is.EqualTo(1));
-            var label = (TMPro.TextMeshProUGUI)bait[0].GetType().GetField("Label", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance).GetValue(bait[0]);
-            Assert.That(label.gameObject.layer, Is.EqualTo(30));
-            typeof(GhostHuntRound).GetMethod("Begin", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(round, new object[] { 1 });
-            Assert.That(label == null, Is.True);
-            Assert.That(bait.Count, Is.Zero);
-            session.Render();
+            uint random = Game.Scene.SceneObjects.NativeType17Random.State;
+            uint battleRandom = Game.Scene.SceneObjects.NativeBattleRandom.State;
+            uint battleCalls = Game.Scene.SceneObjects.NativeBattleRandom.CallCount;
+            try
+            {
+                using var session = Open(MiniGameKind.GhostHunt);
+                var round = (GhostHuntRound)session.Screen.Tick.Target;
+                const BindingFlags members = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
+                var cursor = (TMPro.TextMeshProUGUI)typeof(GhostHuntRound).GetField("_propCursor", members).GetValue(round);
+                Assert.That(cursor, Is.Not.Null);
+                Assert.That(cursor.gameObject.layer, Is.EqualTo(30), "The virtual aiming cursor belongs to the editor canvas.");
+                MethodInfo create = typeof(GhostHuntRound).GetMethod("CreateNativeProp", members);
+                Assert.That(create, Is.Not.Null);
+                // Controlled component entry while editing, using the actual
+                // installed DJ01 resource; no removed label API is restored.
+                object nativeZero = Activator.CreateInstance(create.GetParameters()[1].ParameterType);
+                create.Invoke(round, new object[] { 0, nativeZero });
+                var bait = (IList)typeof(GhostHuntRound).GetField("_bait", members).GetValue(round);
+                var states = (IList)typeof(GhostHuntRound).GetField("_nativePropStates", members).GetValue(round);
+                var models = (IDictionary)typeof(GhostHuntRound).GetField("_nativePropModels", members).GetValue(round);
+                Assert.That(bait.Count, Is.EqualTo(1));
+                Assert.That(states.Count, Is.EqualTo(1));
+                Assert.That(models.Count, Is.EqualTo(1));
+                Assert.That(models[states[0]], Is.SameAs(bait[0]));
+                var model = (GameObject)bait[0].GetType().GetField("Model", members).GetValue(bait[0]);
+                Assert.That(model, Is.Not.Null);
+                Assert.That(model.name.ToUpperInvariant(), Does.Contain("DJ01"));
+                Assert.That(model.GetComponentsInChildren<MeshFilter>(true).Any(mesh => mesh.sharedMesh != null), Is.True);
+                session.Advance(0f, default);
+                Assert.That(model.GetComponentsInChildren<Renderer>(true).All(renderer => renderer.gameObject.layer == 31), Is.True);
+                Assert.That(model.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(0));
+                typeof(GhostHuntRound).GetMethod("Begin", members).Invoke(round, new object[] { 1 });
+                Assert.That(model == null, Is.True, "Begin releases the real stage-owned POL model outside Play Mode.");
+                Assert.That(bait.Count, Is.Zero);
+                Assert.That(states.Count, Is.Zero);
+                Assert.That(models.Count, Is.Zero);
+                Assert.That(cursor != null, Is.True, "Round initialization keeps the real virtual-cursor UI.");
+                Assert.That(cursor.gameObject.layer, Is.EqualTo(30));
+                session.Render();
+            }
+            finally
+            {
+                Game.Scene.SceneObjects.NativeType17Random.Restore(random);
+                Game.Scene.SceneObjects.NativeBattleRandom.Restore(battleRandom, battleCalls);
+            }
         }
 #endif
 
@@ -352,6 +447,45 @@ namespace Pal3.MiniGameEditor.Tests
                 RenderTexture.active = previous;
                 Object.DestroyImmediate(texture);
             }
+        }
+
+        [Test]
+        public void EditorRightClickRetainsTheViewportPointerAndResetClearsIt()
+        {
+            var input = new MiniGameEditorInput();
+            Vector2 point = new(615, 225);
+            input.Pointer(point);
+            input.Key(KeyCode.Mouse1, true);
+            input.Key(KeyCode.Mouse1, false);
+            MiniGameInput click = input.Consume();
+            Assert.That(click.Secondary, Is.True);
+            Assert.That(click.PointerPosition, Is.EqualTo(point));
+            Assert.That(input.Consume().Secondary, Is.False);
+            Assert.That(input.Consume().PointerPosition, Is.EqualTo(point));
+            input.Pointer(null);
+            Assert.That(input.Consume().PointerPosition, Is.Null);
+            input.Pointer(point);
+            input.Reset();
+            Assert.That(input.Consume().PointerPosition, Is.Null);
+        }
+
+        [Test]
+        public void CharacterOnlyKeyboardEventsCannotTriggerMinigameActions()
+        {
+            var input = new MiniGameEditorInput();
+            input.Key(KeyCode.W, true);
+            input.Key(KeyCode.None, true);
+            MiniGameInput movement = input.Consume();
+            Assert.That(movement.Direction, Is.EqualTo(Vector2.up));
+            Assert.That(movement.Primary || movement.Cancel || movement.Alternate || movement.Previous ||
+                movement.Next || movement.Buy || movement.Rotate || movement.Delete || movement.Secondary, Is.False);
+            input.Key(KeyCode.W, false);
+            input.Key(KeyCode.None, false);
+            input.Key(KeyCode.F, true);
+            MiniGameInput purchase = input.Consume();
+            Assert.That(purchase.Direction, Is.EqualTo(Vector2.zero));
+            Assert.That(purchase.Buy, Is.True);
+            Assert.That(purchase.Cancel || purchase.Alternate || purchase.Rotate || purchase.Secondary, Is.False);
         }
 
         [Test]

@@ -53,7 +53,15 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         public void Execute(MiniGameStartGhostHuntingCommand command)
         {
-            _host.Runtime.Open("永安当捉鬼", screen => screen.Own(new GhostHuntRound(screen, screen.Context.Economy, _progress)));
+            _host.OpenNativeGhostFrame(() => _host.Runtime.Open("永安当捉鬼", screen =>
+            {
+                // Runtime.Opened must succeed before the native SceneLoad
+                // boundary. Archive the old world before constructing y01.
+                var fixedObjects = screen.Context.PrepareGhostNativeScene?.Invoke(screen);
+                var round = screen.Own(new GhostHuntRound(screen, screen.Context.Economy, _progress,
+                    startingLevel: _host.Progress?.GhostStartingLevel, nativeInitialFixedObjects: fixedObjects));
+                _host.BindNativeGhostRound(screen, round);
+            }));
         }
 
         public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);

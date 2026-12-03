@@ -620,7 +620,8 @@ namespace Pal3.Game.MiniGames
         private void UpdateArmedCursor()
         {
             if (_state.Mode == AppraisalMode.MagnifierArmed && _screen.Input.PointerPosition is { } pointer &&
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(_root, pointer, null, out Vector2 local))
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_root, pointer,
+                    _screen.Canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _screen.Canvas.worldCamera, out Vector2 local))
                 _armedMagnifier.rectTransform.anchoredPosition = local;
         }
 

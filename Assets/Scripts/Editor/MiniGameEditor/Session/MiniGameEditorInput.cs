@@ -16,6 +16,7 @@ namespace Pal3.MiniGameEditor
         private readonly HashSet<KeyCode> _held = new();
         private readonly HashSet<KeyCode> _pressed = new();
         private MiniGameInput _pad;
+        private Vector2? _pointerPosition;
         private readonly Dictionary<int, PadState> _pads = new();
         private int _device;
         private bool _needsRelease;
@@ -28,6 +29,8 @@ namespace Pal3.MiniGameEditor
 
         internal void Key(KeyCode key, bool down)
         {
+            if (key == KeyCode.None)
+                return;
             if (down)
             {
                 if (_held.Add(key))
@@ -103,11 +106,14 @@ namespace Pal3.MiniGameEditor
             _pad.RightHeld = (held & (1u << (int)GamepadButton.RightShoulder)) != 0;
         }
 
+        internal void Pointer(Vector2? position) => _pointerPosition = position;
+
         internal MiniGameInput Consume()
         {
             MiniGameInput result = _pad;
+            result.PointerPosition = _pointerPosition;
             bool Held(KeyCode a, KeyCode b) => _held.Contains(a) || _held.Contains(b);
-            bool Pressed(KeyCode a, KeyCode b = KeyCode.None) => _pressed.Contains(a) || _pressed.Contains(b);
+            bool Pressed(KeyCode a, KeyCode b = KeyCode.None) => _pressed.Contains(a) || b != KeyCode.None && _pressed.Contains(b);
             result.Direction = Vector2.ClampMagnitude(result.Direction + new Vector2(
                 (Held(KeyCode.D, KeyCode.RightArrow) ? 1 : 0) - (Held(KeyCode.A, KeyCode.LeftArrow) ? 1 : 0),
                 (Held(KeyCode.W, KeyCode.UpArrow) ? 1 : 0) - (Held(KeyCode.S, KeyCode.DownArrow) ? 1 : 0)), 1);
@@ -146,6 +152,7 @@ namespace Pal3.MiniGameEditor
             _held.Clear();
             _pressed.Clear();
             _pad = default;
+            _pointerPosition = null;
             _pads.Clear();
             _device = 0;
             _needsRelease = true;

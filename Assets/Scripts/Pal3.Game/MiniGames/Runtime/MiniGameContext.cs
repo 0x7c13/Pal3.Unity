@@ -27,6 +27,21 @@ namespace Pal3.Game.MiniGames
         internal Func<uint> EncampSeedMilliseconds;
         internal Func<float> EncampActorEmissiveFactor;
 #endif
+#if PAL3A
+        internal readonly GhostHuntFrameShadowState GhostFrameShadow = new();
+        internal Action<int> GhostLevelWon;
+        internal Func<Action> BeginGhostAllClear;
+        internal Func<MiniGameScreen, GamePlay.NativePlayerEntryPose> CaptureGhostPlayerEntryPose;
+        internal Func<MiniGameScreen, bool> GhostPlayerContactAllowed;
+        internal Action<MiniGameScreen> UpdateGhostInteractionRegistry;
+        internal Action<MiniGameScreen, bool> GhostNativeControlChanged;
+        internal Func<MiniGameScreen, Core.DataReader.Scn.ScnObjectInfo[]> PrepareGhostNativeScene;
+        internal Action<MiniGameScreen, GhostHuntRound> BeginGhostNativeFrame;
+        internal Action<MiniGameScreen, GhostHuntRound, bool> EndGhostNativeFrame;
+        internal Func<MiniGameScreen, Action> PrepareGhostCombatReturn;
+        internal Func<bool> AllowGhostWorldReturn;
+        internal Func<MiniGameScreen, GhostHuntRound, Core.Command.ICommand, bool> ExecuteGhostNativeFrameCommand;
+#endif
         internal Action<string> PlaySound;
         internal Func<string, IDisposable> LoopSound;
         internal Func<string, IDisposable> Music;

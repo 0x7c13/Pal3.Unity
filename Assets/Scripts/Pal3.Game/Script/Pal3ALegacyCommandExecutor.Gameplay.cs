@@ -33,11 +33,17 @@ namespace Pal3.Game.Script
             get; set;
         }
 
-        public void Execute(SceneInitDivineTreeFlowerCommand command)
+        public void Execute(SceneInitDivineTreeFlowerCommand command) => ToggleDivineTreeFlower(useLiveScene: true);
+
+        internal void ToggleNativeFrameDivineTreeFlower() => ToggleDivineTreeFlower(useLiveScene: false);
+
+        private void ToggleDivineTreeFlower(bool useLiveScene)
         {
             if (FlowerToggled)
                 return;
-            var scene = _scenes.GetCurrentScene();
+            // The native Ghost scene is y01, even if modern rendering retains
+            // a frozen overworld allocation. Its flower write is off-scene.
+            var scene = useLiveScene ? _scenes.GetCurrentScene() : null;
             var live = scene?.GetSceneInfo().Is("m16", "4") == true ? scene.GetSceneObject(22) : null;
             ScnObjectInfo info;
             if (live != null)

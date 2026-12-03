@@ -39,9 +39,9 @@ namespace Pal3.Game.GameSystems.Team
         ICommandExecutor<TeamSetFormationCommand>,
         ICommandExecutor<TeamAddOrRemoveActorCommand>,
         ICommandExecutor<TeamSetMembershipCommand>,
-        #if PAL3A
+#if PAL3A
         ICommandExecutor<TeamAddOrRemoveActorSilentlyCommand>,
-        #endif
+#endif
         ICommandExecutor<ResetGameStateCommand>
     {
         private const float TEAM_FORMATION_DISTANCE = 2.5f;
@@ -53,7 +53,7 @@ namespace Pal3.Game.GameSystems.Team
 
         private readonly Dictionary<PlayerActorId, ElementPosition> _formation = new();
 
-        #if PAL3
+#if PAL3
         private static readonly float[] ActorSpawnPositionDirectionInDegrees =
         {
             40f,
@@ -62,7 +62,7 @@ namespace Pal3.Game.GameSystems.Team
             -80f,
             80f,
         };
-        #elif PAL3A
+#elif PAL3A
         private static readonly float[] ActorSpawnPositionDirectionInDegrees =
         {
             -40f,
@@ -71,7 +71,7 @@ namespace Pal3.Game.GameSystems.Team
             -80f,
             80f,
         };
-        #endif
+#endif
 
         public TeamManager(PlayerActorManager playerActorManager, SceneManager sceneManager, GameResourceProvider resources)
         {
@@ -206,13 +206,13 @@ namespace Pal3.Game.GameSystems.Team
                 movement.MoveForTeam(target.Value, obstacles, leaderAction, hideOnArrival: false);
             }
 
-            #if PAL3
+#if PAL3
             if (IsActorInTeam(PlayerActorId.XueJian))
             {
                 scene.GetActorGameEntity((int)PlayerActorId.HuaYing)?
                     .GetComponent<ActorMovementController>().SetNavLayer(currentNavLayer);
             }
-            #endif
+#endif
         }
 
         private static Vector2Int? FindFormationTile(Vector2Int desired, HashSet<Vector2Int> reachable,
@@ -379,7 +379,14 @@ namespace Pal3.Game.GameSystems.Team
             SetMembership(command.ActorId, command.IsIn, notify: true);
         }
 
-        private void SetMembership(int actorId, int isIn, bool notify)
+#if PAL3A
+        internal void SetNativeFrameMembership(int actorId, int isIn, bool notify)
+        {
+            SetMembership(actorId, isIn, notify, updateWorldMovement: false);
+        }
+#endif
+
+        private void SetMembership(int actorId, int isIn, bool notify, bool updateWorldMovement = true)
         {
             if (!Enum.IsDefined(typeof(PlayerActorId), actorId))
             {
@@ -389,11 +396,11 @@ namespace Pal3.Game.GameSystems.Team
 
             PlayerActorId actor = (PlayerActorId)actorId;
 
-            #if PAL3
+#if PAL3
             if (actor == PlayerActorId.HuaYing)
-            #elif PAL3A
+#elif PAL3A
             if (actor == PlayerActorId.TaoZi)
-            #endif
+#endif
             {
                 EngineLogger.LogError($"{actor} cannot be added to the team");
                 return;
@@ -406,24 +413,27 @@ namespace Pal3.Game.GameSystems.Team
             }
             else
             {
-                RemoveActor(actor);
+                if (updateWorldMovement)
+                    RemoveActor(actor);
+                else
+                    _formation.Remove(actor);
             }
 
-            #if PAL3A
+#if PAL3A
             if (notify)
             {
                 string name = _resources.GetCombatActorInfos()[ActorConstants.MainActorCombatActorIdMap[actor]].Name;
                 Pal3.Instance.Execute(new UIDisplayNoteCommand($"{name}{(inTeam ? "加入" : "离开")}队伍"));
             }
-            #endif
+#endif
         }
 
-        #if PAL3A
+#if PAL3A
         public void Execute(TeamAddOrRemoveActorSilentlyCommand command)
         {
             SetMembership(command.ActorId, command.IsIn, notify: false);
         }
-        #endif
+#endif
 
         public void Execute(ResetGameStateCommand command)
         {
