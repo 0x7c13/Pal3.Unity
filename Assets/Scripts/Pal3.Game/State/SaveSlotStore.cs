@@ -14,7 +14,7 @@ namespace Pal3.Game.State
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;
 
-    internal sealed class SaveSlotStore
+    internal sealed partial class SaveSlotStore
     {
         internal sealed class SlotRevision
         {
@@ -32,6 +32,8 @@ namespace Pal3.Game.State
             internal bool CanVerify => _primary != UnavailableRevision && _backup != UnavailableRevision;
 
             internal bool Matches(string primary, string backup) => _primary == primary && _backup == backup;
+
+            internal bool Matches(SlotRevision other) => other != null && Matches(other._primary, other._backup);
         }
 
         internal enum DeleteOutcome
@@ -42,11 +44,14 @@ namespace Pal3.Game.State
             Unverifiable,
             ProtectedCorrupt,
             ProtectedNewerVersion,
+#if PAL3A
+            ProtectedCompletion,
+#endif
         }
 
         internal const int ManualSlotCount = 99;
         internal const int ReadBufferSize = 64 * 1024;
-        private const int MaximumFileBytes = 16 * 1024 * 1024;
+        internal const int MaximumFileBytes = 16 * 1024 * 1024;
         private const string HeaderPrefix = "PAL3SAVE ";
         private const int HashLength = 64;
         private const string UnavailableRevision = "unavailable";
@@ -130,14 +135,28 @@ namespace Pal3.Game.State
                 if (!expectedRevision.Matches(primary.Revision, backup.Revision))
                     return (null, false, null, null, true);
 
-                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _);
+                string primaryPayload = DecodePayload(primary.Bytes);
+                string backupPayload = DecodePayload(backup.Bytes);
+                GameSaveSnapshot snapshot = ReadValidated(primaryPayload, validate, out _);
+#if PAL3A
+                if (slot == SaveManager.CompletionSaveSlotIndex && IsProtectedCompletion(primaryPayload, snapshot))
+                    return (null, false, null, null, false);
+#endif
                 if (snapshot != null)
                     return (snapshot, false, GetFileChecksum(primary.Bytes), ReadApprovedBackup, false);
 
                 snapshot = ReadApprovedBackup();
                 return (snapshot, snapshot != null, null, null, false);
 
-                GameSaveSnapshot ReadApprovedBackup() => ReadValidated(DecodePayload(backup.Bytes), validate, out _);
+                GameSaveSnapshot ReadApprovedBackup()
+                {
+                    GameSaveSnapshot candidate = ReadValidated(backupPayload, validate, out _);
+#if PAL3A
+                    if (slot == SaveManager.CompletionSaveSlotIndex && IsProtectedCompletion(backupPayload, candidate))
+                        return null;
+#endif
+                    return candidate;
+                }
             }
         }
 
@@ -217,14 +236,21 @@ namespace Pal3.Game.State
         }
 
         internal bool Write(int slot, GameSaveSnapshot snapshot, Func<GameSaveSnapshot, bool> validate,
-            bool replaceExisting = true, SlotRevision expectedRevision = null, bool allowOverwriteCorrupt = true)
+            bool replaceExisting = true, SlotRevision expectedRevision = null, bool allowOverwriteCorrupt = true,
+            Action onPrimaryOpened = null)
         {
             if (validate == null)
                 throw new ArgumentNullException(nameof(validate));
             if (snapshot == null || !validate(snapshot))
                 throw new InvalidDataException("Cannot write an invalid save snapshot.");
 
-            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(snapshot, Formatting.Indented, JsonSettings));
+            return WriteRecord(slot, snapshot, validate, replaceExisting, expectedRevision, allowOverwriteCorrupt, onPrimaryOpened);
+        }
+
+        private bool WriteRecord(int slot, object record, Func<GameSaveSnapshot, bool> validate,
+            bool replaceExisting, SlotRevision expectedRevision, bool allowOverwriteCorrupt, Action onPrimaryOpened = null)
+        {
+            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(record, Formatting.Indented, JsonSettings));
             byte[] header = Utf8.GetBytes(HeaderPrefix + GetHash(payload) + "\n");
             if (payload.Length + header.Length > MaximumFileBytes)
                 throw new InvalidDataException("Save exceeds the file size limit.");
@@ -244,20 +270,33 @@ namespace Pal3.Game.State
                     !expectedRevision.Matches(ReadSlotFile(path).Revision, ReadSlotFile(backup).Revision)))
                     return false;
 
-                GameSaveSnapshot primary = ReadValidated(path, validate, out byte[] previous, out bool newerPrimary);
-                GameSaveSnapshot backupSnapshot = ReadValidated(backup, validate, out _, out bool newerBackup);
+                var primaryFile = ReadVerifiedPayload(path);
+                var backupFile = ReadVerifiedPayload(backup);
+                bool primaryValid = ReadValidated(primaryFile.Payload, validate, out bool newerPrimary) != null;
+                bool backupValid = ReadValidated(backupFile.Payload, validate, out bool newerBackup) != null;
+#if PAL3A
+                if (slot == SaveManager.CompletionSaveSlotIndex)
+                {
+                    if (!primaryValid && CompletionSnapshotValidator != null)
+                        primaryValid = ReadValidated(primaryFile.Payload, CompletionSnapshotValidator, out _) != null;
+                    if (!backupValid && CompletionSnapshotValidator != null)
+                        backupValid = ReadValidated(backupFile.Payload, CompletionSnapshotValidator, out _) != null;
+                    primaryValid |= ReadOriginalCompletion(primaryFile.Payload) != null;
+                    backupValid |= ReadOriginalCompletion(backupFile.Payload) != null;
+                }
+#endif
                 if (newerPrimary || newerBackup)
                     throw new InvalidDataException("Cannot replace a save written by a newer version.");
 
-                if (!allowOverwriteCorrupt && primary == null && backupSnapshot == null &&
+                if (!allowOverwriteCorrupt && !primaryValid && !backupValid &&
                     (File.Exists(path) || File.Exists(backup)))
                     throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
                 // Keep the backup if the primary failed validation or scene restoration.
-                if (primary != null && !ShouldPreserveBackup(slot, path, previous))
-                    Publish(backup, previous, Array.Empty<byte>());
+                if (primaryValid && !ShouldPreserveBackup(slot, path, primaryFile.File))
+                    Publish(backup, primaryFile.File, Array.Empty<byte>());
 
-                Publish(path, header, payload);
+                Publish(path, header, payload, onPrimaryOpened);
                 _unsavedRestoreFailures.Remove(slot);
                 return true;
             }
@@ -290,10 +329,17 @@ namespace Pal3.Game.State
                 if (!expectedRevision.Matches(primaryState.Revision, backupState.Revision))
                     return DeleteOutcome.SlotChanged;
 
-                GameSaveSnapshot primarySnapshot = ReadValidated(DecodePayload(primaryState.Bytes), validate, out bool newerPrimary);
-                GameSaveSnapshot backupSnapshot = ReadValidated(DecodePayload(backupState.Bytes), validate, out bool newerBackup);
+                string primaryPayload = DecodePayload(primaryState.Bytes);
+                string backupPayload = DecodePayload(backupState.Bytes);
+                GameSaveSnapshot primarySnapshot = ReadValidated(primaryPayload, validate, out bool newerPrimary);
+                GameSaveSnapshot backupSnapshot = ReadValidated(backupPayload, validate, out bool newerBackup);
                 if (newerPrimary || newerBackup)
                     return DeleteOutcome.ProtectedNewerVersion;
+#if PAL3A
+                if (slot == SaveManager.CompletionSaveSlotIndex &&
+                    (IsProtectedCompletion(primaryPayload, primarySnapshot) || IsProtectedCompletion(backupPayload, backupSnapshot)))
+                    return DeleteOutcome.ProtectedCompletion;
+#endif
                 if (primarySnapshot == null && backupSnapshot == null)
                     return DeleteOutcome.ProtectedCorrupt;
 
@@ -315,6 +361,13 @@ namespace Pal3.Game.State
                 return DeleteOutcome.Deleted;
             }
         }
+
+#if PAL3A
+        private bool IsProtectedCompletion(string payload, GameSaveSnapshot snapshot) =>
+            snapshot?.CompletionSave == true || ReadOriginalCompletion(payload) != null ||
+            CompletionSnapshotValidator != null &&
+            ReadValidated(payload, CompletionSnapshotValidator, out _)?.CompletionSave == true;
+#endif
 
         private static void StageForDelete(string path, List<(string Original, string Staged)> staged)
         {
@@ -400,13 +453,18 @@ namespace Pal3.Game.State
 
         private static string GetFileChecksum(byte[] bytes) => Utf8.GetString(bytes, HeaderPrefix.Length, HashLength);
 
-        private static void Publish(string path, byte[] bytes, byte[] payload)
+        private static void Publish(string path, byte[] bytes, byte[] payload, Action onOpened = null)
         {
             string temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
             try
             {
                 using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
+                    // Native Archive.Save publishes memory only after its
+                    // output opens, before the first write. This optional hook
+                    // must only install already prepared data synchronously.
+                    // Backup/marker/maintenance publications omit the hook.
+                    onOpened?.Invoke();
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Write(payload, 0, payload.Length);
                     stream.Flush(flushToDisk: true);
@@ -445,13 +503,15 @@ namespace Pal3.Game.State
             return bytes;
         }
 
-        internal static byte[] ReadBounded(Func<byte[], int, int> read)
+        internal static byte[] ReadBounded(Func<byte[], int, int> read, int maximumBytes = MaximumFileBytes)
         {
+            if (maximumBytes is <= 0 or > MaximumFileBytes)
+                throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             using var data = new MemoryStream();
             var buffer = new byte[ReadBufferSize];
             while (true)
             {
-                int remaining = MaximumFileBytes - (int)data.Length;
+                int remaining = maximumBytes - (int)data.Length;
                 int count = read(buffer, Math.Min(buffer.Length, remaining + 1));
                 if (count == 0)
                     return data.ToArray();
@@ -538,7 +598,10 @@ namespace Pal3.Game.State
             return snapshot;
         }
 
-        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion)
+        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion) =>
+            ReadValidatedRecord(payload, validate, out newerVersion);
+
+        private static T ReadValidatedRecord<T>(string payload, Func<T, bool> validate, out bool newerVersion) where T : class
         {
             newerVersion = HasNewerVersion(payload);
             if (payload == null || newerVersion)
@@ -558,7 +621,7 @@ namespace Pal3.Game.State
                 if (json.Read())
                     return null;
 
-                var snapshot = token.ToObject<GameSaveSnapshot>(JsonSerializer.Create(JsonSettings));
+                var snapshot = token.ToObject<T>(JsonSerializer.Create(JsonSettings));
                 if (!validate(snapshot))
                     return null;
 

@@ -110,8 +110,6 @@ namespace Pal3.Game.Dev
             const float tabY = 123f;
             const float tabH = 53f;
             const float sortY = 496f;
-            Rect scrollRect = new Rect(263f, 198f, 310f, 290f);
-            DrawNativePaperRows(view, scrollRect, @"ui\GameMainUI\Prop\List_Grid.tga", 30);
 #elif PAL3A
             Rect infoRect = new Rect(5f, 121f, 248f, 418f);
             DrawNativePicture(view, @"ui\gamemainui\communal\info.tga", infoRect);
@@ -121,8 +119,9 @@ namespace Pal3.Game.Dev
             const float tabY = 117f;
             const float tabH = 52f;
             const float sortY = 513f;
-            Rect scrollRect = new Rect(266f, 196f, 314f, 308f);
 #endif
+            NativeListLayoutSpec listLayout = GetNativeListLayout(equipment: false);
+            Rect scrollRect = listLayout.ScrollRect;
 
             for (int i = 0; i < NativeInventoryTabs.Length; i++)
             {
@@ -138,33 +137,29 @@ namespace Pal3.Game.Dev
                 tabBtn.gameObject.name = "PropTab " + tab.Label;
             }
 
-            TextMeshProUGUI colName = view.Text("ColName", "物品名称",
-                new Rect(scrollRect.x + 8f, scrollRect.y - 20f, 220f, 18f), 13, NativeInk);
-            colName.alignment = TextAlignmentOptions.MidlineLeft;
-            colName.raycastTarget = false;
-
-            TextMeshProUGUI colQty = view.Text("ColQty", "数量",
-                new Rect(scrollRect.xMax - 64f, scrollRect.y - 20f, 56f, 18f), 13, NativeInk);
-            colQty.alignment = TextAlignmentOptions.MidlineRight;
-            colQty.raycastTarget = false;
-
             // Left detail panel elements updated dynamically on hover or select.
 #if PAL3
             float infoInnerX = infoRect.x + 14f;
             float infoInnerW = infoRect.width - 28f;
+            // PAL3 Info.tga dark preview cavity spans screen x=36..211 (width 176, center 123.5).
+            // Use 13pt Unity TMP inside [40..208] so real max price/count strings remain crisp and strictly inside cavity.
+            float previewInnerX = infoRect.x + 30f;
+            const float previewInnerW = 168f;
             const float iconW = 160f;
             const float iconH = 138f;
             float iconY = infoRect.y + 24f;
             float nameY = infoRect.y + 164f;
             const float nameH = 22f;
             const int nameSize = 17;
-            float metaY = infoRect.y + 187f;
+            float metaY = infoRect.y + 188f;
             const int metaSize = 13;
             float descY = infoRect.y + 250f;
             const float descH = 110f;
 #elif PAL3A
             float infoInnerX = infoRect.x + 16f;
             float infoInnerW = infoRect.width - 32f;
+            float previewInnerX = infoInnerX;
+            float previewInnerW = infoInnerW;
             const float iconW = 188f;
             const float iconH = 172f;
             float iconY = infoRect.y + 15f;
@@ -179,13 +174,14 @@ namespace Pal3.Game.Dev
             RectTransform iconHost = view.Rect("DetailIconHost",
                 new Rect(infoRect.x + (infoRect.width - iconW) * 0.5f, iconY, iconW, iconH));
             TextMeshProUGUI detailName = view.Text("DetailName", string.Empty,
-                new Rect(infoInnerX, nameY, infoInnerW, nameH), nameSize, NativeLight);
+                new Rect(previewInnerX, nameY, previewInnerW, nameH), nameSize, NativeLight);
             detailName.alignment = TextAlignmentOptions.Center;
             detailName.raycastTarget = false;
 
             TextMeshProUGUI detailMeta = view.Text("DetailMeta", string.Empty,
-                new Rect(infoInnerX, metaY, infoInnerW, 20f), metaSize, NativeLight);
+                new Rect(previewInnerX, metaY, previewInnerW, 20f), metaSize, NativeLight);
             detailMeta.alignment = TextAlignmentOptions.Center;
+            detailMeta.textWrappingMode = TextWrappingModes.NoWrap;
             detailMeta.raycastTarget = false;
 
             TextMeshProUGUI detailDesc = NativeDescription("DetailDesc", new Rect(infoInnerX, descY, infoInnerW, descH), 14, out ScrollRect descriptionScroll);
@@ -206,7 +202,7 @@ namespace Pal3.Game.Dev
                 int? displayId = itemId ?? activeItemId;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    pair.Value.enabled = activeItemId.HasValue && pair.Key == activeItemId.Value;
+                    SetNativeListRowSelected(pair.Value, activeItemId.HasValue && pair.Key == activeItemId.Value);
                 }
 
                 if (!displayId.HasValue || !_inventory.TryGetItemInfo(displayId.Value, out GameItemInfo item) ||
@@ -277,17 +273,26 @@ namespace Pal3.Game.Dev
                 () => TriggerInventoryUse(activeItemId));
             useButtonLabel = useButton.GetComponentInChildren<TextMeshProUGUI>();
 
-            const float rowHeight = 28f;
-            const float rowStride = 30f;
-            float contentHeight = Math.Max(scrollRect.height, items.Count * rowStride + 4f);
-            ScrollRect scroll = view.Scroll("ItemScroll", scrollRect, contentHeight);
-            float rowWidth = Math.Max(140f, scroll.content.sizeDelta.x - 2f);
+            const string gridArtPath = @"ui\GameMainUI\Prop\List_Grid.tga";
+            float contentHeight = Math.Max(scrollRect.height,
+                items.Count > 0 ? (items.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
+            ScrollRect scroll = view.Scroll("ItemScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
+
+            TextMeshProUGUI colName = view.Text("ColName", "名称",
+                new Rect(scrollRect.x + listLayout.NameRect.x, scrollRect.y - 20f, listLayout.NameRect.width, 18f), 14, NativeInk);
+            colName.alignment = TextAlignmentOptions.MidlineLeft;
+            colName.raycastTarget = false;
+            TextMeshProUGUI colQty = view.Text("ColQty", "数量",
+                new Rect(scrollRect.x + listLayout.QuantityRect.x, scrollRect.y - 20f, listLayout.QuantityRect.width, 18f), 14, NativeInk);
+            colQty.alignment = TextAlignmentOptions.Midline;
+            colQty.raycastTarget = false;
 
             Button preferred = null;
             if (items.Count == 0)
             {
+                DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, 0);
                 TextMeshProUGUI empty = view.Text("EmptyList", "此分类暂无物品",
-                    new Rect(12f, 24f, rowWidth - 24f, 28f), 16, NativeMutedInk, scroll.content);
+                    new Rect(12f, 24f, listLayout.RowWidth - 24f, 28f), 15, NativeMutedInk, scroll.content);
                 empty.alignment = TextAlignmentOptions.Center;
                 empty.raycastTarget = false;
             }
@@ -297,31 +302,25 @@ namespace Pal3.Game.Dev
                 {
                     int itemId = items[i].Key;
                     int count = items[i].Value;
-                    float rowY = i * rowStride;
+                    float rowY = i * listLayout.RowStride;
 
-                    Button row = NativeButton(string.Empty, new Rect(0f, rowY, rowWidth, rowHeight), () =>
-                    {
-                        PlayNativeSfx(NativeSfxSelect);
-                        UpdateInventoryDetail(itemId, lockSelection: true);
-                    }, @"ui\GameMainUI\Prop\List_Grid.tga", parent: scroll.content);
-                    row.gameObject.name = "ItemRow " + itemId;
-
-                    Image highlight = DrawNativeSolidBox(view, "SelectHighlight",
-                        new Rect(0f, 0f, rowWidth, rowHeight), NativeRowHighlight, row.transform);
-                    highlight.enabled = activeItemId == itemId;
+                    Button row = CreateNativeListRow(
+                        view,
+                        scroll.content,
+                        listLayout,
+                        gridArtPath,
+                        "ItemRow " + itemId,
+                        itemId,
+                        count,
+                        rowY,
+                        activeItemId == itemId,
+                        () =>
+                        {
+                            PlayNativeSfx(NativeSfxSelect);
+                            UpdateInventoryDetail(itemId, lockSelection: true);
+                        },
+                        out Image highlight);
                     rowHighlights[itemId] = highlight;
-
-                    NativeItemIcon(itemId, new Rect(4f, 2f, 24f, 24f), row.transform);
-
-                    TextMeshProUGUI nameTxt = view.Text("Name", ItemName(itemId),
-                        new Rect(34f, 0f, rowWidth - 96f, rowHeight), 15, NativeInk, row.transform);
-                    nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
-                    nameTxt.raycastTarget = false;
-
-                    TextMeshProUGUI countTxt = view.Text("Qty", $"×{count}",
-                        new Rect(rowWidth - 60f, 0f, 52f, rowHeight), 14, NativeInk, row.transform);
-                    countTxt.alignment = TextAlignmentOptions.MidlineRight;
-                    countTxt.raycastTarget = false;
 
                     AttachNativeRowHook(row.gameObject,
                         () => UpdateInventoryDetail(itemId, lockSelection: false),
@@ -338,12 +337,14 @@ namespace Pal3.Game.Dev
                         preferred = row;
                     }
                 }
+
+                DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, items.Count);
             }
 
             if (items.Count > 10 && page > 0)
             {
                 float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 10 * rowStride, 0f, maxScroll);
+                float offset = Math.Clamp(page * 10 * listLayout.RowStride, 0f, maxScroll);
                 scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
             }
 
@@ -367,7 +368,10 @@ namespace Pal3.Game.Dev
 
         private void DrawNativeInventoryHeaderSummary(NativeMenuView view, string categoryLabel, int count)
         {
-#if PAL3A
+#if PAL3
+            Rect summaryBounds = new(295f, 0f, 256f, 119f);
+#elif PAL3A
+            Rect summaryBounds = new(337f, 0f, 256f, 122f);
             DrawNativeHeaderPaper(view);
 #endif
             TextMeshProUGUI title = view.Text("InvSummaryTitle", $"行囊 · {categoryLabel}",
@@ -386,7 +390,7 @@ namespace Pal3.Game.Dev
             sub.alignment = TextAlignmentOptions.MidlineLeft;
             sub.raycastTarget = false;
 
-            NativeButton("合成制作", new Rect(428f, 76f, 128f, 28f),
+            NativeButton("合成制作", new Rect(summaryBounds.center.x - 64f, 76f, 128f, 28f),
                 () => ShowNativeSpecial(NativeMenuPage.Crafting));
         }
 

@@ -31,6 +31,10 @@ namespace Pal3.Game.GameSystems.Inventory
 
         internal event Func<int, bool, bool> RemoveEquippedItems;
 
+#if PAL3A
+        internal event Action TradeCompleted;
+#endif
+
         public InventoryManager(GameResourceProvider resourceProvider)
             : this(resourceProvider.GetGameItemInfos(), message => Pal3.Instance.Execute(new UIDisplayNoteCommand(message)))
         {
@@ -129,7 +133,12 @@ namespace Pal3.Game.GameSystems.Inventory
 
             long value = (long)quantity * unitPrice;
             var changes = new Dictionary<int, long> { [itemId] = purchase ? quantity : -quantity };
-            return TryApplyInventoryChanges(changes, purchase ? -value : value);
+            bool committed = TryApplyInventoryChanges(changes, purchase ? -value : value);
+#if PAL3A
+            if (committed)
+                TradeCompleted?.Invoke();
+#endif
+            return committed;
         }
 
 #if PAL3

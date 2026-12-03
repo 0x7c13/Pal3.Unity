@@ -10,6 +10,10 @@ import android.app.Fragment;
 import android.app.FragmentManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.ContentResolver;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.content.ClipData;
 import android.net.Uri;
 import android.os.Bundle;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,6 +29,7 @@ public final class OriginalSavePicker extends Fragment {
     private final AtomicInteger launch = new AtomicInteger(QUEUED);
     private boolean failed;
     private String selectedUri;
+    private String[] selectedUris;
 
     public static OriginalSavePicker open(Activity activity) {
         OriginalSavePicker picker = new OriginalSavePicker();
@@ -56,6 +61,7 @@ public final class OriginalSavePicker extends Fragment {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
                 .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if (!launch.compareAndSet(QUEUED, LAUNCHING)) {
             finish(null);
@@ -73,7 +79,27 @@ public final class OriginalSavePicker extends Fragment {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == OPEN_SAVE) {
-            finish(resultCode == Activity.RESULT_OK && data != null ? data.getData() : null);
+            if (resultCode == Activity.RESULT_OK && data != null && data.getClipData() != null) {
+                ClipData clips = data.getClipData();
+                int count = clips.getItemCount();
+                if (count < 1) {
+                    finish(data.getData());
+                    return;
+                }
+                String[] uris = new String[count];
+                for (int index = 0; index < count; index++) {
+                    Uri uri = clips.getItemAt(index).getUri();
+                    if (uri == null) {
+                        fail();
+                        return;
+                    }
+                    uris[index] = uri.toString();
+                }
+                selectedUris = uris;
+                finish(clips.getItemAt(0).getUri());
+            } else {
+                finish(resultCode == Activity.RESULT_OK && data != null ? data.getData() : null);
+            }
         }
     }
 
@@ -85,11 +111,15 @@ public final class OriginalSavePicker extends Fragment {
 
     private void fail() {
         failed = true;
+        selectedUris = new String[0];
         finish(null);
     }
 
     private void finish(Uri uri) {
         selectedUri = uri == null ? null : uri.toString();
+        if (selectedUris == null) {
+            selectedUris = uri == null ? new String[0] : new String[] { uri.toString() };
+        }
         complete = true;
         FragmentManager manager = getFragmentManager();
         if (manager != null) {
@@ -107,6 +137,30 @@ public final class OriginalSavePicker extends Fragment {
 
     public boolean hasFailed() {
         return failed;
+    }
+
+    public static String getDisplayName(ContentResolver resolver, String path) {
+        if (resolver == null || path == null || path.isEmpty()) {
+            return null;
+        }
+
+        try (Cursor cursor = resolver.query(Uri.parse(path),
+                new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) {
+                return null;
+            }
+
+            int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+            if (index < 0 || cursor.isNull(index)) {
+                return null;
+            }
+
+            return cursor.getString(index);
+        }
+    }
+
+    public String[] getSelectedUris() {
+        return selectedUris == null ? new String[0] : selectedUris.clone();
     }
 
     public String getSelectedUri() {

@@ -123,6 +123,27 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal bool EncountersEnabled => _gameSettings.IsTurnBasedCombatEnabled;
 
+#if PAL3A
+        // Only the UI owner that was the native Ghost frame requests this
+        // handoff, after a successful Combat transition. Other UI battle
+        // sources retain their own return state.
+        internal Action CaptureNativeGhostBattleReturn(Action restoreWorldScriptSource)
+        {
+            BattleContext context = _activeBattle;
+            if (context == null || _returnState != GameState.UI ||
+                _gameStateManager.GetCurrentState() != GameState.Combat)
+                return null;
+            return () =>
+            {
+                if (ReferenceEquals(_activeBattle, context) && _returnState == GameState.UI)
+                {
+                    restoreWorldScriptSource?.Invoke();
+                    _returnState = GameState.Gameplay;
+                }
+            };
+        }
+#endif
+
         private bool CanStartBattle()
         {
             if (_activeBattle != null || _resumeAfterSceneLoad)
@@ -184,7 +205,11 @@ namespace Pal3.Game.GameSystems.Battle
                 _battleManager.EnterBattle(context, replacesScriptMusic);
                 context.ScriptWaiter = new WaitUntilCanceled();
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(context.ScriptWaiter, interruptsGroup: true));
-                _gameStateManager.TryGoToState(GameState.Combat);
+                if (!_gameStateManager.TryGoToState(GameState.Combat))
+                    throw new InvalidOperationException("Cannot enter the combat state.");
+#if PAL3A
+                _battleManager.ActivateTitleProgress(context);
+#endif
             }
             catch (Exception exception)
             {
@@ -210,7 +235,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 if (result.Status == BattleModel.BattleSessionStatus.Completed)
                 {
-                    _battleManager.Progress.Settle(_battleManager.Session);
+                    _battleManager.SettleProgress();
 #if PAL3A
                     const int preserveLosses = 16;
                     int flags = ScriptState.Flags & ~preserveLosses;
@@ -412,11 +437,11 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void FinishSceneResume(bool loaded)
         {
-            if (!_resumeAfterSceneLoad || !loaded)
+            if (!_resumeAfterSceneLoad)
                 return;
 
             ClearSceneResume();
-            if (_gameStateManager.GetCurrentState() != GameState.Cutscene || _isMainMenuOpen())
+            if (!loaded || _gameStateManager.GetCurrentState() != GameState.Cutscene || _isMainMenuOpen())
                 return;
 
             // The normal post-load input request was blocked until every listener finished.
@@ -434,6 +459,9 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(ResetGameStateCommand command)
         {
+#if PAL3A
+            _battleManager.InvalidateTitleProgress();
+#endif
             ClearSceneResume();
             CancelActiveBattle();
             _battleContextBuilder.ResetContext();

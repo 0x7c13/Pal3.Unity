@@ -183,7 +183,7 @@ namespace Pal3.Game.GameSystems.Battle
                     session.SetAiProfile(actor.Id, profile);
         }
 
-        internal void Settle(BattleModel.BattleSession session)
+        internal void Settle(BattleModel.BattleSession session, Action inventoryCommitted = null)
         {
             BattleModel.BattleResult result = session.Result;
             if (result.Status != BattleModel.BattleSessionStatus.Completed)
@@ -213,6 +213,7 @@ namespace Pal3.Game.GameSystems.Battle
                     .Select(actor => actor.ActorId));
             _team.RestoreFormation(formation);
             _inventory.RestoreInventory(writeActorProgress ? result.MoneyAfter : result.MoneyBefore, items);
+            inventoryCommitted?.Invoke();
             _state.TreasureUses = treasureUses;
             _state.LastOutcome = result.Escaped ? EncounterOutcome.Escaped :
                 result.Winner == BattleModel.BattleSide.Ally ? EncounterOutcome.Victory : EncounterOutcome.Defeat;

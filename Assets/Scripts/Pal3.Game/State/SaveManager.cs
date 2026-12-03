@@ -99,6 +99,10 @@ namespace Pal3.Game.State
             _cameraManager = Requires.IsNotNull(cameraManager, nameof(cameraManager));
             _audioManager = Requires.IsNotNull(audioManager, nameof(audioManager));
             _postProcessManager = Requires.IsNotNull(postProcessManager, nameof(postProcessManager));
+#if PAL3A
+            _slots.CompletionValidator = record => IsValidInheritance(record.Inheritance);
+            _slots.CompletionSnapshotValidator = ValidateCompletionSource;
+#endif
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -120,7 +124,7 @@ namespace Pal3.Game.State
                 _playerActorManager.IsPlayerActorControlEnabled() &&
                 GameTimeProvider.Instance.RealTimeSinceStartup - _lastAutoSaveTime > AUTO_SAVE_MIN_DURATION)
             {
-                if (SaveGameStateToSlot(AutoSaveSlotIndex))
+                if (TryAutoSave())
                 {
                     _lastAutoSaveTime = GameTimeProvider.Instance.RealTimeSinceStartup;
                     EngineLogger.LogWarning($"Game state auto-saved to slot {AutoSaveSlotIndex}");

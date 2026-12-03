@@ -20,6 +20,8 @@ namespace Pal3.Game.GameSystems.Special
         public HashSet<int> CraftedBlueprints = new();
 #endif
 #if PAL3
+        public int WishPoolMoney;
+        public bool WishPoolRewardClaimed;
         public bool SwordSkillEnabled;
 #endif
         public bool SwordPurifyingEnabled;
@@ -38,6 +40,8 @@ namespace Pal3.Game.GameSystems.Special
 #endif
             SwordPurifyingEnabled = SwordPurifyingEnabled,
 #if PAL3
+            WishPoolMoney = WishPoolMoney,
+            WishPoolRewardClaimed = WishPoolRewardClaimed,
             SwordSkillEnabled = SwordSkillEnabled,
             PurifiedFaces = PurifiedFaces,
             SwordFacesKnown = SwordFacesKnown,
@@ -48,7 +52,8 @@ namespace Pal3.Game.GameSystems.Special
             actor.Key is >= 0 and < 5 && actor.Value != null && actor.Value.Count <= 6 &&
             actor.Value.All(recipe => CraftingRules.MedicineIds.Contains(recipe.Key) && recipe.Value is >= 0 and <= 100))
 #if PAL3
-            && PurifiedFaces is >= 0 and <= 1023
+            && PurifiedFaces is >= 0 and <= 1023 && WishPoolMoney is >= 0 and <= 5099
+            && (!WishPoolRewardClaimed || WishPoolMoney >= 5000)
 #elif PAL3A
             && KnownBlueprints != null && KnownBlueprints.All(id => id is >= 6301 and <= 6340) &&
             CraftedBlueprints != null && CraftedBlueprints.IsSubsetOf(KnownBlueprints)

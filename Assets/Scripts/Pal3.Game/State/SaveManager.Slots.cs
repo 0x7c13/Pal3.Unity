@@ -36,7 +36,12 @@ namespace Pal3.Game.State
         private readonly PlayTimeTracker _playTime = new();
         private int _loadGeneration;
         private bool _isRestoring;
+        // A legacy world keeps its checkpoint semantics when saved again;
+        // converting its position-only overrides requires an explicit migration.
+        private bool _keepSceneEntryObjectChanges = true;
         private Action<Exception> _sceneInitializationFailed;
+        private object _legacyObjectOwnership;
+        private GameScene _legacyObjectOwnershipScene;
 
         internal bool IsRestoring => _isRestoring;
 
@@ -76,6 +81,8 @@ namespace Pal3.Game.State
             internal readonly int LeaderActorId;
             internal readonly int? LeaderLevel;
             internal readonly SavedPartyMemberPreview[] Party;
+            internal readonly byte[] Screenshot;
+            internal readonly bool CompletionSave;
 
             internal SaveSlotCardData(
                 int slot,
@@ -87,7 +94,7 @@ namespace Pal3.Game.State
                 DateTime modified,
                 int leaderActorId,
                 int? leaderLevel,
-                SavedPartyMemberPreview[] party)
+                SavedPartyMemberPreview[] party, byte[] screenshot = null, bool completionSave = false)
             {
                 Slot = slot;
                 Revision = revision;
@@ -99,6 +106,8 @@ namespace Pal3.Game.State
                 LeaderActorId = leaderActorId;
                 LeaderLevel = leaderLevel;
                 Party = party ?? Array.Empty<SavedPartyMemberPreview>();
+                Screenshot = screenshot;
+                CompletionSave = completionSave;
             }
         }
 
@@ -114,6 +123,24 @@ namespace Pal3.Game.State
 
         internal SaveSlotCardData GetSlotCardData(int slot)
         {
+#if PAL3A
+            if (slot == CompletionSaveSlotIndex)
+            {
+                var completed = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
+                if (completed.Original != null)
+                    return new SaveSlotCardData(slot, completed.Revision, readable: true,
+                        recoveredBackup: completed.RecoveredBackup, location: "原版通关档",
+                        money: completed.Original.Inheritance.Money, modified: completed.Modified,
+                        leaderActorId: -1, leaderLevel: null, party: Array.Empty<SavedPartyMemberPreview>(), completionSave: true);
+                if (completed.Snapshot?.CompletionSave == true && !ValidateSnapshot(completed.Snapshot))
+                    return new SaveSlotCardData(slot, completed.Revision, readable: true,
+                        recoveredBackup: completed.RecoveredBackup, location: "通关继承记录",
+                        money: completed.Snapshot.Money, modified: completed.Modified,
+                        leaderActorId: -1, leaderLevel: null, party: Array.Empty<SavedPartyMemberPreview>(), completionSave: true);
+                return BuildSlotCardData(slot, completed.Revision, completed.Snapshot, completed.Modified,
+                    completed.RecoveredBackup, actorId => _playerProgress.CreateInitialProgress(actorId).Level);
+            }
+#endif
             var (revision, snapshot, modified, backup) = _slots.ReadPreview(slot, ValidateSnapshot);
             return BuildSlotCardData(slot, revision, snapshot, modified, backup,
                 actorId => _playerProgress.CreateInitialProgress(actorId).Level);
@@ -160,6 +187,10 @@ namespace Pal3.Game.State
                 members.Add(new SavedPartyMemberPreview(snapshot.Player, leaderLevel ?? 1));
             }
 
+            bool completionSave = false;
+#if PAL3A
+            completionSave = snapshot.CompletionSave;
+#endif
             return new SaveSlotCardData(
                 slot,
                 revision,
@@ -170,7 +201,7 @@ namespace Pal3.Game.State
                 modified: modified,
                 leaderActorId: snapshot.Player,
                 leaderLevel: leaderLevel,
-                party: members.ToArray());
+                party: members.ToArray(), screenshot: snapshot.Screenshot, completionSave: completionSave);
         }
 
         private static int? ResolveSavedActorLevel(
@@ -206,8 +237,41 @@ namespace Pal3.Game.State
             get; set;
         }
 
-        internal bool CanSave()
+        internal bool CanUseNativeSaveShortcut()
         {
+#if PAL3
+            return CanCaptureSnapshot() && _gameStateManager.GetCurrentState() == GameState.UI &&
+                (NativeSystemSaveEnabled ||
+                    _sceneManager.GetCurrentScene().GetSceneInfo().SceneType != SceneType.Maze);
+#elif PAL3A
+            return false;
+#endif
+        }
+
+        internal bool CanSave() => CanSaveWithoutShortcut() ||
+            NativeSaveShortcutEnabled && CanUseNativeSaveShortcut();
+
+        internal bool CanSaveWithoutShortcut()
+        {
+            if (!CanCaptureSnapshot())
+                return false;
+            var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
+            return NativeSystemSaveEnabled && _gameStateManager.GetCurrentState() == GameState.UI ||
+                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
+        }
+
+        internal bool CanLoadFromCurrentLocation => SceneStorageRules.AllowsUserLoad(
+            _sceneManager.GetCurrentScene()?.GetSceneInfo().CityName);
+
+        // Recovery checkpoints are in-memory snapshots, not user saves. A
+        // restricted save location must not remove failed-load rollback.
+        private bool CanCaptureSnapshot()
+        {
+            // A virtual scene cannot be captured as the retained overworld's
+            // location/actors/camera. Its complete snapshot adapter is separate
+            // from the archive-query sampler and is not installed here yet.
+            if (IsTitleReplayActive || _sceneManager.NativeArchiveQuerySceneProvider != null)
+                return false;
             if (NativeSystemSaveEnabled && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
                 _gameStateManager.GetCurrentState() == GameState.UI)
                 return true;
@@ -221,7 +285,7 @@ namespace Pal3.Game.State
 
         internal void EnableAutoSaveAfterSceneLoad()
         {
-            if (!_isRestoring)
+            if (!_isRestoring && !IsTitleReplayActive)
                 IsAutoSaveEnabled = true;
         }
 
@@ -230,13 +294,32 @@ namespace Pal3.Game.State
         internal bool SaveGameStateToSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
         {
             slotChanged = false;
+#if PAL3A
+            if (slotIndex == CompletionSaveSlotIndex)
+                return false;
+#endif
             if (!CanSave())
                 return false;
+            return CaptureAndWriteSlot(slotIndex, expectedRevision, out slotChanged);
+        }
 
+        private bool TryAutoSave()
+        {
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay || !CanCaptureSnapshot())
+                return false;
+            return CaptureAndWriteSlot(AutoSaveSlotIndex, null, out _);
+        }
+
+        private bool CaptureAndWriteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
+        {
+            slotChanged = false;
             try
             {
                 GameSaveSnapshot snapshot = CaptureSnapshot();
-                return WriteSlotSnapshot(_slots, slotIndex, snapshot, ValidateSnapshot, expectedRevision, out slotChanged);
+                NativeArchiveQueryLedger.PreparedPublication publication = PrepareNativeArchiveSave(snapshot);
+                snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+                return WriteSlotSnapshot(_slots, slotIndex, snapshot, ValidateSnapshot, expectedRevision, out slotChanged,
+                    onPrimaryOpened: publication == null ? null : publication.Commit);
             }
             catch (Exception exception) when (IsSaveException(exception))
             {
@@ -251,7 +334,8 @@ namespace Pal3.Game.State
             GameSaveSnapshot snapshot,
             Func<GameSaveSnapshot, bool> validate,
             SaveSlotStore.SlotRevision expectedRevision,
-            out bool slotChanged)
+            out bool slotChanged,
+            Action onPrimaryOpened = null)
         {
             bool allowOverwriteCorrupt = slotIndex == AutoSaveSlotIndex && expectedRevision == null;
             bool saved = slots.Write(
@@ -259,9 +343,18 @@ namespace Pal3.Game.State
                 snapshot,
                 validate,
                 expectedRevision: expectedRevision,
-                allowOverwriteCorrupt: allowOverwriteCorrupt);
+                allowOverwriteCorrupt: allowOverwriteCorrupt,
+                onPrimaryOpened: onPrimaryOpened);
             slotChanged = !saved;
             return saved;
+        }
+
+        private NativeArchiveQueryLedger.PreparedPublication PrepareNativeArchiveSave(GameSaveSnapshot snapshot)
+        {
+            NativeArchiveQueryLedger.PreparedPublication publication = _sceneManager.PrepareNativeArchiveQueryPublication();
+            if (publication != null)
+                snapshot.NativeArchiveQueries = publication.Capture();
+            return publication;
         }
 
         internal bool TryDeleteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision,
@@ -273,6 +366,17 @@ namespace Pal3.Game.State
 
             try
             {
+#if PAL3A
+                if (slotIndex == CompletionSaveSlotIndex)
+                {
+                    var completion = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
+                    if (completion.Original != null || completion.Snapshot?.CompletionSave == true)
+                    {
+                        outcome = SaveSlotStore.DeleteOutcome.ProtectedCompletion;
+                        return false;
+                    }
+                }
+#endif
                 outcome = _slots.Delete(slotIndex, ValidateSnapshot, expectedRevision);
                 return outcome == SaveSlotStore.DeleteOutcome.Deleted;
             }
@@ -288,14 +392,29 @@ namespace Pal3.Game.State
             out bool slotChanged)
         {
             slotChanged = false;
-            if (_isRestoring)
+            if (_isRestoring || expectedRevision == null || !CanLoadFromCurrentLocation)
                 return false;
+#if PAL3A
+            if (slotIndex == CompletionSaveSlotIndex)
+            {
+                var completion = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
+                if (completion.Original != null || completion.Snapshot?.CompletionSave == true)
+                {
+                    slotChanged = !expectedRevision.Matches(completion.Revision);
+                    return false;
+                }
+            }
+#endif
 
             var (snapshot, recoveredBackup, primaryChecksum, readBackup, changed) =
                 _slots.ReadForLoad(slotIndex, ValidateSnapshot, expectedRevision);
             slotChanged = changed;
             if (snapshot == null)
                 return false;
+#if PAL3A
+            if (snapshot.CompletionSave)
+                return false;
+#endif
 
             RestoreWithRecovery(snapshot, onValidated, recoveredBackup ? ReportBackupRecovered : null,
                 readBackup == null ? null : ReadBackupAfterFailure, recoverOnRedirect: recoveredBackup);
@@ -304,25 +423,49 @@ namespace Pal3.Game.State
             GameSaveSnapshot ReadBackupAfterFailure()
             {
                 _slots.MarkPrimaryRestoreFailed(slotIndex, primaryChecksum);
-                return readBackup();
+                GameSaveSnapshot backup = readBackup();
+#if PAL3A
+                if (backup?.CompletionSave == true)
+                    return null;
+#endif
+                return backup;
             }
         }
 
         internal bool HasFreeManualSlot() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
-            .Any(slot => !SaveSlotExists(slot));
+            .Any(slot => IsManualSaveSlot(slot) && !SaveSlotExists(slot));
 
-        internal bool TryImportOriginalSave(string path, Action onValidated) =>
-            TryRestoreOriginalSave(() => SaveSlotStore.ReadBounded(path), onValidated);
-
-        private bool TryRestoreOriginalSave(Func<byte[]> read, Action onValidated)
+        internal static bool IsManualSaveSlot(int slot)
         {
-            if (_isRestoring || !HasFreeManualSlot())
+            if (slot is < 1 or > SaveSlotStore.ManualSlotCount)
+                return false;
+#if PAL3A
+            return slot != CompletionSaveSlotIndex;
+#elif PAL3
+            return true;
+#endif
+        }
+
+        internal int OriginalImportGeneration => _loadGeneration;
+
+        internal bool TryImportOriginalDocumentBytes(byte[] data, byte[] screenshot, int generation, Action onValidated) =>
+            generation == _loadGeneration && TryRestoreOriginalSave(() => data, onValidated,
+                () => SaveScreenshot.IsValid(screenshot) ? screenshot : null);
+
+        internal bool TryImportOriginalSave(string path, Action onValidated, string screenshotPath = null) =>
+            TryRestoreOriginalSave(() => SaveSlotStore.ReadBounded(path), onValidated,
+                () => screenshotPath == null ? SaveScreenshot.ReadOriginalSidecar(path) : SaveScreenshot.ReadFile(screenshotPath));
+
+        private bool TryRestoreOriginalSave(Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot = null)
+        {
+            if (_isRestoring || !HasFreeManualSlot() || !CanLoadFromCurrentLocation)
                 return false;
 
             GameSaveSnapshot snapshot;
             try
             {
                 snapshot = OriginalSaveImporter.Read(read(), _resources, _playerProgress);
+                snapshot.Screenshot = readScreenshot?.Invoke();
                 if (!ValidateSnapshot(snapshot))
                     return false;
             }
@@ -337,24 +480,32 @@ namespace Pal3.Game.State
         }
 
 #if !UNITY_EDITOR && UNITY_ANDROID
-        internal IEnumerator ImportOriginalSafSave(string path, Func<bool> ownsMenu, Action onValidated, Action onRejected)
+        internal IEnumerator ImportOriginalSafSave(string[] paths, Func<bool> ownsMenu, Action onValidated, Action onRejected)
         {
-            if (_isRestoring || !HasFreeManualSlot())
+            if (_isRestoring || !HasFreeManualSlot() || !CanLoadFromCurrentLocation)
             {
                 onRejected();
                 yield break;
             }
 
             AndroidJavaObject resolver = null;
+            AndroidJavaClass picker = null;
             try
             {
                 // Resolve the app's context on the Unity thread before handing work to JNI.
                 using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
                 using var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
                 resolver = activity?.Call<AndroidJavaObject>("getContentResolver");
+                // Resolve the app class with Unity's class loader before entering an attached JNI worker.
+                if (resolver != null && paths is { Length: 2 })
+                    picker = new AndroidJavaClass("com.jackil.pal3.OriginalSavePicker");
             }
             catch (AndroidJavaException exception)
             {
+                picker?.Dispose();
+                resolver?.Dispose();
+                picker = null;
+                resolver = null;
                 EngineLogger.LogWarning($"Unable to access Android documents: {exception.Message}");
             }
 
@@ -365,15 +516,16 @@ namespace Pal3.Game.State
             }
 
             int generation = _loadGeneration;
-            var read = System.Threading.Tasks.Task.Run<(byte[] Data, Exception Error)>(() =>
+            var read = System.Threading.Tasks.Task.Run<(byte[] Data, byte[] Screenshot, Exception Error)>(() =>
             {
                 try
                 {
-                    return (ReadOriginalSafSave(resolver, path), null);
+                    var result = ReadOriginalSafSave(resolver, picker, paths);
+                    return (result.Data, result.Screenshot, null);
                 }
                 catch (Exception exception)
                 {
-                    return (null, exception);
+                    return (null, null, exception);
                 }
             });
             yield return new WaitUntil(() => read.IsCompleted || generation != _loadGeneration || !ownsMenu());
@@ -381,65 +533,85 @@ namespace Pal3.Game.State
             if (generation != _loadGeneration || !ownsMenu())
                 yield break;
 
-            (byte[] data, Exception error) = read.Result;
+            (byte[] data, byte[] screenshot, Exception error) = read.Result;
             if (error != null)
                 EngineLogger.LogWarning($"Unable to read original save: {error.GetBaseException().Message}");
 
-            if (data == null || !TryRestoreOriginalSave(() => data, onValidated))
+            if (data == null || !TryRestoreOriginalSave(() => data, onValidated, () => SaveScreenshot.IsValid(screenshot) ? screenshot : null))
                 onRejected();
         }
 
-        private static byte[] ReadOriginalSafSave(AndroidJavaObject resolver, string path)
+        private static (byte[] Data, byte[] Screenshot) ReadOriginalSafSave(AndroidJavaObject resolver, AndroidJavaClass picker, string[] paths)
         {
             bool attached = AndroidJNI.AttachCurrentThread() == 0;
             try
             {
                 using var ownedResolver = resolver;
+                using var ownedPicker = picker;
                 if (!attached)
                     throw new IOException("Unable to attach the Android save reader.");
 
-                using var uriClass = new AndroidJavaClass("android.net.Uri");
-                using var uri = uriClass.CallStatic<AndroidJavaObject>("parse", path);
-                using var input = ownedResolver.Call<AndroidJavaObject>("openInputStream", uri);
-                if (input == null)
-                    throw new IOException("Unable to open the selected Android document.");
-
-                IntPtr javaBuffer = IntPtr.Zero;
-                try
+                if (paths == null || paths.Length is < 1 or > 2 || paths.Any(string.IsNullOrEmpty))
+                    throw new InvalidDataException("Choose one archive and optionally its screenshot.");
+                string archive = paths[0], picture = null;
+                if (paths.Length == 2)
                 {
-                    IntPtr readMethod = AndroidJNI.GetMethodID(input.GetRawClass(), "read", "([BII)I");
-                    CheckSafReadException();
-                    javaBuffer = AndroidJNI.NewSByteArray(SaveSlotStore.ReadBufferSize);
-                    CheckSafReadException();
-
-                    // Pass a Java-owned byte array so InputStream.read can write into it.
-                    var arguments = new jvalue[3];
-                    arguments[0].l = javaBuffer;
-                    return SaveSlotStore.ReadBounded((buffer, count) =>
-                    {
-                        arguments[2].i = count;
-                        int read = AndroidJNI.CallIntMethod(input.GetRawObject(), readMethod, arguments);
-                        CheckSafReadException();
-                        if (read <= 0)
-                            return 0;
-
-                        var chunk = AndroidJNI.FromSByteArray(javaBuffer);
-                        CheckSafReadException();
-                        Buffer.BlockCopy(chunk, 0, buffer, 0, read);
-                        return read;
-                    });
+                    // Query the provider directly on the reader thread on every supported Android version.
+                    // A single document retains the native-header fallback, even without a display name.
+                    string Filename(string uri) => ownedPicker.CallStatic<string>("getDisplayName", ownedResolver, uri);
+                    if (!SaveScreenshot.SelectOriginalDocuments(paths, Filename, out archive, out picture))
+                        throw new InvalidDataException("The selected screenshot does not match the archive.");
                 }
-                finally
-                {
-                    if (javaBuffer != IntPtr.Zero)
-                        AndroidJNI.DeleteLocalRef(javaBuffer);
-                    input.Call("close");
-                }
+                byte[] data = ReadOriginalSafDocument(ownedResolver, archive, SaveSlotStore.MaximumFileBytes);
+                byte[] screenshot = picture == null ? null : SaveScreenshot.ReadOptional(() =>
+                    ReadOriginalSafDocument(ownedResolver, picture, SaveScreenshot.MaximumBytes));
+                return (data, screenshot);
             }
             finally
             {
                 if (attached)
                     AndroidJNI.DetachCurrentThread();
+            }
+        }
+
+        internal static byte[] ReadOriginalSafDocument(AndroidJavaObject resolver, string path, int maximumBytes)
+        {
+            using var uriClass = new AndroidJavaClass("android.net.Uri");
+            using var uri = uriClass.CallStatic<AndroidJavaObject>("parse", path);
+            using var input = resolver.Call<AndroidJavaObject>("openInputStream", uri);
+            if (input == null)
+                throw new IOException("Unable to open the selected Android document.");
+
+            IntPtr javaBuffer = IntPtr.Zero;
+            try
+            {
+                IntPtr readMethod = AndroidJNI.GetMethodID(input.GetRawClass(), "read", "([BII)I");
+                CheckSafReadException();
+                javaBuffer = AndroidJNI.NewSByteArray(SaveSlotStore.ReadBufferSize);
+                CheckSafReadException();
+
+                // Pass a Java-owned byte array so InputStream.read can write into it.
+                var arguments = new jvalue[3];
+                arguments[0].l = javaBuffer;
+                return SaveSlotStore.ReadBounded((buffer, count) =>
+                {
+                    arguments[2].i = count;
+                    int read = AndroidJNI.CallIntMethod(input.GetRawObject(), readMethod, arguments);
+                    CheckSafReadException();
+                    if (read <= 0)
+                        return 0;
+
+                    var chunk = AndroidJNI.FromSByteArray(javaBuffer);
+                    CheckSafReadException();
+                    Buffer.BlockCopy(chunk, 0, buffer, 0, read);
+                    return read;
+                }, maximumBytes);
+            }
+            finally
+            {
+                if (javaBuffer != IntPtr.Zero)
+                    AndroidJNI.DeleteLocalRef(javaBuffer);
+                input.Call("close");
             }
         }
 
@@ -457,9 +629,12 @@ namespace Pal3.Game.State
 
         private void PublishOriginalImport(GameSaveSnapshot snapshot)
         {
+#if PAL3
+            ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+#endif
             for (int slot = 1; slot <= SaveSlotStore.ManualSlotCount; slot++)
             {
-                if (SaveSlotExists(slot))
+                if (!IsManualSaveSlot(slot) || SaveSlotExists(slot))
                     continue;
 
                 try
@@ -482,12 +657,20 @@ namespace Pal3.Game.State
         private GameSaveSnapshot CaptureSnapshot()
         {
             GameScene scene = _sceneManager.GetCurrentScene();
+            scene?.CaptureNativeType17States();
+#if PAL3A
+            scene?.CaptureNativeChestStates();
+            scene?.CaptureNativeWaterStates();
+#endif
             (string city, string room) = _sceneManager.CurrentSceneAddress;
             var result = new GameSaveSnapshot
             {
                 // Some archive entries have a different name in their embedded SCN header.
                 City = city.ToLowerInvariant(),
                 Scene = room.ToLowerInvariant(),
+                KeepSceneEntryObjectChanges = _keepSceneEntryObjectChanges,
+                NativeType17Semantics = _sceneStateManager.NativeType17Semantics,
+                Compatibility = _sceneStateManager.Compatibility,
                 Player = _playerActorManager.GetPlayerActorId(),
                 Formation = _teamManager.GetActorsInTeam().ToDictionary(
                     id => (int)id, id => (int)_teamManager.GetFormationPosition(id)),
@@ -496,24 +679,30 @@ namespace Pal3.Game.State
                 PlayTimeSeconds = _playTime.TotalSeconds,
                 Battle = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture(),
                 Special = ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Capture(),
+                Minimap = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Capture(),
                 Items = _inventoryManager.GetAllItems().ToDictionary(item => item.Key, item => item.Value),
                 Favor = new Dictionary<int, int>(_favorManager.GetAllActorFavorInfo()),
                 Variables = _userVariableStore
                     .Where(entry => (entry.Key & ScriptConstants.GlobalVariableFlag) != 0)
                     .ToDictionary(entry => entry.Key, entry => entry.Value),
                 MapRegions = new Dictionary<int, int>(_worldMapManager.GetRegionEnablementInfo()),
-                World = _sceneStateManager.GetSceneObjectStateOverrides().Select(entry => new SavedSceneObject
-                {
-                    City = entry.Key.cityName,
-                    Scene = entry.Key.sceneName,
-                    Id = entry.Key.objectId,
-                    State = entry.Value.Copy(),
-                }).ToList(),
+                World = _sceneStateManager.GetSceneObjectStateOverrides()
+                    .Where(entry => entry.Value.ScriptMovementRecordEligible != false).Select(entry => new SavedSceneObject
+                    {
+                        City = entry.Key.cityName,
+                        Scene = entry.Key.sceneName,
+                        Id = entry.Key.objectId,
+                        State = entry.Value.Copy(),
+                    }).ToList(),
                 Monsters = _sceneStateManager.CaptureMonsters().ToList(),
                 ScriptMusic = _audioManager.GetCurrentScriptMusic(),
                 ScreenEffect = _postProcessManager.GetCurrentAppliedEffectMode(),
                 RainActive = _postProcessManager.IsRainActive,
+#if PAL3A
+                SnowActive = _postProcessManager.IsSnowActive,
+#endif
 #if PAL3
+                TitleMiniGames = ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MiniGameUnlockMask,
                 Pawnshop = ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Capture(),
                 Challenge = ServiceLocator.Instance.Get<GameSystems.Special.SceneChallengeManager>().Capture(),
                 SnowActive = _postProcessManager.IsSnowActive,
@@ -521,8 +710,11 @@ namespace Pal3.Game.State
 #endif
             };
 
+            result.NativeArchiveQueries = _sceneStateManager.NativeArchiveQueries.Capture();
             Vector3 rotation = _cameraManager.GetCameraTransform().EulerAngles;
 #if PAL3A
+            result.NativeThreePhaseCycle = _sceneStateManager.NativeThreePhase.CaptureCycle();
+            result.NativeWater53Count = _sceneStateManager.NativeWater53.Capture();
             _cameraManager.CaptureLegacyCamera(result.Camera);
             if (_cameraManager.HorizontalDirectionConstraint is { } direction)
             {
@@ -578,6 +770,7 @@ namespace Pal3.Game.State
             if (result.PetFollowing == false && result.Actors[(int)PlayerActorId.TaoZi].Active == true)
                 CapturePose(pet, result.Actors[(int)PlayerActorId.TaoZi]);
             result.GhostHunt = ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Capture();
+            result.Titles = ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Capture();
             result.OpenedTasks = _taskManager.GetOpenedTaskIds();
             result.CompletedTasks = _taskManager.GetCompletedTaskIds();
             var combat = ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState;
@@ -597,15 +790,30 @@ namespace Pal3.Game.State
             state.Y = position.y;
             state.Z = position.z;
             state.Facing = entity.Transform.EulerAngles.y;
+#if PAL3A
+            var controller = entity.GetComponent<ActorController>();
+            if (controller != null)
+            {
+                float? nativeYaw = GamePlay.NativeMainActorPoseState.Process.Read(controller.GetActor().Id).NativeYawDegrees;
+                if (nativeYaw.HasValue && Quaternion.Angle(entity.Transform.Rotation,
+                        Quaternion.Euler(0f, -nativeYaw.Value, 0f)) <= .001f)
+                    state.Facing = -nativeYaw.Value; // Same facing contract, preserves unwrapped raw degree.
+            }
+#endif
         }
 
         private bool ValidateSnapshot(GameSaveSnapshot save)
         {
             if (save == null || save.Version != GameSaveSnapshot.CurrentVersion ||
+                save.NativeType17Semantics == false ||
+                save.NativeType17Semantics == true && save.KeepSceneEntryObjectChanges != true ||
                 (save.Battle != null && !save.Battle.IsValid()) ||
                 (save.Special != null && !save.Special.IsValid()) ||
+                (save.Minimap != null && !save.Minimap.IsValid()) ||
+                !SaveScreenshot.IsValid(save.Screenshot) ||
 #if PAL3A
                 (save.GhostHunt != null && !save.GhostHunt.IsValid()) ||
+                (save.Titles != null && !save.Titles.IsValid()) ||
 #endif
                 save.Game != GameSaveSnapshot.CurrentGame || !IsResourceName(save.City) || !IsResourceName(save.Scene) ||
                 !Enum.IsDefined(typeof(PlayerActorId), save.Player) || save.Money < 0 ||
@@ -631,14 +839,24 @@ namespace Pal3.Game.State
                 (!string.IsNullOrEmpty(save.ScriptMusic) && !IsResourceName(save.ScriptMusic)))
                 return false;
 
+            if (save.NativeArchiveQueries != null && !save.NativeArchiveQueries.IsValid())
+                return false;
+            if (!LegacySaveCompatibilityPolicy.TrySelect(save, out _))
+                return false;
+
 #if PAL3
-            if ((save.Challenge != null && !save.Challenge.IsValid()) ||
+            if (save.TitleMiniGames is < 0 or > 7 || (save.Challenge != null && !save.Challenge.IsValid()) ||
                 (save.Pawnshop != null && (!save.Pawnshop.IsValid() ||
                 save.Pawnshop.Stock.Values.SelectMany(stock => stock).Any(id => !_inventoryManager.TryGetItemInfo(id, out _)))) ||
                 save.LongKuiMode is < 0 or > 1 || save.HuaYingMode is < 0 or > 2)
                 return false;
 #elif PAL3A
-            if (save.LegacyActorMode is < 0 or > 1 || save.PetMode is < 0 or > 2 || save.CombatFlags is < 0 or > 31 || save.LostHp < 0 || save.LostMp < 0 ||
+            if (save.World == null || !save.NativeWater53Count.HasValue &&
+                (save.World.Any(item => item?.State?.NativeWaterRecord != null) ||
+                 save.NativeArchiveQueries?.Scenes.Any(scene => scene.Records.Any(record => record.Type == 53 && record.RuntimeRecord != null)) == true))
+                return false;
+            if (!ValidateNativeThreePhaseWorldPolicy(save) ||
+                save.LegacyActorMode is < 0 or > 1 || save.PetMode is < 0 or > 2 || save.CombatFlags is < 0 or > 31 || save.LostHp < 0 || save.LostMp < 0 ||
                 !Finite(save.Camera.DirectionX) || !Finite(save.Camera.DirectionZ) ||
                 (save.Camera.Legacy != null && !save.Camera.Legacy.IsValid()) ||
                 save.Camera.DirectionX.HasValue != save.Camera.DirectionZ.HasValue ||
@@ -669,7 +887,7 @@ namespace Pal3.Game.State
                 if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
                     return false;
 
-                return ValidateWorld(save.World) && ValidateMonsters(save.Monsters);
+                return ValidateWorld(save.World, save.NativeType17Semantics == true) && ValidateMonsters(save.Monsters);
             }
             catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
             {
@@ -678,8 +896,10 @@ namespace Pal3.Game.State
             }
         }
 
-        private bool ValidateWorld(List<SavedSceneObject> world)
+        private bool ValidateWorld(List<SavedSceneObject> world, bool nativeType17)
         {
+            if (world == null)
+                return false;
             var ids = new HashSet<(string, string, int)>();
             foreach (SavedSceneObject item in world)
             {
@@ -693,7 +913,11 @@ namespace Pal3.Game.State
                 ScnFile scene = _resources.GetGameResourceFile<ScnFile>(
                     FileConstants.GetScnFileVirtualPath(item.City, item.Scene));
                 int objectIndex = Array.FindIndex(scene.ObjectInfos, info => info.Id == item.Id);
-                if (objectIndex < 0 || !ValidateObjectState(scene, scene.ObjectInfos[objectIndex], item.State))
+                if (objectIndex < 0 ||
+                    item.State.HasNativeType17State && !nativeType17 ||
+                    nativeType17 && scene.ObjectInfos[objectIndex].Type == SceneObjectType.StaticOrAnimated &&
+                        !item.State.HasNativeType17State ||
+                    !ValidateObjectState(scene, scene.ObjectInfos[objectIndex], item.State))
                     return false;
             }
             return true;
@@ -722,6 +946,30 @@ namespace Pal3.Game.State
 
         private bool ValidateObjectState(ScnFile scene, ScnObjectInfo info, SceneObjectStateOverride state)
         {
+            if (!Finite(state.GameBoxXRotation))
+                return false;
+            if (state.HasNativeType17State &&
+                (info.Type != SceneObjectType.StaticOrAnimated ||
+                 state.NativeType17Record is not { } nativeType17 || !nativeType17.IsValid() ||
+                 state.ScriptMovementRecordEligible != true || !state.ScriptActivated.HasValue ||
+                 !state.ScriptMoved.HasValue || !state.IsActivated.HasValue ||
+                 !state.GameBoxPosition.HasValue || !state.GameBoxXRotation.HasValue ||
+                 !state.GameBoxYRotation.HasValue || !state.SwitchState.HasValue ||
+                 !state.TimesCount.HasValue || !state.LayerIndex.HasValue ||
+                 !SceneStateManager.IsNativeType17ArchiveEligible(state.ApplyOverrides(info))))
+                return false;
+#if PAL3
+            if (state.HasNativeType17State && state.StoryAnimationStarted.HasValue)
+                return false;
+#elif PAL3A
+            if (state.HasNativeType17State &&
+                (!state.GameBoxZRotation.HasValue || !Finite(state.GameBoxZRotation) ||
+                 state.ScriptMovementSpecialState.HasValue))
+                return false;
+#endif
+            if (state.LiftingPlatformNonBlocking.HasValue && info.Type != SceneObjectType.LiftingPlatform)
+                return false;
+
             if (state.LayerIndex is { } layer)
             {
                 NavFile nav = _resources.GetGameResourceFile<NavFile>(
@@ -739,6 +987,21 @@ namespace Pal3.Game.State
             return state.BidirectionalPushableObjectState is not { } direction ||
                 (direction is >= -1 and <= 1 && info.Type == SceneObjectType.Pushable && info.Parameters[0] == 2);
 #elif PAL3A
+            bool nativeThreePhase = state.HasNativeThreePhaseState;
+            if (nativeThreePhase &&
+                (info.Type is not (SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch) ||
+                 state.NativeThreePhaseRecord is not { } record || !record.IsValid() ||
+                 state.ScriptMovementRecordEligible != true || !state.ScriptMovementSpecialState.HasValue ||
+                 !state.GameBoxPosition.HasValue || !state.GameBoxXRotation.HasValue ||
+                 !state.GameBoxYRotation.HasValue || !state.GameBoxZRotation.HasValue ||
+                 !state.SwitchState.HasValue || !state.TimesCount.HasValue || !state.LayerIndex.HasValue ||
+                 !state.ScriptMoved.HasValue ||
+                 state.ThreePhaseSwitchPreviousState.HasValue || state.ThreePhaseSwitchCurrentState.HasValue ||
+                 info.Type == SceneObjectType.ThreePhaseBridge &&
+                     (!state.NativeThreePhaseStoredRect.HasValue || !state.ThreePhaseBridgeMotionOrigin.HasValue) ||
+                 info.Type == SceneObjectType.ThreePhaseSwitch &&
+                     (state.NativeThreePhaseStoredRect.HasValue || state.ThreePhaseBridgeMotionOrigin.HasValue)))
+                return false;
             bool nativeRoad = state.HasNativeRoadState;
             if (nativeRoad && (info.Type != SceneObjectType.RoadElevatorOrBlocker ||
                 !state.HasCompleteNativeRoadState || state.ScriptMovementRecordEligible == false ||
@@ -747,9 +1010,7 @@ namespace Pal3.Game.State
                 return false;
             if (state.ScriptMovementSpecialState is { } specialState &&
                 !((info.Type == SceneObjectType.LiftingPlatform && specialState <= 3) ||
-                  (info.Type == SceneObjectType.RoadElevatorOrBlocker && nativeRoad) ||
-                  (state.HasNativeThreePhaseState &&
-                   info.Type is SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch)))
+                  (info.Type == SceneObjectType.RoadElevatorOrBlocker && nativeRoad) || nativeThreePhase))
                 return false;
             bool statefulDoor = info.Type == SceneObjectType.Door && info.GetParameterValue(1) != 0f;
             if ((state.DoorInteractionCount.HasValue || state.DoorInteractionState.HasValue ||
@@ -759,6 +1020,28 @@ namespace Pal3.Game.State
                 state.InteractionAnimationCompleted.HasValue && !statefulDoor && !nativeRoad &&
                 (info.Type is not (SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch) ||
                  !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
+                return false;
+            if (state.NativeWaterRecord is { } water &&
+                (!water.IsValid() || (int)water.Info.Type != 53 || water.Info.Id != info.Id || water.Info.Type != info.Type ||
+                 state.ScriptMovementRecordEligible != true || state.NativeChestRecord != null || state.NativeType17Record != null ||
+                 state.NativeThreePhaseRecord != null || state.ScriptMovementSpecialState.HasValue ||
+                 state.LayerIndex != water.Info.LayerIndex || state.ScriptMoved != water.Info.ScriptMoved ||
+                 state.ScriptActivated != water.Info.ScriptActivated || state.SwitchState != water.Info.SwitchState ||
+                 state.TimesCount != water.Info.Times || state.IsActivated != (water.Info.InitActive != 0) ||
+                 state.GameBoxPosition != water.Info.GameBoxPosition ||
+                 state.GameBoxXRotation != water.Info.GameBoxXRotation || state.GameBoxYRotation != water.Info.GameBoxYRotation ||
+                 state.GameBoxZRotation != water.Info.GameBoxZRotation))
+                return false;
+            if (state.NativeChestRecord is { } chest &&
+                (!chest.IsValid() || chest.Info.Id != info.Id || chest.Info.Type != info.Type ||
+                 state.ScriptMovementRecordEligible != true || state.ScriptMovementSpecialState.HasValue ||
+                 state.LayerIndex != chest.Info.LayerIndex || state.ScriptMoved != chest.Info.ScriptMoved ||
+                 state.ScriptActivated != chest.Info.ScriptActivated || state.SwitchState != chest.Info.SwitchState ||
+                 state.TimesCount != chest.Info.Times || state.IsActivated != (chest.Info.InitActive != 0) ||
+                 state.GameBoxPosition != chest.Info.GameBoxPosition ||
+                 state.GameBoxXRotation != chest.Info.GameBoxXRotation || state.GameBoxYRotation != chest.Info.GameBoxYRotation ||
+                 state.GameBoxZRotation != chest.Info.GameBoxZRotation ||
+                 state.ChestState != chest.SubState))
                 return false;
             if (state.ChestState.HasValue && info.Type is not (SceneObjectType.Chest or SceneObjectType.RareChest))
                 return false;
@@ -780,6 +1063,28 @@ namespace Pal3.Game.State
                 state.ThreePhaseSwitchCurrentState is >= -1 and <= 1;
 #endif
         }
+
+#if PAL3A
+        private static bool ValidateNativeThreePhaseWorldPolicy(GameSaveSnapshot save)
+        {
+            if (save.NativeThreePhaseCycle is < -1 or > 3 || save.World == null ||
+                save.NativeThreePhaseCycle.HasValue && save.KeepSceneEntryObjectChanges != true)
+                return false;
+
+            foreach (SavedSceneObject item in save.World)
+            {
+                if (item?.State is not { } state)
+                    continue; // The ordinary world validator rejects missing rows.
+                if (!save.NativeThreePhaseCycle.HasValue && state.HasNativeThreePhaseState)
+                    return false;
+                if (save.NativeThreePhaseCycle.HasValue && !state.HasNativeThreePhaseState &&
+                    (state.ThreePhaseSwitchPreviousState.HasValue || state.ThreePhaseSwitchCurrentState.HasValue ||
+                     state.ThreePhaseBridgeMotionOrigin.HasValue))
+                    return false;
+            }
+            return true;
+        }
+#endif
 
         private static bool IsValidActor(int id, SavedSceneActor actor, int layerCount) =>
 #if PAL3A
@@ -809,8 +1114,15 @@ namespace Pal3.Game.State
         private void RestoreWithRecovery(GameSaveSnapshot snapshot, Action onValidated, Action onRestored,
             Func<GameSaveSnapshot> readBackup = null, bool recoverOnRedirect = false)
         {
+            LegacySaveCompatibility compatibilityBefore = _sceneStateManager.Compatibility;
+            bool? nativeType17Before = _sceneStateManager.NativeType17Semantics;
+            var nativeArchiveBefore = _sceneStateManager.NativeArchiveQueries.Capture();
+#if PAL3A
+            var nativeThreePhaseBefore = _sceneStateManager.NativeThreePhase.CaptureMemento();
+            int? nativeWater53Before = _sceneStateManager.NativeWater53.CaptureMemento();
+#endif
             GameSaveSnapshot previous = null;
-            if (CanSave())
+            if (CanCaptureSnapshot())
             {
                 // Preserve the playable checkpoint before closing the in-game menu.
                 try
@@ -825,9 +1137,27 @@ namespace Pal3.Game.State
                 }
             }
 
-            onValidated();
+            // Closing a service menu can synchronously resume Gameplay. Own
+            // the load before that notification can autosave the old world.
+            int handoffGeneration = _loadGeneration;
+            _isRestoring = true;
+            try
+            {
+                onValidated();
+            }
+            catch
+            {
+                if (_loadGeneration == handoffGeneration)
+                    EndRestore(handoffGeneration);
+                throw;
+            }
+            // A callback may explicitly reset or replace the pending load.
+            // That newer generation owns all subsequent state and recovery.
+            if (_loadGeneration != handoffGeneration)
+                return;
             Restore(snapshot, onRestored, () =>
             {
+                RestoreNativeProcessBeforeRecovery();
                 if (readBackup?.Invoke() is { } backup)
                     Restore(backup, ReportBackupRecovered, RecoverPrevious, RecoverPrevious);
                 else
@@ -836,15 +1166,35 @@ namespace Pal3.Game.State
 
             void RecoverPrevious()
             {
+                RestoreNativeProcessBeforeRecovery();
                 if (previous != null)
                 {
                     Restore(previous, () => Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，已恢复读取前的进度")),
-                        ReturnToTitleAfterLoadFailure, ReturnToTitleAfterLoadFailure);
+                        ReturnAfterFailure, ReturnAfterFailure);
                 }
                 else
                 {
-                    ReturnToTitleAfterLoadFailure();
+                    ReturnAfterFailure();
                 }
+            }
+
+            void ReturnAfterFailure()
+            {
+                RestoreNativeProcessBeforeRecovery();
+                ReturnToTitleAfterLoadFailure();
+            }
+
+            void RestoreNativeProcessBeforeRecovery()
+            {
+                _sceneStateManager.RestoreCompatibility(compatibilityBefore);
+                _sceneStateManager.RestoreNativeType17Semantics(nativeType17Before);
+#if PAL3A
+                // Success commits implicitly, including the normal redirect
+                // path which intentionally does not invoke onRestored.
+                _sceneStateManager.NativeThreePhase.RestoreMemento(nativeThreePhaseBefore);
+                _sceneStateManager.NativeWater53.RestoreMemento(nativeWater53Before);
+#endif
+                _sceneStateManager.NativeArchiveQueries.Restore(nativeArchiveBefore);
             }
         }
 
@@ -860,6 +1210,7 @@ namespace Pal3.Game.State
         private void Restore(GameSaveSnapshot snapshot, Action onRestored, Action onFailed, Action onSceneRedirected = null)
         {
             Pal3.Instance.Execute(new ResetGameStateCommand());
+            _keepSceneEntryObjectChanges = snapshot.KeepSceneEntryObjectChanges == true;
             _isRestoring = true;
             int generation = _loadGeneration;
             _gameStateManager.TryGoToState(GameState.Cutscene);
@@ -867,6 +1218,23 @@ namespace Pal3.Game.State
 
             try
             {
+                // World policy is selected once, before scene creation. The
+                // progress-only path also runs after entry and must not change it.
+                if (!LegacySaveCompatibilityPolicy.TrySelect(snapshot, out LegacySaveCompatibility compatibility))
+                    throw new InvalidDataException("Invalid save compatibility policy.");
+                _sceneStateManager.RestoreCompatibility(compatibility);
+                _sceneStateManager.RestoreNativeType17Semantics(snapshot.NativeType17Semantics);
+#if PAL3A
+                // Publish once before scene creation/postArchive. General
+                // progression is also reapplied after entry initialization.
+                _sceneStateManager.NativeThreePhase.RestoreCycle(snapshot.NativeThreePhaseCycle);
+                // Full loads install misc368 once, before Create/OnLoad. Entry
+                // actions may advance it; progress reapplication must not rewind it.
+                _sceneStateManager.NativeWater53.Restore(snapshot.NativeWater53Count);
+#endif
+                // Install archive history once, before entry scripts. Later
+                // progress/override reapplication must not undo new publications.
+                _sceneStateManager.NativeArchiveQueries.Restore(snapshot.NativeArchiveQueries);
                 RestoreProgressState(snapshot);
                 _sceneStateManager.RestoreOverrides(snapshot.World);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
@@ -879,7 +1247,17 @@ namespace Pal3.Game.State
 #if PAL3
                 _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
 #endif
-                GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene);
+#if PAL3A
+                GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene, saveCurrentScene: false, restoreCheckpointObjects: true);
+#elif PAL3
+                GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene, saveCurrentScene: false);
+#endif
+                if (snapshot.KeepSceneEntryObjectChanges != true)
+                {
+                    _legacyObjectOwnershipScene = scene;
+                    _legacyObjectOwnership = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>()
+                        .CaptureLegacyObjectOwnership(scene);
+                }
                 if (_scriptManager.GetNumberOfRunningScripts() == 0)
                     FinishRestore(snapshot, scene, generation, onRestored, onSceneRedirected);
                 else
@@ -897,6 +1275,7 @@ namespace Pal3.Game.State
         private void RestoreProgressState(GameSaveSnapshot snapshot)
         {
             _playTime.Restore(snapshot.PlayTimeSeconds);
+            ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
             _userVariableStore.RestoreGlobals(snapshot.Variables);
             _teamManager.RestoreFormation(snapshot.Formation);
             _playerProgress.RestoreProgress(snapshot.Progress);
@@ -927,6 +1306,7 @@ namespace Pal3.Game.State
 #endif
 
 #if PAL3A
+            ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Restore(snapshot.Titles);
             ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled = snapshot.LegacyFlowerToggled;
             _taskManager.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks);
             ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Restore(
@@ -991,7 +1371,11 @@ namespace Pal3.Game.State
                     {
                         if (_gameStateManager.GetCurrentState() == GameState.Cutscene)
                         {
+#if PAL3A
+                            Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(_playerActorManager.GetPlayerActorId()));
+#elif PAL3
                             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(_playerActorManager.GetPlayerActorId()));
+#endif
                             Pal3.Instance.Execute(new CameraFadeInCommand());
                             Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
                         }
@@ -1002,9 +1386,14 @@ namespace Pal3.Game.State
 
                 // Entry scripts reconstruct map-local behavior. The checkpoint owns progression.
                 RestoreProgressState(snapshot);
-                RestoreWorldState(snapshot, scene);
+                if (snapshot.KeepSceneEntryObjectChanges != true)
+                    RestoreWorldState(snapshot, scene);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
+#if PAL3A
+                Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(snapshot.Player));
+#elif PAL3
                 Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(snapshot.Player));
+#endif
 #if PAL3
                 Pal3.Instance.Execute(new LongKuiSwitchModeCommand(snapshot.LongKuiMode));
                 Pal3.Instance.Execute(new HuaYingSwitchBehaviourModeCommand(snapshot.HuaYingMode));
@@ -1024,6 +1413,9 @@ namespace Pal3.Game.State
                 EndRestore(generation);
             }
 
+#if PAL3
+            ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+#endif
             Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
             IsAutoSaveEnabled = true;
             onRestored?.Invoke();
@@ -1055,6 +1447,10 @@ namespace Pal3.Game.State
             _postProcessManager.Execute(new EffectShowSnowCommand(snapshot.SnowActive ? 1 : 0));
             _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
 #elif PAL3A
+            // A native archives restore this byte after SceneLoad. Missing
+            // remake v2 metadata keeps the scene's existing fallback result.
+            if (snapshot.SnowActive is { } snowActive)
+                _postProcessManager.Execute(new EffectShowSnowCommand(snowActive ? 1 : 0));
             if (snapshot.Camera.DirectionX is { } x && snapshot.Camera.DirectionZ is { } z)
             {
                 GameBoxVector3 direction = new Vector3(x, 0f, z).ToGameBoxPosition();
@@ -1080,10 +1476,26 @@ namespace Pal3.Game.State
                 .Where(item => info.Is(item.Key.cityName, item.Key.sceneName))
                 .ToDictionary(item => item.Key.objectId, item => item.Value);
             _sceneStateManager.RestoreOverrides(snapshot.World);
-            foreach (int id in saved.Keys.Union(live.Keys))
+            int[] drift = saved.Keys.Union(live.Keys).Where(id => saved.GetValueOrDefault(id) != live.GetValueOrDefault(id)).ToArray();
+            foreach (int id in drift)
+#if PAL3A
+                scene.RestoreObjectState(id, restoreCheckpointObjects: true);
+#elif PAL3
+                scene.RestoreObjectState(id);
+#endif
+            if (ReferenceEquals(scene, _legacyObjectOwnershipScene) && _legacyObjectOwnership is { } checkpoint)
             {
-                if (saved.GetValueOrDefault(id) != live.GetValueOrDefault(id))
-                    scene.RestoreObjectState(id);
+                _legacyObjectOwnership = null;
+                _legacyObjectOwnershipScene = null;
+                var ownership = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>();
+                try
+                {
+                    ownership.RestoreLegacyObjectOwnership(scene, checkpoint, drift);
+                }
+                finally
+                {
+                    ownership.DiscardLegacyObjectOwnership(scene, checkpoint);
+                }
             }
         }
 
@@ -1105,8 +1517,17 @@ namespace Pal3.Game.State
             // Activating a patrol starts its authored route from the restored position.
             if (state.Active is { } active)
                 Pal3.Instance.Execute(new ActorActivateCommand(id, active ? 1 : 0));
+#if PAL3A
+            if (state.Facing is { } facing)
+            {
+                entity.Transform.Rotation = Quaternion.Euler(0f, facing, 0f);
+                // SetArc restores heading, but deliberately retains process Y.
+                GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(id, -facing, compatible: true);
+            }
+#elif PAL3
             if (state.Facing is { } facing)
                 entity.Transform.Rotation = Quaternion.Euler(0f, facing, 0f);
+#endif
             if (state.Script is { } script)
                 scene.GetActor(id).ChangeScriptId(unchecked((uint)script));
 #if PAL3A
@@ -1126,6 +1547,11 @@ namespace Pal3.Game.State
             if (generation != _loadGeneration)
                 return;
 
+            if (_legacyObjectOwnership is { } checkpoint)
+                ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>()
+                    .DiscardLegacyObjectOwnership(_legacyObjectOwnershipScene, checkpoint);
+            _legacyObjectOwnership = null;
+            _legacyObjectOwnershipScene = null;
             _isRestoring = false;
             _sceneInitializationFailed = null;
             _gameStateManager.RemoveGamePlayStateLocker(_loadLocker);
@@ -1135,6 +1561,7 @@ namespace Pal3.Game.State
         {
             EndRestore(_loadGeneration);
             _loadGeneration++;
+            _keepSceneEntryObjectChanges = true;
             IsAutoSaveEnabled = false;
             _playTime.Reset();
         }

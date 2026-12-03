@@ -481,6 +481,23 @@ namespace Pal3.Game.Tests
             ApplicableActors = new HashSet<PlayerActorId> { actor }
         };
 
+        [Test]
+        public void PermanentSceneRewardSurvivesLevelChangesAndSaveRestore()
+        {
+            using var progress = Create(new Dictionary<int, GameItemInfo>());
+            int before = progress.GetMaximumAttributes(0)[(int)ActorAttributeType.Speed];
+            progress.AddPermanentAttribute(0, (int)ActorAttributeType.Speed, 2);
+            Assert.That(progress.GetCurrentAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(before + 2));
+            var snapshot = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<int, PlayerProgressManager.ActorProgress>>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(progress.CaptureProgress()));
+            progress.Execute(new ResetGameStateCommand());
+            progress.RestoreProgress(snapshot);
+            progress.Execute(new PlayerSetProgressCommand(0, 25, 0));
+            Assert.That(progress.CaptureProgress()[0].BaseAttributeAdjustments[(int)ActorAttributeType.Speed], Is.EqualTo(2));
+            Assert.That(progress.GetMaximumAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(
+                progress.GetBaseAttributes(0, 25)[(int)ActorAttributeType.Speed] + 2));
+        }
+
         private static PlayerProgressManager Create(IDictionary<int, GameItemInfo> items,
             InventoryManager inventory = null, IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null) => new(
             new Dictionary<int, CombatActorInfo>

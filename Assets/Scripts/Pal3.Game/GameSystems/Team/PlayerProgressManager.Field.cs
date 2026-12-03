@@ -115,6 +115,9 @@ namespace Pal3.Game.GameSystems.Team
         {
             if (!TryGetFieldItem(itemId, out var item))
                 return false;
+#if PAL3A
+            FlushPendingRareChestLevels();
+#endif
 
             FieldEffects effect = GetFieldItemEffect(itemId);
             if (effect != FieldEffects.None)
@@ -152,6 +155,9 @@ namespace Pal3.Game.GameSystems.Team
             if (applyBoost)
                 ApplyPermanentItem((int)target.Value, item);
             RecalculatePartyAttributes(clampVitals: true);
+#if PAL3A
+            FieldItemUsed?.Invoke(itemId);
+#endif
             return true;
         }
 
@@ -299,6 +305,9 @@ namespace Pal3.Game.GameSystems.Team
 
         internal bool TryUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target)
         {
+#if PAL3A
+            FlushPendingRareChestLevels();
+#endif
             if (!TryGetFieldSkill(caster, id, out var skill))
                 return false;
 

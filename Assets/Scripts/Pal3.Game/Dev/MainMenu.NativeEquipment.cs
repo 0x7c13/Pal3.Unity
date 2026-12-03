@@ -95,7 +95,7 @@ namespace Pal3.Game.Dev
                 @"ui\GameMainUI\Communal\EquipTopFrame\TopFrameRM.tga",
                 @"ui\gamemainui\equip\topframezb.tga");
 
-            DrawNativeEquippedSlots(view, actor, activeSlot);
+            DrawNativeEquippedSlots(view, actor);
 
 #if PAL3
             Rect infoRect = new Rect(10f, 125f, 232f, 414f);
@@ -106,8 +106,6 @@ namespace Pal3.Game.Dev
             const float tabY = 123f;
             const float tabH = 53f;
             const float sortY = 496f;
-            Rect scrollRect = new Rect(263f, 198f, 310f, 290f);
-            DrawNativePaperRows(view, scrollRect, @"ui\GameMainUI\Prop\List_Grid.tga", 30);
 #elif PAL3A
             Rect infoRect = new Rect(5f, 121f, 248f, 418f);
             DrawNativePicture(view, @"ui\gamemainui\communal\info.tga", infoRect);
@@ -117,8 +115,9 @@ namespace Pal3.Game.Dev
             const float tabY = 117f;
             const float tabH = 52f;
             const float sortY = 513f;
-            Rect scrollRect = new Rect(266f, 196f, 314f, 308f);
 #endif
+            NativeListLayoutSpec listLayout = GetNativeListLayout(equipment: true);
+            Rect scrollRect = listLayout.ScrollRect;
 
             for (int i = 0; i < NativeEquipTabs.Length; i++)
             {
@@ -151,16 +150,6 @@ namespace Pal3.Game.Dev
                 int pageIndex = Math.Clamp(page, 0, Math.Max(0, (candidates.Count - 1) / 10));
                 selectedCandidate = candidates[Math.Clamp(pageIndex * 10, 0, candidates.Count - 1)].Key;
             }
-
-            TextMeshProUGUI colName = view.Text("EquipColName", $"候选 · {EquipmentLabels[(int)activeSlot]}",
-                new Rect(scrollRect.x + 8f, scrollRect.y - 20f, 224f, 18f), 13, NativeInk);
-            colName.alignment = TextAlignmentOptions.MidlineLeft;
-            colName.raycastTarget = false;
-
-            TextMeshProUGUI colQty = view.Text("EquipColQty", "数量",
-                new Rect(scrollRect.xMax - 64f, scrollRect.y - 20f, 56f, 18f), 13, NativeInk);
-            colQty.alignment = TextAlignmentOptions.MidlineRight;
-            colQty.raycastTarget = false;
 
             // Left detail & live stat comparison panel.
             float innerX = infoRect.x + 12f;
@@ -205,7 +194,7 @@ namespace Pal3.Game.Dev
 
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    pair.Value.enabled = selectedCandidate.HasValue && pair.Key == selectedCandidate.Value;
+                    SetNativeListRowSelected(pair.Value, selectedCandidate.HasValue && pair.Key == selectedCandidate.Value);
                 }
 
                 int compareTargetId = previewUnequip ? 0 : (candidateId ?? selectedCandidate ?? equippedId);
@@ -387,17 +376,26 @@ namespace Pal3.Game.Dev
                 }
             });
 
-            const float rowHeight = 28f;
-            const float rowStride = 30f;
-            float contentHeight = Math.Max(scrollRect.height, candidates.Count * rowStride + 4f);
-            ScrollRect scroll = view.Scroll("EquipScroll", scrollRect, contentHeight);
-            float rowWidth = Math.Max(140f, scroll.content.sizeDelta.x - 2f);
+            const string gridArtPath = @"ui\GameMainUI\Equip\List_Grid.tga";
+            float contentHeight = Math.Max(scrollRect.height,
+                candidates.Count > 0 ? (candidates.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
+            ScrollRect scroll = view.Scroll("EquipScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
+
+            TextMeshProUGUI colName = view.Text("EquipColName", $"候选 · {EquipmentLabels[(int)activeSlot]}",
+                new Rect(scrollRect.x + listLayout.NameRect.x, scrollRect.y - 20f, listLayout.NameRect.width, 18f), 14, NativeInk);
+            colName.alignment = TextAlignmentOptions.MidlineLeft;
+            colName.raycastTarget = false;
+            TextMeshProUGUI colQty = view.Text("EquipColQty", "数量",
+                new Rect(scrollRect.x + listLayout.QuantityRect.x, scrollRect.y - 20f, listLayout.QuantityRect.width, 18f), 14, NativeInk);
+            colQty.alignment = TextAlignmentOptions.Midline;
+            colQty.raycastTarget = false;
 
             Button preferred = null;
             if (candidates.Count == 0)
             {
+                DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, 0);
                 TextMeshProUGUI empty = view.Text("EmptyEquipList", "背包里没有可穿戴的物品",
-                    new Rect(12f, 24f, rowWidth - 24f, 28f), 15, NativeMutedInk, scroll.content);
+                    new Rect(12f, 24f, listLayout.RowWidth - 24f, 28f), 15, NativeMutedInk, scroll.content);
                 empty.alignment = TextAlignmentOptions.Center;
                 empty.raycastTarget = false;
             }
@@ -407,32 +405,26 @@ namespace Pal3.Game.Dev
                 {
                     int itemId = candidates[i].Key;
                     int count = candidates[i].Value;
-                    float rowY = i * rowStride;
+                    float rowY = i * listLayout.RowStride;
 
                     // Click/Tap/Gamepad-A selects and updates comparison; explicit Equip button or mouse double-click equips.
-                    Button row = NativeButton(string.Empty, new Rect(0f, rowY, rowWidth, rowHeight), () =>
-                    {
-                        PlayNativeSfx(NativeSfxSelect);
-                        ApplyPreview(itemId, lockSelection: true);
-                    }, @"ui\GameMainUI\Equip\List_Grid.tga", parent: scroll.content);
-                    row.gameObject.name = "EquipRow " + itemId;
-
-                    Image highlight = DrawNativeSolidBox(view, "SelectHighlight",
-                        new Rect(0f, 0f, rowWidth, rowHeight), NativeRowHighlight, row.transform);
-                    highlight.enabled = selectedCandidate == itemId;
+                    Button row = CreateNativeListRow(
+                        view,
+                        scroll.content,
+                        listLayout,
+                        gridArtPath,
+                        "EquipRow " + itemId,
+                        itemId,
+                        count,
+                        rowY,
+                        selectedCandidate == itemId,
+                        () =>
+                        {
+                            PlayNativeSfx(NativeSfxSelect);
+                            ApplyPreview(itemId, lockSelection: true);
+                        },
+                        out Image highlight);
                     rowHighlights[itemId] = highlight;
-
-                    NativeItemIcon(itemId, new Rect(4f, 2f, 24f, 24f), row.transform);
-
-                    TextMeshProUGUI nameTxt = view.Text("Name", ItemName(itemId),
-                        new Rect(34f, 0f, rowWidth - 96f, rowHeight), 15, NativeInk, row.transform);
-                    nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
-                    nameTxt.raycastTarget = false;
-
-                    TextMeshProUGUI countTxt = view.Text("Qty", $"×{count}",
-                        new Rect(rowWidth - 60f, 0f, 52f, rowHeight), 14, NativeInk, row.transform);
-                    countTxt.alignment = TextAlignmentOptions.MidlineRight;
-                    countTxt.raycastTarget = false;
 
                     AttachNativeRowHook(row.gameObject,
                         () => ApplyPreview(itemId, lockSelection: false),
@@ -445,12 +437,14 @@ namespace Pal3.Game.Dev
                         preferred = row;
                     }
                 }
+
+                DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, candidates.Count);
             }
 
             if (candidates.Count > 10 && page > 0)
             {
                 float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 10 * rowStride, 0f, maxScroll);
+                float offset = Math.Clamp(page * 10 * listLayout.RowStride, 0f, maxScroll);
                 scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
             }
 
@@ -467,7 +461,7 @@ namespace Pal3.Game.Dev
             NativeComplete(preferred ?? equipActionButton);
         }
 
-        private void DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor, EquipmentSlot activeSlot)
+        private void DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor)
         {
             int actorId = (int)actor;
             for (int i = 0; i < 6; i++)
@@ -480,22 +474,12 @@ namespace Pal3.Game.Dev
                 Rect bounds = new Rect(x, y, 120f, 32f);
 
                 int equippedId = _progress.GetEquipment(actorId, slot);
-                string art = slot == activeSlot
-                    ? @"ui\GameMainUI\Equip\Equip_Ctrl2.tga"
-                    : @"ui\GameMainUI\Equip\Equip_Ctrl";
-
                 Button slotBtn = NativeButton(string.Empty, bounds, () =>
                 {
                     PlayNativeSfx(NativeSfxOk);
                     ShowNativeEquipment(actor, slot, 0, null);
-                }, art);
+                }, @"ui\GameMainUI\Equip\Equip_Ctrl");
                 slotBtn.gameObject.name = "EquipSlot " + EquipmentLabels[i];
-
-                if (slot == activeSlot)
-                {
-                    DrawNativeOutline(view, new Rect(0f, 0f, bounds.width, bounds.height),
-                        NativeGoldBorder, 2f, slotBtn.transform);
-                }
 
                 DrawNativePicture(view, NativeEquipSlotIcons[i], new Rect(6f, 6f, 20f, 20f),
                     slotBtn.transform, preserveAspect: true);

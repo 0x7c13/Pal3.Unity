@@ -25,11 +25,12 @@ namespace Pal3.Game.State
     using Engine.Extensions;
     using GameSystems.Team;
     using Scene;
+    using Scene.SceneObjects;
     using UnityEngine;
     using BattleSkill = global::Pal3.Battle.BattleSkill;
     using FieldEffects = GameSystems.Team.PlayerProgressManager.FieldEffects;
 
-    internal static class OriginalSaveImporter
+    internal static partial class OriginalSaveImporter
     {
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("PAL\0");
         private const int ActorCount = 5;
@@ -63,11 +64,14 @@ namespace Pal3.Game.State
         private const int SceneObjectSize = 0x28C;
         private const int GlobalCount = 26;
         private const int MapOffset = 0;
-        private const int MinimumMiscSize = 0x284;
+        // Fixed misc, title extra, then other fixed state precede any map mask.
+        private const int TitleExtraOffset = 0x2E8;
+        private const int MinimumMiscSize = TitleExtraOffset + 0x80 + 0x96;
         private const int SpecialSkillOffset = 0x40C;
         private const int SpecialSkillCount = 9;
         private const int MagicOffset = 0x43C;
         private const int MagicPerGroup = 9;
+        private const int NativeWater53CountOffset = 0x368;
         private const int ActiveThreePhaseCycleOffset = 0x36C;
 #endif
 
@@ -117,13 +121,16 @@ namespace Pal3.Game.State
             {
                 City = city,
                 Scene = room,
+                KeepSceneEntryObjectChanges = true,
+                NativeType17Semantics = true,
+                Compatibility = LegacySaveCompatibility.None,
                 Player = locale[0x12C],
                 PlayTimeSeconds = ReadHeaderPlayTimeSeconds(file),
                 ScriptMusic = scriptMusic,
                 ScreenEffect = locale[0x18B] != 0 ? 0 : locale[0x18A] != 0 ? 1 : -1,
                 RainActive = locale[0x18C] != 0,
-#if PAL3
                 SnowActive = locale[0x18D] != 0,
+#if PAL3
                 WaterMagicActive = locale[0x18E] != 0,
 #endif
                 Battle = new SavedBattleProgress(),
@@ -143,10 +150,48 @@ namespace Pal3.Game.State
             ReadOnlySpan<byte> misc = file[miscOffset..npcsOffset];
             ReadScenes(file[scenesOffset..soundOffset], resources, save, misc);
             ReadMisc(misc, save);
+            save.Minimap = ReadMinimap(file, navigation, pastOffset, miscOffset, npcsOffset, city, room);
 #if PAL3
             save.LongKuiMode = locale.Slice(0x12D, 4).SequenceEqual(new byte[] { 49, 48, 54, 0 }) ? 1 : 0;
 #endif
             return save;
+        }
+
+        internal static GameSystems.Minimap.MinimapExplorationState ReadMinimap(ReadOnlySpan<byte> file,
+            NavFile navigation, int pastOffset, int miscOffset, int npcsOffset, string city, string room)
+        {
+            var result = new GameSystems.Minimap.MinimapExplorationState
+            {
+                CurrentScene = GameSystems.Minimap.MinimapExplorationState.SceneKey(city, room),
+            };
+            ReadOnlySpan<byte> past = file[pastOffset..miscOffset];
+            int count = ReadCount(ref past, 64);
+            for (int i = 0; i < count; i++)
+            {
+                string pastCity = ResourceName(past.Slice(i * 64, 32));
+                string pastScene = ResourceName(past.Slice(i * 64 + 32, 32));
+                result.VisitedScenes.Add(GameSystems.Minimap.MinimapExplorationState.SceneKey(pastCity, pastScene));
+            }
+            for (int i = 0; i < Math.Min(2, navigation.Layers.Length); i++)
+            {
+                int offset = Int32(file, HeaderOffsets + 24 + i * 4);
+                if (offset == 0)
+                    continue;
+                if (offset < miscOffset + MinimumMiscSize || offset > npcsOffset - 8)
+                    throw new InvalidDataException("Invalid original minimap offset.");
+                int width = Int32(file, offset);
+                int height = Int32(file, offset + 4);
+                NavLayer layer = navigation.Layers[i];
+                if (width != layer.Width || height != layer.Height ||
+                    !GameSystems.Minimap.MinimapLayerExploration.ValidDimensions(width, height) ||
+                    (long)offset + 8 + (long)width * height > npcsOffset)
+                    throw new InvalidDataException("Invalid original minimap dimensions.");
+                result.Layers.Add(GameSystems.Minimap.MinimapLayerExploration.FromOriginal(i, width, height,
+                    file.Slice(offset + 8, width * height)));
+            }
+            if (!result.IsValid())
+                throw new InvalidDataException("Invalid original minimap state.");
+            return result;
         }
 
         internal static double ReadHeaderPlayTimeSeconds(ReadOnlySpan<byte> header)
@@ -488,7 +533,9 @@ namespace Pal3.Game.State
                 {
                     int offset = stockStart + (mode * 50 + index) * recordSize;
                     int id = Int32(data, offset);
-                    if (!GameSystems.Special.PawnshopManager.IsAllowedStock(id))
+                    // Native saves can retain a count beyond the copied stock
+                    // rows after a level change. ID zero is an empty row.
+                    if (id == 0 || !GameSystems.Special.PawnshopManager.IsAllowedStock(id))
                         continue;
                     stock.Add(id);
                     if (data[offset + 0x320] != 0)
@@ -503,6 +550,15 @@ namespace Pal3.Game.State
         }
 #endif
 
+#if PAL3
+        internal static int ReadOriginalTitleMiniGames(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < 0x4C)
+                throw new InvalidDataException("Truncated original minigame flags.");
+            return (data[0x49] != 0 ? 1 : 0) | (data[0x4A] != 0 ? 2 : 0) | (data[0x4B] != 0 ? 4 : 0);
+        }
+#endif
+
         private static void ReadMisc(ReadOnlySpan<byte> data, GameSaveSnapshot save)
         {
             for (int index = 0; index < WorldMapConstants.WorldMapRegions.Length; index++)
@@ -512,11 +568,14 @@ namespace Pal3.Game.State
                     save.MapRegions.Add(index, status);
             }
 #if PAL3
+            save.TitleMiniGames = ReadOriginalTitleMiniGames(data);
             save.Challenge = new GameSystems.Special.SceneChallengeState { WolfWins = Math.Max(0, Int32(data, 0x80)) };
             if (data.Length > 0x27970 && data[0x27970] != 0)
                 save.Variables[GameSystems.MiniGames.AppraisalsMiniGame.StartedVariable] = 1;
             save.Special = new GameSystems.Special.SpecialGameplayState
             {
+                WishPoolMoney = Math.Clamp(Int32(data, 4), 0, 5099),
+                WishPoolRewardClaimed = Int32(data, 4) >= 5000,
                 SwordPurifyingEnabled = Int32(data, 0x4C) != 0,
                 SwordSkillEnabled = data[0x20] != 0,
                 JusticeBookEnabled = Int32(data, 0x50) != 0,
@@ -552,6 +611,12 @@ namespace Pal3.Game.State
                 _ => element,
             });
 #elif PAL3A
+            int nativeThreePhaseCycle = Int32(data, ActiveThreePhaseCycleOffset);
+            if (nativeThreePhaseCycle is < -1 or > 3)
+                throw new InvalidDataException("Unsupported original three-phase cycle.");
+            save.NativeThreePhaseCycle = nativeThreePhaseCycle;
+            save.NativeWater53Count = Int32(data, NativeWater53CountOffset);
+            save.Titles = ReadOriginalTitleProgress(data);
             save.CombatFlags = (data[0x2D] != 0 ? 1 : 0) | (data[0x2C] != 0 ? 2 : 0);
             save.Battle.SpiritWheelUseCount = Int32(data, 0x280);
             // Native order puts Thunder before Wind, while the battle state uses GDB element order.
@@ -560,6 +625,31 @@ namespace Pal3.Game.State
                 save.Battle.SpiritCharges[element] = Int32(data, nativeChargeOffsets[element]);
 #endif
         }
+
+#if PAL3A
+        internal static GameSystems.Special.TitleAchievementProgress ReadOriginalTitleProgress(ReadOnlySpan<byte> data) =>
+            ReadOriginalTitleProgress(data, MinimumMiscSize);
+
+        private static GameSystems.Special.TitleAchievementProgress ReadOriginalTitleProgress(ReadOnlySpan<byte> data, int minimumLength)
+        {
+            if (data.Length < minimumLength)
+                throw new InvalidDataException("Truncated original title or fixed miscellaneous state.");
+
+            ReadOnlySpan<byte> extra = data.Slice(TitleExtraOffset, 0x80);
+            var result = new GameSystems.Special.TitleAchievementProgress
+            {
+                MainFlags = BinaryPrimitives.ReadUInt64LittleEndian(extra),
+                CombinedAttackFlags = BinaryPrimitives.ReadUInt32LittleEndian(extra[8..]),
+                LatestTitleIndex = Int32(extra, 0x7C),
+                GoldenStatue = data[0x284],
+            };
+            for (int i = 0; i < result.Counters.Length; i++)
+                result.Counters[i] = Int32(extra, 0xC + i * 4);
+            if (!result.IsValid())
+                throw new InvalidDataException("Invalid original latest title index.");
+            return result;
+        }
+#endif
 
         private static SavedSceneActor ReadPose(ReadOnlySpan<byte> data, Tilemap map, int layers, bool flying = false)
         {
@@ -600,6 +690,7 @@ namespace Pal3.Game.State
         {
             int sceneCount = ReadCount(ref data, SceneInfoSize + 8);
             var objects = new Dictionary<(string, string, int), SavedSceneObject>();
+            var queryArchive = new NativeArchiveQuerySnapshot { MissingScenesKnownAbsent = true };
             var monsters = new Dictionary<(string, string, int), SavedSceneMonster>();
             for (int i = 0; i < sceneCount; i++)
             {
@@ -607,29 +698,58 @@ namespace Pal3.Game.State
                 string room = ResourceName(data.Slice(32, 32));
                 data = data[SceneInfoSize..];
                 int objectCount = ReadCount(ref data, SceneObjectSize);
+                var queryScene = new NativeArchiveQueryScene { City = city, Room = room };
+                queryArchive.Scenes.Add(queryScene);
                 string path = FileConstants.GetScnFileVirtualPath(city, room);
                 ScnFile scene = resources.FileExists(path) ? ReadScene(resources, city, room) : null;
 
                 int activeThreePhaseCycle = -1;
 #if PAL3
                 var lifted = new Dictionary<int, (int Height, byte? Layer)>();
-#elif PAL3A
-                // PAL3A archives one four-step switch cycle for the active room.
-                if (city == save.City && room == save.Scene && misc.Length >= ActiveThreePhaseCycleOffset + sizeof(int))
-                    activeThreePhaseCycle = Int32(misc, ActiveThreePhaseCycleOffset);
 #endif
                 for (int j = 0; j < objectCount; j++, data = data[SceneObjectSize..])
                 {
+                    ReadOnlySpan<byte> record = data[..SceneObjectSize];
+                    // Archive queries use the original record stream even if
+                    // modern typed restoration rejects it or has no SCN.
+                    byte type = record[0x48];
+#if PAL3A
+                    NativeSceneObjectRecord waterRecord = type == 53 ? ReadNativeWaterRecord(record, resources) : null;
+#endif
+                    queryScene.Records.Add(new NativeArchiveQueryRecord
+                    {
+                        Id = record[0],
+                        Type = type,
+                        Switch = record[3],
+#if PAL3
+                        // P ArcSceneObject is Info+Sub, with no A extra12 or
+                        // A163 consumer. Preserve switch/presence regardless.
+                        SubState = null,
+#elif PAL3A
+                        SubState = type is 26 or 41 ||
+                            NativeArchiveQueryNames.Matches(city, "y01") && NativeArchiveQueryNames.Matches(room, "1")
+                            ? record[0x284] : (byte?)null,
+                        // Keep every record before the initial CG retain57/58 reconstruction.
+                        ObjectInfo = type != 53 && NativeArchiveQueryNames.Matches(city, "y01") &&
+                            NativeArchiveQueryNames.Matches(room, "1")
+                            ? resources.DecodeNativeObjectInfo(record) : null,
+                        RuntimeRecord = waterRecord,
+#endif
+                    });
                     if (scene == null)
                         continue;
-                    ReadOnlySpan<byte> record = data[..SceneObjectSize];
                     int id = record[0];
                     int index = Array.FindLastIndex(scene.ObjectInfos, info => info.Id == id);
                     if (index < 0)
                         continue;
                     ScnObjectInfo info = scene.ObjectInfos[index];
-                    SceneObjectStateOverride state = ReadObject(record, info, scene.SceneInfo, resources,
-                        activeThreePhaseCycle);
+                    SceneObjectStateOverride state;
+#if PAL3A
+                    if (waterRecord != null && (int)info.Type == 53)
+                        state = waterRecord.ToWaterOverride();
+                    else
+#endif
+                        state = ReadObject(record, info, scene.SceneInfo, resources, activeThreePhaseCycle);
                     if (state != null)
                         objects[(city, room, info.Id)] = new SavedSceneObject { City = city, Scene = room, Id = info.Id, State = state };
 #if PAL3
@@ -685,9 +805,27 @@ namespace Pal3.Game.State
 
             if (!data.IsEmpty)
                 throw new InvalidDataException("Unexpected data in original scene history.");
+            save.NativeArchiveQueries = queryArchive;
             save.World.AddRange(objects.Values);
             save.Monsters.AddRange(monsters.Values);
         }
+
+#if PAL3A
+        private static NativeSceneObjectRecord ReadNativeWaterRecord(ReadOnlySpan<byte> data, GameResourceProvider resources)
+        {
+            var record = new NativeSceneObjectRecord
+            {
+                Info = resources.DecodeNativeObjectInfo(data),
+                InteractionCount = Int32(data, 0x25C),
+                InteractionState = Int32(data, 0x260),
+                AnimationCompleted = data[0x264],
+                SubObject = data.Slice(0x268, 36).ToArray(),
+            };
+            if (!record.IsValid() || (int)record.Info.Type != 53)
+                throw new InvalidDataException("Invalid original native water record.");
+            return record;
+        }
+#endif
 
         private static SceneObjectStateOverride ReadObject(ReadOnlySpan<byte> data, ScnObjectInfo info,
             ScnSceneInfo scene, GameResourceProvider resources, int activeThreePhaseCycle)
@@ -695,7 +833,63 @@ namespace Pal3.Game.State
             // A modded data set may have reused an object ID for a different object.
             if (data[0x48] != (byte)info.Type)
                 return null;
+            if (info.Type == SceneObjectType.StaticOrAnimated)
+                return ReadNativeType17Object(data, info);
+#if PAL3A
+            if ((int)info.Type == 25 && info.GetParameterValue(0) <= 0f)
+                return null; // Native OnLoad rejects the entire record before copying Info.
+#endif
             var state = new SceneObjectStateOverride();
+#if PAL3A
+            if ((int)info.Type == 53)
+            {
+                NativeSceneObjectRecord child = ReadNativeWaterRecord(data, resources);
+                if (!child.IsValid())
+                    throw new InvalidDataException("Invalid original native water record.");
+                state.NativeWaterRecord = child;
+                state.ScriptMovementRecordEligible = true;
+                state.LayerIndex = child.Info.LayerIndex;
+                state.ScriptMoved = child.Info.ScriptMoved;
+                state.ScriptActivated = child.Info.ScriptActivated;
+                state.SwitchState = child.Info.SwitchState;
+                state.TimesCount = child.Info.Times;
+                state.IsActivated = child.Info.InitActive != 0;
+                state.GameBoxPosition = child.Info.GameBoxPosition;
+                state.GameBoxXRotation = child.Info.GameBoxXRotation;
+                state.GameBoxYRotation = child.Info.GameBoxYRotation;
+                state.GameBoxZRotation = child.Info.GameBoxZRotation;
+            }
+            if (info.Type is SceneObjectType.RareChest or SceneObjectType.Chest)
+            {
+                var child = new NativeChestObjectRecord
+                {
+                    Info = resources.DecodeNativeObjectInfo(data),
+                    InteractionCount = Int32(data, 0x25c),
+                    InteractionState = Int32(data, 0x260),
+                    AnimationCompleted = data[0x264],
+                    SubPosition = Position(data, 0x26c),
+                    SubVelocity = Position(data, 0x278),
+                    SubState = data[0x284],
+                    SubBoxState = data[0x285],
+                    SubTime = Float32(data, 0x288),
+                };
+                if (!child.IsValid())
+                    throw new InvalidDataException("Invalid original native chest record.");
+                state.NativeChestRecord = child;
+                state.ScriptMovementRecordEligible = true;
+                state.ChestState = child.SubState;
+                state.LayerIndex = child.Info.LayerIndex;
+                state.ScriptMoved = child.Info.ScriptMoved;
+                state.ScriptActivated = child.Info.ScriptActivated;
+                state.SwitchState = child.Info.SwitchState;
+                state.TimesCount = child.Info.Times;
+                state.IsActivated = child.Info.InitActive != 0;
+                state.GameBoxPosition = child.Info.GameBoxPosition;
+                state.GameBoxXRotation = child.Info.GameBoxXRotation;
+                state.GameBoxYRotation = child.Info.GameBoxYRotation;
+                state.GameBoxZRotation = child.Info.GameBoxZRotation;
+            }
+#endif
             bool active = data[1] != 0;
             if (active != (info.InitActive != 0))
                 state.IsActivated = active;
@@ -708,6 +902,52 @@ namespace Pal3.Game.State
             GameBoxVector3 position = Position(data, 0x28);
             if (!position.Equals(info.GameBoxPosition))
                 state.GameBoxPosition = position;
+            bool readsNativeMovement = NativeScriptObjectRestore.Supports(info);
+#if PAL3A
+            bool statefulDoor = info.Type == SceneObjectType.Door && info.GetParameterValue(1) != 0f;
+            if (statefulDoor)
+            {
+                // The independent model-state block precedes SubObj. These are
+                // not Info.switch, the platform state, or the padding bytes.
+                state.DoorInteractionCount = Int32(data, 0x25C);
+                state.DoorInteractionState = Int32(data, 0x260);
+                state.InteractionAnimationCompleted = data[0x264] != 0;
+                state.DoorSubState = data[SceneObjectSize - 8];
+                state.DoorNonBlocking = data[0x25] != 0;
+                readsNativeMovement = true;
+            }
+            if (info.Type == SceneObjectType.RoadElevatorOrBlocker)
+            {
+                bool completed = data[0x264] != 0;
+                if (completed && !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Unsupported completed original road model.");
+                state.RoadMechanismInteractionCount = Int32(data, 0x25C);
+                state.RoadInteractionState = Int32(data, 0x260);
+                state.InteractionAnimationCompleted = completed;
+                state.RoadNonBlocking = data[0x25] != 0;
+                state.ScriptMovementSpecialState = data[SceneObjectSize - 8];
+                readsNativeMovement = true;
+            }
+            if (info.Type is SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch)
+            {
+                ReadNativeThreePhaseObject(data, info, state);
+                readsNativeMovement = true;
+            }
+#endif
+            if (readsNativeMovement)
+            {
+                state.ScriptMovementRecordEligible = true; // This is an actual native archive record.
+#if PAL3
+                state.ScriptMoved = BinaryPrimitives.ReadUInt32LittleEndian(data[0x198..]);
+#elif PAL3A
+                state.ScriptMoved = BinaryPrimitives.ReadUInt32LittleEndian(data[0x1A4..]);
+                if (info.Type == SceneObjectType.LiftingPlatform)
+                {
+                    state.ScriptMovementSpecialState = data[SceneObjectSize - 8];
+                    state.LiftingPlatformNonBlocking = data[0x25] != 0;
+                }
+#endif
+            }
             float rotation = Float32(data, 0x34);
             if (rotation != info.GameBoxYRotation)
                 state.GameBoxYRotation = rotation;
@@ -720,17 +960,23 @@ namespace Pal3.Game.State
 #endif
             switch (info.Type)
             {
-                case SceneObjectType.RareChest when mechanismState == 1:
-                case SceneObjectType.Chest when mechanismState == 2:
+                case SceneObjectType.RareChest when mechanismState == 1 &&
+#if PAL3A
+                    state.NativeChestRecord == null:
+#elif PAL3
+                    true:
+#endif
+                case SceneObjectType.Chest when mechanismState == 2 &&
+#if PAL3A
+                    state.NativeChestRecord == null:
+#elif PAL3
+                    true:
+#endif
                     state.IsActivated = false;
                     break;
+#if PAL3
                 case SceneObjectType.LiftingPlatform when mechanismState == 2:
                     state.SwitchState = 1;
-                    break;
-#if PAL3
-                case SceneObjectType.StaticOrAnimated when mechanismState == 1 && info.Parameters[1] != 0 &&
-                    info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase):
-                    state.StoryAnimationStarted = true;
                     break;
                 case SceneObjectType.SuspensionBridge when mechanismState == 1:
                 case SceneObjectType.FallableObstacle when mechanismState == 2:
@@ -758,43 +1004,129 @@ namespace Pal3.Game.State
                         _ => 0
                     };
                     break;
-#elif PAL3A
-                case SceneObjectType.ThreePhaseBridge:
-                    // The bridge's motion origin can differ from its visible position.
-                    state.ThreePhaseBridgeMotionOrigin = Position(data, 0x4C);
-                    state.GameBoxPosition = position;
-                    break;
-                case SceneObjectType.ThreePhaseSwitch:
-                    ReadThreePhaseSwitch(data, info, activeThreePhaseCycle, state);
-                    break;
 #endif
             }
             return state == new SceneObjectStateOverride() ? null : state;
         }
 
-#if PAL3A
-        private static void ReadThreePhaseSwitch(ReadOnlySpan<byte> data, ScnObjectInfo info,
-            int activeCycle, SceneObjectStateOverride state)
+        private static SceneObjectStateOverride ReadNativeType17Object(ReadOnlySpan<byte> data, ScnObjectInfo info)
         {
-            const float nativeRotationStep = 30f;
-            const int nativeZRotationOffset = 0x190;
-            float rotation = Float32(data, nativeZRotationOffset);
-            if (!float.IsFinite(rotation))
-                throw new InvalidDataException("Invalid original three-phase switch rotation.");
-
-            // Native rotation follows the switch cycle. The remake's phase follows bridge motion.
-            bool vertical = info.Parameters[1] == 1;
-            int polarity = info.Parameters[3] < 0 ? -1 : 1;
-            float deflection = Mathf.DeltaAngle(info.GameBoxZRotation, rotation);
-            int phase = Math.Clamp(Mathf.RoundToInt(deflection / nativeRotationStep), -1, 1) * polarity;
-            state.ThreePhaseSwitchCurrentState = phase;
-            state.ThreePhaseSwitchPreviousState = phase != 0 ? 0 : activeCycle switch
+            // Native OnLoad copies Info parameters. The supported resources do
+            // not mutate these fields at runtime; do not silently substitute a
+            // different SCN's parameter values when importing a modified archive.
+            for (int parameter = 0; parameter < 6; parameter++)
             {
-                1 => polarity,
-                3 => -polarity,
-                // In a past room the archive stores its final rotation, but no separate cycle.
-                _ => vertical ? 1 : 0,
+#if PAL3
+                if (Int32(data, 0x4C + parameter * 4) != info.Parameters[parameter])
+#elif PAL3A
+                if (Float32(data, 0x4C + parameter * 4) != info.GetParameterValue(parameter))
+#endif
+                    throw new InvalidDataException("Original type17 parameters differ from the installed scene resources.");
+            }
+#if PAL3
+            const int subObject = 0x26C;
+            const int activeFlag = 0x194;
+            const int movedFlag = 0x198;
+            const int xRotation = 0x184;
+#elif PAL3A
+            const int subObject = 0x268;
+            const int activeFlag = 0x1A0;
+            const int movedFlag = 0x1A4;
+            const int xRotation = 0x18C;
+#endif
+            var record = new NativeType17ObjectRecord
+            {
+                NonBlocking = data[0x25],
+                SubPosition = Position(data, subObject + 4),
+                SubVelocity = Position(data, subObject + 0x10),
+                SubState = data[subObject + 0x1C],
+                SubBoxState = data[subObject + 0x1D],
+                SubTime = Float32(data, subObject + 0x20),
+#if PAL3A
+                // Archive restores this independent model block before Info/Sub.
+                InteractionCount = Int32(data, 0x25C),
+                InteractionState = Int32(data, 0x260),
+                AnimationCompleted = data[0x264],
+#endif
             };
+            var state = new SceneObjectStateOverride
+            {
+                NativeType17Record = record,
+                IsActivated = data[1] != 0,
+                SwitchState = data[3],
+                TimesCount = data[2],
+                LayerIndex = data[0x4A],
+                GameBoxPosition = Position(data, 0x28),
+                GameBoxXRotation = Float32(data, xRotation),
+                GameBoxYRotation = Float32(data, 0x34),
+                ScriptActivated = BinaryPrimitives.ReadUInt32LittleEndian(data[activeFlag..]),
+                ScriptMoved = BinaryPrimitives.ReadUInt32LittleEndian(data[movedFlag..]),
+                ScriptMovementRecordEligible = true,
+#if PAL3A
+                GameBoxZRotation = Float32(data, 0x190),
+#endif
+            };
+            GameBoxVector3 position = state.GameBoxPosition.Value;
+            if (!record.IsValid() || !float.IsFinite(position.X) || !float.IsFinite(position.Y) ||
+                !float.IsFinite(position.Z) || !float.IsFinite(state.GameBoxXRotation.Value) ||
+                !float.IsFinite(state.GameBoxYRotation.Value))
+                throw new InvalidDataException("Invalid original type17 Info/SubObj payload.");
+#if PAL3A
+            if (!float.IsFinite(state.GameBoxZRotation.Value))
+                throw new InvalidDataException("Invalid original type17 Z rotation.");
+#endif
+            return state;
+        }
+
+#if PAL3A
+        private static void ReadNativeThreePhaseObject(ReadOnlySpan<byte> data, ScnObjectInfo info,
+            SceneObjectStateOverride state)
+        {
+            const int subObject = 0x268;
+            var record = new NativeThreePhaseObjectRecord
+            {
+                InteractionCount = Int32(data, 0x25C),
+                InteractionState = Int32(data, 0x260),
+                AnimationCompleted = data[0x264],
+                NonBlocking = data[0x25],
+                SubPosition = Position(data, subObject + 4),
+                SubVelocity = Position(data, subObject + 0x10),
+                SubBoxState = data[subObject + 0x1D],
+                SubTime = Float32(data, subObject + 0x20),
+            };
+            if (!record.IsValid())
+                throw new InvalidDataException("Invalid original three-phase SubObj payload.");
+
+            state.NativeThreePhaseRecord = record;
+            state.ScriptMovementSpecialState = data[subObject + 0x1C];
+            state.GameBoxPosition = Position(data, 0x28);
+            state.GameBoxYRotation = Float32(data, 0x34);
+            state.GameBoxXRotation = Float32(data, 0x18C);
+            state.GameBoxZRotation = Float32(data, 0x190);
+            GameBoxVector3 savedPosition = state.GameBoxPosition.Value;
+            if (!float.IsFinite(savedPosition.X) || !float.IsFinite(savedPosition.Y) ||
+                !float.IsFinite(savedPosition.Z) || !float.IsFinite(state.GameBoxXRotation.Value) ||
+                !float.IsFinite(state.GameBoxYRotation.Value) || !float.IsFinite(state.GameBoxZRotation.Value))
+                throw new InvalidDataException("Invalid original three-phase object pose.");
+            state.SwitchState = data[3];
+            state.TimesCount = data[2];
+            state.LayerIndex = data[0x4A] == byte.MaxValue ? info.LayerIndex : data[0x4A];
+            if (info.Type == SceneObjectType.ThreePhaseBridge)
+            {
+                state.ThreePhaseBridgeMotionOrigin = Position(data, 0x4C);
+                GameBoxVector3 origin = state.ThreePhaseBridgeMotionOrigin.Value;
+                if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z))
+                    throw new InvalidDataException("Invalid original three-phase bridge origin.");
+                state.NativeThreePhaseStoredRect = new GameBoxRect
+                {
+                    Left = Int32(data, 0x38),
+                    Top = Int32(data, 0x3C),
+                    Right = Int32(data, 0x40),
+                    Bottom = Int32(data, 0x44),
+                };
+            }
+            // No original field contains SceneObj+100. The global cycle is
+            // restored separately from misc before loading the target scene.
         }
 #endif
 

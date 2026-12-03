@@ -24,8 +24,14 @@ namespace Pal3.Game.Settings
 
         private bool? _sessionUsesToon;
 
+        internal State.GlobalProgress Progress
+        {
+            get;
+        }
+
         public GameSettings(ITransactionalKeyValueStore settingsStore) : base(settingsStore)
         {
+            Progress = new State.GlobalProgress(settingsStore);
             InitDefaultSettings();
 
             DebugLogConsole.AddCommand<int>("Settings.VSyncCount",

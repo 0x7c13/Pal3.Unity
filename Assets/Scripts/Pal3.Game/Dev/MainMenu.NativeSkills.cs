@@ -476,6 +476,10 @@ namespace Pal3.Game.Dev
                 $"精 {cur[0]}/{max[0]}   气 {cur[1]}/{max[1]}   神 {cur[2]}/{max[2]}",
                 new Rect(348f, 44f, 232f, 22f), 13, NativeInk);
             vitals.alignment = TextAlignmentOptions.MidlineLeft;
+            vitals.textWrappingMode = TextWrappingModes.NoWrap;
+            vitals.enableAutoSizing = true;
+            vitals.fontSizeMin = 11;
+            vitals.fontSizeMax = 13;
             vitals.raycastTarget = false;
 
             TextMeshProUGUI count = view.Text("SkillTopCount",

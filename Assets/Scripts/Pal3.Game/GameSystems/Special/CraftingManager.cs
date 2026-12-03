@@ -71,7 +71,26 @@ namespace Pal3.Game.GameSystems.Special
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
-        public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+        internal CraftingManager(IDictionary<int, GameItemInfo> items, InventoryManager inventory, PlayerProgressManager actors,
+            TeamManager team, FavorManager favor, Func<MainMenu> menu = null)
+        {
+            _items = items;
+            _skills = new Dictionary<int, SkillInfo>();
+            _inventory = inventory;
+            _actors = actors;
+            _team = team;
+            _favor = favor;
+            _menu = menu;
+            CommandExecutorRegistry<ICommand>.Instance.Register(this);
+        }
+
+        public void Dispose()
+        {
+#if PAL3
+            ClearWishPresentation();
+#endif
+            CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+        }
 
         internal SpecialGameplayState Capture() => _state.Copy();
 
@@ -82,6 +101,9 @@ namespace Pal3.Game.GameSystems.Special
             _state = new SpecialGameplayState();
 #if PAL3
             _smeltingTalkScript = 0;
+            _smeltingServiceActive = false;
+            _smeltingSessionId++;
+            ClearWishPresentation();
 #endif
         }
 
@@ -128,9 +150,7 @@ namespace Pal3.Game.GameSystems.Special
         {
             var menu = _menu();
             ServiceLocator.Instance.Get<Audio.AudioManager>().Execute(new ResetGameStateCommand());
-            if (!menu.TryOpenServiceMenu(() => menu.RenderServicePage("通关完成", "感谢游玩《仙剑奇侠传三外传：问情篇》。",
-                () => menu.CloseServiceMenu(), new[] { ("继续", (Action)(() => menu.CloseServiceMenu())) }),
-                waitForScript: true, page: NativeMenuPage.Dialog))
+            if (!menu.TryOpenCompletionMenu())
             {
                 throw new InvalidOperationException("Unable to display the game completion screen.");
             }
@@ -204,34 +224,59 @@ namespace Pal3.Game.GameSystems.Special
 
 #if PAL3
         private int _smeltingTalkScript;
+        private bool _smeltingServiceActive;
+        private int _smeltingSessionId;
 
         internal void OpenNativeSmeltingView() => OpenSmelting(waitForScript: false);
 
         private void OpenSmelting(bool waitForScript)
         {
             MainMenu menu = _menu();
+            int sessionId = ++_smeltingSessionId;
             void Home()
             {
+                if (!_smeltingServiceActive || _smeltingSessionId != sessionId)
+                    return;
                 Action talk = _smeltingTalkScript > 0 ? () => menu.TalkToServiceNpc((uint)_smeltingTalkScript) : null;
                 menu.NativeRenderSmeltingHome(
-                    () => ShowCraftingView(filter: 0, selectedIndex: 0, feedback: null, isSmeltingEntry: true, talk: talk, back: Home),
+                    () =>
+                    {
+                        if (!_smeltingServiceActive || _smeltingSessionId != sessionId)
+                            return;
+                        ShowCraftingView(filter: 0, selectedIndex: 0, feedback: null, isSmeltingEntry: true, talk: talk, back: Home);
+                    },
                     talk,
                     () => menu.CloseServiceMenu());
             }
 
-            menu.TryOpenServiceMenu(Home, waitForScript, page: NativeMenuPage.Crafting);
+            if (menu.TryOpenServiceMenu(() =>
+                {
+                    _smeltingServiceActive = true;
+                    Home();
+                }, waitForScript, page: NativeMenuPage.Crafting, onClosed: () =>
+                {
+                    if (_smeltingSessionId == sessionId)
+                        _smeltingServiceActive = false;
+                }))
+            {
+                return;
+            }
+
+            if (_smeltingSessionId == sessionId)
+                _smeltingServiceActive = false;
         }
 #endif
 
         internal void ShowHome(Action back)
         {
-            var rows = new List<(string, Action)> { ("合成与制作", () => ShowCrafting(0, () => ShowHome(back))) };
 #if PAL3
+            var rows = new List<(string, Action)> { ("药品合成", () => ShowCrafting(0, () => ShowHome(back))) };
             if (_state.SwordPurifyingEnabled)
                 rows.Add(("魔剑养成", () => ShowSword(() => ShowHome(back))));
             if (_state.SwordSkillEnabled)
                 rows.Add(("御剑飞行", () => _menu().OpenSwordTravel()));
 #elif PAL3A
+            var rows = new List<(string, Action)> { ("合成与制作", () => ShowCrafting(0, () => ShowHome(back))) };
             rows.Add(("任务", () => ShowTasks(0, () => ShowHome(back))));
 #endif
             if (_state.JusticeBookEnabled)
@@ -350,35 +395,151 @@ namespace Pal3.Game.GameSystems.Special
         internal void ShowCrafting(int page, Action back) =>
             ShowCraftingView(filter: 0, selectedIndex: Math.Max(0, page), feedback: null, isSmeltingEntry: false, talk: null, back: back);
 
+        internal CraftingRecipe[] GetRecipesForEntry(bool isSmeltingEntry)
+        {
+#if PAL3
+            if (isSmeltingEntry)
+            {
+                if (_menu != null && !_smeltingServiceActive)
+                    return Array.Empty<CraftingRecipe>();
+                return CraftingRules.ReadRecipes(_items)
+                    .OrderBy(recipe => recipe.Id)
+                    .ToArray();
+            }
+
+            return _state.Compose
+                .SelectMany(actor => actor.Value.Keys
+                    .Select(product =>
+                    {
+                        CraftingRecipe recipe = CraftingRules.Medicine(product);
+                        if (recipe == null)
+                            return null;
+                        recipe.Actor = actor.Key;
+                        return recipe;
+                    })
+                    .Where(recipe => recipe != null))
+                .OrderBy(recipe => recipe.Id)
+                .ThenBy(recipe => recipe.Actor)
+                .ToArray();
+#elif PAL3A
+            if (isSmeltingEntry)
+                return Array.Empty<CraftingRecipe>();
+
+            return CraftingRules.ReadRecipes(_items)
+                .Where(recipe => recipe.Blueprint == 0 ||
+                    _inventory.HaveItem(recipe.Blueprint) ||
+                    _state.KnownBlueprints.Contains(recipe.Blueprint))
+                .OrderBy(recipe => recipe.Id)
+                .ThenBy(recipe => recipe.Actor)
+                .ToArray();
+#endif
+        }
+
+        internal bool IsRecipeAllowedForEntry(CraftingRecipe recipe, bool isSmeltingEntry)
+        {
+            if (recipe == null || recipe.Materials == null)
+                return false;
+#if PAL3
+            if (isSmeltingEntry)
+            {
+                if (_menu != null && !_smeltingServiceActive)
+                    return false;
+                return recipe.Blueprint == 0 && recipe.Actor < 0 &&
+                    _items.TryGetValue(recipe.Id, out GameItemInfo source) &&
+                    source.Type == ItemType.Corpse &&
+                    source.OreId != 0 &&
+                    source.ProductId != 0 &&
+                    checked((int)source.ProductId) == recipe.Product &&
+                    recipe.Materials.Count == 2 &&
+                    recipe.Materials.GetValueOrDefault(recipe.Id) == 1 &&
+                    recipe.Materials.GetValueOrDefault(checked((int)source.OreId)) == 1;
+            }
+
+            return recipe.Blueprint == 0 && recipe.Actor >= 0 &&
+                CraftingRules.Medicine(recipe.Product) is { } canonical &&
+                recipe.Id == canonical.Id &&
+                recipe.Materials.Count == canonical.Materials.Count &&
+                canonical.Materials.All(pair => recipe.Materials.GetValueOrDefault(pair.Key) == pair.Value) &&
+                _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) &&
+                learned.ContainsKey(recipe.Product);
+#elif PAL3A
+            return !isSmeltingEntry && recipe.Blueprint != 0;
+#endif
+        }
+
+        internal bool TryCraftForEntry(CraftingRecipe recipe, bool isSmeltingEntry,
+            Func<int> rollPercent, out bool succeeded, out string feedback)
+        {
+            succeeded = false;
+            if (!CanCraft(recipe, isSmeltingEntry))
+            {
+                feedback = isSmeltingEntry
+                    ? "冶炼未完成：请核对材料和持有数量。"
+                    : "制作未完成：请核对材料、队友和持有数量。";
+                return false;
+            }
+
+            bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
+            int currentPractice = 0;
+            if (medicine && (!_state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) ||
+                !learned.TryGetValue(recipe.Product, out currentPractice)))
+            {
+                feedback = "制作未完成：请核对材料、队友和持有数量。";
+                return false;
+            }
+
+            int currentChance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, currentPractice + 1) : 100;
+            int roll = rollPercent != null ? rollPercent() : UnityEngine.Random.Range(0, 100);
+            bool success = roll < currentChance;
+            bool committed = CraftingRules.TryCraft(_inventory, recipe, success);
+            if (committed && medicine)
+            {
+                _state.Compose[recipe.Actor][recipe.Product] = Math.Min(100, currentPractice + 1);
+            }
+#if PAL3A
+            if (committed && recipe.Blueprint != 0)
+            {
+                _state.CraftedBlueprints.Add(recipe.Blueprint);
+                if (_favor != null && _favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                    _favor.Execute(new FavorAddCommand(recipe.Actor, _composeFavor[recipe.Actor]));
+            }
+#endif
+            succeeded = committed && success;
+            feedback = committed
+                ? success
+                    ? isSmeltingEntry
+                        ? $"冶炼成功：获得 {_items[recipe.Product].Name} × 1"
+                        : $"制作成功：获得 {_items[recipe.Product].Name} × 1"
+                    : "合成失败：材料已消耗，熟练度有所提升。"
+                : isSmeltingEntry
+                    ? "冶炼未完成：请核对材料和持有数量。"
+                    : "制作未完成：请核对材料、队友和持有数量。";
+            return committed;
+        }
+
         private void ShowCraftingView(int filter, int selectedIndex, string feedback, bool isSmeltingEntry, Action talk, Action back)
         {
-            CraftingRecipe[] allRecipes = CraftingRules.ReadRecipes(_items)
-                .Where(recipe => recipe.Blueprint == 0 || _inventory.HaveItem(recipe.Blueprint)
-#if PAL3A
-                    || _state.KnownBlueprints.Contains(recipe.Blueprint)
+#if PAL3
+            if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
+                return;
 #endif
-                )
-                .Concat(_state.Compose.SelectMany(actor => actor.Value.Keys.Select(product =>
-                {
-                    CraftingRecipe recipe = CraftingRules.Medicine(product);
-                    recipe.Actor = actor.Key;
-                    return recipe;
-                }))).OrderBy(recipe => recipe.Id).ThenBy(recipe => recipe.Actor).ToArray();
+            CraftingRecipe[] allRecipes = GetRecipesForEntry(isSmeltingEntry);
 
 #if PAL3
-            string[] filters = { "全部", "冶炼", "制药" };
-            CraftingRecipe[] filtered = filter switch
-            {
-                1 => allRecipes.Where(recipe => recipe.Actor < 0).ToArray(),
-                2 => allRecipes.Where(recipe => recipe.Actor >= 0).ToArray(),
-                _ => allRecipes,
-            };
+            string[] filters = isSmeltingEntry
+                ? new[] { "全部", "可冶炼" }
+                : new[] { "全部", "可制药" };
+            filter = Math.Clamp(filter, 0, filters.Length - 1);
+            CraftingRecipe[] filtered = filter == 1
+                ? allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray()
+                : allRecipes;
 #elif PAL3A
             string[] filters = { "全部", "待学习", "可制作" };
+            filter = Math.Clamp(filter, 0, filters.Length - 1);
             CraftingRecipe[] filtered = filter switch
             {
                 1 => allRecipes.Where(recipe => recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint)).ToArray(),
-                2 => allRecipes.Where(CanCraft).ToArray(),
+                2 => allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray(),
                 _ => allRecipes,
             };
 #endif
@@ -389,7 +550,10 @@ namespace Pal3.Game.GameSystems.Special
                 CraftingRecipe recipe = filtered[i];
                 int entryIndex = i;
                 bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
-                int practice = medicine ? _state.Compose[recipe.Actor][recipe.Product] : 0;
+                int practice = medicine && _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> actorRecipes) &&
+                    actorRecipes.TryGetValue(recipe.Product, out int learnedPractice)
+                    ? learnedPractice
+                    : 0;
                 int chance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, practice + 1) : 100;
 #if PAL3A
                 bool needsLearning = recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint);
@@ -401,7 +565,7 @@ namespace Pal3.Game.GameSystems.Special
                 bool alreadyCrafted = false;
                 bool canLearn = false;
 #endif
-                bool canCraft = CanCraft(recipe);
+                bool canCraft = CanCraft(recipe, isSmeltingEntry);
                 var materials = recipe.Materials
                     .Select(item => (item.Key, _items[item.Key].Name, item.Value, _inventory.GetQuantity(item.Key)))
                     .ToArray();
@@ -434,31 +598,11 @@ namespace Pal3.Game.GameSystems.Special
 
                 Action craftAction = () =>
                 {
-                    if (!CanCraft(recipe))
-                    {
-                        ShowCraftingView(filter, entryIndex, "制作未完成：请核对材料、队友和持有数量。", isSmeltingEntry, talk, back);
+#if PAL3
+                    if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
                         return;
-                    }
-
-                    int currentPractice = medicine ? _state.Compose[recipe.Actor][recipe.Product] : 0;
-                    int currentChance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, currentPractice + 1) : 100;
-                    bool success = UnityEngine.Random.Range(0, 100) < currentChance;
-                    bool committed = CraftingRules.TryCraft(_inventory, recipe, success);
-                    if (committed && medicine)
-                        _state.Compose[recipe.Actor][recipe.Product] = Math.Min(100, currentPractice + 1);
-#if PAL3A
-                    if (committed && recipe.Blueprint != 0)
-                    {
-                        _state.CraftedBlueprints.Add(recipe.Blueprint);
-                        if (_favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
-                            _favor.Execute(new FavorAddCommand(recipe.Actor, _composeFavor[recipe.Actor]));
-                    }
 #endif
-                    string nextFeedback = committed
-                        ? success
-                            ? $"制作成功：获得 {_items[recipe.Product].Name} × 1"
-                            : "合成失败：材料已消耗，熟练度有所提升。"
-                        : "制作未完成：请核对材料、队友和持有数量。";
+                    TryCraftForEntry(recipe, isSmeltingEntry, null, out _, out string nextFeedback);
                     ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
                 };
 
@@ -499,12 +643,14 @@ namespace Pal3.Game.GameSystems.Special
             });
         }
 
-        private bool CanCraft(CraftingRecipe recipe) => CraftingRules.HasMaterials(_inventory, recipe) &&
+        internal bool CanCraft(CraftingRecipe recipe, bool isSmeltingEntry) =>
+            IsRecipeAllowedForEntry(recipe, isSmeltingEntry) &&
+            CraftingRules.HasMaterials(_inventory, recipe) &&
 #if PAL3A
             (recipe.Blueprint == 0 || _state.KnownBlueprints.Contains(recipe.Blueprint)) &&
             (recipe.Blueprint == 0 || recipe.Actor >= 3 || !_state.CraftedBlueprints.Contains(recipe.Blueprint)) &&
 #endif
             (recipe.Actor < 0 || _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor)) &&
-            (recipe.Favor == 0 || _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor);
+            (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
     }
 }

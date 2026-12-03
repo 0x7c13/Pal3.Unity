@@ -642,6 +642,14 @@ namespace Pal3.Game.Scene
         {
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
+#if PAL3A
+                if (TryGetTitleStatueActivation(sceneObject.ObjectInfo.Id, out bool statueActive))
+                {
+                    if (statueActive)
+                        ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
+                    continue;
+                }
+#endif
                 if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject) &&
                     !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(sceneObject.ObjectInfo.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
@@ -660,6 +668,22 @@ namespace Pal3.Game.Scene
                 }
             }
         }
+
+#if PAL3A
+        private bool TryGetTitleStatueActivation(int id, out bool active)
+        {
+            active = false;
+            if (id != 163 || !ScnFile.SceneInfo.Is("q01", "q01"))
+                return false;
+
+            var titles = ServiceLocator.Instance.GetAllRegisteredServices()
+                .OfType<GameSystems.Special.TitleAchievementManager>().FirstOrDefault();
+            // Native activation is determined by the separate C1C33C byte,
+            // overriding the SCN default and any saved scene-object activation.
+            active = titles?.IsGoldenStatueActive == true;
+            return true;
+        }
+#endif
 
         private void InitActorObjects(Color tintColor, Tilemap tilemap)
         {
@@ -741,6 +765,10 @@ namespace Pal3.Game.Scene
             if (!ReplaceSceneObjectAllocation(previous, restored))
                 throw new InvalidOperationException("The scene object allocation changed during restore.");
             bool active = scriptRestore != null ? authored.InitActive == 1 : state?.IsActivated ?? info.InitActive == 1;
+#if PAL3A
+            if (TryGetTitleStatueActivation(id, out bool statueActive))
+                active = statueActive;
+#endif
             if (active)
                 ActivateSceneObjectAllocation(restored, restoreRuntimePose: false);
             ApplyNativeObjectRecord(restored, ScriptObjectOwnership());

@@ -29,7 +29,7 @@ namespace Pal3.Game.Dev
         private void ShowNativeSaveSlots(bool load) =>
             ShowNativeSaveSlots(load ? NativeSaveMode.Load : NativeSaveMode.Save);
 
-        private void NativeSystemControls(Action returnToPage)
+        private void NativeSystemControls(Action returnToPage, Action exit = null)
         {
 #if PAL3
             _nativeView.Picture(SystemArt + "Frame.tga", new Rect(670, 38, 114, 505));
@@ -48,16 +48,11 @@ namespace Pal3.Game.Dev
                 value => _gameSettings.SfxVolume = value, "musiceffect.tga");
             _nativeView.Picture(SystemArt + "musictext1.tga", new Rect(707, 417, 56, 24));
             _nativeView.Picture(SystemArt + "musiceffecttext.tga", new Rect(654, 388, 56, 24));
-            var exitRect = new Rect(678, 460, 69, 71);
+            var exitRect = new Rect(681, 460, 69, 71);
 #endif
-            NativeButton("离开游戏", exitRect, () => NativeConfirm("返回标题界面？", "离开游戏", returnToPage,
-                () => Pal3.Instance.Execute(new GameSwitchToMainMenuCommand())), SystemArt + "ExitGame");
-#if PAL3
-            var settingsRect = new Rect(360, 508, 112, 28);
-#elif PAL3A
-            var settingsRect = new Rect(586, 506, 82, 28);
-#endif
-            NativeButton("设置", settingsRect, () =>
+            NativeButton("离开游戏", exitRect, exit ?? (() => NativeConfirm("返回标题界面？", "离开游戏", returnToPage,
+                () => Pal3.Instance.Execute(new GameSwitchToMainMenuCommand()))), SystemArt + "ExitGame");
+            NativeButton("设置", NativeSaveSettingsRect, () =>
             {
                 _nativeSettingsReturn = returnToPage;
                 ShowNativeSettings();
@@ -86,15 +81,19 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private void NativeConfirm(string summary, string action, Action back, Action confirm)
+        private void NativeConfirm(string summary, string action, Action back, Action confirm) =>
+            NativeConfirm(summary, action, back, confirm, "取消", false);
+
+        private void NativeConfirm(string summary, string action, Action back, Action confirm,
+            string cancelText, bool preferConfirm)
         {
             NativeBegin(NativeMenuPage.Dialog, action, back, navigation: false);
             _nativeView.ActorRequested = null;
             NativePanel(new Rect(165, 168, 470, 264));
             NativeDialogBody(summary, new Rect(195, 195, 410, 145), 21);
-            NativeButton(action, new Rect(205, 360, 170, 42), confirm);
-            Button cancel = NativeButton("取消", new Rect(425, 360, 170, 42), back);
-            NativeComplete(cancel);
+            Button accept = NativeButton(action, new Rect(205, 360, 170, 42), confirm);
+            Button cancel = NativeButton(cancelText, new Rect(425, 360, 170, 42), back);
+            NativeComplete(preferConfirm ? accept : cancel);
         }
 
         private void ShowNativeSettings()
@@ -221,9 +220,18 @@ namespace Pal3.Game.Dev
 
         private void NativeNewGame()
         {
+#if PAL3
+            _gameSettings.Progress.MarkMovie("001");
+#elif PAL3A
+            _gameSettings.Progress.MarkMovie("PAL3A");
+            OfferNativeInheritance();
+            return;
+#endif
+#if PAL3
             Pal3.Instance.Execute(new ResetGameStateCommand());
             HideMenu();
             StartNewGame();
+#endif
         }
 
         private void NativeQuit() => NativeConfirm("离开游戏？", "离开游戏", ShowNativeTitle, () =>

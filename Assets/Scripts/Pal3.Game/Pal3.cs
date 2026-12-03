@@ -312,7 +312,8 @@ namespace Pal3.Game
                     _gameStateManager,
                     _inputActions,
                     videoPlayerCanvas,
-                    videoPlayer)
+                    videoPlayer,
+                    _gameSettings.Progress.MarkMovie)
             );
 
             ServiceLocator.Instance.Register(_audioManager =
@@ -524,6 +525,12 @@ namespace Pal3.Game
 
 #if PAL3A
             ServiceLocator.Instance.Register(new Pal3ALegacyCommandExecutor(_gameResourceProvider, _sceneManager, _sceneStateManager, _mainMenu));
+            var titles = new GameSystems.Special.TitleAchievementManager(
+                GameSystems.Special.TitleAchievementRules.Parse(_gameResourceProvider.ReadBaseDataText(@"datascript\NameSys.txt")),
+                item => _inventoryManager.TryAdd(item, 1));
+            titles.TrackFieldEvents(_inventoryManager, _playerProgressManager, _playerGamePlayManager);
+            _battleManager.TrackTitleProgress(titles, _inventoryManager);
+            ServiceLocator.Instance.Register(titles);
 #endif
             ServiceLocator.Instance.Register(new GameSystems.Special.CraftingManager(_gameResourceProvider, _inventoryManager,
                 _playerProgressManager, _teamManager, _favorManager, () => _mainMenu));
@@ -531,7 +538,7 @@ namespace Pal3.Game
 
 #if PAL3
             ServiceLocator.Instance.Register(_sceneChallenges = new GameSystems.Special.SceneChallengeManager(
-                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, taskInfoText));
+                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, taskInfoText, _gameSettings.Progress));
             ServiceLocator.Instance.Register(new GameSystems.Special.PawnshopManager(_gameResourceProvider, _inventoryManager,
                 _userVariableManager, () => _mainMenu));
 #endif
@@ -711,6 +718,10 @@ namespace Pal3.Game
         /// <param name="command"></param>
         public void Execute(ICommand command)
         {
+#if PAL3A
+            if (command is ResetGameStateCommand or GameSwitchToMainMenuCommand)
+                _battleManager?.InvalidateTitleProgress();
+#endif
             // Preprocess the command
             _commandPreprocessor.Process(command, _playerActorManager.GetPlayerActorId());
 
@@ -732,6 +743,9 @@ namespace Pal3.Game
 
         private void OnDisable()
         {
+#if PAL3A
+            _battleManager?.InvalidateTitleProgress();
+#endif
             if (_gameTimeProvider != null)
                 _gameTimeProvider.PauseRequested = null;
             try

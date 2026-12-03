@@ -34,6 +34,11 @@ namespace Pal3.Game.Dev
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)
         {
+            _cancelOriginalDocuments?.Invoke();
+            _originalDocumentCancelButton = null;
+#if PAL3A
+            CancelInheritancePrompt();
+#endif
             _nativeView ??= new NativeMenuView(_partyResources,
                 _menuFont, _eventSystem, _mainMenuCanvasGroup);
             _mainMenuCanvasGroup.enabled = true;

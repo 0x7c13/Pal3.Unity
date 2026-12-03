@@ -53,10 +53,13 @@ namespace Pal3.Game.GameSystems.Special
         private readonly TextMeshProUGUI _hud;
         private readonly Color _hudColor;
         private int _hudKind, _hudSeconds = -1;
+        private readonly GlobalProgress _progress;
+        private Action _replayCompleted;
 
         internal SceneChallengeManager(SceneManager scenes, ScriptManager scripts, GameStateManager states,
-            PlayerActorManager player, InventoryManager inventory, TextMeshProUGUI hud = null)
+            PlayerActorManager player, InventoryManager inventory, TextMeshProUGUI hud = null, GlobalProgress progress = null)
         {
+            _progress = progress;
             _scenes = scenes;
             _scripts = scripts;
             _states = states;
@@ -95,6 +98,7 @@ namespace Pal3.Game.GameSystems.Special
 
         public void Execute(ResetGameStateCommand command)
         {
+            _replayCompleted = null;
             ClearCallback();
             Restore(null);
         }
@@ -119,8 +123,10 @@ namespace Pal3.Game.GameSystems.Special
             Pal3.Instance.Execute(new UIDisplayNoteCommand("夜间潜行：在天亮前完成目标，避开守卫视线。"));
         }
 
-        internal void StartWolf()
+        internal void StartWolf(Action replayCompleted = null)
         {
+            _replayCompleted = replayCompleted;
+            _progress?.UnlockMiniGame(TitleMiniGame.Wolf);
             _state.Kind = 2;
             _state.Elapsed = 0;
             _wolfRunners.Clear();
@@ -148,9 +154,17 @@ namespace Pal3.Game.GameSystems.Special
         internal void Update(float deltaTime)
         {
             RefreshHud();
-            if (_callback != null && !_scripts.IsRunnerActive(_callback))
+            if (_callback != null && !_scripts.IsRunnerActive(_callback) &&
+                (_replayCompleted == null || _scripts.GetNumberOfRunningScripts() == 0))
             {
                 ClearCallback();
+                if (_replayCompleted != null)
+                {
+                    Action completed = _replayCompleted;
+                    _replayCompleted = null;
+                    completed();
+                    return;
+                }
                 if (_states.GetCurrentState() == GameState.Cutscene)
                     _states.TryGoToState(GameState.Gameplay);
             }
@@ -247,7 +261,7 @@ namespace Pal3.Game.GameSystems.Special
         {
             if (_state.Elapsed >= 60)
             {
-                Finish(97);
+                Finish(_replayCompleted == null ? 97u : 95u);
                 return;
             }
             foreach (var actor in scene.GetAllActors().Values)
@@ -260,11 +274,14 @@ namespace Pal3.Game.GameSystems.Special
                 Vector3 away = entity.Transform.Position - player.Transform.Position;
                 if (away.magnitude < 24f.ToUnityDistance())
                 {
-                    int[] rewards = { 80015, 83012, 8153, 8154 };
-                    if (_state.WolfWins < rewards.Length && _inventory.TryAdd(rewards[_state.WolfWins], 1))
-                        _inventory.NotifyItemGranted(rewards[_state.WolfWins], 1);
-                    _state.WolfWins = Math.Min(int.MaxValue - 1, _state.WolfWins) + 1;
-                    Finish(98);
+                    if (_replayCompleted == null)
+                    {
+                        int[] rewards = { 80015, 83012, 8153, 8154 };
+                        if (_state.WolfWins < rewards.Length && _inventory.TryAdd(rewards[_state.WolfWins], 1))
+                            _inventory.NotifyItemGranted(rewards[_state.WolfWins], 1);
+                        _state.WolfWins = Math.Min(int.MaxValue - 1, _state.WolfWins) + 1;
+                    }
+                    Finish(_replayCompleted == null ? 98u : 96u);
                     return;
                 }
                 var movement = entity.GetComponent<ActorMovementController>();
@@ -336,6 +353,12 @@ namespace Pal3.Game.GameSystems.Special
             {
                 _states.AddGamePlayStateLocker(_callbackLock);
                 _states.TryGoToState(GameState.Cutscene);
+            }
+            else if (_replayCompleted != null)
+            {
+                Action completed = _replayCompleted;
+                _replayCompleted = null;
+                completed();
             }
         }
     }

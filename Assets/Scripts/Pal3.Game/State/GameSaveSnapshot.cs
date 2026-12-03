@@ -63,6 +63,7 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.AllowNull)] public string ScriptMusic;
         [JsonProperty(Required = Required.Always)] public int ScreenEffect = -1;
 #if PAL3
+        public int TitleMiniGames;
         public GameSystems.Special.PawnshopState Pawnshop;
         public GameSystems.Special.SceneChallengeState Challenge;
         [JsonProperty(Required = Required.Always)] public int LongKuiMode;
@@ -75,6 +76,8 @@ namespace Pal3.Game.State
         public int? NativeThreePhaseCycle;
         // Missing in old v2 saves means unknown, not native process initialization.
         public int? NativeWater53Count;
+        public GameSystems.Special.TitleAchievementProgress Titles;
+        public bool CompletionSave;
         public bool LegacyFlowerToggled;
         public int LegacyActorMode;
         public int PetMode = 2;

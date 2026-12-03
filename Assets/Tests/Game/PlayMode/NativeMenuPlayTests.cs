@@ -850,27 +850,60 @@ namespace Pal3.Game.Tests
             Capture(View(), "Gallery-videos");
             string video = Directory.EnumerateFiles(Path.Combine(Get<GameResourceProvider>().DataRoot, "movie"), "*.webm", SearchOption.AllDirectories)
                 .Select(Path.GetFileNameWithoutExtension).First();
-            Call(menu, "LaunchNativeGalleryVideo", video, 0);
-            Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.True);
-            var player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
-            yield return Wait(() => player.isPlaying, "installed gallery video starts");
-            var keyboard = Keyboard.current;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
-            yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
-            yield return Wait(() => !(bool)Field(menu, "_nativeGalleryVideoActive"), "skip restores gallery input");
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.UI));
-            Assert.That(menu.IsOpen, Is.True);
-            Call(menu, "LaunchNativeGalleryVideo", video, 0);
-            yield return Wait(() => player.isPlaying, "second gallery video starts");
-            menu.HideMenu();
-            Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False);
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
-            yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
-            Assert.That(menu.IsOpen, Is.False, "A stale playback callback cannot reopen a hidden menu");
+            var progress = Get<Settings.GameSettings>().Progress;
+            string progressKey = (string)Field(progress, "_prefix") + (string)Call(progress, "MovieKey", video);
+            bool hadProgress = PlayerPrefs.HasKey(progressKey);
+            int previousProgress = PlayerPrefs.GetInt(progressKey);
+            PlayerPrefs.DeleteKey(progressKey);
+            try
+            {
+                Assert.That(progress.IsMovieUnlocked(video), Is.False);
+                Call(menu, "LaunchNativeGalleryVideo", "RecordsUnseen" + Guid.NewGuid().ToString("N"), 0);
+                Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False);
+                menu.HideMenu();
+                Pal3.Instance.Execute(new GameStateChangeRequest(GameState.Cutscene));
+                Pal3.Instance.Execute(new PlayVideoCommand(video));
+                var player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
+                yield return Wait(() => player.isPlaying, "story movie starts");
+                Assert.That(Get<Settings.GameSettings>().Progress.IsMovieUnlocked(video), Is.True);
+                Get<Video.VideoManager>().GetType().GetMethod("StopVideoInternal", Members).Invoke(Get<Video.VideoManager>(), new object[] { player });
+                Pal3.Instance.Execute(new ResetGameStateCommand());
+                Assert.That(Get<Settings.GameSettings>().Progress.IsMovieUnlocked(video), Is.True, "Resetting game progress must preserve gallery flags");
+                Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                yield return Wait(() => menu.IsOpen, "restore title before gallery replay");
+                yield return null;
+                Call(menu, "ShowNativeGallery");
+                Call(menu, "LaunchNativeGalleryVideo", video, 0);
+                Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.True);
+                player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
+                yield return Wait(() => player.isPlaying, "installed gallery video starts");
+                var keyboard = Keyboard.current;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                yield return Wait(() => !(bool)Field(menu, "_nativeGalleryVideoActive"), "skip restores gallery input");
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.UI));
+                Assert.That(menu.IsOpen, Is.True);
+                Call(menu, "LaunchNativeGalleryVideo", video, 0);
+                player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
+                yield return Wait(() => player.isPlaying, "second gallery video starts");
+                menu.HideMenu();
+                Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(menu.IsOpen, Is.False, "A stale playback callback cannot reopen a hidden menu");
+            }
+            finally
+            {
+                if (hadProgress)
+                    PlayerPrefs.SetInt(progressKey, previousProgress);
+                else
+                    PlayerPrefs.DeleteKey(progressKey);
+                PlayerPrefs.Save();
+            }
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -1134,6 +1167,9 @@ namespace Pal3.Game.Tests
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(1));
 #if PAL3
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True);
+#elif PAL3A
+            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True,
+                "The new known Snow1 checkpoint overrides A q01/n04's non-snow fallback.");
 #endif
 #if PAL3
             var restoredSnow = activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
@@ -1510,6 +1546,10 @@ namespace Pal3.Game.Tests
                     var mouse = Mouse.current;
                     if (mouse == null || mouse.native)
                         mouse = InputSystem.AddDevice<Mouse>();
+                    // A preceding touch can retire the mouse pointer. Send an actual
+                    // move before pressing, even when its stored position matches.
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });
+                    yield return null;
                     InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
                     yield return null;
                     InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
@@ -1523,39 +1563,45 @@ namespace Pal3.Game.Tests
         {
             if (EventSystem.current.currentSelectedGameObject == null)
                 EventSystem.current.SetSelectedGameObject(EventSystem.current.firstSelectedGameObject);
-            Selectable origin = EventSystem.current.currentSelectedGameObject?.GetComponent<Selectable>();
-            Assert.That(origin, Is.Not.Null, "Gamepad requires an initial menu focus");
-            var previous = new Dictionary<Selectable, (Selectable Node, GamepadButton Key)>();
-            var queue = new Queue<Selectable>();
-            queue.Enqueue(origin);
-            previous[origin] = (null, default);
-            while (queue.Count > 0 && !previous.ContainsKey(target))
+            for (int step = 0; step < 64 && EventSystem.current.currentSelectedGameObject != target.gameObject; step++)
             {
-                Selectable node = queue.Dequeue();
-                Navigation nav = node.navigation;
-                foreach (var edge in new[]
+                Selectable origin = EventSystem.current.currentSelectedGameObject?.GetComponent<Selectable>();
+                Assert.That(origin, Is.Not.Null, "Gamepad requires an initial menu focus");
+                var previous = new Dictionary<Selectable, (Selectable Node, GamepadButton Key)>();
+                var queue = new Queue<Selectable>();
+                queue.Enqueue(origin);
+                previous[origin] = (null, default);
+                while (queue.Count > 0 && !previous.ContainsKey(target))
                 {
-                    (Node: nav.selectOnUp, Key: GamepadButton.DpadUp),
-                    (Node: nav.selectOnDown, Key: GamepadButton.DpadDown),
-                    (Node: nav.selectOnLeft, Key: GamepadButton.DpadLeft),
-                    (Node: nav.selectOnRight, Key: GamepadButton.DpadRight),
-                })
-                    if (edge.Node != null && edge.Node.IsInteractable() && !previous.ContainsKey(edge.Node))
+                    Selectable node = queue.Dequeue();
+                    Navigation nav = node.navigation;
+                    foreach (var edge in new[]
                     {
-                        previous[edge.Node] = (node, edge.Key);
-                        queue.Enqueue(edge.Node);
-                    }
-            }
-            Assert.That(previous.ContainsKey(target), Is.True, "Unreachable gamepad action: " + target.name);
-            var path = new Stack<GamepadButton>();
-            for (Selectable node = target; node != origin; node = previous[node].Node)
-                path.Push(previous[node].Key);
-            foreach (GamepadButton key in path)
-            {
+                        (Node: nav.selectOnUp, Key: GamepadButton.DpadUp),
+                        (Node: nav.selectOnDown, Key: GamepadButton.DpadDown),
+                        (Node: nav.selectOnLeft, Key: GamepadButton.DpadLeft),
+                        (Node: nav.selectOnRight, Key: GamepadButton.DpadRight),
+                    })
+                        if (edge.Node != null && edge.Node.IsInteractable() && !previous.ContainsKey(edge.Node))
+                        {
+                            previous[edge.Node] = (node, edge.Key);
+                            queue.Enqueue(edge.Node);
+                        }
+                }
+                Assert.That(previous.ContainsKey(target), Is.True, "Unreachable gamepad action: " + target.name);
+                Selectable next = target;
+                while (previous[next].Node != origin)
+                    next = previous[next].Node;
+                GamepadButton key = previous[next].Key;
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(key));
                 yield return null;
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(next.gameObject),
+                    $"Single D-pad step {key} from {origin.name}");
+                // Selecting a row can scroll it and rebuild navigation. Compute
+                // the next edge from that current graph rather than replaying
+                // an entire route calculated before the first scroll.
             }
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(target.gameObject));
         }

@@ -262,6 +262,28 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void NativePawnshopImportSkipsEmptyRowsWithoutAcceptingDuplicateItems()
+        {
+            const int records = 0xE8, stride = 0x328, tail = records + 200 * stride;
+            var bytes = new byte[tail + 32];
+            void Int(int offset, int value) => BitConverter.GetBytes(value).CopyTo(bytes, offset);
+            Int(0, 134918);
+            Int(tail, 4);
+            Int(records, 6212);
+            bytes[records + 0x321] = 1;
+            Int(records + stride, 6209);
+            bytes[records + stride + 0x320] = 1;
+            PawnshopState state = State.OriginalSaveImporter.ReadOriginalPawnshop(bytes);
+            Assert.That(state.Investment, Is.EqualTo(134918));
+            Assert.That(state.Stock[0], Is.EqualTo(new[] { 6212, 6209 }));
+            Assert.That(state.Visible[0], Is.EqualTo(new[] { 6212 }));
+            Assert.That(state.Purchased[0], Is.EquivalentTo(new[] { 6209 }));
+            Assert.That(state.IsValid(), Is.True);
+            Int(records + stride, 6212);
+            Assert.Throws<InvalidDataException>(() => State.OriginalSaveImporter.ReadOriginalPawnshop(bytes));
+        }
+
+        [Test]
         public void WolfKeepsNativeDistanceHysteresisAndChoosesAnUnblockedEscapeDirection()
         {
             Assert.That(SceneChallengeManager.ShouldWolfRun(7, false), Is.True);
@@ -340,6 +362,9 @@ namespace Pal3.Game.Tests
             Assert.That(rules.Dividend(state), Is.EqualTo(25000));
             state.Period = 0;
             Assert.That(rules.Dividend(state), Is.EqualTo(23750));
+            state.Investment = 125003;
+            state.Period = 1;
+            Assert.That(rules.Dividend(state), Is.EqualTo(25001), "Native ftoi rounds the base dividend before applying management weights.");
         }
 
         [Test, Category("LocalGameData")]
@@ -350,6 +375,35 @@ namespace Pal3.Game.Tests
             SceFile file = new SceFileReader().Read(input, 936);
             Assert.That(file.ScriptBlocks.Keys, Is.EquivalentTo(new uint[] { 0, 1001 }));
             Assert.That(file.ScriptBlocks[1001].ScriptData.Length, Is.Positive);
+        }
+
+        [TestCase(80, 0, 82)]
+        [TestCase(65, 80, 82)]
+        public void SwordPurificationRoundsArmorContributionAndFinalAttack(short attack, short defense, int expected)
+        {
+            var weapon = new GameItemInfo
+            {
+                Type = ItemType.Weapon,
+                AttributeImpacts = new Dictionary<ActorAttributeType, AttributeImpact>
+                {
+                    [ActorAttributeType.Attack] = new AttributeImpact { Value = attack },
+                },
+            };
+            var offerings = new List<(GameItemInfo, int)> { (weapon, 1) };
+            if (defense > 0)
+            {
+                offerings.Add((new GameItemInfo
+                {
+                    Type = ItemType.Hat,
+                    AttributeImpacts = new Dictionary<ActorAttributeType, AttributeImpact>
+                    {
+                        [ActorAttributeType.Defense] = new AttributeImpact { Value = defense },
+                    },
+                }, 1));
+            }
+            var result = CraftingManager.CalculateSword(new global::Pal3.Battle.BattleMagicSword(),
+                global::Pal3.Battle.BattleSwordPurificationElement.Water, 0, offerings);
+            Assert.That(result.AttackBonus, Is.EqualTo(expected));
         }
 
         [Test]

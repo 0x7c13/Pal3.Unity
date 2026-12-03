@@ -602,7 +602,9 @@ namespace Pal3.Game.Dev
                     ? descriptions[i]
                     : slot.Key;
 
-                if (!TryResolveInstalledVideoKey(slot, installed, out string playableKey))
+                bool unlocked = _gameSettings.Progress.IsMovieUnlocked(slot.Key) ||
+                    _gameSettings.Progress.IsMovieUnlocked(slot.FallbackKey);
+                if (!TryResolveInstalledVideoKey(slot, installed, out string playableKey) || !unlocked)
                 {
 #if PAL3A
                     Image emptySlot = _nativeView.Picture(@"ui\menu\qcym\dt.tga", cellRect);
@@ -648,7 +650,7 @@ namespace Pal3.Game.Dev
                 NativePanel(new Rect(140f, 186f, 520f, 184f));
                 TextMeshProUGUI emptyTitle = _nativeView.Text(
                     "EmptyVideosTitle",
-                    "未检测到可用的过场动画文件",
+                    installed.Count == 0 ? "未检测到可用的过场动画文件" : "尚未解锁过场回忆",
                     new Rect(168f, 214f, 464f, 34f),
                     22,
                     NativeLight);
@@ -656,12 +658,14 @@ namespace Pal3.Game.Dev
 
                 TextMeshProUGUI emptyBody = _nativeView.Text(
                     "EmptyVideosBody",
-                    "当前数据目录的 movie 文件夹下未找到当前平台支持的视频文件。\n放置对应过场动画后即可在此直接浏览与播放。",
+                    installed.Count == 0
+                        ? "当前数据目录的 movie 文件夹下未找到当前平台支持的视频文件。"
+                        : "在故事中经历过场后，可在此重温。回忆记录在各存档之间保留。",
                     new Rect(168f, 258f, 464f, 84f),
                     16,
                     NativeGalleryMutedText);
                 emptyBody.alignment = TextAlignmentOptions.Center;
-                infoText.text = "当前无可播放的过场动画资源";
+                infoText.text = installed.Count == 0 ? "当前无可播放的过场动画资源" : "继续故事以解锁过场回忆";
             }
             else
             {
@@ -680,7 +684,8 @@ namespace Pal3.Game.Dev
             footer.overflowMode = TextOverflowModes.Ellipsis;
 
             DrawNativeGalleryExitButton();
-            NativeComplete(preferred);
+            var import = NativeButton("导入原版记录", new Rect(28f, 532f, 132f, 26f), ShowOriginalUnlockRecordPicker);
+            NativeComplete(preferred ?? import);
         }
 
         private static Rect GetNativeGalleryMovieCellRect(int index)
@@ -710,7 +715,7 @@ namespace Pal3.Game.Dev
 
         private void LaunchNativeGalleryVideo(string movieKey, int focusSlotIndex)
         {
-            if (_nativeGalleryVideoActive || string.IsNullOrEmpty(movieKey))
+            if (_nativeGalleryVideoActive || !_gameSettings.Progress.IsMovieUnlocked(movieKey))
             {
                 return;
             }
@@ -2287,7 +2292,7 @@ namespace Pal3.Game.Dev
                     "【过场动画与配乐鉴赏】\n" +
                     "· 过场动画播放期间，按 Esc、触屏点击或手柄 A 可跳过并返回鉴赏页。\n" +
                     "· 试听配乐后返回标题界面时，将自动恢复标题主题曲。\n" +
-                    "· 复刻版目前尚未建立跨存档鉴赏解锁记录，当前按实际安装的本地资源提供浏览。",
+                    "· 过场回忆随剧情解锁，记录跨存档保留；播放还需要安装对应过场资源。",
                 _ =>
                     "【五灵相克】\n" +
                     "· 水克火 · 火克雷 · 雷克风 · 风克土 · 土克水。\n" +

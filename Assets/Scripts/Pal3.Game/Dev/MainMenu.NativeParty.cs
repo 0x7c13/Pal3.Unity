@@ -65,7 +65,14 @@ namespace Pal3.Game.Dev
 
         internal void ShowNativeParty(int actor = 0)
         {
+#if PAL3A
+            bool activating = !IsOpen || _nativeView == null || !_nativeView.IsVisible || _nativePage != NativeMenuPage.Status;
+#endif
             _progress.RecalculatePartyAttributes();
+#if PAL3A
+            if (activating && HasNativeToolbarSession && !_isInInitView)
+                EvaluateNativeTitles();
+#endif
             IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
             PlayerActorId focused = ResolveNativePartyActor(actor, team);
             _nativeActor = (int)focused;
@@ -105,6 +112,9 @@ namespace Pal3.Game.Dev
             });
 
             WireNativeActorCycle(team, focused, selected => ShowNativeParty((int)selected));
+#if PAL3A
+            DrawNativeLatestTitle();
+#endif
             NativeComplete(preferred);
         }
 
@@ -144,64 +154,89 @@ namespace Pal3.Game.Dev
             DrawNativePicture(view, $@"ui\GameMainUI\State\Portrait{portraitIndex}.tga", portraitRect,
                 preserveAspect: true, color: GetNativePoisonTint(poison));
 
-            TextMeshProUGUI nameLabel = view.Text("Name " + actorId, _progress.GetName(actorId),
-                new Rect(colX + 8f, 6f, 84f, 22f), 15,
 #if PAL3
-                NativeInk
-#elif PAL3A
-                NativeLight
-#endif
-                );
+            TextMeshProUGUI nameLabel = view.Text("Name " + actorId, _progress.GetName(actorId),
+                new Rect(colX + 18f, 6f, 68f, 22f), 15,
+                NativeInk);
             nameLabel.alignment = TextAlignmentOptions.MidlineLeft;
             nameLabel.raycastTarget = false;
 
             TextMeshProUGUI levelLabel = view.Text("Level " + actorId, $"Lv.{level}",
-                new Rect(colX + 88f, 6f, 52f, 22f), 15,
-#if PAL3
-                NativeInk
-#elif PAL3A
-                NativeLight
-#endif
-                );
+                new Rect(colX + 86f, 6f, 44f, 22f), 15,
+                NativeInk);
             levelLabel.alignment = TextAlignmentOptions.MidlineRight;
+#elif PAL3A
+            // The fitted portrait carries the narrow level plaque; Shade.tga carries the wider name plaque.
+            DrawNativeCenteredPicture(view, NativeRoleNameArt[portraitIndex],
+                new Rect(colX + 121.5f, 28f, 15f, 83f));
+            // The openings occupy rows 28..110; the portrait's plaque scales with its fitted artwork.
+            float portraitScale = portraitRect.height / 329f;
+            TextMeshProUGUI levelLabel = view.Text("Level " + actorId, FormatNativeVerticalLevel(level),
+                new Rect(colX + 100.75f, portraitRect.y + 28f * portraitScale, 12f, 83f * portraitScale), 11, NativeInk);
+            levelLabel.alignment = TextAlignmentOptions.Midline;
+#endif
+            levelLabel.textWrappingMode = TextWrappingModes.NoWrap;
             levelLabel.raycastTarget = false;
 
 #if PAL3
             const float experienceY = 451;
             const float nextExperienceY = 485;
-            const float elementYOffset = 0;
 #elif PAL3A
             const float experienceY = 478;
             const float nextExperienceY = 501;
-            const float elementYOffset = 26;
 #endif
             string nextExpText = FormatNextLevelExperience(level, exp);
             TextMeshProUGUI expLabel = view.Text("Exp " + actorId, $"经验 {exp}",
-                new Rect(colX + 10, experienceY, 128, 20), 14,
+                new Rect(colX + 18, experienceY, 112, 20), 14,
                 NativeInk
                 );
             expLabel.alignment = TextAlignmentOptions.MidlineLeft;
             expLabel.raycastTarget = false;
 
             TextMeshProUGUI nextLabel = view.Text("NextExp " + actorId, $"升级 {nextExpText}",
-                new Rect(colX + 10, nextExperienceY, 128, 20), 14,
+                new Rect(colX + 18, nextExperienceY, 112, 20), 14,
                 NativeInk
                 );
             nextLabel.alignment = TextAlignmentOptions.MidlineLeft;
             nextLabel.raycastTarget = false;
 
-            // The elemental names are baked into Shade.tga; only the values are overlaid.
+            // Center each five-element value cleanly below its baked-in element character and above the lower divider.
+#if PAL3
             DrawNativeStatCell(view, "Water " + actorId, current[7].ToString(),
-                new Rect(colX + 63, 335 + elementYOffset, 34, 24), TextAlignmentOptions.MidlineLeft);
+                new Rect(colX + 56f, 343f, 34f, 16f), TextAlignmentOptions.Midline);
             DrawNativeStatCell(view, "Earth " + actorId, current[11].ToString(),
-                new Rect(colX + 17, 370 + elementYOffset, 34, 24), TextAlignmentOptions.MidlineLeft);
+                new Rect(colX + 6f, 377f, 34f, 16f), TextAlignmentOptions.Midline);
             DrawNativeStatCell(view, "Fire " + actorId, current[8].ToString(),
-                new Rect(colX + 113, 370 + elementYOffset, 32, 24), TextAlignmentOptions.MidlineLeft);
+                new Rect(colX + 108f, 377f, 34f, 16f), TextAlignmentOptions.Midline);
             DrawNativeStatCell(view, "Wind " + actorId, current[9].ToString(),
-                new Rect(colX + 36, 420 + elementYOffset, 34, 24), TextAlignmentOptions.MidlineLeft);
+                new Rect(colX + 26f, 430f, 34f, 15f), TextAlignmentOptions.Midline);
             DrawNativeStatCell(view, "Thunder " + actorId, current[10].ToString(),
-                new Rect(colX + 95, 420 + elementYOffset, 34, 24), TextAlignmentOptions.MidlineLeft);
+                new Rect(colX + 85f, 430f, 34f, 15f), TextAlignmentOptions.Midline);
+#elif PAL3A
+            DrawNativeStatCell(view, "Water " + actorId, current[7].ToString(),
+                new Rect(colX + 57f, 373f, 34f, 16f), TextAlignmentOptions.Midline);
+            DrawNativeStatCell(view, "Earth " + actorId, current[11].ToString(),
+                new Rect(colX + 10f, 406f, 34f, 16f), TextAlignmentOptions.Midline);
+            DrawNativeStatCell(view, "Fire " + actorId, current[8].ToString(),
+                new Rect(colX + 102f, 406f, 34f, 16f), TextAlignmentOptions.Midline);
+            DrawNativeStatCell(view, "Wind " + actorId, current[9].ToString(),
+                new Rect(colX + 25f, 459f, 34f, 15f), TextAlignmentOptions.Midline);
+            DrawNativeStatCell(view, "Thunder " + actorId, current[10].ToString(),
+                new Rect(colX + 87f, 459f, 34f, 15f), TextAlignmentOptions.Midline);
+#endif
         }
+
+#if PAL3A
+        private static string FormatNativeVerticalLevel(int level)
+        {
+            const string digits = "零一二三四五六七八九";
+            int value = Math.Clamp(level, 1, 100);
+            string number = value == 100 ? "一百" : value < 10 ? digits[value].ToString() :
+                (value < 20 ? string.Empty : digits[value / 10].ToString()) + "十" +
+                (value % 10 == 0 ? string.Empty : digits[value % 10].ToString());
+            return string.Join("\n", (number + "级").ToCharArray());
+        }
+#endif
 
         private static void DrawNativeEmptyStatusColumn(NativeMenuView view, float colX)
         {
@@ -253,7 +288,7 @@ namespace Pal3.Game.Dev
         private static void DrawNativeStatCell(NativeMenuView view, string name, string text,
             Rect bounds, TextAlignmentOptions alignment)
         {
-            TextMeshProUGUI label = view.Text(name, text, bounds, 13,
+            TextMeshProUGUI label = view.Text(name, text, bounds, 12,
 #if PAL3
                 NativeInk
 #elif PAL3A
@@ -261,6 +296,7 @@ namespace Pal3.Game.Dev
 #endif
                 );
             label.alignment = alignment;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
             label.raycastTarget = false;
         }
 
@@ -275,7 +311,8 @@ namespace Pal3.Game.Dev
         }
 
         private Button DrawNativePartySidebar(NativeMenuView view, IReadOnlyList<PlayerActorId> team,
-            PlayerActorId activeActor, Action<PlayerActorId> onSelect)
+            PlayerActorId activeActor, Action<PlayerActorId> onSelect,
+            IReadOnlyCollection<PlayerActorId> needArrowTargets = null)
         {
             Button preferred = null;
             int count = Math.Min(4, team.Count);
@@ -284,17 +321,55 @@ namespace Pal3.Game.Dev
                 PlayerActorId member = team[i];
                 int actorId = (int)member;
                 int portrait = NativePortraitIndex(member);
-                float top = 64f + i * 118f;
-
                 int[] cur = _progress.GetCurrentAttributes(actorId);
                 int[] max = _progress.GetMaximumAttributes(actorId);
                 ActorCombatStateType? poison = _progress.GetFieldPoison(actorId);
 
-                DrawNativePicture(view, @"ui\GameMainUI\Communal\HeadBk.tga", new Rect(686f, top, 110f, 96f));
+#if PAL3
+                // Exact original PAL3 C++ (stateui.cpp:382-434,1174-1205; mainpropui.cpp; mainequipui.cpp; magicui.cpp)
+                // and live Win11 800x600 client coordinates with 1:1 intrinsic HeadBk (115x100) and Bar (86x12).
+                float top = i == 0 ? 62f : 60f + i * 122f;
+                Rect headBkRect = new(686f, top, 115f, 100f);
+                Rect jingBarRect = new(614f, top + 21f, 86f, 12f);
+                Rect qiBarRect = new(606f, top + 49f, 86f, 12f);
+                Rect shenBarRect = new(616f, top + 77f, 86f, 12f);
+                Rect jingValRect = new(616f, top + 3f, 92f, 18f);
+                Rect qiValRect = new(616f, top + 31f, 92f, 18f);
+                Rect shenValRect = new(616f, top + 59f, 92f, 18f);
+                Rect roleHeadRect = new(711f, top + 10f, 65f, 86f);
+                Rect poisonRect = new(614f, top + 90f, 78f, 15f);
+#elif PAL3A
+                // STATIC-ASSET-DERIVED LAYOUT CORRECTION calibrated from PAL3A HeadBk.tga (114x97) bezel centers
+                // (22.5, 50.5, 77.5) and Bar.tga (86x12, fill trough rows 3..8, center +5.5).
+                float top = 64f + i * 118f;
+                Rect headBkRect = new(686f, top, 114f, 97f);
+                Rect jingBarRect = new(613f, top + 17f, 86f, 12f);
+                Rect qiBarRect = new(605f, top + 45f, 86f, 12f);
+                Rect shenBarRect = new(614f, top + 72f, 86f, 12f);
+                Rect jingValRect = new(614f, top + 0f, 92f, 17f);
+                Rect qiValRect = new(614f, top + 28f, 92f, 17f);
+                Rect shenValRect = new(614f, top + 55f, 92f, 17f);
+                Rect roleHeadRect = new(711f, top + 6f, 64f, 86f);
+                Rect poisonRect = new(613f, top + 85f, 78f, 15f);
+#endif
+
+                // Draw vital bars BEFORE HeadBk so each bar sockets cleanly behind its circular medallion bezel.
+                DrawNativeVitalBarTrack(view, "Jing " + actorId, cur[0], max[0],
+                    jingBarRect, @"ui\GameMainUI\Communal\J_BarProgress.tga");
+                DrawNativeVitalBarTrack(view, "Qi " + actorId, cur[1], max[1],
+                    qiBarRect, @"ui\GameMainUI\Communal\Q_BarProgress.tga");
+                DrawNativeVitalBarTrack(view, "Shen " + actorId, cur[2], max[2],
+                    shenBarRect, @"ui\GameMainUI\Communal\S_BarProgress.tga");
+
+                Image headBk = DrawNativePicture(view, @"ui\GameMainUI\Communal\HeadBk.tga", headBkRect);
+                if (headBk != null)
+                {
+                    headBk.gameObject.name = "HeadBk " + actorId;
+                }
 
                 string headArt = $@"ui\GameMainUI\Communal\RoleHead{portrait}";
                 Button headBtn = NativeButton(_progress.GetName(actorId),
-                    new Rect(711f, top + 6f, 64f, 86f), () => onSelect(member), headArt);
+                    roleHeadRect, () => onSelect(member), headArt);
                 headBtn.gameObject.name = "SidebarRole " + actorId;
                 if (headBtn.targetGraphic is Image headImage)
                 {
@@ -305,28 +380,37 @@ namespace Pal3.Game.Dev
                 if (member == activeActor)
                 {
                     preferred = headBtn;
-                    DrawNativePicture(view, @"ui\GameMainUI\Communal\NeedArrow.tga", new Rect(684f, top + 34f, 22f, 24f));
+                }
+
+                if (needArrowTargets != null && needArrowTargets.Contains(member))
+                {
+                    DrawNativePicture(view, @"ui\GameMainUI\Communal\NeedArrow.tga",
+                        new Rect(headBkRect.x + 30f, headBkRect.yMax + 2f, 22f, 22f));
                 }
 
                 if (portrait >= 0 && portrait < NativeRoleNameArt.Length)
                 {
-                    DrawNativePicture(view, NativeRoleNameArt[portrait],
-                        new Rect(766f, top + 34f, 18f, 44f), preserveAspect: true);
+#if PAL3
+                    // Calibrated to PAL3 HeadBk.tga nameplate inner cavity [769..787] x [top+34..top+71] (center 778.0, top+52.5).
+                    DrawNativeCenteredPicture(view, NativeRoleNameArt[portrait],
+                        new Rect(771f, top + 36.5f, 14f, 32f));
+#elif PAL3A
+                    // Calibrated to PAL3A HeadBk.tga nameplate inner cavity [779..797] x [top+23..top+73] (center 788.0, top+48.0).
+                    DrawNativeCenteredPicture(view, NativeRoleNameArt[portrait],
+                        new Rect(780f, top + 25f, 16f, 46f));
+#endif
                 }
 
-                DrawNativeVitalBar(view, "Jing " + actorId, "精", cur[0], max[0],
-                    new Rect(602f, top + 2f, 86f, 28f), @"ui\GameMainUI\Communal\J_BarProgress.tga");
-                DrawNativeVitalBar(view, "Qi " + actorId, "气", cur[1], max[1],
-                    new Rect(602f, top + 32f, 86f, 28f), @"ui\GameMainUI\Communal\Q_BarProgress.tga");
-                DrawNativeVitalBar(view, "Shen " + actorId, "神", cur[2], max[2],
-                    new Rect(602f, top + 62f, 86f, 28f), @"ui\GameMainUI\Communal\S_BarProgress.tga");
+                DrawNativeVitalValue(view, "Jing " + actorId, cur[0], max[0], jingValRect);
+                DrawNativeVitalValue(view, "Qi " + actorId, cur[1], max[1], qiValRect);
+                DrawNativeVitalValue(view, "Shen " + actorId, cur[2], max[2], shenValRect);
 
                 string poisonLabel = GetNativePoisonLabel(poison);
                 if (!string.IsNullOrEmpty(poisonLabel))
                 {
                     TextMeshProUGUI tag = view.Text("Poison " + actorId, poisonLabel,
-                        new Rect(602f, top + 90f, 86f, 16f), 11, GetNativePoisonTint(poison));
-                    tag.alignment = TextAlignmentOptions.MidlineRight;
+                        poisonRect, 11, GetNativePoisonTint(poison));
+                    tag.alignment = TextAlignmentOptions.MidlineLeft;
                     tag.raycastTarget = false;
                 }
             }
@@ -334,23 +418,44 @@ namespace Pal3.Game.Dev
             return preferred;
         }
 
-        private static void DrawNativeVitalBar(NativeMenuView view, string name, string prefix,
-            int current, int maximum, Rect bounds, string fillPath)
+        private static void DrawNativeVitalBarTrack(NativeMenuView view, string name,
+            int current, int maximum, Rect barBounds, string fillPath)
         {
-            TextMeshProUGUI valueText = view.Text(name + "Val", $"{prefix} {current}/{maximum}",
-                new Rect(bounds.x, bounds.y, bounds.width, 15f), 11, NativeInk);
-            valueText.alignment = TextAlignmentOptions.MidlineRight;
-            valueText.raycastTarget = false;
-
-            DrawNativePicture(view, @"ui\GameMainUI\Communal\Bar.tga", new Rect(bounds.x, bounds.y + 15f, 86f, 12f));
+            Image track = DrawNativePicture(view, @"ui\GameMainUI\Communal\Bar.tga", barBounds);
+            if (track != null)
+            {
+                track.gameObject.name = name + "Bar";
+            }
 
             float ratio = maximum > 0 ? Mathf.Clamp01((float)current / maximum) : 0f;
-            float fillWidth = 78f * ratio;
-            if (fillWidth > 0.5f)
+            if (ratio > 0f)
             {
-                DrawNativePicture(view, fillPath,
-                    new Rect(bounds.x + 4f + (78f - fillWidth), bounds.y + 18f, fillWidth, 6f));
+                // Match each variant's native opening and end-cap shape at full value (rows 3..8 of 12px Bar.tga).
+#if PAL3
+                Rect fillBounds = new(barBounds.x + 5f, barBounds.y + 3f, 80f, 6f);
+#elif PAL3A
+                Rect fillBounds = new(barBounds.x + 7f, barBounds.y + 3f, 78f, 6f);
+#endif
+                Image fill = DrawNativePicture(view, fillPath, fillBounds);
+                if (fill != null)
+                {
+                    fill.gameObject.name = name + "Fill";
+                    fill.type = Image.Type.Filled;
+                    fill.fillMethod = Image.FillMethod.Horizontal;
+                    fill.fillOrigin = (int)Image.OriginHorizontal.Right;
+                    fill.fillAmount = ratio;
+                }
             }
+        }
+
+        private static void DrawNativeVitalValue(NativeMenuView view, string name,
+            int current, int maximum, Rect bounds)
+        {
+            TextMeshProUGUI valueText = view.Text(name + "Val", $"{current}/{maximum}", bounds, 14, NativeInk);
+            valueText.alignment = TextAlignmentOptions.MidlineLeft;
+            valueText.textWrappingMode = TextWrappingModes.NoWrap;
+            valueText.enableAutoSizing = false;
+            valueText.raycastTarget = false;
         }
 
         private TopAttributeLabels DrawNativeTopAttributeFrame(NativeMenuView view, PlayerActorId actor,
@@ -386,7 +491,7 @@ namespace Pal3.Game.Dev
 
             TextMeshProUGUI MakeStat(string key, string text, float x, float y, float width)
             {
-                TextMeshProUGUI label = view.Text("Top" + key, text, new Rect(x, y, width, 21f), 14, NativeInk);
+                TextMeshProUGUI label = view.Text("Top" + key, text, new Rect(x, y, width, 20f), 14, NativeInk);
                 label.alignment = TextAlignmentOptions.MidlineLeft;
                 label.raycastTarget = false;
                 label.textWrappingMode = TextWrappingModes.NoWrap;
@@ -548,12 +653,215 @@ namespace Pal3.Game.Dev
             return image;
         }
 
-        private static void DrawNativePaperRows(NativeMenuView view, Rect bounds, string art, float rowHeight)
+        private static Image DrawNativeCenteredPicture(NativeMenuView view, string path, Rect bounds)
         {
-            RectTransform paper = view.Rect("List paper", bounds);
-            paper.gameObject.AddComponent<RectMask2D>();
-            for (float y = 0; y < bounds.height; y += rowHeight)
-                view.Picture(art, new Rect(0, y, bounds.width, rowHeight), paper);
+            Image image = view.Picture(path, bounds, trim: true);
+            if (image == null)
+                return null;
+
+            // uGUI fits preserved-aspect sprites around the pivot, so a top-left pivot also top-aligns the ink.
+            image.preserveAspect = true;
+            image.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            image.rectTransform.anchoredPosition = new Vector2(bounds.center.x, -bounds.center.y);
+            return image;
+        }
+
+        internal const string NativeUiAdditiveMaterialResourcePath = "UI/Pal3NativeUiAdditive";
+
+        private readonly struct NativeListLayoutSpec
+        {
+            public readonly Rect ScrollRect;
+            public readonly float RowWidth;
+            public readonly float RowHeight;
+            public readonly float RowStride;
+            public readonly int MinVisibleRows;
+            public readonly Rect IconRect;
+            public readonly Rect NameRect;
+            public readonly Rect QuantityRect;
+            public readonly string SelectionArtPath;
+            public readonly Rect SelectionRect;
+            public readonly Rect? SelectionCrop;
+            public readonly float FocusInsetLeft;
+            public readonly float FocusInsetRight;
+
+            public NativeListLayoutSpec(
+                Rect scrollRect,
+                float rowWidth,
+                float rowHeight,
+                float rowStride,
+                int minVisibleRows,
+                Rect iconRect,
+                Rect nameRect,
+                Rect quantityRect,
+                string selectionArtPath,
+                Rect selectionRect,
+                Rect? selectionCrop,
+                float focusInsetLeft,
+                float focusInsetRight)
+            {
+                ScrollRect = scrollRect;
+                RowWidth = rowWidth;
+                RowHeight = rowHeight;
+                RowStride = rowStride;
+                MinVisibleRows = minVisibleRows;
+                IconRect = iconRect;
+                NameRect = nameRect;
+                QuantityRect = quantityRect;
+                SelectionArtPath = selectionArtPath;
+                SelectionRect = selectionRect;
+                SelectionCrop = selectionCrop;
+                FocusInsetLeft = focusInsetLeft;
+                FocusInsetRight = focusInsetRight;
+            }
+        }
+
+        private static NativeListLayoutSpec GetNativeListLayout(bool equipment = false)
+        {
+#if PAL3
+            const float rowWidth = 256f;
+            const float rowHeight = 24f;
+            const float rowStride = 23f;
+            float divider = equipment ? 201f : 219f;
+            return new NativeListLayoutSpec(
+                new Rect(269f, 201f, 286f, 277f),
+                rowWidth,
+                rowHeight,
+                rowStride,
+                12,
+                new Rect(4f, 2f, 20f, 20f),
+                new Rect(26f, 0f, divider - 30f, rowHeight),
+                new Rect(divider + 2f, 0f, rowWidth - divider - 4f, rowHeight),
+                @"ui\assistant\communal\listboxselpic.tga",
+                new Rect(0f, 1f, rowWidth, 22f),
+                // ListBoxSelPic.tga (256x32, 24-bit RGB) stores its symmetric 22px glow in bottom Unity rows 0..22.
+                new Rect(0f, 0f, 256f, 22f),
+                0f,
+                0f);
+#elif PAL3A
+            const float rowWidth = 291f;
+            const float rowHeight = 24f;
+            const float rowStride = 24f;
+            float divider = equipment ? 202f : 199f;
+            float selLeft = equipment ? 11f : 8f;
+            return new NativeListLayoutSpec(
+                new Rect(264f, 196f, 315f, 288f),
+                rowWidth,
+                rowHeight,
+                rowStride,
+                12,
+                new Rect(6f, 2f, 20f, 20f),
+                new Rect(30f, 0f, divider - 34f, rowHeight),
+                new Rect(divider + 2f, 0f, 275f - divider - 4f, rowHeight),
+                @"ui\gamemainui\communal\listboxselpic2.tga",
+                new Rect(selLeft, 2f, 274f - selLeft, 20f),
+                null,
+                selLeft,
+                17f);
+#endif
+        }
+
+        private Button CreateNativeListRow(
+            NativeMenuView view,
+            Transform contentParent,
+            NativeListLayoutSpec layout,
+            string gridArtPath,
+            string rowName,
+            int itemId,
+            int count,
+            float rowY,
+            bool isSelected,
+            Action onClick,
+            out Image highlight)
+        {
+            Button row = NativeButton(
+                string.Empty,
+                new Rect(0f, rowY, layout.RowWidth, layout.RowHeight),
+                onClick,
+                artPrefix: null,
+                parent: contentParent);
+            row.gameObject.name = rowName;
+            row.transition = Selectable.Transition.None;
+            if (row.targetGraphic is Image hit)
+            {
+                hit.sprite = null;
+                hit.color = Color.clear;
+            }
+
+            highlight = view.Picture(layout.SelectionArtPath, layout.SelectionRect, row.transform, crop: layout.SelectionCrop) ??
+                DrawNativeSolidBox(view, "SelectHighlight", layout.SelectionRect, NativeRowHighlight, row.transform);
+            highlight.gameObject.name = "SelectHighlight";
+            highlight.enabled = isSelected;
+#if PAL3
+            // Original PAL3 UIListBox renders ListBoxSelPic.tga via UIRenderQuadList + gfxscript\ui_tex_color.gbf
+            // (SrcBlend=SRCALPHA, DestBlend=ONE) with m_seltexcolor=(168,168,168,200) (uilistbox.cpp:51,437; uibase.cpp:555).
+            Material additiveMaterial = Resources.Load<Material>(NativeUiAdditiveMaterialResourcePath);
+            if (highlight.sprite != null && additiveMaterial != null)
+            {
+                highlight.material = additiveMaterial;
+                highlight.color = new Color32(168, 168, 168, 200);
+            }
+#elif PAL3A
+            // PAL3A ListBoxSelPic2.tga carries an alpha channel and renders via standard UI alpha blending.
+#endif
+
+            Image gridArt = DrawNativePicture(view, gridArtPath,
+                new Rect(0f, 0f, layout.RowWidth, layout.RowHeight), row.transform);
+            if (gridArt != null)
+            {
+                gridArt.gameObject.name = "GridArt";
+            }
+
+            NativeItemIcon(itemId, layout.IconRect, row.transform);
+
+            TextMeshProUGUI nameTxt = view.Text("Name", ItemName(itemId),
+                layout.NameRect, 16, NativeInk, row.transform);
+            nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
+            nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
+            nameTxt.overflowMode = TextOverflowModes.Ellipsis;
+            nameTxt.enableAutoSizing = false;
+            nameTxt.raycastTarget = false;
+
+            TextMeshProUGUI countTxt = view.Text("Qty", count.ToString(),
+                layout.QuantityRect, 16, NativeInk, row.transform);
+            countTxt.alignment = TextAlignmentOptions.Midline;
+            countTxt.enableAutoSizing = false;
+            countTxt.textWrappingMode = TextWrappingModes.NoWrap;
+            countTxt.raycastTarget = false;
+
+            SetNativeListRowSelected(highlight, isSelected);
+            NativeMenuView.SetFocusVisualInsets(row, layout.FocusInsetLeft, layout.FocusInsetRight, 1f, 1f);
+            return row;
+        }
+
+        private static void SetNativeListRowSelected(Image highlight, bool selected)
+        {
+            if (highlight == null)
+            {
+                return;
+            }
+
+            highlight.enabled = selected;
+        }
+
+        private static void DrawNativeEmptyListGridRows(
+            NativeMenuView view,
+            Transform contentParent,
+            NativeListLayoutSpec layout,
+            string gridArtPath,
+            int filledRowCount)
+        {
+            for (int rowIndex = filledRowCount; rowIndex < layout.MinVisibleRows; rowIndex++)
+            {
+                Image emptyGrid = DrawNativePicture(
+                    view,
+                    gridArtPath,
+                    new Rect(0f, rowIndex * layout.RowStride, layout.RowWidth, layout.RowHeight),
+                    contentParent);
+                if (emptyGrid != null)
+                {
+                    emptyGrid.gameObject.name = "EmptyGridRow " + rowIndex;
+                }
+            }
         }
 
         private static void DrawNativeHeaderPaper(NativeMenuView view)
@@ -622,7 +930,20 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private static void AttachNativeRowHook(GameObject target, Action onHover,
+        private bool CanActivateNativeRowDoubleClick()
+        {
+            return IsOpen &&
+                _nativeView != null &&
+                _nativeView.IsVisible &&
+                _mainMenuCanvasGroup != null &&
+                _mainMenuCanvasGroup.gameObject.activeInHierarchy &&
+                _mainMenuCanvasGroup.interactable &&
+                _mainMenuCanvasGroup.alpha > 0f &&
+                !_gameStateManager.IsDebugging &&
+                _gameStateManager.GetCurrentState() == GameState.UI;
+        }
+
+        private void AttachNativeRowHook(GameObject target, Action onHover,
             Action onSelect = null, Action onHoverExit = null, Action onMouseDoubleClick = null,
             Action onDeselect = null)
         {
@@ -631,6 +952,7 @@ namespace Pal3.Game.Dev
             hook.OnFocus = onSelect ?? onHover;
             hook.OnHoverExit = onHoverExit;
             hook.OnMouseDoubleClick = onMouseDoubleClick;
+            hook.CanDoubleClick = CanActivateNativeRowDoubleClick;
             hook.OnFocusExit = onDeselect;
         }
 
@@ -668,6 +990,7 @@ namespace Pal3.Game.Dev
             public Action OnHoverExit;
             public Action OnFocusExit;
             public Action OnMouseDoubleClick;
+            public Func<bool> CanDoubleClick;
 
             public void OnPointerEnter(PointerEventData eventData) => OnHover?.Invoke();
 
@@ -683,11 +1006,63 @@ namespace Pal3.Game.Dev
 
             public void OnPointerClick(PointerEventData eventData)
             {
-                if (eventData is ExtendedPointerEventData
+                if (OnMouseDoubleClick == null)
+                {
+                    return;
+                }
+
+                if (eventData is not ExtendedPointerEventData
                     { device: Mouse, button: PointerEventData.InputButton.Left, clickCount: >= 2 })
                 {
-                    OnMouseDoubleClick?.Invoke();
+                    return;
                 }
+
+                if (!isActiveAndEnabled || !gameObject.activeInHierarchy)
+                {
+                    return;
+                }
+
+                if (CanDoubleClick != null && !CanDoubleClick())
+                {
+                    return;
+                }
+
+                if (TryGetComponent(out Selectable selectable) &&
+                    (!selectable.isActiveAndEnabled || !selectable.IsInteractable()))
+                {
+                    return;
+                }
+
+                if (!AreAncestorCanvasGroupsInteractable())
+                {
+                    return;
+                }
+
+                OnMouseDoubleClick.Invoke();
+            }
+
+            private bool AreAncestorCanvasGroupsInteractable()
+            {
+                Transform cursor = transform;
+                while (cursor != null)
+                {
+                    if (cursor.TryGetComponent(out CanvasGroup group))
+                    {
+                        if (!group.interactable)
+                        {
+                            return false;
+                        }
+
+                        if (group.ignoreParentGroups)
+                        {
+                            break;
+                        }
+                    }
+
+                    cursor = cursor.parent;
+                }
+
+                return true;
             }
         }
 

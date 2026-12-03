@@ -1,0 +1,247 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Buffers.Binary;
+    using System.IO;
+    using System.Linq;
+    using System.Text;
+    using Core.DataReader.Nav;
+    using GameSystems.Minimap;
+    using Engine.Core.Implementation;
+    using NUnit.Framework;
+    using State;
+
+    public sealed class MinimapExplorationTests
+    {
+        [Test]
+        public void NativeTextureSamplesAt256AndUsesBgraColorsAndLayerRanks()
+        {
+            var layer = new NavLayer
+            {
+                Width = 64,
+                Height = 32,
+                Tiles = Enumerable.Range(0, 64 * 32).Select(index => new NavTile
+                {
+                    DistanceToNearestObstacle = (byte)(index % 64 / 16),
+                }).ToArray(),
+            };
+            var creator = new MinimapTextureCreator(new UnityTextureFactory());
+            var ground = creator.CreateMinimapTexture(layer);
+            var upper = creator.CreateMinimapTexture(layer, rank: 1);
+            try
+            {
+                Assert.That(ground.Width, Is.EqualTo(256));
+                Assert.That(ground.Height, Is.EqualTo(256));
+                var native = (UnityEngine.Texture2D)ground.NativeObject;
+                var other = (UnityEngine.Texture2D)upper.NativeObject;
+                Assert.That((UnityEngine.Color32)native.GetPixel(16, 200), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(80, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(144, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+                Assert.That(native.GetPixel(208, 200).a, Is.Zero, "Primary layer draws only dist 1 and 2.");
+                Assert.That(other.GetPixel(16, 200).a, Is.Zero);
+                Assert.That((UnityEngine.Color32)other.GetPixel(208, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+#if PAL3
+                Assert.That(native.GetPixel(255, 200).a, Is.Zero, "PAL3 excludes the last column.");
+                Assert.That(native.GetPixel(80, 0).a, Is.Zero, "NAV is flipped into Unity texture coordinates.");
+#elif PAL3A
+                Assert.That((UnityEngine.Color32)native.GetPixel(255, 200), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)),
+                    "PAL3A includes all four borders and shades explored border pixels cyan.");
+                Assert.That((UnityEngine.Color32)native.GetPixel(80, 0), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
+#endif
+            }
+            finally
+            {
+                ground.Destroy();
+                upper.Destroy();
+            }
+        }
+
+        [Test]
+        public void NativeRevealClipsAfterTextureProjectionAndRefreshesChangedTilesWithoutWalking()
+        {
+            var layer = new NavLayer
+            {
+                Width = 64,
+                Height = 64,
+                Tiles = Enumerable.Range(0, 64 * 64).Select(_ => new NavTile { DistanceToNearestObstacle = 2 }).ToArray(),
+            };
+            var mask = new MinimapLayerExploration(0, 64, 64);
+            var creator = new MinimapTextureCreator(new UnityTextureFactory());
+            var texture = creator.CreateMinimapTexture(layer, mask);
+            try
+            {
+                var native = (UnityEngine.Texture2D)texture.NativeObject;
+                Assert.That(native.GetPixel(254, 1).a, Is.Zero);
+                creator.Reveal(texture, layer, mask, 63, 63);
+                Assert.That(native.GetPixel(254, 1).a, Is.GreaterThan(0));
+#if PAL3
+                Assert.That(native.GetPixel(255, 1).a, Is.Zero);
+#elif PAL3A
+                Assert.That((UnityEngine.Color32)native.GetPixel(255, 1), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
+#endif
+                Assert.That(mask.IsRevealed(63, 63), Is.True);
+                layer.Tiles[63 + 63 * 64].DistanceToNearestObstacle = 0;
+                creator.Reveal(texture, layer, mask, 63, 63);
+                Assert.That((UnityEngine.Color32)native.GetPixel(254, 1), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)),
+                    "Runtime mechanism changes must refresh even when the exploration mask is unchanged.");
+            }
+            finally
+            {
+                texture.Destroy();
+            }
+        }
+
+#if PAL3A
+        [Test]
+        public void UpperUnknownPixelsUseBackgroundWithoutRevealingThePrimaryMap()
+        {
+            var layer = new NavLayer
+            {
+                Width = 100,
+                Height = 100,
+                Tiles = Enumerable.Range(0, 10000).Select(_ => new NavTile { DistanceToNearestObstacle = 2 }).ToArray(),
+            };
+            var mask = new MinimapLayerExploration(0, 100, 100);
+            var creator = new MinimapTextureCreator(new UnityTextureFactory());
+            var primary = creator.CreateMinimapTexture(layer, mask);
+            var secondary = creator.CreateMinimapTexture(layer, mask, 1);
+            try
+            {
+                var ground = (UnityEngine.Texture2D)primary.NativeObject;
+                var upper = (UnityEngine.Texture2D)secondary.NativeObject;
+                var cyan = new UnityEngine.Color32(0, 128, 128, 200);
+                Assert.That(ground.GetPixel(240, 15).a, Is.Zero);
+                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(cyan));
+                creator.Reveal(primary, layer, mask, 20, 20);
+                creator.Reveal(secondary, layer, mask, 20, 20, 1);
+                Assert.That(ground.GetPixel(240, 15).a, Is.Zero);
+                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(cyan));
+                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+                // PAL3A clears explored primary pixels when a bridge/moving
+                // object removes their old shading; upper dist0 preserves it.
+                int tile = 19 + 19 * layer.Width;
+                layer.Tiles[tile].DistanceToNearestObstacle = 3;
+                creator.Reveal(primary, layer, mask, 20, 20);
+                Assert.That(ground.GetPixel(50, 205).a, Is.Zero);
+                layer.Tiles[tile].DistanceToNearestObstacle = 0;
+                creator.Reveal(secondary, layer, mask, 20, 20, 1);
+                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+            }
+            finally
+            {
+                primary.Destroy();
+                secondary.Destroy();
+            }
+        }
+#endif
+
+        [Test]
+        public void WalkingRevealsTheOriginalInclusiveSquareAndPreservesEarlierAreas()
+        {
+            var layer = new MinimapLayerExploration(0, 100, 100);
+            Assert.That(layer.Reveal(20, 20), Is.True);
+            Assert.That(layer.IsRevealed(4, 4), Is.True);
+            Assert.That(layer.IsRevealed(36, 36), Is.True);
+            Assert.That(layer.IsRevealed(3, 20), Is.False);
+            Assert.That(layer.IsRevealed(37, 20), Is.False);
+            Assert.That(layer.Reveal(20, 20), Is.False);
+            layer.Reveal(80, 80);
+            Assert.That(layer.IsRevealed(20, 20), Is.True);
+            Assert.That(layer.IsRevealed(80, 80), Is.True);
+            Assert.That(layer.IsRevealed(50, 50), Is.False);
+        }
+
+        [Test]
+        public void ReturningToAPastRoomRevealsAllButResumingACurrentRoomDoesNot()
+        {
+            var state = new MinimapExplorationState();
+            state.Enter("m09/1");
+            state.GetLayer(0, 100, 100, false).Reveal(20, 20);
+            var resumed = state.Copy();
+            resumed.Enter("m09/1");
+            Assert.That(resumed.GetLayer(0, 100, 100, resumed.VisitedScenes.Contains("m09/1")).IsRevealed(99, 99), Is.False);
+            state.Leave();
+            state.Enter("m09/1");
+            Assert.That(state.GetLayer(0, 100, 100, state.VisitedScenes.Contains("m09/1")).IsRevealed(99, 99), Is.True);
+            Assert.That(resumed.Layers[0].IsRevealed(99, 99), Is.False, "Capture owns its bit arrays.");
+        }
+
+        [Test]
+        public void SlotRoundTripKeepsExplorationAndRejectsMalformedMasks()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "pal3-minimap-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var snapshot = new GameSaveSnapshot { City = "m09", Scene = "1", Minimap = new MinimapExplorationState() };
+                snapshot.Minimap.Enter("m09/1");
+                snapshot.Minimap.GetLayer(0, 100, 100, false).Reveal(10, 10);
+                snapshot.Minimap.VisitedScenes.Add("q01/q01");
+                var store = new SaveSlotStore(root);
+                Assert.That(store.Write(1, snapshot, save => save.Minimap.IsValid()), Is.True);
+                var loaded = new SaveSlotStore(root).Read(1, save => save.Minimap.IsValid()).Snapshot.Minimap;
+                Assert.That(loaded.CurrentScene, Is.EqualTo("m09/1"));
+                Assert.That(loaded.VisitedScenes, Does.Contain("q01/q01"));
+                Assert.That(loaded.Layers[0].IsRevealed(10, 10), Is.True);
+                Assert.That(loaded.Layers[0].IsRevealed(99, 99), Is.False);
+                loaded.Layers[0].Bits = new byte[1];
+                Assert.That(loaded.IsValid(), Is.False);
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void OriginalArchiveImportsBothLayerMasksAndPastRoomsAndChecksDimensions()
+        {
+#if PAL3
+            const int header = 0x98;
+            const int miscSize = 0x128;
+#elif PAL3A
+            const int header = 0xA0;
+            const int miscSize = 0x3FE;
+#endif
+            const int past = 0x200;
+            const int misc = past + 4 + 64;
+            int firstMap = misc + miscSize;
+            int secondMap = firstMap + 8 + 12;
+            int npcs = secondMap + 8 + 12;
+            byte[] bytes = new byte[npcs + 4];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(past), 1);
+            Encoding.ASCII.GetBytes("Q01").CopyTo(bytes, past + 4);
+            Encoding.ASCII.GetBytes("Q01").CopyTo(bytes, past + 36);
+            for (int i = 0; i < 2; i++)
+            {
+                int offset = i == 0 ? firstMap : secondMap;
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24 + i * 4), offset);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), 4);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), 3);
+                bytes[offset + 8 + i * 5] = 1;
+            }
+            var nav = new NavFile(Enumerable.Range(0, 2).Select(_ => new NavLayer { Width = 4, Height = 3 }).ToArray(), Array.Empty<NavMeshData>());
+            var imported = OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1");
+            Assert.That(imported.VisitedScenes, Does.Contain("q01/q01"));
+            Assert.That(imported.Layers[0].IsRevealed(0, 0), Is.True);
+            Assert.That(imported.Layers[0].IsRevealed(1, 1), Is.False);
+            Assert.That(imported.Layers[1].IsRevealed(1, 1), Is.True);
+            Assert.That(imported.Layers[1].IsRevealed(0, 0), Is.False);
+#if PAL3A
+            foreach (int prefixOffset in new[] { 0x284, 0x2E8, 0x368, 0x3FD })
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24), misc + prefixOffset);
+                Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1"));
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24), firstMap);
+#endif
+            bytes[secondMap] = 5;
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1"));
+        }
+    }
+}

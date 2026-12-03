@@ -331,13 +331,44 @@ namespace Pal3.Game.Tests
             Assert.That(ValidateObjectState(scene, platform,
                 new SceneObjectStateOverride { ScriptMovementSpecialState = 4 }), Is.False);
 
-            var bridge = new ScnObjectInfo { Id = 15, Type = SceneObjectType.ThreePhaseBridge, Name = "br.pol" };
+            var bridgeScene = new ScnFile(new ScnSceneInfo { CityName = "m18", SceneName = "1", Model = "1" },
+                Array.Empty<ScnNpcInfo>(), Array.Empty<ScnObjectInfo>());
+            var bridge = new ScnObjectInfo
+            {
+                Id = 15,
+                Type = SceneObjectType.ThreePhaseBridge,
+                Name = "br.pol",
+                InitActive = 1,
+                Times = 255,
+                Parameters = new int[6],
+                RawParameters = new float[6],
+            };
+            states.SetNativeThreePhaseState(bridgeScene.SceneInfo, 15, new NativeThreePhaseObjectRecord(), 1, bridge);
+            Assert.That(states.TryGetSceneObjectStateOverride("m18", "1", 15, out var producedBridge), Is.True);
+            var bridgeResources = (Data.GameResourceProvider)FormatterServices.GetUninitializedObject(typeof(Data.GameResourceProvider));
+            typeof(Data.GameResourceProvider)
+                .GetField("_gameResourceFileCache", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(bridgeResources, new Dictionary<Type, Dictionary<string, object>>
+                {
+                    [typeof(Core.DataReader.Nav.NavFile)] = new()
+                    {
+                        [FileConstants.GetNavFileVirtualPath("m18", "1").ToLower()] = new Core.DataReader.Nav.NavFile(
+                            new[] { default(Core.DataReader.Nav.NavLayer) },
+                            Array.Empty<Core.DataReader.Nav.NavMeshData>()),
+                    },
+                });
+            var bridgeManager = (SaveManager)FormatterServices.GetUninitializedObject(typeof(SaveManager));
+            typeof(SaveManager).GetField("_resources", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(bridgeManager, bridgeResources);
+            MethodInfo validateBridge = typeof(SaveManager).GetMethod("ValidateObjectState",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That((bool)validateBridge.Invoke(bridgeManager, new object[] { bridgeScene, bridge, producedBridge }), Is.True);
             Assert.That(ValidateObjectState(scene, bridge,
                 new SceneObjectStateOverride
                 {
                     NativeThreePhaseRecord = new NativeThreePhaseObjectRecord(),
                     ScriptMovementSpecialState = 1,
-                }), Is.True);
+                }), Is.False, "Incomplete native three-phase records must be rejected under G08 validation.");
         }
 
         [Test]

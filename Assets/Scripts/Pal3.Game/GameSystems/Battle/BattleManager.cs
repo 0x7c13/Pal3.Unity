@@ -11,6 +11,7 @@ namespace Pal3.Game.GameSystems.Battle
     using Data;
     using Engine.Logging;
     using Game.Scene;
+    using Game.Scene.SceneObjects;
     using Settings;
     using Game.State;
     using UnityEngine;
@@ -34,6 +35,31 @@ namespace Pal3.Game.GameSystems.Battle
         private GameScene _overworld;
         private bool _gameOverConfirmed;
         private bool _finishedRaised;
+#if PAL3A
+        private Special.TitleAchievementManager _titles;
+        private Inventory.InventoryManager _titleInventory;
+        private Special.BattleTitleProgressBinding _titleBinding;
+
+        internal void TrackTitleProgress(Special.TitleAchievementManager titles, Inventory.InventoryManager inventory)
+        {
+            _titles = titles ?? throw new ArgumentNullException(nameof(titles));
+            _titleInventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+        }
+
+        internal void ActivateTitleProgress(BattleContext context)
+        {
+            if (!ReferenceEquals(context, _context) || Session == null || context.ScriptWaiter == null ||
+                _gameState.GetCurrentState() != GameState.Combat)
+                throw new InvalidOperationException("The encounter has not entered combat.");
+            _titleBinding?.Activate(Session);
+        }
+
+        internal void InvalidateTitleProgress()
+        {
+            _titleBinding?.Discard();
+            _titleBinding = null;
+        }
+#endif
 
         public event Action<BattleContext, BattleModel.BattleResult> OnBattleFinished;
 
@@ -60,6 +86,9 @@ namespace Pal3.Game.GameSystems.Battle
             if (_context != null)
                 throw new InvalidOperationException("A battle is already active.");
 
+            // Original CUtil::Init reseeds its own process stream on every
+            // battle entry. It does not call EXE CRT srand or seed CG rounds.
+            NativeBattleRandom.SeedForBattle(unchecked((uint)Environment.TickCount));
             _data ??= BattleData.OpenRuntime(_resources.DataRoot, _resources.Codepage);
             BattleModel.BattleScenario scenario = _progress.CreateScenario(_data, context,
                 _resources.GetMaterialManager().UsesToonRendering);
@@ -69,7 +98,14 @@ namespace Pal3.Game.GameSystems.Battle
             var view = new BattlePreview(_data, setup, scenario.Music, manualAudioUpdate: true);
             try
             {
-                var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects);
+#if PAL3A
+                _titleBinding = _titles?.PrepareBattle((item, count) => _titleInventory.TryAdd(item, count));
+                Action<BattleModel.BattleSession, BattleModel.BattleProgressSignal> progress =
+                    _titleBinding != null ? _titleBinding.Record : null;
+#elif PAL3
+                Action<BattleModel.BattleSession, BattleModel.BattleProgressSignal> progress = null;
+#endif
+                var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects, progress: progress);
                 view.BindBattle(session, animations);
                 _progress.ApplyAiProfiles(session);
                 view.ApplyBattle(session, animations);
@@ -100,6 +136,11 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void ExitBattle(bool restoreOverworld = true)
         {
+#if PAL3A
+            Special.BattleTitleProgressBinding binding = _titleBinding;
+            _titleBinding = null;
+            binding?.Detach();
+#endif
             GameScene overworld = _overworld;
             _overworld = null;
             _context = null;
@@ -134,9 +175,23 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Dispose()
         {
+#if PAL3A
+            InvalidateTitleProgress();
+#endif
             ExitBattle(restoreOverworld: false);
             _data?.Dispose();
             _data = null;
+        }
+
+        internal void SettleProgress()
+        {
+            BattleModel.BattleSession session = Session ?? throw new InvalidOperationException("No active battle to settle.");
+            _progress.Settle(session, () =>
+            {
+#if PAL3A
+                _titleBinding?.MarkInventoryDelivered(session);
+#endif
+            });
         }
 
         internal bool CanAcceptInput => Session != null && !_gameState.IsDebugging &&

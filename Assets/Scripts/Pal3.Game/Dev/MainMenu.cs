@@ -6,6 +6,7 @@
 namespace Pal3.Game.Dev
 {
     using System;
+    using System.IO;
     using System.Collections;
     using System.Linq;
     using Command;
@@ -29,6 +30,7 @@ namespace Pal3.Game.Dev
     using State;
     using TMPro;
     using UI;
+    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
@@ -105,6 +107,10 @@ namespace Pal3.Game.Dev
 
         public void Dispose()
         {
+            _cancelOriginalDocuments?.Invoke();
+#if PAL3A
+            DisposeInheritanceInput();
+#endif
             CancelNativeGallerySession();
             ReleaseServicePresentation();
             _nativeView?.Dispose();
@@ -136,6 +142,10 @@ namespace Pal3.Game.Dev
 
         private void SubmitOriginalPickerText(InputAction.CallbackContext context)
         {
+#if PAL3A
+            if (HandleInheritanceEnter(context))
+                return;
+#endif
             if (_releaseOriginalSaveReadMenu != null && context.control.device is not Keyboard)
                 FileBrowser.QueueFocusedTextSubmit();
         }
@@ -158,7 +168,8 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            if (_isInInitView) return;
+            if (_isInInitView)
+                return;
 
             if (_mainMenuCanvasGroup.interactable)
             {
@@ -213,8 +224,12 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+#if PAL3A
+            CancelInheritancePrompt();
+#endif
             CancelNativeGallerySession();
             _nativeSettingsReturn = null;
+            _saveManager.NativeSaveShortcutEnabled = false;
             if (IsServiceMenuOpen)
             {
                 CloseServiceMenu();
@@ -322,15 +337,43 @@ namespace Pal3.Game.Dev
             _teamManager.AddActor(protagonist);
             _teamManager.TrySetFormationPosition(protagonist, ElementPosition.AllyWind);
 
-            #if PAL3A // Add initial task
+#if PAL3A // Add initial task
             Pal3.Instance.Execute(new TaskOpenCommand(TaskConstants.InitTaskId));
-            #endif
+#endif
 
             _gameStateManager.TryGoToState(GameState.Cutscene);
         }
 
+        private bool CheckLoadLocation()
+        {
+            if (_saveManager.CanLoadFromCurrentLocation)
+                return true;
+            Pal3.Instance.Execute(new UIDisplayNoteCommand("当前场景无法读取存档"));
+            return false;
+        }
+
         private void ShowOriginalSavePicker()
         {
+            if (_openOriginalDocuments == null)
+            {
+                ShowOriginalSaveSandboxPicker();
+                return;
+            }
+            if (!CanPickOriginalSave())
+                return;
+#if PAL3
+            NativeSaveMode mode = _nativePage == NativeMenuPage.Save ? NativeSaveMode.Save : NativeSaveMode.Load;
+#elif PAL3A
+            NativeSaveMode mode = _nativeCurrentSaveMode;
+#endif
+            ShowOriginalImportSources(OriginalDocumentKind.Save, ShowOriginalSaveSandboxPicker,
+                () => ShowNativeSaveSlots(mode));
+        }
+
+        private void ShowOriginalSaveSandboxPicker()
+        {
+            if (!CheckLoadLocation())
+                return;
             if (FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null)
                 return;
 
@@ -345,12 +388,15 @@ namespace Pal3.Game.Dev
 #if !UNITY_EDITOR && UNITY_ANDROID
             Pal3.Instance.StartCoroutine(PickOriginalSaveOnAndroid(RestoreMenuFocus, ReportImportFailure));
 #else
+            FileBrowser.SetFilters(true, new FileBrowser.Filter("原版存档和截图", ".arc", ".jpg", ".jpeg"));
             if (FileBrowser.ShowLoadDialog(paths =>
                 {
                     _releaseOriginalSaveReadMenu = null;
-                    if (paths.Length != 1 || !_saveManager.TryImportOriginalSave(paths[0], HideMenu))
+                    if (!SaveScreenshot.SelectOriginalDocuments(paths, Path.GetFileName, out string archive, out string picture) ||
+                        !_saveManager.TryImportOriginalSave(archive, HideMenu, picture))
                         ReportImportFailure();
-                }, RestoreMenuFocus, FileBrowser.PickMode.Files, title: "选择原版 .arc 存档", loadButtonText: "导入"))
+                }, RestoreMenuFocus, FileBrowser.PickMode.Files, allowMultiSelection: true,
+                title: "选择原版 .arc（可同时选择配套 JPG）", loadButtonText: "导入"))
             {
                 _releaseOriginalSaveReadMenu = fromBack =>
                 {
@@ -424,9 +470,9 @@ namespace Pal3.Game.Dev
                     yield break;
                 }
 
-                string uri = picker.Call<string>("getSelectedUri");
-                if (!string.IsNullOrEmpty(uri))
-                    yield return _saveManager.ImportOriginalSafSave(uri, OwnsMenu, HideMenu, onRejected);
+                string[] uris = picker.Call<string[]>("getSelectedUris");
+                if (uris is { Length: > 0 })
+                    yield return _saveManager.ImportOriginalSafSave(uris, OwnsMenu, HideMenu, onRejected);
             }
             finally
             {
@@ -454,6 +500,8 @@ namespace Pal3.Game.Dev
 
         private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision)
         {
+            if (!CheckLoadLocation())
+                return;
             if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
                 return;
 
@@ -487,6 +535,9 @@ namespace Pal3.Game.Dev
 
         public void Execute(ResetGameStateCommand command)
         {
+#if PAL3A
+            CancelInheritancePrompt();
+#endif
             CancelNativeGallerySession();
             _nativeSettingsReturn = null;
             _releaseOriginalSaveReadMenu?.Invoke(false);

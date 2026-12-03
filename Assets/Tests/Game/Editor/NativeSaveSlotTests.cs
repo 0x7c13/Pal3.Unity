@@ -233,6 +233,49 @@ namespace Pal3.Game.Tests
             Assert.That(otherStore.Read(5, IsCurrentVariant).Snapshot.Money, Is.EqualTo(55));
         }
 
+#if PAL3A
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void CompletionOnlyRecordsCannotBeDeletedOrLoadedThroughAnOrdinaryBackup(int layout)
+        {
+            bool Ordinary(GameSaveSnapshot save) => IsCurrentVariant(save) && save.City == "m01";
+            bool Completion(GameSaveSnapshot save) => IsCurrentVariant(save) && save.CompletionSave;
+            var store = new SaveSlotStore(_root) { CompletionSnapshotValidator = Completion };
+            var ordinary = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            Assert.That(store.Write(98, ordinary, Ordinary), Is.True);
+            var stale = store.ReadPreview(98, Ordinary).Revision;
+            Assert.That(store.ReadForLoad(98, Ordinary, stale).Snapshot.Money, Is.EqualTo(17));
+            var completion = new GameSaveSnapshot { City = "completion_only", Scene = "record", CompletionSave = true, Money = 42 };
+            Assert.That(store.Write(98, completion, save => Ordinary(save) || Completion(save)), Is.True);
+            string path = store.GetSlotPath(98);
+            if (layout == 1)
+            {
+                File.Copy(path, path + ".bak", overwrite: true);
+                File.WriteAllText(path, "damaged primary");
+            }
+            else if (layout == 2)
+                File.Delete(path + ".bak");
+            byte[] primary = File.ReadAllBytes(path);
+            byte[] backup = File.Exists(path + ".bak") ? File.ReadAllBytes(path + ".bak") : null;
+            var reopened = new SaveSlotStore(_root) { CompletionSnapshotValidator = Completion };
+            var card = reopened.ReadCompletionPreview(save => Ordinary(save) || Completion(save));
+            Assert.That(card.Snapshot.CompletionSave, Is.True);
+            Assert.That(card.RecoveredBackup, Is.EqualTo(layout == 1));
+            if (layout == 0)
+                Assert.That(reopened.ReadPreview(98, Ordinary).Snapshot.Money, Is.EqualTo(17),
+                    "The ordinary validator alone would otherwise select the older backup.");
+            Assert.That(reopened.ReadForLoad(98, Ordinary, card.Revision).Snapshot, Is.Null);
+            Assert.That(reopened.ReadForLoad(98, Ordinary, card.Revision).SlotChanged, Is.False);
+            Assert.That(reopened.Delete(98, Ordinary, stale), Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            Assert.That(reopened.Delete(98, Ordinary, card.Revision), Is.EqualTo(SaveSlotStore.DeleteOutcome.ProtectedCompletion));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(primary));
+            Assert.That(File.Exists(path + ".bak"), Is.EqualTo(backup != null));
+            if (backup != null)
+                Assert.That(File.ReadAllBytes(path + ".bak"), Is.EqualTo(backup));
+        }
+#endif
+
         [Test]
         public void SlotCardDataUsesOnlyPersistedSnapshotPartyMoneyAndTimestamp()
         {
