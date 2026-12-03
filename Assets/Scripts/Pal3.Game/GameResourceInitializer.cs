@@ -18,6 +18,7 @@ namespace Pal3.Game
     using Core.Contract.Constants;
     using Core.DataReader;
     using Core.DataReader.Cpk;
+    using Core.DataReader.Gdb;
     using Core.FileSystem;
     using Core.Utilities;
     using Data;
@@ -45,12 +46,28 @@ namespace Pal3.Game
         [SerializeField] private GameObject startingComponent;
         [SerializeField] private TextMeshProUGUI loadingText;
 
+        private CancellationTokenSource _resourceImportCancellation;
+
+        private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation?.IsCancellationRequested == true;
+
+        protected override void OnDisableGameEntity()
+        {
+            _resourceImportCancellation?.Cancel();
+        }
+
         private IEnumerator Start()
         {
+            _resourceImportCancellation = new CancellationTokenSource();
             loadingText.text = "正在加载游戏数据...";
             yield return null; // Wait for next frame to make sure the text is updated
 
-            yield return InitResourceAsync();
+            if (!InitializationRetired)
+            {
+                yield return InitResourceAsync();
+            }
+
+            _resourceImportCancellation.Dispose();
+            _resourceImportCancellation = null;
         }
 
         private IEnumerator InitResourceAsync()
@@ -77,6 +94,28 @@ namespace Pal3.Game
             Queue<string> gameDataFolderSearchLocations = new(gameSettings.GetGameDataFolderSearchLocations());
             ICpkFileSystem cpkFileSystem = null;
 
+#if !UNITY_EDITOR && UNITY_ANDROID
+            string localResourcePath = Path.Combine(Application.persistentDataPath, GameConstants.AppName);
+            var localImporter = new ResourceDirectoryImporter(localResourcePath,
+                path => InitializeImportedCpkFileSystem(path, crcHash, codepage));
+            Exception recoveryError = null;
+            yield return RunResourceOperationAsync(_ =>
+            {
+                localImporter.Recover();
+                return null;
+            }, CancellationToken.None, (_, error) => recoveryError = error);
+            if (InitializationRetired)
+            {
+                yield break;
+            }
+            if (recoveryError != null)
+            {
+                loadingText.text = "游戏数据恢复失败，保留了原副本。请检查存储空间与访问权限后重试。";
+                EngineLogger.LogWarning($"Resource directory recovery failed: {recoveryError}");
+                yield return null;
+            }
+#endif
+
             if (gameDataFolderSearchLocations.Count == 0)
             {
                 EngineLogger.LogError("No game data folder search locations found");
@@ -85,15 +124,28 @@ namespace Pal3.Game
 
             while (gameDataFolderSearchLocations.Count > 0)
             {
+                if (InitializationRetired)
+                {
+                    yield break;
+                }
+
                 string gameDataFolderPath = gameDataFolderSearchLocations.Dequeue();
                 Exception exception = null;
 
-                yield return InitFileSystemAsync(gameDataFolderPath,
-                    crcHash, codepage, (fileSystem, ex) =>
+                if (cpkFileSystem == null)
                 {
-                    cpkFileSystem = fileSystem;
-                    exception = ex;
-                });
+                    yield return InitFileSystemAsync(gameDataFolderPath,
+                    crcHash, codepage, (fileSystem, ex) =>
+                    {
+                        cpkFileSystem = fileSystem;
+                        exception = ex;
+                    });
+                }
+
+                if (InitializationRetired)
+                {
+                    yield break;
+                }
 
                 if (cpkFileSystem != null) // Init file system successfully
                 {
@@ -114,7 +166,17 @@ namespace Pal3.Game
 
                 string userPickedGameDataFolderPath = null;
 
-                yield return WaitForUserToPickGameDataFolderAsync(path => userPickedGameDataFolderPath = path);
+                yield return WaitForUserToPickGameDataFolderAsync(crcHash, codepage, (path, imported, error) =>
+                {
+                    userPickedGameDataFolderPath = path;
+                    cpkFileSystem = imported;
+                    exception = error ?? exception;
+                });
+
+                if (InitializationRetired || exception is OperationCanceledException)
+                {
+                    yield break;
+                }
 
                 if (!string.IsNullOrEmpty(userPickedGameDataFolderPath))
                 {
@@ -160,6 +222,10 @@ namespace Pal3.Game
 
             loadingText.text = "正在初始化游戏资源...";
             yield return null; // Wait for next frame to make sure the text is updated
+            if (InitializationRetired)
+            {
+                yield break;
+            }
 
             // Init TextureFactory
             ITextureFactory textureFactory = new UnityTextureFactory();
@@ -205,6 +271,10 @@ namespace Pal3.Game
 
             loadingText.text = $"正在启动 {startingComponent.name}...";
             yield return null; // Wait for next frame to make sure the text is updated
+            if (InitializationRetired)
+            {
+                yield break;
+            }
 
             // Instantiate starting component
             GameObject startingGameObject = Instantiate(startingComponent, null);
@@ -213,11 +283,19 @@ namespace Pal3.Game
             FinalizeInit();
         }
 
-        private IEnumerator WaitForUserToPickGameDataFolderAsync(Action<string> callback)
+        private IEnumerator WaitForUserToPickGameDataFolderAsync(Crc32Hash crcHash, int codepage,
+            Action<string, ICpkFileSystem, Exception> callback)
         {
-            string userPickedGameDataFolderPath = null;
+            Exception lastError = null;
+            while (true)
+            {
+                if (InitializationRetired)
+                {
+                    callback(null, null, new OperationCanceledException("Resource initializer was disabled."));
+                    yield break;
+                }
 
-            yield return FileBrowser.WaitForLoadDialog(
+                yield return FileBrowser.WaitForLoadDialog(
                 FileBrowser.PickMode.Folders,
                 allowMultiSelection: false,
                 initialPath: null,
@@ -225,41 +303,127 @@ namespace Pal3.Game
                 title: $"请选择<<{GameConstants.AppNameCNFull}>>原始游戏文件夹根目录",
                 loadButtonText: "选择");
 
-            if (FileBrowser.Success &&
-                FileBrowser.Result.Length == 1)
-            {
+                if (InitializationRetired)
+                {
+                    callback(null, null, new OperationCanceledException("Resource initializer was disabled."));
+                    yield break;
+                }
+
+                if (!FileBrowser.Success || FileBrowser.Result.Length != 1)
+                {
+                    callback(null, null, lastError);
+                    yield break;
+                }
+
+                string selectedPath = FileBrowser.Result[0];
                 #if !UNITY_EDITOR && UNITY_ANDROID
                 // On Android 10+, the result is a content URI of the selected folder in
                 // SAF (Storage Access Framework) format, so we need to copy it to the
                 // persistent data path in order to use it with System.IO APIs
-                if (FileBrowserHelpers.ShouldUseSAF)
+                if (FileBrowserHelpers.ShouldUseSAFForPath(selectedPath))
                 {
-                    string persistentDataPath = Application.persistentDataPath +
-                         Path.DirectorySeparatorChar +
-                         GameConstants.AppName +
-                         Path.DirectorySeparatorChar;
-
-                    // Delete the old folder if it exists
-                    if (Directory.Exists(persistentDataPath))
+                    string target = Path.Combine(Application.persistentDataPath, GameConstants.AppName);
+                    var importer = new ResourceDirectoryImporter(target,
+                        path => InitializeImportedCpkFileSystem(path, crcHash, codepage));
+                    CancellationTokenSource cancellation = _resourceImportCancellation;
+                    AndroidJavaObject copier = null;
+                    try
                     {
-                        Directory.Delete(persistentDataPath, true);
+                        copier = new AndroidJavaObject("com.jackil.pal3.ResourceDirectoryCopier", FileBrowserHelpers.Context);
+                    }
+                    catch (Exception error)
+                    {
+                        lastError = error;
                     }
 
-                    loadingText.text = "正在拷贝游戏数据至游戏可访问目录（预计需要几分钟）...";
-                    yield return null; // Wait for next frame to make sure the text is updated
+                    ICpkFileSystem imported = null;
+                    if (copier != null)
+                    {
+                        loadingText.text = "正在复制并检查游戏数据，请稍候（预计需要几分钟）...";
+                        yield return RunResourceOperationAsync(token =>
+                        {
+                            AndroidJNI.AttachCurrentThread();
+                            try
+                            {
+                                using (token.Register(() =>
+                                {
+                                    try
+                                    {
+                                        copier.Call("cancel");
+                                    }
+                                    catch (Exception error)
+                                    {
+                                        EngineLogger.LogWarning($"Unable to interrupt the resource provider; waiting for the copy worker: {error}");
+                                    }
+                                }))
+                                {
+                                    return importer.Import((stage, _) => copier.Call("copy", selectedPath, stage), token);
+                                }
+                            }
+                            finally
+                            {
+                                copier.Dispose();
+                                AndroidJNI.DetachCurrentThread();
+                            }
+                        }, cancellation.Token, (files, error) =>
+                        {
+                            imported = files;
+                            lastError = error;
+                        });
+                    }
 
-                    FileBrowserHelpers.CopyDirectory(FileBrowser.Result[0], persistentDataPath);
+                    bool canceled = cancellation.IsCancellationRequested;
+                    if (canceled || InitializationRetired)
+                    {
+                        callback(null, null, new OperationCanceledException("Resource initializer was disabled."));
+                        yield break;
+                    }
 
-                    userPickedGameDataFolderPath = persistentDataPath;
+                    if (imported != null)
+                    {
+                        callback(target, imported, null);
+                        yield break;
+                    }
+
+                    loadingText.text = "游戏数据复制或检查失败，原副本已保留。请检查空间、权限和数据完整性，再重新选择。";
+                    EngineLogger.LogWarning($"Resource directory import failed: {lastError}");
+                    yield return null;
+                    continue;
                 }
-                else
-                #endif
+#endif
+
+                callback(selectedPath, null, null);
+                yield break;
+            }
+        }
+
+        internal static IEnumerator RunResourceOperationAsync(Func<CancellationToken, ICpkFileSystem> operation,
+            CancellationToken cancellationToken, Action<ICpkFileSystem, Exception> callback)
+        {
+            ICpkFileSystem result = null;
+            Exception failure = null;
+            Thread worker = new(() =>
+            {
+                try
                 {
-                    userPickedGameDataFolderPath = FileBrowser.Result[0];
+                    result = operation(cancellationToken);
                 }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+            })
+            {
+                IsBackground = true
+            };
+            worker.Start();
+            while (worker.IsAlive)
+            {
+                yield return null;
             }
 
-            callback.Invoke(userPickedGameDataFolderPath);
+            worker.Join();
+            callback(result, failure);
         }
 
         private void FinalizeInit()
@@ -316,7 +480,16 @@ namespace Pal3.Game
             callback?.Invoke(cpkFileSystem, exception);
         }
 
-        private ICpkFileSystem InitializeCpkFileSystem(string gameRootPath, Crc32Hash crcHash, int codepage)
+        internal static ICpkFileSystem InitializeImportedCpkFileSystem(string gameRootPath, Crc32Hash crcHash, int codepage)
+        {
+            ICpkFileSystem files = InitializeCpkFileSystem(gameRootPath, crcHash, codepage);
+            string database = FileConstants.CombatDataFolderVirtualPath + $"{GameConstants.AppName}_Softstar.gdb";
+            using var reader = new SafeBinaryReader(files.ReadAllBytes(database));
+            _ = new GdbFileReader().Read(reader, codepage);
+            return files;
+        }
+
+        private static ICpkFileSystem InitializeCpkFileSystem(string gameRootPath, Crc32Hash crcHash, int codepage)
         {
             ICpkFileSystem cpkFileSystem = new CpkFileSystem(gameRootPath, crcHash, codepage);
 
