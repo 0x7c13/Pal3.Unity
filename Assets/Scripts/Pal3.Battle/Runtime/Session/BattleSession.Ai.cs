@@ -78,6 +78,7 @@ namespace Pal3.Battle
 
         public void SetAiProfile(string actorId, int flags)
         {
+            EnsureOutsideProgressCallback();
             if (flags < 0 || flags > 63)
                 throw new ArgumentOutOfRangeException(nameof(flags));
             int current = GetAiProfile(actorId);
@@ -101,6 +102,7 @@ namespace Pal3.Battle
 
         public void SetAiAutoOnly(bool enabled)
         {
+            EnsureOutsideProgressCallback();
             InitializeAi();
             if (_ai == null || Status != BattleSessionStatus.Running || _ai.Automatic == enabled)
                 return;
@@ -112,6 +114,7 @@ namespace Pal3.Battle
 
         public bool RequestAiNormal(string actorId)
         {
+            EnsureOutsideProgressCallback();
             if (!CanRequestAiInput(actorId, out Actor actor))
                 return false;
             int index = NativeActorIndex(actor);
@@ -125,6 +128,7 @@ namespace Pal3.Battle
 
         public bool RequestAiRepeat(string actorId)
         {
+            EnsureOutsideProgressCallback();
             if (!CanRequestAiInput(actorId, out Actor actor))
                 return false;
             // PAL3A checks Pengxu and then Nangong before repeating for the active controller.
@@ -154,6 +158,7 @@ namespace Pal3.Battle
 
         public bool InspectMagicMenuAbility(string actorId, int abilityId)
         {
+            EnsureOutsideProgressCallback();
             if (Definitions?.Variant != "PAL3A" || _fiveSpiritElement == 0 ||
                 !CanRequestAiInput(actorId, out Actor actor) || !_aiLastCommands.ContainsKey(NativeActorIndex(actor)) ||
                 !Definitions.Skills.TryGetValue(abilityId, out BattleAbilityDefinition ability))

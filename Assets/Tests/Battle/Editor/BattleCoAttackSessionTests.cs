@@ -13,7 +13,7 @@ namespace Pal3.BattleEditor.Tests
     using NUnit.Framework;
     using Pal3.Battle;
 
-    public sealed class BattleCoAttackSessionTests
+    public sealed partial class BattleCoAttackSessionTests
     {
         private sealed class Catalog : IBattleCatalog, IBattleAbilityTimings, IBattleCoAttackTimings, IBattleStageGeometry
         {
@@ -159,7 +159,8 @@ namespace Pal3.BattleEditor.Tests
             range, values ?? new int[12], 100);
 
         private static BattleSession Session(BattleScenario scenario, out Catalog catalog, out Director director,
-            IEnumerable<BattleComboDefinition> combos = null, BattleAbilityDefinition ability = null, params string[] ready)
+            IEnumerable<BattleComboDefinition> combos = null, BattleAbilityDefinition ability = null,
+            Action<BattleSession, BattleProgressSignal> progress = null, params string[] ready)
         {
             if (ability != null)
                 scenario.Participants[0].Skills.Add(new BattleSkill { Id = ability.Id, Level = 1, Mastered = true });
@@ -174,7 +175,7 @@ namespace Pal3.BattleEditor.Tests
                     NormalAttackMode = 924,
                     Boss = actor.InstanceId == "Z"
                 })), combos ?? new[] { Combo() });
-            var session = new BattleSession(new BattleSetup(scenario), catalog, new Rules(ready), definitions, director);
+            var session = new BattleSession(new BattleSetup(scenario), catalog, new Rules(ready), definitions, director, progress);
             director.Session = session;
             return session;
         }

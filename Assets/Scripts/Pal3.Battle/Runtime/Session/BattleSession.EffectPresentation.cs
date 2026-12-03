@@ -118,6 +118,7 @@ namespace Pal3.Battle
 
         public bool SkipModalPresentation()
         {
+            EnsureOutsideProgressCallback();
             if (Status != BattleSessionStatus.Running || _effects is not IBattleModalEffects modal ||
                 !modal.BlocksBattleTime || !modal.SkipModalPresentation())
                 return false;

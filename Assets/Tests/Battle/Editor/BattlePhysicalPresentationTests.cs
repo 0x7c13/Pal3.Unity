@@ -13,7 +13,7 @@ namespace Pal3.BattleEditor.Tests
     using NUnit.Framework;
     using Pal3.Battle;
 
-    public sealed class BattlePhysicalPresentationTests
+    public sealed partial class BattlePhysicalPresentationTests
     {
         private sealed class Catalog : IBattleCatalog, IBattleStageGeometry, IBattlePhysicalTimings, IBattleAbilityTimings, IBattleAbilityEffects, IBattleAbilityBodyAnimations
         {
@@ -136,7 +136,8 @@ namespace Pal3.BattleEditor.Tests
 
         private static BattleSession Session(string variant, out Catalog catalog, bool party = false, bool thrown = false, bool skill = false,
             IBattleEffectDirector effects = null, Action<BattleScenario> configure = null, Rules rules = null,
-            BattleTargetRange enemyNormalRange = BattleTargetRange.OpponentSingle)
+            BattleTargetRange enemyNormalRange = BattleTargetRange.OpponentSingle,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "fixture", DataFingerprint = "physical-native", Seed = 1 };
             scenario.Participants.Add(Participant("A", 101, BattleSide.Ally, BattleSlot.Center));
@@ -166,7 +167,7 @@ namespace Pal3.BattleEditor.Tests
                     NormalAttackMode = 924,
                     NormalAttackRange = actor.Side == BattleSide.Enemy ? enemyNormalRange : BattleTargetRange.OpponentSingle
                 })));
-            var session = new BattleSession(new BattleSetup(scenario), catalog, rules ?? new Rules(), definitions, effects);
+            var session = new BattleSession(new BattleSetup(scenario), catalog, rules ?? new Rules(), definitions, effects, progress);
             session.SetAutomatic(BattleSide.Enemy, false);
             return session;
         }

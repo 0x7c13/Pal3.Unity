@@ -58,6 +58,7 @@ namespace Pal3.Battle
 
         private IReadOnlyList<BattleActorReward> SettleExperienceAndSkills()
         {
+            PublishCaptureProgress();
             Actor[] dead = _actors.Where(actor => actor.Initial.Side == BattleSide.Enemy && actor.Hp <= 0 && !actor.Escaped).OrderBy(NativeActorIndex).ToArray();
             Actor[] survivors = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally && actor.Hp > 0 && !actor.Escaped).ToArray();
             var gains = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally).ToDictionary(actor => actor.Initial.InstanceId, actor => 0);

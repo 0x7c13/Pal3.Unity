@@ -158,7 +158,7 @@ namespace Pal3.Battle
         private void ResolveSpecialAfterTarget(Actor source, Actor target, ActionRun run)
         {
             if (run.Ability.Handler == BattleSpecialHandler.Steal)
-                StealFrom(source, target, run.Id);
+                StealFrom(source, target, run.Id, run.Ability.Id);
         }
 
         private static bool IsPoisonState(BattleState state) => state >= BattleState.PoisonWind && state <= BattleState.PoisonEarth;
@@ -170,7 +170,7 @@ namespace Pal3.Battle
             ApplyState(target, (BattleState)(_random.Next() % 5), false, source: source, actionId: actionId);
         }
 
-        private void StealFrom(Actor source, Actor target, long actionId)
+        private void StealFrom(Actor source, Actor target, long actionId, int abilityId)
         {
             StealPool pool = _stealPools[target.Initial.InstanceId];
             int money = BattleSpecialRules.StealAmount(pool.Money, _random);
@@ -189,6 +189,8 @@ namespace Pal3.Battle
             }
             if (money == 0 && count == 0)
                 Add(BattleEventKind.Miss, source.Initial.InstanceId, target.Initial.InstanceId, actionId, "nothing remains in the independent stealable pool");
+            if (abilityId == 4101)
+                IncrementProgress(money > 0 || count > 0 ? 4 : 5);
         }
 
         private void ChangeStealPool(Actor source, Actor target, long actionId, StealPool pool, bool money, int amount)
@@ -238,7 +240,7 @@ namespace Pal3.Battle
         private void ResolveAttackSteal(Actor source, Actor target, ActionRun run)
         {
             if (_random.Probability(EquipmentBonus(source, item => item.AttackStealPercent)))
-                StealFrom(source, target, run.Id);
+                StealFrom(source, target, run.Id, 0);
         }
 
         private int ApplyMoneyShield(Actor target, int signedRequest, Actor source, long actionId)

@@ -177,6 +177,8 @@ namespace Pal3.Battle
                         if (stage.Profile.Kind == BattleAbilityStageKind.Item)
                             ResetActorFacing(actor);
                         run.StageStarted = true;
+                        if (run.ElementWheel && actor.Alive && !run.EndRequested)
+                            IncrementProgress(24);
                         if (_catalog is IBattleAbilityBodyAnimations bodies)
                         {
                             stage.UsesBodyBinding = true;

@@ -34,6 +34,7 @@ namespace Pal3.Battle
 
         public bool BeginFormation(string controller)
         {
+            EnsureOutsideProgressCallback();
             if (CanBeginFormation(controller) != null)
                 return false;
             _formationController = controller;
@@ -65,6 +66,7 @@ namespace Pal3.Battle
 
         public bool SwapFormation(string actorId, BattleSlot destination)
         {
+            EnsureOutsideProgressCallback();
             if (CanSwapFormation(actorId, destination) != null)
                 return false;
             Actor actor = _byId[actorId];
@@ -104,6 +106,7 @@ namespace Pal3.Battle
 
         public bool EndFormation(string controller)
         {
+            EnsureOutsideProgressCallback();
             if (_formationController == null || controller != _formationController || Status != BattleSessionStatus.Running || IsBattleInputSuspended)
                 return false;
             bool changed = _actors.Any(actor => actor.Initial.Side == BattleSide.Ally &&

@@ -106,7 +106,8 @@ namespace Pal3.BattleEditor.Tests
             actor.Skills.Add(new BattleSkill { Id = id, Level = level, Uses = uses, Mastered = true });
 
         private static BattleSession Session(BattleScenario scenario, IEnumerable<BattleAbilityData> abilities,
-            IEnumerable<BattleActorData> actors = null, Catalog catalog = null, bool bothSidesReady = false, bool nativeGauge = false)
+            IEnumerable<BattleActorData> actors = null, Catalog catalog = null, bool bothSidesReady = false, bool nativeGauge = false,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             BattleAbilityDefinition[] captured = abilities.Select(data => new BattleAbilityDefinition(data)).ToArray();
             var overrides = (actors ?? Array.Empty<BattleActorData>()).ToDictionary(data => data.InstanceId);
@@ -114,7 +115,7 @@ namespace Pal3.BattleEditor.Tests
                 captured.Where(ability => !ability.IsItem), captured.Where(ability => ability.IsItem),
                 scenario.Participants.Select(actor => new BattleActorDefinition(overrides.TryGetValue(actor.InstanceId, out BattleActorData data)
                     ? data : new BattleActorData { InstanceId = actor.InstanceId, Identity = actor.Side == BattleSide.Ally ? 0 : -1 })));
-            return new BattleSession(new BattleSetup(scenario), catalog ?? new Catalog(), nativeGauge ? null : new ReadyRules(bothSidesReady), definitions);
+            return new BattleSession(new BattleSetup(scenario), catalog ?? new Catalog(), nativeGauge ? null : new ReadyRules(bothSidesReady), definitions, progress: progress);
         }
 
         private static BattleActorSnapshot Actor(BattleSession session, string id) => session.Actors.Single(actor => actor.Id == id);

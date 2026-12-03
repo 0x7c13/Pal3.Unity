@@ -169,7 +169,12 @@ namespace Pal3.Battle
             if (!_pal3AForms.TryGetValue(actor.Initial.InstanceId, out Pal3AFormState state) || state.Kind == BattlePal3AFormKind.Human || state.Pending || !actor.Alive)
                 return;
             if (BattlePal3ARules.ExpiresOnRound(state.Rounds, state.RoundLimit))
-                QueuePal3AFormChange(actor, false, false);
+            {
+                if (NativeActorIndex(actor) == 0)
+                    QueuePal3AFormControl(actor, false);
+                else
+                    QueuePal3AFormChange(actor, false, false);
+            }
             else
                 state.Rounds++;
         }
@@ -292,9 +297,11 @@ namespace Pal3.Battle
         {
             internal BattleSession Session;
             internal Actor Actor;
+            internal ActionRun Run;
             internal bool Entering, Lethal;
             internal int Phase;
             internal bool AnimationStarted;
+            internal bool CountControlProgress;
             internal bool Finished;
             internal BattleStageHandle Handle;
             internal long EffectHandle;
@@ -345,8 +352,33 @@ namespace Pal3.Battle
 
         private void StartPal3ATransformAction(Actor actor, ActionRun run)
         {
-            if (run.Kind == BattleAction.Transform)
-                run.StageHandle = QueuePal3AFormChange(actor, true, false);
+            if (run.Kind != BattleAction.Transform)
+            {
+                return;
+            }
+
+            if (!actor.Alive || actor.Hp <= 0 || actor.Escaped || run.EndRequested)
+            {
+                run.EndRequested = true;
+                return;
+            }
+
+            BattleStageHandle handle = QueuePal3AFormControl(actor, true);
+            run.StageHandle = handle;
+            Pal3AFormStage stage = _pal3AFormStages.LastOrDefault(candidate => candidate.Handle == handle && !candidate.Finished);
+            if (stage != null)
+            {
+                stage.Run = run;
+            }
+        }
+
+        private BattleStageHandle QueuePal3AFormControl(Actor actor, bool entering)
+        {
+            bool pending = _pal3AForms[actor.Initial.InstanceId].Pending;
+            BattleStageHandle handle = QueuePal3AFormChange(actor, entering, false);
+            if (!pending && NativeActorIndex(actor) == 0)
+                _pal3AFormStages.Last(stage => stage.Actor == actor && !stage.Finished).CountControlProgress = true;
+            return handle;
         }
 
         private void StartPal3APengxuAction(Actor actor, ActionRun run)
@@ -367,12 +399,51 @@ namespace Pal3.Battle
             return true;
         }
 
+        private bool ShouldAbortPal3AFormEntry(Pal3AFormStage stage)
+        {
+            if (!stage.Entering)
+            {
+                return false;
+            }
+
+            Actor actor = stage.Actor;
+            if (!actor.Alive || actor.Hp <= 0 || actor.Escaped)
+            {
+                return true;
+            }
+
+            return stage.Run != null && (stage.Run.EndRequested || actor.Run != stage.Run);
+        }
+
+        private bool TryAbortPal3AFormEntry(Pal3AFormStage stage, out bool finished)
+        {
+            if (!ShouldAbortPal3AFormEntry(stage))
+            {
+                finished = false;
+                return false;
+            }
+
+            // Defer to PrepareStageActions's EndRequested cancellation while the
+            // owning Transform run is still attached so cancellation records normally.
+            if (stage.Run != null && stage.Actor.Run == stage.Run && stage.Run.EndRequested)
+            {
+                finished = false;
+                return true;
+            }
+
+            stage.Cancel();
+            finished = true;
+            return true;
+        }
+
         private bool AdvancePal3AFormStage(Pal3AFormStage stage)
         {
             Actor actor = stage.Actor;
             Pal3AFormState state = _pal3AForms[actor.Initial.InstanceId];
             if (_catalog is not IBattlePal3AFormCatalog catalog)
                 throw new NotSupportedException("The original form animation catalog is missing.");
+            if (stage.Phase < 3 && TryAbortPal3AFormEntry(stage, out bool aborted))
+                return aborted;
             if (stage.Phase == 0)
             {
                 if (!PhysicalBodyIdle(actor) || IsActorExternallyControlled(actor.Initial.InstanceId) ||
@@ -380,6 +451,13 @@ namespace Pal3.Battle
                     return false;
                 _absoluteTimeActor = actor.Initial.InstanceId;
                 stage.Phase = NativeActorIndex(actor) == 0 ? 1 : 2;
+                // Native's transform control thread waits for IsIdle before
+                // its first count. Queued/pending or canceled bodies do not count.
+                if (stage.CountControlProgress)
+                {
+                    stage.CountControlProgress = false;
+                    IncrementProgress(23);
+                }
             }
             if (stage.Phase == 1)
             {

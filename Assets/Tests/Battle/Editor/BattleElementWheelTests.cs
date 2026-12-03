@@ -13,7 +13,7 @@ namespace Pal3.BattleEditor.Tests
     using Battle;
     using NUnit.Framework;
 
-    public sealed class BattleElementWheelTests
+    public sealed partial class BattleElementWheelTests
     {
         private sealed class Catalog : IBattleCatalog, IBattleAbilityTimings, IBattleAbilityEffects, IBattleElementWheelTimings, IBattleAbilityBodyAnimations
         {
@@ -77,7 +77,8 @@ namespace Pal3.BattleEditor.Tests
         };
 
         private static (BattleSession Session, BattleSetup Setup, BattleDefinitions Definitions) Fixture(int charge = 9, string variant = "PAL3A",
-            BattleState? state = null, bool learned = false, bool refillController = false)
+            BattleState? state = null, bool learned = false, bool refillController = false,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "wheel-fixture", DataFingerprint = "wheel", Seed = 12345 };
             scenario.Pal3A.SpiritWheel.Charges = Enumerable.Repeat(charge, 5).ToArray();
@@ -105,7 +106,7 @@ namespace Pal3.BattleEditor.Tests
                     Identity = actor.InstanceId == "N" ? 0 : actor.InstanceId == "W" ? 1 : -1
                 })));
             var setup = new BattleSetup(scenario);
-            var session = new BattleSession(setup, new Catalog(), new Rules(refillController), definitions);
+            var session = new BattleSession(setup, new Catalog(), new Rules(refillController), definitions, progress: progress);
             session.SetAutomatic(BattleSide.Ally, false);
             session.SetAutomatic(BattleSide.Enemy, false);
             return (session, setup, definitions);

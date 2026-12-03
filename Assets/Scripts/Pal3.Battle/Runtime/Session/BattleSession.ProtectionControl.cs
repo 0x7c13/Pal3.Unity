@@ -18,6 +18,7 @@ namespace Pal3.Battle
 
         public bool SetProtection(string controller, string target)
         {
+            EnsureOutsideProgressCallback();
             if (CanSetProtection(controller, target) != null || !ApplyPhysicalProtection(controller, target))
                 return false;
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.SetProtection, Actor = controller, Target = target });

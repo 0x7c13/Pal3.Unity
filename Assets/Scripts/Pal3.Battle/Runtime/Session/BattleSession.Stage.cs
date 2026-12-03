@@ -137,6 +137,8 @@ namespace Pal3.Battle
                 if (HasFormationMovement(actor) || context.Tick < actor.HurtUntil || !TryGrabStageBody(actor, context.Handle))
                     return false;
                 run.StageStarted = true;
+                if (run.ElementWheel && actor.Alive && !run.EndRequested)
+                    IncrementProgress(24);
                 CountPal3ASpiritCaptureAct(actor, run);
                 run.BodyElapsed = 0;
                 run.BodyRestartPending = true;
@@ -312,7 +314,7 @@ namespace Pal3.Battle
             CancelAbilityPresentation(run);
             CancelMagicSwordStage(run);
             CancelCoAttackStage(run);
-            if (run?.StageHandle is { } handle && run.Kind != BattleAction.Transform)
+            if (run?.StageHandle is { } handle && (run.Kind != BattleAction.Transform || !_stage.IsFinished(handle)))
             {
                 Actor owner = _actors.Find(actor => actor.Run == run);
                 if (owner != null)

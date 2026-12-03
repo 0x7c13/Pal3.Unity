@@ -26,21 +26,24 @@ namespace Pal3.Battle
                 throw new ArgumentNullException(nameof(original));
             BattleSession replay = null;
             foreach (BattleSession frame in PlayFrames(setup, catalog, original.Inputs, original.Tick,
-                original.ReplayRules, original.Definitions, effects, onCreated))
+                original.ReplayRules, original.Definitions, effects, onCreated, original.ProgressAwards))
             {
                 replay = frame;
                 yield return frame;
             }
             if (!original.MatchesModalTimeline(replay) || original.SimulationTick != replay.SimulationTick ||
-                original.Status != replay.Status || original.Result?.Reason != replay.Result?.Reason)
+                original.Status != replay.Status || original.Result?.Reason != replay.Result?.Reason ||
+                !original.ProgressAwards.SequenceEqual(replay.ProgressAwards))
                 throw new InvalidOperationException("Replay diverged from the original battle. Check that the same battle movies are available.");
         }
 
-        public static BattleSession Play(BattleSetup setup, IBattleCatalog catalog, IEnumerable<BattleInput> inputs, long endTick, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null, Action<BattleSession> onCreated = null)
-            => PlayFrames(setup, catalog, inputs, endTick, rules, definitions, effects, onCreated).Last();
+        public static BattleSession Play(BattleSetup setup, IBattleCatalog catalog, IEnumerable<BattleInput> inputs, long endTick, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null, Action<BattleSession> onCreated = null,
+            IEnumerable<BattleProgressAward> progressAwards = null)
+            => PlayFrames(setup, catalog, inputs, endTick, rules, definitions, effects, onCreated, progressAwards).Last();
 
         private static IEnumerable<BattleSession> PlayFrames(BattleSetup setup, IBattleCatalog catalog, IEnumerable<BattleInput> inputs, long endTick,
-            IBattleRules rules, BattleDefinitions definitions, IBattleEffectDirector effects, Action<BattleSession> onCreated)
+            IBattleRules rules, BattleDefinitions definitions, IBattleEffectDirector effects, Action<BattleSession> onCreated,
+            IEnumerable<BattleProgressAward> progressAwards)
         {
             if (endTick < 0 || endTick > 10000000)
                 throw new ArgumentOutOfRangeException(nameof(endTick));
@@ -48,7 +51,25 @@ namespace Pal3.Battle
                 ?? throw new ArgumentNullException(nameof(inputs));
             if (recorded.Any(input => input.Tick < 0 || input.Tick > endTick) || !recorded.Select(input => input.Tick).SequenceEqual(recorded.Select(input => input.Tick).OrderBy(tick => tick)))
                 throw new ArgumentException("Replay inputs must be in their recorded order and within the requested tick range.");
-            var session = new BattleSession(setup, catalog, rules, definitions, effects);
+            BattleProgressAward[] awards = progressAwards?.ToArray() ?? Array.Empty<BattleProgressAward>();
+            if (awards.Any(award => award.Sequence <= 0 || award.ItemId <= 0 || award.ActualCount is < 0 or > 1) ||
+                !awards.Select(award => award.Sequence).SequenceEqual(awards.Select(award => award.Sequence).OrderBy(sequence => sequence)))
+                throw new ArgumentException("Invalid replay progress awards.", nameof(progressAwards));
+            int awardCursor = 0;
+            void ReplayProgress(BattleSession current, BattleProgressSignal signal)
+            {
+                if (awardCursor < awards.Length && awards[awardCursor].Sequence < signal.Sequence)
+                    throw new InvalidOperationException("Replay skipped a progress award boundary.");
+                while (awardCursor < awards.Length && awards[awardCursor].Sequence == signal.Sequence)
+                {
+                    BattleProgressAward award = awards[awardCursor++];
+                    if (current.GrantProgressItem(award.ItemId) != award.ActualCount)
+                        throw new InvalidOperationException("Replay progress item quantity diverged.");
+                }
+            }
+            // An award can happen during construction or while BuildResult is
+            // capturing inventory. Reapply at its signal, never after Step.
+            var session = new BattleSession(setup, catalog, rules, definitions, effects, ReplayProgress);
             onCreated?.Invoke(session);
             int cursor = 0;
             while (true)
@@ -141,6 +162,10 @@ namespace Pal3.Battle
                 {
                     if (session.RecordedInputCount != recorded.Length)
                         throw new InvalidOperationException("Replay generated a different number of inputs.");
+                    if (awardCursor != awards.Length)
+                        throw new InvalidOperationException("Replay did not reach every progress award boundary.");
+                    if (!session.ProgressAwards.SequenceEqual(awards))
+                        throw new InvalidOperationException("Replay progress awards diverged from the recorded quantities.");
                     yield return session;
                     yield break;
                 }

@@ -161,7 +161,7 @@ namespace Pal3.Battle
                         BattleEventKind.SkillImproved => new BattleResultStep(BattleResultStepKind.SkillImproved, 5, entry.Source, entry.AbilityId, entry.ValueAfter),
                         BattleEventKind.ResourceChanged when entry.Resource == 10 && entry.RequestedDelta > 0 =>
                             new BattleResultStep(BattleResultStepKind.Money, 5, value: entry.RequestedDelta),
-                        BattleEventKind.ItemChanged when entry.RequestedDelta > 0 =>
+                        BattleEventKind.ItemChanged when entry.RequestedDelta > 0 && entry.Detail != "progress reward" =>
                             new BattleResultStep(BattleResultStepKind.Item, 4, id: entry.AbilityId, value: entry.RequestedDelta),
                         _ => null
                     };
