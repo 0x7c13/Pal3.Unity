@@ -77,6 +77,10 @@ namespace Pal3.Game.Dev
             _nativeActor = (int)inspected;
 
             NativeMenuView view = NativeBegin(NativeMenuPage.Inventory, "物品", CloseNativePartyPage);
+#if PAL3A
+            object inventoryPage = _nativePaperweightInventoryPage = new object();
+            var paperweightSelection = _nativePaperweightMenuSelection;
+#endif
             DrawNativePartyRightFrame(view, @"ui\GameMainUI\Prop\Frame.tga");
             if (team.Count > 0)
             {
@@ -194,6 +198,11 @@ namespace Pal3.Game.Dev
 
             void UpdateInventoryDetail(int? itemId, bool lockSelection)
             {
+#if PAL3A
+                if (!IsOpen || !ReferenceEquals(inventoryPage, _nativePaperweightInventoryPage) ||
+                    !ReferenceEquals(paperweightSelection, _nativePaperweightMenuSelection))
+                    return;
+#endif
                 if (lockSelection)
                 {
                     activeItemId = itemId;
@@ -259,6 +268,11 @@ namespace Pal3.Game.Dev
 
             void TriggerInventoryUse(int? targetItemId)
             {
+#if PAL3A
+                if (!IsOpen || !ReferenceEquals(inventoryPage, _nativePaperweightInventoryPage) ||
+                    !ReferenceEquals(paperweightSelection, _nativePaperweightMenuSelection))
+                    return;
+#endif
                 if (!targetItemId.HasValue)
                 {
                     PlayNativeSfx(NativeSfxError);
@@ -485,6 +499,13 @@ namespace Pal3.Game.Dev
                 label = "不可使用";
                 return false;
             }
+#if PAL3A
+            if (MatchesNativeInventoryCategory(item, 4) && _nativePaperweightMenuSelection != null)
+            {
+                label = "放置";
+                return _nativePaperweightMenuSelection.CanSelect(itemId);
+            }
+#endif
 
             if (itemId == NavigationBeeItemId)
             {
@@ -526,6 +547,14 @@ namespace Pal3.Game.Dev
 
         private void ExecuteNativeInventoryItem(int itemId, int category, int page)
         {
+#if PAL3A
+            if (category == 4 && _nativePaperweightMenuSelection != null)
+            {
+                if (!TrySubmitNativePaperweightItem(itemId))
+                    PlayNativeSfx(NativeSfxError);
+                return;
+            }
+#endif
             if (!_inventory.TryGetItemInfo(itemId, out GameItemInfo item) || _inventory.GetQuantity(itemId) <= 0)
             {
                 PlayNativeSfx(NativeSfxError);

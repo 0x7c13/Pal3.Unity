@@ -300,6 +300,8 @@ namespace Pal3.Game.Scene
 #elif PAL3A
             if ((int)sceneObject.ObjectInfo.Type is 26 or 41)
                 sceneObject.ConfigureNativeChest(state);
+            if (sceneObject is PaperweightObject paperweight)
+                paperweight.RestoreNativePaperweightState(state);
             if (sceneObject is DoorObject door && state != null)
                 door.RestoreNativeDoorState(state);
             if (sceneObject is LiftingPlatformObject)

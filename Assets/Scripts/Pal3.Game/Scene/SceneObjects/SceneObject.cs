@@ -475,6 +475,18 @@ namespace Pal3.Game.Scene.SceneObjects
             if (objectId == INVALID_SCENE_OBJECT_ID)
                 yield break;
 #if PAL3A
+            if (ctx.CurrentScene.GetSceneObject(objectId) is PaperweightObject paperweight)
+            {
+                paperweight.EnqueueNativePaperweightInteraction(ctx);
+                yield break;
+            }
+            if (ctx.CurrentScene.GetSceneObject(objectId) is PaperweightDeskObject desk)
+            {
+                desk.EnqueueNativePaperweightDeskInteraction(ctx);
+                yield break;
+            }
+#endif
+#if PAL3A
             // Linked dispatch is native touch2, including self-links. Neither
             // A26 nor A41 admits touch2; it must not become generic85/show.
             if (ctx.CurrentScene.GetSceneObject(objectId) is { UsesNativeChest: true })

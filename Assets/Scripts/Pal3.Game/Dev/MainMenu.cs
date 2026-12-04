@@ -107,6 +107,9 @@ namespace Pal3.Game.Dev
 
         public void Dispose()
         {
+#if PAL3A
+            CancelNativePaperweightMenuSelection();
+#endif
             _cancelOriginalDocuments?.Invoke();
 #if PAL3A
             DisposeInheritanceInput();
@@ -195,10 +198,21 @@ namespace Pal3.Game.Dev
                 HideMenu();
                 _gameStateManager.TryGoToState(GameState.Gameplay);
             }
-            else if (_gameStateManager.GetCurrentState() == GameState.Gameplay)
+            else if (_gameStateManager.GetCurrentState() == GameState.Gameplay && CanOpenGameplayMenu())
             {
                 ShowMenu();
             }
+        }
+
+        private static bool CanOpenGameplayMenu()
+        {
+            if (TryGetNativeService<GamePlay.PlayerActorManager>()?.IsPlayerActorControlEnabled() != false)
+                return true;
+#if PAL3
+            return TryGetNativeService<GameSystems.MiniGames.SailingMiniGame>()?.CanOpenMenu == true;
+#elif PAL3A
+            return false;
+#endif
         }
 
         public void ShowInitView()
@@ -221,6 +235,9 @@ namespace Pal3.Game.Dev
             _releaseOriginalSaveReadMenu?.Invoke(false);
             if (!_isInInitView)
                 Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+#if PAL3A
+            CaptureNativePaperweightMenuSelection();
+#endif
             SetupMainMenuButtons();
 
             _mainMenuCanvasGroup.alpha = 1f;
@@ -230,6 +247,9 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+#if PAL3A
+            CancelNativePaperweightMenuSelection();
+#endif
 #if PAL3A
             CancelInheritancePrompt();
 #endif
@@ -544,6 +564,10 @@ namespace Pal3.Game.Dev
 
         public void Execute(ResetGameStateCommand command)
         {
+#if PAL3A
+            _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
+            CancelNativePaperweightMenuSelection();
+#endif
 #if PAL3A
             CancelInheritancePrompt();
 #endif

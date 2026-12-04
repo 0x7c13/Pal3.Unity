@@ -127,6 +127,7 @@ namespace Pal3.Game.Scene
         protected override void OnDisableGameEntity()
         {
 #if PAL3A
+            CancelNativePaperweightSelection();
             CanInitializeNativeObjectOwnership = false;
 #endif
             SetLightingActive(false);
@@ -952,6 +953,12 @@ namespace Pal3.Game.Scene
         {
             if (!_activatedSceneObjectAllocations.Remove(sceneObject))
             {
+#if PAL3A
+                // A hidden47 can have an explicit touch2 selection even without
+                // a renderer. A later hide still retires that exact owner.
+                if (sceneObject is PaperweightDeskObject desk)
+                    desk.InvalidateNativePaperweightOwner();
+#endif
                 return;
             }
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))

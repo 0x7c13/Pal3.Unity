@@ -221,6 +221,10 @@ namespace Pal3.Game.Dev
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+#if PAL3A
+            _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
+            CancelNativePaperweightMenuSelection();
+#endif
             if (_sceneManager.IsDisposing)
                 return;
 

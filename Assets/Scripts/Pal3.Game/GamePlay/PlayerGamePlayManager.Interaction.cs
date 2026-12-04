@@ -118,6 +118,32 @@ namespace Pal3.Game.GamePlay
 #endif
             GameScene currentScene = _sceneManager.GetCurrentScene();
 #if PAL3A
+            if (currentScene?.GetSceneObject(objectId) is PaperweightObject paperweight)
+            {
+                paperweight.EnqueueNativePaperweightInteraction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = paperweight.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+            if (currentScene?.GetSceneObject(objectId) is PaperweightDeskObject desk)
+            {
+                desk.EnqueueNativePaperweightDeskInteraction(new InteractionContext
+                {
+                    CorrelationId = Guid.NewGuid(),
+                    InitObjectId = desk.ObjectInfo.Id,
+                    CurrentScene = currentScene,
+                    PlayerActorGameEntity = _playerActorGameEntity,
+                    StartedByPlayer = false,
+                });
+                return;
+            }
+#endif
+#if PAL3A
             if (currentScene?.GetSceneObject(objectId) is WaterSurfaceObject { UsesNativeWater: true } water)
             {
                 water.EnqueueNativeWaterInteraction(new InteractionContext

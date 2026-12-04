@@ -34,6 +34,9 @@ namespace Pal3.Game.Dev
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)
         {
+#if PAL3A
+            _nativePaperweightInventoryPage = null;
+#endif
             _cancelOriginalDocuments?.Invoke();
             _originalDocumentCancelButton = null;
 #if PAL3A

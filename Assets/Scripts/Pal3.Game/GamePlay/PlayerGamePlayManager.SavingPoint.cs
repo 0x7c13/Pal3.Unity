@@ -197,9 +197,15 @@ namespace Pal3.Game.GamePlay
 #if PAL3A
                 && selected is not ThreePhaseSwitchObject { IsNativeThreePhase: true }
                 && selected is not { UsesNativeChest: true }
+                && selected is not PaperweightDeskObject
 #endif
                 )
                 return false;
+#if PAL3A
+            if (selected is ChestObject { UsesNativeChest: true } &&
+                !selected.CanInteractNativeChest41FromPointer(scene, _playerActorGameEntity))
+                return false;
+#endif
             StartInteraction(InteractWithSceneObjectAsync(selected, startedByPlayer: true));
             return true;
         }
