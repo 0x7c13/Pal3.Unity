@@ -48,6 +48,41 @@ namespace Pal3.Game.Dev
             }
         }
 
+        private readonly struct NativeSkillColumnLayout
+        {
+            public readonly bool TwoColumn;
+            public readonly float NameX;
+            public readonly float NameWidth;
+            public readonly float CostX;
+            public readonly float CostWidth;
+            public readonly float LvX;
+            public readonly float LvWidth;
+            public readonly float UsesX;
+            public readonly float UsesWidth;
+
+            public NativeSkillColumnLayout(
+                bool twoColumn,
+                float nameX,
+                float nameWidth,
+                float costX,
+                float costWidth,
+                float lvX = 0f,
+                float lvWidth = 0f,
+                float usesX = 0f,
+                float usesWidth = 0f)
+            {
+                TwoColumn = twoColumn;
+                NameX = nameX;
+                NameWidth = nameWidth;
+                CostX = costX;
+                CostWidth = costWidth;
+                LvX = lvX;
+                LvWidth = lvWidth;
+                UsesX = usesX;
+                UsesWidth = usesWidth;
+            }
+        }
+
 #if PAL3
         private static readonly NativeSkillTabSpec[] NativeSkillTabs =
         {
@@ -118,28 +153,30 @@ namespace Pal3.Game.Dev
             Rect infoRect = new Rect(10f, 125f, 192f, 414f);
             DrawNativePicture(view, @"ui\GameMainUI\Magic\Info.tga", infoRect);
             DrawNativePicture(view, @"ui\GameMainUI\Magic\xs.tga",
-                new Rect(infoRect.x + 34f, infoRect.y + 34f, infoRect.width - 68f, 186f),
-                preserveAspect: true, color: new Color(1f, 1f, 1f, 0.35f));
+                new Rect(18f, 128f, 176f, 242f),
+                preserveAspect: false, color: new Color(1f, 1f, 1f, 0.35f));
 
-            DrawNativePicture(view, @"ui\GameMainUI\Magic\ListFrame.tga", new Rect(212f, 125f, 372f, 414f));
+            DrawNativePicture(view, @"ui\GameMainUI\Magic\ListFrame.tga", new Rect(212f, 125f, 372f, 394f));
             const float tabY = 124f;
             const float tabW = 41f;
             const float tabH = 52f;
-            Rect scrollRect = new Rect(224f, 200f, 348f, 326f);
+            const float headerY = 180f;
+            Rect scrollRect = new Rect(230f, 200f, 335f, 274f);
             Rect allTabRect = new Rect(531f, 132f, 46f, 34f);
 #elif PAL3A
             Rect infoRect = new Rect(5f, 121f, 248f, 418f);
             DrawNativePicture(view, @"ui\gamemainui\communal\info.tga", infoRect);
             DrawNativePicture(view, @"ui\gamemainui\magic\xs.tga",
-                new Rect(infoRect.x + 18f, infoRect.y + 14f, infoRect.width - 36f, 220f),
-                preserveAspect: true, color: new Color(1f, 1f, 1f, 0.35f));
+                new Rect(5f, 122f, 248f, 250f),
+                preserveAspect: false);
 
             DrawNativePicture(view, @"ui\gamemainui\communal\listframe.tga", new Rect(254f, 121f, 339f, 418f));
             const float tabY = 117f;
             const float tabW = 42f;
             const float tabH = 52f;
-            Rect scrollRect = new Rect(266f, 198f, 316f, 328f);
-            Rect allTabRect = new Rect(527, 94, 52, 25);
+            const float headerY = 175f;
+            Rect scrollRect = new Rect(264f, 196f, 318f, 304f);
+            Rect allTabRect = new Rect(524f, 11f, 56f, 24f);
 #endif
 
             for (int i = 0; i < NativeSkillTabs.Length; i++)
@@ -170,81 +207,133 @@ namespace Pal3.Game.Dev
                     NativeGoldBorder, 2f, allBtn.transform);
             }
 
-            // Column headers above list (aligned to viewport width excluding 22px scrollbar).
-            float colW = scrollRect.width - 24f;
+            bool isTechniqueTab = _nativeSkillFilter == NativeSkillFilter.Technique;
+            const float rowHeight = 32f;
+            const float rowStride = 34f;
+            float contentHeight = Math.Max(scrollRect.height, filtered.Count * rowStride + 4f);
+            ScrollRect scroll = view.Scroll("SkillScroll", scrollRect, contentHeight);
+            float rowWidth = Math.Max(180f, scroll.content.sizeDelta.x - 2f);
+            NativeSkillColumnLayout columns = BuildNativeSkillColumns(rowWidth, isTechniqueTab);
+
+            // Column headers above list share the exact normalized divider geometry used by rows.
             TextMeshProUGUI hdrName = view.Text("SkillColName", "名称",
-                new Rect(scrollRect.x + 6f, scrollRect.y - 20f, colW - 156f, 18f), 12, NativeInk);
+                new Rect(scrollRect.x + columns.NameX, headerY, columns.NameWidth, 18f), 12, NativeInk);
             hdrName.alignment = TextAlignmentOptions.MidlineLeft;
+            hdrName.textWrappingMode = TextWrappingModes.NoWrap;
+            hdrName.enableAutoSizing = true;
+            hdrName.fontSizeMin = 10.5f;
+            hdrName.fontSizeMax = 12f;
             hdrName.raycastTarget = false;
 
             TextMeshProUGUI hdrCost = view.Text("SkillColCost", "消耗",
-                new Rect(scrollRect.x + colW - 150f, scrollRect.y - 20f, 58f, 18f), 12, NativeInk);
+                new Rect(scrollRect.x + columns.CostX, headerY, columns.CostWidth, 18f), 12, NativeInk);
             hdrCost.alignment = TextAlignmentOptions.Center;
+            hdrCost.textWrappingMode = TextWrappingModes.NoWrap;
+            hdrCost.enableAutoSizing = true;
+            hdrCost.fontSizeMin = 10.5f;
+            hdrCost.fontSizeMax = 12f;
             hdrCost.raycastTarget = false;
 
-            TextMeshProUGUI hdrLv = view.Text("SkillColLv", "等级",
-                new Rect(scrollRect.x + colW - 92f, scrollRect.y - 20f, 40f, 18f), 12, NativeInk);
-            hdrLv.alignment = TextAlignmentOptions.Center;
-            hdrLv.raycastTarget = false;
+            if (!columns.TwoColumn)
+            {
+                TextMeshProUGUI hdrLv = view.Text("SkillColLv", "等级",
+                    new Rect(scrollRect.x + columns.LvX, headerY, columns.LvWidth, 18f), 12, NativeInk);
+                hdrLv.alignment = TextAlignmentOptions.Center;
+                hdrLv.textWrappingMode = TextWrappingModes.NoWrap;
+                hdrLv.enableAutoSizing = true;
+                hdrLv.fontSizeMin = 10.5f;
+                hdrLv.fontSizeMax = 12f;
+                hdrLv.raycastTarget = false;
 
-            TextMeshProUGUI hdrUses = view.Text("SkillColUses", "次数",
-                new Rect(scrollRect.x + colW - 50f, scrollRect.y - 20f, 48f, 18f), 12, NativeInk);
-            hdrUses.alignment = TextAlignmentOptions.MidlineRight;
-            hdrUses.raycastTarget = false;
+                TextMeshProUGUI hdrUses = view.Text("SkillColUses", "次数",
+                    new Rect(scrollRect.x + columns.UsesX, headerY, columns.UsesWidth, 18f), 12, NativeInk);
+                hdrUses.alignment = TextAlignmentOptions.Center;
+                hdrUses.textWrappingMode = TextWrappingModes.NoWrap;
+                hdrUses.enableAutoSizing = true;
+                hdrUses.fontSizeMin = 10.5f;
+                hdrUses.fontSizeMax = 12f;
+                hdrUses.raycastTarget = false;
+            }
 
-            // Left detail panel elements.
+            // Left detail panel elements padded inside the upper dark preview cavity, middle desc chamber, and lower short-effect footer.
 #if PAL3
-            float topInnerX = infoRect.x + 44f;
-            float topInnerW = infoRect.width - 88f;
-            float nameY = infoRect.y + 30f;
-            const int nameSize = 18;
-            float typeY = infoRect.y + 60f;
-            const float typeHeight = 36;
-            float masteryY = infoRect.y + 104f;
-            const float masteryH = 72f;
-            float costY = infoRect.y + 183f;
-            const int costSize = 13;
-            float descInnerX = infoRect.x + 16f;
-            float descInnerW = infoRect.width - 32f;
-            float descY = infoRect.y + 258f;
-            const float descH = 108f;
-#elif PAL3A
-            float topInnerX = infoRect.x + 18f;
-            float topInnerW = infoRect.width - 36f;
-            float nameY = infoRect.y + 18f;
+            float topInnerX = infoRect.x + 32f;
+            float topInnerW = 122f;
+            float nameY = infoRect.y + 33f;
             const int nameSize = 17;
-            float typeY = infoRect.y + 44f;
-            const float typeHeight = 20;
-            float masteryY = infoRect.y + 68f;
-            const float masteryH = 38f;
-            float costY = infoRect.y + 110f;
+            float typeY = infoRect.y + 59f;
+            const float typeHeight = 32f;
+            float masteryY = infoRect.y + 93f;
+            const float masteryH = 50f;
+            float costY = infoRect.y + 145f;
+            const float costHeight = 32f;
             const int costSize = 13;
-            float descInnerX = infoRect.x + 16f;
-            float descInnerW = infoRect.width - 32f;
-            float descY = infoRect.y + 266f;
-            const float descH = 92f;
+            Rect castButtonRect = new Rect(infoRect.x + 36f, infoRect.y + 189f, 114f, 30f);
+            Rect descRect = new Rect(infoRect.x + 18f, infoRect.y + 263f, 154f, 108f);
+            Rect effectRect = new Rect(infoRect.x + 18f, infoRect.y + 388f, 154f, 20f);
+            const int effectFontSize = 13;
+#elif PAL3A
+            float topInnerX = infoRect.x + 21f;
+            float topInnerW = 190f;
+            float nameY = infoRect.y + 19f;
+            const int nameSize = 17;
+            float typeY = infoRect.y + 47f;
+            const float typeHeight = 22f;
+            float masteryY = infoRect.y + 77f;
+            const float masteryH = 44f;
+            float costY = infoRect.y + 127f;
+            const float costHeight = 40f;
+            const int costSize = 13;
+            Rect castButtonRect = new Rect(infoRect.x + 59f, infoRect.y + 203f, 132f, 30f);
+            Rect descRect = new Rect(infoRect.x + 13f, infoRect.y + 259f, 222f, 98f);
+            Rect effectRect = new Rect(infoRect.x + 13f, infoRect.y + 374f, 222f, 34f);
+            const int effectFontSize = 14;
+
+            // Keep dynamic skill details readable over the full-strength red diagram without covering the baked right caption (x>=224).
+            DrawNativeSolidBox(view, "SkillDetailTextBackdrop",
+                new Rect(topInnerX, nameY - 3f, topInnerW, costY + costHeight - nameY + 6f),
+                new Color32(10, 14, 34, 150));
+#endif
+#if PAL3
+            Rect nameRect = new Rect(56f, 130f, 100f, 32f);
+#elif PAL3A
+            Rect nameRect = new Rect(topInnerX, nameY, topInnerW, 24f);
 #endif
             TextMeshProUGUI detailName = view.Text("SkillDetailName", string.Empty,
-                new Rect(topInnerX, nameY, topInnerW, 24f), nameSize, NativeLight);
+                nameRect, nameSize, NativeLight);
             detailName.alignment = TextAlignmentOptions.Center;
+            detailName.textWrappingMode = TextWrappingModes.NoWrap;
+            detailName.enableAutoSizing = true;
+            detailName.fontSizeMin = 13f;
+            detailName.fontSizeMax = nameSize;
             detailName.raycastTarget = false;
 
             TextMeshProUGUI detailType = view.Text("SkillDetailType", string.Empty,
-                new Rect(topInnerX, typeY, topInnerW, typeHeight), 13, NativeLight);
+                new Rect(topInnerX, typeY, topInnerW, typeHeight), costSize, NativeLight);
             detailType.alignment = TextAlignmentOptions.Center;
             detailType.raycastTarget = false;
 
             TextMeshProUGUI detailMastery = view.Text("SkillDetailMastery", string.Empty,
-                new Rect(topInnerX, masteryY, topInnerW, masteryH), 13, NativeLight);
+                new Rect(topInnerX, masteryY, topInnerW, masteryH), costSize, NativeLight);
             detailMastery.alignment = TextAlignmentOptions.TopLeft;
             detailMastery.raycastTarget = false;
 
             TextMeshProUGUI detailCost = view.Text("SkillDetailCost", string.Empty,
-                new Rect(topInnerX, costY, topInnerW, 40f), costSize, NativeLight);
+                new Rect(topInnerX, costY, topInnerW, costHeight), costSize, NativeLight);
             detailCost.alignment = TextAlignmentOptions.TopLeft;
             detailCost.raycastTarget = false;
 
-            TextMeshProUGUI detailDesc = NativeDescription("SkillDetailDesc", new Rect(descInnerX, descY, descInnerW, descH), 14, out ScrollRect descriptionScroll);
+            TextMeshProUGUI detailDesc = NativeDescription("SkillDetailDesc", descRect, 14, out ScrollRect descriptionScroll);
+
+            TextMeshProUGUI detailEffect = view.Text("SkillDetailEffect", string.Empty,
+                effectRect, effectFontSize, NativeInk);
+            detailEffect.alignment = TextAlignmentOptions.MidlineLeft;
+            detailEffect.textWrappingMode = TextWrappingModes.NoWrap;
+            detailEffect.overflowMode = TextOverflowModes.Ellipsis;
+            detailEffect.enableAutoSizing = true;
+            detailEffect.fontSizeMin = 11f;
+            detailEffect.fontSizeMax = effectFontSize;
+            detailEffect.raycastTarget = false;
 
             string noteText = string.Empty;
 
@@ -277,6 +366,7 @@ namespace Pal3.Game.Dev
                     detailDesc.text = allSkills.Length == 0
                         ? "当前角色尚未习得任何仙术或特技。"
                         : "当前分类下暂无已习得技能。";
+                    detailEffect.text = string.Empty;
                     noteText = string.Empty;
                     ResizeNativeDescription(detailDesc, descriptionScroll);
                     if (castButton != null)
@@ -298,7 +388,10 @@ namespace Pal3.Game.Dev
                 string nextThresholdText = FormatNativeSkillNextRank(learned.Uses, learned.Proficiency, info);
                 detailMastery.text = $"熟练等级：Lv.{learned.Proficiency}\n使用 {learned.Uses} 次 · {nextThresholdText}";
                 detailCost.text = $"消耗：气 {info.SpConsumeValue}  神 {info.MpConsumeValue}";
-                detailDesc.text = FormatNativeDescription(info.Description);
+
+                SplitNativeSkillDescription(info, out string longDescription, out string shortEffect);
+                detailDesc.text = longDescription;
+                detailEffect.text = shortEffect;
 
                 bool fieldUsable = _progress.TryGetFieldSkill(actor, displayId.Value, out _);
                 if (fieldUsable)
@@ -356,16 +449,8 @@ namespace Pal3.Game.Dev
                     target => _progress.TryUseFieldSkill(actor, skillId.Value, target));
             }
 
-            castButton = NativeButton("施放",
-                new Rect(infoRect.x + (infoRect.width - 136f) * 0.5f, infoRect.yMax - 42f, 136f, 32f),
-                () => CastSkill(activeSkillId));
+            castButton = NativeButton("施放", castButtonRect, () => CastSkill(activeSkillId));
             castButtonLabel = castButton.GetComponentInChildren<TextMeshProUGUI>();
-
-            const float rowHeight = 32f;
-            const float rowStride = 34f;
-            float contentHeight = Math.Max(scrollRect.height, filtered.Count * rowStride + 4f);
-            ScrollRect scroll = view.Scroll("SkillScroll", scrollRect, contentHeight);
-            float rowWidth = Math.Max(180f, scroll.content.sizeDelta.x - 2f);
 
             Button preferred = null;
             if (filtered.Count == 0)
@@ -378,14 +463,15 @@ namespace Pal3.Game.Dev
             }
             else
             {
+                string rowArt = columns.TwoColumn
+                    ? @"ui\GameMainUI\Magic\Skill_Grid.tga"
+                    : @"ui\GameMainUI\Magic\Magic_Grid.tga";
+
                 for (int i = 0; i < filtered.Count; i++)
                 {
                     var entry = filtered[i];
                     float rowY = i * rowStride;
                     bool isFieldUsable = _progress.TryGetFieldSkill(actor, entry.Id, out _);
-                    string rowArt = entry.Info.Type == SkillType.Technique
-                        ? @"ui\GameMainUI\Magic\Skill_Grid.tga"
-                        : @"ui\GameMainUI\Magic\Magic_Grid.tga";
 
                     Button row = NativeButton(string.Empty, new Rect(0f, rowY, rowWidth, rowHeight), () =>
                     {
@@ -401,26 +487,49 @@ namespace Pal3.Game.Dev
 
                     string displayName = isFieldUsable ? $"{entry.Name} [场外]" : entry.Name;
                     TextMeshProUGUI nameTxt = view.Text("Name", displayName,
-                        new Rect(8f, 0f, rowWidth - 162f, rowHeight), 14,
+                        new Rect(columns.NameX, 0f, columns.NameWidth, rowHeight), 14,
                         isFieldUsable ? NativeStatUp : NativeInk, row.transform);
                     nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
+                    nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                    nameTxt.overflowMode = TextOverflowModes.Ellipsis;
+                    nameTxt.enableAutoSizing = true;
+                    nameTxt.fontSizeMin = 11.5f;
+                    nameTxt.fontSizeMax = 14f;
                     nameTxt.raycastTarget = false;
 
                     string costText = FormatNativeSkillCostShort(entry.Info);
                     TextMeshProUGUI costTxt = view.Text("Cost", costText,
-                        new Rect(rowWidth - 152f, 0f, 58f, rowHeight), 12, NativeInk, row.transform);
+                        new Rect(columns.CostX, 0f, columns.CostWidth, rowHeight), 12, NativeInk, row.transform);
                     costTxt.alignment = TextAlignmentOptions.Center;
+                    costTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                    costTxt.overflowMode = TextOverflowModes.Ellipsis;
+                    costTxt.enableAutoSizing = true;
+                    costTxt.fontSizeMin = 10.5f;
+                    costTxt.fontSizeMax = 12f;
                     costTxt.raycastTarget = false;
 
-                    TextMeshProUGUI lvTxt = view.Text("Lv", $"Lv.{entry.Proficiency}",
-                        new Rect(rowWidth - 94f, 0f, 40f, rowHeight), 12, NativeInk, row.transform);
-                    lvTxt.alignment = TextAlignmentOptions.Center;
-                    lvTxt.raycastTarget = false;
+                    if (!columns.TwoColumn)
+                    {
+                        TextMeshProUGUI lvTxt = view.Text("Lv", $"Lv.{entry.Proficiency}",
+                            new Rect(columns.LvX, 0f, columns.LvWidth, rowHeight), 12, NativeInk, row.transform);
+                        lvTxt.alignment = TextAlignmentOptions.Center;
+                        lvTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                        lvTxt.overflowMode = TextOverflowModes.Overflow;
+                        lvTxt.enableAutoSizing = true;
+                        lvTxt.fontSizeMin = 10.5f;
+                        lvTxt.fontSizeMax = 12f;
+                        lvTxt.raycastTarget = false;
 
-                    TextMeshProUGUI usesTxt = view.Text("Uses", $"{entry.Uses}次",
-                        new Rect(rowWidth - 52f, 0f, 48f, rowHeight), 12, NativeMutedInk, row.transform);
-                    usesTxt.alignment = TextAlignmentOptions.MidlineRight;
-                    usesTxt.raycastTarget = false;
+                        TextMeshProUGUI usesTxt = view.Text("Uses", $"{entry.Uses}次",
+                            new Rect(columns.UsesX, 0f, columns.UsesWidth, rowHeight), 12, NativeMutedInk, row.transform);
+                        usesTxt.alignment = TextAlignmentOptions.Center;
+                        usesTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                        usesTxt.overflowMode = TextOverflowModes.Ellipsis;
+                        usesTxt.enableAutoSizing = true;
+                        usesTxt.fontSizeMin = 10.5f;
+                        usesTxt.fontSizeMax = 12f;
+                        usesTxt.raycastTarget = false;
+                    }
 
                     AttachNativeRowHook(row.gameObject,
                         () => UpdateSkillDetail(entry.Id, lockSelection: false),
@@ -460,33 +569,190 @@ namespace Pal3.Game.Dev
 
         private void DrawNativeSkillTopVitals(NativeMenuView view, int actorId, int totalLearned, int shownCount)
         {
-#if PAL3A
-            DrawNativeHeaderPaper(view);
-#endif
             int[] cur = _progress.GetCurrentAttributes(actorId);
             int[] max = _progress.GetMaximumAttributes(actorId);
 
+#if PAL3
+            // PAL3 PropTopFrame/TopFrameRM.tga (256x119 at x=295..551) + TopFrameR interior (..565) is plain jade paper.
+            Rect titleRect = new Rect(306f, 12f, 250f, 24f);
+            Rect vitalsRect = new Rect(306f, 44f, 254f, 24f);
+            Rect countRect = new Rect(306f, 76f, 250f, 20f);
+#elif PAL3A
+            // PAL3A topframexs.tga (256x122 at x=337..593) carries stylized 精/气/神 line art.
+            // Keep the native artwork visible without an opaque paper wall; use light translucent readouts inside inner padding,
+            // leaving room on the top-right (x=524..580) for the modern "全部" filter button well clear of the tabs below.
+            Color stripTint = new Color32(232, 247, 255, 155);
+            Rect titleRect = new Rect(350f, 12f, 168f, 22f);
+            Rect vitalsRect = new Rect(350f, 48f, 230f, 24f);
+            Rect countRect = new Rect(350f, 84f, 230f, 20f);
+            DrawNativeSolidBox(view, "SkillTopTitleStrip", new Rect(348f, 11f, 172f, 24f), stripTint);
+            DrawNativeSolidBox(view, "SkillTopVitalsStrip", new Rect(348f, 47f, 234f, 26f), stripTint);
+            DrawNativeSolidBox(view, "SkillTopCountStrip", new Rect(348f, 83f, 234f, 22f), stripTint);
+#endif
+
             TextMeshProUGUI title = view.Text("SkillTopTitle",
                 $"仙术特技 · {GetNativeSkillFilterLabel(_nativeSkillFilter)}",
-                new Rect(348f, 12f, 224f, 24f), 17, NativeInk);
+                titleRect, 16, NativeInk);
             title.alignment = TextAlignmentOptions.MidlineLeft;
+            title.textWrappingMode = TextWrappingModes.NoWrap;
+            title.enableAutoSizing = true;
+            title.fontSizeMin = 12f;
+            title.fontSizeMax = 16f;
             title.raycastTarget = false;
 
             TextMeshProUGUI vitals = view.Text("SkillTopVitals",
                 $"精 {cur[0]}/{max[0]}   气 {cur[1]}/{max[1]}   神 {cur[2]}/{max[2]}",
-                new Rect(348f, 44f, 232f, 22f), 13, NativeInk);
+                vitalsRect, 13, NativeInk);
             vitals.alignment = TextAlignmentOptions.MidlineLeft;
             vitals.textWrappingMode = TextWrappingModes.NoWrap;
             vitals.enableAutoSizing = true;
-            vitals.fontSizeMin = 11;
-            vitals.fontSizeMax = 13;
+            vitals.fontSizeMin = 11f;
+            vitals.fontSizeMax = 13f;
             vitals.raycastTarget = false;
 
             TextMeshProUGUI count = view.Text("SkillTopCount",
                 $"已习得 {totalLearned} 项 · 当前显示 {shownCount} 项",
-                new Rect(348f, 74f, 228f, 20f), 12, NativeMutedInk);
+                countRect, 12, NativeMutedInk);
             count.alignment = TextAlignmentOptions.MidlineLeft;
+            count.textWrappingMode = TextWrappingModes.NoWrap;
+            count.enableAutoSizing = true;
+            count.fontSizeMin = 10.5f;
+            count.fontSizeMax = 12f;
             count.raycastTarget = false;
+        }
+
+        private static NativeSkillColumnLayout BuildNativeSkillColumns(float rowWidth, bool twoColumn)
+        {
+#if PAL3
+            // Raw PAL3 Magic_Grid.tga (332x32) baked vertical dividers at x=149, 222, 259; Skill_Grid.tga (332x32) at x=277.
+            if (twoColumn)
+            {
+                float div1 = rowWidth * (277.5f / 332f);
+                return new NativeSkillColumnLayout(
+                    twoColumn: true,
+                    nameX: 4f,
+                    nameWidth: Math.Max(40f, div1 - 6f),
+                    costX: div1 + 2f,
+                    costWidth: Math.Max(30f, rowWidth - div1 - 5f));
+            }
+
+            float p3Div1 = rowWidth * (149.5f / 332f);
+            float p3Div2 = rowWidth * (222.5f / 332f);
+            float p3Div3 = rowWidth * (259.5f / 332f);
+            return new NativeSkillColumnLayout(
+                twoColumn: false,
+                nameX: 4f,
+                nameWidth: Math.Max(40f, p3Div1 - 6f),
+                costX: p3Div1 + 2f,
+                costWidth: Math.Max(24f, p3Div2 - p3Div1 - 4f),
+                lvX: p3Div2 + 2f,
+                lvWidth: Math.Max(20f, p3Div3 - p3Div2 - 4f),
+                usesX: p3Div3 + 2f,
+                usesWidth: Math.Max(24f, rowWidth - p3Div3 - 5f));
+#elif PAL3A
+            // Raw PAL3A magic_grid.tga (289x37) baked vertical dividers at x=139, 194, 235; skill_grid.tga (289x45) at x=194.
+            if (twoColumn)
+            {
+                float div1 = rowWidth * (194.5f / 289f);
+                return new NativeSkillColumnLayout(
+                    twoColumn: true,
+                    nameX: 4f,
+                    nameWidth: Math.Max(40f, div1 - 6f),
+                    costX: div1 + 2f,
+                    costWidth: Math.Max(30f, rowWidth - div1 - 5f));
+            }
+
+            float p3aDiv1 = rowWidth * (139.5f / 289f);
+            float p3aDiv2 = rowWidth * (194.5f / 289f);
+            float p3aDiv3 = rowWidth * (235.5f / 289f);
+            return new NativeSkillColumnLayout(
+                twoColumn: false,
+                nameX: 4f,
+                nameWidth: Math.Max(40f, p3aDiv1 - 6f),
+                costX: p3aDiv1 + 2f,
+                costWidth: Math.Max(24f, p3aDiv2 - p3aDiv1 - 4f),
+                lvX: p3aDiv2 + 2f,
+                lvWidth: Math.Max(20f, p3aDiv3 - p3aDiv2 - 4f),
+                usesX: p3aDiv3 + 2f,
+                usesWidth: Math.Max(24f, rowWidth - p3aDiv3 - 5f));
+#endif
+        }
+
+        private static void SplitNativeSkillDescription(SkillInfo info, out string longDescription, out string shortEffect)
+        {
+            string raw = (info.Description ?? string.Empty).Replace("\\n", "\n").Trim();
+            int separatorIndex = raw.IndexOf('$');
+            if (separatorIndex >= 0)
+            {
+                string narrative = raw.Substring(0, separatorIndex).Trim();
+                string summary = raw.Substring(separatorIndex + 1).Replace("$", " ").Replace("\r", string.Empty).Replace("\n", " ").Trim();
+                longDescription = FormatNativeDescription(narrative);
+                shortEffect = string.IsNullOrWhiteSpace(summary)
+                    ? BuildNativeSkillShortEffectFallback(info)
+                    : summary;
+                return;
+            }
+
+            longDescription = FormatNativeDescription(raw);
+            shortEffect = BuildNativeSkillShortEffectFallback(info);
+        }
+
+        private static string BuildNativeSkillShortEffectFallback(SkillInfo info)
+        {
+            var parts = new List<string>();
+            string rangeShort = info.TargetRangeType switch
+            {
+                TargetRangeType.FirstPartySingle or TargetRangeType.EnemyPartySingle => "单",
+                TargetRangeType.FirstPartyAll or TargetRangeType.EnemyPartyAll => "全",
+                TargetRangeType.EnemyPartyOneRow => "一排",
+                TargetRangeType.EnemyPartyOneColumn => "一列",
+                _ => string.Empty,
+            };
+            if (!string.IsNullOrEmpty(rangeShort))
+            {
+                parts.Add(rangeShort);
+            }
+
+            if (info.AttributeImpacts != null)
+            {
+                void AppendImpact(ActorAttributeType attr, string label)
+                {
+                    if (!info.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact))
+                    {
+                        return;
+                    }
+
+                    if (impact.Type == AttributeImpactType.RecoverToMax)
+                    {
+                        parts.Add($"{label}回满");
+                        return;
+                    }
+
+                    if (impact.Value == 0)
+                    {
+                        return;
+                    }
+
+                    string sign = impact.Value > 0 ? "+" : string.Empty;
+                    string suffix = impact.Type == AttributeImpactType.Percentage ? "%" : string.Empty;
+                    parts.Add($"{label}{sign}{impact.Value}{suffix}");
+                }
+
+                AppendImpact(ActorAttributeType.Hp, "精");
+                AppendImpact(ActorAttributeType.Sp, "气");
+                AppendImpact(ActorAttributeType.Mp, "神");
+                AppendImpact(ActorAttributeType.Attack, "武");
+                AppendImpact(ActorAttributeType.Defense, "防");
+                AppendImpact(ActorAttributeType.Speed, "速");
+                AppendImpact(ActorAttributeType.Luck, "运");
+            }
+
+            if (parts.Count <= 1)
+            {
+                return $"{DescribeNativeSkillCategory(info)} · {DescribeNativeTargetRange(info.TargetRangeType)}";
+            }
+
+            return string.Join(" ", parts);
         }
 
         private List<(int Id, string Name, int Uses, int Proficiency, SkillInfo Info)> CollectNativeSkills(
@@ -635,12 +901,13 @@ namespace Pal3.Game.Dev
                 return "熟练度：固定";
             }
 
-            for (int i = 0; i < info.CumulativeUseThresholds.Length; i++)
+            int maximumRank = Math.Min(4, info.CumulativeUseThresholds.Length);
+            for (int rank = Math.Max(1, proficiency); rank < maximumRank; rank++)
             {
-                int threshold = info.CumulativeUseThresholds[i];
+                int threshold = info.CumulativeUseThresholds[rank];
                 if (threshold > uses)
                 {
-                    return $"距 Lv.{proficiency + 1} 还需 {threshold - uses} 次";
+                    return $"距 Lv.{rank + 1} 还需 {threshold - uses} 次";
                 }
             }
 
