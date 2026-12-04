@@ -1084,8 +1084,14 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalWeatherTransitionsAndSaveLoadPreserveWeatherState()
         {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            using var random = new Native17ProcessScope();
             yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
             using var progressAndFiles = new WeatherCheckpointIsolation();
+            using var world = new LegacyCheckpointWorldScope();
             using var clockIsolation = new ScreenEffectClockIsolation();
             var effects = Get<Effect.PostProcessing.PostProcessManager>();
             var scripts = Get<ScriptManager>();
@@ -1356,8 +1362,17 @@ namespace Pal3.Game.Tests
                 return false;
             Assert.That(profile, Is.EqualTo(MutedMusicProfile), "Unknown audio profiles must fail closed.");
             Assert.That(Application.companyName, Is.EqualTo(MutedMusicCompany));
-            Assert.That(new string[]
+            Assert.That(new[]
             {
+                nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
+                nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
+                nameof(VideoMusicNewCueNoneAndResetSupersedeTheOldMovieSnapshot),
+                nameof(VideoReentrancyOldExitCannotRetireTheSecondMovieOrConsumeItsMusicSnapshot),
+#if PAL3
+                nameof(SceneCompletionMiniGameAudioReleasesLoopsAndPreservesNewMusicCommands),
+                nameof(EncampAudioFiveRealRecoveriesShareOneDecodeAndStealOnlyTheOldestOfFourSlots),
+                nameof(EncampAudioCanceledLoadsAndStaleLoopLeasesCannotRetireTheReplacementOwner),
+#endif
             }.Contains(TestContext.CurrentContext.Test.MethodName), Is.True,
                 "Native audio initialization is restricted to the named silent resource-binding tests.");
             return true;

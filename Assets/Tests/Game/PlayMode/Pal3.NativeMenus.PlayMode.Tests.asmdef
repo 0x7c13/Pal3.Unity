@@ -3,6 +3,8 @@
     "references": [
         "Pal3.Core",
         "Pal3.Game",
+        "Pal3.MiniGames",
+        "Pal3.Battle",
         "Engine",
         "SimpleFileBrowser.Runtime",
         "Unity.InputSystem",

@@ -1,0 +1,542 @@
+﻿// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using System.Linq;
+    using Core.Command.SceCommands;
+    using Command.Extensions;
+    using Core.Primitives;
+    using Actor.Controllers;
+    using Core.Contract.Enums;
+    using Dev;
+    using Effect;
+    using Engine.Extensions;
+    using GameSystems.Inventory;
+    using GameSystems.Special;
+    using GameSystems.Team;
+    using NUnit.Framework;
+    using Scene;
+    using Scene.SceneObjects;
+    using Scene.SceneObjects.Common;
+    using Script;
+    using State;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+    using UnityEngine.InputSystem;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionBattleSuspensionKeepsSavePointHiddenAndFreezesItsClock()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            GameScene scene = Get<SceneManager>().LoadScene("m01", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var point = scene.GetAllSceneObjects().Values.OfType<SavingPointObject>().First(item => item.IsActivated);
+            var effect = point.GetGameEntity().GetComponent<SavingPointEffect>();
+            float time = (float)Field(effect, "_time");
+            var scenes = Get<SceneManager>();
+            Call(scenes, "HideCurrentScene");
+            try
+            {
+                yield return new WaitForSeconds(.2f);
+                Assert.That((float)Field(effect, "_time"), Is.EqualTo(time));
+                Assert.That(point.GetGameEntity().GetComponentsInChildren<Renderer>().All(renderer => !renderer.enabled), Is.True);
+            }
+            finally
+            {
+                Call(scenes, "ShowCurrentScene");
+            }
+            Assert.That(point.GetGameEntity().GetComponent<BoxCollider>().size, Is.EqualTo(new Vector3(2.4f, 3f, 2.4f)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionSavePointOpensAndClosesTheRealSaveMenu()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            GameScene scene = Get<SceneManager>().LoadScene("m01", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var point = scene.GetAllSceneObjects().Values.OfType<SavingPointObject>().First(item => item.IsActivated);
+            Assert.That(point.GetGameEntity().GetComponent<SavingPointEffect>(), Is.Not.Null);
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            var positioned = PositionForSavingPoint(scene, 3f, 4f);
+            point = positioned.Point;
+            var player = positioned.Player;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, point.ObjectInfo.LayerIndex));
+            Assert.That(point.IsDirectlyInteractable(0f), Is.True);
+            byte layer = point.ObjectInfo.LayerIndex;
+            point.ObjectInfo.LayerIndex = (byte)(layer + 1);
+            Assert.That(point.IsDirectlyInteractable(0f), Is.False, "Other floors must not steal the facing interaction.");
+            point.ObjectInfo.LayerIndex = layer;
+            var routine = point.InteractAsync(new InteractionContext
+            {
+                StartedByPlayer = true,
+                InitObjectId = point.ObjectInfo.Id,
+                CurrentScene = scene,
+                PlayerActorGameEntity = player
+            });
+            while (routine.MoveNext())
+                yield return routine.Current;
+            yield return null;
+            Assert.That(Get<MainMenu>().IsOpen, Is.True);
+            Assert.That(Get<SaveManager>().CanSave(), Is.True);
+            Capture(View(), "SceneCompletion-save-point");
+            Get<MainMenu>().CloseServiceMenu();
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionHammersRestOnTheNavFloorAndKeepTheirAuthoredMotionOrigin()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m24", "2");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var hammers = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>()
+                .Where(item => item.ObjectInfo.Type == SceneObjectType.ColdWeapon && item.ObjectInfo.Parameters[0] == 1).ToArray();
+            Assert.That(hammers.Length, Is.EqualTo(5));
+            foreach (var hammer in hammers)
+            {
+                var entity = hammer.GetGameEntity();
+                var motion = entity.GetComponent<SceneDamageTrapController>();
+                Vector3 authored = hammer.ObjectInfo.GameBoxPosition.ToUnityPosition();
+                Assert.That(scene.GetTilemap().TryGetTile(authored, hammer.ObjectInfo.LayerIndex, out var tile), Is.True);
+                float ground = tile.GameBoxYPosition.ToUnityYPosition();
+                Assert.That(entity.Transform.Position.y, Is.EqualTo(ground).Within(.0001f));
+                Assert.That((Vector3)Field(motion, "_origin"), Is.EqualTo(authored));
+                Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.False);
+                hammer.ObjectInfo.SwitchState = 1;
+                motion.RefreshBlocking();
+                typeof(SceneDamageTrapController).GetField("_elapsed", Members).SetValue(motion, -Mathf.PI / 2f);
+                yield return null;
+                Assert.That(entity.Transform.Position.y, Is.GreaterThanOrEqualTo(ground));
+                Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.True);
+                entity.Transform.Position = authored + Vector3.up * 10f;
+                hammer.ObjectInfo.SwitchState = 0;
+                motion.RefreshBlocking();
+                Assert.That(entity.Transform.Position.y, Is.EqualTo(ground).Within(.0001f));
+                Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.False);
+                Assert.That((Vector3)Field(motion, "_origin"), Is.EqualTo(authored));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionFallingTrapStartsHiddenRunsItsScriptAndCannotRespawnConsumed()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m22", "3");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var trap = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>().First(item =>
+                item.IsActivated && item.ObjectInfo.Type == SceneObjectType.FallableWeapon &&
+                item.ObjectInfo.ScriptId == 503);
+            Assert.That(trap.GetGameEntity().GetComponentsInChildren<Renderer>().All(renderer => !renderer.enabled), Is.True);
+            trap.GetGameEntity().GetComponent<SceneDamageTrapController>().TryStart();
+            Assert.That(Get<ScriptManager>().GetNumberOfRunningScripts(), Is.Positive);
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("m22", "3", trap.ObjectInfo.Id, out var saved), Is.True);
+            Assert.That(saved.IsActivated, Is.False);
+            int id = trap.ObjectInfo.Id;
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<SceneManager>().LoadScene("m22", "3");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneObject(id).IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionWishPoolChargesOnceAndPermanentlyRewardsJingTian()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4900 });
+            Get<InventoryManager>().Execute(new InventoryAddMoneyCommand(100));
+            int money = Get<InventoryManager>().GetTotalMoney();
+            int speed = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed];
+            crafting.OpenWishPool();
+            yield return null;
+            ButtonFor("投入 100 文").onClick.Invoke();
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100));
+            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
+            Capture(View(), "SceneCompletion-wish-reward");
+            ButtonFor("速增加 2").onClick.Invoke();
+            Assert.That(Get<MainMenu>().IsOpen, Is.False);
+            Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(speed + 2));
+            crafting.OpenWishPool();
+            Assert.That(Get<MainMenu>().IsOpen, Is.False);
+            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionWishPoolShowsTheOriginalFairyAndReleasesItOnCancelAndClaim()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("q02", "n05");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            var pool = scene.GetAllSceneObjects().Values.OfType<WishPoolObject>().Single();
+            var actor = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, pool.ObjectInfo.LayerIndex));
+            actor.Transform.Position = pool.GetRendererBounds().center + Vector3.right * 3f;
+            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+            var crafting = Get<CraftingManager>();
+            crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4900 });
+            Get<InventoryManager>().Execute(new InventoryAddMoneyCommand(100));
+            int money = Get<InventoryManager>().GetTotalMoney();
+            int actors = scene.GetAllActors().Count;
+            yield return pool.InteractAsync(new InteractionContext
+            {
+                CurrentScene = scene,
+                PlayerActorGameEntity = actor,
+                InitObjectId = pool.ObjectInfo.Id,
+                StartedByPlayer = true
+            });
+            Assert.That(Get<MainMenu>().IsServiceMenuOpen, Is.True);
+            yield return Activate(ButtonFor("投入 100 文"), "pad");
+            yield return null;
+            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
+            var fairy = GameObject.Find("Wish pool fairy 368");
+            Assert.That(fairy, Is.Not.Null);
+            Assert.That(Vector3.Distance(fairy.transform.position,
+                new GameBoxVector3(-5.19f, -29.88f, 27.82f).ToUnityPosition()), Is.LessThan(.0001f));
+            Assert.That(fairy.GetComponent<ActorActionController>(), Is.Not.Null);
+            Assert.That(fairy.GetComponentsInChildren<Collider>(), Is.Empty);
+            Assert.That(scene.GetAllActors().Count, Is.EqualTo(actors), "The fairy is detached from story actors and save data.");
+            foreach (var choice in View().Selectables.OfType<UnityEngine.UI.Button>())
+            {
+                var label = choice.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+                label.ForceMeshUpdate();
+                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True,
+                    "Native 20-pixel rows must render their choice labels: " + label.text);
+            }
+            var renderers = fairy.GetComponentsInChildren<Renderer>();
+            Assert.That(renderers, Is.Not.Empty);
+            var camera = Camera.main;
+            var cameraData = camera.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            bool postProcessing = cameraData.renderPostProcessing;
+            Vector3 oldPosition = camera.transform.position;
+            Quaternion oldRotation = camera.transform.rotation;
+            try
+            {
+                // Overlay UI normally renders after depth of field. The capture helper
+                // temporarily uses a camera canvas, so avoid blurring its choice labels.
+                cameraData.renderPostProcessing = false;
+                Capture(View(), "WishPool-native-choice");
+                var bounds = renderers[0].bounds;
+                camera.transform.position = bounds.center + new Vector3(6, 5, -8);
+                camera.transform.LookAt(bounds.center);
+                var shown = ScreenEffectsPlayTests.CaptureCamera(camera, "WishPool-fairy");
+                foreach (var renderer in renderers)
+                    renderer.enabled = false;
+                var hidden = ScreenEffectsPlayTests.CaptureCamera(camera, "WishPool-without-fairy");
+                Assert.That(shown.Where((pixel, index) => !pixel.Equals(hidden[index])).Count(), Is.GreaterThan(30),
+                    "The original 368 model must contribute visible GPU pixels.");
+                foreach (var renderer in renderers)
+                    renderer.enabled = true;
+            }
+            finally
+            {
+                camera.transform.SetPositionAndRotation(oldPosition, oldRotation);
+                cameraData.renderPostProcessing = postProcessing;
+            }
+            Get<MainMenu>().HideMenu();
+            yield return null;
+            Assert.That(fairy == null, Is.True);
+            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.False);
+            crafting.OpenWishPool(pool, actor);
+            yield return null;
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100), "Reopening a pending reward cannot charge another donation.");
+            fairy = GameObject.Find("Wish pool fairy 368");
+            Assert.That(fairy, Is.Not.Null);
+            int luck = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Luck];
+            // Each scenario owns its synthetic device; other cases may have left
+            // a reused touch ID in the UI module's pointer state.
+            var touch = InputSystem.AddDevice<Touchscreen>();
+            try
+            {
+                yield return null;
+                yield return Activate(ButtonFor("运增加 2"), "touch");
+                yield return Wait(() => crafting.Capture().WishPoolRewardClaimed, "touch reward selection");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(touch);
+            }
+            yield return null;
+            Assert.That(fairy == null, Is.True);
+            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.True);
+            Assert.That(pool.IsActivated, Is.False);
+            Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Luck], Is.EqualTo(luck + 2));
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("q02", "n05", pool.ObjectInfo.Id, out var saved), Is.True);
+            Assert.That(saved.IsActivated, Is.False);
+            Assert.That(Get<MainMenu>().IsOpen, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionOrdinaryWishDonationAndInsufficientMoneyReturnToGameplay()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var inventory = Get<InventoryManager>();
+            var menu = Get<MainMenu>();
+            crafting.Restore(new SpecialGameplayState());
+            inventory.RestoreInventory(100, new());
+            crafting.OpenWishPool();
+            yield return null;
+            yield return Activate(ButtonFor("投入 1 文"), "pad");
+            Assert.That(menu.IsOpen, Is.False);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(99));
+            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(1));
+            inventory.RestoreInventory(0, new());
+            crafting.OpenWishPool();
+            yield return null;
+            var touch = InputSystem.AddDevice<Touchscreen>();
+            try
+            {
+                yield return null;
+                yield return Activate(ButtonFor("投入 100 文"), "touch");
+                yield return Wait(() => !menu.IsOpen, "insufficient donation closes after touch");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(touch);
+            }
+            Assert.That(menu.IsOpen, Is.False);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(inventory.GetTotalMoney(), Is.Zero);
+            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(1));
+            Assert.That(Field(crafting, "_wishPresentation"), Is.Null);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionPendingWishFairyIsReleasedOnSceneLeaveAndReset()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var scenes = Get<SceneManager>();
+            foreach (bool reset in new[] { false, true })
+            {
+                GameScene scene = scenes.LoadScene("q02", "n05");
+                Call(Get<ScriptManager>(), "ClearScripts");
+                var pool = scene.GetAllSceneObjects().Values.OfType<WishPoolObject>().Single();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                crafting.Restore(new SpecialGameplayState { WishPoolMoney = 5000 });
+                crafting.OpenWishPool(pool, scene.GetActorGameEntity(0));
+                var fairy = GameObject.Find("Wish pool fairy 368");
+                Assert.That(fairy, Is.Not.Null);
+                if (reset)
+                    Pal3.Instance.Execute(new ResetGameStateCommand());
+                else
+                    scenes.LoadScene("m09", "1");
+                Call(Get<ScriptManager>(), "ClearScripts");
+                yield return null;
+                Assert.That(fairy == null, Is.True);
+                Assert.That(Get<MainMenu>().IsServiceMenuOpen, Is.False);
+                Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.False);
+                Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(reset ? 0 : 5000));
+                Assert.That(Field(crafting, "_wishPresentation"), Is.Null);
+                Assert.That(Field(crafting, "_wishPool"), Is.Null);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(30000)]
+        public IEnumerator SceneCompletionPoisonFogBlocksAndPersistsItsClearedState()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "2");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            var fog = scene.GetAllSceneObjects().Values.OfType<SpecialSwitchObject>().First(item =>
+                item.GraphicsEffectType == Core.Contract.Enums.GraphicsEffectType.PoisonFog && item.IsActivated);
+            Assert.That(fog.GetGameEntity().GetComponent<BoxCollider>(), Is.Not.Null);
+            Assert.That(fog.GetGameEntity().GetComponent<BoxCollider>().size, Is.EqualTo(new Vector3(3f, 2.4f, 2.4f)),
+                "gbOBBox xlen/ylen/zlen are full dimensions, converted from 20 original units per metre.");
+            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+            yield return new WaitForSeconds(2);
+            Assert.That(fog.GetGameEntity().GetComponentsInChildren<ParticleSystem>().Sum(system => system.particleCount), Is.Positive);
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+            var actor = scene.GetActorGameEntity(1);
+            yield return fog.InteractAsync(new InteractionContext
+            {
+                CurrentScene = scene,
+                PlayerActorGameEntity = actor,
+                InitObjectId = fog.ObjectInfo.Id,
+                StartedByPlayer = true
+            });
+            Assert.That(fog.IsActivated, Is.False);
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("m09", "2", fog.ObjectInfo.Id, out var saved), Is.True);
+            Assert.That(saved.IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionTrapCollisionDamagesThePartyWithOneSharedCooldown()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "1");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var arrow = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>().First();
+            var trap = arrow.GetGameEntity().GetComponent<SceneDamageTrapController>();
+            var projectile = (GameObject)arrow.GetGameEntity().FindChild("Trap arrow").NativeObject;
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, arrow.ObjectInfo.LayerIndex));
+            var actor = scene.GetActorGameEntity(0);
+            var body = actor.GetComponent<CapsuleCollider>();
+            var box = projectile.GetComponent<BoxCollider>();
+            trap.TryStart();
+            actor.Transform.Position = projectile.transform.TransformPoint(box.center) - actor.Transform.Rotation * body.center;
+            Physics.SyncTransforms();
+            var progress = Get<PlayerProgressManager>();
+            int[] members = Get<TeamManager>().GetActorsInTeam().Select(id => (int)id).ToArray();
+            var before = members.ToDictionary(id => id, id => progress.GetCurrentAttributes(id)[0]);
+            Assert.That((bool)Call(trap, "TryHurt", projectile.transform.position, 5, true), Is.True);
+            foreach (int id in members)
+                Assert.That(progress.GetCurrentAttributes(id)[0], Is.EqualTo(SceneDamageTrapController.RemainingHp(
+                    before[id], progress.GetMaximumAttributes(id)[0], 5)));
+            Assert.That((bool)Call(trap, "TryHurt", projectile.transform.position, 5, true), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(20000)]
+        public IEnumerator SceneCompletionArrowRepeatsWhileThePlayerStaysInsideItsTrigger()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "1");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var arrow = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>().First();
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, arrow.ObjectInfo.LayerIndex));
+            var rect = arrow.ObjectInfo.TileMapTriggerRect;
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, (rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2));
+            var trap = arrow.GetGameEntity().GetComponent<SceneDamageTrapController>();
+            trap.TryStart();
+            yield return new WaitForSeconds(5.5f);
+            Assert.That((float)Field(trap, "_flightTime"), Is.LessThan(1f), "A second arrow must fire without leaving the trigger.");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator SceneCompletionCarrierStopsAtAnIntermediateDockAndReboardsInReverse()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m23", "5");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            var carrier = (MovableCarrierObject)scene.GetSceneObject(1);
+            var path = carrier.ObjectInfo.Path;
+            var points = path.GameBoxWaypoints.Take(path.NumberOfWaypoints).Select(point => point.ToUnityPosition()).ToArray();
+            int dock = -1;
+            for (int i = 1; i < points.Length; i++)
+            {
+                Vector3 heading = points[i] - points[i - 1];
+                heading.y = 0f;
+                if (scene.GetTilemap().TryGetTile(points[i] + heading.normalized * 7.2f,
+                    carrier.ObjectInfo.LayerIndex, out var tile) && tile.IsWalkable())
+                {
+                    dock = i;
+                    break;
+                }
+            }
+            Assert.That(dock, Is.GreaterThan(0).And.LessThan(points.Length - 1));
+            var actor = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, carrier.ObjectInfo.LayerIndex));
+            typeof(MovableCarrierObject).GetField("_isInteractionInProgress", Members).SetValue(carrier, true);
+            var platform = carrier.GetGameEntity().GetComponent<StandingPlatformController>();
+            actor.Transform.Position = new Vector3(points[0].x, platform.GetPlatformHeight(), points[0].z);
+            var ctx = new InteractionContext
+            {
+                CurrentScene = scene,
+                PlayerActorGameEntity = actor,
+                InitObjectId = carrier.ObjectInfo.Id,
+                StartedByPlayer = true
+            };
+            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+            yield return carrier.InteractAsync(ctx);
+            Assert.That(Vector3.Distance(carrier.GetGameEntity().Transform.Position, points[dock]), Is.LessThan(.05f));
+            Vector3 incoming = points[dock] - points[dock - 1];
+            incoming.y = 0f;
+            Assert.That(MovableCarrierObject.CarrierDirection(points, dock,
+                carrier.GetGameEntity().Transform.Position - actor.Transform.Position), Is.EqualTo(-1));
+            typeof(MovableCarrierObject).GetField("_isInteractionInProgress", Members).SetValue(carrier, true);
+            yield return carrier.InteractAsync(ctx);
+            Assert.That(Vector3.Distance(carrier.GetGameEntity().Transform.Position, points[0]), Is.LessThan(.05f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionMiniGameAudioReleasesLoopsAndPreservesNewMusicCommands()
+        {
+            yield return BootAndEnter();
+            var audio = Get<Audio.AudioManager>();
+            audio.Execute(new PlayScriptMusicCommand("NONE", -1));
+            var music = audio.BeginMiniGameMusic("PI23");
+            Assert.That(audio.GetCurrentScriptMusic(), Is.EqualTo("NONE"));
+            Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo("PI23"));
+            music.Dispose();
+            Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(string.Empty));
+            music = audio.BeginMiniGameMusic("PI24");
+            audio.Execute(new PlayScriptMusicCommand("PI01", -1));
+            music.Dispose();
+            Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo("PI01"));
+            var loop = audio.BeginMiniGameSound("wa039");
+            try
+            {
+                yield return Wait(() => Native2DBindings(audio).Any(play => play != null && (string)Field(play, "Name") == "wa039"), "the actual minigame loop binds before lease disposal");
+                object playback = Native2DBindings(audio).Single(play => play != null && (string)Field(play, "Name") == "wa039");
+                object policy = Field(audio, "_native2DSoundPolicy");
+                Assert.That(Call(policy, "IsPlaying", playback), Is.True);
+                Assert.That(((AudioSource[])Field(audio, "_native2DSoundSources")).Count(source => source != null), Is.LessThanOrEqualTo(4));
+                loop.Dispose();
+                loop.Dispose();
+                Assert.That(Call(policy, "IsPlaying", playback), Is.False);
+            }
+            finally
+            {
+                loop.Dispose();
+            }
+            yield return null;
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionOriginalTrapModelsLoadAndArrowLeavesItsLauncherBehind()
+        {
+            yield return BootAndEnter();
+            foreach (var address in new[] { ("m09", "1"), ("m09", "2"), ("m08", "1a"), ("m08", "1b"),
+                ("m22", "3"), ("m22", "4"), ("m24", "1"), ("m24", "2") })
+            {
+                GameScene scene = Get<SceneManager>().LoadScene(address.Item1, address.Item2);
+                Call(Get<ScriptManager>(), "ClearScripts");
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                var traps = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>().Where(item => item.IsActivated).ToArray();
+                Assert.That(traps, Is.Not.Empty, address.ToString());
+                foreach (var trap in traps)
+                    Assert.That(trap.GetGameEntity().GetComponent<SceneDamageTrapController>(), Is.Not.Null);
+                if (address.Item1 != "m09")
+                    continue;
+                DamageTrapObject arrow = traps[0];
+                Vector3 origin = arrow.GetGameEntity().Transform.Position;
+                var projectile = (GameObject)arrow.GetGameEntity().FindChild("Trap arrow").NativeObject;
+                arrow.GetGameEntity().GetComponent<SceneDamageTrapController>().TryStart();
+                Assert.That(projectile.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.True);
+                yield return new WaitForSeconds(.1f);
+                Assert.That(arrow.GetGameEntity().Transform.Position, Is.EqualTo(origin));
+                Assert.That(Vector3.Distance(projectile.transform.position, origin), Is.GreaterThan(.1f));
+            }
+        }
+#endif
+    }
+}

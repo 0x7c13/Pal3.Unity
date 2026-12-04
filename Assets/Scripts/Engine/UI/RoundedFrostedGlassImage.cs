@@ -32,6 +32,9 @@ namespace Engine.UI
         [SerializeField] public Color multiplyTintColor = Color.white;
 
         private Material _material;
+#if UNITY_EDITOR
+        private int _editorValidateScheduled;
+#endif
 
         [HideInInspector, SerializeField] private MaskableGraphic image;
 
@@ -72,9 +75,45 @@ namespace Engine.UI
 
         private void OnValidate()
         {
+#if UNITY_EDITOR
+            if (System.Threading.Interlocked.Exchange(ref _editorValidateScheduled, 1) == 0)
+            {
+                UnityEditor.EditorApplication.delayCall += DeferredEditorValidate;
+            }
+#else
+            Init();
+            UpdateLayout();
+#endif
+        }
+
+#if UNITY_EDITOR
+        private void DeferredEditorValidate()
+        {
+            System.Threading.Interlocked.Exchange(ref _editorValidateScheduled, 0);
+            if (this == null)
+            {
+                return;
+            }
+
+            if (UnityEditor.EditorApplication.isUpdating || UnityEditor.EditorApplication.isCompiling)
+            {
+                if (System.Threading.Interlocked.Exchange(ref _editorValidateScheduled, 1) == 0)
+                {
+                    UnityEditor.EditorApplication.delayCall += DeferredEditorValidate;
+                }
+
+                return;
+            }
+
+            if (UnityEditor.PrefabUtility.IsPartOfPrefabAsset(this))
+            {
+                return;
+            }
+
             Init();
             UpdateLayout();
         }
+#endif
 
         private void OnEnable()
         {
