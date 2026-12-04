@@ -12,7 +12,7 @@ namespace Pal3.BattleEditor
     public readonly struct BattleHudCanvas : IDisposable
     {
         private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color, bool Tight, bool Wrap, TextAnchor? Alignment), GUIStyle> Labels = new();
-        private static readonly Color VitalOutlineColor = new(0.03f, 0.04f, 0.06f, 0.85f);
+        private static readonly Color VitalOutlineColor = new(0.03f, 0.04f, 0.06f, 0.45f);
         private static readonly Vector2[] VitalOutlineDirections =
         {
             new(-1f, -1f),
