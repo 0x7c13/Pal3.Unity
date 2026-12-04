@@ -570,7 +570,7 @@ namespace Pal3.Game.Dev
             if (outcome == SaveSlotStore.DeleteOutcome.SlotChanged)
             {
                 SaveManager.SaveSlotCardData latest = _saveManager.GetSlotCardData(slot);
-                if (latest.Readable && latest.Revision.CanVerify)
+                if (latest.Readable && !latest.CompletionSave && latest.Revision.CanVerify)
                 {
                     Pal3.Instance.Execute(new UIDisplayNoteCommand("存档位已变化，请重新确认"));
                     NativeConfirm(
@@ -581,7 +581,9 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                string changedMessage = !latest.Revision.Occupied
+                string changedMessage = latest.CompletionSave
+                    ? "通关档供新游戏继承，无法删除"
+                    : !latest.Revision.Occupied
                     ? "存档位已为空"
                     : !latest.Revision.CanVerify
                         ? "无法核对存档，删除失败"
@@ -610,18 +612,40 @@ namespace Pal3.Game.Dev
         {
             Transform parent = button.transform;
             bool isAuto = card.Slot == SaveManager.AutoSaveSlotIndex;
-            string slotLabel = isAuto ? "自动" : card.Slot.ToString("00", CultureInfo.InvariantCulture);
+            bool isThreeDigits = !isAuto && card.Slot >= 100;
+            string slotLabel = isAuto ? "自\n动" : card.Slot.ToString("00", CultureInfo.InvariantCulture);
 
 #if PAL3
+            // PAL3 Note0.tga (609x92, 1:1) vertical slot plaque interior spans x=35..52 (center 43.5), y=32..58 (center 45.0).
+            Rect numberRect = isAuto
+                ? new Rect(34.5f, 30f, 18f, 30f)
+                : new Rect(33.5f, 32f, 20f, 26f);
             TextMeshProUGUI numberText = _nativeView.Text(
                 "SlotNumber",
                 slotLabel,
-                new Rect(16f, 30f, 44f, 28f),
-                isAuto ? 15 : 20,
+                numberRect,
+                isAuto ? 12 : isThreeDigits ? 12 : 14,
                 enabled ? NativeLight : NativeSaveMuted,
                 parent);
             numberText.alignment = TextAlignmentOptions.Center;
-            numberText.overflowMode = TextOverflowModes.Truncate;
+            numberText.overflowMode = TextOverflowModes.Overflow;
+            numberText.enableAutoSizing = true;
+            numberText.fontSizeMin = 11.5f;
+            numberText.fontSizeMax = isAuto ? 12.5f : isThreeDigits ? 12.5f : 15f;
+            numberText.margin = Vector4.zero;
+            numberText.raycastTarget = false;
+            if (isAuto)
+            {
+                numberText.lineSpacing = -12f;
+            }
+            else
+            {
+                numberText.textWrappingMode = TextWrappingModes.NoWrap;
+                if (isThreeDigits)
+                {
+                    numberText.characterSpacing = -6f;
+                }
+            }
 
             _nativeView.Picture(
                 SystemArt + (mode == NativeSaveMode.Save ? "cc.tga" : "dq.tga"),
@@ -642,24 +666,24 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            bool screenshot = _nativeView.Screenshot(card.Screenshot, new Rect(96f, 14f, 64f, 64f), parent) != null;
+            NativeSaveScreenshot(card.Screenshot, new Rect(490f, 12f, 93f, 69f), parent);
             List<NativeSavePortraitSlot> portraits = AddSavedPartyPortraits(
                 parent,
                 card.Party,
-                startX: screenshot ? 168f : 96f,
-                stepX: screenshot ? 42f : 56f,
+                startX: 104f,
+                stepX: card.Party.Length > 4 ? 40f : 50f,
                 portraitY: 8f,
-                portraitWidth: screenshot ? 40f : 52f,
+                portraitWidth: card.Party.Length > 4 ? 38f : 48f,
                 portraitHeight: 56f,
                 levelY: 66f,
                 levelHeight: 20f,
-                levelFontSize: screenshot ? 11 : 13);
+                levelFontSize: card.Party.Length > 4 ? 11 : 12);
 
             string locationLabel = card.RecoveredBackup ? $"{card.Location} [备份]" : card.Location;
             TextMeshProUGUI locationText = _nativeView.Text(
                 "Location",
                 locationLabel,
-                new Rect(384f, 10f, 211f, 24f),
+                new Rect(312f, 53f, 166f, 25f),
                 16,
                 NativeLight,
                 parent);
@@ -669,7 +693,7 @@ namespace Pal3.Game.Dev
             TextMeshProUGUI moneyText = _nativeView.Text(
                 "Money",
                 $"金钱 {card.Money.ToString("N0", CultureInfo.InvariantCulture)}",
-                new Rect(384f, 36f, 211f, 22f),
+                new Rect(312f, 30f, 166f, 22f),
                 15,
                 NativeSaveCyan,
                 parent);
@@ -679,22 +703,43 @@ namespace Pal3.Game.Dev
             TextMeshProUGUI dateText = _nativeView.Text(
                 "SavedDate",
                 card.Modified.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture),
-                new Rect(384f, 60f, 211f, 22f),
+                new Rect(312f, 7f, 166f, 22f),
                 14,
                 NativeSaveSubtle,
                 parent);
             dateText.alignment = TextAlignmentOptions.MidlineLeft;
             dateText.overflowMode = TextOverflowModes.Truncate;
 #elif PAL3A
+            // PAL3A communal/note0.tga (597x89, 1:1) left vertical slot plaque interior spans x=3..20 (center 11.5), y=15..64 (center 39.5).
+            Rect numberRect = isAuto
+                ? new Rect(2.5f, 16f, 18f, 47f)
+                : new Rect(1.5f, 24f, 20f, 31f);
             TextMeshProUGUI numberText = _nativeView.Text(
                 "SlotNumber",
                 slotLabel,
-                new Rect(14f, 26f, 44f, 34f),
-                isAuto ? 15 : card.Slot >= 100 ? 17 : 19,
+                numberRect,
+                isAuto ? 13 : isThreeDigits ? 12 : 14,
                 enabled ? NativeLight : NativeSaveMuted,
                 parent);
             numberText.alignment = TextAlignmentOptions.Center;
-            numberText.overflowMode = TextOverflowModes.Truncate;
+            numberText.overflowMode = TextOverflowModes.Overflow;
+            numberText.enableAutoSizing = true;
+            numberText.fontSizeMin = 11.5f;
+            numberText.fontSizeMax = isAuto ? 14f : isThreeDigits ? 12.5f : 15f;
+            numberText.margin = Vector4.zero;
+            numberText.raycastTarget = false;
+            if (isAuto)
+            {
+                numberText.lineSpacing = -4f;
+            }
+            else
+            {
+                numberText.textWrappingMode = TextWrappingModes.NoWrap;
+                if (isThreeDigits)
+                {
+                    numberText.characterSpacing = -6f;
+                }
+            }
 
             if (!card.Readable)
             {
@@ -709,7 +754,7 @@ namespace Pal3.Game.Dev
                 statusText.overflowMode = TextOverflowModes.Truncate;
 
                 string rightStatus = !card.Revision.Occupied
-                    ? (mode == NativeSaveMode.Save ? "可储存" : "空")
+                    ? (mode == NativeSaveMode.Save ? (enabled ? "可储存" : "不可储存") : "空")
                     : "已保护";
                 TextMeshProUGUI badgeText = _nativeView.Text(
                     "SlotBadge",
@@ -723,58 +768,48 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            bool screenshot = _nativeView.Screenshot(card.Screenshot, new Rect(62f, 12f, 64f, 64f), parent) != null;
+            NativeSaveScreenshot(card.Screenshot, new Rect(488f, 12f, 100f, 66f), parent);
             List<NativeSavePortraitSlot> portraits = AddSavedPartyPortraits(
                 parent,
                 card.Party,
-                startX: screenshot ? 132f : 62f,
-                stepX: screenshot ? 40f : 54f,
+                startX: 32f,
+                stepX: 52f,
                 portraitY: 8f,
-                portraitWidth: screenshot ? 38f : 50f,
+                portraitWidth: 50f,
                 portraitHeight: 54f,
                 levelY: 63f,
                 levelHeight: 18f,
-                levelFontSize: screenshot ? 11 : 12);
+                levelFontSize: 12);
 
-            TextMeshProUGUI locationText = _nativeView.Text(
-                "Location",
-                card.Location,
-                new Rect(338f, 14f, 134f, 28f),
-                15,
-                NativeLight,
+            TextMeshProUGUI dateText = _nativeView.Text(
+                "SavedDate",
+                card.Modified.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture),
+                new Rect(338f, 7f, 140f, 20f),
+                12,
+                NativeSaveSubtle,
                 parent);
-            locationText.alignment = TextAlignmentOptions.MidlineLeft;
-            locationText.overflowMode = TextOverflowModes.Truncate;
+            dateText.alignment = TextAlignmentOptions.MidlineLeft;
+            dateText.overflowMode = TextOverflowModes.Truncate;
 
             TextMeshProUGUI moneyText = _nativeView.Text(
                 "Money",
                 $"金钱 {card.Money.ToString("N0", CultureInfo.InvariantCulture)}",
-                new Rect(338f, 46f, 134f, 24f),
+                new Rect(338f, 27f, 140f, 20f),
                 14,
                 NativeSaveCyan,
                 parent);
             moneyText.alignment = TextAlignmentOptions.MidlineLeft;
             moneyText.overflowMode = TextOverflowModes.Truncate;
 
-            TextMeshProUGUI dateText = _nativeView.Text(
-                "SavedDate",
-                card.Modified.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture),
-                new Rect(488f, 12f, 100f, 22f),
-                12,
+            TextMeshProUGUI locationText = _nativeView.Text(
+                "Location",
+                card.Location,
+                new Rect(338f, 47f, 140f, 20f),
+                14,
                 NativeLight,
                 parent);
-            dateText.alignment = TextAlignmentOptions.Center;
-            dateText.overflowMode = TextOverflowModes.Truncate;
-
-            TextMeshProUGUI timeText = _nativeView.Text(
-                "SavedTime",
-                card.Modified.ToString("HH:mm", CultureInfo.InvariantCulture),
-                new Rect(488f, 35f, 100f, 22f),
-                13,
-                NativeSaveCyan,
-                parent);
-            timeText.alignment = TextAlignmentOptions.Center;
-            timeText.overflowMode = TextOverflowModes.Truncate;
+            locationText.alignment = TextAlignmentOptions.MidlineLeft;
+            locationText.overflowMode = TextOverflowModes.Truncate;
 
             string modeTag = card.CompletionSave ? "通关继承" : mode == NativeSaveMode.Save && !enabled ? "不可储存" : card.RecoveredBackup
                 ? "备份恢复"
@@ -787,11 +822,11 @@ namespace Pal3.Game.Dev
             TextMeshProUGUI tagText = _nativeView.Text(
                 "ModeTag",
                 modeTag,
-                new Rect(488f, 58f, 100f, 20f),
+                new Rect(338f, 67f, 140f, 17f),
                 12,
                 card.RecoveredBackup || mode == NativeSaveMode.Delete ? NativeSaveWarning : NativeSaveBadge,
                 parent);
-            tagText.alignment = TextAlignmentOptions.Center;
+            tagText.alignment = TextAlignmentOptions.MidlineLeft;
             tagText.overflowMode = TextOverflowModes.Truncate;
 #endif
 
@@ -806,6 +841,15 @@ namespace Pal3.Game.Dev
 #endif
                 highlight.Configure(portraits.ToArray(), selected);
             }
+        }
+
+        private void NativeSaveScreenshot(byte[] bytes, Rect bounds, Transform parent)
+        {
+            if (_nativeView.Screenshot(bytes, bounds, parent) != null)
+                return;
+            var text = _nativeView.Text("Missing screenshot", "暂无截图", bounds, 12, NativeSaveSubtle, parent);
+            text.alignment = TextAlignmentOptions.Center;
+            text.margin = new Vector4(4, 4, 4, 4);
         }
 
         private List<NativeSavePortraitSlot> AddSavedPartyPortraits(

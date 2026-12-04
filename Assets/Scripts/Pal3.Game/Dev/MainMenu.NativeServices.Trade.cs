@@ -190,11 +190,11 @@ namespace Pal3.Game.Dev
 #if PAL3
             float headerY = listFrame.y + 11f;
             float scrollTop = listFrame.y + 38f;
-            float scrollBottomInset = 14f;
+            float scrollBottomInset = Mathf.Ceil(listFrame.height * 30f / 394f) + 3f;
 #elif PAL3A
             float headerY = listFrame.y + Mathf.Round(listFrame.height * 0.08f);
             float scrollTop = headerY + 24f;
-            float scrollBottomInset = 16f;
+            float scrollBottomInset = Mathf.Ceil(listFrame.height * 32f / 418f) + 3f;
 #endif
             _nativeView.Text("Col name", "名称", new Rect(listFrame.x + 24, headerY, 146, 24), 15, NativeInk);
             _nativeView.Text("Col price", model.Purchase ? "价格" : "售价",

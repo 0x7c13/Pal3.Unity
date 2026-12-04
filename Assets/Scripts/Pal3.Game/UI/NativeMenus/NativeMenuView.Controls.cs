@@ -236,7 +236,7 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 button.onClick.AddListener(() =>
                 {
-                    if (!_disposed && button != null && button.interactable && button.gameObject.activeInHierarchy)
+                    if (CanActivateControl(button))
                     {
                         clicked();
                     }
@@ -332,7 +332,7 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 button.onClick.AddListener(() =>
                 {
-                    if (!_disposed && button != null && button.interactable && button.gameObject.activeInHierarchy)
+                    if (CanActivateControl(button))
                     {
                         clicked();
                     }
@@ -515,7 +515,7 @@ namespace Pal3.Game.UI.NativeMenus
             handleImage.color = thumbNormal != null ? Color.white : FallbackFillColor;
             handleImage.raycastTarget = true;
 
-            Slider slider = rootRect.gameObject.AddComponent<Slider>();
+            NativeMenuSlider slider = rootRect.gameObject.AddComponent<NativeMenuSlider>();
             slider.minValue = minimum;
             slider.maxValue = maximum;
             slider.wholeNumbers = wholeNumbers;
@@ -523,6 +523,7 @@ namespace Pal3.Game.UI.NativeMenus
             slider.fillRect = fillRect;
             slider.handleRect = handleRect;
             slider.targetGraphic = handleImage;
+            slider.CanAcceptInput = () => CanActivateControl(slider);
 
             if (thumbNormal != null && (thumbHover != null || thumbPressed != null))
             {
@@ -534,16 +535,21 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             slider.SetValueWithoutNotify(Mathf.Clamp(value, minimum, maximum));
-            if (changed != null)
+            slider.onValueChanged.AddListener(next =>
             {
-                slider.onValueChanged.AddListener(next =>
+                if (!CanActivateControl(slider))
                 {
-                    if (!_disposed && slider != null && slider.interactable && slider.gameObject.activeInHierarchy)
+                    if (slider != null)
                     {
-                        changed(next);
+                        slider.RollbackToAcceptedValue();
                     }
-                });
-            }
+
+                    return;
+                }
+
+                slider.CommitAcceptedValue();
+                changed?.Invoke(next);
+            });
 
             AttachControl(slider, label);
             return slider;
@@ -677,7 +683,13 @@ namespace Pal3.Game.UI.NativeMenus
                 ConfigureTintTransition(button, normal != null);
             }
 
-            button.onClick.AddListener(() => clicked());
+            button.onClick.AddListener(() =>
+            {
+                if (CanActivateControl(button))
+                {
+                    clicked();
+                }
+            });
             return button;
         }
 
@@ -909,7 +921,7 @@ namespace Pal3.Game.UI.NativeMenus
         }
     }
 
-    internal sealed class NativeMenuControl : MonoBehaviour, ISelectHandler, IDeselectHandler
+    internal sealed class NativeMenuControl : MonoBehaviour, ISelectHandler, IDeselectHandler, IPointerEnterHandler, IPointerMoveHandler
     {
         internal string Label
         {
@@ -946,6 +958,10 @@ namespace Pal3.Game.UI.NativeMenus
             View?.HandleControlSelected(this, eventData);
         }
 
+        public void OnPointerEnter(PointerEventData eventData) => View?.HandleMouseHover(this, eventData);
+
+        public void OnPointerMove(PointerEventData eventData) => View?.HandleMouseHover(this, eventData);
+
         public void OnDeselect(BaseEventData eventData)
         {
             if (FocusVisual != null)
@@ -970,6 +986,67 @@ namespace Pal3.Game.UI.NativeMenus
         private void OnDestroy()
         {
             View?.Dispose();
+        }
+    }
+
+    internal sealed class NativeMenuSlider : Slider
+    {
+        internal Func<bool> CanAcceptInput
+        {
+            get;
+            set;
+        }
+
+        internal float AcceptedValue
+        {
+            get;
+            private set;
+        }
+
+        public override void SetValueWithoutNotify(float input)
+        {
+            base.SetValueWithoutNotify(input);
+            AcceptedValue = value;
+        }
+
+        public override void OnPointerDown(PointerEventData eventData)
+        {
+            if (CanAcceptInput != null && !CanAcceptInput())
+            {
+                return;
+            }
+
+            base.OnPointerDown(eventData);
+        }
+
+        public override void OnDrag(PointerEventData eventData)
+        {
+            if (CanAcceptInput != null && !CanAcceptInput())
+            {
+                return;
+            }
+
+            base.OnDrag(eventData);
+        }
+
+        public override void OnMove(AxisEventData eventData)
+        {
+            if (CanAcceptInput != null && !CanAcceptInput())
+            {
+                return;
+            }
+
+            base.OnMove(eventData);
+        }
+
+        internal void CommitAcceptedValue()
+        {
+            AcceptedValue = value;
+        }
+
+        internal void RollbackToAcceptedValue()
+        {
+            base.SetValueWithoutNotify(AcceptedValue);
         }
     }
 }

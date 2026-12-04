@@ -464,12 +464,19 @@ namespace Pal3.Game.Dev
         private void DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor)
         {
             int actorId = (int)actor;
+#if PAL3
+            // PAL3 right top-frame interior spans x=295..565 (270px); center the 244px 2-column control group (x=308..552)
+            // with 13px left margin from TopFrameM divider and 14px right margin before TopFrameR inner border.
+            const float startX = 308f;
+#elif PAL3A
+            const float startX = 338f;
+#endif
             for (int i = 0; i < 6; i++)
             {
                 EquipmentSlot slot = (EquipmentSlot)i;
                 int column = i / 3;
                 int row = i % 3;
-                float x = 338f + column * 124f;
+                float x = startX + column * 124f;
                 float y = 8f + row * 36f;
                 Rect bounds = new Rect(x, y, 120f, 32f);
 

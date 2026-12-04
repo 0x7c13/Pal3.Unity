@@ -83,18 +83,22 @@ namespace Pal3.Game.UI.NativeMenus
             for (int i = 0; i < active.Count; i++)
             {
                 NavNode node = active[i];
-                bool horizontalSlider = node.Selectable is Slider hSlider &&
-                    hSlider.direction is UnityEngine.UI.Slider.Direction.LeftToRight or UnityEngine.UI.Slider.Direction.RightToLeft;
-                bool verticalSlider = node.Selectable is Slider vSlider &&
-                    vSlider.direction is UnityEngine.UI.Slider.Direction.BottomToTop or UnityEngine.UI.Slider.Direction.TopToBottom;
+                bool horizontalValueControl = node.Selectable is Slider hSlider &&
+                    hSlider.direction is UnityEngine.UI.Slider.Direction.LeftToRight or UnityEngine.UI.Slider.Direction.RightToLeft ||
+                    node.Selectable is Scrollbar hScrollbar &&
+                    hScrollbar.direction is Scrollbar.Direction.LeftToRight or Scrollbar.Direction.RightToLeft;
+                bool verticalValueControl = node.Selectable is Slider vSlider &&
+                    vSlider.direction is UnityEngine.UI.Slider.Direction.BottomToTop or UnityEngine.UI.Slider.Direction.TopToBottom ||
+                    node.Selectable is Scrollbar vScrollbar &&
+                    vScrollbar.direction is Scrollbar.Direction.BottomToTop or Scrollbar.Direction.TopToBottom;
 
                 Navigation navigation = new()
                 {
                     mode = Navigation.Mode.Explicit,
-                    selectOnLeft = horizontalSlider ? null : FindNeighbor(active, i, Vector2.left),
-                    selectOnRight = horizontalSlider ? null : FindNeighbor(active, i, Vector2.right),
-                    selectOnUp = verticalSlider ? null : FindNeighbor(active, i, Vector2.down),
-                    selectOnDown = verticalSlider ? null : FindNeighbor(active, i, Vector2.up),
+                    selectOnLeft = horizontalValueControl ? null : FindNeighbor(active, i, Vector2.left),
+                    selectOnRight = horizontalValueControl ? null : FindNeighbor(active, i, Vector2.right),
+                    selectOnUp = verticalValueControl ? null : FindNeighbor(active, i, Vector2.down),
+                    selectOnDown = verticalValueControl ? null : FindNeighbor(active, i, Vector2.up),
                 };
 
                 node.Selectable.navigation = navigation;
@@ -143,6 +147,27 @@ namespace Pal3.Game.UI.NativeMenus
         }
 
         internal void RefreshNavigation() => Complete(selectInitial: false);
+
+        internal void HandleMouseHover(NativeMenuControl control, PointerEventData eventData)
+        {
+            bool mouse = eventData is UnityEngine.InputSystem.UI.ExtendedPointerEventData extended
+                ? extended.device is Mouse : eventData.pointerId < 0;
+            // The input module can deliver a queued pointer move after a newer
+            // keyboard/gamepad action has already restored and moved selection.
+            InputDevice activeDevice = _lastInputDevice ?? TryGetInputManager()?.GetLastActiveInputDevice();
+            if (activeDevice != null && activeDevice is not Mouse)
+                return;
+            if (!mouse || eventData.delta.sqrMagnitude <= 0f || !IsParentInteractive() || _events == null || control?.Selectable == null ||
+                !IsSelectableEligible(control.Selectable))
+                return;
+            _lastValidSelection = control.Selectable;
+            if (control.FocusVisual != null)
+                control.FocusVisual.SetActive(false);
+            // Staying on the same control must not retire its preview through OnDeselect.
+            if (_events.currentSelectedGameObject != control.Selectable.gameObject &&
+                IsValidOwnedSelection(_events.currentSelectedGameObject))
+                _events.SetSelectedGameObject(null, eventData);
+        }
 
         internal void HandleControlSelected(NativeMenuControl control, BaseEventData eventData)
         {

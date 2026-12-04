@@ -168,8 +168,12 @@ namespace Pal3.Game.Dev
         {
             _nativeServicePage = NativeMenuPage.Crafting;
             bool showToolbar = ShouldShowServiceToolbar(model.Back);
-            NativeBegin(NativeMenuPage.Crafting, model.IsSmeltingEntry ? "冶炼" : "合成与制作",
-                model.Back, navigation: showToolbar);
+#if PAL3
+            string beginTitle = model.IsSmeltingEntry ? "冶炼" : "药品合成";
+#elif PAL3A
+            string beginTitle = "合成与制作";
+#endif
+            NativeBegin(NativeMenuPage.Crafting, beginTitle, model.Back, navigation: showToolbar);
 
 #if PAL3
             float maxY = showToolbar ? 536f : 548f;
@@ -180,7 +184,7 @@ namespace Pal3.Game.Dev
             }
             else
             {
-                _nativeView.Text("Craft title", "合成与制作", new Rect(24, 8, 290, 32), 21, NativeAccentGold);
+                _nativeView.Text("Craft title", "药品合成", new Rect(24, 8, 290, 32), 21, NativeAccentGold);
             }
 
             string listArt = @"ui\GameMainUI\Magic\ListFrame.tga";
@@ -336,7 +340,11 @@ namespace Pal3.Game.Dev
                 }
                 else
                 {
-                    string craftLabel = model.IsSmeltingEntry ? "开始冶炼" : "确认制作";
+                    string craftLabel = selected.IsMedicine
+                        ? "开始制药"
+                        : model.IsSmeltingEntry
+                            ? "开始冶炼"
+                            : "确认制作";
                     actionPreferred = NativeArtLabelButton(craftLabel,
                         new Rect(infoFrame.x + 24f, btnY, infoFrame.width - 48f, 34f),
                         selected.Craft, selected.CanCraft ? NativeRawBtnPrefix : NativeRawBtnDisabled,
@@ -345,7 +353,14 @@ namespace Pal3.Game.Dev
             }
             else
             {
-                _nativeView.Text("Craft empty", "暂无可制作的配方。",
+#if PAL3
+                string emptyMessage = model.IsSmeltingEntry
+                    ? (model.FilterIndex == 1 ? "暂无材料齐备的冶炼配方。" : "暂无可冶炼的配方。")
+                    : (model.FilterIndex == 1 ? "暂无材料齐备的药品配方。" : "尚未习得药品合成配方。");
+#elif PAL3A
+                string emptyMessage = "暂无可制作的配方。";
+#endif
+                _nativeView.Text("Craft empty", emptyMessage,
                     new Rect(infoFrame.x + 28f, showcaseTop + (showcaseHeight - 64f) * 0.5f, infoFrame.width - 56f, 64f),
                     17, NativeLight)
                     .alignment = TextAlignmentOptions.Center;
@@ -529,7 +544,8 @@ namespace Pal3.Game.Dev
                 new(255 / 255f, 236 / 255f, 183 / 255f),
             };
 
-            // Left remark scroll (44, 14, 217, 357).
+            // Left remark scroll (44, 14, 217, 357): split title into the top dark-teal header cavity
+            // and keep the body inside the padded rectangular interior above the curved lower-left border.
             Rect remarkRect = new(44, 14, 217, 357);
             if (_nativeView.Picture(@"ui\GameMainUI\Sword\SwordRemark.tga", remarkRect) == null)
                 NativePanel(remarkRect);
@@ -541,15 +557,27 @@ namespace Pal3.Game.Dev
                     purifiedCount++;
             }
 
-            _nativeView.Text("Sword remark",
-                $"魔剑状态\n\n" +
+            TextMeshProUGUI remarkTitle = _nativeView.Text("Sword remark title", "魔剑状态",
+                new Rect(remarkRect.x + 48f, remarkRect.y + 12f, 152f, 26f),
+                18, NativeAccentGold);
+            remarkTitle.alignment = TextAlignmentOptions.Center;
+            remarkTitle.raycastTarget = false;
+
+            string remarkBody =
                 $"武力加成：+{model.AttackBonus}\n" +
                 $"同步率：{model.ChargeCoefficient}\n" +
                 $"魔剑技：{model.SkillName}\n" +
                 $"已净化：{(model.FacesKnown ? $"{purifiedCount}/10 面" : "未记录")}\n\n" +
-                (model.HasSword ? "选择右侧未净化阴阳面进行净化。" : "景天装备魔剑后方可净化。"),
-                new Rect(remarkRect.x + 18, remarkRect.y + 34, remarkRect.width - 36, remarkRect.height - 54),
-                17, NativeAccentCyan);
+                (model.HasSword ? "选择右侧未净化阴阳面进行净化。" : "景天装备魔剑后方可净化。");
+            Rect remarkBodyRect = new(remarkRect.x + 26f, remarkRect.y + 52f, 166f, 236f);
+            ScrollRect remarkScroll = _nativeView.Scroll("Sword remark scroll", remarkBodyRect, remarkBodyRect.height, focusScrollbar: true);
+            float remarkTextW = Mathf.Max(80f, remarkScroll.content.sizeDelta.x - 8f);
+            float remarkContentH = Mathf.Max(remarkBodyRect.height, EstimateWrappedHeight(remarkBody, remarkTextW, 15) + 12f);
+            _nativeView.SetScrollContentHeight(remarkScroll, remarkContentH);
+            TextMeshProUGUI remarkText = _nativeView.Text("Sword remark", remarkBody,
+                new Rect(4f, 4f, remarkTextW, remarkContentH - 8f),
+                15, NativeAccentCyan, remarkScroll.content);
+            remarkText.raycastTarget = false;
 
             Button preferred = null;
             if (!model.FacesKnown && model.ShowLegacyNotice != null)
@@ -560,7 +588,7 @@ namespace Pal3.Game.Dev
 
             if (model.OpenCrafting != null)
             {
-                NativeArtLabelButton("合成与制作", new Rect(44, 430, 144, 34),
+                NativeArtLabelButton("药品合成", new Rect(44, 430, 144, 34),
                     model.OpenCrafting, NativeRawBtnPrefix, NativeInk, 16);
             }
 
@@ -964,30 +992,51 @@ namespace Pal3.Game.Dev
             if (sel >= 0)
             {
                 Task current = tasks[sel];
+                // Upper black frame (native task image slot; screenshot feature deferred): keep kind summary only without duplicating title.
                 string kindBadge = current.IsMainTask ? "【主线任务】" : "【支线任务】";
-                _nativeView.Text("Task badge", kindBadge,
-                    new Rect(122, 84, 188, 24), 16, NativeAccentCyan).alignment = TextAlignmentOptions.Center;
-                _nativeView.Text("Task title", current.Title,
-                    new Rect(118, 114, 196, 86), 19, NativeLight).alignment = TextAlignmentOptions.Center;
+                TextMeshProUGUI badgeText = _nativeView.Text("Task badge", kindBadge,
+                    new Rect(122f, 122f, 188f, 32f), 17, NativeAccentCyan);
+                badgeText.alignment = TextAlignmentOptions.Center;
+                badgeText.raycastTarget = false;
 
+                // Lower horizontal strip of tsk.tga (native 22EFC at 148,290,158,32) owns Task.Title.
+                TextMeshProUGUI titleText = _nativeView.Text("Task title", current.Title,
+                    new Rect(145f, 291f, 154f, 24f), 14, NativeInk);
+                titleText.alignment = TextAlignmentOptions.Center;
+                titleText.textWrappingMode = TextWrappingModes.NoWrap;
+                titleText.overflowMode = TextOverflowModes.Ellipsis;
+                titleText.enableAutoSizing = true;
+                titleText.fontSizeMin = 11.5f;
+                titleText.fontSizeMax = 14f;
+                titleText.raycastTarget = false;
+
+                // Lower circular cavity of tsk.tga: keep scroll viewport & scrollbar fully inscribed inside circular inner border.
                 string body = CleanServiceText(current.Description);
-                Rect descRect = new(144, 336, 154, 138);
+                Rect descRect = new(150f, 340f, 144f, 126f);
                 ScrollRect descScroll = _nativeView.Scroll("Task desc scroll", descRect, descRect.height, focusScrollbar: true);
                 float bodyW = Mathf.Max(80f, descScroll.content.sizeDelta.x - 8f);
                 float contentH = Mathf.Max(descRect.height, EstimateWrappedHeight(body, bodyW, 14) + 12f);
                 _nativeView.SetScrollContentHeight(descScroll, contentH);
-                _nativeView.Text("Task desc", body,
-                    new Rect(4, 2, bodyW, contentH), 14, NativeInk, descScroll.content);
+                TextMeshProUGUI descText = _nativeView.Text("Task desc", body,
+                    new Rect(4f, 2f, bodyW, contentH), 14, NativeInk, descScroll.content);
+                descText.raycastTarget = false;
             }
             else
             {
-                _nativeView.Text("Task empty", "暂无当前任务",
-                    new Rect(118, 124, 196, 40), 18, NativeLight).alignment = TextAlignmentOptions.Center;
+                TextMeshProUGUI emptyText = _nativeView.Text("Task empty", "暂无当前任务",
+                    new Rect(118f, 124f, 196f, 40f), 18, NativeLight);
+                emptyText.alignment = TextAlignmentOptions.Center;
+                emptyText.raycastTarget = false;
             }
 
-            // Right task list using original rw0/1/2.tga ribbons.
+            // Right task list using original rw0/1/2.tga (302x37) ribbons rendered at 276x36.
+            // Local row label inset clears the left/right circular scroll medallions (raw x=0..34 and x=264..298).
             Rect listRect = new(448, 84, 308, 392);
+            const float rowWidth = 276f;
+            const float rowHeight = 36f;
             const float rowStep = 42f;
+            const float rowLabelLeft = 38f;
+            const float rowLabelRight = 40f;
             float listH = Mathf.Max(listRect.height, tasks.Length * rowStep + 8f);
             ScrollRect listScroll = _nativeView.Scroll("Task list", listRect, listH);
 
@@ -997,10 +1046,17 @@ namespace Pal3.Game.Dev
                 int idx = i;
                 bool active = idx == sel;
                 string prefix = active ? @"ui\gamemainui\rwts\rw1.tga" : @"ui\gamemainui\rwts\rw";
-                Button btn = NativeArtLabelButton(tasks[i].Title,
-                    new Rect(0, 2 + i * rowStep, 276, 36),
-                    () => selectTask(idx), prefix, NativeInk, 16, TextAlignmentOptions.Left,
-                    parent: listScroll.content);
+                Button btn = NativeButton(tasks[i].Title,
+                    new Rect(0f, 2f + i * rowStep, rowWidth, rowHeight),
+                    () => selectTask(idx), prefix, parent: listScroll.content);
+                SuppressButtonDefaultText(btn);
+                TextMeshProUGUI rowLabel = _nativeView.Text("Label", tasks[i].Title,
+                    new Rect(rowLabelLeft, 2f, rowWidth - rowLabelLeft - rowLabelRight, rowHeight - 4f),
+                    15, NativeInk, btn.transform);
+                rowLabel.alignment = TextAlignmentOptions.MidlineLeft;
+                rowLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                rowLabel.overflowMode = TextOverflowModes.Ellipsis;
+                rowLabel.raycastTarget = false;
                 if (active)
                     preferred = btn;
             }

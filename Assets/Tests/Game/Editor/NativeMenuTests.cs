@@ -14,6 +14,8 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using UI.NativeMenus;
     using UnityEngine;
+    using UnityEngine.EventSystems;
+    using UnityEngine.UI;
 
     public sealed class NativeMenuTests
     {
@@ -31,6 +33,47 @@ namespace Pal3.Game.Tests
             Assert.That(fitted.yMin, Is.GreaterThanOrEqualTo(safe.yMin));
             Assert.That(fitted.xMax, Is.LessThanOrEqualTo(safe.xMax + .001));
             Assert.That(fitted.yMax, Is.LessThanOrEqualTo(safe.yMax + .001));
+        }
+
+        [Test]
+        public void FocusedDetailScrollbarChangesValueAndKeepsPerpendicularNavigation()
+        {
+            EventSystem previousEvents = EventSystem.current;
+            GameObject previousSelection = previousEvents?.currentSelectedGameObject;
+            var root = new GameObject("Scrollbar navigation test", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup));
+            var eventRoot = new GameObject("Private scrollbar events");
+            eventRoot.SetActive(false);
+            EventSystem events = eventRoot.AddComponent<EventSystem>();
+            events.enabled = false;
+            eventRoot.SetActive(true);
+            try
+            {
+                using var view = new NativeMenuView(null, null, events, root.GetComponent<CanvasGroup>());
+                view.Begin("Details", null);
+                Slider left = view.Slider("Left", new Rect(240, 260, 80, 30), .5f, null);
+                view.Slider("Above", new Rect(430, 100, 80, 30), .5f, null);
+                view.Slider("Below", new Rect(430, 430, 80, 30), .5f, null);
+                ScrollRect detail = view.Scroll("Detail", new Rect(350, 180, 140, 200), 800, focusScrollbar: true);
+                view.Complete();
+                Scrollbar bar = detail.verticalScrollbar;
+                events.SetSelectedGameObject(bar.gameObject);
+                bar.value = .5f;
+                bar.OnMove(new AxisEventData(events) { moveDir = MoveDirection.Down });
+                Assert.That(bar.value, Is.LessThan(.5f), "Down must scroll instead of moving to the button below.");
+                Assert.That(events.currentSelectedGameObject, Is.SameAs(bar.gameObject));
+                bar.OnMove(new AxisEventData(events) { moveDir = MoveDirection.Up });
+                Assert.That(bar.value, Is.EqualTo(.5f).Within(.0001f));
+                Assert.That(events.currentSelectedGameObject, Is.SameAs(bar.gameObject));
+                bar.OnMove(new AxisEventData(events) { moveDir = MoveDirection.Left });
+                Assert.That(events.currentSelectedGameObject, Is.SameAs(left.gameObject));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(eventRoot);
+            }
+            Assert.That(EventSystem.current, Is.SameAs(previousEvents));
+            Assert.That(previousEvents?.currentSelectedGameObject, Is.SameAs(previousSelection));
         }
 
         [Test]
