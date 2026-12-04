@@ -127,7 +127,7 @@ namespace Pal3.Game.State
                 if (TryAutoSave())
                 {
                     _lastAutoSaveTime = GameTimeProvider.Instance.RealTimeSinceStartup;
-                    EngineLogger.LogWarning($"Game state auto-saved to slot {AutoSaveSlotIndex}");
+                    EngineLogger.Log($"Game state auto-saved to slot {AutoSaveSlotIndex}");
                 }
             }
         }

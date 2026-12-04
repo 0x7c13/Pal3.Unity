@@ -109,7 +109,7 @@ namespace Pal3.Game.Script
 
         public void Execute(ScriptVarSetValueCommand command)
         {
-            EngineLogger.LogWarning($"Set var {command.Variable} with value: {command.Value}");
+            EngineLogger.Log($"Set var {command.Variable} with value: {command.Value}");
             Set(command.Variable, command.Value);
         }
 
