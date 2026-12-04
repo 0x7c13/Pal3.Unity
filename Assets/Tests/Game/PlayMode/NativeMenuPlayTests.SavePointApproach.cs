@@ -367,7 +367,7 @@ namespace Pal3.Game.Tests
                 System.Func<Vector3, float> height = position => map.GetWorldPosition(map.GetTilePosition(position, pointLayer), pointLayer).y;
                 Vector3 target = SavingPointInteractionRules.GetApproachTarget(initial, point.GetGameEntity().Transform.Position);
                 object result = Call(player.GetComponent<ActorMovementController>(), "MoveTowardsInternal",
-                    target, MovementMode.Walk, false, step, 0f, false, query, height);
+                    target, MovementMode.Walk, false, step, 0f, false, query, height, false);
                 Assert.That(result.ToString(), Is.EqualTo("InProgress"));
                 Assert.That(checkedTiles, Is.EqualTo(new[] { map.GetTilePosition(landing, pointLayer) }),
                     "The native dedicated step evaluates the destination tile, not an interpolated obstacle sweep.");

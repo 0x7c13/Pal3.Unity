@@ -119,7 +119,7 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void ModernBindingAndMovementWrappersKeepTheirExistingProtocolShape()
+        public void ModernBindingAndMovementWrappersExposeOptionalFacingPreservation()
         {
             Assert.That(new ActorEnablePlayerControlCommand(2).CopiesNativePose(), Is.True);
             Assert.That(ActorEnablePlayerControlCommand.ForBindingOnly(2).CopiesNativePose(), Is.False);
@@ -129,13 +129,16 @@ namespace Pal3.Game.Tests
             MethodInfo movementWrapper = typeof(Actor.Controllers.ActorMovementController).GetMethod(
                 "MoveTowardsInternal", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(movementWrapper, Is.Not.Null);
-            Assert.That(movementWrapper.GetParameters().Length, Is.EqualTo(8),
-                "Existing save-point consumers resolve the unique original private method by name.");
+            Assert.That(movementWrapper.GetParameters().Length, Is.EqualTo(9));
+            Assert.That(movementWrapper.GetParameters()[8].Name, Is.EqualTo("preserveFacing"));
+            Assert.That(movementWrapper.GetParameters()[8].DefaultValue, Is.EqualTo(false));
             MethodInfo qualifiedCore = typeof(Actor.Controllers.ActorMovementController).GetMethod(
                 "MoveTowardsInternalCore", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(qualifiedCore, Is.Not.Null);
-            Assert.That(qualifiedCore.GetParameters().Length, Is.EqualTo(9));
+            Assert.That(qualifiedCore.GetParameters().Length, Is.EqualTo(10));
             Assert.That(qualifiedCore.GetParameters()[8].DefaultValue, Is.EqualTo(false));
+            Assert.That(qualifiedCore.GetParameters()[9].Name, Is.EqualTo("preserveFacing"));
+            Assert.That(qualifiedCore.GetParameters()[9].DefaultValue, Is.EqualTo(false));
         }
     }
 }
