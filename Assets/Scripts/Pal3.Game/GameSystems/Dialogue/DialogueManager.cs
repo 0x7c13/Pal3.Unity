@@ -9,7 +9,9 @@ namespace Pal3.Game.GameSystems.Dialogue
     using System.Collections;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Globalization;
     using System.Linq;
+    using System.Text;
     using System.Threading;
     using Command;
     using Command.Extensions;
@@ -172,40 +174,106 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             object charTypingAnimationDelay = CoroutineYieldInstruction.WaitForGameSeconds(waitSecondsBeforeRenderingChar);
 
-            textUI.text = string.Empty;
+            _visibleCharacterCount = 0;
             _visibleDialogueText = string.Empty;
-            string visibleText = string.Empty;
-            bool hasSpeakerName = sentence.Contains('\n');
+            if (!string.IsNullOrEmpty(sentence) && string.IsNullOrEmpty(textUI.text))
+            {
+                ApplyDialogueText(textUI, FormatDialogueText(textUI, sentence, sentence.Contains('\n')), 0);
+            }
+            else
+            {
+                textUI.maxVisibleCharacters = 0;
+            }
 
             yield return charTypingAnimationDelay;
 
-            string richText = string.Empty;
-            foreach (char letter in sentence.ToCharArray())
+            if (!string.IsNullOrEmpty(sentence) && textUI.textInfo.characterCount == 0)
             {
-                if (richText.Length > 0)
-                {
-                    if (letter.Equals('>') && richText.Contains('>'))
-                    {
-                        visibleText += richText + letter;
-                        SetDialogueText(textUI, visibleText, hasSpeakerName);
-                        richText = string.Empty;
-                        yield return charTypingAnimationDelay;
-                        continue;
-                    }
+                textUI.ForceMeshUpdate(ignoreActiveState: true);
+            }
 
-                    richText += letter;
-                    continue;
-                }
-                else if (letter.Equals('<'))
+            int visibleCount = 0;
+            StringBuilder visibleBuilder = new();
+            while (visibleCount < textUI.textInfo.characterCount)
+            {
+                if (_isDialogueRenderingAnimationInProgress == false)
                 {
-                    richText += letter;
-                    continue;
+                    yield break;
                 }
 
-                if (_isDialogueRenderingAnimationInProgress == false) yield break;
-                visibleText += letter;
-                SetDialogueText(textUI, visibleText, hasSpeakerName);
+                int previousCount = visibleCount;
+                visibleCount++;
+                TMP_CharacterInfo[] characters = textUI.textInfo.characterInfo;
+                int characterCount = textUI.textInfo.characterCount;
+                while (visibleCount < characterCount &&
+                       IsAttachedToPreviousCharacter(characters, visibleCount))
+                {
+                    visibleCount++;
+                }
+
+                AppendRevealedCharacters(visibleBuilder, textUI.text, characters, previousCount, visibleCount);
+                _visibleCharacterCount = visibleCount;
+                _visibleDialogueText = visibleBuilder.ToString();
+                textUI.maxVisibleCharacters = visibleCount;
                 yield return charTypingAnimationDelay;
+            }
+
+            if (_isDialogueRenderingAnimationInProgress)
+            {
+                RevealAllDialogueText(textUI, sentence);
+            }
+        }
+
+        private static bool IsAttachedToPreviousCharacter(TMP_CharacterInfo[] characters, int index)
+        {
+            if (index <= 0 || index >= characters.Length)
+            {
+                return false;
+            }
+
+            if (characters[index - 1].elementType == TMP_TextElementType.Character &&
+                characters[index - 1].character == '\u200D')
+            {
+                return true;
+            }
+
+            if (characters[index].elementType != TMP_TextElementType.Character)
+            {
+                return false;
+            }
+
+            char ch = characters[index].character;
+            if (ch is '\u200D' or '\uFE0E' or '\uFE0F')
+            {
+                return true;
+            }
+
+            UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(ch);
+            return category is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark
+                or UnicodeCategory.EnclosingMark;
+        }
+
+        private static void AppendRevealedCharacters(StringBuilder builder,
+            string formattedText,
+            TMP_CharacterInfo[] characters,
+            int startIndex,
+            int endIndex)
+        {
+            for (int i = startIndex; i < endIndex && i < characters.Length; i++)
+            {
+                TMP_CharacterInfo info = characters[i];
+                if (!string.IsNullOrEmpty(formattedText) &&
+                    info.index >= 0 &&
+                    info.stringLength > 0 &&
+                    info.index + info.stringLength <= formattedText.Length)
+                {
+                    builder.Append(formattedText, info.index, info.stringLength);
+                }
+                else if (info.elementType == TMP_TextElementType.Character)
+                {
+                    builder.Append(info.character);
+                }
             }
         }
 
@@ -234,7 +302,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             if (waitSecondsBeforeRenderingChar < float.Epsilon)
             {
-                SetDialogueText(dialogueTextUI, text, text.Contains('\n'));
+                RevealAllDialogueText(dialogueTextUI, text);
             }
             else
             {
@@ -318,7 +386,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 {
                     _isDialogueRenderingAnimationInProgress = false;
                     Pal3.Instance.StopCoroutine(_typingRoutine);
-                    SetDialogueText(dialogueTextUI, dialogue, dialogue.Contains('\n'));
+                    RevealAllDialogueText(dialogueTextUI, dialogue);
                     yield return SkipDialogueRequestedAsync();
                 }
                 _typingRoutine = null;
@@ -398,6 +466,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             _layoutText = null;
             _pageText = null;
+            _visibleCharacterCount = 0;
             _visibleDialogueText = string.Empty;
             _dialogueSkin.ClearPortrait();
             _dialogueCanvasGroup.alpha = 0f;
@@ -406,6 +475,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialogueTextLeft.text = string.Empty;
             _dialogueTextRight.text = string.Empty;
             _dialogueTextDefault.text = string.Empty;
+            _dialogueTextLeft.maxVisibleCharacters = int.MaxValue;
+            _dialogueTextRight.maxVisibleCharacters = int.MaxValue;
+            _dialogueTextDefault.maxVisibleCharacters = int.MaxValue;
 
             _dialogueBackgroundImage.enabled = false;
 
@@ -423,10 +495,17 @@ namespace Pal3.Game.GameSystems.Dialogue
             _selectionOwner = null;
             foreach (GameObject button in _selectionButtons)
             {
-                button.GetComponentInChildren<Button>().onClick.RemoveAllListeners();
+                Button selectionButton = button.GetComponentInChildren<Button>();
+                if (selectionButton != null)
+                {
+                    selectionButton.interactable = false;
+                    selectionButton.onClick.RemoveAllListeners();
+                }
+
                 button.SetActive(false);
                 button.Destroy();
             }
+
             _selectionButtons.Clear();
         }
 
@@ -498,8 +577,10 @@ namespace Pal3.Game.GameSystems.Dialogue
                 button.onClick
                     .AddListener(delegate
                     {
-                        if (_gameStateManager.GetCurrentState() != GameState.UI)
+                        if (!CanCommitSelection(selectionButton, button))
+                        {
                             return;
+                        }
 
                         SelectionButtonClicked(buttonIndex);
                         waiter.CancelWait();
@@ -549,6 +630,18 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialogueCanvasGroup.alpha = 1f;
             _dialogueCanvasGroup.enabled = true;
             _dialogueSelectionButtonsCanvas.enabled = true;
+        }
+
+        private bool CanCommitSelection(GameObject selectionButton, Button button)
+        {
+            return !_gameStateManager.IsDebugging &&
+                _gameStateManager.GetCurrentState() == GameState.UI &&
+                _dialogueSelectionButtonsCanvas.enabled &&
+                selectionButton != null &&
+                button != null &&
+                button.IsInteractable() &&
+                button.gameObject.activeInHierarchy &&
+                _selectionButtons.Contains(selectionButton);
         }
 
         private void SelectionButtonClicked(int index)

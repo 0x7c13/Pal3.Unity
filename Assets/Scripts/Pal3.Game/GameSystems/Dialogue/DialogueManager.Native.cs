@@ -14,6 +14,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Engine.UI;
     using Script;
     using Script.Waiter;
+    using State;
     using TMPro;
     using UI;
     using UnityEngine;
@@ -38,7 +39,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private Rect _choiceSafeArea;
         private CanvasGroup _nativeDialogueBackground;
 
-        private readonly Dictionary<TextMeshProUGUI, (Material Original, Material Body, string SpeakerTag)> _dialogueShadowMaterials = new();
+        private readonly Dictionary<TextMeshProUGUI, (Material Original, Material Body)> _dialogueShadowMaterials = new();
 
         private void StyleNativeDialogue()
         {
@@ -63,7 +64,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 label.enableAutoSizing = true;
                 label.fontSizeMin = DialogueBodyFontSize - 2;
                 label.fontSizeMax = DialogueBodyFontSize;
-                label.alignment = TextAlignmentOptions.BottomLeft;
+                label.alignment = TextAlignmentOptions.TopLeft;
+                label.useMaxVisibleDescender = false;
                 label.textWrappingMode = TextWrappingModes.Normal;
                 label.lineSpacing = 8;
                 label.margin = Vector4.zero;
@@ -78,8 +80,10 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (preset is < 0 or > 3)
                 return;
             _dialogueSkin.SetTintPreset(preset);
-            if (_layoutText != null)
-                SetDialogueText(_layoutText, _visibleDialogueText, _visibleHasSpeaker);
+            if (_layoutText != null && _pageText != null)
+            {
+                RefreshDialogueText(_layoutText);
+            }
         }
 
         private void StyleDialogueBodyShadow(TextMeshProUGUI label)
@@ -88,47 +92,58 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (original == null || !original.HasProperty(ShaderUtilities.ID_UnderlayColor))
                 return;
 
-            // Cache only the existing font asset material in TMP. The owned body
-            // clone is never registered globally and is released with this manager.
-            string speakerMaterial = $"Pal3DialogueSpeaker{original.GetEntityId()}";
-            int hash = unchecked((int)TMP_TextUtilities.GetHashCodeCaseInSensitive(speakerMaterial));
-            if (!MaterialReferenceManager.TryGetMaterial(hash, out _))
-                MaterialReferenceManager.AddFontMaterial(hash, original);
-
+            // Keep the softened underlay material owned by this manager and shared
+            // uniformly across speaker name and body text.
             var body = new Material(original) { name = "Dialogue body shadow" };
             Color shadow = body.GetColor(ShaderUtilities.ID_UnderlayColor);
             shadow.a *= .5f;
             body.SetColor(ShaderUtilities.ID_UnderlayColor, shadow);
             body.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, original.GetFloat(ShaderUtilities.ID_UnderlayOffsetX) * .5f);
             body.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, original.GetFloat(ShaderUtilities.ID_UnderlayOffsetY) * .5f);
-            _dialogueShadowMaterials.Add(label, (original, body, $"<material=\"{speakerMaterial}\">"));
+            _dialogueShadowMaterials.Add(label, (original, body));
             label.fontSharedMaterial = body;
         }
 
-        private void SetDialogueText(TextMeshProUGUI label, string text, bool hasSpeakerName)
+        private void ApplyDialogueText(TextMeshProUGUI label, string formattedText, int visibleCharacterCount)
         {
-            _visibleDialogueText = text;
-            _visibleHasSpeaker = hasSpeakerName;
-            label.text = FormatDialogueText(label, text, hasSpeakerName);
+            label.text = formattedText;
+            label.maxVisibleCharacters = visibleCharacterCount;
+            label.ForceMeshUpdate(ignoreActiveState: true);
         }
 
-        private string FormatDialogueText(TextMeshProUGUI label, string text, bool hasSpeakerName)
+        private void RefreshDialogueText(TextMeshProUGUI label)
+        {
+            ApplyDialogueText(label,
+                FormatDialogueText(label, _pageText, _pageText.Contains('\n')),
+                _visibleCharacterCount);
+        }
+
+        private void RevealAllDialogueText(TextMeshProUGUI label, string fullText)
+        {
+            _visibleCharacterCount = int.MaxValue;
+            _visibleDialogueText = fullText;
+            if (string.IsNullOrEmpty(label.text) && !string.IsNullOrEmpty(fullText))
+            {
+                ApplyDialogueText(label, FormatDialogueText(label, fullText, fullText.Contains('\n')), int.MaxValue);
+                return;
+            }
+
+            label.maxVisibleCharacters = int.MaxValue;
+        }
+
+        private string FormatDialogueText(TextMeshProUGUI _, string text, bool hasSpeakerName)
         {
             if (!hasSpeakerName || text.Length == 0)
                 return text;
 
             // The script's first line is the speaker, repeated on every page.
-            // Keep its original shadow even while that line is still being typed.
+            // Keep the same font asset, size, spacing, and shadow as the body while preserving speaker color.
             int end = text.IndexOf('\n');
             if (end < 0)
                 end = text.Length;
             string speaker = text[..end];
-            if (_dialogueShadowMaterials.TryGetValue(label, out var materials))
-                speaker = materials.SpeakerTag + speaker + "</material>";
             string color = ColorUtility.ToHtmlStringRGB(_dialogueSkin.NameColor);
-            int speakerFontSize = label.fontSizeMax == NarrowDialogueBodyFontSize ?
-                NarrowDialogueSpeakerFontSize : DialogueSpeakerFontSize;
-            return $"<size={speakerFontSize}><cspace=0.08em><color=#{color}>{speaker}</color></cspace></size>" + text[end..];
+            return $"<color=#{color}>{speaker}</color>" + text[end..];
         }
 
         private void ClearDialogueBodyShadows()
@@ -314,11 +329,38 @@ namespace Pal3.Game.GameSystems.Dialogue
             text.raycastTarget = false;
             text.text = DialogueTextProcessor.GetDisplayText(command.Text, INFORMATION_TEXT_COLOR_HEX);
             var waiter = new WaitUntilCanceled();
-            _heads[command.Slot] = new HeadDialogue { Rect = rect, Owner = _scriptManager.ExecutingScript, Waiter = waiter };
-            rect.GetComponent<Button>().onClick.AddListener(() => CloseHeadDialogue(command.Slot));
+            var head = new HeadDialogue
+            {
+                Rect = rect,
+                Owner = _scriptManager.ExecutingScript,
+                Waiter = waiter,
+            };
+            _heads[command.Slot] = head;
+            Button button = rect.GetComponent<Button>();
+            button.onClick.AddListener(() =>
+            {
+                if (!CanCloseHeadDialogueFromUi(command.Slot, head, button))
+                {
+                    return;
+                }
+
+                CloseHeadDialogue(command.Slot);
+            });
             UpdateHeadDialogues();
             Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+        }
+
+        private bool CanCloseHeadDialogueFromUi(int slot, HeadDialogue head, Button button)
+        {
+            return !_gameStateManager.IsDebugging &&
+                _gameStateManager.GetCurrentState() == GameState.Cutscene &&
+                !_dialogueSelectionButtonsCanvas.enabled &&
+                button != null &&
+                button.IsInteractable() &&
+                button.gameObject.activeInHierarchy &&
+                _heads.TryGetValue(slot, out HeadDialogue active) &&
+                ReferenceEquals(active, head);
         }
 
         private void UpdateHeadDialogues()
@@ -342,9 +384,23 @@ namespace Pal3.Game.GameSystems.Dialogue
         private void CloseHeadDialogue(int slot)
         {
             if (!_heads.Remove(slot, out HeadDialogue head))
+            {
                 return;
+            }
+
+            if (head.Rect != null)
+            {
+                if (head.Rect.TryGetComponent(out Button button))
+                {
+                    button.interactable = false;
+                    button.onClick.RemoveAllListeners();
+                }
+
+                head.Rect.gameObject.SetActive(false);
+                Object.Destroy(head.Rect.gameObject);
+            }
+
             head.Waiter.CancelWait();
-            Object.Destroy(head.Rect.gameObject);
         }
 
         private void ClearHeadDialogues()
