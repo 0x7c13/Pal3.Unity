@@ -7,9 +7,11 @@ namespace Pal3.Game.UI
 {
     using System;
     using System.Collections;
+    using System.Runtime.InteropServices;
     using Command;
     using Command.Extensions;
     using Constants;
+    using Data;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Utilities;
@@ -24,6 +26,7 @@ namespace Pal3.Game.UI
 
     public sealed partial class InformationManager : IDisposable,
         ICommandExecutor<UIDisplayNoteCommand>,
+        ICommandExecutor<UIDisplayHeadMessageCommand>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<SettingChangedNotification>,
         ICommandExecutor<GameStateChangedNotification>
@@ -38,8 +41,11 @@ namespace Pal3.Game.UI
 
         private readonly FpsCounter _fpsCounter;
         private readonly string _debugInfoStringFormat;
+        private readonly string _compactDebugInfoStringFormat;
+        private readonly TextAlignmentOptions _detailedDebugInfoAlignment;
 
         private Coroutine _noteAnimation;
+        private readonly NativeInformationView _nativeInformation;
 
         private double _heapSizeLastQueryTime;
         private float _heapSize;
@@ -49,20 +55,25 @@ namespace Pal3.Game.UI
         private bool _isNoteShowingEnabled = true;
 
         private readonly string _defaultText;
+        private bool _videoPlaying;
 
         public InformationManager(GameSettings gameSettings,
             FpsCounter fpsCounter,
             CanvasGroup noteCanvasGroup,
             TextMeshProUGUI noteText,
-            TextMeshProUGUI debugInfo)
+            TextMeshProUGUI debugInfo,
+            GameResourceProvider resources = null)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
             _fpsCounter = Requires.IsNotNull(fpsCounter, nameof(fpsCounter));
             _noteCanvasGroup = Requires.IsNotNull(noteCanvasGroup, nameof(noteCanvasGroup));
             _noteText = Requires.IsNotNull(noteText, nameof(noteText));
             _debugInfo = Requires.IsNotNull(debugInfo, nameof(debugInfo));
+            _detailedDebugInfoAlignment = _debugInfo.alignment;
 
             _noteCanvasGroup.alpha = 0f;
+            if (resources != null)
+                _nativeInformation = new NativeInformationView(resources, noteCanvasGroup, noteText);
             _heapSize = GC.GetTotalMemory(false) / (1024f * 1024f);
             _heapSizeLastQueryTime = GameTimeProvider.Instance.RealTimeSinceStartup;
 
@@ -73,6 +84,9 @@ namespace Pal3.Game.UI
 #endif
 
             _defaultText = $"{GameConstants.ContactInfo} v{Application.version} {GameConstants.TestingType} ({Application.platform}-{scriptingBackend})\n";
+            _compactDebugInfoStringFormat = $"{GameConstants.AppName} v{Application.version} " +
+                $"({Application.platform}-{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}-{scriptingBackend})" +
+                " · {0:0} fps · {1:0}×{2:0}";
             _debugInfo.SetText(_defaultText);
 
 #if UNITY_2022_1_OR_NEWER
@@ -90,11 +104,13 @@ namespace Pal3.Game.UI
                                      "Heap: {0:0.} MB Allocated: {1:0.} MB Reserved: {2:0.} MB\n" +
                                      "{3:0.} fps ({4}x{5}, " + refreshRate + "Hz)";
 
+            RefreshDebugInfo();
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            _nativeInformation?.Dispose();
 #if PAL3A
             DisposeNativeChestSpeech();
 #endif
@@ -105,12 +121,31 @@ namespace Pal3.Game.UI
 
         public void Update(float deltaTime)
         {
+            _nativeInformation?.Update(deltaTime);
 #if PAL3A
             UpdateNativeChestSpeech(deltaTime);
 #endif
-            if (!_gameSettings.IsDebugInfoEnabled)
-                return;
+            RefreshDebugInfo();
+        }
 
+        private void RefreshDebugInfo()
+        {
+            _debugInfo.enabled = _gameSettings.IsDebugInfoEnabled && !_videoPlaying;
+            if (!_gameSettings.IsDebugInfoEnabled)
+            {
+                _debugInfo.text = string.Empty;
+                return;
+            }
+            if (!_gameSettings.IsDebugInfoDetailed)
+            {
+                _debugInfo.textWrappingMode = TextWrappingModes.NoWrap;
+                _debugInfo.alignment = TextAlignmentOptions.Top;
+                _debugInfo.SetText(_compactDebugInfoStringFormat,
+                    MathF.Ceiling(_fpsCounter.GetFps()), Screen.width, Screen.height);
+                return;
+            }
+            _debugInfo.textWrappingMode = TextWrappingModes.Normal;
+            _debugInfo.alignment = _detailedDebugInfoAlignment;
             double currentTime = GameTimeProvider.Instance.RealTimeSinceStartup;
             if (currentTime - _heapSizeLastQueryTime > 5f)
             {
@@ -119,13 +154,8 @@ namespace Pal3.Game.UI
                 _totalReservedMemorySize = Profiler.GetTotalReservedMemoryLong() / (1024f * 1024f);
                 _heapSizeLastQueryTime = currentTime;
             }
-            _debugInfo.SetText(_debugInfoStringFormat,
-                _heapSize,
-                _totalAllocatedMemorySize,
-                _totalReservedMemorySize,
-                MathF.Ceiling(_fpsCounter.GetFps()),
-                Screen.width,
-                Screen.height);
+            _debugInfo.SetText(_debugInfoStringFormat, _heapSize, _totalAllocatedMemorySize,
+                _totalReservedMemorySize, MathF.Ceiling(_fpsCounter.GetFps()), Screen.width, Screen.height);
         }
 
         private IEnumerator AnimateNoteUIAsync()
@@ -152,6 +182,12 @@ namespace Pal3.Game.UI
             if (!_isNoteShowingEnabled)
                 return;
 
+            if (_nativeInformation != null)
+            {
+                _nativeInformation.Note(command.Note);
+                return;
+            }
+
             if (_noteCanvasGroup.alpha > 0f)
             {
                 string currentText = _noteText.text;
@@ -174,8 +210,19 @@ namespace Pal3.Game.UI
             _noteAnimation = Pal3.Instance.StartCoroutine(AnimateNoteUIAsync());
         }
 
+        public void Execute(UIDisplayHeadMessageCommand command)
+        {
+            if (!_isNoteShowingEnabled)
+                return;
+            if (_nativeInformation != null)
+                _nativeInformation.Head(command.Text);
+            else
+                Execute(new UIDisplayNoteCommand(command.Text));
+        }
+
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            _nativeInformation?.Clear();
 #if PAL3A
             ClearNativeChestSpeech();
 #endif
@@ -189,25 +236,14 @@ namespace Pal3.Game.UI
 
         public void Execute(SettingChangedNotification command)
         {
-            if (command.SettingName is nameof(GameSettings.IsDebugInfoEnabled))
-            {
-                if (!_gameSettings.IsDebugInfoEnabled)
-                {
-                    _debugInfo.SetText(_defaultText);
-                }
-            }
+            if (command.SettingName is nameof(GameSettings.IsDebugInfoEnabled) or nameof(GameSettings.IsDebugInfoDetailed))
+                RefreshDebugInfo();
         }
 
         public void Execute(GameStateChangedNotification command)
         {
-            if (command.NewState == GameState.VideoPlaying)
-            {
-                _debugInfo.enabled = false;
-            }
-            else if (command.PreviousState == GameState.VideoPlaying)
-            {
-                _debugInfo.enabled = true;
-            }
+            _videoPlaying = command.NewState == GameState.VideoPlaying;
+            RefreshDebugInfo();
         }
     }
 }

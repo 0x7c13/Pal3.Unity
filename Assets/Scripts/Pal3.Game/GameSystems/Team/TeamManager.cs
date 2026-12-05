@@ -423,7 +423,7 @@ namespace Pal3.Game.GameSystems.Team
             if (notify)
             {
                 string name = _resources.GetCombatActorInfos()[ActorConstants.MainActorCombatActorIdMap[actor]].Name;
-                Pal3.Instance.Execute(new UIDisplayNoteCommand($"{name}{(inTeam ? "加入" : "离开")}队伍"));
+                Pal3.Instance.Execute(new UIDisplayHeadMessageCommand($"{name}{(inTeam ? "加入" : "离开")}队伍"));
             }
 #endif
         }

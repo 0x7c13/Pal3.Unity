@@ -13,13 +13,13 @@ namespace Editor
     using UnityEngine.Rendering.Universal;
 
     /// <summary>
-    /// Keeps normal Save Project operations from persisting temporary MSAA and shadow budgets.
+    /// Keeps normal Save Project operations from persisting temporary MSAA, shadow, and render scale budgets.
     /// SaveAssetIfDirty bypasses OnWillSaveAssets and is outside this safeguard.
     /// </summary>
     [InitializeOnLoad]
     internal sealed class RuntimePipelineAssetSaveGuard : AssetModificationProcessor
     {
-        private const string SnapshotKey = "Pal3.RuntimePipelineAssetSaveGuard.v1";
+        private const string SnapshotKey = "Pal3.RuntimePipelineAssetSaveGuard.v2";
 
         [Serializable]
         private sealed class Snapshot
@@ -27,6 +27,7 @@ namespace Editor
             public string Guid;
             public int Msaa;
             public int ShadowAtlas;
+            public float RenderScale;
         }
 
         static RuntimePipelineAssetSaveGuard()
@@ -57,6 +58,7 @@ namespace Editor
                     Guid = guid,
                     Msaa = pipeline.msaaSampleCount,
                     ShadowAtlas = pipeline.additionalLightsShadowmapResolution,
+                    RenderScale = pipeline.renderScale,
                 }));
             }
             else if (state == PlayModeStateChange.ExitingPlayMode)
@@ -79,6 +81,10 @@ namespace Editor
             if (pipeline == null) return;
             pipeline.msaaSampleCount = snapshot.Msaa;
             pipeline.additionalLightsShadowmapResolution = snapshot.ShadowAtlas;
+            if (snapshot.RenderScale > 0f)
+            {
+                pipeline.renderScale = snapshot.RenderScale;
+            }
         }
 
         private static void RestoreAndClear()

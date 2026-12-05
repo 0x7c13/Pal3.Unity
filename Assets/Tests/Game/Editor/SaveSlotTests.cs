@@ -407,7 +407,7 @@ namespace Pal3.Game.Tests
             try
             {
                 hud.SetActive(false);
-                var manager = new TaskManager(new TaskDefinitionFile(Array.Empty<Task>()), hud.AddComponent<TextMeshProUGUI>());
+                var manager = new TaskManager(new TaskDefinitionFile(Array.Empty<Task>()));
                 var registry = Command.CommandExecutorRegistry<Core.Command.ICommand>.Instance;
                 Assert.That(registry.GetRegisteredExecutors<TaskOpenCommand>(), Has.Member(manager));
                 IDisposable service = manager;
@@ -433,16 +433,16 @@ namespace Pal3.Game.Tests
                     new Task { Id = "side", Type = "1", Description = "Side objective" },
                 });
 
-                tasks = new TaskManager(definitions, text);
+                tasks = new TaskManager(definitions);
                 tasks.Execute(new TaskOpenCommand("first"));
                 tasks.Execute(new TaskOpenCommand("second"));
                 tasks.Execute(new TaskOpenCommand("side"));
                 tasks.Execute(new TaskOpenCommand("unknown"));
-                Assert.That(text.text, Is.EqualTo("Second objective"));
+                Assert.That(tasks.GetTaskDescriptions(), Does.Contain("Second objective"));
                 tasks.Execute(new TaskCompleteCommand("side"));
-                Assert.That(text.text, Is.EqualTo("Second objective"));
+                Assert.That(tasks.GetTaskDescriptions(), Does.Contain("Second objective"));
                 tasks.Execute(new TaskOpenCommand("first"));
-                Assert.That(text.text, Is.EqualTo("First objective"));
+                Assert.That(tasks.GetTaskDescriptions(), Does.Contain("First objective"));
 
                 var snapshot = new GameSaveSnapshot
                 {
@@ -455,19 +455,19 @@ namespace Pal3.Game.Tests
                 store.Write(1, snapshot, IsCurrentVariant);
 
                 tasks.Execute(new ResetGameStateCommand());
-                Assert.That(text.text, Is.Empty);
+                Assert.That(tasks.GetTaskDescriptions(), Is.Empty);
                 Assert.That(tasks.GetOpenedTaskIds(), Is.Empty);
                 Assert.That(tasks.GetCompletedTaskIds(), Is.Empty);
                 var restored = new SaveSlotStore(_root).Read(1, IsCurrentVariant).Snapshot;
                 Assert.That(restored.OpenedTasks, Is.EqualTo(new[] { "second", "unknown", "first" }));
 
                 tasks.RestoreTasks(restored.OpenedTasks, restored.CompletedTasks);
-                Assert.That(text.text, Is.EqualTo("First objective"));
+                Assert.That(tasks.GetTaskDescriptions(), Does.Contain("First objective"));
                 Assert.That(tasks.GetCompletedTaskIds(), Is.EqualTo(new[] { "side" }));
                 tasks.Execute(new TaskCompleteCommand("first"));
-                Assert.That(text.text, Is.EqualTo("Second objective"));
+                Assert.That(tasks.GetTaskDescriptions(), Does.Contain("Second objective"));
                 tasks.Execute(new TaskCompleteCommand("second"));
-                Assert.That(text.text, Is.Empty);
+                Assert.That(tasks.GetTaskDescriptions(), Is.Empty);
                 Assert.That(tasks.GetOpenedTaskIds(), Is.EqualTo(new[] { "unknown" }));
             }
             finally

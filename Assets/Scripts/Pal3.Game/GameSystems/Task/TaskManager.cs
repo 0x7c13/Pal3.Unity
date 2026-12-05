@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -19,12 +19,10 @@ namespace Pal3.Game.GameSystems.Task
     using Core.Utilities;
     using Data;
     using State;
-    using TMPro;
 
     public sealed class TaskManager : IDisposable,
         ICommandExecutor<TaskOpenCommand>,
         ICommandExecutor<TaskCompleteCommand>,
-        ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
         private const string TASK_DEFINITION_FILE_NAME = "task.txt";
@@ -34,19 +32,15 @@ namespace Pal3.Game.GameSystems.Task
         private readonly List<string> _openedTasks = new();
         private readonly HashSet<string> _completedTasks = new ();
 
-        private readonly TextMeshProUGUI _taskInfoText;
-
-        public TaskManager(GameResourceProvider resourceProvider, TextMeshProUGUI taskInfoText)
+        public TaskManager(GameResourceProvider resourceProvider)
             : this(Requires.IsNotNull(resourceProvider, nameof(resourceProvider)).GetGameResourceFile<TaskDefinitionFile>(
-                FileConstants.DataScriptFolderVirtualPath + TASK_DEFINITION_FILE_NAME), taskInfoText)
+                FileConstants.DataScriptFolderVirtualPath + TASK_DEFINITION_FILE_NAME))
         {
         }
 
-        internal TaskManager(TaskDefinitionFile taskDefinitionFile, TextMeshProUGUI taskInfoText)
+        internal TaskManager(TaskDefinitionFile taskDefinitionFile)
         {
             Requires.IsNotNull(taskDefinitionFile, nameof(taskDefinitionFile));
-
-            _taskInfoText = Requires.IsNotNull(taskInfoText, nameof(taskInfoText));
 
             foreach (Task task in taskDefinitionFile.Tasks)
             {
@@ -77,7 +71,6 @@ namespace Pal3.Game.GameSystems.Task
             _openedTasks.AddRange(opened);
             _completedTasks.Clear();
             _completedTasks.UnionWith(completed);
-            RefreshMainTaskText();
         }
 
         public void Execute(TaskOpenCommand command)
@@ -90,41 +83,18 @@ namespace Pal3.Game.GameSystems.Task
 
             _openedTasks.Remove(command.TaskId);
             _openedTasks.Add(command.TaskId);
-            RefreshMainTaskText();
         }
 
         public void Execute(TaskCompleteCommand command)
         {
-            bool wasOpen = _openedTasks.Remove(command.TaskId);
+            _openedTasks.Remove(command.TaskId);
             _completedTasks.Add(command.TaskId);
-            if (wasOpen)
-                RefreshMainTaskText();
-        }
-
-        private void RefreshMainTaskText()
-        {
-            for (int index = _openedTasks.Count - 1; index >= 0; index--)
-            {
-                if (_tasks.TryGetValue(_openedTasks[index], out Task task) && task.IsMainTask)
-                {
-                    _taskInfoText.text = task.Description;
-                    return;
-                }
-            }
-
-            _taskInfoText.text = string.Empty;
-        }
-
-        public void Execute(GameStateChangedNotification command)
-        {
-            _taskInfoText.enabled = command.NewState == GameState.Gameplay;
         }
 
         public void Execute(ResetGameStateCommand command)
         {
             _openedTasks.Clear();
             _completedTasks.Clear();
-            _taskInfoText.text = string.Empty;
         }
     }
 }

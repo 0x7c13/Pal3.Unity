@@ -31,6 +31,7 @@ namespace Pal3.Game.Camera
     using Script;
     using Script.Waiter;
     using State;
+    using Settings;
     using UnityEngine;
     using UI;
     using UnityEngine.UI;
@@ -73,6 +74,8 @@ namespace Pal3.Game.Camera
         ICommandExecutor<CameraSetFieldOfViewCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
+        private readonly GameSettings _settings;
+
         private const float FADE_ANIMATION_DURATION = 3f;
         private const float SCENE_IN_DOOR_ROOM_FLOOR_HEIGHT = 1.6f;
         private const float CAMERA_DEFAULT_DISTANCE = 46f;
@@ -195,10 +198,12 @@ namespace Pal3.Game.Camera
             ITransform cameraTransform,
             TouchControlUIManager touchControls,
             Image curtainImage,
-            ScriptManager scripts = null)
+            ScriptManager scripts = null,
+            GameSettings settings = null)
         {
             _scriptCameraMotionWaiter = new ScriptCameraMotionWaiter(this);
             _scripts = scripts;
+            _settings = settings;
             if (_scripts != null)
                 _scripts.ServiceScriptsCanceled += ClearFadeForCanceledScripts;
 
@@ -350,6 +355,7 @@ namespace Pal3.Game.Camera
 
         private void RotateCameraBasedOnUserInput(float deltaTime)
         {
+            deltaTime *= _settings?.CameraRotationSpeed ?? 1f;
             if (_inputActions.Gameplay.RotateCameraClockwise.inProgress)
             {
                 RotateToOrbitPoint(deltaTime * CAMERA_ROTATION_SPEED_PER_SECOND_KEYBOARD);

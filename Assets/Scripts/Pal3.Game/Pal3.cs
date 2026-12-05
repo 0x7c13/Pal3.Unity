@@ -83,7 +83,6 @@ namespace Pal3.Game
         // Information
         [SerializeField] private CanvasGroup noteCanvasGroup;
         [SerializeField] private TextMeshProUGUI noteText;
-        [SerializeField] private TextMeshProUGUI taskInfoText;
         [SerializeField] private CanvasGroup miniMapCanvasGroup;
         [SerializeField] private Image miniMapImage;
 
@@ -447,7 +446,7 @@ namespace Pal3.Game
                 return poses.Read(0);
             };
 #endif
-            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, taskInfoText.font, eventSystem, miniGameContext, _gameSettings.Progress);
+            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, menuFont, eventSystem, miniGameContext, _gameSettings.Progress);
             ServiceLocator.Instance.Register(miniGames);
 #endif
 
@@ -457,7 +456,7 @@ namespace Pal3.Game
             );
             ServiceLocator.Instance.Register(_sailingMiniGame =
                 new SailingMiniGame(_gameResourceProvider, _sceneManager, _gameStateManager, _scriptManager,
-                    _playerActorManager, taskInfoText.font)
+                    _playerActorManager, menuFont)
             );
             ServiceLocator.Instance.Register(_hideFightMiniGame =
                 new HideFightMiniGame(_userVariableManager)
@@ -481,7 +480,7 @@ namespace Pal3.Game
                 new GhostHuntingMiniGame(miniGames)
             );
             ServiceLocator.Instance.Register(_taskManager =
-                new TaskManager(_gameResourceProvider, taskInfoText)
+                new TaskManager(_gameResourceProvider)
             );
 #endif
 
@@ -494,7 +493,8 @@ namespace Pal3.Game
                     cameraEntity.Transform,
                     _touchControlUIManager,
                     curtainImage,
-                    _scriptManager)
+                    _scriptManager,
+                    _gameSettings)
             );
 
             ServiceLocator.Instance.Register(_playerGamePlayManager =
@@ -522,7 +522,8 @@ namespace Pal3.Game
                     fpsCounter,
                     noteCanvasGroup,
                     noteText,
-                    debugInfo)
+                    debugInfo,
+                    _gameResourceProvider)
             );
 
             ServiceLocator.Instance.Register(_dialogueManager =
@@ -627,7 +628,7 @@ namespace Pal3.Game
 
 #if PAL3
             ServiceLocator.Instance.Register(_sceneChallenges = new GameSystems.Special.SceneChallengeManager(
-                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, taskInfoText, _gameSettings.Progress));
+                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, CreateSceneChallengeHud(), _gameSettings.Progress));
             ServiceLocator.Instance.Register(_mainMenu.TitleReplays = new TitleReplayManager(
                 _gameResourceProvider, _gameStateManager, _scriptManager, _sceneManager, _teamManager,
                 _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, menuFont, eventSystem));
@@ -747,6 +748,26 @@ namespace Pal3.Game
             _renderingSettingsManager.Update(deltaTime);
             _touchControlUIManager.Update();
         }
+
+#if PAL3
+        private TextMeshProUGUI CreateSceneChallengeHud()
+        {
+            var text = Instantiate(debugInfo, debugInfo.transform.parent);
+            text.name = "Scene challenge status";
+            text.text = string.Empty;
+            text.font = menuFont;
+            text.fontSize = 24;
+            text.color = Color.white;
+            text.raycastTarget = false;
+            text.alignment = TextAlignmentOptions.Center;
+            text.rectTransform.anchorMin = text.rectTransform.anchorMax = new Vector2(.5f, 1);
+            text.rectTransform.pivot = new Vector2(.5f, 1);
+            text.rectTransform.anchoredPosition = new Vector2(0, -24);
+            text.rectTransform.sizeDelta = new Vector2(600, 48);
+            text.enabled = false;
+            return text;
+        }
+#endif
 
         private void TickScriptObjectMovements()
         {

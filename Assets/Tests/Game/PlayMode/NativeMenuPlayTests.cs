@@ -722,8 +722,9 @@ namespace Pal3.Game.Tests
             var canvas = View().Root.GetComponentInParent<Canvas>();
             Pal3.Instance.Execute(new UIDisplayNoteCommand("菜单操作提示"));
             yield return null;
-            var notes = (CanvasGroup)Field(Get<UI.InformationManager>(), "_noteCanvasGroup");
-            Assert.That(notes.alpha, Is.GreaterThan(0));
+            var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
+            var notes = (RectTransform)Field(native, "_note");
+            Assert.That(notes.gameObject.activeInHierarchy, Is.True);
             Assert.That(notes.GetComponentInParent<Canvas>().sortingOrder, Is.GreaterThan(canvas.sortingOrder));
             Capture(View(), "Settings-input");
             yield return Activate(ButtonFor("返回"), "pad");

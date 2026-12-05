@@ -9,6 +9,7 @@ namespace Pal3.Game.Dev
     using Core.Command.SceCommands;
     using Command.Extensions;
     using Constants;
+    using Engine.Utilities;
     using Core.Contract.Enums;
     using TMPro;
     using UI.NativeMenus;
@@ -107,18 +108,41 @@ namespace Pal3.Game.Dev
             NativeBegin(NativeMenuPage.Settings, "游戏设置", back, navigation: !_isInInitView && HasNativeToolbarSession);
             NativePanel(new Rect(110, 44, 580, 484));
             _nativeView.Text("Settings title", "游戏设置", new Rect(140, 60, 520, 38), 25, NativeLight);
-            _nativeView.Text("Music label", "音乐", new Rect(145, 113, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音乐音量", new Rect(260, 110, 340, 34), _gameSettings.MusicVolume,
+            _nativeView.Text("Music label", "音乐", new Rect(145, 106, 90, 30), 20, NativeLight);
+            _nativeView.Slider("音乐音量", new Rect(260, 103, 340, 34), _gameSettings.MusicVolume,
                 value => _gameSettings.MusicVolume = value);
-            _nativeView.Text("Sound label", "音效", new Rect(145, 163, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音效音量", new Rect(260, 160, 340, 34), _gameSettings.SfxVolume,
+            _nativeView.Text("Sound label", "音效", new Rect(145, 151, 90, 30), 20, NativeLight);
+            _nativeView.Slider("音效音量", new Rect(260, 148, 340, 34), _gameSettings.SfxVolume,
                 value => _gameSettings.SfxVolume = value);
-            NativeToggle("人物配音", 215, () => _gameSettings.IsVoiceOverEnabled, value => _gameSettings.IsVoiceOverEnabled = value);
-            NativeToggle("回合制战斗", 265, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value);
-            NativeButton("画面与特效", new Rect(145, 323, 510, 42), ShowNativeDisplaySettings);
+            _nativeView.Text("Camera speed label", "视角速度", new Rect(145, 196, 110, 30), 20, NativeLight);
+            var cameraSpeed = _nativeView.Text("Camera speed value", $"{_gameSettings.CameraRotationSpeed:0.00}×",
+                new Rect(603, 196, 60, 30), 16, NativeLight);
+            _nativeView.Slider("视角转动速度", new Rect(260, 193, 330, 34), _gameSettings.CameraRotationSpeed, value =>
+            {
+                _gameSettings.CameraRotationSpeed = value;
+                cameraSpeed.text = $"{value:0.00}×";
+            }, minimum: .5f, maximum: 2f);
+            string DebugLabel() => "调试信息：" + (!_gameSettings.IsDebugInfoEnabled ? "关闭" : _gameSettings.IsDebugInfoDetailed ? "详细" : "精简");
+            Button debugButton = null;
+            debugButton = NativeButton(DebugLabel(), new Rect(145, 240, 510, 40), () =>
+            {
+                if (!_gameSettings.IsDebugInfoEnabled)
+                {
+                    _gameSettings.IsDebugInfoDetailed = true;
+                    _gameSettings.IsDebugInfoEnabled = true;
+                }
+                else if (_gameSettings.IsDebugInfoDetailed)
+                    _gameSettings.IsDebugInfoDetailed = false;
+                else
+                    _gameSettings.IsDebugInfoEnabled = false;
+                _gameSettings.SaveSettings();
+                UpdateNativeButtonLabel(debugButton, DebugLabel());
+            });
+            NativeToggle("回合制战斗", 285, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value);
+            NativeButton("画面与特效", new Rect(145, 334, 510, 40), ShowNativeDisplaySettings);
 #if !UNITY_IOS
             NativeButton("数据版本：" + (_gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文"),
-                new Rect(145, 377, 510, 42), () =>
+                new Rect(145, 383, 510, 40), () =>
                 {
                     _gameSettings.Language = _gameSettings.Language == Language.SimplifiedChinese
                         ? Language.TraditionalChinese : Language.SimplifiedChinese;
@@ -136,15 +160,33 @@ namespace Pal3.Game.Dev
 
         private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set)
         {
-            var button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, 40), () => { });
-            button.onClick.AddListener(() =>
+            Button button = null;
+            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, 40), () =>
             {
                 set(!get());
                 _gameSettings.SaveSettings();
-                var text = button.GetComponentInChildren<TextMeshProUGUI>();
-                if (text != null)
-                    text.text = $"{label}：{(get() ? "开启" : "关闭")}";
+                UpdateNativeButtonLabel(button, $"{label}：{(get() ? "开启" : "关闭")}");
             });
+        }
+
+        private static void UpdateNativeButtonLabel(Button button, string label)
+        {
+            if (button == null)
+            {
+                return;
+            }
+
+            button.name = label;
+            TextMeshProUGUI text = button.GetComponentInChildren<TextMeshProUGUI>();
+            if (text != null)
+            {
+                text.text = label;
+            }
+
+            if (button.TryGetComponent(out NativeMenuControl control))
+            {
+                control.Label = label;
+            }
         }
 
         private void ShowNativeDisplaySettings()
@@ -152,18 +194,40 @@ namespace Pal3.Game.Dev
             NativeBegin(NativeMenuPage.Settings, "画面与特效", ShowNativeSettings, navigation: false);
             NativePanel(new Rect(110, 32, 580, 505));
             _nativeView.Text("Display title", "画面与特效", new Rect(145, 47, 510, 35), 25, NativeLight);
-            NativeToggle("卡通与实时光影（重启生效）", 90, () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v);
-            NativeToggle("接触阴影", 138, () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
-            NativeToggle("角色光照", 186, () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v);
-            NativeToggle("增强夜景火光", 234, () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v);
-            NativeToggle("火光投影", 282, () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
-            NativeToggle("泛光", 330, () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
-            NativeToggle("垂直同步", 378, () => _gameSettings.VSyncCount != 0, v => _gameSettings.VSyncCount = v ? 1 : 0);
-            NativeButton($"渲染分辨率：{_gameSettings.ResolutionScale:P0}", new Rect(145, 426, 510, 40), () =>
+            NativeToggle("卡通与实时光影（重启生效）", 85, () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v);
+            NativeToggle("接触阴影", 128, () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
+            NativeToggle("角色光照", 171, () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v);
+            NativeToggle("增强夜景火光", 214, () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v);
+            NativeToggle("火光投影", 257, () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
+            NativeToggle("泛光", 300, () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
+            NativeToggle("垂直同步", 343, () => _gameSettings.VSyncCount != 0, v => _gameSettings.VSyncCount = v ? 1 : 0);
+            Button resolutionButton = null;
+            resolutionButton = NativeButton($"渲染分辨率：{_gameSettings.ResolutionScale:P0}", new Rect(145, 386, 510, 40), () =>
             {
                 _gameSettings.ResolutionScale = _gameSettings.ResolutionScale > .9f ? .75f : _gameSettings.ResolutionScale > .6f ? .5f : 1;
                 _gameSettings.SaveSettings();
-                ShowNativeDisplaySettings();
+                UpdateNativeButtonLabel(resolutionButton, $"渲染分辨率：{_gameSettings.ResolutionScale:P0}");
+            });
+            int effectiveLimit = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
+                DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
+            Button rateButton = null;
+            rateButton = NativeButton($"帧率上限：{effectiveLimit} FPS", new Rect(145, 429, 510, 40), () =>
+            {
+                int[] available = DisplayFrameRate.AvailableLimits(DisplayFrameRate.RefreshRate,
+                    UnityEngineUtility.IsHandheldDevice());
+                if (available.Length == 0)
+                {
+                    return;
+                }
+
+                int current = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
+                    DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
+                int next = Array.FindIndex(available, value => value > current);
+                _gameSettings.TargetFrameRate = available[next >= 0 ? next : 0];
+                _gameSettings.SaveSettings();
+                int updatedLimit = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
+                    DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
+                UpdateNativeButtonLabel(rateButton, $"帧率上限：{updatedLimit} FPS");
             });
             NativeButton("返回", new Rect(310, 484, 180, 36), ShowNativeSettings);
             NativeComplete();

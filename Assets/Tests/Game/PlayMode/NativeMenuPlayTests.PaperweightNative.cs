@@ -415,15 +415,16 @@ namespace Pal3.Game.Tests
             Assert.That(probe.Notes.Skip(notesBeforeBlockedRequest), Is.EqualTo(new[] { "距离太远" }),
                 "Fresh A datascript/lang.txt outdist value must be requested exactly once by actual blocked124, not by the pure diagnostic predicate.");
             var information = Get<global::Pal3.Game.UI.InformationManager>();
-            var actualNoteText = (TextMeshProUGUI)Field(information, "_noteText");
-            var actualNoteGroup = (CanvasGroup)Field(information, "_noteCanvasGroup");
+            var nativeInformation = Field(information, "_nativeInformation");
+            var actualNoteText = (TextMeshProUGUI)Field(nativeInformation, "_noteText");
+            var actualNoteGroup = (RectTransform)Field(nativeInformation, "_note");
             yield return Wait(() => actualNoteText != null && actualNoteText.isActiveAndEnabled &&
-                actualNoteGroup != null && actualNoteGroup.gameObject.activeInHierarchy && actualNoteGroup.alpha > 0f &&
+                actualNoteGroup != null && actualNoteGroup.gameObject.activeInHierarchy &&
                 actualNoteText.text.Contains("距离太远"), "actual native outdist text becomes visible through InformationManager");
             Debug.Log("PAPERWEIGHT_NOTE_VISIBLE_DIAGNOSTIC " + JsonConvert.SerializeObject(new
             {
                 text = actualNoteText.text,
-                alpha = actualNoteGroup.alpha,
+                alpha = actualNoteText.alpha,
                 active = actualNoteText.isActiveAndEnabled && actualNoteGroup.gameObject.activeInHierarchy,
                 frame = Time.frameCount,
             }));

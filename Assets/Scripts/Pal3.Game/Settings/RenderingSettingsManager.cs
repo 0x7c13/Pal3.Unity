@@ -24,6 +24,7 @@ namespace Pal3.Game.Settings
         private readonly MultisampleAntiAliasing _antiAliasing;
         private readonly UniversalRenderPipelineAsset _pipeline;
         private readonly int _originalAdditionalShadowAtlasResolution;
+        private readonly float _originalRenderScale;
         private bool _disposed;
 
         public RenderingSettingsManager(GameSettings gameSettings)
@@ -31,6 +32,7 @@ namespace Pal3.Game.Settings
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
 
             _pipeline = UniversalRenderPipeline.asset;
+            _originalRenderScale = _pipeline.renderScale;
             _originalAdditionalShadowAtlasResolution = _pipeline.additionalLightsShadowmapResolution;
             ApplyShadowAtlasBudget();
             _antiAliasing = new MultisampleAntiAliasing(_gameSettings.AntiAliasing);
@@ -62,7 +64,11 @@ namespace Pal3.Game.Settings
             _disposed = true;
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _antiAliasing.Dispose();
-            if (_pipeline != null) _pipeline.additionalLightsShadowmapResolution = _originalAdditionalShadowAtlasResolution;
+            if (_pipeline != null)
+            {
+                _pipeline.additionalLightsShadowmapResolution = _originalAdditionalShadowAtlasResolution;
+                _pipeline.renderScale = _originalRenderScale;
+            }
         }
 
         public void Update(float deltaTime)
@@ -81,11 +87,11 @@ namespace Pal3.Game.Settings
         private void ApplyFrameRateLimit()
         {
             double refresh = DisplayFrameRate.RefreshRate;
-            int requested = _gameSettings.TargetFrameRate;
+            int requested = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate, refresh, UnityEngineUtility.IsHandheldDevice());
             int vSync = DisplayFrameRate.VSyncForLimit(_gameSettings.VSyncCount, requested, refresh);
             if (QualitySettings.vSyncCount != vSync)
                 QualitySettings.vSyncCount = vSync;
-            int limit = DisplayFrameRate.Limit(requested, refresh);
+            int limit = requested;
             if (Application.targetFrameRate != limit)
                 Application.targetFrameRate = limit;
         }
@@ -95,14 +101,10 @@ namespace Pal3.Game.Settings
             ApplyResolutionScale(_gameSettings.ResolutionScale);
         }
 
-        private static void ApplyResolutionScale(float scale)
+        private void ApplyResolutionScale(float scale)
         {
-            #if UNITY_IOS || UNITY_ANDROID
-            Screen.SetResolution(
-                (int) (Display.main.systemWidth * scale),
-                (int) (Display.main.systemHeight * scale),
-                true);
-            #endif
+            // Scale the 3D scene, retaining native resolution for the overlay UI.
+            _pipeline.renderScale = scale;
         }
 
         public void Execute(SettingChangedNotification command)
