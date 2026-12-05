@@ -1,0 +1,62 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.LocalDeployment
+{
+    using System;
+    using System.Linq;
+    using UnityEditor;
+    using UnityEditor.Build;
+    using UnityEditor.Build.Reporting;
+    using UnityEngine;
+
+    public static class IosExport
+    {
+        public static void Export()
+        {
+            string variant = Required("PAL3_IOS_VARIANT");
+            string bundleId = Required("PAL3_IOS_BUNDLE_ID");
+            string version = Required("PAL3_IOS_VERSION");
+            string buildNumber = Required("PAL3_IOS_BUILD_NUMBER");
+            string output = Required("PAL3_IOS_XCODE_OUTPUT");
+            if (PlayerSettings.productName != variant ||
+                PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.iOS) != bundleId ||
+                PlayerSettings.bundleVersion != version)
+            {
+                throw new InvalidOperationException("Unexpected iOS variant, identifier or version.");
+            }
+
+            PlayerSettings.iOS.buildNumber = buildNumber;
+            PlayerSettings.iOS.appleEnableAutomaticSigning = true;
+            PlayerSettings.iOS.appleDeveloperTeamID = Required("PAL3_IOS_TEAM");
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
+            string[] scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled)
+                .Select(scene => scene.path).ToArray();
+            if (scenes.Length != 1 || scenes[0] != "Assets/Scenes/Game.unity")
+            {
+                throw new InvalidOperationException("Expected only Assets/Scenes/Game.unity.");
+            }
+
+            BuildReport report = BuildPipeline.BuildPlayer(scenes, output, BuildTarget.iOS, BuildOptions.None);
+            if (report.summary.result != BuildResult.Succeeded)
+            {
+                throw new InvalidOperationException($"iOS export failed: {report.summary.result}");
+            }
+
+            Debug.Log($"PAL3_IOS_EXPORT_OK {variant} {version} {buildNumber}");
+        }
+
+        private static string Required(string name)
+        {
+            string value = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new InvalidOperationException($"Missing {name}.");
+            }
+
+            return value;
+        }
+    }
+}
