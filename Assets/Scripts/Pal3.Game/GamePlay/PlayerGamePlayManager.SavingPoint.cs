@@ -24,6 +24,52 @@ namespace Pal3.Game.GamePlay
 
         internal bool IsApproachingSavingPoint => _savingPointOwner != null;
 
+        private bool TrySelectNearbyTouchSavingPoint(out SceneObject selected)
+        {
+            // A right-half tap has no world target. Pick a nearby point using its
+            // stable scene anchor, independently of the native Space scan's last object.
+            selected = null;
+            GameScene scene = _sceneManager.GetCurrentScene();
+            Vector3 player = _playerActorGameEntity.Transform.Position;
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+            float nearest = float.PositiveInfinity;
+            foreach (SceneObject candidate in scene.GetAllSceneObjects().Values)
+            {
+                if (candidate is not SavingPointObject { IsActivated: true, IsInteracting: false } point ||
+                    point.GetGameEntity().IsNullOrDisposed() ||
+                    !SavingPointInteractionRules.CanSelectFromTouch(player, point.GetGameEntity().Transform.Position,
+                        layer, point.ObjectInfo.LayerIndex, point.ObjectInfo.Times))
+                    continue;
+                Vector3 offset = point.GetGameEntity().Transform.Position - player;
+                offset.y = 0;
+                if (offset.sqrMagnitude >= nearest || !CanApproachSavingPointFromTouch(scene, point))
+                    continue;
+                nearest = offset.sqrMagnitude;
+                selected = point;
+            }
+            return selected != null;
+        }
+
+        private bool CanApproachSavingPointFromTouch(GameScene scene, SavingPointObject point)
+        {
+            Vector3 player = _playerActorGameEntity.Transform.Position;
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+#if PAL3
+            var navigation = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
+            if (navigation == null)
+                return false;
+            navigation.Refresh();
+            Tilemap map = scene.GetTilemap();
+            // Test visibility toward the point. The native movement target can
+            // lie behind an already-close player, where an unrelated wall is irrelevant.
+            Vector3 target = point.GetGameEntity().Transform.Position;
+            return SavingPointInteractionRules.IsStraightLineClear(map.GetTilePosition(player, layer), map.GetTilePosition(target, layer),
+                (x, y) => navigation.CanGoInteractionTile(layer, x, y, point.ObjectInfo.Id));
+#elif PAL3A
+            return CanApproachSavingPointOnStraightLine(scene, point, player, layer);
+#endif
+        }
+
         private void CancelSavingPointApproach()
         {
             object owner = _savingPointOwner;

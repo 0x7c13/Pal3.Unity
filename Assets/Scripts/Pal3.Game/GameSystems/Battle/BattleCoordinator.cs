@@ -466,6 +466,7 @@ namespace Pal3.Game.GameSystems.Battle
             CancelActiveBattle();
             _battleContextBuilder.ResetContext();
             _battleManager.Progress.Restore(null);
+            _battleManager.ClearMenuMemory();
 #if PAL3A
             ScriptState.Reset();
 #endif

@@ -108,12 +108,11 @@ namespace Pal3.Game.Tests
                 RenderTexture.active = target;
                 image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
                 image.Apply();
-                string directory = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                if (string.IsNullOrEmpty(directory))
-                    directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../../workspace/GhostMirrorCaptures"));
-                directory = Path.Combine(directory, "ghost-mirror");
-                Directory.CreateDirectory(directory);
-                File.WriteAllBytes(Path.Combine(directory, captureName + ".png"), image.EncodeToPNG());
+                if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string directory, "ghost-mirror"))
+                {
+                    File.WriteAllBytes(Path.Combine(directory, captureName + ".png"), image.EncodeToPNG());
+                }
+
                 return image.GetPixels32();
             }
             finally

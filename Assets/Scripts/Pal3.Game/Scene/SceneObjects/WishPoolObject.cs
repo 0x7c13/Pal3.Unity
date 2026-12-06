@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -31,14 +31,16 @@ namespace Pal3.Game.Scene.SceneObjects
             return new UnityEngine.Bounds((a + b) * .5f, UnityEngine.Vector3.one);
         }
 
-        public override bool IsDirectlyInteractable(float distance) => IsActivated && distance < 5f && IsOnPlayerNavigationLayer() &&
+        private static bool IsUnlocked => ServiceLocator.Instance.Get<CraftingManager>().SwordSkillEnabled;
+
+        public override bool IsDirectlyInteractable(float distance) => IsUnlocked && IsActivated && distance < 5f && IsOnPlayerNavigationLayer() &&
             !ServiceLocator.Instance.Get<CraftingManager>().WishPoolRewardClaimed;
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (ctx.StartedByPlayer && ctx.InitObjectId == ObjectInfo.Id &&
+            if (IsUnlocked && ctx.StartedByPlayer && ctx.InitObjectId == ObjectInfo.Id &&
                 ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == ObjectInfo.LayerIndex)
             {
                 UnityEngine.Vector3 direction = GetRendererBounds().center - ctx.PlayerActorGameEntity.Transform.Position;

@@ -5,6 +5,7 @@
         "Pal3.Game",
         "Pal3.MiniGames",
         "Pal3.Battle",
+        "Pal3.Battle.Presentation",
         "Engine",
         "SimpleFileBrowser.Runtime",
         "Unity.InputSystem",

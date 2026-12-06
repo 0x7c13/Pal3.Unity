@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -19,20 +19,27 @@ namespace Pal3.Game.Scene.SceneObjects
         private const float MAX_INTERACTION_DISTANCE = 3.8f;
 
         public CollectableObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
-            : base(objectInfo, sceneInfo)
+            : base(objectInfo, sceneInfo, hasModel: objectInfo.Parameters[1] != 1)
         {
         }
 
         public override bool IsDirectlyInteractable(float distance)
         {
-            return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+            return IsActivated && distance < MAX_INTERACTION_DISTANCE && !OwnsHiddenTreasure;
         }
+
+        internal bool IsAvailableHiddenTreasure => ObjectInfo.Parameters[1] == 1 && IsActivated &&
+            ObjectInfo.Times != 0 && !OwnsHiddenTreasure;
+
+        private bool OwnsHiddenTreasure => ObjectInfo.Parameters[1] == 1 &&
+            Engine.Services.ServiceLocator.Instance.Get<GameSystems.Inventory.InventoryManager>().GetQuantity(ObjectInfo.Parameters[0]) > 0;
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => false;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            if (OwnsHiddenTreasure || !IsInteractableBasedOnTimesCount())
+                yield break;
 
             if (ObjectInfo.Parameters[0] != 0) // Game item
             {

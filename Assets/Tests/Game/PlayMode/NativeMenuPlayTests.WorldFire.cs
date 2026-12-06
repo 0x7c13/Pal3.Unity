@@ -563,48 +563,47 @@ namespace Pal3.Game.Tests
                     RenderTexture.active = target;
                     reader.ReadPixels(new Rect(0, 0, size.x, size.y), 0, 0);
                     reader.Apply();
-                    string output = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                    Assert.That(output, Is.Not.Null.And.Not.Empty);
 #if PAL3
                     const string variant = "PAL3";
 #elif PAL3A
                     const string variant = "PAL3A";
 #endif
-                    string directory = Path.Combine(output, "world-fire", variant);
-                    Directory.CreateDirectory(directory);
-                    string stem = Path.Combine(directory, $"{label}-{size.x}x{size.y}-{Guid.NewGuid():N}");
-                    File.WriteAllBytes(stem + ".png", reader.EncodeToPNG());
-                    MeshRenderer flame = _owner != null ? _owner.GetComponentsInChildren<MeshRenderer>(true)
-                        .SingleOrDefault(item => item.name == "Native world flame") : null;
-                    MeshRenderer flare = _owner != null ? _owner.GetComponentsInChildren<MeshRenderer>(true)
-                        .SingleOrDefault(item => item.name == "Native world Flare4") : null;
-                    Vector3 cameraPosition = Camera.transform.position;
-                    Quaternion cameraRotation = Camera.transform.rotation;
-                    Vector3 ownerWorld = _owner != null ? _owner.transform.position : Vector3.zero;
-                    Vector3 ownerLocal = _owner != null ? _owner.transform.localPosition : Vector3.zero;
-                    Matrix4x4 view = Camera.worldToCameraMatrix;
-                    File.WriteAllText(stem + ".json", JsonConvert.SerializeObject(new
+                    if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string directory, "world-fire", variant))
                     {
-                        label,
-                        variant,
-                        width = size.x,
-                        height = size.y,
-                        cameraType = Camera.cameraType.ToString(),
-                        cameraPosition = new[] { cameraPosition.x, cameraPosition.y, cameraPosition.z },
-                        cameraRotationXYZW = new[] { cameraRotation.x, cameraRotation.y, cameraRotation.z, cameraRotation.w },
-                        worldToCameraColumnMajor = Enumerable.Range(0, 16).Select(index => view[index]).ToArray(),
-                        ownerPresent = _owner != null,
-                        ownerWorldAnchor = new[] { ownerWorld.x, ownerWorld.y, ownerWorld.z },
-                        ownerLocalAnchor = new[] { ownerLocal.x, ownerLocal.y, ownerLocal.z },
-                        clockFrame = _owner != null ? WorldFireClock(_owner).Frame : -1,
-                        flameEnabled = flame != null && flame.enabled,
-                        flareEnabled = flare != null && flare.enabled,
-                        flareForcedOff = flare != null && flare.forceRenderingOff,
-                        cameraMask = Camera.cullingMask,
-                        linearTarget = true,
-                        controlledRenderRequest = true,
-                        normalOverlayOrHardwareCapture = false,
-                    }, Formatting.Indented));
+                        string stem = Path.Combine(directory, $"{label}-{size.x}x{size.y}-{Guid.NewGuid():N}");
+                        File.WriteAllBytes(stem + ".png", reader.EncodeToPNG());
+                        MeshRenderer flame = _owner != null ? _owner.GetComponentsInChildren<MeshRenderer>(true)
+                            .SingleOrDefault(item => item.name == "Native world flame") : null;
+                        MeshRenderer flare = _owner != null ? _owner.GetComponentsInChildren<MeshRenderer>(true)
+                            .SingleOrDefault(item => item.name == "Native world Flare4") : null;
+                        Vector3 cameraPosition = Camera.transform.position;
+                        Quaternion cameraRotation = Camera.transform.rotation;
+                        Vector3 ownerWorld = _owner != null ? _owner.transform.position : Vector3.zero;
+                        Vector3 ownerLocal = _owner != null ? _owner.transform.localPosition : Vector3.zero;
+                        Matrix4x4 view = Camera.worldToCameraMatrix;
+                        File.WriteAllText(stem + ".json", JsonConvert.SerializeObject(new
+                        {
+                            label,
+                            variant,
+                            width = size.x,
+                            height = size.y,
+                            cameraType = Camera.cameraType.ToString(),
+                            cameraPosition = new[] { cameraPosition.x, cameraPosition.y, cameraPosition.z },
+                            cameraRotationXYZW = new[] { cameraRotation.x, cameraRotation.y, cameraRotation.z, cameraRotation.w },
+                            worldToCameraColumnMajor = Enumerable.Range(0, 16).Select(index => view[index]).ToArray(),
+                            ownerPresent = _owner != null,
+                            ownerWorldAnchor = new[] { ownerWorld.x, ownerWorld.y, ownerWorld.z },
+                            ownerLocalAnchor = new[] { ownerLocal.x, ownerLocal.y, ownerLocal.z },
+                            clockFrame = _owner != null ? WorldFireClock(_owner).Frame : -1,
+                            flameEnabled = flame != null && flame.enabled,
+                            flareEnabled = flare != null && flare.enabled,
+                            flareForcedOff = flare != null && flare.forceRenderingOff,
+                            cameraMask = Camera.cullingMask,
+                            linearTarget = true,
+                            controlledRenderRequest = true,
+                            normalOverlayOrHardwareCapture = false,
+                        }, Formatting.Indented));
+                    }
                     return reader.GetPixels32();
                 }
                 finally

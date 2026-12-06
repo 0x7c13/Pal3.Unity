@@ -22,15 +22,15 @@ jobs:
         with:
           global-json-file: global.json
       - name: Test formatter enforcement
-        run: dotnet test tools/CodeStyle.Tests
+        run: dotnet test Tools/CodeStyle.Tests
       - name: Verify .NET tool source formatting
         run: |
-          dotnet format whitespace tools/CodeStyle --no-restore --verify-no-changes
-          dotnet format whitespace tools/CodeStyle.Tests --no-restore --verify-no-changes
+          dotnet format whitespace Tools/CodeStyle --no-restore --verify-no-changes
+          dotnet format whitespace Tools/CodeStyle.Tests --no-restore --verify-no-changes
       - name: Verify changed C# formatting
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: dotnet run --project tools/CodeStyle -- --check --base "$BASE_REF"
+        run: dotnet run --project Tools/CodeStyle -- --check --base "$BASE_REF"
 
   battle-rules:
     name: Battle rules (PAL3 and PAL3A)
@@ -41,4 +41,4 @@ jobs:
         with:
           global-json-file: global.json
       - name: Run engine-independent battle tests
-        run: dotnet test tools/Battle.Tests
+        run: dotnet test Tools/Battle.Tests

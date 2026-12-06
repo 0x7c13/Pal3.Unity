@@ -177,20 +177,19 @@ namespace Pal3.Game.Tests
             {
                 Assert.That(actual, Is.Not.Null);
                 Assert.That(new Vector2Int(actual.width, actual.height), Is.EqualTo(new Vector2Int(1280, 720)));
-                string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(root, Is.Not.Null.And.Not.Empty);
-                string folder = Path.Combine(root, "SkiMotion");
-                Directory.CreateDirectory(folder);
-                File.WriteAllBytes(Path.Combine(folder, name + ".png"), actual.EncodeToPNG());
-                File.WriteAllText(Path.Combine(folder, name + ".json"), JsonConvert.SerializeObject(new
+                if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "SkiMotion"))
                 {
-                    frame = Time.frameCount,
-                    actual.width,
-                    actual.height,
-                    scope = "Actual normal Overlay Screenshot after EOF plus separately read cached world RT; no extra simulation callback or camera/canvas swap",
-                    state = JsonConvert.DeserializeObject(state),
-                    gameOnlyMuted = true,
-                }, Formatting.Indented));
+                    File.WriteAllBytes(Path.Combine(folder, name + ".png"), actual.EncodeToPNG());
+                    File.WriteAllText(Path.Combine(folder, name + ".json"), JsonConvert.SerializeObject(new
+                    {
+                        frame = Time.frameCount,
+                        actual.width,
+                        actual.height,
+                        scope = "Actual normal Overlay Screenshot after EOF plus separately read cached world RT; no extra simulation callback or camera/canvas swap",
+                        state = JsonConvert.DeserializeObject(state),
+                        gameOnlyMuted = true,
+                    }, Formatting.Indented));
+                }
             }
             finally
             {

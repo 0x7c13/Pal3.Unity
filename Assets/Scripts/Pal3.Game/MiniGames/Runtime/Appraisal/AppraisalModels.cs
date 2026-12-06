@@ -28,6 +28,8 @@ namespace Pal3.Game.MiniGames
         private float _comparisonYaw;
         private Vector2 _drop;
         private float _zoom = 1;
+        private float _minimumZoom = .4f;
+        private float _maximumZoom = 2;
         private RawImage _boundImage;
         private bool _disposed;
 
@@ -65,12 +67,14 @@ namespace Pal3.Game.MiniGames
                 return;
             _drop = Vector2.zero;
             _zoom = 1;
+            _minimumZoom = .4f;
+            _maximumZoom = 2;
         }
 
         internal void AdjustZoom(int direction)
         {
             if (!_disposed && direction != 0)
-                _zoom = Mathf.Clamp(_zoom * (direction > 0 ? .85f : 1 / .85f), .4f, 2);
+                _zoom = Mathf.Clamp(_zoom * (direction > 0 ? .85f : 1 / .85f), _minimumZoom, _maximumZoom);
         }
 
         internal void Drag(Vector2 screenDelta)
@@ -104,6 +108,7 @@ namespace Pal3.Game.MiniGames
             HideAll();
             float halfWidth;
             float originY;
+            LoadedModel focusedModel = null;
             Quaternion dropRotation = Quaternion.AngleAxis(_drop.x, Vector3.right) *
                 Quaternion.AngleAxis(-_drop.y, Vector3.up);
             if (state.Mode == AppraisalMode.Study && !state.StudyZoomed)
@@ -118,7 +123,7 @@ namespace Pal3.Game.MiniGames
             {
                 halfWidth = 560 * _zoom;
                 originY = 360;
-                Show(0, state.StudyItem, GameBoxVector3.Zero, dropRotation);
+                focusedModel = Show(0, state.StudyItem, GameBoxVector3.Zero, dropRotation);
             }
             else if (state.Mode == AppraisalMode.Magnified)
             {
@@ -126,7 +131,7 @@ namespace Pal3.Game.MiniGames
                 originY = 346;
                 // The native ZoomOut flag identifies true/fake, not the screen side.
                 int identity = state.ZoomedSide == state.CorrectSide ? 0 : 1;
-                Show(identity, state.CurrentItem, GameBoxVector3.Zero, dropRotation);
+                focusedModel = Show(identity, state.CurrentItem, GameBoxVector3.Zero, dropRotation);
             }
             else
             {
@@ -137,15 +142,47 @@ namespace Pal3.Game.MiniGames
                 Show(1, state.CurrentItem, new GameBoxVector3(state.CorrectSide == 0 ? 220 : -220, -80, 0), spin);
             }
 
-            // UI3DCtrl renders the full original viewport. A single transparent model layer
-            // preserves shared projection and raw pivots without per-item fitting or clipping.
+            if (focusedModel != null && focusedModel.TryGetBounds(out Bounds bounds))
+            {
+                float nativeHalfWidth = state.Mode == AppraisalMode.Study ? 560 : 580;
+                _minimumZoom = Math.Max(.4f, ConstrainFocusedHalfWidth(0, bounds, originY) / nativeHalfWidth);
+                // Keep twofold zoom-out headroom relative to the geometry's fit limit,
+                // even when a large or tilted exhibit requires a factor above two.
+                _maximumZoom = Math.Max(2, _minimumZoom * 2);
+                // Keep the requested view at the actual limit, so the next zoom-out
+                // responds immediately after repeatedly pressing zoom-in at the boundary.
+                _zoom = Mathf.Clamp(_zoom, _minimumZoom, _maximumZoom);
+                halfWidth = nativeHalfWidth * _zoom;
+            }
+            view.SetModelViewport(focusedModel != null);
+
+            // Keep native raw pivots and the shared overview/comparison projection.
+            // A focused exhibit alone is limited by its current projected bounds.
             float translationY = (1 - 2 * originY / 600) * halfWidth;
             Vector3 eye = new GameBoxVector3(0, -translationY, 1600).ToUnityPosition();
             Vector3 target = new GameBoxVector3(0, -translationY, 0).ToUnityPosition();
             _preview.SetFixedOrthographicCamera(eye, target, Vector3.up,
                 halfWidth * .75f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit, 4f / 3, 2.5f, 300);
-            _boundImage.uvRect = new Rect(0, 0, 1, 1);
             _boundImage.texture = _preview.RenderIsolated(800, 600, UnityEngine.Color.clear);
+        }
+
+        internal static float ConstrainFocusedHalfWidth(float requested, Bounds bounds, float originY)
+        {
+            Rect aperture = AppraisalPresentation.FocusedModelViewport;
+            // Leave room for filtering at the aperture edge. These margins are in
+            // native logical pixels and remain consistent on all screen sizes.
+            aperture = Rect.MinMaxRect(aperture.xMin + 4, aperture.yMin + 4,
+                aperture.xMax - 4, aperture.yMax - 4);
+            // The released camera uses halfWidth * .75 for its vertical extent,
+            // but translates by halfWidth. Its raw origin therefore projects here.
+            Vector2 pivot = new(400, 300 - (1 - 2 * originY / 600) * 400);
+            float pixelsPerHalfWidth = 400 * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            float limit = Math.Max(
+                Math.Max(Math.Max(0, bounds.max.x) / (pivot.x - aperture.xMin),
+                    Math.Max(0, -bounds.min.x) / (aperture.xMax - pivot.x)),
+                Math.Max(Math.Max(0, bounds.max.y) / (pivot.y - aperture.yMin),
+                    Math.Max(0, -bounds.min.y) / (aperture.yMax - pivot.y)));
+            return Math.Max(requested, limit * pixelsPerHalfWidth);
         }
 
         private static void AdvanceYaw(ref float yaw, float delta)
@@ -155,13 +192,14 @@ namespace Pal3.Game.MiniGames
                 yaw = 0;
         }
 
-        private void Show(int identity, int item, GameBoxVector3 position, Quaternion rotation)
+        private LoadedModel Show(int identity, int item, GameBoxVector3 position, Quaternion rotation)
         {
             LoadedModel model = _models[identity, item];
             model.Object.transform.localPosition = position.ToUnityPosition();
             model.Object.transform.localRotation = rotation;
             model.Object.transform.localScale = Vector3.one;
             model.SetVisible(true);
+            return model;
         }
 
         private void HideAll()
@@ -207,6 +245,24 @@ namespace Pal3.Game.MiniGames
                 // Keep the loaded owner alive and suppress only its actual mesh renderers.
                 for (int index = 0; index < _renderers.Length; index++)
                     _renderers[index].enabled = visible && _enabled[index];
+            }
+
+            internal bool TryGetBounds(out Bounds bounds)
+            {
+                bounds = default;
+                bool found = false;
+                for (int index = 0; index < _renderers.Length; index++)
+                {
+                    if (!_enabled[index] || _renderers[index] == null)
+                        continue;
+                    Bounds current = _renderers[index].bounds;
+                    if (found)
+                        bounds.Encapsulate(current);
+                    else
+                        bounds = current;
+                    found = true;
+                }
+                return found;
             }
         }
     }

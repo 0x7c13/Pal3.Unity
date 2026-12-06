@@ -75,6 +75,7 @@ namespace Pal3.Game.Actor.Controllers
         private readonly Path _currentPath = new();
         private bool _isMovementOnHold;
         private bool _isMovingBackwards;
+        private bool _isWaitingToResumePath;
         private WaitUntilCanceled _movementWaiter;
         private CancellationTokenSource _movementCts;
 
@@ -211,6 +212,10 @@ namespace Pal3.Game.Actor.Controllers
             return nearestPosition;
         }
 
+        internal bool HasScriptedMovement => _movementWaiter?.ShouldWait() == true;
+
+        internal bool IsWaitingToResumePath => _isWaitingToResumePath;
+
         public bool IsMovementInProgress()
         {
             return !_currentPath.IsEndOfPath();
@@ -221,6 +226,7 @@ namespace Pal3.Game.Actor.Controllers
             _npcPointerMovementOwner = null;
             _savingPointMovementOwner = null;
             _movementGeneration++;
+            _isWaitingToResumePath = false;
             _movementWaiter?.CancelWait();
             _movementWaiter = null;
             _movementCts?.Cancel();
@@ -392,7 +398,7 @@ namespace Pal3.Game.Actor.Controllers
             {
                 _activeColliders.RemoveWhere(_ => _.ColliderGameEntity.IsNullOrDisposed() ||
                                                   // Just in case the collider is destroyed during the collision
-                                                  _.ColliderGameEntity.GetComponent<Collider>() == null);
+                                                  !IsBlockingCollider(_.ColliderGameEntity.GetComponent<Collider>()));
             }
 
             // Sanity cleanup
@@ -911,6 +917,9 @@ namespace Pal3.Game.Actor.Controllers
 #endif
         }
 
+        private static bool IsBlockingCollider(Collider collider) =>
+            collider != null && collider.enabled && collider.gameObject.activeInHierarchy;
+
         private bool IsNewPositionInsideCollisionCollider(Vector3 currentPosition, Vector3 newPosition)
         {
             // Check if actor is running into any of the active collision colliders
@@ -935,7 +944,7 @@ namespace Pal3.Game.Actor.Controllers
                         colliderInfo.ColliderGameEntity.GetComponent<StandingPlatformController>() is { HasGroundHeightOverride: true })
                         continue; // A removed legacy Road box is now only a native floor trigger.
 #endif
-                    if (otherCollider != null && UnityEngineUtility.IsPointInsideCollider(otherCollider,
+                    if (IsBlockingCollider(otherCollider) && UnityEngineUtility.IsPointInsideCollider(otherCollider,
                             toCenterPosition + movingDirection * capsuleCollider.radius))
                     {
                         return true;
@@ -1122,6 +1131,7 @@ namespace Pal3.Game.Actor.Controllers
                         _actionController.PerformAction(_actor.GetIdleAction());
                         Vector3[] waypoints = _currentPath.GetAllWayPoints();
                         Array.Reverse(waypoints);
+                        _isWaitingToResumePath = true;
                         StartCoroutine(WaitForSomeTimeAndFollowPathAsync(waypoints,
                             _currentPath.MovementMode,
                             MovementToken));
@@ -1147,6 +1157,7 @@ namespace Pal3.Game.Actor.Controllers
             yield return CoroutineYieldInstruction.WaitUntil(() => !_isMovementOnHold);
             if (!cancellationToken.IsCancellationRequested)
             {
+                _isWaitingToResumePath = false;
                 SetupPath(waypoints, movementMode, EndOfPathActionType.WaitAndReverse, ignoreObstacle: true);
             }
         }

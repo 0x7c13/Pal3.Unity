@@ -241,7 +241,7 @@ namespace Pal3.Game.GamePlay
                 StartInteraction(InteractWithSceneObjectAsync(sceneObject, startedByPlayer: false));
         }
 
-        public void Execute(PlayerInteractionRequest _)
+        public void Execute(PlayerInteractionRequest command)
         {
             if (IsApproachingSavingPoint)
                 return;
@@ -252,7 +252,7 @@ namespace Pal3.Game.GamePlay
             }
             else
             {
-                InteractWithFacingInteractable();
+                InteractWithFacingInteractable(command.PreferNearbySavingPoint);
             }
         }
 
@@ -278,7 +278,7 @@ namespace Pal3.Game.GamePlay
         /// <summary>
         /// Interact with the nearby interactable object by the player actor facing direction.
         /// </summary>
-        private void InteractWithFacingInteractable()
+        private void InteractWithFacingInteractable(bool preferNearbySavingPoint = false)
         {
             Vector3 actorFacingDirection = _playerActorMovementController.Transform.Forward;
             Vector3 actorCenterPosition = _playerActorActionController.GetRendererBounds().center;
@@ -317,10 +317,18 @@ namespace Pal3.Game.GamePlay
             {
                 var actor = SelectNativeInteractionActor();
                 if (actor is { } selectedActor)
+                {
                     InteractWithSelectedNativeActor(selectedActor);
-                else if (savingPoint != null)
-                    StartInteraction(InteractWithSceneObjectAsync(savingPoint, startedByPlayer: true));
-                return;
+                    return;
+                }
+                // Touch assistance must not replace an ordinary faced object or
+                // one of PAL3A's native chest/switch targets with a save point.
+                if (!preferNearbySavingPoint || savingPoint is not null and not SavingPointObject)
+                {
+                    if (savingPoint != null)
+                        StartInteraction(InteractWithSceneObjectAsync(savingPoint, startedByPlayer: true));
+                    return;
+                }
             }
 
             foreach (KeyValuePair<int, IGameEntity> actorInfo in
@@ -351,6 +359,19 @@ namespace Pal3.Game.GamePlay
                 }
             }
 
+            // Keep a point already accepted by native Space selection. Only the
+            // expanded touch range needs the additional visibility query.
+            if (preferNearbySavingPoint && (savingPoint is SavingPointObject || TrySelectNearbyTouchSavingPoint(out savingPoint)))
+            {
+                Vector3 towardPoint = savingPoint.GetGameEntity().Transform.Position - _playerActorGameEntity.Transform.Position;
+                float savingPointAngle = Vector2.Angle(new Vector2(actorFacingDirection.x, actorFacingDirection.z),
+                    new Vector2(towardPoint.x, towardPoint.z));
+                if (interactionRoutine == null || savingPointAngle < nearestInteractableFacingAngle)
+                {
+                    StartInteraction(InteractWithSceneObjectAsync(savingPoint, startedByPlayer: true));
+                    return;
+                }
+            }
             if (interactionRoutine != null)
             {
                 StartInteraction(interactionRoutine);

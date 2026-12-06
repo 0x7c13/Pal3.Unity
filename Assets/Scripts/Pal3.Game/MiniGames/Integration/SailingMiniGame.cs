@@ -53,6 +53,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         private readonly TMP_FontAsset _font;
         private readonly Guid _controlLock = Guid.NewGuid();
         private readonly HashSet<int> _chests = new();
+        private readonly Dictionary<Renderer, bool> _hiddenPlayerRenderers = new();
         private readonly MiniGameRandom _random = new(Guid.NewGuid().GetHashCode());
         private SailingMap _navigation;
         private IGameEntity _ship;
@@ -62,16 +63,19 @@ namespace Pal3.Game.GameSystems.MiniGames
         private NativeMenuArt _art;
         private Vector3 _position;
         private Vector3 _shipSize;
-        private int _segment, _checkpoint, _hp, _gear;
+        private int _segment, _checkpoint, _hp;
+        private int? _gear;
         private uint _callback;
         private float _sideSpeed, _speed, _targetSpeed, _heldTurn;
         private float _accumulator;
-        private bool _running, _loading, _ready;
+        private bool _running, _loading, _ready, _touchingBank, _wasDebugging;
         private PalScriptRunner _ending;
+        private Action _restoreCamera;
 
         internal bool IsRunning => _running;
         internal int ShipHealth => _hp;
         internal int Segment => _segment;
+        internal bool CanOpenMenu => CanControl && _player.IsPlayerActorControlEnabledExcept(_controlLock);
 
         internal SailingMiniGame(GameResourceProvider resources, SceneManager scenes, GameStateManager states,
             ScriptManager scripts, PlayerActorManager player, TMP_FontAsset font)
@@ -102,6 +106,9 @@ namespace Pal3.Game.GameSystems.MiniGames
             _player.AddControlLocker(_controlLock);
             try
             {
+                // Capture the caller's camera before loading river scenes changes its defaults.
+                _restoreCamera = ServiceLocator.Instance.Get<CameraManager>()
+                    .BeginManualView(CameraManager.HorizontalToVerticalFov(50, 4f / 3f));
                 CreateHud();
                 LoadSegment(_segment);
             }
@@ -119,6 +126,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             UpdateHudVisibility();
             try
             {
+                RestorePlayerRenderers();
                 ClearShip();
                 _segment = segment;
                 _chests.Clear();
@@ -140,12 +148,15 @@ namespace Pal3.Game.GameSystems.MiniGames
                 _ship.Transform.Position = _position;
                 if (_segment == _checkpoint)
                     _hp = 1000;
-                _gear = 1;
+                _gear = null;
                 _speed = _targetSpeed = 2.26f;
                 _sideSpeed = _accumulator = _heldTurn = 0;
+                _touchingBank = false;
+                _ship.Transform.Rotation = Quaternion.Euler(0, 180, 0);
                 Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
                 scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().SetNavLayer(0);
                 scene.GetActorGameEntity(0).Transform.Position = _position;
+                UpdateCamera();
             }
             finally
             {
@@ -168,6 +179,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
             if (!_running || _loading)
                 return;
+            HidePlayerRenderers();
             if (!_ready)
             {
                 if (_scripts.GetNumberOfRunningScripts() != 0)
@@ -180,6 +192,22 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
             if (_states.GetCurrentState() != GameState.Gameplay)
                 return;
+            if (_states.IsDebugging)
+            {
+                _wasDebugging = true;
+                _heldTurn = 0;
+                _accumulator = 0;
+                UpdateHudVisibility();
+                return;
+            }
+            if (_wasDebugging)
+            {
+                _wasDebugging = false;
+                _heldTurn = 0;
+                _accumulator = 0;
+                UpdateHudVisibility();
+                return;
+            }
             float turn = _heldTurn;
             if (Keyboard.current is { } keyboard)
                 turn += (keyboard.rightArrowKey.isPressed || keyboard.dKey.isPressed ? 1 : 0) -
@@ -187,11 +215,11 @@ namespace Pal3.Game.GameSystems.MiniGames
             if (Gamepad.current is { } gamepad)
                 turn += gamepad.leftStick.ReadValue().x + gamepad.dpad.ReadValue().x;
             if (Keyboard.current?.upArrowKey.wasPressedThisFrame == true || Gamepad.current?.rightShoulder.wasPressedThisFrame == true)
-                SetGear(Math.Min(3, _gear + 1));
+                ShiftGear(1);
             if (Keyboard.current?.downArrowKey.wasPressedThisFrame == true || Gamepad.current?.leftShoulder.wasPressedThisFrame == true)
-                SetGear(Math.Max(0, _gear - 1));
+                ShiftGear(-1);
             _accumulator += Math.Max(0, delta);
-            // Ship damage and drift in the original are evaluated at 60 native updates per second.
+            // Advance native drift at 60 Hz; continuous bank contact settles one impact.
             while (_accumulator >= 1f / 60 && _running && _ready && _states.GetCurrentState() == GameState.Gameplay)
             {
                 _accumulator -= 1f / 60;
@@ -199,21 +227,30 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
             if (!_running || !_ready || _states.GetCurrentState() != GameState.Gameplay)
                 return;
-            _status.text = $"{(_segment < 2 ? "船·长江" : "船·海")} · 航段 {_segment + 1}/5 · 船体 {_hp}/1000 · {new[] { "低", "中", "高", "全" }[_gear]}速";
+            string speedLabel = _gear is int gear ? $"{new[] { "低", "中", "高", "全" }[gear]}速" : "原速";
+            _status.text = $"{(_segment < 2 ? "船·长江" : "船·海")} · 航段 {_segment + 1}/5 · 船体 {_hp}/1000 · {speedLabel}";
             _ship.Transform.Position = _position;
-            _ship.Transform.Rotation = Quaternion.Euler(0, -Mathf.Atan2(_sideSpeed, _speed) * Mathf.Rad2Deg, 0);
+            _ship.Transform.Rotation = Quaternion.Euler(0, 180 - Mathf.Atan2(_sideSpeed, _speed) * Mathf.Rad2Deg, 0);
             var actor = _scenes.GetCurrentScene().GetActorGameEntity(0);
             actor.Transform.Position = _position;
             actor.GetComponent<ActorMovementController>().CancelMovement();
             if (_states.GetCurrentState() == GameState.Gameplay)
-            {
-                Vector3 eye = _position - _ship.Transform.Forward * 13 + Vector3.up * 8.4f;
-                Vector3 target = _position + Vector3.up * 2;
-                Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
-                GameBoxVector3 original = eye.ToGameBoxPosition();
-                ServiceLocator.Instance.Get<CameraManager>().Execute(new CameraSetTransformCommand(angles.y + 180, -angles.x,
-                    Vector3.Distance(eye, target) * 20, original.X, original.Y, original.Z));
-            }
+                UpdateCamera();
+        }
+
+        private void UpdateCamera()
+        {
+            Vector3 direction = new Vector3(-_sideSpeed, 0, _speed).normalized;
+            if (direction == Vector3.zero)
+                direction = Vector3.forward;
+            Vector3 eye = _position - direction * 13 + Vector3.up * 8.4f;
+            // Row_Camera uses a horizontal 50-degree lens and locks to the ship
+            // anchor. Apply this immediately after loading, before entry scripts
+            // complete, as well as after each ordinary movement update.
+            Vector3 target = _position;
+            var camera = ServiceLocator.Instance.Get<CameraManager>();
+            camera.SetManualView(eye, Quaternion.LookRotation(target - eye),
+                CameraManager.HorizontalToVerticalFov(50, 4f / 3f));
         }
 
         private void Step(float turn)
@@ -229,12 +266,14 @@ namespace Pal3.Game.GameSystems.MiniGames
                 Speed = _speed,
                 SideSpeed = _sideSpeed,
                 TargetSpeed = _targetSpeed,
+                TouchingBank = _touchingBank,
             };
             SailingStepResult result = SailingSimulation.Step(ref motion, turn, _shipSize.x, _shipSize.z, 1, _navigation, _random);
             _position = new Vector3(motion.X, motion.Y, motion.Z);
             _hp = motion.Health;
             _speed = motion.Speed;
             _sideSpeed = motion.SideSpeed;
+            _touchingBank = motion.TouchingBank;
             if (result == SailingStepResult.Sunk)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("船体损坏，返回本次航行起点。"));
@@ -259,15 +298,15 @@ namespace Pal3.Game.GameSystems.MiniGames
                 return;
             }
             Vector2Int tilePosition = map.GetTilePosition(_position, 0);
-            foreach (int id in scene.GetAllActivatedSceneObjects().ToArray())
+            // River chests publish an object-map footprint, not a TileMapTriggerRect.
+            // Eligibility must stay read-only; the real interaction consumes Times once.
+            var objects = ServiceLocator.Instance.Get<Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
+            if (objects?.TryGetObjectOwnerId(0, tilePosition.x, tilePosition.y, out int owner) == true &&
+                scene.GetSceneObject(owner) is { IsActivated: true } chest &&
+                chest.ObjectInfo.Type is SceneObjectType.Chest or SceneObjectType.RareChest &&
+                chest.ObjectInfo.Times != 0 && _chests.Add(owner))
             {
-                var chest = scene.GetSceneObject(id);
-                if (chest.ObjectInfo.Type is not (SceneObjectType.Chest or SceneObjectType.RareChest) ||
-                    _chests.Contains(id) || !chest.IsInteractableBasedOnTimesCount() ||
-                    !chest.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y))
-                    continue;
-                _chests.Add(id);
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(owner));
                 return;
             }
             foreach (var enemy in scene.GetAllActors().Values)
@@ -286,7 +325,8 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
         }
 
-        private bool CanControl => _running && _ready && !_loading && _states.GetCurrentState() == GameState.Gameplay;
+        private bool CanControl => _running && _ready && !_loading &&
+            _states.GetCurrentState() == GameState.Gameplay && !_states.IsDebugging;
 
         private void SetGear(int gear)
         {
@@ -294,6 +334,19 @@ namespace Pal3.Game.GameSystems.MiniGames
                 return;
             _gear = gear;
             _targetSpeed = SailingSimulation.GearSpeed(gear);
+        }
+
+        private void ShiftGear(int delta)
+        {
+            if (!CanControl || delta == 0)
+                return;
+            if (_gear is not int current)
+            {
+                if (delta < 0)
+                    SetGear(3);
+                return;
+            }
+            SetGear(Math.Clamp(current + delta, 0, 3));
         }
 
         private void CreateHud()
@@ -311,6 +364,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             Button turnLeft = Button("左舵", new Vector2(-310, -245), () => { });
             Button turnRight = Button("右舵", new Vector2(310, -245), () => { });
             var left = turnLeft.gameObject.AddComponent<MiniGamePointer>();
+            left.IsInputBlocked = () => !CanControl;
             left.Pressed = _ =>
             {
                 if (CanControl)
@@ -318,6 +372,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             };
             left.Released = () => _heldTurn = 0;
             var right = turnRight.gameObject.AddComponent<MiniGamePointer>();
+            right.IsInputBlocked = () => !CanControl;
             right.Pressed = _ =>
             {
                 if (CanControl)
@@ -354,8 +409,44 @@ namespace Pal3.Game.GameSystems.MiniGames
             label.transform.SetParent(rect, false);
             label.fontSize = 18;
             NativeMenuSkin.ApplyButton(button, _art);
-            button.onClick.AddListener(() => action());
+            button.onClick.AddListener(() =>
+            {
+                if (CanControl)
+                {
+                    action();
+                }
+            });
             return button;
+        }
+
+        private void HidePlayerRenderers()
+        {
+            // Scene-entry and chest scripts can rebuild/reactivate the position proxy after
+            // LoadSegment. Retain its entity for scripts/minimap, but only draw the boat.
+            var actor = _scenes.GetCurrentScene()?.GetActorGameEntity(0);
+            if (actor?.NativeObject is not GameObject root)
+                return;
+            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!_hiddenPlayerRenderers.ContainsKey(renderer))
+                    _hiddenPlayerRenderers.Add(renderer, renderer.enabled);
+                renderer.enabled = false;
+            }
+        }
+
+        private void RestorePlayerRenderers()
+        {
+            foreach (var pair in _hiddenPlayerRenderers)
+                if (pair.Key != null)
+                    pair.Key.enabled = pair.Value;
+            _hiddenPlayerRenderers.Clear();
+        }
+
+        private void RestoreCamera()
+        {
+            Action restore = _restoreCamera;
+            _restoreCamera = null;
+            restore?.Invoke();
         }
 
         private void ClearShip()
@@ -370,9 +461,12 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         private void Stop()
         {
-            _running = _ready = false;
+            _running = _ready = _wasDebugging = false;
+            _heldTurn = _accumulator = 0;
             _ending = null;
             _player.RemoveControlLocker(_controlLock);
+            RestoreCamera();
+            RestorePlayerRenderers();
             ClearShip();
             if (_hud != null)
             {
@@ -390,7 +484,13 @@ namespace Pal3.Game.GameSystems.MiniGames
                 _hud.SetActive(CanControl);
         }
 
-        public void Execute(GameStateChangedNotification command) => UpdateHudVisibility();
+        public void Execute(GameStateChangedNotification command)
+        {
+            // A held touch must not keep steering after opening and closing inventory.
+            _heldTurn = 0;
+            _accumulator = 0;
+            UpdateHudVisibility();
+        }
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {

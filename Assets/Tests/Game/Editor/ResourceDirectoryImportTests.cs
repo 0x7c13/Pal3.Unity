@@ -432,9 +432,7 @@ namespace Pal3.Game.Tests
 
             internal ImportFiles()
             {
-                string artifacts = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(artifacts, Is.Not.Null.And.Not.Empty);
-                Root = Path.Combine(artifacts, "ResourceImport-" + Guid.NewGuid().ToString("N"));
+                Root = EditorTestArtifacts.CreateTempDirectory("ResourceImport");
                 Source = Path.Combine(Root, "provider-source");
                 Target = Path.Combine(Root, "persistent", "PAL3");
                 _saves = Path.Combine(Root, "persistent", "Saves", "PAL3");

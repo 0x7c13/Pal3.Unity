@@ -211,17 +211,25 @@ namespace Pal3.Game.Tests
             return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
-        private static string SkyboxOutput(string label)
+        private static bool TryGetSkyboxOutput(string label, out string stem)
         {
-            string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            Assert.That(root, Is.Not.Null.And.Not.Empty);
-            string folder = Path.Combine(root, "skybox-entry", "PAL3A");
-            Directory.CreateDirectory(folder);
-            return Path.Combine(folder, label + "-" + Guid.NewGuid().ToString("N"));
+            if (!PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "skybox-entry", "PAL3A"))
+            {
+                stem = null;
+                return false;
+            }
+
+            stem = Path.Combine(folder, label + "-" + Guid.NewGuid().ToString("N"));
+            return true;
         }
 
-        private static void SkyboxWrite(string label, object value) =>
-            File.WriteAllText(SkyboxOutput(label) + ".json", JsonConvert.SerializeObject(value, Formatting.Indented));
+        private static void SkyboxWrite(string label, object value)
+        {
+            if (TryGetSkyboxOutput(label, out string stem))
+            {
+                File.WriteAllText(stem + ".json", JsonConvert.SerializeObject(value, Formatting.Indented));
+            }
+        }
 
         private static object[] SkyboxEffects(SkyboxEffectManager manager) => ((IEnumerable)Field(manager, "_effects")).Cast<object>().ToArray();
 
@@ -674,34 +682,36 @@ namespace Pal3.Game.Tests
                     RenderTexture.active = target;
                     reader.ReadPixels(new Rect(0, 0, size.x, size.y), 0, 0);
                     reader.Apply();
-                    string stem = SkyboxOutput(label + "-" + size.x + "x" + size.y);
-                    File.WriteAllBytes(stem + ".png", reader.EncodeToPNG());
-                    Matrix4x4 view = Camera.worldToCameraMatrix;
-                    var frames = SkyboxValue<ITexture2D[]>(_effect, "Frames");
-                    int frame = SkyboxValue<int>(_effect, "Frame");
-                    File.WriteAllText(stem + ".json", JsonConvert.SerializeObject(new
+                    if (TryGetSkyboxOutput(label + "-" + size.x + "x" + size.y, out string stem))
                     {
-                        label,
-                        width = size.x,
-                        height = size.y,
-                        actualOwningMainCamera = true,
-                        controlledProjectionAndRenderRequest = true,
-                        normalOverlayOrHardwareCapture = false,
-                        scene = Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName,
-                        entry = SkyboxEntries[Array.IndexOf(SkyboxRooms, Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName.ToLowerInvariant())],
-                        cameraPosition = new[] { Camera.transform.position.x, Camera.transform.position.y, Camera.transform.position.z },
-                        cameraRotation = new[] { Camera.transform.rotation.x, Camera.transform.rotation.y, Camera.transform.rotation.z, Camera.transform.rotation.w },
-                        worldToCamera = Enumerable.Range(0, 16).Select(index => view[index]).ToArray(),
-                        cameraMask = Camera.cullingMask,
-                        objectLayer = Renderer.gameObject.layer,
-                        time = SkyboxValue<float>(_effect, "Time"),
-                        frame,
-                        sequence = SkyboxValue<string>(_effect, "Sequence"),
-                        textureEntityId = frame >= 0 ? ((Texture2D)frames[frame].NativeObject).GetEntityId().ToString() : null,
-                        expectedOriginalTexture = frame >= 0 ? FileConstants.EffectScnFolderVirtualPath + "skybox\\effect\\L2_8\\L2" + (frame + 1).ToString("D4") + ".tga" : null,
-                        forceRenderingOff = Renderer.forceRenderingOff,
-                        depthControl = _wall != null,
-                    }, Formatting.Indented));
+                        File.WriteAllBytes(stem + ".png", reader.EncodeToPNG());
+                        Matrix4x4 view = Camera.worldToCameraMatrix;
+                        var frames = SkyboxValue<ITexture2D[]>(_effect, "Frames");
+                        int frame = SkyboxValue<int>(_effect, "Frame");
+                        File.WriteAllText(stem + ".json", JsonConvert.SerializeObject(new
+                        {
+                            label,
+                            width = size.x,
+                            height = size.y,
+                            actualOwningMainCamera = true,
+                            controlledProjectionAndRenderRequest = true,
+                            normalOverlayOrHardwareCapture = false,
+                            scene = Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName,
+                            entry = SkyboxEntries[Array.IndexOf(SkyboxRooms, Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName.ToLowerInvariant())],
+                            cameraPosition = new[] { Camera.transform.position.x, Camera.transform.position.y, Camera.transform.position.z },
+                            cameraRotation = new[] { Camera.transform.rotation.x, Camera.transform.rotation.y, Camera.transform.rotation.z, Camera.transform.rotation.w },
+                            worldToCamera = Enumerable.Range(0, 16).Select(index => view[index]).ToArray(),
+                            cameraMask = Camera.cullingMask,
+                            objectLayer = Renderer.gameObject.layer,
+                            time = SkyboxValue<float>(_effect, "Time"),
+                            frame,
+                            sequence = SkyboxValue<string>(_effect, "Sequence"),
+                            textureEntityId = frame >= 0 ? ((Texture2D)frames[frame].NativeObject).GetEntityId().ToString() : null,
+                            expectedOriginalTexture = frame >= 0 ? FileConstants.EffectScnFolderVirtualPath + "skybox\\effect\\L2_8\\L2" + (frame + 1).ToString("D4") + ".tga" : null,
+                            forceRenderingOff = Renderer.forceRenderingOff,
+                            depthControl = _wall != null,
+                        }, Formatting.Indented));
+                    }
                     return reader.GetPixels32();
                 }
                 finally

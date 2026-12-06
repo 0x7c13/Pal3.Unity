@@ -6,6 +6,8 @@
 namespace Pal3.Game.Dev
 {
     using System;
+    using Engine.Services;
+    using GameSystems.Battle;
     using Core.Command.SceCommands;
     using Command.Extensions;
     using Constants;
@@ -139,10 +141,12 @@ namespace Pal3.Game.Dev
                 UpdateNativeButtonLabel(debugButton, DebugLabel());
             });
             NativeToggle("回合制战斗", 285, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value);
-            NativeButton("画面与特效", new Rect(145, 334, 510, 40), ShowNativeDisplaySettings);
+            var battles = ServiceLocator.Instance.Get<BattleManager>();
+            NativeToggle("自动战斗", 330, () => battles.AutomaticBattleEnabled, value => battles.SetAutomaticBattle(value));
+            NativeButton("画面与特效", new Rect(145, 375, 510, 40), ShowNativeDisplaySettings);
 #if !UNITY_IOS
             NativeButton("数据版本：" + (_gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文"),
-                new Rect(145, 383, 510, 40), () =>
+                new Rect(145, 420, 510, 40), () =>
                 {
                     _gameSettings.Language = _gameSettings.Language == Language.SimplifiedChinese
                         ? Language.TraditionalChinese : Language.SimplifiedChinese;
@@ -150,7 +154,7 @@ namespace Pal3.Game.Dev
                     NativeMessage("数据版本", "数据版本需要与游戏文件一致，重启游戏后生效。", ShowNativeSettings);
                 });
 #endif
-            NativeButton("返回", new Rect(310, 463, 180, 40), () =>
+            NativeButton("返回", new Rect(310, 480, 180, 40), () =>
             {
                 _gameSettings.SaveSettings();
                 back();

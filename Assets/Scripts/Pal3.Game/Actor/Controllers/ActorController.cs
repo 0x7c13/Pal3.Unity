@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -160,6 +160,18 @@ namespace Pal3.Game.Actor.Controllers
                 }
             }
 
+            StartAuthoredPatrol();
+        }
+
+        internal void ResumeAuthoredPatrol()
+        {
+            if (_actor.IsActive && !_movementController.IsMovementInProgress() && !_movementController.IsWaitingToResumePath &&
+                !_movementController.HasScriptedMovement)
+                StartAuthoredPatrol();
+        }
+
+        private void StartAuthoredPatrol()
+        {
             if (_currentBehaviour == ActorBehaviourType.PathFollow &&
                 _actor.Info.Path.NumberOfWaypoints > 0)
             {

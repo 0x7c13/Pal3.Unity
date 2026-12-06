@@ -102,6 +102,11 @@ namespace Pal3.Game.State
             get; set;
         }
 
+        public int? RareChestFailures
+        {
+            get; set;
+        }
+
         public bool? StoryAnimationStarted
         {
             get; set;
@@ -785,6 +790,13 @@ namespace Pal3.Game.State
         }
 
 #if PAL3
+        internal void SetRareChestFailures(ScnSceneInfo scene, int objectId, int failures)
+        {
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            InitKeyIfNotExists(key);
+            _sceneObjectStateOverrides[key].RareChestFailures = failures;
+        }
+
         internal void MarkStoryAnimationStarted(ScnSceneInfo scene, int objectId)
         {
             var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);

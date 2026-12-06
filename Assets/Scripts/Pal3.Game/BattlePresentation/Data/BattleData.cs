@@ -223,6 +223,7 @@ namespace Pal3.BattleEditor
                     .Select(group => new BattleSkill
                     {
                         Id = (int)group.Key,
+                        Mastered = info.Type != CombatActorType.MainActor,
                         Level = info.Type != CombatActorType.MainActor && group.First().index == 3 ? 4 :
                             group.First().index < info.SkillLevels.Length ? Math.Max(1, (int)info.SkillLevels[group.First().index]) : 1
                     }).ToList(),

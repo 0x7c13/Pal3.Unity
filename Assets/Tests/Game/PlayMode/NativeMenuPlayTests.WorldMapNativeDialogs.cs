@@ -640,10 +640,6 @@ namespace Pal3.Game.Tests
 
         private static Color32[] WorldMapNativeCapture(WorldMapView view, string name)
         {
-            string artifacts = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            Assert.That(artifacts, Is.Not.Null.And.Not.Empty);
-            string output = Path.Combine(artifacts, "WorldMapNativeDialogs");
-            Directory.CreateDirectory(output);
             Canvas canvas = ((GameObject)Field(view, "_root")).GetComponent<Canvas>();
             RenderMode mode = canvas.renderMode;
             UnityEngine.Camera beforeCamera = canvas.worldCamera;
@@ -675,22 +671,25 @@ namespace Pal3.Game.Tests
                 image = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
                 image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
                 image.Apply();
-                string file = Constants.GameConstants.AppName + "-" + name;
-                File.WriteAllBytes(Path.Combine(output, file + ".png"), image.EncodeToPNG());
-                File.WriteAllText(Path.Combine(output, file + ".json"), JsonConvert.SerializeObject(new
+                if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string output, "WorldMapNativeDialogs"))
                 {
-                    Screen.width,
-                    Screen.height,
-                    safeArea = new
+                    string file = Constants.GameConstants.AppName + "-" + name;
+                    File.WriteAllBytes(Path.Combine(output, file + ".png"), image.EncodeToPNG());
+                    File.WriteAllText(Path.Combine(output, file + ".json"), JsonConvert.SerializeObject(new
                     {
-                        Screen.safeArea.x,
-                        Screen.safeArea.y,
-                        Screen.safeArea.width,
-                        Screen.safeArea.height
-                    },
-                    simulatedInput = true,
-                    captureMode = "Controlled temporary ScreenSpaceCamera canvas + URP SingleCameraRequest; not a final Overlay/device screenshot",
-                }));
+                        Screen.width,
+                        Screen.height,
+                        safeArea = new
+                        {
+                            Screen.safeArea.x,
+                            Screen.safeArea.y,
+                            Screen.safeArea.width,
+                            Screen.safeArea.height
+                        },
+                        simulatedInput = true,
+                        captureMode = "Controlled temporary ScreenSpaceCamera canvas + URP SingleCameraRequest; not a final Overlay/device screenshot",
+                    }));
+                }
                 return image.GetPixels32();
             }
             finally

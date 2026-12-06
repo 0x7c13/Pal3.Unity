@@ -105,8 +105,8 @@ namespace Pal3.Game.GamePlay
             Vector3 player = _playerActorGameEntity.Transform.Position;
             foreach ((int id, GameActor actor) in scene.GetAllActors())
             {
-                if (!actor.IsActive || actor.Info.Type != ActorType.CombatNpc || actor.Info.MonsterIds[0] == 0 ||
-                    !monsterTypes.TryGetValue((int)actor.Info.MonsterIds[0], out CombatActorInfo monster) ||
+                if (!actor.IsActive || actor.Info.Type != ActorType.CombatNpc || Array.Find(actor.Info.MonsterIds, value => value != 0) == 0 ||
+                    !monsterTypes.TryGetValue((int)Array.Find(actor.Info.MonsterIds, value => value != 0), out CombatActorInfo monster) ||
                     scene.GetActorGameEntity(id) is not { } entity || entity.IsNullOrDisposed() ||
                     entity.GetComponent<ActorMovementController>() is not { } movement)
                 {
@@ -116,13 +116,16 @@ namespace Pal3.Game.GamePlay
                 }
 
                 int layer = movement.GetCurrentLayerIndex();
-                if (layer < 0 || layer >= layerCount || movement.IsMovementInProgress())
+                var controller = entity.GetComponent<ActorController>();
+                bool patrol = controller?.GetCurrentBehaviour() == ActorBehaviourType.PathFollow && !movement.HasScriptedMovement;
+                if (layer < 0 || layer >= layerCount || movement.IsMovementInProgress() && !patrol)
                     continue;
 
                 Vector3 position = entity.Transform.Position;
                 if (!IsInsideFieldView(camera, position))
                 {
-                    SetFieldMonsterAction(entity, walking: false);
+                    if (!movement.IsMovementInProgress())
+                        SetFieldMonsterAction(entity, walking: false);
                     continue;
                 }
 
@@ -146,6 +149,11 @@ namespace Pal3.Game.GamePlay
                             Vector3.Dot(entity.Transform.Forward, towardPlayer.normalized) > 0.7f &&
                             HasFieldMonsterSight(tilemap, layer, position, player))))
                 {
+                    if (patrol || movement.IsMovementInProgress())
+                    {
+                        movement.CancelMovement();
+                        entity.GetComponent<ActorActionController>()?.AdoptFieldMonsterWalkIfWalking();
+                    }
                     pursuit = new MonsterPursuit();
                     _pursuingMonsters.Add(id, pursuit);
                     _returningMonsters.Remove(id);
@@ -189,6 +197,8 @@ namespace Pal3.Game.GamePlay
                     if (!FollowFieldMonsterRoute(actor, entity, movement, waypoints, speed, deltaTime))
                         _returningMonsters.Remove(id);
                 }
+                if (patrol && !_pursuingMonsters.ContainsKey(id) && !_returningMonsters.ContainsKey(id))
+                    controller.ResumeAuthoredPatrol();
             }
         }
 
@@ -445,7 +455,7 @@ namespace Pal3.Game.GamePlay
             GameScene scene = _sceneManager.GetCurrentScene();
             if (scene == null || _seekingMouseScene != null || _playerActorGameEntity.IsNullOrDisposed() ||
                 scene.GetAllSceneObjects().Values.OfType<CollectableObject>().FirstOrDefault(
-                    item => item.ObjectInfo.Parameters[1] == 1) is not { } treasure || treasure.ObjectInfo.Times == 0)
+                    item => item.IsAvailableHiddenTreasure) is not { } treasure)
                 return false;
 
             Vector3 position = treasure.GetGameEntity()?.Transform.Position ?? treasure.ObjectInfo.GameBoxPosition.ToUnityPosition();

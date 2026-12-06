@@ -3139,8 +3139,6 @@ namespace Pal3.Game.Tests
 
         private static void PaperweightCapture(string name)
         {
-            string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
-            Assert.That(output, Is.Not.Null.And.Not.Empty, "The isolated runner owns these controlled UI-camera captures.");
             Capture(View(), name);
             var scene = Get<SceneManager>().GetCurrentScene();
             PaperweightArtifact("capture-" + name + ".json", new
@@ -3159,10 +3157,11 @@ namespace Pal3.Game.Tests
 
         private static void PaperweightArtifact(string name, object value)
         {
-            string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            Assert.That(root, Is.Not.Null.And.Not.Empty);
-            string directory = Path.Combine(root, "PaperweightNative");
-            Directory.CreateDirectory(directory);
+            if (!PlayModeTestArtifacts.TryGetOptionalDirectory(out string directory, "PaperweightNative"))
+            {
+                return;
+            }
+
             File.WriteAllText(Path.Combine(directory, name), JsonConvert.SerializeObject(value, Formatting.Indented));
         }
 

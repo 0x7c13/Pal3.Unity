@@ -221,6 +221,10 @@ namespace Pal3.BattleEditor
                 if (_presenter.Page == BattleHudPage.Ai)
                     id = HitControl(point, isTouch) ?? (CommandPanelViewport(AiPanelBounds).Contains(viewportPoint) ? null : id);
             }
+            else if (_presenter.Page == BattleHudPage.Ai)
+            {
+                id = HitControl(point, isTouch);
+            }
             if (OutsideMenuGesture(phase, pointerId, viewportPoint, id))
                 return true;
             if (isTouch && TouchGesture(phase, pointerId, viewportPoint))
@@ -494,7 +498,7 @@ namespace Pal3.BattleEditor
 
         public void CancelInput()
         {
-            ReleaseGuiPointer();
+            ReleaseOwnedGuiHotControls();
             _pointerTarget = null;
             if (_touchCandidatePointer is int touch)
                 _retiredPointers.Add(touch);

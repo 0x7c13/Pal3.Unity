@@ -180,7 +180,9 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     for (int i = 0; i < _tagNodesInfo.Length; i++)
                     {
-                        if (_tagNodesInfo[i].Name.Equals("tag_weapon3", StringComparison.OrdinalIgnoreCase))
+                        // Head/effect tags describe anchors, never equipped weapon sockets.
+                        if (!_tagNodesInfo[i].Name.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase) &&
+                            !_tagNodesInfo[i].Name.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase))
                         {
                             _tagNodes[i] = null;
                             continue;

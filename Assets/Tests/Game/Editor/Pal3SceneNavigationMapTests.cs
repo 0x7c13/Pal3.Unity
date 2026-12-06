@@ -84,6 +84,47 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void InvestigationIgnoresOnlyTheTargetSavePointOwnerAndKeepsStaticWalls()
+        {
+            ScnObjectInfo point = Info(42, id: 90);
+            point.Name = "+2";
+            var states = new[] { Snapshot(point) };
+            var map = Map(new[] { point }, states);
+            Assert.That(map.GetOwner(0, 30, 30), Is.Zero);
+            Assert.That(map.CanGoTile(0, 30, 30), Is.False, "Ordinary movement still cannot enter the save point.");
+            Assert.That(map.CanGoInteractionTile(0, 30, 30, point.Id), Is.True,
+                "The allowed target is its SCN ID, not allocation zero.");
+            Assert.That(map.CanGoInteractionTile(0, 30, 30, 0), Is.False);
+            Assert.That(map.GetOwner(0, 30, 30), Is.Zero, "Investigation must not clear or repaint the object map.");
+            Assert.That(Map(new[] { point }, states, distance: 1).CanGoInteractionTile(0, 30, 30, point.Id), Is.False,
+                "Ignoring the target allocation cannot erase an authored NAV wall.");
+            Assert.That(map.CanGoInteractionTile(1, 30, 30, point.Id), Is.False);
+            Assert.That(map.CanGoInteractionTile(0, -1, 30, point.Id), Is.False);
+        }
+
+        [Test]
+        public void InvestigationCannotIgnoreAnotherAllocationCoveringTheSavePoint()
+        {
+            ScnObjectInfo point = Info(42, id: 90);
+            ScnObjectInfo wall = Info(16, id: 7);
+            var states = new[] { Snapshot(point), Snapshot(wall, nonBlocking: false) };
+            var map = Map(new[] { point, wall }, states);
+            Assert.That(map.GetOwner(0, 30, 30), Is.EqualTo(1));
+            Assert.That(map.CanGoInteractionTile(0, 30, 30, point.Id), Is.False,
+                "A different allocation's obstruction remains authoritative at the target tile.");
+        }
+
+        [TestCase(5, true)]
+        [TestCase(22, true)]
+        [TestCase(7, false)]
+        public void InvestigationUsesTheNativeTwoTypeOrDispatch(int type, bool expected)
+        {
+            ScnObjectInfo info = Info(type, id: 7);
+            var map = Map(new[] { info }, new[] { Snapshot(info, nonBlocking: true) }, distance: 1);
+            Assert.That(map.CanGoInteractionTile(0, 30, 30, 90), Is.EqualTo(expected));
+        }
+
+        [Test]
         public void InactiveLaterAllocationMasksEarlierBlockersAndActivationIsLive()
         {
             ScnObjectInfo first = Info(42, id: 90);

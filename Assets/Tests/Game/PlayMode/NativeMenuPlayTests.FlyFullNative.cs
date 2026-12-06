@@ -300,81 +300,80 @@ namespace Pal3.Game.Tests
                 Assert.That(shot.height, Is.EqualTo(size.y));
                 Color32[] pixels = shot.GetPixels32();
                 Assert.That(pixels.Distinct().Count(), Is.GreaterThan(32));
-                string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(root, Is.Not.Null.And.Not.Empty);
-                Assert.That(Path.GetFullPath(root).Replace('\\', '/'), Does.Contain("/workspace/"));
-                string directory = Path.Combine(root, "FlyFullNative");
-                Directory.CreateDirectory(directory);
-                string stem = size.x + "x" + size.y + "-" + name;
-                File.WriteAllBytes(Path.Combine(directory, stem + ".png"), shot.EncodeToPNG());
-                RawImage background = FlyFullNode<RawImage>(screen, "Native fly background");
-                FlyPresentationState state = FlyFullView(screen).State;
-                var scene = Get<SceneManager>().GetCurrentScene().GetSceneInfo();
-                var warningCorners = new Vector3[4];
-                screen.Status.rectTransform.GetWorldCorners(warningCorners);
-                Button discard = screen.Root.GetComponentsInChildren<Button>(true).Single(item => item.name == "放弃奖励并离开");
-                var discardCorners = new Vector3[4];
-                ((RectTransform)discard.transform).GetWorldCorners(discardCorners);
-                File.WriteAllText(Path.Combine(directory, stem + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string directory, "FlyFullNative"))
                 {
-                    scope = "Actual normal Overlay and world-owner snapshot; controlled world, virtual/component input; not phone/native-D3D pixels",
-                    stage = name,
-                    width = size.x,
-                    height = size.y,
-                    scene = scene.CityName + "/" + scene.SceneName,
-                    hasBackground = FlyFullView(screen).HasBackground,
-                    snapshotFormat = ((Texture2D)background.texture).format.ToString(),
-                    snapshotSize = new[] { background.texture.width, background.texture.height },
-                    inputFrame = screen.InputFrame,
-                    canConfirm = FlyFullView(screen).CanConfirm,
-                    warningVisible = screen.Status.gameObject.activeInHierarchy,
-                    warning = screen.Status.GetParsedText(),
-                    warningBounds = new[] { warningCorners[0].x, warningCorners[0].y, warningCorners[2].x, warningCorners[2].y },
-                    discardVisible = discard.gameObject.activeInHierarchy,
-                    discardBounds = new[] { discardCorners[0].x, discardCorners[0].y, discardCorners[2].x, discardCorners[2].y },
-                    discardLabel = discard.GetComponentInChildren<TextMeshProUGUI>().GetParsedText(),
-                    backgroundAlpha = background.color.a,
-                    backgroundEnabled = background.enabled,
-                    flies = screen.Board.GetComponentsInChildren<RawImage>(true)
-                        .Where(item => item.name.StartsWith(@"SubGame\KillFlyer\Flyer", StringComparison.OrdinalIgnoreCase))
-                        .Select(item => new
-                        {
-                            item.name,
-                            active = item.gameObject.activeSelf,
-                            uv = new[] { item.uvRect.x, item.uvRect.y, item.uvRect.width, item.uvRect.height },
-                            position = new[] { item.rectTransform.anchoredPosition.x, item.rectTransform.anchoredPosition.y },
-                            angle = item.rectTransform.localEulerAngles.z,
-                        }).ToArray(),
-                    resultTextVisible = FlyFullNode<TextMeshProUGUI>(screen, "Native fly result").gameObject.activeInHierarchy,
-                    noteCenterEnabled = FlyFullNode<Image>(screen, "Native fly note 8").enabled,
-                    snapshotHash = FlyFullTextureHash((Texture2D)background.texture),
-                    boardSize = new[] { screen.Board.rect.width, screen.Board.rect.height },
-                    state.Elapsed,
-                    state.ResultElapsed,
-                    state.ResultVisible,
-                    state.CostVisible,
-                    state.CostAlpha,
-                    paddleAim = new[] { FlyNativeView(screen).State.Aim.x, FlyNativeView(screen).State.Aim.y },
-                    paddlePosition = new[] { FlyNativeImage(screen).rectTransform.anchoredPosition.x, FlyNativeImage(screen).rectTransform.anchoredPosition.y },
-                    paddleEnabled = FlyNativeImage(screen).enabled,
-                    paddleBounds = FlyFullBounds(FlyNativeImage(screen).rectTransform),
-                    paddleSprite = FlyNativeImage(screen).sprite.name,
-                    paddleSpriteRect = new[] { FlyNativeImage(screen).sprite.rect.x, FlyNativeImage(screen).sprite.rect.y,
-                        FlyNativeImage(screen).sprite.rect.width, FlyNativeImage(screen).sprite.rect.height },
-                    boardBounds = FlyFullBounds(screen.Board),
-                    costBounds = FlyFullBounds(FlyFullNode<TextMeshProUGUI>(screen, "Native fly cost").rectTransform),
-                    noteCenterBounds = FlyFullBounds(FlyFullNode<Image>(screen, "Native fly note 8").rectTransform),
-                    insideEdgeBounds = FlyFullLogicalBounds(screen, new Rect(370, 52, 28, 56)),
-                    outsideEdgeBounds = FlyFullLogicalBounds(screen, new Rect(402, 50, 28, 60)),
-                    frozenProbeBounds = FlyFullLogicalBounds(screen, new Rect(-340, -100, 80, 80)),
-                    clipEnabled = screen.Board.GetComponent<RectMask2D>().enabled,
-                    clipSoftness = new[] { screen.Board.GetComponent<RectMask2D>().softness.x, screen.Board.GetComponent<RectMask2D>().softness.y },
-                    clipPadding = new[] { screen.Board.GetComponent<RectMask2D>().padding.x, screen.Board.GetComponent<RectMask2D>().padding.y,
-                        screen.Board.GetComponent<RectMask2D>().padding.z, screen.Board.GetComponent<RectMask2D>().padding.w },
-                    nativeNoteRect = new[] { state.NoteRect.x, state.NoteRect.y, state.NoteRect.width, state.NoteRect.height },
-                    oldDecorationsHidden = !screen.Board.Find("Panel fill").gameObject.activeSelf &&
-                        Enumerable.Range(0, 8).All(index => !screen.Board.Find("Frame " + index).gameObject.activeSelf),
-                }, Newtonsoft.Json.Formatting.Indented));
+                    string stem = size.x + "x" + size.y + "-" + name;
+                    File.WriteAllBytes(Path.Combine(directory, stem + ".png"), shot.EncodeToPNG());
+                    RawImage background = FlyFullNode<RawImage>(screen, "Native fly background");
+                    FlyPresentationState state = FlyFullView(screen).State;
+                    var scene = Get<SceneManager>().GetCurrentScene().GetSceneInfo();
+                    var warningCorners = new Vector3[4];
+                    screen.Status.rectTransform.GetWorldCorners(warningCorners);
+                    Button discard = screen.Root.GetComponentsInChildren<Button>(true).Single(item => item.name == "放弃奖励并离开");
+                    var discardCorners = new Vector3[4];
+                    ((RectTransform)discard.transform).GetWorldCorners(discardCorners);
+                    File.WriteAllText(Path.Combine(directory, stem + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                    {
+                        scope = "Actual normal Overlay and world-owner snapshot; controlled world, virtual/component input; not phone/native-D3D pixels",
+                        stage = name,
+                        width = size.x,
+                        height = size.y,
+                        scene = scene.CityName + "/" + scene.SceneName,
+                        hasBackground = FlyFullView(screen).HasBackground,
+                        snapshotFormat = ((Texture2D)background.texture).format.ToString(),
+                        snapshotSize = new[] { background.texture.width, background.texture.height },
+                        inputFrame = screen.InputFrame,
+                        canConfirm = FlyFullView(screen).CanConfirm,
+                        warningVisible = screen.Status.gameObject.activeInHierarchy,
+                        warning = screen.Status.GetParsedText(),
+                        warningBounds = new[] { warningCorners[0].x, warningCorners[0].y, warningCorners[2].x, warningCorners[2].y },
+                        discardVisible = discard.gameObject.activeInHierarchy,
+                        discardBounds = new[] { discardCorners[0].x, discardCorners[0].y, discardCorners[2].x, discardCorners[2].y },
+                        discardLabel = discard.GetComponentInChildren<TextMeshProUGUI>().GetParsedText(),
+                        backgroundAlpha = background.color.a,
+                        backgroundEnabled = background.enabled,
+                        flies = screen.Board.GetComponentsInChildren<RawImage>(true)
+                            .Where(item => item.name.StartsWith(@"SubGame\KillFlyer\Flyer", StringComparison.OrdinalIgnoreCase))
+                            .Select(item => new
+                            {
+                                item.name,
+                                active = item.gameObject.activeSelf,
+                                uv = new[] { item.uvRect.x, item.uvRect.y, item.uvRect.width, item.uvRect.height },
+                                position = new[] { item.rectTransform.anchoredPosition.x, item.rectTransform.anchoredPosition.y },
+                                angle = item.rectTransform.localEulerAngles.z,
+                            }).ToArray(),
+                        resultTextVisible = FlyFullNode<TextMeshProUGUI>(screen, "Native fly result").gameObject.activeInHierarchy,
+                        noteCenterEnabled = FlyFullNode<Image>(screen, "Native fly note 8").enabled,
+                        snapshotHash = FlyFullTextureHash((Texture2D)background.texture),
+                        boardSize = new[] { screen.Board.rect.width, screen.Board.rect.height },
+                        state.Elapsed,
+                        state.ResultElapsed,
+                        state.ResultVisible,
+                        state.CostVisible,
+                        state.CostAlpha,
+                        paddleAim = new[] { FlyNativeView(screen).State.Aim.x, FlyNativeView(screen).State.Aim.y },
+                        paddlePosition = new[] { FlyNativeImage(screen).rectTransform.anchoredPosition.x, FlyNativeImage(screen).rectTransform.anchoredPosition.y },
+                        paddleEnabled = FlyNativeImage(screen).enabled,
+                        paddleBounds = FlyFullBounds(FlyNativeImage(screen).rectTransform),
+                        paddleSprite = FlyNativeImage(screen).sprite.name,
+                        paddleSpriteRect = new[] { FlyNativeImage(screen).sprite.rect.x, FlyNativeImage(screen).sprite.rect.y,
+                            FlyNativeImage(screen).sprite.rect.width, FlyNativeImage(screen).sprite.rect.height },
+                        boardBounds = FlyFullBounds(screen.Board),
+                        costBounds = FlyFullBounds(FlyFullNode<TextMeshProUGUI>(screen, "Native fly cost").rectTransform),
+                        noteCenterBounds = FlyFullBounds(FlyFullNode<Image>(screen, "Native fly note 8").rectTransform),
+                        insideEdgeBounds = FlyFullLogicalBounds(screen, new Rect(370, 52, 28, 56)),
+                        outsideEdgeBounds = FlyFullLogicalBounds(screen, new Rect(402, 50, 28, 60)),
+                        frozenProbeBounds = FlyFullLogicalBounds(screen, new Rect(-340, -100, 80, 80)),
+                        clipEnabled = screen.Board.GetComponent<RectMask2D>().enabled,
+                        clipSoftness = new[] { screen.Board.GetComponent<RectMask2D>().softness.x, screen.Board.GetComponent<RectMask2D>().softness.y },
+                        clipPadding = new[] { screen.Board.GetComponent<RectMask2D>().padding.x, screen.Board.GetComponent<RectMask2D>().padding.y,
+                            screen.Board.GetComponent<RectMask2D>().padding.z, screen.Board.GetComponent<RectMask2D>().padding.w },
+                        nativeNoteRect = new[] { state.NoteRect.x, state.NoteRect.y, state.NoteRect.width, state.NoteRect.height },
+                        oldDecorationsHidden = !screen.Board.Find("Panel fill").gameObject.activeSelf &&
+                            Enumerable.Range(0, 8).All(index => !screen.Board.Find("Frame " + index).gameObject.activeSelf),
+                    }, Newtonsoft.Json.Formatting.Indented));
+                }
+
                 return pixels;
             }
             finally { Object.Destroy(shot); }

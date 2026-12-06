@@ -213,8 +213,8 @@ namespace Pal3.Game.Tests
 
         [TestCase(ItemType.None, 5000, false)]
         [TestCase(ItemType.Plot, 5000, false)]
-        [TestCase(ItemType.Corpse, 5000, false)]
-        [TestCase(ItemType.Ore, 5000, false)]
+        [TestCase(ItemType.Corpse, 5000, true)]
+        [TestCase(ItemType.Ore, 5000, true)]
         [TestCase(ItemType.Treasure, 0, false)]
         [TestCase(ItemType.Treasure, 5000, true)]
         [TestCase(ItemType.Healing, 5000, true)]

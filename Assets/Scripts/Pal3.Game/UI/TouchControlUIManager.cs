@@ -31,17 +31,20 @@ namespace Pal3.Game.UI
         private readonly SceneManager _sceneManager;
         private readonly GameStateManager _state;
         private readonly PlayerActorManager _player;
+        private readonly GameSystems.Team.PlayerProgressManager _progress;
         private readonly FieldControlView _view;
         private readonly bool _isTouchSupported;
+        private SaveManager _saveManager;
         private bool _keyboardOrGamepad;
         private bool _sceneReady;
 
         public TouchControlUIManager(GameResourceProvider resources, SceneManager sceneManager,
-            GameStateManager state, PlayerActorManager player, Canvas touchControlUI)
+            GameStateManager state, PlayerActorManager player, GameSystems.Team.PlayerProgressManager progress, Canvas touchControlUI)
         {
             _sceneManager = sceneManager;
             _state = state;
             _player = player;
+            _progress = progress;
             _sceneReady = sceneManager.GetCurrentScene() != null;
             _view = new FieldControlView(resources, touchControlUI);
 #if UNITY_EDITOR
@@ -54,36 +57,69 @@ namespace Pal3.Game.UI
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        private bool IsTitleReplayActive =>
+            (_saveManager ??= Engine.Services.ServiceLocator.GetExisting<SaveManager>())?.IsTitleReplayActive == true;
+
         private bool CanUseFieldControls => _sceneReady && _sceneManager.GetCurrentScene() != null &&
             _state.GetCurrentState() == GameState.Gameplay && !_state.IsDebugging &&
             _player.IsPlayerActorControlEnabled() && _player.IsPlayerInputEnabled();
+
+        private bool CanUseFieldMenu
+        {
+            get
+            {
+                if (IsTitleReplayActive)
+                    return false;
+                if (CanUseFieldControls)
+                    return true;
+#if PAL3
+                return _sceneReady && !_state.IsDebugging &&
+                    Engine.Services.ServiceLocator.GetExisting<GameSystems.MiniGames.SailingMiniGame>()?.CanOpenMenu == true;
+#elif PAL3A
+                return false;
+#endif
+            }
+        }
 
         public void Update()
         {
             // Native UISceneFrm also suppresses rendering when RoleCtrl is disabled.
             // Poll control lockers, which can change without a game-state transition.
-            bool visible = CanUseFieldControls;
+            bool visible = CanUseFieldMenu;
             if (visible)
             {
                 int actor = _player.GetPlayerActorId();
                 _view.SetActor(actor, _sceneManager.GetCurrentScene().GetActor(actor)?.Name);
+                int identity = actor;
+#if PAL3A
+                if (identity == 5)
+                    identity = 2;
+#endif
+                if (_progress.TryGetActor(identity, out _))
+                {
+                    int[] values = _progress.GetCurrentAttributes(identity);
+                    int[] maximum = _progress.GetMaximumAttributes(identity);
+                    _view.SetVitals(values[0], maximum[0], values[2], maximum[2]);
+                }
+                else
+                    _view.SetVitals(0, 0, 0, 0);
             }
-            _view.SetVisible(visible, visible && _isTouchSupported && !_keyboardOrGamepad);
+            _view.SetVisible(visible, CanUseFieldControls && _isTouchSupported && !_keyboardOrGamepad);
             _view.UpdateLayout();
         }
 
         internal bool AllowsCameraDrag(Vector2 startPosition) => CanUseFieldControls &&
-            startPosition.x >= Screen.width * .5f && !_view.IsOverMenu(startPosition);
+            startPosition.x >= Screen.width * .5f && !(CanUseFieldMenu && _view.IsOverMenu(startPosition));
 
         private void Interact()
         {
             if (CanUseFieldControls)
-                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
         }
 
         private void OpenMenu()
         {
-            if (CanUseFieldControls)
+            if (CanUseFieldMenu)
                 Pal3.Instance.Execute(new ToggleMainMenuRequest { ActorId = _player.GetPlayerActorId() });
         }
 

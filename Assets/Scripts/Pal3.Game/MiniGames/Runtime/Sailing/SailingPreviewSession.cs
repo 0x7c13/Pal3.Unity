@@ -14,6 +14,7 @@ namespace Pal3.Game.MiniGames
     using Core.DataReader.Nav;
     using Core.DataReader.Scn;
     using Engine.Extensions;
+    using GamePlay;
     using Scene;
     using UnityEngine;
     using global::Pal3.MiniGames;
@@ -27,6 +28,7 @@ namespace Pal3.Game.MiniGames
         private readonly int _checkpoint;
         private MiniGameModelStage _stage;
         private SailingMap _map;
+        private Pal3SceneNavigationMap _objects;
         private GameObject _ship;
         private Vector3 _size;
         private readonly List<(ScnObjectInfo Info, GameObject Model)> _chests = new();
@@ -34,7 +36,7 @@ namespace Pal3.Game.MiniGames
         private readonly HashSet<string> _completed = new();
         private bool _paused, _finished;
         private float _accumulator;
-        private int _gear = 1;
+        private int? _gear;
 
         internal int Section
         {
@@ -86,6 +88,19 @@ namespace Pal3.Game.MiniGames
             State.TargetSpeed = SailingSimulation.GearSpeed(gear);
         }
 
+        private void ShiftGear(int delta)
+        {
+            if (delta == 0)
+                return;
+            if (_gear is not int current)
+            {
+                if (delta < 0)
+                    SetGear(3);
+                return;
+            }
+            SetGear(Math.Clamp(current + delta, 0, 3));
+        }
+
         private void Load(int section)
         {
             _stage?.Dispose();
@@ -94,14 +109,16 @@ namespace Pal3.Game.MiniGames
             var (city, room) = Segments[section];
             _stage.MountScene(city + ".cpk");
             var scn = data.GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath(city, room));
-            _map = new SailingMap(new Tilemap(data.GetGameResourceFile<NavFile>(FileConstants.GetNavFileVirtualPath(city, scn.SceneInfo.Model))));
+            NavFile nav = data.GetGameResourceFile<NavFile>(FileConstants.GetNavFileVirtualPath(city, scn.SceneInfo.Model));
+            _map = new SailingMap(new Tilemap(nav));
+            _objects = Pal3SceneNavigationMap.FromAuthoredScene(scn, nav, data.Catalog.FileSystem, data.Codepage);
             _stage.AddPol($"{city}.cpk\\{scn.SceneInfo.Model}\\{scn.SceneInfo.Model}.pol");
             _ship = _stage.AddPol(@"basedata.cpk\SubGame\Row\q17\q17\q17.POL");
             _size = MiniGameModelStage.Bounds(_ship).size;
             State = new SailingState { X = -4, Z = 528f / 20, Health = section == _checkpoint ? _screen.Options.SailingHealth : State.Health, Speed = 2.26f, TargetSpeed = 2.26f };
             State.Y = _map.Height(State.X, State.Z) + 58f / 20;
             Section = section;
-            _gear = 1;
+            _gear = null;
             _accumulator = 0;
             _chests.Clear();
             _enemies.Clear();
@@ -136,9 +153,9 @@ namespace Pal3.Game.MiniGames
         private void Tick(float delta)
         {
             if (_screen.Input.Previous)
-                SetGear(Math.Max(0, _gear - 1));
+                ShiftGear(-1);
             if (_screen.Input.Next)
-                SetGear(Math.Min(3, _gear + 1));
+                ShiftGear(1);
             if (!_paused && !_finished)
             {
                 _accumulator += delta;
@@ -168,8 +185,9 @@ namespace Pal3.Game.MiniGames
                     }
                     Vector3 position = new(State.X, State.Y, State.Z);
                     Vector2Int tile = _map.Tiles.GetTilePosition(position, 0);
+                    bool hasOwner = _objects.TryGetObjectOwnerId(0, tile.x, tile.y, out int owner);
                     foreach (var chest in _chests)
-                        if (chest.Info.TileMapTriggerRect.IsPointInsideRect(tile.x, tile.y) && _completed.Add($"chest:{Section}:{chest.Info.Id}"))
+                        if (hasOwner && chest.Info.Id == owner && chest.Info.Times != 0 && _completed.Add($"chest:{Section}:{chest.Info.Id}"))
                         {
                             MiniGameModelStage.SetVisible(chest.Model, false);
                             Signal($"宝箱 #{chest.Info.Id}；正式流程负责发奖。确认继续行船测试。");
@@ -198,11 +216,15 @@ namespace Pal3.Game.MiniGames
         {
             Vector3 position = new(State.X, State.Y, State.Z);
             _ship.transform.position = position;
-            _ship.transform.rotation = Quaternion.Euler(0, -Mathf.Atan2(State.SideSpeed, State.Speed) * Mathf.Rad2Deg, 0);
+            _ship.transform.rotation = Quaternion.Euler(0, 180 - Mathf.Atan2(State.SideSpeed, State.Speed) * Mathf.Rad2Deg, 0);
             foreach (var enemy in _enemies)
                 enemy.Actor.Sample(delta);
-            _stage.Render(position - _ship.transform.forward * 13 + Vector3.up * 8.4f, position + Vector3.up * 2, 45);
-            _screen.Status.text = _paused || _finished ? LastEvent : $"航段 {Section + 1}/5 · 船体 {State.Health}/{_screen.Options.SailingHealth} · 挡位 {_gear + 1}";
+            Vector3 direction = new Vector3(-State.SideSpeed, 0, State.Speed).normalized;
+            if (direction == Vector3.zero)
+                direction = Vector3.forward;
+            _stage.Render(position - direction * 13 + Vector3.up * 8.4f, position + Vector3.up * 2, 45);
+            string speedLabel = _gear is int gear ? $"挡位 {gear + 1}" : "原速";
+            _screen.Status.text = _paused || _finished ? LastEvent : $"航段 {Section + 1}/5 · 船体 {State.Health}/{_screen.Options.SailingHealth} · {speedLabel}";
         }
 
         public void Dispose() => _stage?.Dispose();

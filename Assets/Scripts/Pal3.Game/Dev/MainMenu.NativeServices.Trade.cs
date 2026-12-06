@@ -47,6 +47,7 @@ namespace Pal3.Game.Dev
             internal Action<int> SelectItem;
             internal Action<int> SetQuantity;
             internal Action<int, int> CommitSingle;
+            internal Action ConfirmSale;
             internal Action<int, int> UpdateCart;
             internal Action<int> RemoveFromCart;
             internal Action OpenCheckout;
@@ -253,6 +254,8 @@ namespace Pal3.Game.Dev
             Button actionFocus = RenderTradeActionPanel(model, selected, actionPanel);
 
             // Bottom bar with return button.
+            if (!model.Purchase && model.ConfirmSale != null)
+                NativeArtLabelButton("确定", new Rect(NativeExitBtnRect.xMin - 124, 560, 108, 30), model.ConfirmSale, NativeRawBtnPrefix, NativeInk, 16);
             Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), model.Back, NativeRawBtnPrefix, NativeInk, 16);
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);

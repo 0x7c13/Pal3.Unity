@@ -215,12 +215,41 @@ namespace Pal3.BattleEditor
                     string path = $"basedata.cpk\\ui\\combat\\attacksequen\\{model}.tga";
                     _sequenceSprites[model] = _data.Resources.Find(path) != null ? "attacksequen/" + model : null;
                 }
+                Color previous = GUI.color;
+                if (VisiblePointerActors(_battle).Contains(actor.Id))
+                {
+                    float wave = Mathf.Sin((float)BattleGui.TimeSeconds * 16f);
+                    GUI.color *= actor.Side == BattleSide.Enemy ? new Color(1, (126 + wave * 125) / 255f, (126 + wave * 125) / 255f, 1) :
+                        new Color((200 + wave * 50) / 255f, (200 + wave * 50) / 255f, (200 + wave * 50) / 255f, 1);
+                }
                 if (model != null && _sequenceSprites[model] is { } sprite)
                     Sprite(sprite, rect);
                 else
                     GUI.Label(new Rect(point.x + 8, point.y + 9, 48, 28), ActorName(actor), Small);
+                GUI.color = previous;
                 GUI.Label(rect, new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}"));
                 RegisterControl("inspect:" + actor.Id, rect);
+            }
+        }
+
+        internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false) =>
+            mustFailBoss || boss && actor.Hp > actor.MaxHp / 4 ? "?" : $"{actor.Hp}/{actor.MaxHp}";
+
+        private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors)
+        {
+            foreach (string id in VisiblePointerActors(_battle))
+            {
+                BattleActorSnapshot actor = actors.FirstOrDefault(actor => actor.Id == id);
+                if (actor == null || !_preview.TryActorSelectionPoint(id, _viewport.Viewport, out Vector2 screen))
+                    continue;
+                bool boss = _battle.Definitions?.Actors.TryGetValue(id, out var definition) == true && definition.Boss;
+                string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
+                Vector2 point = _viewport.ToCanvas(screen);
+                float width = Math.Max(70, text.Length * 10);
+                Rect bounds = new(Mathf.Clamp(point.x - width / 2, 0, Math.Max(0, _viewport.CanvasSize.x - width)), Math.Max(20, point.y - 30), width, 24);
+                var style = BattleHudCanvas.LabelStyle(16, Color.white, alignment: TextAnchor.MiddleCenter);
+                BattleGui.Fill(bounds, new Color(0, 0, 0, .65f));
+                GUI.Label(bounds, text, style);
             }
         }
 

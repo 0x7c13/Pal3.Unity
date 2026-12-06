@@ -377,22 +377,23 @@ namespace Pal3.Game.Tests
                     try
                     {
                         Assert.That(new Vector2Int(capture.width, capture.height), Is.EqualTo(size));
-                        string directory = Path.Combine(Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS"), "SkiNative");
-                        Directory.CreateDirectory(directory);
-                        string name = phase + "-" + size.x + "x" + size.y;
-                        File.WriteAllBytes(Path.Combine(directory, name + ".png"), capture.EncodeToPNG());
-                        File.WriteAllText(Path.Combine(directory, name + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                        if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string directory, "SkiNative"))
                         {
-                            capture.width,
-                            capture.height,
-                            frame = Time.frameCount,
-                            phase,
-                            canvasMode = screen.Canvas.renderMode.ToString(),
-                            scope = "Actual normal Overlay ScreenCapture after a real end-of-frame; no camera/canvas swap",
-                            seconds = SkiNativeSession(screen).State.Seconds,
-                            warningFrame = SkiNativeSession(screen).State.WarningFrame,
-                            gameOnlyMuted = true,
-                        }));
+                            string name = phase + "-" + size.x + "x" + size.y;
+                            File.WriteAllBytes(Path.Combine(directory, name + ".png"), capture.EncodeToPNG());
+                            File.WriteAllText(Path.Combine(directory, name + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                            {
+                                capture.width,
+                                capture.height,
+                                frame = Time.frameCount,
+                                phase,
+                                canvasMode = screen.Canvas.renderMode.ToString(),
+                                scope = "Actual normal Overlay ScreenCapture after a real end-of-frame; no camera/canvas swap",
+                                seconds = SkiNativeSession(screen).State.Seconds,
+                                warningFrame = SkiNativeSession(screen).State.WarningFrame,
+                                gameOnlyMuted = true,
+                            }));
+                        }
                     }
                     finally
                     {

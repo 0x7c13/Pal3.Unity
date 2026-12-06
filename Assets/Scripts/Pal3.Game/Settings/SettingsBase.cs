@@ -377,6 +377,21 @@ namespace Pal3.Game.Settings
             }
         }
 
+        private bool _isAutomaticCombatEnabled;
+
+        public bool IsAutomaticCombatEnabled
+        {
+            get => _isAutomaticCombatEnabled;
+            set
+            {
+                if (_isAutomaticCombatEnabled == value)
+                    return;
+                _isAutomaticCombatEnabled = value;
+                SettingsStore.Set(nameof(IsAutomaticCombatEnabled), value);
+                NotifyPropertyChanged();
+            }
+        }
+
         internal const string TurnBasedCombatPreference = "TurnBasedCombatEnabled";
 
         private bool _isTurnBasedBattleEnabled = true;

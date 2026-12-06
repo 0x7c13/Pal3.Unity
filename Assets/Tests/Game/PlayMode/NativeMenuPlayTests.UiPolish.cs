@@ -789,15 +789,10 @@ namespace Pal3.Game.Tests
 
         private static void CaptureControlledUiCameraFrame(Vector2Int size, string screenName)
         {
-            string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            if (string.IsNullOrEmpty(root))
+            if (!PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "UiPolishControlled"))
             {
                 return;
             }
-
-            Assert.That(Path.GetFullPath(root).Replace('\\', '/'), Does.Contain("/workspace/"));
-            string folder = Path.Combine(root, "UiPolishControlled");
-            Directory.CreateDirectory(folder);
 
             NativeMenuView view = View();
             RectTransform viewport = view.Viewport;
@@ -1070,15 +1065,10 @@ namespace Pal3.Game.Tests
                 Assert.That(new Vector2Int(texture.width, texture.height), Is.EqualTo(size),
                     "Captured PNG dimensions must exactly match the live Screen.width/height with zero resampling.");
 
-                string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                if (string.IsNullOrEmpty(root))
+                if (!PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "UiPolish"))
                 {
                     yield break;
                 }
-
-                Assert.That(Path.GetFullPath(root).Replace('\\', '/'), Does.Contain("/workspace/"));
-                string folder = Path.Combine(root, "UiPolish");
-                Directory.CreateDirectory(folder);
 
 #if PAL3
                 const string variant = "PAL3";

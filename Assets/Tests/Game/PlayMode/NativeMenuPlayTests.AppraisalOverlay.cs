@@ -159,47 +159,49 @@ namespace Pal3.Game.Tests
             Image timerImage = screen.Canvas.GetComponentsInChildren<Image>(true).Single(item => item.name == "Timer background");
             Graphic[] graphics = back.GetComponentsInChildren<Graphic>(true)
                 .Concat(help.GetComponentsInChildren<Graphic>(true)).Concat(new Graphic[] { timerImage }).ToArray();
-            var mask = screen.Canvas.GetComponentsInChildren<RectMask2D>(true).Single(item => item.name == "Native appraisal");
-            Rect clip = mask.canvasRect;
-            var observations = graphics.Select(graphic =>
+            if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "AppraisalOverlay"))
             {
-                var corners = new Vector3[4];
-                graphic.rectTransform.GetWorldCorners(corners);
-                Camera camera = screen.Canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : screen.Canvas.worldCamera;
-                return new
+                var mask = screen.Canvas.GetComponentsInChildren<RectMask2D>(true).Single(item => item.name == "Native appraisal");
+                Rect clip = mask.canvasRect;
+                var observations = graphics.Select(graphic =>
                 {
-                    graphic.name,
-                    type = graphic.GetType().Name,
-                    graphic.enabled,
-                    active = graphic.gameObject.activeInHierarchy,
-                    depth = graphic.canvasRenderer.absoluteDepth,
-                    graphic.canvasRenderer.cull,
-                    alpha = graphic.canvasRenderer.GetAlpha(),
-                    colorAlpha = graphic.color.a,
-                    material = graphic.materialForRendering != null ? graphic.materialForRendering.name : null,
-                    screenCorners = corners.Select(point =>
+                    var corners = new Vector3[4];
+                    graphic.rectTransform.GetWorldCorners(corners);
+                    Camera camera = screen.Canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : screen.Canvas.worldCamera;
+                    return new
                     {
-                        Vector2 value = RectTransformUtility.WorldToScreenPoint(camera, point);
-                        return new[] { value.x, value.y };
-                    }).ToArray(),
-                };
-            }).ToArray();
-            string folder = AppraisalOverlayFolder();
-            File.WriteAllText(Path.Combine(folder, name + ".json"), JsonConvert.SerializeObject(new
-            {
-                frame = Time.frameCount,
-                focused = Application.isFocused,
-                renderMode = screen.Canvas.renderMode.ToString(),
-                camera = screen.Canvas.worldCamera != null ? screen.Canvas.worldCamera.name : null,
-                expectedControls = controls,
-                expectedTimer = timer,
-                backActive = back.gameObject.activeInHierarchy,
-                helpActive = help.gameObject.activeInHierarchy,
-                backInteractable = back.IsInteractable(),
-                helpInteractable = help.IsInteractable(),
-                maskRect = new[] { clip.x, clip.y, clip.width, clip.height },
-                graphics = observations,
-            }, Formatting.Indented));
+                        graphic.name,
+                        type = graphic.GetType().Name,
+                        graphic.enabled,
+                        active = graphic.gameObject.activeInHierarchy,
+                        depth = graphic.canvasRenderer.absoluteDepth,
+                        graphic.canvasRenderer.cull,
+                        alpha = graphic.canvasRenderer.GetAlpha(),
+                        colorAlpha = graphic.color.a,
+                        material = graphic.materialForRendering != null ? graphic.materialForRendering.name : null,
+                        screenCorners = corners.Select(point =>
+                        {
+                            Vector2 value = RectTransformUtility.WorldToScreenPoint(camera, point);
+                            return new[] { value.x, value.y };
+                        }).ToArray(),
+                    };
+                }).ToArray();
+                File.WriteAllText(Path.Combine(folder, name + ".json"), JsonConvert.SerializeObject(new
+                {
+                    frame = Time.frameCount,
+                    focused = Application.isFocused,
+                    renderMode = screen.Canvas.renderMode.ToString(),
+                    camera = screen.Canvas.worldCamera != null ? screen.Canvas.worldCamera.name : null,
+                    expectedControls = controls,
+                    expectedTimer = timer,
+                    backActive = back.gameObject.activeInHierarchy,
+                    helpActive = help.gameObject.activeInHierarchy,
+                    backInteractable = back.IsInteractable(),
+                    helpInteractable = help.IsInteractable(),
+                    maskRect = new[] { clip.x, clip.y, clip.width, clip.height },
+                    graphics = observations,
+                }, Formatting.Indented));
+            }
             if (!assertVisible)
                 return; // Camera output is diagnostic: a delayed positive must never excuse missing Overlay controls.
             Assert.That(back.gameObject.activeInHierarchy, Is.EqualTo(controls));
@@ -214,18 +216,13 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private static string AppraisalOverlayFolder()
-        {
-            string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            Assert.That(root, Is.Not.Null.And.Not.Empty);
-            string folder = Path.Combine(root, "AppraisalOverlay");
-            Directory.CreateDirectory(folder);
-            return folder;
-        }
-
         private static void AppraisalOverlayWrite(Texture2D image, string name, string scope)
         {
-            string folder = AppraisalOverlayFolder();
+            if (!PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "AppraisalOverlay"))
+            {
+                return;
+            }
+
             File.WriteAllBytes(Path.Combine(folder, name + ".png"), image.EncodeToPNG());
             File.WriteAllText(Path.Combine(folder, name + ".json"), JsonConvert.SerializeObject(new
             {

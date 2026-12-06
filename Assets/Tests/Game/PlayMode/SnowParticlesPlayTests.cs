@@ -482,18 +482,26 @@ namespace Pal3.Game.Tests
                 yield return TwoFrames(); // drain any queued original draw and render the probe normally
                 Color32[] pixels = ScreenEffectsPlayTests.Read(fixture.Target);
                 string directory = Environment.GetEnvironmentVariable("PAL3_SCREEN_EFFECT_CAPTURES");
-                if (string.IsNullOrEmpty(directory))
+                if (string.IsNullOrWhiteSpace(directory))
                 {
-                    string artifacts = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                    Assert.That(artifacts, Is.Not.Null.And.Not.Empty, "Diagnostic output requires the QA workspace artifact directory.");
-                    directory = Path.Combine(artifacts, "snow-diagnostics");
+                    PlayModeTestArtifacts.TryGetOptionalDirectory(out directory, "snow-diagnostics");
                 }
-                Directory.CreateDirectory(directory);
-                string stem = Path.Combine(directory, Constants.GameConstants.AppName + "-" + name);
-                encoding = new Texture2D(fixture.Target.width, fixture.Target.height, TextureFormat.RGBA32, false);
-                encoding.SetPixels32(pixels); // encode only the ACTUAL RT readback; never feed pixels back into the scene
-                encoding.Apply();
-                File.WriteAllBytes(stem + ".png", encoding.EncodeToPNG());
+                else
+                {
+                    directory = Path.GetFullPath(directory);
+                    Directory.CreateDirectory(directory);
+                }
+
+                string stem = null;
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    stem = Path.Combine(directory, Constants.GameConstants.AppName + "-" + name);
+                    encoding = new Texture2D(fixture.Target.width, fixture.Target.height, TextureFormat.RGBA32, false);
+                    encoding.SetPixels32(pixels); // encode only the ACTUAL RT readback; never feed pixels back into the scene
+                    encoding.Apply();
+                    File.WriteAllBytes(stem + ".png", encoding.EncodeToPNG());
+                }
+
                 var record = new
                 {
                     diagnosticOnly = true,
@@ -524,10 +532,14 @@ namespace Pal3.Game.Tests
                     cameraMask = fixture.Camera.cullingMask,
                     localToWorld = probe.transform.localToWorldMatrix.ToString("R"),
                     ownerCameraMatrix = fixture.Camera.transform.localToWorldMatrix.ToString("R"),
-                    png = stem + ".png",
+                    png = stem != null ? stem + ".png" : null,
                 };
-                string json = JsonConvert.SerializeObject(record, Formatting.Indented);
-                File.WriteAllText(stem + ".json", json);
+                if (stem != null)
+                {
+                    string json = JsonConvert.SerializeObject(record, Formatting.Indented);
+                    File.WriteAllText(stem + ".json", json);
+                }
+
                 Debug.Log("SNOW_SAME_MESH_RENDERER_DIAGNOSTIC " + JsonConvert.SerializeObject(record));
             }
             finally

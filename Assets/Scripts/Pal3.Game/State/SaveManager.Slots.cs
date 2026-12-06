@@ -229,9 +229,8 @@ namespace Pal3.Game.State
             get; set;
         }
 
-        // The native PAL3 PgUp route can enter Save even when the m02
-        // interior button is disabled. Keep that page permission separate
-        // from SeekToSaveLoad, which also permits scripted UI entry.
+        // Keep native PgUp page permission separate from SeekToSaveLoad,
+        // which also permits scripted UI entry.
         internal bool NativeSaveShortcutEnabled
         {
             get; set;
@@ -979,6 +978,8 @@ namespace Pal3.Game.State
             }
 
 #if PAL3
+            if (state.RareChestFailures is { } failures && (info.Type != SceneObjectType.RareChest || failures is < 0 or > 3))
+                return false;
             if (state.StoryAnimationStarted.HasValue &&
                 (info.Type != SceneObjectType.StaticOrAnimated || info.Parameters[1] == 0 ||
                     !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
@@ -1120,6 +1121,8 @@ namespace Pal3.Game.State
 #if PAL3A
             var nativeThreePhaseBefore = _sceneStateManager.NativeThreePhase.CaptureMemento();
             int? nativeWater53Before = _sceneStateManager.NativeWater53.CaptureMemento();
+            var titleProgressBefore = ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Capture();
+            var nativePosesBefore = GamePlay.NativeMainActorPoseState.Process.CaptureForIsolation();
 #endif
             GameSaveSnapshot previous = null;
             if (CanCaptureSnapshot())
@@ -1169,7 +1172,13 @@ namespace Pal3.Game.State
                 RestoreNativeProcessBeforeRecovery();
                 if (previous != null)
                 {
-                    Restore(previous, () => Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，已恢复读取前的进度")),
+                    Restore(previous, () =>
+                        {
+#if PAL3A
+                            GamePlay.NativeMainActorPoseState.Process.RestoreForIsolation(nativePosesBefore);
+#endif
+                            Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，已恢复读取前的进度"));
+                        },
                         ReturnAfterFailure, ReturnAfterFailure);
                 }
                 else
@@ -1193,6 +1202,8 @@ namespace Pal3.Game.State
                 // path which intentionally does not invoke onRestored.
                 _sceneStateManager.NativeThreePhase.RestoreMemento(nativeThreePhaseBefore);
                 _sceneStateManager.NativeWater53.RestoreMemento(nativeWater53Before);
+                ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Restore(titleProgressBefore);
+                GamePlay.NativeMainActorPoseState.Process.RestoreForIsolation(nativePosesBefore);
 #endif
                 _sceneStateManager.NativeArchiveQueries.Restore(nativeArchiveBefore);
             }
@@ -1216,6 +1227,7 @@ namespace Pal3.Game.State
             _gameStateManager.TryGoToState(GameState.Cutscene);
             _gameStateManager.AddGamePlayStateLocker(_loadLocker);
 
+            bool completedSynchronously = false;
             try
             {
                 // World policy is selected once, before scene creation. The
@@ -1259,7 +1271,7 @@ namespace Pal3.Game.State
                         .CaptureLegacyObjectOwnership(scene);
                 }
                 if (_scriptManager.GetNumberOfRunningScripts() == 0)
-                    FinishRestore(snapshot, scene, generation, onRestored, onSceneRedirected);
+                    completedSynchronously = FinishRestore(snapshot, scene, generation, onSceneRedirected);
                 else
                 {
                     _sceneInitializationFailed = exception => HandleRestoreFailure(generation, exception, onFailed);
@@ -1269,13 +1281,21 @@ namespace Pal3.Game.State
             catch (Exception exception)
             {
                 HandleRestoreFailure(generation, exception, onFailed);
+                return;
             }
+
+            if (completedSynchronously)
+                CompleteRestore(snapshot, onRestored);
         }
 
-        private void RestoreProgressState(GameSaveSnapshot snapshot)
+        private void RestoreProgressState(GameSaveSnapshot snapshot) =>
+            RestoreProgressStateCore(snapshot, restoreMinimap: true);
+
+        private void RestoreProgressStateCore(GameSaveSnapshot snapshot, bool restoreMinimap)
         {
             _playTime.Restore(snapshot.PlayTimeSeconds);
-            ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
+            if (restoreMinimap)
+                ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
             _userVariableStore.RestoreGlobals(snapshot.Variables);
             _teamManager.RestoreFormation(snapshot.Formation);
             _playerProgress.RestoreProgress(snapshot.Progress);
@@ -1322,14 +1342,19 @@ namespace Pal3.Game.State
             while (generation == _loadGeneration && _scriptManager.GetNumberOfRunningScripts() != 0)
                 yield return null;
 
+            bool completed;
             try
             {
-                FinishRestore(snapshot, scene, generation, onRestored, onSceneRedirected);
+                completed = FinishRestore(snapshot, scene, generation, onSceneRedirected);
             }
             catch (Exception exception)
             {
                 HandleRestoreFailure(generation, exception, onFailed);
+                yield break;
             }
+
+            if (completed)
+                CompleteRestore(snapshot, onRestored);
         }
 
         internal bool TryRecoverFromSceneInitializationFailure(Exception exception)
@@ -1351,10 +1376,10 @@ namespace Pal3.Game.State
             onFailed();
         }
 
-        private void FinishRestore(GameSaveSnapshot snapshot, GameScene scene, int generation, Action onRestored, Action onSceneRedirected)
+        private bool FinishRestore(GameSaveSnapshot snapshot, GameScene scene, int generation, Action onSceneRedirected)
         {
             if (generation != _loadGeneration)
-                return;
+                return false;
 
             try
             {
@@ -1364,7 +1389,7 @@ namespace Pal3.Game.State
                     if (onSceneRedirected != null)
                     {
                         onSceneRedirected();
-                        return;
+                        return false;
                     }
 
                     if (_sceneManager.GetCurrentScene() != null)
@@ -1381,11 +1406,11 @@ namespace Pal3.Game.State
                         }
                         IsAutoSaveEnabled = true;
                     }
-                    return;
+                    return false;
                 }
 
                 // Entry scripts reconstruct map-local behavior. The checkpoint owns progression.
-                RestoreProgressState(snapshot);
+                RestoreProgressStateCore(snapshot, restoreMinimap: false);
                 if (snapshot.KeepSceneEntryObjectChanges != true)
                     RestoreWorldState(snapshot, scene);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
@@ -1405,14 +1430,20 @@ namespace Pal3.Game.State
                     RestoreActor(scene, actor, state);
                 if (snapshot.PetFollowing is { } following)
                     scene.GetActorGameEntity(5).GetComponent<HuaYingController>().RestoreFollowing(following);
+                // Rebuild minimap fog only after world state, saved leader binding, and final actor positions are restored.
+                ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
                 RestorePresentation(snapshot, scene);
                 Pal3.Instance.Execute(new CameraFadeInCommand());
+                return true;
             }
             finally
             {
                 EndRestore(generation);
             }
+        }
 
+        private void CompleteRestore(GameSaveSnapshot snapshot, Action onRestored)
+        {
 #if PAL3
             ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
 #endif

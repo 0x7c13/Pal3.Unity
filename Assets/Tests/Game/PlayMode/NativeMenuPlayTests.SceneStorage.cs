@@ -115,7 +115,7 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneStoragePal3M02InteriorPgUpSavesWhileTheNativeButtonStaysDisabled()
+        public IEnumerator SceneStoragePal3M02CabinSavesThroughTheOrdinaryButtonAndRetainsPgUp()
         {
             yield return BootAndEnter();
             using var files = new SceneStorageSlotScope();
@@ -123,46 +123,30 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var scene = SceneStorageLoad("m02", "3");
             Assert.That(scene.GetSceneInfo().SceneType, Is.EqualTo(SceneType.InDoor));
-            Assert.That(saves.CanSave(), Is.False);
+            Assert.That(saves.CanSave(), Is.True);
             menu.ShowMenu();
             Call(menu, "ShowNativeSystem");
-            Assert.That(View().Title, Is.EqualTo("读取进度"));
-            Keyboard keyboard = Keyboard.current;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.PageUp));
-            yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
             Assert.That(View().Title, Is.EqualTo("存储进度"));
             Assert.That(View().Content.GetComponentsInChildren<NativeMenuControl>()
-                .Single(control => control.Label == "存储进度").GetComponent<Button>().interactable, Is.False);
-            Assert.That(saves.NativeSystemSaveEnabled, Is.False, "PgUp is not the scripted force-save lease.");
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.True);
-            Button group = View().Content.GetComponentsInChildren<NativeMenuControl>()
-                .Single(control => control.Label.StartsWith("存档 ", StringComparison.Ordinal)).GetComponent<Button>();
-            yield return Activate(group, "mouse");
-            yield return Activate(ButtonFor("90–99"), "mouse");
-            yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99"), "pad");
-            Assert.That(saves.GetSlotCardData(99).Readable, Is.True, "The native row callback must really save.");
-            yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99"), "pad");
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.True, "Overwrite confirmation retains this page's permission.");
-            yield return Activate(ButtonFor("覆盖存档"), "mouse");
+                .Single(control => control.Label == "存储进度").GetComponent<Button>().interactable, Is.True);
+            Assert.That(saves.NativeSystemSaveEnabled, Is.False);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             Assert.That(saves.GetSlotCardData(99).Readable, Is.True);
-            Assert.That(View().Title, Is.EqualTo("存储进度"));
+            Keyboard keyboard = Keyboard.current;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.PageDown));
             yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             Assert.That(View().Title, Is.EqualTo("读取进度"));
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
-            Assert.That(saves.SaveGameStateToSlot(99), Is.False);
-            menu.HideMenu();
-            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
-            menu.ShowMenu();
-            Call(menu, "ShowNativeSystem");
-            Assert.That(View().Title, Is.EqualTo("读取进度"));
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.PageUp));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Assert.That(View().Title, Is.EqualTo("存储进度"));
+            Assert.That(saves.NativeSaveShortcutEnabled, Is.True);
             menu.HideMenu();
         }
+
 #endif
 
         [UnityTest, Category("LocalGameData")]

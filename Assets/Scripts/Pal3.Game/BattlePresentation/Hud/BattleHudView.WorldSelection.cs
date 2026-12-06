@@ -13,14 +13,15 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattleHudView
     {
-        private bool WorldSelectionOpen => _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection or BattleHudPage.Ai;
+        private bool WorldSelectionOpen => _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection ||
+            _presenter.Page == BattleHudPage.Ai && _presenter.AllowToolAiEditing;
 
         private (string Control, string Actor)[] WorldSelectionActors() => _presenter.Page switch
         {
             BattleHudPage.Targets => _presenter.Targets.Select(actor => ("target:" + actor.Id, actor.Id)).ToArray(),
             BattleHudPage.Protection => _battle.Actors.Where(actor => actor.Side == BattleSide.Ally && _battle.CanSetProtection(_presenter.Controller, actor.Id) == null)
                 .Select(actor => ("protect:" + actor.Id, actor.Id)).ToArray(),
-            BattleHudPage.Ai => _battle.Actors.Select(actor => ("ai-actor:" + actor.Id, actor.Id)).ToArray(),
+            BattleHudPage.Ai when _presenter.AllowToolAiEditing => _battle.Actors.Select(actor => ("ai-actor:" + actor.Id, actor.Id)).ToArray(),
             _ => Array.Empty<(string, string)>()
         };
 

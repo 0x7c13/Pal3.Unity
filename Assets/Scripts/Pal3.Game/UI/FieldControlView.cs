@@ -20,6 +20,8 @@ namespace Pal3.Game.UI
         private readonly GraphicRaycaster _touchRaycaster;
         private readonly GraphicRaycaster _roleRaycaster;
         private readonly Image _roleBackground;
+        private readonly Image _health;
+        private readonly Image _magic;
         private readonly RectTransform _movementArea;
         private readonly FloatingJoystickSkin _joystickSkin;
         private int _actor = -1;
@@ -96,11 +98,42 @@ namespace Pal3.Game.UI
 #if PAL3
             face.rectTransform.anchoredPosition = new Vector2(15, -4);
 #elif PAL3A
-            face.rectTransform.anchoredPosition = new Vector2(12, 0);
+            face.rectTransform.anchoredPosition = new Vector2(17, -5);
 #endif
             MenuButton.targetGraphic = face;
             MenuButton.transition = Selectable.Transition.SpriteSwap;
+            // Both releases pad the arc textures to 64x64. Position their visible pixels
+            // against each variant's frame, rather than stretching the transparent storage area.
+            // The native names map mp.tga to health and hp.tga to magic.
+#if PAL3
+            _health = CreateVital("Field health", "mp", new Vector2(5, 6));
+            _magic = CreateVital("Field magic", "hp", new Vector2(5, 51));
+#elif PAL3A
+            _health = CreateVital("Field health", "mp", new Vector2(7, 8));
+            _magic = CreateVital("Field magic", "hp", new Vector2(7, 54));
+#endif
             SetVisible(false, false);
+        }
+
+        private Image CreateVital(string name, string art, Vector2 position)
+        {
+            Sprite sprite = _art.Get($"ui/scene/face/{art}.tga", 1);
+            Image image = CreateImage(name, _roleBackground.transform, sprite,
+                sprite != null ? sprite.rect.size : Vector2.zero);
+            image.enabled = sprite != null;
+            image.rectTransform.anchorMin = image.rectTransform.anchorMax = Vector2.up;
+            image.rectTransform.pivot = Vector2.up;
+            image.rectTransform.anchoredPosition = new Vector2(position.x, -position.y);
+            image.type = Image.Type.Filled;
+            image.fillMethod = Image.FillMethod.Horizontal;
+            image.fillOrigin = 0;
+            return image;
+        }
+
+        internal void SetVitals(int health, int maximumHealth, int magic, int maximumMagic)
+        {
+            _health.fillAmount = maximumHealth > 0 ? Mathf.Clamp01(health / (float)maximumHealth) : 0;
+            _magic.fillAmount = maximumMagic > 0 ? Mathf.Clamp01(magic / (float)maximumMagic) : 0;
         }
 
         private static void ConfigureScaler(CanvasScaler scaler)

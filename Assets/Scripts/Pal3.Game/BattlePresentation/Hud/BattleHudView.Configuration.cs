@@ -63,7 +63,8 @@ namespace Pal3.BattleEditor
         private void DrawAi()
         {
             BattleActorSnapshot[] actors = _battle.Actors.ToArray();
-            BattleActorSnapshot selected = actors.FirstOrDefault(actor => actor.Id == _presenter.AiActor) ?? actors.First();
+            string actorId = _presenter.AllowToolAiEditing ? _presenter.AiActor : _presenter.Controller;
+            BattleActorSnapshot selected = actors.FirstOrDefault(actor => actor.Id == actorId) ?? actors.First();
             Sprite("control/AI/back", AiPanelBounds);
             int identity = BattleData.PlayerIdentity(selected.ActorId);
             if (identity is >= 0 and < 5)

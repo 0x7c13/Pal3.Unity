@@ -41,9 +41,10 @@ namespace Pal3.BattleEditor
         {
         }
 
-        internal BattleHudView(bool simulateTouchWithMouse)
+        internal BattleHudView(bool simulateTouchWithMouse, bool allowToolAiEditing = true)
         {
             _simulateTouchWithMouse = simulateTouchWithMouse;
+            _presenter.AllowToolAiEditing = allowToolAiEditing;
         }
 
         public BattleHudPresenter Presenter => _presenter;
@@ -90,6 +91,7 @@ namespace Pal3.BattleEditor
         {
             if (_battle != combat || _data != data || _preview != preview)
             {
+                ReleaseNativeScrollbarControl();
                 ReleaseNativeScrollbar();
                 ClearHitControls();
                 _spritePixels.Clear();
@@ -109,79 +111,96 @@ namespace Pal3.BattleEditor
         public void Draw(BattleSession combat, BattleData data, BattlePreview preview, Rect content, Action changed, Action<string> select, Vector4 safeInsets = default, Action repaint = null, BattleHudInteractionProfile interaction = default)
         {
             if (content.width < 16 || content.height < 16)
+            {
+                ReleaseNativeScrollbarControl();
                 return;
-            PrepareGuiInput();
-            GuiScreenOrigin = GUIUtility.GUIToScreenPoint(Vector2.zero);
-            LastViewport = content;
-            _viewport = new BattleHudViewport(content, safeInsets);
-            if (_interaction.Touch != interaction.Touch)
-            {
-                // A first tap can arm a target before the touch layout has been painted.
-                string armedTarget = interaction.Touch && !_touchWorldPointer.HasValue ? _touchTargetArmed : null;
-                CancelInput();
-                _touchTargetArmed = armedTarget;
-                ClearHitControls();
             }
-            _interaction = interaction;
-            BindBattle(combat, data, preview, changed, select, repaint);
-            bool inputEnabled = combat.Status == BattleSessionStatus.Running && !combat.IsModalPresentation && GUI.enabled && _hasInputFocus;
-            if (_inputEnabled && !inputEnabled)
-                CancelInput();
-            _inputEnabled = inputEnabled;
-            if (combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running)
+
+            _nativeScrollbarDrawnInPass = false;
+            try
             {
+                PrepareGuiInput();
+                GuiScreenOrigin = GUIUtility.GUIToScreenPoint(Vector2.zero);
+                LastViewport = content;
+                _viewport = new BattleHudViewport(content, safeInsets);
+                if (_interaction.Touch != interaction.Touch)
+                {
+                    // A first tap can arm a target before the touch layout has been painted.
+                    string armedTarget = interaction.Touch && !_touchWorldPointer.HasValue ? _touchTargetArmed : null;
+                    CancelInput();
+                    _touchTargetArmed = armedTarget;
+                    ClearHitControls();
+                }
+                _interaction = interaction;
+                BindBattle(combat, data, preview, changed, select, repaint);
+                bool inputEnabled = combat.Status == BattleSessionStatus.Running && !combat.IsModalPresentation && GUI.enabled && _hasInputFocus;
+                if (_inputEnabled && !inputEnabled)
+                    CancelInput();
+                else if (!inputEnabled)
+                    ReleaseOwnedGuiHotControls();
+                _inputEnabled = inputEnabled;
+                if (combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running)
+                {
+                    HandleGuiInput(Event.current, content);
+                    ClearHitControls();
+                    return;
+                }
+                _lastPointer ??= Event.current.mousePosition;
+                if (Event.current.type == EventType.ScrollWheel && content.Contains(Event.current.mousePosition) && _navigationInput)
+                {
+                    PointerTookControl?.Invoke();
+                    _navigationInput = false;
+                }
                 HandleGuiInput(Event.current, content);
-                ClearHitControls();
-                return;
-            }
-            _lastPointer ??= Event.current.mousePosition;
-            if (Event.current.type == EventType.ScrollWheel && content.Contains(Event.current.mousePosition) && _navigationInput)
-            {
-                PointerTookControl?.Invoke();
-                _navigationInput = false;
-            }
-            HandleGuiInput(Event.current, content);
-            if (Event.current.type == EventType.Repaint)
-                ClearHitControls();
-            if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category)
-            {
-                if (_layoutPage != _presenter.Page)
-                {
-                    _touchTargetArmed = null;
-                    _touchTargetConfirm = false;
-                    _pointerTarget = null;
-                }
-                _layoutPage = _presenter.Page;
-                _layoutCategory = _presenter.Category;
-                _listScroll = Vector2.zero;
-                _touchPanel = default;
-                _touchScrollLimit = 0;
-                _scrollFocus = null;
-                ResetTouchGesture();
-            }
-            _renderFocus = _presenter.FocusItems();
-            _renderFocusedId = _presenter.FocusedId;
-            _pointer = _navigationInput ? new Vector2(float.NegativeInfinity, float.NegativeInfinity) : _viewport.ToCanvas(Event.current.mousePosition);
-            using (new BattleHudCanvas(_viewport))
-            {
-                DrawWheelControls();
-                DrawSceneField();
-                IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
-                DrawStateCards(actors);
-                DrawSequence(actors);
-            }
-            if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
-                DrawCommandPage();
-            using (new BattleHudCanvas(_viewport))
-            {
                 if (Event.current.type == EventType.Repaint)
-                    PublishFocusLayout();
-                if (_presenter.Message != null)
+                    ClearHitControls();
+                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category)
                 {
-                    Rect layout = _viewport.BottomControls;
-                    GUI.Label(new Rect(layout.x + 210, layout.yMax - 148, Math.Max(100, layout.width - 220), 36),
-                        BattleHudDenialText.Format(_presenter.Message, detailed: true), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
+                    if (_layoutPage != _presenter.Page)
+                    {
+                        _touchTargetArmed = null;
+                        _touchTargetConfirm = false;
+                        _pointerTarget = null;
+                    }
+                    ReleaseNativeScrollbarControl();
+                    _layoutPage = _presenter.Page;
+                    _layoutCategory = _presenter.Category;
+                    _listScroll = Vector2.zero;
+                    _touchPanel = default;
+                    _touchScrollLimit = 0;
+                    _scrollFocus = null;
+                    ResetTouchGesture();
                 }
+                _renderFocus = _presenter.FocusItems();
+                _renderFocusedId = _presenter.FocusedId;
+                _pointer = _navigationInput ? new Vector2(float.NegativeInfinity, float.NegativeInfinity) : _viewport.ToCanvas(Event.current.mousePosition);
+                using (new BattleHudCanvas(_viewport))
+                {
+                    DrawWheelControls();
+                    DrawSceneField();
+                    IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
+                    DrawStateCards(actors);
+                    DrawSequence(actors);
+                    DrawSelectedHealth(actors);
+                }
+                if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
+                    DrawCommandPage();
+                using (new BattleHudCanvas(_viewport))
+                {
+                    if (Event.current.type == EventType.Repaint)
+                        PublishFocusLayout();
+                    if (_presenter.Message != null)
+                    {
+                        Rect layout = _viewport.BottomControls;
+                        GUI.Label(new Rect(layout.x + 210, layout.yMax - 148, Math.Max(100, layout.width - 220), 36),
+                            BattleHudDenialText.Format(_presenter.Message, detailed: true), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
+                    }
+                }
+            }
+            finally
+            {
+                if (!_nativeScrollbarDrawnInPass)
+                    ReleaseNativeScrollbarControl();
             }
         }
 

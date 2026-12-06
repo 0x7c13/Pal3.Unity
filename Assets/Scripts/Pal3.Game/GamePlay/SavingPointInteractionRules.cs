@@ -108,6 +108,9 @@ namespace Pal3.Game.GamePlay
             return offset.sqrMagnitude <= FinalDistance * FinalDistance;
         }
 
+        internal static bool CanSelectFromTouch(Vector3 player, Vector3 point, int playerLayer, int pointLayer, byte times) =>
+            CanSelect(player, point, playerLayer, pointLayer, times) && IsWithinFinalDistance(player, point);
+
         // The native line check samples both endpoints, and never searches for
         // an alternative route around a blocked tile.
         internal static bool IsStraightLineClear(Vector2Int from, Vector2Int to, Func<int, int, bool> canGo)

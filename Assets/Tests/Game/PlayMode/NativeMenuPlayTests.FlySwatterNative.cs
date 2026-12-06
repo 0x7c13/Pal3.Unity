@@ -776,30 +776,29 @@ namespace Pal3.Game.Tests
                 Assert.That(new Vector2Int(texture.width, texture.height), Is.EqualTo(size));
                 Color32[] pixels = texture.GetPixels32();
                 Assert.That(pixels.Distinct().Count(), Is.GreaterThan(32));
-                string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(root, Is.Not.Null.And.Not.Empty);
-                Assert.That(Path.GetFullPath(root).Replace('\\', '/'), Does.Contain("/workspace/"));
-                string folder = Path.Combine(root, "FlySwatterNative");
-                Directory.CreateDirectory(folder);
-                string stem = size.x + "x" + size.y + "-" + state;
-                File.WriteAllBytes(Path.Combine(folder, stem + ".png"), texture.EncodeToPNG());
                 Image swatter = FlyNativeImage(screen);
-                File.WriteAllText(Path.Combine(folder, stem + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "FlySwatterNative"))
                 {
-                    scope = "Normal Overlay after actual EOF; component pointer edges, not hardware HID",
-                    width = size.x,
-                    height = size.y,
-                    state,
-                    expectedVisible = visible,
-                    swatter.enabled,
-                    swatter.depth,
-                    swatter.canvasRenderer.cull,
-                    position = new[] { swatter.rectTransform.anchoredPosition.x, swatter.rectTransform.anchoredPosition.y },
-                    rect = new[] { swatter.rectTransform.sizeDelta.x, swatter.rectTransform.sizeDelta.y },
-                    sprite = swatter.sprite.name,
-                    atlasRect = new[] { swatter.sprite.rect.x, swatter.sprite.rect.y, swatter.sprite.rect.width, swatter.sprite.rect.height },
-                    aim = new[] { FlyNativeView(screen).State.Aim.x, FlyNativeView(screen).State.Aim.y },
-                }, Newtonsoft.Json.Formatting.Indented));
+                    string stem = size.x + "x" + size.y + "-" + state;
+                    File.WriteAllBytes(Path.Combine(folder, stem + ".png"), texture.EncodeToPNG());
+                    File.WriteAllText(Path.Combine(folder, stem + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+                    {
+                        scope = "Normal Overlay after actual EOF; component pointer edges, not hardware HID",
+                        width = size.x,
+                        height = size.y,
+                        state,
+                        expectedVisible = visible,
+                        swatter.enabled,
+                        swatter.depth,
+                        swatter.canvasRenderer.cull,
+                        position = new[] { swatter.rectTransform.anchoredPosition.x, swatter.rectTransform.anchoredPosition.y },
+                        rect = new[] { swatter.rectTransform.sizeDelta.x, swatter.rectTransform.sizeDelta.y },
+                        sprite = swatter.sprite.name,
+                        atlasRect = new[] { swatter.sprite.rect.x, swatter.sprite.rect.y, swatter.sprite.rect.width, swatter.sprite.rect.height },
+                        aim = new[] { FlyNativeView(screen).State.Aim.x, FlyNativeView(screen).State.Aim.y },
+                    }, Newtonsoft.Json.Formatting.Indented));
+                }
+
                 Assert.That(swatter.enabled, Is.EqualTo(visible));
                 if (visible)
                     Assert.That(!swatter.canvasRenderer.cull && swatter.depth >= 0, Is.True);

@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.Battle
 {
     using System;
+    using System.Linq;
     using Audio;
     using BattleEditor;
     using Data;
@@ -25,6 +26,11 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly GameSettings _settings;
         private readonly BattleProgress _progress;
         private readonly GameStateManager _gameState;
+
+        internal System.Collections.Generic.Dictionary<string, int> MagicCategories { get; private set; } = new();
+
+        internal void ClearMenuMemory() => MagicCategories.Clear();
+
         private BattleData _data;
         private BattleAnimationCatalog _animations;
         private BattlePreview _view;
@@ -35,6 +41,9 @@ namespace Pal3.Game.GameSystems.Battle
         private GameScene _overworld;
         private bool _gameOverConfirmed;
         private bool _finishedRaised;
+        private bool _debugPaused;
+        private bool _audioPlaybackBeforeDebug;
+        private bool _effectsAudioPlaybackBeforeDebug;
 #if PAL3A
         private Special.TitleAchievementManager _titles;
         private Inventory.InventoryManager _titleInventory;
@@ -79,6 +88,8 @@ namespace Pal3.Game.GameSystems.Battle
             _settings = settings;
             _gameState = gameState;
             _progress = progress;
+            _settings.PropertyChanged += OnSettingsChanged;
+            _gameState.DebugStateLeft += OnDebugStateLeft;
         }
 
         internal void EnterBattle(BattleContext context, bool replacesScriptMusic)
@@ -108,6 +119,8 @@ namespace Pal3.Game.GameSystems.Battle
                 var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects, progress: progress);
                 view.BindBattle(session, animations);
                 _progress.ApplyAiProfiles(session);
+                if (_settings.IsAutomaticCombatEnabled)
+                    ApplyAutomaticBattle(session, true);
                 view.ApplyBattle(session, animations);
                 view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 view.Audio.SetSfxGain(_settings.SfxVolume);
@@ -148,6 +161,9 @@ namespace Pal3.Game.GameSystems.Battle
             _results = null;
             _finishedRaised = false;
             _gameOverConfirmed = false;
+            _debugPaused = false;
+            _audioPlaybackBeforeDebug = false;
+            _effectsAudioPlaybackBeforeDebug = false;
             _resultTime = 0;
             _animations = null;
             BattlePreview view = _view;
@@ -158,6 +174,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 if (overlay != null)
                 {
+                    MagicCategories = overlay.CaptureMagicCategories();
                     overlay.Release();
                     UnityEngine.Object.Destroy(overlay.gameObject);
                 }
@@ -173,8 +190,54 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
+        private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
+        {
+            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled))
+                return;
+            if (!_settings.IsAutomaticCombatEnabled)
+                _progress.DisableAutomaticProfiles();
+            if (Session != null)
+                ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
+        }
+
+        internal bool AutomaticBattleEnabled
+        {
+            get
+            {
+                if (Session == null)
+                    return _settings.IsAutomaticCombatEnabled;
+                var actors = Session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally && actor.Alive && !actor.Escaped).ToArray();
+                return actors.Length > 0 && actors.All(actor => (Session.GetAiProfile(actor.Id) & 32) != 0);
+            }
+        }
+
+        internal void SetAutomaticBattle(bool enabled)
+        {
+            _settings.IsAutomaticCombatEnabled = enabled;
+            if (!enabled)
+                _progress.DisableAutomaticProfiles();
+            if (Session != null)
+                ApplyAutomaticBattle(Session, enabled);
+            _settings.SaveSettings();
+        }
+
+        private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)
+        {
+            // Stop future AI commands; an action already playing completes normally.
+            foreach (var actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+            {
+                int profile = session.GetAiProfile(actor.Id);
+                if (enabled && (profile & 15) == 0)
+                    profile |= 15;
+                session.SetAiProfile(actor.Id, enabled ? profile | 32 : profile & ~32);
+            }
+            session.SetAiAutoOnly(enabled);
+        }
+
         public void Dispose()
         {
+            _gameState.DebugStateLeft -= OnDebugStateLeft;
+            _settings.PropertyChanged -= OnSettingsChanged;
 #if PAL3A
             InvalidateTitleProgress();
 #endif
@@ -191,11 +254,18 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
                 _titleBinding?.MarkInventoryDelivered(session);
 #endif
-            });
+            }, globalAutomaticBattle: _settings.IsAutomaticCombatEnabled);
         }
 
-        internal bool CanAcceptInput => Session != null && !_gameState.IsDebugging &&
-            _gameState.GetCurrentState() == GameState.Combat;
+        internal bool CanPresent => Session != null && _gameState.GetCurrentState() == GameState.Combat;
+
+        internal bool CanAcceptInput => CanPresent && !_gameState.IsDebugging;
+
+        internal long DebugExitGeneration => _gameState.DebugExitGeneration;
+
+        private void OnDebugStateLeft() => _overlay?.NoteDebugStateLeft();
+
+        internal bool IsDebugPaused => _debugPaused;
 
         internal BattleModel.BattleResultPresentation Results => _results;
 
@@ -224,6 +294,31 @@ namespace Pal3.Game.GameSystems.Battle
 
             try
             {
+                if (_gameState.IsDebugging)
+                {
+                    if (!_debugPaused)
+                    {
+                        _debugPaused = true;
+                        _audioPlaybackBeforeDebug = _view.Audio.PlaybackEnabled;
+                        _effectsAudioPlaybackBeforeDebug = _view.Effects.AudioPlaybackEnabled;
+                        _view.Audio.PlaybackEnabled = false;
+                        _view.Effects.AudioPlaybackEnabled = false;
+                    }
+
+                    _view.Audio.Update();
+                    _view.Audio.SetUserMusicGain(_settings.MusicVolume);
+                    _view.Audio.SetSfxGain(_settings.SfxVolume);
+                    return;
+                }
+
+                if (_debugPaused)
+                {
+                    _debugPaused = false;
+                    if (!ShowingGameOver)
+                        _view.Audio.PlaybackEnabled = _audioPlaybackBeforeDebug;
+                    _view.Effects.AudioPlaybackEnabled = _effectsAudioPlaybackBeforeDebug;
+                }
+
                 _view.Audio.Update();
                 _view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 _view.Audio.SetSfxGain(_settings.SfxVolume);

@@ -566,11 +566,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             using var errors = new VideoLifecycleErrors();
             using var scope = new VideoLifecycleHostScope();
-            string root = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            if (string.IsNullOrEmpty(root))
-                root = "/Users/0x7c13/Projects/Pal3.Remake/workspace/Implementation/CompletionGoal-20261126/Completion/GhostMechanics/VideoLifecycle-v1/artifacts";
-            string directory = Path.Combine(root, "video-lifecycle-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
+            string directory = PlayModeTestArtifacts.CreateTempDirectory("video-lifecycle");
             string invalid = Path.Combine(directory, "qa-video-invalid.webm");
             File.WriteAllText(invalid, "Controlled invalid WebM: deliberately absent EBML header.");
             try

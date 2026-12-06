@@ -281,7 +281,7 @@ namespace Pal3.Battle
         {
             if (actor.Initial.Side == BattleSide.Enemy)
                 return actor.Skills.Take(4).Select(skill => Definitions.Skills.TryGetValue(skill.Id, out BattleAbilityDefinition ability)
-                    ? CaptureAiSkill(ability, skill) : new BattleAiSkill { Id = skill.Id, Level = skill.Level }).ToArray();
+                    ? CaptureAiSkill(ability, skill, mastered: true) : new BattleAiSkill { Id = skill.Id, Level = skill.Level }).ToArray();
             var learned = actor.Skills.ToDictionary(skill => skill.Id);
             BattleAbilityDefinition[] magic = Definitions.SkillsInOriginalOrder.Where(ability => ability.IsMagic && learned.ContainsKey(ability.Id) && AiMagicGroup(ability.ElementMask) >= 0)
                 .OrderBy(ability => AiMagicGroup(ability.ElementMask)).ThenBy(ability => ability.Id).ToArray();
@@ -317,7 +317,7 @@ namespace Pal3.Battle
             };
         }
 
-        private static BattleAiSkill CaptureAiSkill(BattleAbilityDefinition ability, BattleSkill learned, int count = 1)
+        private static BattleAiSkill CaptureAiSkill(BattleAbilityDefinition ability, BattleSkill learned, int count = 1, bool? mastered = null)
         {
             BattleAttributeEffect hp = ability.Attributes.FirstOrDefault(effect => effect.Attribute == 0);
             var states = new int[32];
@@ -333,7 +333,7 @@ namespace Pal3.Battle
                 ElementMask = ability.ElementMask,
                 Level = learned?.Level ?? 1,
                 Count = count,
-                Mastered = learned?.Mastered ?? true,
+                Mastered = mastered ?? learned?.Mastered ?? true,
                 IsMagic = ability.IsMagic,
                 IsItem = ability.IsItem,
                 NullCureOperation = ability.IsItem ? ability.AiNullCureOperation : ability.SuccessRate,

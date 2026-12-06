@@ -180,6 +180,20 @@ namespace Pal3.Game.GamePlay
                 : passable && state.NonBlocking;
         }
 
+        internal bool CanGoInteractionTile(int layer, int x, int y, int allowedSceneObjectId)
+        {
+            if (!Inside(layer, x, y) || _tile(layer, x, y) is not { } tile)
+                return false;
+            bool passable = tile.DistanceToNearestObstacle > 1;
+            int owner = _owners[layer][x + y * _layers[layer].Width];
+            // Native Obj_CanRoleGoTile ignores the investigated allocation only,
+            // retaining static NAV walls and the narrower 5/22 mechanism dispatch.
+            if (owner == EmptyOwner || _authored[owner].Id == allowedSceneObjectId)
+                return passable;
+            ObjectSnapshot state = _snapshots[owner];
+            return (int)state.Info.Type is 5 or 22 ? passable || state.NonBlocking : passable && state.NonBlocking;
+        }
+
         // A script path keeps modern terrain rules and adds only the current
         // active sword-bridge owner's floor. Capture before entering a worker;
         // the returned array never reads live objects or changes the NAV data.
@@ -540,6 +554,13 @@ namespace Pal3.Game.GamePlay
 
         internal int GetOwner(int layer, int x, int y) =>
             Inside(layer, x, y) ? _owners[layer][x + y * _layers[layer].Width] : EmptyOwner;
+
+        internal bool TryGetObjectOwnerId(int layer, int x, int y, out int objectId)
+        {
+            int owner = GetOwner(layer, x, y);
+            objectId = owner == EmptyOwner ? -1 : _authored[owner].Id;
+            return owner != EmptyOwner;
+        }
 
         private static int[][] CreateOwners(NavLayer[] layers)
         {

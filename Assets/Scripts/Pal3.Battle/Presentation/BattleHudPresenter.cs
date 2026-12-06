@@ -96,6 +96,9 @@ namespace Pal3.Battle.Presentation
         public void Synchronize(BattleSession session)
         {
             string waiting = session?.Status == BattleSessionStatus.Running ? session.WaitingActor : null;
+            if (ReferenceEquals(_session, session) && Controller != null &&
+                (Controller == session?.PendingInputActor || waiting == null && session?.IsInputPending(Controller) == true))
+                waiting = Controller;
             if (_session != session || Controller != waiting)
             {
                 if (_session != session)
@@ -103,6 +106,10 @@ namespace Pal3.Battle.Presentation
                 _session = session;
                 Controller = waiting;
                 Reset();
+            }
+            else if (Controller != null && session?.WaitingActor != Controller)
+            {
+                CancelPointer();
             }
             if (session?.ActiveFormationController != null)
             {
@@ -144,6 +151,17 @@ namespace Pal3.Battle.Presentation
         }
 
         private int _blockedMagicCategory = -1;
+
+        public Dictionary<string, int> CaptureMagicCategories() => new(_magicCategories, StringComparer.Ordinal);
+
+        public void RestoreMagicCategories(IReadOnlyDictionary<string, int> categories)
+        {
+            _magicCategories.Clear();
+            if (categories != null)
+                foreach (var category in categories)
+                    if (category.Value is >= 0 and <= 5)
+                        _magicCategories[category.Key] = category.Value;
+        }
 
         public void Reset()
         {

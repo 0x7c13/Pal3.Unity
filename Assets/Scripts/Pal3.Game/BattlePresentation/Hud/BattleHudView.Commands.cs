@@ -166,8 +166,7 @@ namespace Pal3.BattleEditor
             if (maximumScroll > 0)
             {
                 PrepareNativeScrollbar();
-                _listScroll.y = GUI.VerticalSlider(new Rect(list.xMax - 13, list.y, 13, list.height), _listScroll.y,
-                    0, maximumScroll, _scrollbarTrack, _scrollbarThumb);
+                DrawNativeScrollbar(new Rect(list.xMax - 13, list.y, 13, list.height), maximumScroll);
             }
             BattleHudAbility described = hovered ?? focused;
             string description = abilities.Length == 0 ? "此分类没有可用条目" : described != null ? Description(described.Definition) : "";

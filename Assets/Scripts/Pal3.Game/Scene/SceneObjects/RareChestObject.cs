@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -74,6 +74,10 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield break;
             }
 #endif
+#if PAL3
+            yield return InteractPal3RareChestAsync(ctx);
+            yield break;
+#elif PAL3A
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
             Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
@@ -101,6 +105,7 @@ namespace Pal3.Game.Scene.SceneObjects
             ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 1);
 #endif
             ChangeAndSaveActivationState(false);
+#endif
         }
 
         public override void Deactivate()

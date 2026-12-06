@@ -82,6 +82,46 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void TouchUsesTheNearbyFinalRingWithoutTheNarrowNativeFacingGate()
+        {
+            var player = Vector3.zero;
+            var point = new Vector3(6.5f, 0, 0);
+            Assert.That(SavingPointInteractionRules.IsNearForSpace(player, point, Vector3.left), Is.False);
+            Assert.That(SavingPointInteractionRules.CanSelectFromTouch(player, point, 0, 0, 255), Is.True);
+            Assert.That(SavingPointInteractionRules.CanSelectFromTouch(player, new Vector3(6.61f, 0, 0), 0, 0, 255), Is.False);
+            Assert.That(SavingPointInteractionRules.CanSelectFromTouch(player, point, 0, 1, 255), Is.False);
+            Assert.That(SavingPointInteractionRules.CanSelectFromTouch(player, point, 0, 0, 0), Is.False);
+        }
+
+        [Test]
+        public void TouchNearbyPointDoesNotInheritALaterDistantObjectsNativeSpaceRange()
+        {
+            var point = new Core.DataReader.Scn.ScnObjectInfo
+            {
+                Type = Core.Contract.Enums.SceneObjectType.SavingPoint,
+                Times = 255,
+                LayerIndex = 0,
+            };
+            var clutter = new Core.DataReader.Scn.ScnObjectInfo
+            {
+                Type = Core.Contract.Enums.SceneObjectType.Chest,
+                Times = 255,
+                LayerIndex = 0,
+            };
+            var candidates = new[]
+            {
+                new SavingPointInteractionRules.SpaceCandidate(point, true, new Vector3(3, 0, 0)),
+                new SavingPointInteractionRules.SpaceCandidate(clutter, true, new Vector3(20, 0, 0)),
+            };
+            int selected = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
+                Vector3.right, 0, out float last);
+            Assert.That(selected, Is.Zero);
+            Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(last), Is.False);
+            Assert.That(SavingPointInteractionRules.CanSelectFromTouch(Vector3.zero,
+                candidates[selected].Position, 0, 0, point.Times), Is.True);
+        }
+
+        [Test]
         public void StraightLineChecksBothEndpointsAndUsesTheNativeHalfSlopeTie()
         {
             Assert.That(SavingPointInteractionRules.IsStraightLineClear(Vector2Int.zero, new Vector2Int(4, 2),

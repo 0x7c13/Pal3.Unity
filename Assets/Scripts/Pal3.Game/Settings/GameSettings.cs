@@ -238,6 +238,7 @@ namespace Pal3.Game.Settings
             SettingsStore.DeleteKey(nameof(IsVoiceOverEnabled));
             IsDebugInfoDetailed = !SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) || detailed;
 
+            IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;

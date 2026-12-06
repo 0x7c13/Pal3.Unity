@@ -100,6 +100,7 @@ namespace Pal3.Game.Camera
 
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
+        private int _manualViewDepth;
 
         private struct ScriptCameraState
         {
@@ -879,38 +880,42 @@ namespace Pal3.Game.Camera
                 command.GameBoxZPosition).ToUnityPosition());
         }
 
-        public void Execute(CameraPushStateCommand command)
+        private ScriptCameraState CaptureScriptCameraState() => new ScriptCameraState
         {
-            _scriptStates.Push(new ScriptCameraState
-            {
-                Position = _cameraPositionBeforeShake ?? _cameraTransform.Position,
-                Rotation = _cameraTransform.Rotation,
-                LookAt = _lastLookAtPoint,
-                Offset = _cameraOffset,
-                FixedPoint = _fixedLookAtPoint,
-                Target = _lookAtGameEntity,
-                Angles = _scriptAngles,
-                FieldOfView = _camera.fieldOfView,
-                LookAtPointYOffset = _lookAtPointYOffset,
-                SceneVersion = _sceneVersion,
-                Option = _currentAppliedDefaultTransformOption,
-                Follow = _cameraFollowPlayer,
-                UserRotation = _freeToRotate,
+            Position = _cameraPositionBeforeShake ?? _cameraTransform.Position,
+            Rotation = _cameraTransform.Rotation,
+            LookAt = _lastLookAtPoint,
+            Offset = _cameraOffset,
+            FixedPoint = _fixedLookAtPoint,
+            Target = _lookAtGameEntity,
+            Angles = _scriptAngles,
+            FieldOfView = _camera.fieldOfView,
+            LookAtPointYOffset = _lookAtPointYOffset,
+            SceneVersion = _sceneVersion,
+            Option = _currentAppliedDefaultTransformOption,
+            Follow = _cameraFollowPlayer,
+            UserRotation = _freeToRotate,
 #if PAL3A
-                HorizontalDirection = HorizontalDirectionConstraint,
-                RestoreDirection = _restoreLookDirectionAfterConstraint,
-                LegacyConstraintPosition = _legacyConstraintPosition,
-                LegacyPositionArgument = _legacyPositionArgument,
-                LegacyPositionLocked = _legacyPositionLocked,
+            HorizontalDirection = HorizontalDirectionConstraint,
+            RestoreDirection = _restoreLookDirectionAfterConstraint,
+            LegacyConstraintPosition = _legacyConstraintPosition,
+            LegacyPositionArgument = _legacyPositionArgument,
+            LegacyPositionLocked = _legacyPositionLocked,
 #endif
-            });
-        }
+        };
+
+        public void Execute(CameraPushStateCommand command) => _scriptStates.Push(CaptureScriptCameraState());
 
         public void Execute(CameraPopStateCommand command)
         {
             if (!_scriptStates.TryPop(out ScriptCameraState state))
                 return;
 
+            RestoreScriptCameraState(state);
+        }
+
+        private void RestoreScriptCameraState(ScriptCameraState state)
+        {
             CancelScriptCameraMotion();
 
             bool changedRoom = state.SceneVersion != _sceneVersion;
@@ -958,6 +963,38 @@ namespace Pal3.Game.Camera
                 _legacyPositionLocked = state.LegacyPositionLocked;
 #endif
             }
+        }
+
+        // Detached from the script push/pop stack: scene loading clears that stack.
+        // A mini-game can hold it across its own scene transfers, then restore the field view.
+        internal Action BeginManualView(float verticalFieldOfView)
+        {
+            ScriptCameraState saved = CaptureScriptCameraState();
+            CancelScriptCameraMotion();
+            _manualViewDepth++;
+            _cameraFollowPlayer = false;
+            _camera.fieldOfView = verticalFieldOfView;
+            bool released = false;
+            return () =>
+            {
+                if (released)
+                    return;
+                released = true;
+                _manualViewDepth--;
+                bool resumeGameplayFollow = saved.SceneVersion != _sceneVersion &&
+                    _gameStateManager.GetCurrentState() == GameState.Gameplay;
+                RestoreScriptCameraState(saved);
+                _cameraFollowPlayer = _manualViewDepth == 0 && (resumeGameplayFollow || saved.Follow);
+            };
+        }
+
+        internal void SetManualView(Vector3 position, Quaternion rotation, float verticalFieldOfView)
+        {
+            // Reassert the temporary pose after scene defaults or a scripted view.
+            // Ordinary gameplay follow resumes only after the lease is released.
+            _cameraFollowPlayer = false;
+            _camera.fieldOfView = verticalFieldOfView;
+            _cameraTransform.SetPositionAndRotation(position, rotation);
         }
 
         public void Execute(CameraShakeEffectCommand command)
@@ -1199,7 +1236,7 @@ namespace Pal3.Game.Camera
 
         public void Execute(GameStateChangedNotification command)
         {
-            if (command.NewState == GameState.Gameplay)
+            if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
             }

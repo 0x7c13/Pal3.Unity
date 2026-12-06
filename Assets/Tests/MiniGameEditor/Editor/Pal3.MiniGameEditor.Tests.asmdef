@@ -2,6 +2,7 @@
     "name": "Pal3.MiniGameEditor.Tests",
     "references": [
         "Pal3.MiniGameEditor",
+        "Pal3.Core",
         "Pal3.Game",
         "Pal3.MiniGames",
         "Unity.InputSystem",

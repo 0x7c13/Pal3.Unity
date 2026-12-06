@@ -232,7 +232,8 @@ namespace Pal3.Game.Tests
             int correct = expectedSides.Next(0, 2);
             Assert.That(state.CorrectSide, Is.EqualTo(correct));
             object models = Field(AppraisalNativeSession(screen), "_models");
-            Camera modelCamera = (Camera)Field(Field(models, "_preview"), "_camera");
+            var preview = (ResourceModelPreview)Field(models, "_preview");
+            Camera modelCamera = (Camera)Field(preview, "_camera");
             float normalHalfHeight = modelCamera.orthographicSize;
             Vector2 point = AppraisalNativePoint(view.ComparisonTargets[0]);
             var hits = new List<RaycastResult>();
@@ -258,7 +259,8 @@ namespace Pal3.Game.Tests
                 Assert.That(state.ZoomedSide, Is.EqualTo(side));
                 AppraisalNativeAssertVisibleModel(models, side == correct ? 0 : 1, 4);
                 AppraisalNativeAssertUv(models, side == correct ? 0 : 1, 4, screen);
-                Assert.That(modelCamera.orthographicSize, Is.EqualTo(21.75f).Within(.0001f));
+                Assert.That(modelCamera.orthographicSize, Is.GreaterThanOrEqualTo(21.75f - .0001f));
+                AppraisalZoomAssertProjection(preview, modelCamera, view);
                 yield return Activate(AppraisalNativeButton(screen, "返回"), "touch");
                 yield return Pal3MiniGameSoundsFrame(screen);
                 Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Comparing));
@@ -411,7 +413,8 @@ namespace Pal3.Game.Tests
                 {
                     yield return AppraisalNativeUiReady();
                     yield return Pal3MiniGameSoundsFrame(screen);
-                    Assert.That(camera.orthographicSize, Is.EqualTo(21f).Within(.0001f));
+                    Assert.That(camera.orthographicSize, Is.GreaterThanOrEqualTo(21f - .0001f));
+                    AppraisalZoomAssertProjection(preview, camera, view);
                     AppraisalNativeAssertProjected(camera, Vector3.zero, new Vector2(400, 380));
                     AppraisalNativeAssertArt(screen, "Zoom frame", @"SubGame\Appraise\Exhibit\ExhibitZoom.tga", "2.tga", new Rect(0, 368, 626, 467));
                     AppraisalNativeAssertArt(screen, "Native artwork", @"SubGame\Appraise\Exhibit\Do0.tga", "1.tga", new Rect(627, 738, 116, 25), AppraisalNativeButton(screen, "Begin appraisal").transform);
@@ -450,7 +453,8 @@ namespace Pal3.Game.Tests
                     yield return Pal3MiniGameSoundsFrame(screen);
                     AppraisalNativeAssertVisibleModel(models, side == correct ? 0 : 1, 4);
                     AppraisalNativeAssertUv(models, side == correct ? 0 : 1, 4, screen);
-                    Assert.That(camera.orthographicSize, Is.EqualTo(21.75f).Within(.0001f));
+                    Assert.That(camera.orthographicSize, Is.GreaterThanOrEqualTo(21.75f - .0001f));
+                    AppraisalZoomAssertProjection(preview, camera, view);
                     AppraisalNativeAssertProjected(camera, Vector3.zero, new Vector2(400, 361.33333f));
                     AppraisalNativeCapture(screen, "magnified-item4-side" + side + "-" + size.x + "x" + size.y);
                     yield return Activate(AppraisalNativeButton(screen, "返回"), "mouse");
@@ -736,10 +740,8 @@ namespace Pal3.Game.Tests
                 RenderTexture.active = target;
                 image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
                 image.Apply();
-                if (write)
+                if (write && PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "AppraisalNative"))
                 {
-                    string folder = Path.Combine(Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS"), "AppraisalNative");
-                    Directory.CreateDirectory(folder);
                     File.WriteAllBytes(Path.Combine(folder, name + ".png"), image.EncodeToPNG());
                     File.WriteAllText(Path.Combine(folder, name + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
                     {

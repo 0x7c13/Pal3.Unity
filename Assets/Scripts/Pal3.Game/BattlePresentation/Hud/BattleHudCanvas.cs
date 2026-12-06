@@ -12,7 +12,8 @@ namespace Pal3.BattleEditor
     public readonly struct BattleHudCanvas : IDisposable
     {
         private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color, bool Tight, bool Wrap, TextAnchor? Alignment), GUIStyle> Labels = new();
-        private static readonly Color VitalOutlineColor = new(0.03f, 0.04f, 0.06f, 0.45f);
+        private static Font _vitalFont;
+        private static readonly Color VitalOutlineColor = new(0.02f, 0.025f, 0.04f, 0.97f);
         private static readonly Vector2[] VitalOutlineDirections =
         {
             new(-1f, -1f),
@@ -55,19 +56,26 @@ namespace Pal3.BattleEditor
         public static void DrawVitalNumber(Rect track, int value, string kind, float scale = 1f)
         {
             // CCBDisplayChain::ShowRoleState uses the current value. Both
-            // state/result callers publish these offsets and RGBQUAD colors.
+            // state/result callers publish these offsets. Keep the native baseline
+            // with larger bold, pale-colored digits and a dark outline for mobile readability.
             // Pixel2FloatY and gbNumFont::Flush make +5 the lower baseline;
             // the native number glyph extends upward by 12 * 1.3 pixels.
             int x = kind == "GP" ? 31 : kind == "MP" ? 23 : 22;
-            Color color = kind == "GP" ? new Color32(251, 224, 162, 255) : kind == "MP" ? new Color32(250, 168, 213, 255) : new Color32(160, 188, 250, 255);
-            Rect number = new(track.x + x, track.y + 5 - 15.6f, track.width - x, 15.6f);
+            Color color = kind == "GP" ? new Color32(172, 228, 255, 255) : kind == "MP" ? new Color32(215, 171, 255, 255) : new Color32(255, 189, 163, 255);
+            Rect number = new(track.x + x, track.y + 5 - 26f, track.width - x, 26f);
             Rect rect = ScaleRect(number, scale);
             string text = value.ToString();
-            int fontSize = Math.Max(1, Mathf.RoundToInt(12 * scale));
+            int fontSize = Math.Max(1, Mathf.RoundToInt(20 * scale));
             var style = new GUIStyle(LabelStyle(fontSize, Color.white, tight: true))
             {
-                clipping = TextClipping.Overflow
+                clipping = TextClipping.Overflow,
+                fontStyle = FontStyle.Bold,
+                font = _vitalFont ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
             };
+            float textWidth = style.CalcSize(new GUIContent(text)).x;
+            if (rect.width > 0 && textWidth > rect.width)
+                style.fontSize = Math.Max(1, Mathf.FloorToInt(fontSize * rect.width / textWidth));
+            rect = AlignVitalNumber(rect, track.y * scale, text, style);
 
             Color previousColor = GUI.color;
             try
@@ -99,13 +107,31 @@ namespace Pal3.BattleEditor
             }
         }
 
+        private static Rect AlignVitalNumber(Rect rect, float inkBottom, string text, GUIStyle style)
+        {
+            // Anchor the visible digit ink, not the top of the font's line box.
+            // Recalculate after width fitting so shorter glyphs keep the same baseline.
+            Font font = style.font;
+            font.RequestCharactersInTexture(text, style.fontSize, style.fontStyle);
+            int minimumY = int.MaxValue;
+            foreach (char character in text)
+                if (font.GetCharacterInfo(character, out CharacterInfo glyph, style.fontSize, style.fontStyle))
+                    minimumY = Math.Min(minimumY, glyph.minY);
+            float fontScale = font.fontSize > 0 ? style.fontSize / (float)font.fontSize :
+                style.lineHeight / Math.Max(1, font.lineHeight);
+            float ascent = font.ascent * fontScale;
+            if (minimumY != int.MaxValue && ascent > 0)
+                rect.y = inkBottom + minimumY - ascent;
+            return rect;
+        }
+
         private static Vector2 VitalOutlineOffset()
         {
             Matrix4x4 matrix = GUI.matrix;
             float scaleX = new Vector2(matrix.m00, matrix.m10).magnitude;
             float scaleY = new Vector2(matrix.m01, matrix.m11).magnitude;
-            float offsetX = scaleX > 0.001f ? Mathf.Clamp(1f / scaleX, 0.25f, 1.25f) : 1f;
-            float offsetY = scaleY > 0.001f ? Mathf.Clamp(1f / scaleY, 0.25f, 1.25f) : 1f;
+            float offsetX = scaleX > 0.001f ? Mathf.Clamp(1.5f / scaleX, 0.75f, 1.5f) : 1f;
+            float offsetY = scaleY > 0.001f ? Mathf.Clamp(1.5f / scaleY, 0.75f, 1.5f) : 1f;
             return new Vector2(offsetX, offsetY);
         }
 

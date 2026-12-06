@@ -28,6 +28,8 @@ namespace Pal3.Game.MiniGames
     // inventory and sounds remain with the session which owns these callbacks.
     internal sealed class AppraisalPresentation : IDisposable
     {
+        internal static readonly Rect FocusedModelViewport = new(106, 198, 586, 346);
+
         private const string Exhibit = @"SubGame\Appraise\Exhibit\";
         private const string Doing = @"SubGame\Appraise\Do\";
         private const string Numbers = @"SubGame\Appraise\Number\";
@@ -188,12 +190,13 @@ namespace Pal3.Game.MiniGames
                 _zoomFrame = Art("Zoom frame", _zoomBackground, new Rect(86, 136, 628, 469), Exhibit + "ExhibitZoom.tga");
                 Art("Zoom remark", _zoom, new Rect(165, 34, 468, 104), Exhibit + "ExhibitRemark.tga");
                 _zoomSeal = Art("Zoom appraisal seal", _zoom, new Rect(32, 10, 128, 128), Exhibit + "word_type.tga");
-                ZoomTarget = Target("Zoomed model", _zoom, new Rect(106, 198, 586, 346), null);
+                ZoomTarget = Target("Zoomed model", _zoom, FocusedModelViewport, null);
                 _dragSurface = ZoomTarget.gameObject.AddComponent<AppraisalDragSurface>();
                 _dragSurface.Root = _root;
                 _dragSurface.CanDrag = () => CanInvoke(ZoomTarget) &&
                     (_state.Mode == AppraisalMode.Magnified || _state.Mode == AppraisalMode.Study && _state.StudyZoomed);
                 _dragSurface.Drag = delta => _actions.Drag?.Invoke(delta);
+                _screen.HeldInputCleared += _dragSurface.CancelCapture;
                 _zoomName = Text("", _zoom, new Rect(325, 164, 156, 32));
                 _start = NativeButton("Begin appraisal", _zoom,
                     new Rect(338, 556, 116, 26), Exhibit + "Do", true, () => _actions.Start?.Invoke());
@@ -218,6 +221,7 @@ namespace Pal3.Game.MiniGames
                 ackSurface.color = Color.clear;
                 ackSurface.raycastTarget = true;
                 _ackTarget = _acknowledgement.gameObject.AddComponent<MiniGameButton>();
+                _ackTarget.IsInputBlocked = () => _screen.IsInputBlocked;
                 _ackTarget.targetGraphic = ackSurface;
                 _ackTarget.transition = Selectable.Transition.None;
                 _ackTarget.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -301,6 +305,16 @@ namespace Pal3.Game.MiniGames
             transform.anchoredPosition = Position(rect);
         }
 
+        internal void SetModelViewport(bool focused)
+        {
+            Rect viewport = focused ? FocusedModelViewport : new Rect(0, 0, 800, 600);
+            Place(ModelsImage.rectTransform, viewport);
+            // Sample the same full native projection, but never composite model pixels
+            // over the name, instructions or buttons outside the exhibit aperture.
+            ModelsImage.uvRect = new Rect(viewport.x / 800, 1 - viewport.yMax / 600,
+                viewport.width / 800, viewport.height / 600);
+        }
+
         private static RectTransform Panel(string name, Transform parent) =>
             MiniGameScreen.Rect(name, parent, new Vector2(800, 600), Vector2.zero);
 
@@ -327,6 +341,7 @@ namespace Pal3.Game.MiniGames
             var image = MiniGameScreen.Rect(name, parent, rect.size, Position(rect)).gameObject.AddComponent<Image>();
             image.color = Color.clear;
             var button = image.gameObject.AddComponent<MiniGameButton>();
+            button.IsInputBlocked = () => _screen.IsInputBlocked;
             button.targetGraphic = image;
             button.transition = Selectable.Transition.None;
             button.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -357,6 +372,7 @@ namespace Pal3.Game.MiniGames
             image.sprite = Sprite(prefix + "0.tga");
             image.raycastTarget = false;
             var button = root.gameObject.AddComponent<MiniGameButton>();
+            button.IsInputBlocked = () => _screen.IsInputBlocked;
             button.targetGraphic = image;
             button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.transition = threeState ? Selectable.Transition.SpriteSwap : Selectable.Transition.None;
@@ -378,7 +394,7 @@ namespace Pal3.Game.MiniGames
             disabledSprite = disabled,
         };
 
-        private bool CanInvoke(Button button) => !_disposed && _screen.IsOpen && _screen.IsReady &&
+        private bool CanInvoke(Button button) => !_disposed && _screen.CanAcceptInput &&
             _root != null && _root.gameObject.activeInHierarchy && button != null &&
             button.isActiveAndEnabled && button.IsInteractable();
 
@@ -637,7 +653,11 @@ namespace Pal3.Game.MiniGames
             if (_disposed)
                 return;
             _disposed = true;
-            _dragSurface?.CancelCapture();
+            if (_dragSurface != null)
+            {
+                _screen.HeldInputCleared -= _dragSurface.CancelCapture;
+                _dragSurface.CancelCapture();
+            }
             if (_root != null)
             {
                 _root.gameObject.SetActive(false);

@@ -231,6 +231,14 @@ namespace Pal3.Game.GameSystems.Trading
 #endif
                         Browse(purchase, category, id, 1);
                     },
+                    ConfirmSale = !purchase ? () =>
+                    {
+#if PAL3
+                        _refusingDealer = null;
+#endif
+                        Home();
+                    }
+                    : null,
                     Back = Home,
                 });
             }

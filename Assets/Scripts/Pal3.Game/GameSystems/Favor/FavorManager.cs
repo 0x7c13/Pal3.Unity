@@ -41,6 +41,7 @@ namespace Pal3.Game.GameSystems.Favor
             _actorFavor[(int)PlayerActorId.XueJian] = 0;
             _actorFavor[(int)PlayerActorId.LongKui] = 0;
             _actorFavor[(int)PlayerActorId.ZiXuan] = 0;
+            _actorFavor[(int)PlayerActorId.ChangQing] = 0;
             _actorFavor[(int)PlayerActorId.HuaYing] = 0;
             #elif PAL3A
             _actorFavor[(int)PlayerActorId.WenHui] = 0;
@@ -81,6 +82,13 @@ namespace Pal3.Game.GameSystems.Favor
             if (_actorFavor.ContainsKey(command.ActorId))
             {
                 _actorFavor[command.ActorId] += command.ChangeAmount;
+                string sound = FavorSound(command.ChangeAmount);
+                if (sound != null)
+                {
+                    var request = new PlaySfxCommand(sound, 1);
+                    foreach (var executor in CommandExecutorRegistry<ICommand>.Instance.GetRegisteredExecutors<PlaySfxCommand>().ToArray())
+                        executor.Execute(request);
+                }
             }
             else
             {
@@ -88,6 +96,15 @@ namespace Pal3.Game.GameSystems.Favor
                                $"Valid IDs are: {string.Join(", ", _actorFavor.Keys)}");
             }
         }
+
+        internal static string FavorSound(int change) => change switch
+        {
+            < 0 => "wa048",
+            0 => null,
+            <= 3 => "wa008",
+            <= 5 => "wa009",
+            _ => "wa010"
+        };
 
         public void Execute(ResetGameStateCommand command)
         {

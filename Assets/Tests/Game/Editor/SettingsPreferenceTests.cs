@@ -17,6 +17,27 @@ namespace Pal3.Game.Tests
 
     public sealed class SettingsPreferenceTests
     {
+        [Test]
+        public void AutomaticCombatDefaultsToManualAndPersistsAnExplicitToggle()
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
+                settings.IsAutomaticCombatEnabled = true;
+                settings.SaveSettings();
+            }
+            using var restored = new GameSettings(store);
+            restored.InitOrLoadSettings();
+            Assert.That(restored.IsAutomaticCombatEnabled, Is.True);
+            restored.IsAutomaticCombatEnabled = false;
+            restored.SaveSettings();
+            using var manual = new GameSettings(store);
+            manual.InitOrLoadSettings();
+            Assert.That(manual.IsAutomaticCombatEnabled, Is.False);
+        }
+
         [TestCase(60, false, new[] { 30, 60 }, 60)]
         [TestCase(75, false, new[] { 30, 60 }, 60)]
         [TestCase(120, false, new[] { 30, 60, 90, 120 }, 120)]

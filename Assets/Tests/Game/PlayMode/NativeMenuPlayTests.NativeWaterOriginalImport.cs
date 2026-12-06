@@ -38,10 +38,7 @@ namespace Pal3.Game.Tests
             internal WaterOriginalArcFiles()
             {
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
-                string artifacts = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(artifacts, Is.Not.Null.And.Not.Empty, "The isolated runner owns the artifact root.");
-                DirectoryPath = Path.Combine(artifacts, "controlled-water-arc-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(DirectoryPath);
+                DirectoryPath = PlayModeTestArtifacts.CreateTempDirectory("controlled-water-arc");
             }
 
             public void Dispose()

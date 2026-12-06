@@ -25,10 +25,10 @@ namespace Pal3.Game.Tests
 
         [TestCase(SceneType.OutDoor)]
         [TestCase(SceneType.InDoor)]
-        public void M02ButtonConsumersHaveDifferentNativeConditions(SceneType type)
+        public void M02InteriorsExposeTheExistingNativeShortcutThroughTheSaveButton(SceneType type)
         {
 #if PAL3
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.False);
+            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.True);
 #elif PAL3A
             Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.True);
 #endif

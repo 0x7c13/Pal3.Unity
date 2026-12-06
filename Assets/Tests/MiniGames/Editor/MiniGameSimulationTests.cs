@@ -71,6 +71,64 @@ namespace Pal3.MiniGames.Tests
         }
 
         [Test]
+        public void SailingContinuousBankContactAwardsOneImpactUntilTheBoatSeparates()
+        {
+            var state = new SailingState { Health = 1000, Speed = 1, TargetSpeed = 1 };
+            var map = new Map { Clear = false };
+            var random = new MiniGameRandom(4);
+            SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            int afterImpact = state.Health;
+            Assert.That(afterImpact, Is.InRange(884, 917));
+            for (int frame = 1; frame < 60; frame++)
+                SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.Health, Is.EqualTo(afterImpact), "A one-second scrape must not settle the same impact sixty times.");
+            Assert.That(state.X, Is.LessThan(-4f), "Collision response continues to push away from the bank.");
+            map.Clear = true;
+            SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.TouchingBank, Is.False);
+            map.Clear = false;
+            SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(afterImpact - state.Health, Is.InRange(83, 116), "A separated boat can take a fresh impact.");
+        }
+
+        [TestCase(.28f)]
+        [TestCase(.68f)]
+        [TestCase(1.26f)]
+        [TestCase(1.6f)]
+        [TestCase(2.26f)]
+        public void SailingGlancingScrapeDoesNotRearmDamageDuringReboundGaps(float speed)
+        {
+            var map = new ShorelineMap();
+            var random = new MiniGameRandom(4);
+            var state = new SailingState
+            {
+                X = -.5001f,
+                Health = 1000,
+                Speed = speed,
+                TargetSpeed = speed,
+                SideSpeed = -speed,
+            };
+            SailingSimulation.Step(ref state, 1, 1, 2, 1, map, random);
+            int afterImpact = state.Health;
+            Assert.That(afterImpact, Is.InRange(884, 917));
+            for (int frame = 1; frame < 120; frame++)
+                SailingSimulation.Step(ref state, 1, 1, 2, 1, map, random);
+            Assert.That(state.Health, Is.EqualTo(afterImpact),
+                "Small clear gaps caused by the rebound are still the same bank scrape.");
+            Assert.That(state.TouchingBank, Is.True);
+            Assert.That(state.Z, Is.GreaterThan(.5f), "A glancing scrape still advances through clear steps.");
+            // Turn out of the bank far enough for the expanded hull footprint to clear it.
+            for (int frame = 0; frame < 90; frame++)
+                SailingSimulation.Step(ref state, -1, 1, 2, 1, map, random);
+            Assert.That(state.TouchingBank, Is.False);
+            Assert.That(state.Health, Is.EqualTo(afterImpact));
+            for (int frame = 0; frame < 240 && state.Health == afterImpact; frame++)
+                SailingSimulation.Step(ref state, 1, 1, 2, 1, map, random);
+            Assert.That(afterImpact - state.Health, Is.InRange(83, 116),
+                "After genuine geometric separation, returning to the bank is a new impact.");
+        }
+
+        [Test]
         public void SailingCollisionSinksAndNavigationReportsSegmentAndFinish()
         {
             var state = new SailingState { Health = 1, Speed = 1, TargetSpeed = 1 };
@@ -104,6 +162,16 @@ namespace Pal3.MiniGames.Tests
             Assert.That(state.X, Is.EqualTo(side * .079f).Within(.0001f));
             Assert.That(state.Z, Is.Zero);
             Assert.That(state.Health, Is.InRange(884, 917));
+        }
+
+        private sealed class ShorelineMap : ISailingMap
+        {
+            // A real half-plane bank: unlike an always-blocked fake, rebound steps can be clear.
+            public bool IsClear(float x, float z) => x <= 0;
+
+            public float Height(float x, float z) => 0;
+
+            public SailingStepResult Destination(float x, float z) => SailingStepResult.Travel;
         }
 
         private sealed class Map : ISailingMap

@@ -57,37 +57,12 @@ Open the project with the Unity version specified in [ProjectVersion.txt](Projec
     ```
     To extract the original videos, open `Resource Browser`, index the original installation directory, search `ext:bik`, and choose `Original → Export filtered…`. Archive entries larger than 64 MiB require individual confirmation with `Export original…`. The archive directory structure is preserved.
 
-## Battle Editor
+## Editor tools
 
-Open `PAL3 / PAL3A → Battle Editor` to test battles in an independent editor
-window, without entering Play Mode or loading the story. Select the game data
-directory in the canvas, then choose `创建随机战斗` (create a random battle) and
-`开始测试` (start test). Playback starts immediately; the toolbar provides pause,
-resume and restart controls. Use `Switch Variant` to change games.
+Open these tools from the `PAL3 / PAL3A` menu without entering Play Mode. Select the matching game's original data directory containing `basedata/` on first use.
 
-Configure the battlefield, party, enemies, formations, equipment, skills, statuses
-and battle inventory. Save presets as `BattleScenarioAsset` assets; editable drafts
-remain separate from running snapshots. Both games support original battle rules
-and presentation, manual or AI control, settlement, stepping, input replay and JSON
-reports. Results do not update story progress or the regular inventory.
-
-The [battle core](Assets/Scripts/Pal3.Battle/README.md) documents the C# rules
-and presenter. The [editor composition guide](Assets/Scripts/Editor/BattleEditor/README.md)
-covers the Unity adapter and resource ownership.
-
-## Editor resource browser
-
-Open the dockable window through `PAL3 / PAL3A → Resource Browser`. Choose the data directory containing `basedata/`, select GBK (936) or Big5 (950), and click `Index / Reload`. Use `Switch Variant` to change games.
-
-The data directory and its ancestors must not be symbolic links; select the link's real target path instead. Indexing also skips links inside the directory. This restriction keeps path aliases from bypassing original-data export protection.
-
-- Search paths with multiple terms, `-exclusions`, or `ext:dds`; filter by category/archive and navigate results with arrow keys.
-- Textures use Unity's native preview and channel controls, with PNG export. Models offer an isolated viewport, original/Toon rendering, animation playback and seeking, and texture dependency links.
-- SCN provides scene/NPC/object records, dependency links, and a static background with position markers. NAV provides layered walkability maps and tile details; LGT exposes light records.
-- SCE shows script blocks, commands, variables and dialogue. GDB provides searchable item, actor, skill and combo tables. Parsed resources support field inspection and JSON export; scripts support batch listings and dialogue export.
-- Text supports encoding detection, search, Undo and saving a copy. Audio uses native preview controls. Video uses Unity's platform decoder; BIK is extraction only. Unknown resources have a paged hex view.
-
-Original data is read-only. Exports preserve hierarchy and never overwrite existing files. Choose `Original / Script / Dialogue / Json` before exporting filtered results; batch export is cancellable. Ordinary previews are limited to 64 MiB, text reads to 4 MiB, and in-window editing to 60,000 characters. Temporary media is extracted under `workspace/ResourceBrowserMedia/` beside the project and cleaned up when switching resources or closing the window. Opening the window also removes temporary directories left by exited processes. Effect playback and override editing remain in `Effect Editor`. The old `ResourceViewer` scene has been removed.
+- **Battle Editor**: Configure and test battles with random examples, presets, pause/step controls and replay. Tests do not update story progress.
+- **Resource Browser**: Index, search and preview textures, models, scenes, scripts and other resources. Export original files or parsed data while keeping the game data read-only.
 
 ## How to run the game
   - In runtime, when the game is launched for the first time, it will search the [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) directory or the [StreamingAssets](https://docs.unity3d.com/6000.0/Documentation/Manual/StreamingAssets.html) directory to detect whether the game data exists. If the original game data files cannot be detected on desktop clients, the game will pop up a folder selection window for you to select the root directory of the original game installation files on the current device.
@@ -132,8 +107,8 @@ After changing owned C# sources, use the .NET SDK pinned in `global.json` and ru
 these commands from the project root:
 
 ```sh
-dotnet run --project tools/CodeStyle --
-dotnet run --project tools/CodeStyle -- --check
+dotnet run --project Tools/CodeStyle --
+dotnet run --project Tools/CodeStyle -- --check
 ```
 
 The formatter is a .NET tool and needs no Python, Unity installation or game data.
@@ -141,9 +116,9 @@ It uses Roslyn, `.editorconfig` and pinned StyleCop layout rules for whitespace,
 separate statements and blank lines between members. It checks both PAL3 and
 PAL3A conditional branches. By default, it formats changed lines and deletion
 boundaries, preserving existing formatting elsewhere; explicit paths or `--all`
-check whole files. The `Code style` workflow runs `dotnet test tools/CodeStyle.Tests`
+check whole files. The `Code style` workflow runs `dotnet test Tools/CodeStyle.Tests`
 and the same formatting check for pull requests. See the
-[tool README](tools/CodeStyle/README.md) for commands and scope. Run the relevant
+[tool README](Tools/CodeStyle/README.md) for commands and scope. Run the relevant
 Unity tests after formatting; ShaderLab/HLSL still needs manual formatting and
 rendering validation.
 

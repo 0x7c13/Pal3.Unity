@@ -13,8 +13,8 @@ namespace Pal3.Game.State
         internal static bool AllowsOrdinarySave(SceneType type, string city)
         {
 #if PAL3
-            // PAL3 SystemUI directly consumes the SceneMgr save flag.
-            return type != SceneType.Maze && !string.Equals(city, "m02", StringComparison.OrdinalIgnoreCase);
+            // Match the existing native PgUp route in ordinary interiors, including Jiulongpo's cabin.
+            return type != SceneType.Maze;
 #elif PAL3A
             // PAL3A's button rejects only type2 with a cleared save flag.
             // Its real m02 scenes are both type2, unlike PAL3's interiors.

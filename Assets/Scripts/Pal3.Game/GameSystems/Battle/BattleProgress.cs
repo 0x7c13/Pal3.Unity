@@ -58,6 +58,9 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal BattleModel.BattleScenario CreateScenario(BattleData data, BattleContext context, bool toon)
         {
+#if PAL3A
+            _actors.FlushPendingRareChestLevels();
+#endif
             int seed = UnityEngine.Random.Range(1, int.MaxValue);
             BattleModel.BattleEncounter encounter = ResolveEncounter(context, ref seed);
             var scenario = new BattleModel.BattleScenario
@@ -176,6 +179,12 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void SkipEncounter() => _state.LastOutcome = EncounterOutcome.Victory;
 
+        internal void DisableAutomaticProfiles()
+        {
+            foreach (int actor in _state.AiProfiles.Keys.ToArray())
+                _state.AiProfiles[actor] &= ~32;
+        }
+
         internal void ApplyAiProfiles(BattleModel.BattleSession session)
         {
             foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
@@ -183,12 +192,23 @@ namespace Pal3.Game.GameSystems.Battle
                     session.SetAiProfile(actor.Id, profile);
         }
 
-        internal void Settle(BattleModel.BattleSession session, Action inventoryCommitted = null)
+        internal void StoreAiProfiles(BattleModel.BattleSession session, bool globalAutomaticBattle)
+        {
+            foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+            {
+                int profile = session.GetAiProfile(actor.Id);
+                _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = globalAutomaticBattle ? profile & ~32 : profile;
+            }
+        }
+
+        internal void Settle(BattleModel.BattleSession session, Action inventoryCommitted = null, bool globalAutomaticBattle = false)
         {
             BattleModel.BattleResult result = session.Result;
             if (result.Status != BattleModel.BattleSessionStatus.Completed)
                 return;
 
+            // The global setting reapplies on entry; do not bake its enable bit into a save.
+            StoreAiProfiles(session, globalAutomaticBattle);
             var items = result.Items.Where(item => item.Count > 0).ToDictionary(item => item.Id, item => item.Count);
             var treasureUses = result.TreasureUses.ToDictionary(item => item.Id, item => item.Count);
             bool writeActorProgress = result.Escaped || result.Winner == BattleModel.BattleSide.Ally;
@@ -204,7 +224,6 @@ namespace Pal3.Game.GameSystems.Battle
                     _actors.SettleBattleActor(identity, actor);
                     _favor.ApplyBattleFavor(identity, startFavor, actor.Love);
                 }
-                _state.AiProfiles[identity] = session.GetAiProfile(actor.Id);
                 if (_team.IsActorInTeam((PlayerActorId)identity))
                     formation.Add(identity, (int)actor.Slot);
             }

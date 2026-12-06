@@ -300,7 +300,7 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
                 new TouchControlUIManager(_gameResourceProvider, _sceneManager,
-                    _gameStateManager, _playerActorManager, touchControlUI)
+                    _gameStateManager, _playerActorManager, _playerProgressManager, touchControlUI)
             );
 
             ServiceLocator.Instance.Register(_favorManager =

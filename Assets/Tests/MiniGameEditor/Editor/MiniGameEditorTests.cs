@@ -319,6 +319,54 @@ namespace Pal3.MiniGameEditor.Tests
         }
 
         [Test, Category("LocalGameData")]
+        public void SailingPreviewCollectsRealSingleUseChestFootprintsAndKeepsThemCollectedAfterReload()
+        {
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+            object Read(object owner, string name) => owner.GetType().GetField(name, members).GetValue(owner);
+            using var session = Open(MiniGameKind.Sailing);
+            var round = (SailingPreviewSession)session.Screen.Tick.Target;
+            var chests = (List<(Core.DataReader.Scn.ScnObjectInfo Info, GameObject Model)>)Read(round, "_chests");
+            Assert.That(chests, Is.Not.Empty);
+            var chest = chests.First(item => item.Info.Times == 1);
+            Assert.That(chest.Info.TileMapTriggerRect.IsEmpty, Is.True, "The shipped river chest has geometry ownership but no authored trigger rectangle.");
+            var navigation = (Game.GamePlay.Pal3SceneNavigationMap)Read(round, "_objects");
+            var map = (SailingMap)Read(round, "_map");
+            var layer = map.Tiles.GetLayer(0);
+            Vector2Int? target = null;
+            for (int y = 0; y < layer.Height && target == null; y++)
+                for (int x = 0; x < layer.Width; x++)
+                {
+                    Vector3 candidate = map.Tiles.GetWorldPosition(new Vector2Int(x, y), 0);
+                    if (navigation.TryGetObjectOwnerId(0, x, y, out int owner) && owner == chest.Info.Id &&
+                        map.Destination(candidate.x, candidate.z) == SailingStepResult.Travel)
+                    {
+                        target = new Vector2Int(x, y);
+                        break;
+                    }
+                }
+            Assert.That(target.HasValue, Is.True);
+            Vector3 position = map.Tiles.GetWorldPosition(target.Value, 0);
+            // Only seed boat kinematics. The real Step/Tick must query the authored
+            // ownership grid and emit its ordinary collection signal.
+            round.State.X = position.x;
+            round.State.Y = position.y + 58f / 20;
+            round.State.Z = position.z;
+            round.State.Speed = round.State.SideSpeed = round.State.TargetSpeed = 0;
+            session.Advance(1f / 60, default);
+            string prefix = "宝箱 #" + chest.Info.Id + "；";
+            Assert.That(round.LastEvent, Does.StartWith(prefix));
+            Assert.That(chest.Model.GetComponentsInChildren<Renderer>(true).All(renderer => !renderer.enabled), Is.True);
+            Assert.That(chest.Info.Times, Is.EqualTo(1), "A detached preview must not consume the shared scene record's actual use count.");
+            session.Advance(0, new MiniGameInput { Primary = true });
+            session.Advance(1f / 60, default);
+            Assert.That(round.Events.Count(message => message.StartsWith(prefix, StringComparison.Ordinal)), Is.EqualTo(1));
+            typeof(SailingPreviewSession).GetMethod("Load", members).Invoke(round, new object[] { 0 });
+            chests = (List<(Core.DataReader.Scn.ScnObjectInfo Info, GameObject Model)>)Read(round, "_chests");
+            Assert.That(chests.Single(item => item.Info.Id == chest.Info.Id).Model.GetComponentsInChildren<Renderer>(true)
+                .All(renderer => !renderer.enabled), Is.True, "Reloading a section preserves the preview's completed chest set.");
+        }
+
+        [Test, Category("LocalGameData")]
         public void SailingReloadOwnsExactlyOneVisibleBoardAndExplicitStepMovesTheBoat()
         {
             using var session = Open(MiniGameKind.Sailing);

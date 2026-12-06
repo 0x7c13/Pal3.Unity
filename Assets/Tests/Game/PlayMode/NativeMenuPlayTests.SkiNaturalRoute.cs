@@ -582,7 +582,10 @@ namespace Pal3.Game.Tests
                 copy.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
                 copy.Apply();
                 Assert.That(copy.GetPixels32().Select(pixel => (pixel.r, pixel.g, pixel.b)).Distinct().Count(), Is.GreaterThan(16));
-                File.WriteAllBytes(SkiNaturalArtifact(label + ".png"), copy.EncodeToPNG());
+                if (TryGetSkiNaturalArtifact(label + ".png", out string path))
+                {
+                    File.WriteAllBytes(path, copy.EncodeToPNG());
+                }
             }
             finally
             {
@@ -591,17 +594,25 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private static string SkiNaturalArtifact(string name)
+        private static bool TryGetSkiNaturalArtifact(string name, out string path)
         {
-            string directory = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-            if (string.IsNullOrEmpty(directory))
-                throw new InvalidOperationException("Natural Ski requires an explicit workspace QA artifact directory.");
-            Directory.CreateDirectory(directory);
-            return Path.Combine(directory, "PAL3-natural-ski-" + name);
+            if (!PlayModeTestArtifacts.TryGetOptionalRoot(out string directory))
+            {
+                path = null;
+                return false;
+            }
+
+            path = Path.Combine(directory, "PAL3-natural-ski-" + name);
+            return true;
         }
 
-        private static void SkiNaturalWrite(string name, object value) =>
-            File.WriteAllText(SkiNaturalArtifact(name), JsonConvert.SerializeObject(value, Formatting.Indented));
+        private static void SkiNaturalWrite(string name, object value)
+        {
+            if (TryGetSkiNaturalArtifact(name, out string path))
+            {
+                File.WriteAllText(path, JsonConvert.SerializeObject(value, Formatting.Indented));
+            }
+        }
     }
 }
 #endif

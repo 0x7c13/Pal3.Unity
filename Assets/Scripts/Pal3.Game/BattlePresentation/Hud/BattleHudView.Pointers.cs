@@ -22,13 +22,24 @@ namespace Pal3.BattleEditor
         private readonly Dictionary<string, (GameObject Object, CvdModelRenderer Renderer)> _pointers = new(StringComparer.Ordinal);
         private CvdFile _pointerModel;
 
+        private bool PreviewWorldSelection => WorldSelectionOpen && (_navigationInput ||
+            (_touchPointer ? _touchTargetArmed != null || _touchWorldPreview != null : _pointerTarget != null));
+
+        internal IReadOnlyList<string> VisiblePointerActors(BattleSession combat) =>
+            WorldSelectionOpen && !PreviewWorldSelection ? Array.Empty<string>() : PointerActors(combat, _presenter);
+
         public static IReadOnlyList<string> PointerActors(BattleSession combat, BattleHudPresenter presenter)
         {
             if (combat == null || combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running || presenter.Controller == null)
                 return Array.Empty<string>();
             string focus = presenter.FocusedId;
-            string selectedActor = presenter.Page == BattleHudPage.Ai ? (focus?.StartsWith("ai-actor:", StringComparison.Ordinal) == true ? focus[9..] : presenter.AiActor) :
-                presenter.Page == BattleHudPage.Protection ? (focus?.StartsWith("protect:", StringComparison.Ordinal) == true ? focus[8..] : presenter.ProtectionSelection) : presenter.Controller;
+            string selectedActor = presenter.Page == BattleHudPage.Ai
+                ? (presenter.AllowToolAiEditing
+                    ? (focus?.StartsWith("ai-actor:", StringComparison.Ordinal) == true ? focus[9..] : presenter.AiActor)
+                    : presenter.Controller)
+                : presenter.Page == BattleHudPage.Protection
+                    ? (focus?.StartsWith("protect:", StringComparison.Ordinal) == true ? focus[8..] : presenter.ProtectionSelection)
+                    : presenter.Controller;
             IEnumerable<BattleActorSnapshot> selected = presenter.Page == BattleHudPage.Targets ? presenter.Affected :
                 presenter.Page != BattleHudPage.Formation ? combat.Actors.Where(actor => actor.Id == selectedActor) : Array.Empty<BattleActorSnapshot>();
             return selected.Select(actor => actor.Id).ToArray();
@@ -72,10 +83,8 @@ namespace Pal3.BattleEditor
                 return;
             }
             double seconds = presentationSeconds ?? BattleGui.TimeSeconds;
-            bool previewTargets = WorldSelectionOpen && (_navigationInput ||
-                (_touchPointer ? _touchTargetArmed != null || _touchWorldPreview != null : _pointerTarget != null));
-            string[] selected = WorldSelectionOpen && !previewTargets ? Array.Empty<string>() : PointerActors(combat, _presenter).ToArray();
-            preview.SetSelection(previewTargets ? selected : Array.Empty<string>(), seconds);
+            string[] selected = VisiblePointerActors(combat).ToArray();
+            preview.SetSelection(PreviewWorldSelection ? selected : Array.Empty<string>(), seconds);
             foreach (var pointer in _pointers.Values)
                 if (pointer.Object != null)
                     SetPointerVisible(pointer.Object, false);

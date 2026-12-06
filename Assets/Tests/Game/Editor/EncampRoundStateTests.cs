@@ -109,6 +109,73 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ZeroDeltaPromptToWheelDoesNotSettlePrematurelyAndAllowsOrdinaryRotationAndSettlement()
+        {
+            var rig = new RoundRig();
+            rig.BeginWheel(0f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Wheel));
+            Assert.That(rig.State.Speed, Is.Zero);
+            Assert.That(rig.State.PointerAngle, Is.Zero);
+            Assert.That(rig.State.SettlementCount, Is.Zero);
+            Assert.That(rig.State.IsStopping, Is.False);
+            Assert.That(rig.Events, Does.Contain("start"));
+            Assert.That(rig.Events, Does.Not.Contain("stop"));
+            Assert.That(rig.Events.Any(entry => entry.StartsWith("settle:", StringComparison.Ordinal)), Is.False);
+
+            rig.State.AdvanceChildren(0f);
+            rig.State.BeginParent(0f);
+            rig.State.AdvanceChildren(0f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Wheel));
+            Assert.That(rig.State.Speed, Is.Zero);
+            Assert.That(rig.State.PointerAngle, Is.Zero);
+            Assert.That(rig.State.SettlementCount, Is.Zero);
+
+            rig.State.BeginParent(.1f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Wheel));
+            Assert.That(rig.State.Speed, Is.EqualTo(.2928f).Within(.000001));
+            Assert.That(rig.State.SettlementCount, Is.Zero);
+            rig.State.AdvanceChildren(.1f);
+            Assert.That(rig.State.PointerAngle, Is.EqualTo(359f));
+
+            rig.State.BeginParent(.1f);
+            rig.State.AdvanceChildren(.1f);
+            Assert.That(rig.State.Speed, Is.EqualTo(.5856f).Within(.000001));
+            Assert.That(rig.State.PointerAngle, Is.EqualTo(358.4144f).Within(.0001));
+
+            rig.State.Stop();
+            rig.State.AdvanceChildren(0f);
+            rig.State.BeginParent(.1f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Wheel), "Deceleration with positive speed must keep spinning.");
+            Assert.That(rig.State.Speed, Is.EqualTo(.2928f).Within(.000001));
+            Assert.That(rig.State.SettlementCount, Is.Zero);
+
+            rig.State.AdvanceChildren(0f);
+            rig.State.BeginParent(1f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Result));
+            Assert.That(rig.State.Speed, Is.Zero);
+            Assert.That(rig.State.SettlementCount, Is.EqualTo(1));
+            Assert.That(rig.Events, Does.Contain("stop"));
+            Assert.That(rig.Events.Count(entry => entry.StartsWith("settle:", StringComparison.Ordinal)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void StopRequestedAfterZeroDeltaWheelEntryStillSettlesWithoutDeadlock()
+        {
+            var rig = new RoundRig();
+            rig.BeginWheel(0f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Wheel));
+            Assert.That(rig.State.SettlementCount, Is.Zero);
+
+            rig.State.Stop();
+            rig.State.AdvanceChildren(0f);
+            rig.State.BeginParent(0f);
+            Assert.That(rig.State.Phase, Is.EqualTo(EncampPhase.Result));
+            Assert.That(rig.State.SettlementCount, Is.EqualTo(1));
+            Assert.That(rig.Events, Does.Contain("stop"));
+            Assert.That(rig.Events, Does.Contain("settle:0"));
+        }
+
+        [Test]
         public void PointerUsesPerCallbackSpeedAndNegativeAngleBecomesExactlyThreeFiftyNine()
         {
             var rig = new RoundRig();

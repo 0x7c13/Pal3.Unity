@@ -291,10 +291,7 @@ namespace Pal3.Game.Tests
 
             internal Files()
             {
-                string artifacts = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                Assert.That(artifacts, Is.Not.Null.And.Not.Empty, "Set the isolated workspace artifact directory before running IO tests.");
-                Root = Path.Combine(artifacts, "OriginalDocumentPicker-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(Root);
+                Root = EditorTestArtifacts.CreateTempDirectory("OriginalDocumentPicker");
             }
 
             internal string Write(string name, byte[] bytes)

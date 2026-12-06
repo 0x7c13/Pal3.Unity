@@ -10,6 +10,11 @@ namespace Pal3.Game.Command.Extensions
     [AvailableInConsole]
     public sealed class PlayerInteractionRequest : ICommand
     {
+        public bool PreferNearbySavingPoint
+        {
+            get; set;
+        }
+
         public PlayerInteractionRequest() {}
     }
 }

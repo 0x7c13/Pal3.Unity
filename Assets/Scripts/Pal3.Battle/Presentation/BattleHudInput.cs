@@ -93,9 +93,43 @@ namespace Pal3.Battle.Presentation
         private int? _pointerId;
         private string _pressedControl;
         private int? _pressedTargetGeneration;
+        private bool _allowToolAiEditing = true;
 
-        private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue &&
+        private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue && _session != null &&
             _session.MonsterGeneration(_pressedControl[7..]) != _pressedTargetGeneration.Value;
+
+        // Editor authoring permits selecting any combatant and writing debug AI
+        // profiles; live gameplay restricts the AI panel to the acting controller.
+        public bool AllowToolAiEditing
+        {
+            get => _allowToolAiEditing;
+            set
+            {
+                if (_allowToolAiEditing == value)
+                {
+                    return;
+                }
+
+                _allowToolAiEditing = value;
+                if (!value)
+                {
+                    if (AiActor != Controller)
+                    {
+                        AiActor = Controller;
+                    }
+
+                    foreach (string key in _aiDraft.Keys.Where(id => id != Controller).ToArray())
+                    {
+                        _aiDraft.Remove(key);
+                    }
+
+                    if (_focusId?.StartsWith("ai-actor:", StringComparison.Ordinal) == true)
+                    {
+                        _focusId = Page == BattleHudPage.Ai ? "flag:0" : null;
+                    }
+                }
+            }
+        }
 
         public string FormationActor
         {
@@ -196,9 +230,18 @@ namespace Pal3.Battle.Presentation
                 return _session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
                     .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id)).ToArray();
             if (Page == BattleHudPage.Ai)
+            {
+                IEnumerable<BattleHudFocus> flags = Enumerable.Range(0, 6)
+                    .Select(bit => new BattleHudFocus("flag:" + bit, new[] { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" }[bit]))
+                    .Append(new BattleHudFocus("end", "确认AI"));
+                if (!AllowToolAiEditing)
+                {
+                    return flags.ToArray();
+                }
+
                 return _session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）")))
-                    .Concat(Enumerable.Range(0, 6).Select(bit => new BattleHudFocus("flag:" + bit, new[] { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" }[bit])))
-                    .Append(new BattleHudFocus("end", "确认AI")).ToArray();
+                    .Concat(flags).ToArray();
+            }
             return Array.Empty<BattleHudFocus>();
         }
 
@@ -216,15 +259,29 @@ namespace Pal3.Battle.Presentation
         {
             ActivatedControl = null;
             if (PressedTargetReplaced)
+            {
                 CancelPointer();
-            if (Controller == null || _session.WaitingActor != Controller)
-                return false;
+            }
+
             if (input.Kind == BattleHudIntentKind.PointerCancel)
             {
                 if (_pointerId != input.PointerId)
+                {
                     return false;
+                }
+
                 CancelPointer();
                 return true;
+            }
+
+            if (Controller == null || _session?.WaitingActor != Controller)
+            {
+                if (input.Kind == BattleHudIntentKind.PointerUp && _pointerId == input.PointerId)
+                {
+                    CancelPointer();
+                }
+
+                return false;
             }
             if (input.Kind == BattleHudIntentKind.PointerDown)
             {
@@ -326,6 +383,11 @@ namespace Pal3.Battle.Presentation
             }
             if (Page == BattleHudPage.Ai)
             {
+                if (!AllowToolAiEditing)
+                {
+                    return false;
+                }
+
                 var actors = _session.Actors.ToArray();
                 int index = Math.Max(0, Array.FindIndex(actors, actor => actor.Id == AiActor));
                 AiActor = actors[(index + step + actors.Length) % actors.Length].Id;
@@ -405,6 +467,11 @@ namespace Pal3.Battle.Presentation
                 return ChooseWheel(int.Parse(id[6..]));
             if (id.StartsWith("ai-actor:", StringComparison.Ordinal))
             {
+                if (!AllowToolAiEditing)
+                {
+                    return false;
+                }
+
                 AiActor = id[9..];
                 _focusId = "flag:0";
                 return true;

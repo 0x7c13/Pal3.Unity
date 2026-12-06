@@ -372,11 +372,8 @@ namespace Pal3.Game.Tests
             try
             {
                 Assert.That(new Vector2Int(image.width, image.height), Is.EqualTo(size));
-                string directory = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                if (!string.IsNullOrEmpty(directory))
+                if (PlayModeTestArtifacts.TryGetOptionalRoot(out string directory))
                 {
-                    Assert.That(Path.GetFullPath(directory), Does.Contain("/workspace/"));
-                    Directory.CreateDirectory(directory);
                     File.WriteAllBytes(Path.Combine(directory, Constants.GameConstants.AppName + "-" + name + ".png"), image.EncodeToPNG());
                 }
             }

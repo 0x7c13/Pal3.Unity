@@ -124,6 +124,17 @@ namespace Pal3.Battle
 
         public string WaitingActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome || IsBattleInputSuspended ? null : _formationController ?? _actors.FirstOrDefault(actor => actor.Ready && actor.Alive && !actor.Escaped && (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null && ActionBodyIdle(actor) && !IsUncontrollable(actor) && !IsAiEnabled(actor))?.Initial.InstanceId;
 
+        // Display ownership survives a modal movie; WaitingActor still gates actual input.
+        public string PendingInputActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome ? null : _formationController ?? _actors.FirstOrDefault(IsPendingInputActor)?.Initial.InstanceId;
+
+        public bool IsInputPending(string actorId) => Status == BattleSessionStatus.Running && !_ending && !_resolvingOutcome &&
+            (_formationController != null ? _formationController == actorId :
+                actorId != null && _byId.TryGetValue(actorId, out Actor actor) && IsPendingInputActor(actor));
+
+        private bool IsPendingInputActor(Actor actor) => actor.Ready && actor.Alive && !actor.Escaped &&
+            (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null &&
+            !IsUncontrollable(actor) && !IsAiEnabled(actor);
+
         public BattleSession(BattleSetup setup, IBattleCatalog catalog, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null,
             Action<BattleSession, BattleProgressSignal> progress = null)
         {

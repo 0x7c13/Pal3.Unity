@@ -410,7 +410,7 @@ namespace Pal3.Game.State
                 : new SavedSceneActor { Active = save.HuaYingMode == 1 };
             // The native pet record does not initialize its script field.
             save.Actors[(int)PlayerActorId.HuaYing].Script = null;
-            foreach (int actor in new[] { 1, 2, 3, 5 })
+            foreach (int actor in new[] { 1, 2, 3, 4, 5 })
                 save.Favor.Add(actor, checked(Int32(data, 8 + actor * 4) - 20));
 
             ReadOnlySpan<byte> sword = data.Slice(ActorsOffset, PlayerRecordSize);
@@ -602,14 +602,12 @@ namespace Pal3.Game.State
                 save.Pawnshop = ReadOriginalPawnshop(data[0x128..]);
             save.Battle.MagicSword.PurificationCount = Int32(data, 0x1C);
             save.Battle.MagicSword.AttackBonus = Int32(data, 0x54);
-            // WuLing is in GDB order (Water, Fire, Wind, Thunder, Earth, None).
+            // SwordUI::m_PurgeNum uses UI order (Water, Fire, Thunder, Wind, Earth, None),
+            // matching m_isPurged/m_isAllPurged and BattleSwordPurificationElement.
             int element = Int32(data, 0x124);
-            save.Battle.MagicSword.SelectedElement = (global::Pal3.Battle.BattleSwordPurificationElement)(element switch
-            {
-                2 => 3,
-                3 => 2,
-                _ => element,
-            });
+            if (element is < (int)global::Pal3.Battle.BattleSwordPurificationElement.Water or > (int)global::Pal3.Battle.BattleSwordPurificationElement.None)
+                throw new InvalidDataException($"Invalid original magic sword element {element}.");
+            save.Battle.MagicSword.SelectedElement = (global::Pal3.Battle.BattleSwordPurificationElement)element;
 #elif PAL3A
             int nativeThreePhaseCycle = Int32(data, ActiveThreePhaseCycleOffset);
             if (nativeThreePhaseCycle is < -1 or > 3)
@@ -954,7 +952,15 @@ namespace Pal3.Game.State
 
             // Original archives serialize mechanism state separately from object properties.
             byte mechanismState = data[SceneObjectSize - 8];
-#if PAL3A
+#if PAL3
+            if (info.Type == SceneObjectType.RareChest)
+            {
+                byte failures = data[SceneObjectSize - 7];
+                if (failures > 3)
+                    throw new InvalidDataException("Invalid rare chest failure count.");
+                state.RareChestFailures = failures;
+            }
+#elif PAL3A
             if (info.Type is SceneObjectType.Chest or SceneObjectType.RareChest && mechanismState != 0)
                 state.ChestState = mechanismState;
 #endif
