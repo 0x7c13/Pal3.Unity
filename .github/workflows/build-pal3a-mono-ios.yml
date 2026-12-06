@@ -45,6 +45,7 @@ jobs:
           allowDirtyBuild: true
           targetPlatform: ${{ matrix.targetPlatform }}
           buildName: PAL3A
-          versioning: Semantic
+          versioning: None
+          containerRegistryImageVersion: '4.0.0'
           cliVersion: v0.1.73
       # do not upload artifacts for iOS builds
