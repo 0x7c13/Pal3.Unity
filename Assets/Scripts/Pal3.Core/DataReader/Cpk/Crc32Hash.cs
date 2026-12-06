@@ -30,14 +30,13 @@ namespace Pal3.Core.DataReader.Cpk
             // Generate the table of CRC remainders for all possible bytes
             for (uint i = 0; i <= CRC_TABLE_MAX; i++)
             {
-                uint crcAccum = i << 24;
+                // Keep shifts within the signed 64-bit range in generated IL2CPP C++.
+                ulong crcAccum = (ulong)i << 24;
                 for (int j = 0; j < 8; j++)
                 {
-                    crcAccum = (crcAccum & 0x80000000L) != 0 ?
-                        (crcAccum << 1) ^ POLYNOMIAL :
-                        (crcAccum << 1);
+                    crcAccum = ((crcAccum << 1) ^ ((crcAccum & 0x80000000u) != 0 ? POLYNOMIAL : 0u)) & uint.MaxValue;
                 }
-                CrcTable[i] = crcAccum;
+                CrcTable[i] = (uint)crcAccum;
             }
 
             _initialized = true;

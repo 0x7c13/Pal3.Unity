@@ -27,6 +27,8 @@ namespace Pal3.Core.Tests
         [TestCase("", 936, 0u)] [TestCase("a", 936, 0x61000000u)] [TestCase("abcd", 936, 0x61626364u)]
         [TestCase("abcde", 936, 0x7BF0FF0Eu)] [TestCase("仙剑三", 936, 0x43E5BA15u)]
         [TestCase("仙劍三", 950, 0x0E8E9A1Au)] [TestCase("data\\test.bin", 936, 0xBA7CB63Au)]
+        [TestCase("cbdata\\pal3_softstar.gdb", 936, 0xB27328D6u)]
+        [TestCase("cbdata\\pal3a_softstar.gdb", 936, 0x505213ADu)]
         [TestCase("abcd\0ignored", 936, 0x61626364u)]
         public void OriginalCrcVectorsIncludingChineseAndNullTerminationMatch(string text, int codepage, uint expected) =>
             Assert.That(Hash().Compute(text, codepage), Is.EqualTo(expected));
