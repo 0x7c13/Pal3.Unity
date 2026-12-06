@@ -39,9 +39,10 @@ that external integration would resume its checks independently of these workflo
 The workflows use checkout v7.0.1, cache v6.1.0, and unity-builder v6.0.0.
 The builder CLI is pinned to v0.1.73 so its behavior does not change independently
 of the workflow. Update and validate this pin together with builder upgrades.
-Unity 6000.6 uses editor image version `4.0.0`; its images are unavailable under
+Unity 6000.6 uses editor image version `4`; its images are unavailable under
 the builder's default `-3` tags. All build workflows explicitly pin this image
-version. `versioning: None` preserves the release version and Android version code
+version (the CLI treats it as a rolling major number, so `4.0.0` would become
+`NaN`). `versioning: None` preserves the release version and Android version code
 from `ProjectSettings/ProjectSettings.asset`, rather than replacing them with a
 version derived from the latest Git tag. Bump the Android version code when
 preparing a new installable release.
