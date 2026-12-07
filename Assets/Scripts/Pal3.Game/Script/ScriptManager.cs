@@ -178,6 +178,17 @@ namespace Pal3.Game.Script
 
         private static void ExecuteScriptCommand(ICommand command)
         {
+            if (command is PlaySfxCommand sfx &&
+                sfx.LoopCount >= 0 &&
+                string.Equals(sfx.SfxName, InventoryManager.NativeItemObtainSfxName, StringComparison.OrdinalIgnoreCase) &&
+                ServiceLocator.GetExisting<InventoryManager>() is { } inventory)
+            {
+                if (sfx.LoopCount == 1 && inventory.WasGainSfxDispatchedByInventoryThisFrame())
+                    return;
+
+                inventory.RecordExternalGainSfxPlayed();
+            }
+
             if (command is InventoryAddItemCommand grant &&
                 ServiceLocator.Instance.Get<PlayerProgressManager>().TryHandleScriptReward(grant))
                 return;

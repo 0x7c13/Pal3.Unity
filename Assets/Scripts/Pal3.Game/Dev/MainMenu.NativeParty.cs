@@ -32,6 +32,13 @@ namespace Pal3.Game.Dev
         private const string NativeSfxError = "wa004";
         private const string NativeSfxEquip = "wa024";
         private const string NativeSfxLineup = "wa028";
+#if PAL3
+        // Original PAL3 UISoundDefine.h:23 & SystemUI.cpp:1075 (SND_SYS_SAVE).
+        internal const string NativeSfxSave = "wa029";
+#elif PAL3A
+        // Original PAL3A SystemUI (pal3a-virtual-image.bin 0x174f60 -> 0x4a3019, SND_SYS_SAVE).
+        internal const string NativeSfxSave = "wa029";
+#endif
 
         private static readonly Color NativeCyan = new Color32(31, 251, 255, 255);
         private static readonly Color NativeStatUp = new Color32(220, 48, 125, 255);
@@ -923,6 +930,24 @@ namespace Pal3.Game.Dev
         private static void PlayNativeSfx(string sfxName)
         {
             if (Pal3.Instance != null)
+            {
+                Pal3.Instance.Execute(new PlaySfxCommand(sfxName, 1));
+            }
+        }
+
+        private static void PlayNativeUiFeedbackSfx(string sfxName)
+        {
+            if (Pal3.Instance == null)
+            {
+                return;
+            }
+
+            Audio.AudioManager audio = TryGetNativeService<Audio.AudioManager>();
+            if (audio != null)
+            {
+                audio.RunWithUiFeedbackLifetime(() => Pal3.Instance.Execute(new PlaySfxCommand(sfxName, 1)));
+            }
+            else
             {
                 Pal3.Instance.Execute(new PlaySfxCommand(sfxName, 1));
             }

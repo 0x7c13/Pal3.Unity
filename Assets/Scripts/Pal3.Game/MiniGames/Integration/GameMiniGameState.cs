@@ -26,7 +26,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         public bool TryApplyInventoryChanges(IReadOnlyDictionary<int, long> changes, long moneyDelta = 0) =>
             _inventory.TryApplyInventoryChanges(changes, moneyDelta);
 
-        public void NotifyItemGranted(int item, int count) => _inventory.NotifyItemGranted(item, count);
+        public void NotifyItemGranted(int item, int count) => _inventory.NotifyItemGrantedSilent(item, count);
     }
 
     internal sealed class GameMiniGameParty : IMiniGameParty

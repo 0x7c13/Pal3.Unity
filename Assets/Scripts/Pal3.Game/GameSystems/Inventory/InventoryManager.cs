@@ -16,6 +16,7 @@ namespace Pal3.Game.GameSystems.Inventory
     using Core.DataReader.Gdb;
     using Data;
     using Engine.Logging;
+    using Engine.Services;
 
     public sealed class InventoryManager : IDisposable,
         ICommandExecutor<InventoryAddItemCommand>,
@@ -23,11 +24,25 @@ namespace Pal3.Game.GameSystems.Inventory
         ICommandExecutor<InventoryAddMoneyCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
+#if PAL3
+        // Original PAL3 UISoundDefine.h:11, scriptcmd.cpp:898 (cmd_AddItem), playermgr.cpp:2579 (AddMoney > 0),
+        // and sceneobj.cpp:4288 (SceneObj::AddInventory).
+        internal const string NativeItemObtainSfxName = "wa006";
+#elif PAL3A
+        // Original PAL3A (pal3a-virtual-image.bin 0x174fc0 -> 0x43e8b1 cmd_AddItem, 0x40e48c AddMoney > 0,
+        // and 0x42c457/0x4332f8/0x4342fe SceneObj).
+        internal const string NativeItemObtainSfxName = "wa006";
+#endif
+
         private readonly IDictionary<int, GameItemInfo> _gameItemInfos;
         private readonly IDictionary<int, int> _items = new Dictionary<int, int>();
 
         private readonly Action<string> _notify;
+        private readonly Func<int> _getFrameCount;
+        private readonly Func<bool> _isScreenFadedOut;
         private int _money;
+        private int _lastGainSfxFrame = int.MinValue;
+        private bool _lastGainSfxOwnedByInventory;
 
         internal event Func<int, bool, bool> RemoveEquippedItems;
 
@@ -36,14 +51,28 @@ namespace Pal3.Game.GameSystems.Inventory
 #endif
 
         public InventoryManager(GameResourceProvider resourceProvider)
-            : this(resourceProvider.GetGameItemInfos(), message => Pal3.Instance.Execute(new UIDisplayHeadMessageCommand(message)))
+            : this(resourceProvider.GetGameItemInfos(),
+                message => Pal3.Instance.Execute(new UIDisplayHeadMessageCommand(message)),
+                null,
+                null)
         {
         }
 
         internal InventoryManager(IDictionary<int, GameItemInfo> itemInfos, Action<string> notify = null)
+            : this(itemInfos, notify, null, null)
+        {
+        }
+
+        internal InventoryManager(
+            IDictionary<int, GameItemInfo> itemInfos,
+            Action<string> notify,
+            Func<int> getFrameCount,
+            Func<bool> isScreenFadedOut)
         {
             _gameItemInfos = itemInfos;
             _notify = notify;
+            _getFrameCount = getFrameCount ?? (() => UnityEngine.Time.frameCount);
+            _isScreenFadedOut = isScreenFadedOut ?? IsCurrentScreenFadedOut;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -223,12 +252,58 @@ namespace Pal3.Game.GameSystems.Inventory
                 NotifyItemGranted(command.ItemId, command.Count);
         }
 
-        internal void NotifyItemGranted(int itemId, int count)
+        internal void NotifyItemGranted(int itemId, int count) =>
+            NotifyItemGrantedCore(itemId, count, playSfx: true);
+
+        internal void NotifyItemGrantedSilent(int itemId, int count) =>
+            NotifyItemGrantedCore(itemId, count, playSfx: false);
+
+        internal void RecordExternalGainSfxPlayed()
+        {
+            _lastGainSfxFrame = _getFrameCount();
+            _lastGainSfxOwnedByInventory = false;
+        }
+
+        internal bool WasGainSfxDispatchedByInventoryThisFrame() =>
+            _lastGainSfxOwnedByInventory && _lastGainSfxFrame == _getFrameCount();
+
+        private void NotifyItemGrantedCore(int itemId, int count, bool playSfx)
         {
             string itemName = _gameItemInfos[itemId].Name;
             _notify?.Invoke($"得到{itemName}");
+            if (playSfx)
+            {
+                TryDispatchGainSfx();
+            }
+
             EngineLogger.LogWarning($"Add item: {itemName}({itemId}) count: {count}");
         }
+
+        private void TryDispatchGainSfx()
+        {
+            if (_isScreenFadedOut())
+            {
+                return;
+            }
+
+            int frame = _getFrameCount();
+            if (_lastGainSfxFrame == frame)
+            {
+                return;
+            }
+
+            _lastGainSfxFrame = frame;
+            _lastGainSfxOwnedByInventory = true;
+            var command = new PlaySfxCommand(NativeItemObtainSfxName, 1);
+            foreach (ICommandExecutor<PlaySfxCommand> executor in
+                CommandExecutorRegistry<ICommand>.Instance.GetRegisteredExecutors<PlaySfxCommand>().ToArray())
+            {
+                executor.Execute(command);
+            }
+        }
+
+        private static bool IsCurrentScreenFadedOut() =>
+            ServiceLocator.GetExisting<Camera.CameraManager>()?.IsScreenFadedOut == true;
 
         public void Execute(InventoryRemoveItemCommand command)
         {
@@ -277,6 +352,10 @@ namespace Pal3.Game.GameSystems.Inventory
                 string message = delta > 0 ? $"得到{delta}文钱" :
                     _money == 0 ? "失去全部文钱" : $"失去{-delta}文钱";
                 _notify?.Invoke(message);
+                if (delta > 0)
+                {
+                    TryDispatchGainSfx();
+                }
             }
 
             EngineLogger.LogWarning($"Add money: {command.ChangeAmount} current total: {_money}");
@@ -286,6 +365,8 @@ namespace Pal3.Game.GameSystems.Inventory
         {
             _items.Clear();
             _money = 0;
+            _lastGainSfxFrame = int.MinValue;
+            _lastGainSfxOwnedByInventory = false;
         }
     }
 }

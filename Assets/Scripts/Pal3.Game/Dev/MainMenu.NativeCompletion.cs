@@ -49,6 +49,7 @@ namespace Pal3.Game.Dev
                     bool saved = _saveManager.SaveCompletionGame(card.Revision, out bool changed);
                     if (saved)
                     {
+                        PlayNativeUiFeedbackSfx(NativeSfxSave);
                         // The following script command (147), not this dialog,
                         // is responsible for returning to the title screen.
                         CloseServiceMenu();

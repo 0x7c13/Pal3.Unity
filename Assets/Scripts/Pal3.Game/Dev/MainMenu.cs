@@ -317,6 +317,11 @@ namespace Pal3.Game.Dev
             }
             else
             {
+                if (success)
+                {
+                    PlayNativeUiFeedbackSfx(NativeSfxSave);
+                }
+
                 Pal3.Instance.Execute(new UIDisplayNoteCommand(success ? "游戏保存成功" : "游戏保存失败"));
             }
 

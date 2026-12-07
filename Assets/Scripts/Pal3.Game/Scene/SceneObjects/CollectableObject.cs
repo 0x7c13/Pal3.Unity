@@ -54,7 +54,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[2]));
             }
 
-            PlaySfx("wa006");
             ChangeAndSaveActivationState(false);
         }
     }

@@ -97,6 +97,9 @@ namespace Pal3.Game.Camera
         private readonly Camera _camera;
         private readonly ITransform _cameraTransform;
         private readonly Image _curtainImage;
+        private bool _isScreenFadedOut;
+
+        internal bool IsScreenFadedOut => _isScreenFadedOut;
 
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
@@ -1061,6 +1064,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts = new CancellationTokenSource();
             _restFadeAnimation = _cameraFadeAnimationCts;
             _scriptFadeOwner = null;
+            _isScreenFadedOut = !fadeIn;
             cancellationToken = _restFadeAnimation.Token;
             return FadeAsync(fadeIn, FADE_ANIMATION_DURATION, Color.black, cancellationToken: cancellationToken);
         }
@@ -1071,6 +1075,7 @@ namespace Pal3.Game.Camera
                 ReferenceEquals(_restFadeAnimation, _cameraFadeAnimationCts))
             {
                 _restFadeAnimation.Cancel();
+                _isScreenFadedOut = false;
                 if (_curtainImage != null)
                     _curtainImage.color = Color.clear;
             }
@@ -1090,6 +1095,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts.Cancel();
             _cameraFadeAnimationCts = new CancellationTokenSource();
             _scriptFadeOwner = _scripts?.GetCommandCallRoot(command);
+            _isScreenFadedOut = !fadeIn;
             WaitUntilCanceled waiter = new();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
             Pal3.Instance.StartCoroutine(FadeAsync(fadeIn,
@@ -1106,6 +1112,7 @@ namespace Pal3.Game.Camera
 
             _scriptFadeOwner = null;
             _cameraFadeAnimationCts.Cancel();
+            _isScreenFadedOut = false;
             if (_curtainImage != null)
                 _curtainImage.color = Color.clear;
         }
@@ -1261,6 +1268,7 @@ namespace Pal3.Game.Camera
             ResetSceneRotation();
             _scriptAngles = null;
             _curtainImage.color = Color.black;
+            _isScreenFadedOut = true;
             _currentAppliedDefaultTransformOption = 0;
             _initTransformOptionOnSceneLoad = null;
             _initRotationOnSceneLoad = null;

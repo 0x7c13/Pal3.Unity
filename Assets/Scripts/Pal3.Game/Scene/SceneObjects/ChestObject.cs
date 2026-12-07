@@ -103,8 +103,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[5]));
             }
 #endif
-
-            PlaySfx("wa006");
         }
 
         public override void Deactivate()

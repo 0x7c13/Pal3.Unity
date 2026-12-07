@@ -1366,6 +1366,7 @@ namespace Pal3.Game.Tests
             Assert.That(new[]
             {
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
+                nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
                 nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
                 nameof(VideoMusicNewCueNoneAndResetSupersedeTheOldMovieSnapshot),

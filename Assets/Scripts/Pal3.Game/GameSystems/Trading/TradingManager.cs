@@ -21,6 +21,14 @@ namespace Pal3.Game.GameSystems.Trading
     public sealed class TradingManager : IDisposable, ICommandExecutor<UIShowDealerMenuCommand>
         , ICommandExecutor<ResetGameStateCommand>
     {
+#if PAL3
+        // Original PAL3 UISoundDefine.h:6 & assistant system/deal (propui.cpp:957, equipui.cpp:5308, saleui.cpp:2580, SND_BUTTON_OK).
+        internal const string NativeTradeSuccessSfxName = "wa001";
+#elif PAL3A
+        // Original PAL3A Deal UI (pal3a-virtual-image.bin 0x174fe8 -> 0x46e3ca, 0x4721dd, 0x47a3e8, SND_BUTTON_OK).
+        internal const string NativeTradeSuccessSfxName = "wa001";
+#endif
+
         private static readonly string[] SellCategories =
         {
             "全部", "恢复", "仙宝", "投掷", "装备", "其他",
@@ -223,12 +231,16 @@ namespace Pal3.Game.GameSystems.Trading
                         {
                             Pal3.Instance.Execute(new UIDisplayNoteCommand("交易未完成，请核对钱款和数量"));
                         }
-#if PAL3
-                        else if (!purchase)
+                        else
                         {
-                            _refusingDealer = null;
-                        }
+                            DispatchTradeSuccessSfx();
+#if PAL3
+                            if (!purchase)
+                            {
+                                _refusingDealer = null;
+                            }
 #endif
+                        }
                         Browse(purchase, category, id, 1);
                     },
                     ConfirmSale = !purchase ? () =>
@@ -392,6 +404,7 @@ namespace Pal3.Game.GameSystems.Trading
                     return;
                 }
 
+                DispatchTradeSuccessSfx();
                 ClearOrder();
                 ShowResult($"已支付 {amount} 文", response);
             }
@@ -448,6 +461,16 @@ namespace Pal3.Game.GameSystems.Trading
 #endif
 
             return purchase ? item.Price : item.Price / 2;
+        }
+
+        internal static void DispatchTradeSuccessSfx()
+        {
+            var command = new PlaySfxCommand(NativeTradeSuccessSfxName, 1);
+            foreach (ICommandExecutor<PlaySfxCommand> executor in
+                CommandExecutorRegistry<ICommand>.Instance.GetRegisteredExecutors<PlaySfxCommand>().ToArray())
+            {
+                executor.Execute(command);
+            }
         }
     }
 }
