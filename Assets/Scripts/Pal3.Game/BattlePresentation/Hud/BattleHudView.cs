@@ -58,6 +58,7 @@ namespace Pal3.BattleEditor
             _spritePixels.Clear();
             _spriteTextures.Clear();
             _sequenceSprites.Clear();
+            _selectedEnemyStatusIcons.Clear();
             _presenter.Synchronize(null);
             _presenter.SetFocusLayout(Array.Empty<(string, float, float)>());
             _battle = null;

@@ -6,6 +6,7 @@
 namespace Pal3.BattleEditor
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Battle;
     using Battle.Presentation;
@@ -15,6 +16,77 @@ namespace Pal3.BattleEditor
     {
         internal const float StateCardHeight = 106f;
         internal const float ResultCardSize = 256f;
+        internal const float SelectedHealthHeight = 24f;
+        internal const float SelectedStatusRowGap = 2f;
+
+        // Exact check order from PAL3 combat/cbstagerole.cpp:1575-1723 ShowSpecState.
+        // Speed precedes Luck here even though BattleState enum orders Luck before Speed.
+        internal static readonly BattleState[] SelectedEnemyStatusOrder =
+        {
+            BattleState.AttackIncrease,
+            BattleState.AttackDecrease,
+            BattleState.DefenseIncrease,
+            BattleState.DefenseDecrease,
+            BattleState.SpeedIncrease,
+            BattleState.SpeedDecrease,
+            BattleState.LuckIncrease,
+            BattleState.LuckDecrease,
+            BattleState.Paralysis,
+            BattleState.Seal,
+            BattleState.Forbidden,
+            BattleState.Sleep,
+            BattleState.Chaos,
+            BattleState.Madness,
+            BattleState.Reflection,
+            BattleState.Evade,
+            BattleState.Barrier,
+            BattleState.Invisible,
+            BattleState.PoisonResist,
+        };
+
+        public readonly struct SelectedStatusIcon
+        {
+            public BattleState State
+            {
+                get;
+            }
+
+            public Rect Rect
+            {
+                get;
+            }
+
+            public SelectedStatusIcon(BattleState state, Rect rect)
+            {
+                State = state;
+                Rect = rect;
+            }
+        }
+
+        public readonly struct SelectedTargetLayout
+        {
+            public Rect HealthBounds
+            {
+                get;
+            }
+
+            public Rect StatusBounds
+            {
+                get;
+            }
+
+            public int StatusCount
+            {
+                get;
+            }
+
+            public SelectedTargetLayout(Rect healthBounds, Rect statusBounds, int statusCount)
+            {
+                HealthBounds = healthBounds;
+                StatusBounds = statusBounds;
+                StatusCount = statusCount;
+            }
+        }
 
         public bool IsPal3A
         {
@@ -122,6 +194,99 @@ namespace Pal3.BattleEditor
             BattleState.PoisonResist => new Rect(131, 88, 37, 17),
             _ => null
         };
+
+        internal static bool IsVisibleStatus(BattleStatusSnapshot state) =>
+            state != null &&
+            state.LatentRounds == 0 &&
+            (state.Permanent || state.RemainingRounds > 0);
+
+        // Horizontal steps from PAL3 cbstagerole.cpp:1579-1715 ShowSpecState
+        // (CB_UI_RS_DEFENCEINC_X - CB_UI_RS_ATTACKINC_X = 24, CB_UI_RS_IMMUNITY_X - CB_UI_RS_STABLE_X = 20).
+        internal static float SelectedEnemyStatusAdvance(BattleState state) => state switch
+        {
+            BattleState.AttackIncrease or BattleState.AttackDecrease => 24f,
+            BattleState.DefenseIncrease or BattleState.DefenseDecrease => 24f,
+            BattleState.SpeedIncrease or BattleState.SpeedDecrease => 24f,
+            BattleState.LuckIncrease or BattleState.LuckDecrease => 24f,
+            BattleState.Paralysis or BattleState.Seal or BattleState.Forbidden or BattleState.Sleep or
+                BattleState.Chaos or BattleState.Madness or BattleState.Reflection or BattleState.Evade or
+                BattleState.Barrier or BattleState.Invisible => 20f,
+            BattleState.PoisonResist => 37f,
+            _ => 0f,
+        };
+
+        public static SelectedTargetLayout LayoutSelectedTarget(
+            Vector2 canvasPoint,
+            Vector2 canvasSize,
+            string healthText,
+            BattleActorSnapshot actor,
+            List<SelectedStatusIcon> statusIcons)
+        {
+            statusIcons?.Clear();
+
+            float healthWidth = Math.Max(70f, (healthText?.Length ?? 0) * 10f);
+            float rowWidth = 0f;
+            float rowHeight = 0f;
+            int statusCount = 0;
+
+            if (actor != null && actor.Side == BattleSide.Enemy && actor.Alive &&
+                actor.States != null && actor.States.Count > 0)
+            {
+                float offsetX = 0f;
+                for (int i = 0; i < SelectedEnemyStatusOrder.Length; i++)
+                {
+                    BattleState state = SelectedEnemyStatusOrder[i];
+                    if (!HasVisibleStatus(actor.States, state) || StatusRect(state) is not { } nativeRect)
+                        continue;
+
+                    statusIcons?.Add(new SelectedStatusIcon(state, new Rect(offsetX, 0f, nativeRect.width, nativeRect.height)));
+                    rowWidth = Math.Max(rowWidth, offsetX + nativeRect.width);
+                    rowHeight = Math.Max(rowHeight, nativeRect.height);
+                    statusCount++;
+                    offsetX += SelectedEnemyStatusAdvance(state);
+                }
+            }
+
+            float totalHeight = SelectedHealthHeight + (rowHeight > 0f ? SelectedStatusRowGap + rowHeight : 0f);
+            float maxHealthY = Math.Max(0f, canvasSize.y - totalHeight);
+            float minHealthY = Math.Min(20f, maxHealthY);
+            float healthY = Mathf.Clamp(canvasPoint.y - 30f, minHealthY, maxHealthY);
+            float healthX = Mathf.Clamp(canvasPoint.x - healthWidth / 2f, 0f, Math.Max(0f, canvasSize.x - healthWidth));
+            Rect healthBounds = new(healthX, healthY, healthWidth, SelectedHealthHeight);
+
+            if (statusCount == 0)
+                return new SelectedTargetLayout(healthBounds, Rect.zero, 0);
+
+            // Original ShowSpecState(nX, nY, true) starts below the HP text at nX;
+            // clamp the row horizontally so multi-icon rows stay inside the right canvas edge.
+            float statusX = Mathf.Clamp(healthBounds.x, 0f, Math.Max(0f, canvasSize.x - rowWidth));
+            float statusY = healthBounds.yMax + SelectedStatusRowGap;
+            if (statusIcons != null)
+            {
+                for (int i = 0; i < statusIcons.Count; i++)
+                {
+                    SelectedStatusIcon icon = statusIcons[i];
+                    Rect rect = icon.Rect;
+                    rect.x += statusX;
+                    rect.y += statusY;
+                    statusIcons[i] = new SelectedStatusIcon(icon.State, rect);
+                }
+            }
+
+            return new SelectedTargetLayout(healthBounds, new Rect(statusX, statusY, rowWidth, rowHeight), statusCount);
+        }
+
+        private static bool HasVisibleStatus(IReadOnlyList<BattleStatusSnapshot> states, BattleState target)
+        {
+            for (int i = 0; i < states.Count; i++)
+            {
+                BattleStatusSnapshot entry = states[i];
+                if (entry != null && entry.State == target && IsVisibleStatus(entry))
+                    return true;
+            }
+
+            return false;
+        }
 
         public static float StatusLuminance(double seconds) => (200 + Mathf.RoundToInt(MathF.Sin((float)seconds * 12) * 50)) / 255f;
 
