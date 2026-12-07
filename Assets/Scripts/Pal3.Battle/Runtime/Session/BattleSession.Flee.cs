@@ -279,6 +279,7 @@ namespace Pal3.Battle
                             _formationController = null;
                             _formationInitialSlots = null;
                         }
+                        ReleaseManualControlIfInvalid();
                         QueueFleeBody(ally, BattlePhysicalBodyKind.Run, stage.Run);
                     }
                     stage.Running = true;

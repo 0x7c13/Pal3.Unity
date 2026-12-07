@@ -38,6 +38,7 @@ namespace Pal3.Battle
             if (CanBeginFormation(controller) != null)
                 return false;
             _formationController = controller;
+            _manualController = controller;
             _formationInitialSlots = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally)
                 .ToDictionary(actor => actor.Initial.InstanceId, actor => actor.Slot, StringComparer.Ordinal);
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.BeginFormation, Actor = controller });
@@ -122,6 +123,7 @@ namespace Pal3.Battle
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.EndFormation, Actor = controller });
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, controller,
                 detail: changed ? "changed lineup: controller gauges cleared" : "original lineup restored: no gauge cost");
             return true;
@@ -227,6 +229,7 @@ namespace Pal3.Battle
             ReleaseFormationBodies();
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, owner, detail: "controller unavailable; existing lineup changes retained");
         }
 
@@ -299,6 +302,7 @@ namespace Pal3.Battle
         {
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             foreach (Actor actor in _actors)
             {
                 actor.MovementQueue.Clear();

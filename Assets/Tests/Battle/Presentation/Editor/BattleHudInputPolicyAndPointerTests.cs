@@ -14,7 +14,7 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed class BattleHudInputPolicyAndPointerTests
     {
-        private sealed class Catalog : IBattleCatalog, IBattleStageGeometry
+        private sealed class Catalog : IBattleCatalog, IBattleStageGeometry, IBattleAbilityTimings
         {
             private readonly Dictionary<string, BattleParticipant> _actors;
             private readonly int _hurtTicks;
@@ -26,6 +26,8 @@ namespace Pal3.BattleEditor.Tests
             }
 
             public AttackTiming Attack(string source, string target) => new(0, 5, new[] { 2 });
+
+            public AttackTiming Ability(string source, BattleAbilityDefinition ability) => new(0, 5, new[] { 2 });
 
             public int GuardEntry(string actor) => 1;
 
@@ -133,12 +135,12 @@ namespace Pal3.BattleEditor.Tests
         }
 
         private static BattleSession Session(BattleScenario scenario, Dictionary<string, int> initialGauges,
-            int hurtTicks = 0, ModalEffects modal = null)
+            int hurtTicks = 0, ModalEffects modal = null, IEnumerable<BattleAbilityDefinition> skills = null)
         {
             var setup = new BattleSetup(scenario);
             var catalog = new Catalog(scenario, hurtTicks);
             var definitions = new BattleDefinitions(scenario.Variant, scenario.DataFingerprint,
-                Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(),
+                skills?.ToArray() ?? Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(),
                 scenario.Participants.Select(actor => new BattleActorDefinition(new BattleActorData
                 {
                     InstanceId = actor.InstanceId,
@@ -426,6 +428,469 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "end")), Is.True);
             Assert.That(session.GetAiProfile("E"), Is.Not.EqualTo(enemyBefore));
             Assert.That(Actor(session, "A").Gauge, Is.EqualTo(gaugeBefore));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void OrdinaryHurtOnWaitingManualActorKeepsOtherGaugesPausedWhileAnimationsContinue(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 1,
+                ["B"] = 400,
+                ["E"] = BattleSession.FullGauge,
+                ["E2"] = 200
+            }, hurtTicks: 8);
+
+            Assert.That(session.WaitingActor, Is.EqualTo("E"));
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 20 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+            int allyBGauge = Actor(session, "B").Gauge;
+            int enemy2Gauge = Actor(session, "E2").Gauge;
+
+            int hurtSteps = 0;
+            bool sawEnemyFinishDuringWait = false;
+            for (int tick = 0; tick < 50; tick++)
+            {
+                session.Step();
+                if (Actor(session, "A").Pose == BattlePose.Hurt)
+                {
+                    hurtSteps++;
+                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+                    Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
+                    Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+                    Assert.That(Actor(session, "E").Gauge, Is.Zero);
+                    Assert.That(Actor(session, "E2").Gauge, Is.EqualTo(enemy2Gauge));
+                    if (Actor(session, "E").CurrentAction == null)
+                    {
+                        sawEnemyFinishDuringWait = true;
+                    }
+                }
+                else if (hurtSteps > 0 && session.WaitingActor == "A")
+                {
+                    break;
+                }
+            }
+
+            Assert.That(hurtSteps, Is.GreaterThanOrEqualTo(7));
+            Assert.That(sawEnemyFinishDuringWait, Is.True);
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Idle));
+            Assert.That(Actor(session, "E").CurrentAction, Is.Null);
+            Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+            Assert.That(Actor(session, "E").Gauge, Is.Zero);
+            Assert.That(Actor(session, "E2").Gauge, Is.EqualTo(enemy2Gauge));
+
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            session.Step();
+            Assert.That(Actor(session, "B").Gauge, Is.GreaterThan(allyBGauge));
+            Assert.That(Actor(session, "E").Gauge, Is.GreaterThan(0));
+            Assert.That(Actor(session, "E2").Gauge, Is.GreaterThan(enemy2Gauge));
+        }
+
+        [TestCase("PAL3", "death")]
+        [TestCase("PAL3A", "death")]
+        [TestCase("PAL3", "sleep")]
+        [TestCase("PAL3A", "sleep")]
+        [TestCase("PAL3", "paralysis")]
+        [TestCase("PAL3A", "paralysis")]
+        [TestCase("PAL3", "madness")]
+        [TestCase("PAL3A", "madness")]
+        [TestCase("PAL3", "auto")]
+        [TestCase("PAL3A", "auto")]
+        public void ManualControlPauseReleasesOnLethalHitUncontrollableStateAndAutoToggleWithoutDeadlock(string variant, string mode)
+        {
+            BattleScenario scenario = Scenario(variant);
+            if (mode == "death")
+            {
+                scenario.Participants[0].Vitals[0] = 1;
+            }
+
+            var skills = new List<BattleAbilityDefinition>();
+            if (mode is "sleep" or "paralysis" or "madness")
+            {
+                BattleState status = mode == "sleep"
+                    ? BattleState.Sleep
+                    : mode == "paralysis"
+                        ? BattleState.Paralysis
+                        : BattleState.Madness;
+                scenario.Participants[2].Skills.Add(new BattleSkill { Id = 4501, Level = 4, Mastered = true });
+                skills.Add(new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = 4501,
+                    Name = "control-release-" + mode,
+                    SkillTypeId = 0,
+                    SuccessRate = 100,
+                    Range = BattleTargetRange.OpponentSingle,
+                    Attributes = mode == "madness"
+                        ? new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, -10) }
+                        : Array.Empty<BattleAttributeEffect>(),
+                    States = new[] { new BattleStatusEffect(status, false, 100) }
+                }));
+            }
+
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 1,
+                ["B"] = 400,
+                ["E"] = BattleSession.FullGauge
+            }, hurtTicks: 8, skills: skills);
+
+            BattleCommand enemyCommand = mode is "sleep" or "paralysis" or "madness"
+                ? new BattleCommand("E", BattleAction.Skill, "A", 4501)
+                : new BattleCommand("E", BattleAction.Attack, "A");
+            Assert.That(session.Submit(enemyCommand), Is.True);
+            for (int tick = 0; tick < 20 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            int allyBGaugeBefore = Actor(session, "B").Gauge;
+
+            if (mode == "auto")
+            {
+                for (int tick = 0; tick < 30 && Actor(session, "A").Pose != BattlePose.Hurt; tick++)
+                {
+                    session.Step();
+                }
+
+                Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+                Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGaugeBefore));
+                session.SetAutomatic(BattleSide.Ally, true);
+                Assert.That(session.PendingInputActor, Is.Null);
+                session.Step();
+                Assert.That(Actor(session, "B").Gauge, Is.GreaterThan(allyBGaugeBefore));
+
+                for (int tick = 0; tick < 30 && Actor(session, "A").CurrentAction == null; tick++)
+                {
+                    session.Step();
+                }
+
+                Assert.That(Actor(session, "A").CurrentAction, Is.Not.Null);
+                return;
+            }
+
+            for (int tick = 0; tick < 30; tick++)
+            {
+                session.Step();
+                if (session.PendingInputActor == null)
+                {
+                    break;
+                }
+            }
+
+            Assert.That(session.PendingInputActor, Is.Null);
+            Assert.That(session.WaitingActor, Is.Null);
+            int allyBGaugeAtRelease = Actor(session, "B").Gauge;
+            session.Step();
+            Assert.That(Actor(session, "B").Gauge, Is.GreaterThan(allyBGaugeAtRelease));
+
+            for (int tick = 0; tick < 30; tick++)
+            {
+                session.Step();
+            }
+
+            if (mode == "death")
+            {
+                Assert.That(Actor(session, "A").Alive, Is.False);
+            }
+            else if (mode is "sleep" or "paralysis")
+            {
+                Assert.That(Actor(session, "A").Ready, Is.False);
+            }
+            else
+            {
+                Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.Command && entry.Source == "A"), Is.True);
+            }
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void HurtBeforeManualControlAcquiredDoesNotPrematurelyPauseOtherGauges(string variant)
+        {
+            BattleSession session = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 140,
+                ["B"] = 400,
+                ["E"] = BattleSession.FullGauge
+            }, hurtTicks: 10);
+
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 20 && Actor(session, "A").Pose != BattlePose.Hurt; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            Assert.That(Actor(session, "A").Ready, Is.False);
+
+            // A reaches FullGauge while already hurt before ever acquiring manual control.
+            session.Step();
+            Assert.That(Actor(session, "A").Ready, Is.True);
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            Assert.That(session.WaitingActor, Is.Null);
+            Assert.That(session.PendingInputActor, Is.Null);
+
+            int allyBGaugeWhenReadyWhileHurt = Actor(session, "B").Gauge;
+            session.Step();
+            Assert.That(Actor(session, "B").Gauge, Is.GreaterThan(allyBGaugeWhenReadyWhileHurt));
+
+            for (int tick = 0; tick < 30 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+            int allyBGaugeAtControl = Actor(session, "B").Gauge;
+            session.Step();
+            Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGaugeAtControl));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TwoReadyManualAlliesKeepControlOwnershipOnFirstDuringHurtAndBlockReadyEnemyAi(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 1,
+                ["B"] = BattleSession.FullGauge - 1,
+                ["E"] = BattleSession.FullGauge,
+                ["E2"] = BattleSession.FullGauge - 1
+            }, hurtTicks: 8);
+            session.SetAiProfile("E2", 63);
+
+            Assert.That(session.WaitingActor, Is.EqualTo("E"));
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 20 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Actor(session, "B").Ready, Is.True);
+            Assert.That(Actor(session, "E2").Ready, Is.True);
+
+            for (int tick = 0; tick < 20 && Actor(session, "A").Pose != BattlePose.Hurt; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            while (Actor(session, "A").Pose == BattlePose.Hurt)
+            {
+                Assert.That(session.WaitingActor, Is.Null);
+                Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+                Assert.That(session.Submit("B", BattleAction.Defend), Is.False);
+                Assert.That(Actor(session, "E2").CurrentAction, Is.Null);
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Actor(session, "E2").CurrentAction, Is.Null);
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            session.Step();
+            Assert.That(session.WaitingActor, Is.EqualTo("B"));
+            Assert.That(Actor(session, "E2").CurrentAction, Is.Null);
+            Assert.That(session.Submit("B", BattleAction.Defend), Is.True);
+            session.Step();
+            Assert.That(Actor(session, "E2").CurrentAction, Is.Not.Null);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ModalPresentationDuringHurtPreservesManualControlPauseAfterResume(string variant)
+        {
+            var modal = new ModalEffects();
+            BattleSession session = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 1,
+                ["B"] = 400,
+                ["E"] = BattleSession.FullGauge
+            }, hurtTicks: 8, modal: modal);
+
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 20 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+            }
+
+            int allyBGauge = Actor(session, "B").Gauge;
+            for (int tick = 0; tick < 20 && Actor(session, "A").Pose != BattlePose.Hurt; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+
+            modal.BlocksBattleTime = true;
+            for (int tick = 0; tick < 5; tick++)
+            {
+                session.Step();
+                Assert.That(session.WaitingActor, Is.Null);
+                Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+                Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+            }
+
+            modal.BlocksBattleTime = false;
+            for (int tick = 0; tick < 30 && session.WaitingActor != "A"; tick++)
+            {
+                session.Step();
+                Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void LowerIndexAllyRecoveringFromHurtDoesNotStealActiveManualControlFromSecondAlly(string variant)
+        {
+            BattleSession session = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 140,
+                ["B"] = BattleSession.FullGauge - 140,
+                ["E"] = BattleSession.FullGauge
+            }, hurtTicks: 10);
+
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 10 && session.WaitingActor != "B"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("B"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("B"));
+            Assert.That(session.IsInputPending("B"), Is.True);
+            Assert.That(session.IsInputPending("A"), Is.False);
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+
+            // Advance past A's hurt recovery; B must retain manual control until B releases it.
+            bool sawARecoverWhileBOwnsControl = false;
+            for (int tick = 0; tick < 15; tick++)
+            {
+                session.Step();
+                Assert.That(session.WaitingActor, Is.EqualTo("B"));
+                Assert.That(session.PendingInputActor, Is.EqualTo("B"));
+                Assert.That(session.IsInputPending("B"), Is.True);
+                Assert.That(session.IsInputPending("A"), Is.False);
+                Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
+                Assert.That(session.CanSubmit("B", BattleAction.Defend), Is.Null);
+                Assert.That(Actor(session, "E").Gauge, Is.Zero);
+                if (Actor(session, "A").Pose == BattlePose.Idle)
+                {
+                    sawARecoverWhileBOwnsControl = true;
+                }
+            }
+
+            Assert.That(sawARecoverWhileBOwnsControl, Is.True);
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.False);
+            Assert.That(session.Submit("B", BattleAction.Defend), Is.True);
+
+            session.Step();
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+            Assert.That(session.IsInputPending("A"), Is.True);
+            Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Null);
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ActiveSecondAllyHurtWhileLowerIndexAllyRecoversNeitherStealsControlNorLosesHudOwnership(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 140,
+                ["B"] = BattleSession.FullGauge - 140,
+                ["E"] = BattleSession.FullGauge,
+                ["E2"] = BattleSession.FullGauge - 70
+            }, hurtTicks: 10);
+
+            Assert.That(session.WaitingActor, Is.EqualTo("E"));
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+
+            for (int tick = 0; tick < 10 && session.WaitingActor != "E2"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("E2"));
+            Assert.That(session.Submit(new BattleCommand("E2", BattleAction.Attack, "B")), Is.True);
+
+            for (int tick = 0; tick < 10 && session.WaitingActor != "B"; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("B"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("B"));
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            Assert.That(presenter.Controller, Is.EqualTo("B"));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "attack")), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+
+            bool sawARecoverWhileBHurt = false;
+            for (int tick = 0; tick < 20; tick++)
+            {
+                session.Step();
+                presenter.Synchronize(session);
+                if (Actor(session, "B").Pose == BattlePose.Hurt)
+                {
+                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.PendingInputActor, Is.EqualTo("B"));
+                    Assert.That(session.IsInputPending("B"), Is.True);
+                    Assert.That(session.IsInputPending("A"), Is.False);
+                    Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
+                    Assert.That(session.CanSubmit("B", BattleAction.Defend), Is.Not.Null);
+                    Assert.That(presenter.Controller, Is.EqualTo("B"));
+                    Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+                    Assert.That(Actor(session, "E").Gauge, Is.Zero);
+                    Assert.That(Actor(session, "E2").Gauge, Is.Zero);
+                    if (Actor(session, "A").Pose == BattlePose.Idle)
+                    {
+                        sawARecoverWhileBHurt = true;
+                    }
+                }
+                else if (sawARecoverWhileBHurt && session.WaitingActor == "B")
+                {
+                    break;
+                }
+            }
+
+            Assert.That(sawARecoverWhileBHurt, Is.True);
+            Assert.That(session.WaitingActor, Is.EqualTo("B"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("B"));
+            Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
+            Assert.That(presenter.Controller, Is.EqualTo("B"));
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+
+            Assert.That(session.Submit("B", BattleAction.Defend), Is.True);
+            session.Step();
+            presenter.Synchronize(session);
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+            Assert.That(presenter.Controller, Is.EqualTo("A"));
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
         }
     }
 }

@@ -370,6 +370,7 @@ namespace Pal3.Battle
             bool casting = !elementWheel && ability?.IsMagic == true || command.Action == BattleAction.Flee;
             actor.Ready = false;
             actor.Guard = false;
+            ReleaseManualControlIfInvalid();
             actor.Gauge = casting ? FullGauge : 0;
             actor.CastGauge = 0;
             actor.CastSpeed = 0;
@@ -460,7 +461,7 @@ namespace Pal3.Battle
 
         private void ProcessRounds()
         {
-            if (Definitions != null && (_resolvingOutcome || !_actors.Any(actor => actor.Initial.Side == BattleSide.Enemy && actor.Alive && !actor.Escaped)))
+            if (Definitions != null && (_resolvingOutcome || ActiveManualController() != null || !_actors.Any(actor => actor.Initial.Side == BattleSide.Enemy && actor.Alive && !actor.Escaped)))
             {
                 CheckResult();
                 return;

@@ -85,6 +85,7 @@ namespace Pal3.Battle
             if (Status != BattleSessionStatus.Running || current == flags)
                 return;
             ApplyAiProfile(_byId[actorId], flags);
+            ReleaseManualControlIfInvalid();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.AiProfile, Actor = actorId, AiFlags = flags });
             Add(BattleEventKind.ControlChanged, actorId, detail: "original AI flags " + flags);
         }
@@ -108,6 +109,7 @@ namespace Pal3.Battle
                 return;
             _ai.SetAutomatic(enabled, true);
             _automatic[(int)BattleSide.Ally] = enabled;
+            ReleaseManualControlIfInvalid();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.AiAutoOnly, Automatic = enabled });
             Add(BattleEventKind.ControlChanged, detail: "original system auto only " + enabled);
         }
@@ -203,7 +205,7 @@ namespace Pal3.Battle
         private void RunAi()
         {
             InitializeAi();
-            if (_ai == null || _resolvingOutcome || ActiveFormationController != null)
+            if (_ai == null || _resolvingOutcome || ActiveManualController() != null)
                 return;
             RefreshAiSnapshot();
             _ai.UpdateDemands();

@@ -417,5 +417,78 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.Hit && entry.Source == "Ally"), Is.EqualTo(1), "A pushed attack task is discarded after its first work marker.");
             Assert.That(session.Actors[0].ActionId, Is.Zero);
         }
+
+        [Test]
+        public void OrdinaryHurtOnWaitingBasicActorKeepsOtherGaugesPausedWhileAnimationsContinue()
+        {
+            BattleScenario scenario = Scenario();
+            scenario.Encounter = BattleEncounter.Normal;
+            BattleParticipant secondAlly = scenario.Participants[0].Copy();
+            secondAlly.InstanceId = "Ally2";
+            secondAlly.Slot = BattleSlot.Fire;
+            scenario.Participants.Insert(1, secondAlly);
+            var rules = new StaggeredBasicRules(ally: BattleSession.FullGauge - 1, ally2: 400, enemy: BattleSession.FullGauge);
+            var catalog = new Catalog { Timing = new AttackTiming(0, 6, new[] { 2 }), HurtTicks = 8 };
+            var session = new BattleSession(new BattleSetup(scenario), catalog, rules);
+
+            Assert.That(session.WaitingActor, Is.EqualTo("Enemy"));
+            Assert.That(session.Submit("Enemy", BattleAction.Attack, "Ally"), Is.True);
+            session.Step();
+            Assert.That(session.WaitingActor, Is.EqualTo("Ally"));
+            int ally2Gauge = session.Actors.Single(actor => actor.Id == "Ally2").Gauge;
+
+            int hurtSteps = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                session.Step();
+                BattleActorSnapshot ally = session.Actors.Single(actor => actor.Id == "Ally");
+                if (ally.Pose == BattlePose.Hurt)
+                {
+                    hurtSteps++;
+                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.PendingInputActor, Is.EqualTo("Ally"));
+                    Assert.That(session.Actors.Single(actor => actor.Id == "Ally2").Gauge, Is.EqualTo(ally2Gauge));
+                    Assert.That(session.Actors.Single(actor => actor.Id == "Enemy").Gauge, Is.Zero);
+                }
+                else if (hurtSteps > 0 && session.WaitingActor == "Ally")
+                {
+                    break;
+                }
+            }
+
+            Assert.That(hurtSteps, Is.GreaterThanOrEqualTo(7));
+            Assert.That(session.WaitingActor, Is.EqualTo("Ally"));
+            Assert.That(session.Actors.Single(actor => actor.Id == "Enemy").CurrentAction, Is.Null);
+            Assert.That(session.Actors.Single(actor => actor.Id == "Ally2").Gauge, Is.EqualTo(ally2Gauge));
+
+            Assert.That(session.Submit("Ally", BattleAction.Defend), Is.True);
+            session.Step();
+            Assert.That(session.Actors.Single(actor => actor.Id == "Ally2").Gauge, Is.GreaterThan(ally2Gauge));
+        }
+
+        private sealed class StaggeredBasicRules : IBattleRules
+        {
+            private readonly BattleBasicRules _base = new();
+            private readonly int _ally, _ally2, _enemy;
+
+            public StaggeredBasicRules(int ally, int ally2, int enemy)
+            {
+                _ally = ally;
+                _ally2 = ally2;
+                _enemy = enemy;
+            }
+
+            public int InitialGauge(BattleParticipant actor, BattleEncounter encounter, BattleRandom random) => actor.InstanceId switch
+            {
+                "Ally" => _ally,
+                "Ally2" => _ally2,
+                _ => _enemy
+            };
+
+            public int GaugePerStep(BattleParticipant actor) => _base.GaugePerStep(actor);
+
+            public PhysicalHit Hit(BattleParticipant source, BattleParticipant target, bool guarding, BattleRandom random, bool targetAtHome = true, int damageDivisor = 1) =>
+                _base.Hit(source, target, guarding, random, targetAtHome, damageDivisor);
+        }
     }
 }

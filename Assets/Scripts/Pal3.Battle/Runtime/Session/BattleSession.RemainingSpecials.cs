@@ -26,6 +26,7 @@ namespace Pal3.Battle
             string controller = _formationController;
             _formationController = null;
             _formationInitialSlots = null;
+            _manualController = null;
             if (controller != null)
                 Add(BattleEventKind.FormationClosed, controller, actionId: actionId, detail: "random formation forced control release; no gauge cost");
             IReadOnlyList<BattleSlot> lineup = BattleSpecialRules.RandomFormation(_random);

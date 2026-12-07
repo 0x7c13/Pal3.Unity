@@ -224,6 +224,7 @@ namespace Pal3.Battle
             actor.States.Clear();
             actor.Guard = actor.Ready = false;
             actor.Gauge = actor.CastGauge = 0;
+            ReleaseManualControlIfInvalid();
         }
 
         private bool QueueReturnHomeStage(Actor actor)

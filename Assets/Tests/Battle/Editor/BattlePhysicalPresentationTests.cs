@@ -826,5 +826,61 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Invoke(session, "ApplyState", actor, BattleState.Death, true, null, false, null, 0L, true), Is.True);
             Assert.That(session.StageTasks.Any(task => task.Kind == "revival return"), Is.False);
         }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void WaitingManualActorPhysicalHurtKeepsOtherGaugesPausedWhileBodiesAdvanceAndReplays(string variant)
+        {
+            var rules = new Rules { GaugeIncrement = 35 };
+            rules.InitialGauges["A"] = BattleSession.FullGauge - 1;
+            rules.InitialGauges["B"] = 400;
+            rules.InitialGauges["E"] = BattleSession.FullGauge;
+
+            BattleSession session = Session(variant, out Catalog catalog, party: true, rules: rules);
+            Assert.That(session.WaitingActor, Is.EqualTo("E"));
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            for (int tick = 0; tick < 20 && session.WaitingActor != "A"; tick++)
+            {
+                Steps(session, 1);
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            int allyBGauge = Snapshot(session, "B").Gauge;
+            int hurtSteps = 0;
+            for (int tick = 0; tick < 120; tick++)
+            {
+                Steps(session, 1);
+                if (Snapshot(session, "A").Pose == BattlePose.Hurt)
+                {
+                    hurtSteps++;
+                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.PendingInputActor, Is.EqualTo("A"));
+                    Assert.That(Snapshot(session, "B").Gauge, Is.EqualTo(allyBGauge));
+                    Assert.That(Snapshot(session, "E").Gauge, Is.Zero);
+                }
+                else if (hurtSteps > 0 && session.WaitingActor == "A" && Snapshot(session, "E").CurrentAction == null)
+                {
+                    break;
+                }
+            }
+
+            Assert.That(hurtSteps, Is.GreaterThan(0));
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Snapshot(session, "A").Pose, Is.EqualTo(BattlePose.Idle));
+            Assert.That(Snapshot(session, "E").CurrentAction, Is.Null);
+            Assert.That(Snapshot(session, "B").Gauge, Is.EqualTo(allyBGauge));
+            Assert.That(Snapshot(session, "E").Gauge, Is.Zero);
+
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            Steps(session, 1);
+            Assert.That(Snapshot(session, "B").Gauge, Is.EqualTo(allyBGauge + 35));
+            Assert.That(Snapshot(session, "E").Gauge, Is.EqualTo(35));
+
+            BattleSession replay = BattleReplay.Play(new BattleSetup(catalog.Scenario), new Catalog(catalog.Scenario),
+                session.Inputs, session.Tick, rules, session.Definitions);
+            Assert.That(Snapshot(replay, "B").Gauge, Is.EqualTo(Snapshot(session, "B").Gauge));
+            Assert.That(Snapshot(replay, "E").Gauge, Is.EqualTo(Snapshot(session, "E").Gauge));
+            Assert.That(Snapshot(replay, "A").Hp, Is.EqualTo(Snapshot(session, "A").Hp));
+        }
     }
 }
