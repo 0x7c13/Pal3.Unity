@@ -767,6 +767,26 @@ namespace Pal3.Battle
             Add(BattleEventKind.Ended, detail: Result.Status + ": " + Result.Winner + " " + Result.Reason);
         }
 
+        private bool IsCastSlotActive(Actor actor)
+        {
+            if (!actor.Alive || actor.Escaped || actor.Hp <= 0)
+                return false;
+
+            ActionRun run = actor.Run;
+            if (run != null && !run.EndRequested)
+            {
+                if (run.Casting)
+                    return true;
+
+                if (actor.CastGauge >= FullCastGauge && run is
+                    { Kind: BattleAction.Skill, StageHandle: null, Ability: { IsMagic: true }, ElementWheel: false })
+                    return true;
+            }
+
+            return actor.CastGauge >= FullCastGauge &&
+                _fleeStages.Values.Any(stage => stage.Actor == actor && !stage.Interrupted);
+        }
+
         private BattleActorSnapshot Snapshot(Actor actor)
         {
             ActionRun run = actor.Run;
@@ -856,6 +876,7 @@ namespace Pal3.Battle
                 ModelAliveFlag = actor.ModelAlive,
                 Gauge = actor.Gauge,
                 CastGauge = actor.CastGauge,
+                CastSlotActive = IsCastSlotActive(actor),
                 Rounds = actor.Rounds,
                 Ready = actor.Ready,
                 Guarding = actor.Guard,

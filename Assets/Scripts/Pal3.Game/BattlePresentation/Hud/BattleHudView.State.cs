@@ -210,7 +210,7 @@ namespace Pal3.BattleEditor
             {
                 if (!actor.Alive || actor.Escaped)
                     continue;
-                Vector2 point = _layout.AttackPortrait(actor.Gauge, actor.CastGauge, actor.Pose is BattlePose.Casting or BattlePose.Fleeing);
+                Vector2 point = _layout.AttackPortrait(actor);
                 point.x += extraWidth;
                 Rect rect = new(point.x, point.y, 64, 64);
                 string model = _preview.ActorModel(actor.Id);

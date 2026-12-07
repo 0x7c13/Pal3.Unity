@@ -103,10 +103,11 @@ namespace Pal3.BattleEditor
                     _selected = actor.Id;
                     Event.current.Use();
                 }
-                if (actor.Pose is BattlePose.Casting or BattlePose.Fleeing)
+                if (actor.CastSlotActive)
                 {
                     Rect cast = EditorGUILayout.GetControlRect(false, 16);
-                    string action = actor.Pose == BattlePose.Fleeing ? "逃跑等待" : AbilityName(combat, actor.AbilityId, false);
+                    string action = actor.CurrentAction == BattleAction.Flee || actor.Pose == BattlePose.Fleeing || actor.AbilityId == 0 ?
+                        "逃跑等待" : AbilityName(combat, actor.AbilityId, false);
                     EditorGUI.ProgressBar(cast, actor.CastGauge / (float)BattleSession.FullCastGauge, $"第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge} · {action}");
                 }
             }

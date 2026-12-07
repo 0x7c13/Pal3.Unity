@@ -143,6 +143,13 @@ namespace Pal3.BattleEditor
             return new Vector2(x, AttackSequenceY - 2);
         }
 
+        public Vector2 AttackPortrait(BattleActorSnapshot actor)
+        {
+            if (actor == null)
+                throw new ArgumentNullException(nameof(actor));
+            return AttackPortrait(actor.Gauge, actor.CastGauge, actor.CastSlotActive);
+        }
+
         public string StateFace(int identity) => IsPal3A ? "state/tx" + (identity + 1) : "state/" + Pal3Name(identity);
 
         public string StateName(int identity) => IsPal3A ? "state/wz_" + new[] { "ngh", "wh", "px", "xx", "lyg" }[identity] :
