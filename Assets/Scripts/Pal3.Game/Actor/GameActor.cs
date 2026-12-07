@@ -70,23 +70,24 @@ namespace Pal3.Game.Actor
                 return _overwrittenMoveSpeed.Value;
             }
 
+            if (movementMode == MovementMode.Run)
+            {
+                return Info.Type == ActorType.MainActor
+                    ? ActorConstants.PlayerActorRunSpeed
+                    : ActorConstants.NpcActorRunSpeed;
+            }
+
+            if (Info.Type == ActorType.MainActor)
+            {
+                return ActorConstants.PlayerActorWalkSpeed;
+            }
+
             if (Info.GameBoxMoveSpeed > 0)
             {
                 return Info.GameBoxMoveSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit / 2f;
             }
 
-            if (Info.Type == ActorType.MainActor)
-            {
-                return movementMode == MovementMode.Run
-                    ? ActorConstants.PlayerActorRunSpeed
-                    : ActorConstants.PlayerActorWalkSpeed;
-            }
-            else
-            {
-                return movementMode == MovementMode.Run
-                    ? ActorConstants.NpcActorRunSpeed
-                    : ActorConstants.NpcActorWalkSpeed;
-            }
+            return ActorConstants.NpcActorWalkSpeed;
         }
 
         public float GetRotationSpeed()

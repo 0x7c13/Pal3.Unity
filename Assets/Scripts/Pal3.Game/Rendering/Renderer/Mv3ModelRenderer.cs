@@ -74,7 +74,15 @@ namespace Pal3.Game.Rendering.Renderer
         private bool _isActionInHoldState;
         private uint _actionHoldingTick;
         private int _lastCheckedTick = -1; // Track the last checked tick
+        private float _animationTimeScale = 1f;
         private CancellationTokenSource _animationCts;
+
+        public float AnimationTimeScale => _animationTimeScale;
+
+        public void SetAnimationTimeScale(float timeScale)
+        {
+            _animationTimeScale = float.IsFinite(timeScale) && timeScale >= 0f ? timeScale : 1f;
+        }
 
         protected override void OnEnableGameEntity()
         {
@@ -549,7 +557,8 @@ namespace Pal3.Game.Rendering.Renderer
             uint endTick,
             CancellationToken cancellationToken)
         {
-            double startTime = GameTimeProvider.Instance.TimeSinceStartup;
+            double lastTime = GameTimeProvider.Instance.TimeSinceStartup;
+            double scaledElapsed = 0d;
             _lastCheckedTick = -1;
 
             CheckForAnimationEvents(startTick); // In case the startTick is an event tick
@@ -558,11 +567,20 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 if (GameTimeProvider.Instance.IsPaused)
                 {
+                    lastTime = GameTimeProvider.Instance.TimeSinceStartup;
                     yield return null;
                     continue;
                 }
 
-                uint tick = ((float)(GameTimeProvider.Instance.TimeSinceStartup - startTime)).SecondsToGameBoxTick() + startTick;
+                double currentTime = GameTimeProvider.Instance.TimeSinceStartup;
+                double delta = currentTime - lastTime;
+                lastTime = currentTime;
+                if (delta > 0d)
+                {
+                    scaledElapsed += delta * _animationTimeScale;
+                }
+
+                uint tick = ((float)scaledElapsed).SecondsToGameBoxTick() + startTick;
 
                 // Trigger animation events
                 CheckForAnimationEvents(tick);
@@ -759,6 +777,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             _isActionInHoldState = false;
             _actionHoldingTick = 0;
+            _animationTimeScale = 1f;
         }
     }
 }

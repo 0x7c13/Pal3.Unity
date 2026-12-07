@@ -265,7 +265,7 @@ namespace Pal3.Game.Actor.Controllers
                 _isMovementOnHold = false;
                 if (IsMovementInProgress() && !_isMovingBackwards)
                 {
-                    _actionController.PerformAction(_actor.GetMovementAction(_currentPath.MovementMode));
+                    PerformMovementAction(_currentPath.MovementMode);
                 }
             }
         }
@@ -1090,6 +1090,15 @@ namespace Pal3.Game.Actor.Controllers
             return false;
         }
 
+        private void PerformMovementAction(MovementMode movementMode, string specialAction = null)
+        {
+            string actionName = specialAction ?? _actor.GetMovementAction(movementMode);
+            float timeScale = specialAction == null
+                ? _actor.GetMovementAnimationTimeScale(movementMode)
+                : 1f;
+            _actionController.PerformActionWithTimeScale(actionName, timeScale);
+        }
+
         public void SetupPath(Vector3[] wayPoints,
             MovementMode movementMode,
             EndOfPathActionType endOfPathAction,
@@ -1098,7 +1107,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             _isMovingBackwards = false;
             _currentPath.SetPath(wayPoints, movementMode, endOfPathAction, ignoreObstacle);
-            _actionController.PerformAction(specialAction ?? _actor.GetMovementAction(movementMode));
+            PerformMovementAction(movementMode, specialAction);
         }
 
         private void ReachingToEndOfPath(bool reachedDestination = true)
@@ -1170,7 +1179,7 @@ namespace Pal3.Game.Actor.Controllers
 #elif PAL3
             CancelMovement();
             CancellationToken cancellationToken = MovementToken;
-            _actionController.PerformAction(_actor.GetMovementAction(movementMode));
+            PerformMovementAction(movementMode);
             while (!cancellationToken.IsCancellationRequested)
             {
                 float deltaTime = GameTimeProvider.Instance.DeltaTime;
@@ -1220,7 +1229,7 @@ namespace Pal3.Game.Actor.Controllers
                 yield break;
             CancelMovement();
             CancellationToken cancellationToken = MovementToken;
-            _actionController.PerformAction(_actor.GetMovementAction(movementMode));
+            PerformMovementAction(movementMode);
             bool wrotePosition = false;
             void AcceptedPositionWrite()
             {

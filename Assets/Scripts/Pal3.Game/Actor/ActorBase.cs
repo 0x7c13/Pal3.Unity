@@ -170,6 +170,13 @@ namespace Pal3.Game.Actor
             };
         }
 
+        public float GetMovementAnimationTimeScale(MovementMode mode)
+        {
+            return !IsMainActor() && mode == MovementMode.Run
+                ? ActorConstants.NpcRunAnimationTimeScale
+                : 1f;
+        }
+
         public virtual (string Model, string Texture) GetWeaponPresentation() =>
             (ActorConstants.MainActorWeaponMap.GetValueOrDefault(Name), null);
 

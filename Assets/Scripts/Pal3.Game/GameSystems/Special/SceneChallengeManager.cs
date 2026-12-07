@@ -362,8 +362,10 @@ namespace Pal3.Game.GameSystems.Special
                 if (!destination.HasValue)
                     continue;
                 string run = actor.GetMovementAction(MovementMode.Run);
-                if (animation.GetCurrentAction() != run)
-                    animation.PerformAction(run);
+                float runTimeScale = actor.GetMovementAnimationTimeScale(MovementMode.Run);
+                if (animation.GetCurrentAction() != run ||
+                    !Mathf.Approximately(animation.CurrentActionTimeScale, runTimeScale))
+                    animation.PerformActionWithTimeScale(run, runTimeScale);
                 movement.MoveTowardsOnCurrentLayer(destination.Value, MovementMode.Run,
                     actor.GetMovementSpeed(MovementMode.Run) * 1.4f * deltaTime, float.MaxValue);
             }
