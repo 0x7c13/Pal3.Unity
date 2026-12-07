@@ -64,13 +64,21 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             _nativeStateKnown = saved?.HasNativeRoadState == true;
             if (_nativeStateKnown && saved.IsActivated is { } active)
-                ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            {
+                var updatedInfo = ObjectInfo;
+                updatedInfo.InitActive = active ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo;
+            }
             InteractionCount = saved?.RoadMechanismInteractionCount ?? 0;
             InteractionState = _nativeStateKnown ? saved.RoadInteractionState.Value : 0;
             ScriptMovementSpecialState = _nativeStateKnown ? saved.ScriptMovementSpecialState.Value : (byte)0;
             _nativeCompleted = _nativeStateKnown && saved.InteractionAnimationCompleted.Value;
             if (_nativeStateKnown)
-                ObjectInfo.IsNonBlocking = saved.RoadNonBlocking.Value ? (byte)1 : (byte)0;
+            {
+                var updatedInfo2 = ObjectInfo;
+                updatedInfo2.IsNonBlocking = saved.RoadNonBlocking.Value ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo2;
+            }
             UpdateNativeRoadCollisions();
         }
 
@@ -90,7 +98,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 return;
             if (!_nativeStateKnown)
             {
-                ObjectInfo.GameBoxPosition = ScriptMovementPosition.ToGameBoxPosition();
+                var updatedInfo = ObjectInfo;
+                updatedInfo.GameBoxPosition = ScriptMovementPosition.ToGameBoxPosition();
+                ObjectInfo = updatedInfo;
                 _nativeStateKnown = true;
                 UpdateNativeRoadCollisions();
             }
@@ -115,12 +125,16 @@ namespace Pal3.Game.Scene.SceneObjects
             try
             {
                 ownership?.WriteNativeRoadFootprint(scene, ObjectInfo.Id, clear: true);
-                ObjectInfo.IsNonBlocking = ObjectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
+                var updatedInfo = ObjectInfo;
+                updatedInfo.IsNonBlocking = ObjectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo;
                 ownership?.WriteNativeRoadFootprint(scene, ObjectInfo.Id, clear: false);
                 if (_nativeCompleted)
                 {
                     ResetNativeAnimation(completedPose: true);
-                    ObjectInfo.IsNonBlocking = 0;
+                    var updatedInfo2 = ObjectInfo;
+                    updatedInfo2.IsNonBlocking = 0;
+                    ObjectInfo = updatedInfo2;
                 }
                 UpdateNativeRoadCollisions();
             }
@@ -140,7 +154,9 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 // A legacy endpoint is the current native origin at the first
                 // accepted new action. Merely loading/resaving never upgrades it.
-                ObjectInfo.GameBoxPosition = ScriptMovementPosition.ToGameBoxPosition();
+                var updatedInfo = ObjectInfo;
+                updatedInfo.GameBoxPosition = ScriptMovementPosition.ToGameBoxPosition();
+                ObjectInfo = updatedInfo;
                 _nativeStateKnown = true;
             }
             _actionScene = context.CurrentScene;
@@ -194,7 +210,9 @@ namespace Pal3.Game.Scene.SceneObjects
             bool finished = distance >= _distance;
             if (finished)
                 position.y += (_initialVelocity < 0f ? 1f : -1f) * (distance - _distance);
-            ObjectInfo.GameBoxPosition = new GameBoxVector3(position.x, position.y, position.z);
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxPosition = new GameBoxVector3(position.x, position.y, position.z);
+            ObjectInfo = updatedInfo;
             SetRuntimeMovementPosition(ObjectInfo.GameBoxPosition.ToUnityPosition());
             PersistNativeRoadState();
             if (!finished)
@@ -203,7 +221,9 @@ namespace Pal3.Game.Scene.SceneObjects
             if (_flipCango > 0)
             {
                 Ownership()?.WriteNativeRoadFootprint(_actionScene, ObjectInfo.Id, clear: true);
-                ObjectInfo.IsNonBlocking = RuntimeNonBlocking ? (byte)0 : (byte)1;
+                var updatedInfo2 = ObjectInfo;
+                updatedInfo2.IsNonBlocking = RuntimeNonBlocking ? (byte)0 : (byte)1;
+                ObjectInfo = updatedInfo2;
                 Ownership()?.WriteNativeRoadFootprint(_actionScene, ObjectInfo.Id, clear: false);
             }
             IsInteractableBasedOnTimesCount();

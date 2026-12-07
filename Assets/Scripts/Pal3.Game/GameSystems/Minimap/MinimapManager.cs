@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -99,6 +99,7 @@ namespace Pal3.Game.GameSystems.Minimap
 #if PAL3
             _navigationMap = new Pal3SceneNavigationMap(scene, _resources);
 #elif PAL3A
+            _miniMapTextureCreator.ObjectMap?.Dispose();
             _miniMapTextureCreator.ObjectMap = new NativeMinimapObjectMap(scene, _resources,
                 NativeMinimapObjectMap.ResolveRuntimeInteractionCount,
                 NativeMinimapObjectMap.ResolveRuntimeNonBlocking);
@@ -123,7 +124,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (!tilemap.TryGetTile(tile, layer, out NavTile info))
                 return false;
             NativeMinimapObjectMap map = _miniMapTextureCreator.ObjectMap;
-            map?.Refresh();
+            map?.SyncPendingChanges();
             return map != null && map.TryGetNativeRoadPassability(objectId, layer, tile.x, tile.y,
                 info.DistanceToNearestObstacle, out passable);
         }
@@ -314,7 +315,7 @@ namespace Pal3.Game.GameSystems.Minimap
 #if PAL3
             _navigationMap?.Refresh();
 #elif PAL3A
-            _miniMapTextureCreator.ObjectMap?.Refresh();
+            _miniMapTextureCreator.ObjectMap?.SyncPendingChanges();
 #endif
         }
 
@@ -479,7 +480,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (!ReferenceEquals(scene, _objectMapScene))
                 return null;
             NativeMinimapObjectMap map = _miniMapTextureCreator.ObjectMap;
-            map?.Refresh();
+            map?.SyncPendingChanges();
             return map;
         }
 
@@ -489,7 +490,7 @@ namespace Pal3.Game.GameSystems.Minimap
                 !ReferenceEquals(scene.GetTilemap(), _currentTilemap))
                 return null;
             NativeMinimapObjectMap map = _miniMapTextureCreator.ObjectMap;
-            map?.Refresh();
+            map?.SyncPendingChanges();
             return map;
         }
 #endif
@@ -578,6 +579,7 @@ namespace Pal3.Game.GameSystems.Minimap
 #if PAL3
                 _navigationMap = null;
 #elif PAL3A
+                _miniMapTextureCreator.ObjectMap?.Dispose();
                 _miniMapTextureCreator.ObjectMap = null;
 #endif
             }

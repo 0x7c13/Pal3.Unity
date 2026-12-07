@@ -17,6 +17,7 @@ namespace Pal3.BattleEditor
     using Core.Contract.Enums;
     using Core.DataReader;
     using Core.DataReader.Gdb;
+    using Core.DataReader.Data;
     using Core.DataReader.Ini;
     using Core.DataReader.Txt;
     using Core.Primitives;
@@ -66,6 +67,18 @@ namespace Pal3.BattleEditor
         public string Fingerprint
         {
             get;
+        }
+
+        private EffectDefinitionFile _effectDefinitions;
+
+        public EffectDefinitionFile EffectDefinitions
+        {
+            get
+            {
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(BattleData));
+                return _effectDefinitions ??= Read("basedata.cpk\\cbdata\\flexeff.data", new EffectDefinitionFileReader());
+            }
         }
 
         private readonly Dictionary<string, ActorAction[]> _actions = new(StringComparer.OrdinalIgnoreCase);
@@ -335,7 +348,12 @@ namespace Pal3.BattleEditor
 
         public void Dispose()
         {
+            if (_disposed)
+                return;
             DisposeAnimationMetadata();
+            _effectLinkers = null;
+            _commonDefinitions = null;
+            _effectDefinitions = null;
             Resources.Dispose();
         }
     }

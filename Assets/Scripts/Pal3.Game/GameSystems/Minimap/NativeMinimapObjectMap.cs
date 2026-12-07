@@ -23,13 +23,14 @@ namespace Pal3.Game.GameSystems.Minimap
     using Engine.Services;
     using Scene;
     using Scene.SceneObjects;
+    using State;
     using UnityEngine;
 
     /// <summary>
     /// The PAL3A scene's native ownership grid. Coordinates and OBB sizes
     /// stay in GameBox units; this does not use rendered or collider bounds.
     /// </summary>
-    public sealed class NativeMinimapObjectMap
+    public sealed class NativeMinimapObjectMap : IDisposable
     {
         private const float TileSize = 12f;
         private const int EmptyOwner = -1;
@@ -63,6 +64,13 @@ namespace Pal3.Game.GameSystems.Minimap
         private readonly Func<int, int, int, NavTile?> _tile;
         private readonly HashSet<int> _unsupportedObjects = new();
         private bool _initialized;
+        private SceneObject[] _observedObjects;
+        private Action[] _changeHandlers;
+        private ulong[] _pendingChanges;
+        private bool _hasPendingChanges;
+        private bool _disposed;
+        private GameScene _trackedScene;
+        private HashSet<NativeThreePhaseProcessState> _observedPolicies;
 
         public IReadOnlyCollection<int> UnsupportedObjectIds => _unsupportedObjects;
 
@@ -95,6 +103,16 @@ namespace Pal3.Game.GameSystems.Minimap
             _poseUpdateDepth = new int[_authored.Length];
             _storedNativeRects = new GameBoxRect[_authored.Length];
             Refresh();
+            // Only built-in state sources have observable invalidation. External
+            // delegates retain full polling so closure changes stay visible.
+            if ((interactionCount == null || interactionCount == (Func<SceneObject, int>)ResolveRuntimeInteractionCount) &&
+                (nonBlocking == null || nonBlocking == (Func<SceneObject, bool?>)ResolveRuntimeNonBlocking))
+            {
+                var objects = new SceneObject[_authored.Length];
+                for (int i = 0; i < objects.Length; i++)
+                    objects[i] = scene.GetNativeAllocation(i);
+                TrackChanges(objects, scene);
+            }
         }
 
         internal NativeMinimapObjectMap(ScnSceneInfo scene, NavLayer[] layers, ScnObjectInfo[] authored,
@@ -141,60 +159,185 @@ namespace Pal3.Game.GameSystems.Minimap
         /// </summary>
         public bool Refresh()
         {
+            if (_disposed)
+                return false;
+            if (_pendingChanges != null)
+                Array.Clear(_pendingChanges, 0, _pendingChanges.Length);
+            _hasPendingChanges = false;
             bool changed = !_initialized;
             for (int i = 0; i < _snapshots.Length; i++)
-            {
-                _mutationWriter = i;
-                ObjectSnapshot next = _capture(i);
-                ObjectSnapshot previous = _snapshots[i];
-                bool geometryChanged = !_initialized || !SameGeometry(previous, next);
-                changed |= geometryChanged || previous.Active != next.Active ||
-                           previous.InteractionCount != next.InteractionCount ||
-                           previous.NonBlocking != next.NonBlocking;
-                _snapshots[i] = next;
-                if (!_initialized)
-                {
-                    ObjectSnapshot created = _createFromAuthored && _authoredRestore(i) ? CreateSnapshot(i) : next;
-                    _createdSnapshots[i] = created;
-                    Footprint initial = BuildFootprint(created);
-                    _footprints[i] = initial;
-                    WriteFootprint(initial, i, clear: false, created.Info);
-                    if (created.Info.LayerIndex < _layers.Length && _completeMapCreation?.Invoke(i) == true)
-                    {
-                        // A DLL5D2E..5D3D does Fill(false) before the live-byte
-                        // assignment. Re-sample that completed create state;
-                        // later Archive.OnLoad is free to restore any raw byte.
-                        ObjectSnapshot initialized = _capture(i);
-                        _snapshots[i] = initialized;
-                        ScnObjectInfo createdInfo = created.Info;
-                        createdInfo.IsNonBlocking = initialized.Info.IsNonBlocking;
-                        _createdSnapshots[i] = new ObjectSnapshot(createdInfo, created.Active, created.Position,
-                            created.Rotation, created.InteractionCount, initialized.NonBlocking, created.ModelPath,
-                            created.NativeType17);
-                    }
-                    _storedNativeRects[i] = initial.NativeRect is { } initialRect && (int)created.Info.Type == 54
-                        ? ClipNativeStoredRect(initialRect, created.Info.LayerIndex)
-                        : initial.NativeRect ?? created.Info.TileMapTriggerRect;
-                    continue;
-                }
-                if (!geometryChanged || (next.NativeType17 && (int)next.Info.GetParameterValue(2) is 1 or 2) || _placementModes[i] == PlacementMode.CommonSuppressed || _poseUpdateDepth[i] > 0)
-                    continue;
-                if (_placementModes[i] == PlacementMode.CommonOwned)
-                {
-                    ApplyCommonFill(i, previous, clear: true);
-                    ApplyCommonFill(i, next, clear: false);
-                }
-                else
-                {
-                    WriteFootprint(_footprints[i], i, clear: true, previous.Info);
-                    Footprint footprint = BuildFootprint(next);
-                    _footprints[i] = footprint;
-                    WriteFootprint(footprint, i, clear: false, next.Info);
-                    _storedNativeRects[i] = footprint.NativeRect ?? _storedNativeRects[i];
-                }
-            }
+                changed |= RefreshAllocation(i);
             _initialized = true;
             return changed;
+        }
+
+        // Queries synchronize actual changes, including multiple changes in one
+        // frame. An unchanged scene requires no captures or native Transform reads.
+        internal bool SyncPendingChanges()
+        {
+            if (_disposed)
+                return false;
+            if (_observedObjects == null)
+                return Refresh();
+            if (!_hasPendingChanges)
+                return false;
+            _hasPendingChanges = false;
+            bool changed = false;
+            for (int word = 0; word < _pendingChanges.Length; word++)
+            {
+                ulong pending = _pendingChanges[word];
+                _pendingChanges[word] = 0;
+                // Ascending allocation order preserves the full observer's
+                // last-writer behavior, independently of notification order.
+                for (int bit = 0; pending != 0; bit++, pending >>= 1)
+                    if ((pending & 1) != 0)
+                        changed |= RefreshAllocation((word << 6) + bit);
+            }
+            return changed;
+        }
+
+        private bool RefreshAllocation(int i)
+        {
+            _mutationWriter = i;
+            ObjectSnapshot next = _capture(i);
+            ObjectSnapshot previous = _snapshots[i];
+            bool geometryChanged = !_initialized || !SameGeometry(previous, next);
+            bool changed = geometryChanged || previous.Active != next.Active ||
+                       previous.InteractionCount != next.InteractionCount ||
+                       previous.NonBlocking != next.NonBlocking;
+            _snapshots[i] = next;
+            if (!_initialized)
+            {
+                ObjectSnapshot created = _createFromAuthored && _authoredRestore(i) ? CreateSnapshot(i) : next;
+                _createdSnapshots[i] = created;
+                Footprint initial = BuildFootprint(created);
+                _footprints[i] = initial;
+                WriteFootprint(initial, i, clear: false, created.Info);
+                if (created.Info.LayerIndex < _layers.Length && _completeMapCreation?.Invoke(i) == true)
+                {
+                    // A DLL5D2E..5D3D does Fill(false) before the live-byte
+                    // assignment. Re-sample that completed create state;
+                    // later Archive.OnLoad is free to restore any raw byte.
+                    ObjectSnapshot initialized = _capture(i);
+                    _snapshots[i] = initialized;
+                    ScnObjectInfo createdInfo = created.Info;
+                    createdInfo.IsNonBlocking = initialized.Info.IsNonBlocking;
+                    _createdSnapshots[i] = new ObjectSnapshot(createdInfo, created.Active, created.Position,
+                        created.Rotation, created.InteractionCount, initialized.NonBlocking, created.ModelPath,
+                        created.NativeType17);
+                }
+                _storedNativeRects[i] = initial.NativeRect is { } initialRect && (int)created.Info.Type == 54
+                    ? ClipNativeStoredRect(initialRect, created.Info.LayerIndex)
+                    : initial.NativeRect ?? created.Info.TileMapTriggerRect;
+                return changed;
+            }
+            if (!geometryChanged || (next.NativeType17 && (int)next.Info.GetParameterValue(2) is 1 or 2) || _placementModes[i] == PlacementMode.CommonSuppressed || _poseUpdateDepth[i] > 0)
+                return changed;
+            if (_placementModes[i] == PlacementMode.CommonOwned)
+            {
+                ApplyCommonFill(i, previous, clear: true);
+                ApplyCommonFill(i, next, clear: false);
+            }
+            else
+            {
+                WriteFootprint(_footprints[i], i, clear: true, previous.Info);
+                Footprint footprint = BuildFootprint(next);
+                _footprints[i] = footprint;
+                WriteFootprint(footprint, i, clear: false, next.Info);
+                _storedNativeRects[i] = footprint.NativeRect ?? _storedNativeRects[i];
+            }
+            return changed;
+        }
+
+        internal void TrackChanges(SceneObject[] objects, GameScene scene = null)
+        {
+            if (_observedObjects != null || _disposed || objects.Length != _snapshots.Length)
+                throw new InvalidOperationException("Invalid native ownership observer binding.");
+            _observedObjects = new SceneObject[objects.Length];
+            _changeHandlers = new Action[objects.Length];
+            _pendingChanges = new ulong[(objects.Length + 63) >> 6];
+            for (int i = 0; i < objects.Length; i++)
+                BindObservedAllocation(i, objects[i]);
+            _trackedScene = scene;
+            if (scene != null)
+                scene.NativeAllocationReplaced += ReplaceObservedAllocation;
+        }
+
+        private void ReplaceObservedAllocation(int index, SceneObject sceneObject)
+        {
+            if ((uint)index >= (uint)_observedObjects.Length)
+                return;
+            BindObservedAllocation(index, sceneObject);
+            MarkChanged(index);
+        }
+
+        private void BindObservedAllocation(int index, SceneObject sceneObject)
+        {
+            if ((uint)index >= (uint)_observedObjects.Length)
+                return;
+            if (_observedObjects[index] != null)
+                _observedObjects[index].NativeMapChanged -= _changeHandlers[index];
+            _observedObjects[index] = sceneObject;
+            _changeHandlers[index] ??= () => MarkChanged(index);
+            if (sceneObject != null)
+                sceneObject.NativeMapChanged += _changeHandlers[index];
+            ObservePolicy(index);
+        }
+
+        private void ObservePolicy(int index)
+        {
+            if (_observedObjects[index] is NativeThreePhaseObject { NativeProcess: { } process } &&
+                (_observedPolicies ??= new HashSet<NativeThreePhaseProcessState>()).Add(process))
+                process.PolicyChanged += OnPolicyChanged;
+        }
+
+        private void OnPolicyChanged()
+        {
+            for (int i = 0; i < _observedObjects.Length; i++)
+                if (_observedObjects[i] is NativeThreePhaseObject)
+                    MarkChanged(i);
+        }
+
+        private void MarkChanged(int index)
+        {
+            ObservePolicy(index);
+            _pendingChanges[index >> 6] |= 1UL << (index & 63);
+            _hasPendingChanges = true;
+        }
+
+        internal void AssertSynchronized()
+        {
+            SyncPendingChanges();
+            for (int i = 0; i < _snapshots.Length; i++)
+            {
+                ObjectSnapshot actual = _capture(i);
+                ObjectSnapshot observed = _snapshots[i];
+                if (!SameGeometry(observed, actual) || observed.Active != actual.Active ||
+                    observed.NonBlocking != actual.NonBlocking || observed.InteractionCount != actual.InteractionCount ||
+                    observed.NativeType17 != actual.NativeType17 || observed.Info.Type != actual.Info.Type ||
+                    observed.Info.Times != actual.Info.Times || observed.Info.IsNonBlocking != actual.Info.IsNonBlocking)
+                    throw new InvalidOperationException($"Native ownership observer missed allocation {i}, object {actual.Info.Id}.");
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            if (_trackedScene != null)
+                _trackedScene.NativeAllocationReplaced -= ReplaceObservedAllocation;
+            if (_observedObjects != null)
+                for (int i = 0; i < _observedObjects.Length; i++)
+                    if (_observedObjects[i] != null)
+                        _observedObjects[i].NativeMapChanged -= _changeHandlers[i];
+            if (_observedPolicies != null)
+            {
+                foreach (NativeThreePhaseProcessState process in _observedPolicies)
+                    process.PolicyChanged -= OnPolicyChanged;
+                _observedPolicies.Clear();
+            }
+            _trackedScene = null;
         }
 
         /// <summary>Matches the ordinary UpdateRect cyan override after NAV shading.</summary>

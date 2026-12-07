@@ -10,38 +10,27 @@ namespace Engine.Utilities
 
     public static class DisplayFrameRate
     {
-        private static readonly int[] SettingsLimits = { 30, 60, 90, 120, 240 };
+        private static readonly int[] SettingsLimits = { 30, 60, 90, 120 };
 
         public static double RefreshRate => ValidRefreshRate(Screen.currentResolution.refreshRateRatio.value);
 
-        private static int DeviceCap(bool handheld) => handheld ? 120 : 240;
+        // Offer the same caps even when the current display mode reports a lower rate.
+        public static int[] AvailableLimits() => (int[])SettingsLimits.Clone();
 
-        private static int NominalRefreshRate(double refreshRate) =>
-            Math.Max(1, (int)Math.Round(ValidRefreshRate(refreshRate)));
+        public static int DefaultLimit(bool handheld) => SettingsLimit(-1, handheld);
 
-        public static int[] AvailableLimits(double refreshRate, bool handheld)
-        {
-            // Treat nominal 59.94/119.88 Hz modes as 60/120 Hz settings.
-            int maximum = Math.Min(NominalRefreshRate(refreshRate), DeviceCap(handheld));
-            return Array.FindAll(SettingsLimits, limit => limit <= maximum);
-        }
-
-        public static int DefaultLimit(double refreshRate, bool handheld) =>
-            DeviceLimit(-1, refreshRate, handheld);
-
-        public static int DeviceLimit(int requested, double refreshRate, bool handheld)
+        public static int SettingsLimit(int requested, bool handheld)
         {
             int target = requested > 0 ? requested : handheld ? 60 : 120;
-            int ceiling = Math.Min(target, Math.Min(NominalRefreshRate(refreshRate), DeviceCap(handheld)));
             for (int i = SettingsLimits.Length - 1; i >= 0; i--)
             {
-                if (SettingsLimits[i] <= ceiling)
+                if (SettingsLimits[i] <= target)
                 {
                     return SettingsLimits[i];
                 }
             }
 
-            return Math.Max(1, ceiling);
+            return target;
         }
 
         public static double ValidRefreshRate(double refreshRate) =>

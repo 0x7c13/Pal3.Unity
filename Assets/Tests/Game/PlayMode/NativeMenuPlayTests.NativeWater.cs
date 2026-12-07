@@ -132,7 +132,9 @@ namespace Pal3.Game.Tests
             // Controlled process/Times inputs on the same real hidden water;
             // the actual124 adapter and motion terminal must own the wrap.
             counter.Restore(int.MaxValue);
-            water.ObjectInfo.Times = 1;
+            var updatedInfo = water.ObjectInfo;
+            updatedInfo.Times = 1;
+            water.ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
             Assert.That(water.NativeInteractionState, Is.EqualTo(1));
             Assert.That(water.HasNativeWaterMotion, Is.True);

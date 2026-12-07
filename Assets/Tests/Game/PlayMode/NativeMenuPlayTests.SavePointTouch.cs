@@ -359,20 +359,30 @@ namespace Pal3.Game.Tests
             byte layer = point.ObjectInfo.LayerIndex;
             try
             {
-                point.ObjectInfo.Times = 0;
+                var updatedInfo = point.ObjectInfo;
+                updatedInfo.Times = 0;
+                point.ObjectInfo = updatedInfo;
                 object[] selection = { null };
                 Call(gameplay, "TrySelectNearbyTouchSavingPoint", selection);
                 Assert.That(selection[0], Is.Not.SameAs(point));
-                point.ObjectInfo.Times = times;
-                point.ObjectInfo.LayerIndex = (byte)(layer + 1);
+                var updatedInfo2 = point.ObjectInfo;
+                updatedInfo2.Times = times;
+                point.ObjectInfo = updatedInfo2;
+                var updatedInfo3 = point.ObjectInfo;
+                updatedInfo3.LayerIndex = (byte)(layer + 1);
+                point.ObjectInfo = updatedInfo3;
                 selection = new object[] { null };
                 Call(gameplay, "TrySelectNearbyTouchSavingPoint", selection);
                 Assert.That(selection[0], Is.Not.SameAs(point));
             }
             finally
             {
-                point.ObjectInfo.Times = times;
-                point.ObjectInfo.LayerIndex = layer;
+                var updatedInfo4 = point.ObjectInfo;
+                updatedInfo4.Times = times;
+                point.ObjectInfo = updatedInfo4;
+                var updatedInfo5 = point.ObjectInfo;
+                updatedInfo5.LayerIndex = layer;
+                point.ObjectInfo = updatedInfo5;
             }
             var tiles = scene.GetTilemap().GetLayer(layer).Tiles;
             Assert.That(BlockSavingPointApproachRegion(scene, point, player.Transform.Position, out var original, out _), Is.True);

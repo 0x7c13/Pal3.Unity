@@ -252,7 +252,9 @@ namespace Pal3.Game.Tests
                 new SceneObjectStateOverride { ChestState = 3 });
             Assert.That(fixture.Scene.TryGetScriptChestState("b", 4, out state), Is.True);
             Assert.That(state, Is.EqualTo((byte)3));
-            live.ObjectInfo.Type = SceneObjectType.General;
+            var updatedInfo = live.ObjectInfo;
+            updatedInfo.Type = SceneObjectType.General;
+            live.ObjectInfo = updatedInfo;
             Assert.That(fixture.Scene.TryGetScriptChestState("b", 4, out _), Is.False);
             fixture.States.NativeArchiveQueries.Publish("q09", "b", new[] { Marker(41, 255) });
             Assert.That(fixture.Scene.TryGetScriptChestState("b", 4, out state), Is.True);
@@ -268,7 +270,9 @@ namespace Pal3.Game.Tests
             using var fixture = new QueryScene();
             fixture.Add(new GeneralSceneObject(Info(1, 0, 7), fixture.Info));
             var water = new WaterSurfaceObject(Info(2, 53, 8), fixture.Info);
-            water.ObjectInfo.GameBoxPosition.Y = 123.25f;
+            var updatedInfo = water.ObjectInfo;
+            updatedInfo.GameBoxPosition.Y = 123.25f;
+            water.ObjectInfo = updatedInfo;
             water.BindLegacyWaterCheckpoint(fixture.Scene);
             fixture.Add(water);
             fixture.States.NativeArchiveQueries.Restore(null);
@@ -282,7 +286,9 @@ namespace Pal3.Game.Tests
             Assert.That(row.LegacyChestCheckpoint, Is.False);
             Assert.That(row.ObjectInfo.Value.GameBoxPosition.Y, Is.EqualTo(123.25f));
             Assert.That(row.IsValid(), Is.True);
-            water.ObjectInfo.GameBoxPosition.Y = 999f;
+            var updatedInfo2 = water.ObjectInfo;
+            updatedInfo2.GameBoxPosition.Y = 999f;
+            water.ObjectInfo = updatedInfo2;
             fixture.States.NativeArchiveQueries.Publish(sample.City, sample.Room, sample.Records);
             NativeArchiveQuerySnapshot roundTrip = JsonConvert.DeserializeObject<NativeArchiveQuerySnapshot>(
                 JsonConvert.SerializeObject(fixture.States.NativeArchiveQueries.Capture()));

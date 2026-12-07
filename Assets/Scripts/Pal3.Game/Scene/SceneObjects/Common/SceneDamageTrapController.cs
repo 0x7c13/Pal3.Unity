@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -148,7 +148,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             if (_owner.ObjectInfo.Type == SceneObjectType.ColdWeapon)
             {
                 if (_owner.ObjectInfo.Parameters[0] == 0)
-                    ((UnityEngine.Transform)_pose.NativeObject).rotation = _rotation * Quaternion.AngleAxis(-24f * Mathf.Sin(_elapsed), Vector3.forward);
+                    _pose.Rotation = _rotation * Quaternion.AngleAxis(-24f * Mathf.Sin(_elapsed), Vector3.forward);
                 else if (_owner.ObjectInfo.SwitchState != 0)
                 {
                     float height = _owner.ObjectInfo.Parameters[1] / 20f;

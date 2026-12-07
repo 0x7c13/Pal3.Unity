@@ -51,7 +51,9 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             // Native Create initializes these model types as blocking. The
             // SCN cango byte is replaced before any saved record is copied.
-            ObjectInfo.IsNonBlocking = 0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = 0;
+            ObjectInfo = updatedInfo;
         }
 
         private static ScnObjectInfo CloneParameters(ScnObjectInfo info)
@@ -65,6 +67,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             NativeProcess = process;
             _allocationOrdinal = allocationOrdinal;
+            NotifyNativeMapChanged();
         }
 
         internal void PrepareNativeThreePhase(GameResourceProvider resources)
@@ -88,7 +91,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 return;
             _record = state.NativeThreePhaseRecord.Copy();
             ScriptMovementSpecialState = state.ScriptMovementSpecialState ?? 0;
-            ObjectInfo.IsNonBlocking = _record.NonBlocking;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = _record.NonBlocking;
+            ObjectInfo = updatedInfo;
         }
 
         internal void PersistNativeThreePhaseState()
@@ -109,7 +114,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 position.Y = value;
             else
                 position.Z = value;
-            ObjectInfo.GameBoxPosition = position;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxPosition = position;
+            ObjectInfo = updatedInfo;
             SetRuntimeMovementPosition(position.ToUnityPosition());
         }
 
@@ -117,16 +124,20 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             // The SCN arrays are shared references even though Info is a struct.
             // This instance already owns clones; never mutate the resource cache.
-            ObjectInfo.RawParameters ??= ObjectInfo.Parameters.Select(value => (float)value).ToArray();
-            float value = axis == 0 ? ObjectInfo.GameBoxPosition.X : axis == 1 ?
-                ObjectInfo.GameBoxPosition.Y : ObjectInfo.GameBoxPosition.Z;
-            ObjectInfo.RawParameters[axis] = value;
-            ObjectInfo.Parameters[axis] = (int)MathF.Round(value);
+            var updatedInfo = ObjectInfo;
+            updatedInfo.RawParameters ??= ObjectInfo.Parameters.Select(value => (float)value).ToArray();
+            float value = axis == 0 ? updatedInfo.GameBoxPosition.X : axis == 1 ?
+                updatedInfo.GameBoxPosition.Y : updatedInfo.GameBoxPosition.Z;
+            updatedInfo.RawParameters[axis] = value;
+            updatedInfo.Parameters[axis] = (int)MathF.Round(value);
+            ObjectInfo = updatedInfo;
         }
 
         internal void SetNativeZRotation(float value)
         {
-            ObjectInfo.GameBoxZRotation = value;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxZRotation = value;
+            ObjectInfo = updatedInfo;
             SynchronizeNativeRuntimeRotation();
             PersistNativeThreePhaseState();
         }

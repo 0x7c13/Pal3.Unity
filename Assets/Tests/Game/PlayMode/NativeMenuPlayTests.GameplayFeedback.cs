@@ -326,11 +326,15 @@ namespace Pal3.Game.Tests
             Assert.That(treasure.GetPolyModelRenderer(), Is.Null);
             Assert.That(treasure.IsDirectlyInteractable(0), Is.True);
             byte attempts = treasure.ObjectInfo.Times;
-            treasure.ObjectInfo.Times = 1;
+            var updatedInfo = treasure.ObjectInfo;
+            updatedInfo.Times = 1;
+            treasure.ObjectInfo = updatedInfo;
             Assert.That(treasure.IsAvailableHiddenTreasure, Is.True);
             Assert.That(treasure.IsAvailableHiddenTreasure, Is.True);
             Assert.That(treasure.ObjectInfo.Times, Is.EqualTo(1), "Seeking eligibility must never consume a pickup attempt.");
-            treasure.ObjectInfo.Times = attempts;
+            var updatedInfo2 = treasure.ObjectInfo;
+            updatedInfo2.Times = attempts;
+            treasure.ObjectInfo = updatedInfo2;
             Pal3.Instance.Execute(new InventoryAddItemCommand(treasure.ObjectInfo.Parameters[0], 1));
             Assert.That(treasure.IsDirectlyInteractable(0), Is.False);
             Assert.That(treasure.IsAvailableHiddenTreasure, Is.False, "Seeking Mouse must not point at an antique already owned.");

@@ -546,7 +546,8 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_battleManager =
                 new BattleManager(_gameResourceProvider, _sceneManager, _audioManager, _gameSettings, _gameStateManager,
-                    new BattleProgress(_teamManager, _playerProgressManager, _inventoryManager, _favorManager))
+                    new BattleProgress(_teamManager, _playerProgressManager, _inventoryManager, _favorManager),
+                    ServiceLocator.Instance.Get<BattleStartupCache>())
             );
 
             ServiceLocator.Instance.Register(_battleCoordinator =

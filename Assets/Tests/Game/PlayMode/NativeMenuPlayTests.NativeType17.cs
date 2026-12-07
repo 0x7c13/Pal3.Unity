@@ -998,11 +998,15 @@ namespace Pal3.Game.Tests
             try
             {
                 byte times = target.ObjectInfo.Times;
-                target.ObjectInfo.Times = 0;
+                var updatedInfo = target.ObjectInfo;
+                updatedInfo.Times = 0;
+                target.ObjectInfo = updatedInfo;
                 Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
                 Assert.That(target.HasPendingScriptMovement, Is.False);
                 Assert.That(Native17Own1602Instances(), Is.Zero, "A rejected interaction cannot publish its own script.");
-                target.ObjectInfo.Times = times;
+                var updatedInfo2 = target.ObjectInfo;
+                updatedInfo2.Times = times;
+                target.ObjectInfo = updatedInfo2;
                 Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
                 Assert.That(target.HasPendingScriptMovement, Is.True);
                 Assert.That(Native17Own1602Instances(), Is.EqualTo(1), "The successful native tail submits exactly one real1602 runner.");

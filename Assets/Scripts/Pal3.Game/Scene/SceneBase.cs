@@ -48,6 +48,8 @@ namespace Pal3.Game.Scene
 
         // Native Scene.dc is an allocation sequence, not an ID-keyed set.
         // Keep the dictionary as the existing first-owner command index.
+        internal event Action<int, SceneObject> NativeAllocationReplaced;
+
         protected readonly List<SceneObject> SceneObjectAllocations = new();
         protected readonly Dictionary<int, SceneObject> SceneObjects = new();
         protected readonly Dictionary<int, GameActor> Actors = new();
@@ -288,6 +290,7 @@ namespace Pal3.Game.Scene
             SceneObjects.Clear();
             foreach (SceneObject item in SceneObjectAllocations)
                 SceneObjects.TryAdd(item.ObjectInfo.Id, item);
+            NativeAllocationReplaced?.Invoke(index, replacement);
             return true;
         }
 

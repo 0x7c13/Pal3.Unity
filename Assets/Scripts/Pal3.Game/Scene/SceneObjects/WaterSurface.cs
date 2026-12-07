@@ -77,7 +77,9 @@ namespace Pal3.Game.Scene.SceneObjects
             float height = (float)(ObjectInfo.GetParameterValue(0) < 0f
                 ? (double)ObjectInfo.GameBoxPosition.Y - offset
                 : (double)ObjectInfo.GameBoxPosition.Y + offset);
-            ObjectInfo.GameBoxPosition.Y = height;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxPosition.Y = height;
+            ObjectInfo = updatedInfo;
             SetRuntimeMovementPosition(ObjectInfo.GameBoxPosition.ToUnityPosition());
         }
 
@@ -204,7 +206,9 @@ namespace Pal3.Game.Scene.SceneObjects
             _process.RequireValue();
             GameBoxVector3 position = ObjectInfo.GameBoxPosition;
             bool finished = _motion.Advance(ref position, objectDelta);
-            ObjectInfo.GameBoxPosition = position;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxPosition = position;
+            ObjectInfo = updatedInfo;
             SetRuntimeMovementPosition(position.ToUnityPosition());
             if (finished)
             {

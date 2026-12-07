@@ -21,6 +21,7 @@ namespace Engine.DataLoader
         public int MipCount => _image.MipCount;
         public TextureDataFormat Format => _image.HasAlphaChannel ? TextureDataFormat.Bc2 : TextureDataFormat.Bc1;
         public bool HasTransparency => _image.HasTransparency;
+        public bool IsFullyOpaque => _image.IsFullyOpaque;
 
         public ArraySegment<byte> GetMipData(int mip)
         {

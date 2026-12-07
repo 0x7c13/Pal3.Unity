@@ -25,12 +25,17 @@ namespace Pal3.BattleEditor
             BattleMagicSwordSnapshot cultivation = scenario.Variant == "PAL3"
                 ? (scenario.Participants.FirstOrDefault(actor => actor.Side == BattleSide.Ally && BattleData.PlayerIdentity(actor.ActorId) == 0)?.MagicSword
                     ?? new BattleMagicSword()).Capture() : null;
+            BattleDefinitions common = data.CommonDefinitions;
             return new BattleDefinitions(scenario.Variant, data.Fingerprint,
-                data.Database.SkillOrder.Where(id => id > 0).Select(id => Skill(data.Database.SkillInfos[id])),
-                data.Database.GameItemInfos.Values.Where(item => item.Id > 0).Select(Item),
-                scenario.Participants.Select(actor => Actor(data, actor, scenario.Variant, cultivation)),
-                data.Database.ComboSkillOrder.Select(id => Combo(data.Database.ComboSkillInfos[id])));
+                common.SkillsInOriginalOrder, common.Items.Values,
+                scenario.Participants.Select(actor => Actor(data, actor, scenario.Variant, cultivation)), common.Combos);
         }
+
+        internal static BattleDefinitions BuildCommon(BattleData data) => new(BattleData.Variant, data.Fingerprint,
+            data.Database.SkillOrder.Where(id => id > 0).Select(id => Skill(data.Database.SkillInfos[id])),
+            data.Database.GameItemInfos.Values.Where(item => item.Id > 0).Select(Item),
+            Array.Empty<BattleActorDefinition>(),
+            data.Database.ComboSkillOrder.Select(id => Combo(data.Database.ComboSkillInfos[id])));
 
         private static BattleComboDefinition Combo(ComboSkillInfo combo) => new(combo.Name,
             new BattleComboRequirement(checked((int)combo.Id), checked((int)combo.SkillId),

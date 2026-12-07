@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -77,7 +77,12 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 // Gravity switch can only be activated once, but there is one in PAL3 M24-3
                 // scene that can be activated multiple times, we should fix it here.
-                if (ObjectInfo.Times == INFINITE_TIMES_COUNT) ObjectInfo.Times = 1;
+                if (ObjectInfo.Times == INFINITE_TIMES_COUNT)
+                {
+                    var updatedInfo = ObjectInfo;
+                    updatedInfo.Times = 1;
+                    ObjectInfo = updatedInfo;
+                }
 
                 if (!IsInteractableBasedOnTimesCount()) return;
                 RequestForInteraction();

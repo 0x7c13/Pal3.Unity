@@ -30,7 +30,11 @@ namespace Pal3.Game.Scene.SceneObjects
         internal void RestoreNativePaperweightState(SceneObjectStateOverride state)
         {
             if (state?.IsActivated is { } active)
-                ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            {
+                var updatedInfo = ObjectInfo;
+                updatedInfo.InitActive = active ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo;
+            }
             // Active is checkpoint state. The selected group-role bit is not.
             // ScriptActivated is left exactly as the record copy supplied it.
         }

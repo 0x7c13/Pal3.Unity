@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -32,9 +32,16 @@ namespace Pal3.Game.Scene.SceneObjects
         private StandingPlatformController _platformController;
         private SceneObjectMeshCollider _meshCollider;
 
+        private bool _runtimeNonBlocking;
+
         internal bool RuntimeNonBlocking
         {
-            get; set;
+            get => _runtimeNonBlocking;
+            set
+            {
+                _runtimeNonBlocking = value;
+                NotifyNativeMapChanged();
+            }
         }
 
         private void MarkNonBlocking()
@@ -49,7 +56,9 @@ namespace Pal3.Game.Scene.SceneObjects
 #if PAL3
             RuntimeNonBlocking = objectInfo.Parameters[3] != 0;
 #elif PAL3A
-            ObjectInfo.IsNonBlocking = unchecked((byte)(int)objectInfo.GetParameterValue(3));
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = unchecked((byte)(int)objectInfo.GetParameterValue(3));
+            ObjectInfo = updatedInfo;
             RuntimeNonBlocking = ObjectInfo.IsNonBlocking != 0;
 #endif
         }
@@ -117,7 +126,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (oldLayer != newLayer)
                 {
                     ownership?.TransferNativeObjectLayer(scene, carried.ObjectInfo.Id, oldLayer, newLayer, oldLayer);
-                    carried.ObjectInfo.LayerIndex = (byte)newLayer;
+                    var updatedInfo = carried.ObjectInfo;
+                    updatedInfo.LayerIndex = (byte)newLayer;
+                    carried.ObjectInfo = updatedInfo;
                     Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName, SceneInfo.SceneName,
                         carried.ObjectInfo.Id, (byte)newLayer));
                 }

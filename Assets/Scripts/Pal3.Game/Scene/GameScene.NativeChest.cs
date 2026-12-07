@@ -20,7 +20,9 @@ namespace Pal3.Game.Scene
         {
             if (!ContainsNativeAllocation(item))
                 return;
-            item.ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            var updatedInfo = item.ObjectInfo;
+            updatedInfo.InitActive = active ? (byte)1 : (byte)0;
+            item.ObjectInfo = updatedInfo;
             if (active)
                 ActivateSceneObjectAllocation(item, restoreRuntimePose: true);
             else

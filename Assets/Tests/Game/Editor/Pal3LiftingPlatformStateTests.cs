@@ -40,9 +40,13 @@ namespace Pal3.Game.Tests
                 MethodInfo endpoint = typeof(LiftingPlatformObject).GetMethod("MarkNonBlocking",
                     BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.That(endpoint, Is.Not.Null);
-                platform.ObjectInfo.SwitchState = 1;
+                var updatedInfo = platform.ObjectInfo;
+                updatedInfo.SwitchState = 1;
+                platform.ObjectInfo = updatedInfo;
                 endpoint.Invoke(platform, null);
-                platform.ObjectInfo.SwitchState = 0;
+                var updatedInfo2 = platform.ObjectInfo;
+                updatedInfo2.SwitchState = 0;
+                platform.ObjectInfo = updatedInfo2;
                 endpoint.Invoke(platform, null);
                 Assert.That(platform.RuntimeNonBlocking, Is.True);
                 Assert.That(state.TryGetSceneObjectStateOverride("m01", "1", 3, out var saved), Is.True);

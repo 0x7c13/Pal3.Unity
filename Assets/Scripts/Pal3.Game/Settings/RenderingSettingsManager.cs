@@ -87,7 +87,7 @@ namespace Pal3.Game.Settings
         private void ApplyFrameRateLimit()
         {
             double refresh = DisplayFrameRate.RefreshRate;
-            int requested = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate, refresh, UnityEngineUtility.IsHandheldDevice());
+            int requested = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
             int vSync = DisplayFrameRate.VSyncForLimit(_gameSettings.VSyncCount, requested, refresh);
             if (QualitySettings.vSyncCount != vSync)
                 QualitySettings.vSyncCount = vSync;

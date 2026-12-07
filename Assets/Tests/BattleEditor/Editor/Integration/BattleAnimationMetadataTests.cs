@@ -17,6 +17,16 @@ namespace Pal3.BattleEditor.Tests
     public sealed class BattleAnimationMetadataTests
     {
         [Test]
+        public void AutomaticMv3RegistrationHasOnlyTheFullGeometryReader()
+        {
+            Type service = typeof(Core.DataReader.IFileReader<Mv3File>);
+            Type[] readers = typeof(Mv3FileReader).Assembly.GetTypes()
+                .Where(type => !type.IsAbstract && service.IsAssignableFrom(type)).ToArray();
+            Assert.That(readers, Is.EqualTo(new[] { typeof(Mv3FileReader) }),
+                "The first reflected reader wins registration, so metadata readers must not share this service key.");
+        }
+
+        [Test]
         public void MetadataOwnsItsMarkersAndAggregatesTheOriginalMeshBounds()
         {
             var events = new[] { new Mv3AnimationEvent { Name = "work", GameBoxTick = 123 } };
@@ -44,6 +54,51 @@ namespace Pal3.BattleEditor.Tests
             var source = new Mv3File(0, Array.Empty<Mv3AnimationEvent>(), Array.Empty<Mv3TagNode>(),
                 Array.Empty<Mv3Mesh>(), Array.Empty<GameBoxMaterial>());
             Assert.That(new BattleAnimationMetadata(source).HasBounds, Is.False);
+        }
+
+        [Test, Category("LocalGameData")]
+        public void BattleEffectDefinitionsAreReusedOnlyWithinTheirLiveDataOwner()
+        {
+            string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
+            if (!Directory.Exists(root))
+                Assert.Ignore("Original local data unavailable.");
+            using var first = new BattleData(root, 936);
+            using var second = new BattleData(root, 936);
+            var definitions = first.EffectDefinitions;
+            Assert.That(first.EffectDefinitions, Is.SameAs(definitions));
+            Assert.That(second.EffectDefinitions, Is.Not.SameAs(definitions));
+            using var resources = new Game.Effect.Runtime.EffectResources(first.Resources.FileSystem, 936, definitions);
+            Assert.That(resources.Definitions, Is.SameAs(definitions));
+            Assert.That(resources.GameVariant, Is.EqualTo(BattleData.Variant));
+            first.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => _ = first.EffectDefinitions);
+        }
+
+        [Test, Category("LocalGameData")]
+        public void MetadataReaderMatchesFullReaderAcrossOriginalAnimations()
+        {
+            string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
+            if (!Directory.Exists(root))
+                Assert.Ignore("Original local data unavailable.");
+            using var data = new BattleData(root, 936);
+            var entries = data.Resources.Entries.Where(entry => entry.Extension == ".mv3").OrderBy(entry => entry.Path).ToArray();
+            int count = Math.Min(48, entries.Length);
+            for (int i = 0; i < count; i++)
+            {
+                byte[] bytes = data.Bytes(entries[i * entries.Length / count].Path);
+                Mv3File full = ((Core.DataReader.IFileReader<Mv3File>)new Mv3FileReader()).Read(bytes, 936);
+                Mv3File compact = new Mv3MetadataReader().Read(bytes, 936);
+                var expected = new BattleAnimationMetadata(full);
+                var actual = new BattleAnimationMetadata(compact);
+                Assert.That(actual.TotalGameBoxTicks, Is.EqualTo(expected.TotalGameBoxTicks));
+                Assert.That(actual.HasBounds, Is.EqualTo(expected.HasBounds));
+                Assert.That((actual.MinimumZ, actual.MaximumZ), Is.EqualTo((expected.MinimumZ, expected.MaximumZ)));
+                Assert.That(actual.AnimationEvents.Select(marker => (marker.Name, marker.GameBoxTick)),
+                    Is.EqualTo(expected.AnimationEvents.Select(marker => (marker.Name, marker.GameBoxTick))));
+                Assert.That(compact.Meshes.All(mesh => mesh.KeyFrames == null), Is.True);
+                byte[] truncated = bytes.Take(bytes.Length / 2).ToArray();
+                Assert.Catch(() => new Mv3MetadataReader().Read(truncated, 936));
+            }
         }
 
         [Test, Category("LocalGameData")]

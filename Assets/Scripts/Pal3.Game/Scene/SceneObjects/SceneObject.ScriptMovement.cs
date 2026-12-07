@@ -80,7 +80,9 @@ namespace Pal3.Game.Scene.SceneObjects
             _scriptMovement ??= new NativeObjectMovementQueue(() => ScriptMovementPosition, position =>
             {
                 SetRuntimeMovementPosition(position);
-                ObjectInfo.GameBoxPosition = position.ToGameBoxPosition();
+                var updatedInfo = ObjectInfo;
+                updatedInfo.GameBoxPosition = position.ToGameBoxPosition();
+                ObjectInfo = updatedInfo;
                 _scriptMovementPersist?.Invoke(position);
             }, clear => _scriptMovementFill?.Invoke(clear),
                 () => (this as StaticOrAnimatedObject)?.EnterNativeType17Animation(),

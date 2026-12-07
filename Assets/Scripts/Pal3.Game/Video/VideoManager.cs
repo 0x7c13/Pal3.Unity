@@ -20,6 +20,7 @@ namespace Pal3.Game.Video
     using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.UI;
     using UnityEngine.Video;
 
     public sealed class VideoManager : IDisposable,
@@ -34,6 +35,11 @@ namespace Pal3.Game.Video
             internal VideoPlayer Player;
             internal BinkVideoPlayer BinkPlayer;
             internal RenderTexture BinkTargetTexture;
+            internal RawImage Image;
+            internal Texture PreviousTexture;
+            internal AspectRatioFitter Fitter;
+            internal float PreviousAspect;
+            internal AspectRatioFitter.AspectMode PreviousAspectMode;
             internal Coroutine Routine;
             internal VideoPlayer.EventHandler Completed;
             internal VideoPlayer.ErrorEventHandler Failed;
@@ -50,6 +56,7 @@ namespace Pal3.Game.Video
         private readonly PlayerInputActions _inputActions;
         private readonly VideoPlayer _videoPlayerTemplate;
         private readonly Canvas _videoPlayerUI;
+        private readonly GameObject _videoBackground;
         private readonly Action<string> _onPlay;
         private readonly Func<string, string> _defaultVideoPathResolver;
         private VideoPlayer _videoPlayer;
@@ -67,6 +74,8 @@ namespace Pal3.Game.Video
             get; set;
         } = 30f;
 
+        internal bool AudioPlaybackEnabled { get; set; } = true;
+
         public VideoManager(GameResourceProvider resourceProvider,
             GameStateManager gameStateManager,
             PlayerInputActions inputActions,
@@ -83,6 +92,21 @@ namespace Pal3.Game.Video
             _defaultVideoPathResolver = _resourceProvider.GetVideoFilePath;
             VideoPathResolver = _defaultVideoPathResolver;
             _videoPlayerUI.enabled = false;
+            _videoBackground = new GameObject("Video black background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image))
+            {
+                hideFlags = HideFlags.DontSave,
+                layer = _videoPlayerUI.gameObject.layer
+            };
+            var backgroundRect = (RectTransform)_videoBackground.transform;
+            backgroundRect.SetParent(_videoPlayerUI.transform, false);
+            backgroundRect.SetAsFirstSibling();
+            backgroundRect.anchorMin = Vector2.zero;
+            backgroundRect.anchorMax = Vector2.one;
+            backgroundRect.offsetMin = Vector2.zero;
+            backgroundRect.offsetMax = Vector2.zero;
+            var backgroundImage = _videoBackground.GetComponent<Image>();
+            backgroundImage.color = Color.black;
+            backgroundImage.raycastTarget = false;
             _videoPlayerTemplate.Stop();
             _videoPlayerTemplate.playOnAwake = false;
             _videoPlayerTemplate.enabled = false;
@@ -98,6 +122,8 @@ namespace Pal3.Game.Video
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.VideoPlaying.SkipVideo.performed -= SkipVideoPerformed;
             Finish(_playback, restoreState: false);
+            if (_videoBackground != null)
+                UnityEngine.Object.Destroy(_videoBackground);
         }
 
         private bool Owns(Playback playback) => playback != null && !_disposed && ReferenceEquals(playback, _playback) &&
@@ -185,15 +211,29 @@ namespace Pal3.Game.Video
 
         private void StartBinkPlayback(Playback playback, Stream binkStream)
         {
-            RenderTexture targetTexture = _videoPlayerTemplate.targetTexture;
-            if (targetTexture != null && !targetTexture.IsCreated())
-                targetTexture.Create();
+            try
+            {
+                StartOwnedBinkPlayback(playback, binkStream);
+            }
+            catch
+            {
+                binkStream.Dispose();
+                throw;
+            }
+        }
+
+        private void StartOwnedBinkPlayback(Playback playback, Stream binkStream)
+        {
+            RenderTexture templateTexture = _videoPlayerTemplate.targetTexture;
+            if (templateTexture == null)
+                throw new InvalidOperationException("The video display has no target texture.");
+            var targetTexture = new RenderTexture(templateTexture.descriptor) { name = "Owned Bink video", hideFlags = HideFlags.DontSave };
+            playback.BinkTargetTexture = targetTexture;
 
             var host = new GameObject("Owned bink playback");
             host.transform.SetParent(_videoPlayerTemplate.transform.parent, false);
             BinkVideoPlayer binkPlayer = host.AddComponent<BinkVideoPlayer>();
             playback.BinkPlayer = binkPlayer;
-            playback.BinkTargetTexture = targetTexture;
             playback.Started = true;
 
             if (Owns(playback))
@@ -208,7 +248,39 @@ namespace Pal3.Game.Video
                     if (Owns(playback))
                         Finish(playback, restoreState: true);
                 },
-                onError: exception => Fail(playback, exception.Message));
+                onError: exception => Fail(playback, exception.Message),
+                onVideoSize: (width, height) =>
+                {
+                    if (targetTexture.IsCreated())
+                        targetTexture.Release();
+                    targetTexture.width = width;
+                    targetTexture.height = height;
+                    targetTexture.Create();
+                    if (playback.Image == null)
+                    {
+                        foreach (RawImage image in _videoPlayerUI.GetComponentsInChildren<RawImage>(true))
+                        {
+                            if (image.texture != templateTexture)
+                                continue;
+                            playback.Image = image;
+                            playback.PreviousTexture = image.texture;
+                            image.texture = targetTexture;
+                            playback.Fitter = image.GetComponent<AspectRatioFitter>();
+                            if (playback.Fitter != null)
+                            {
+                                playback.PreviousAspect = playback.Fitter.aspectRatio;
+                                playback.PreviousAspectMode = playback.Fitter.aspectMode;
+                            }
+                            break;
+                        }
+                    }
+                    if (playback.Fitter != null)
+                    {
+                        playback.Fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                        playback.Fitter.aspectRatio = (float)width / height;
+                    }
+                },
+                audioEnabled: AudioPlaybackEnabled);
         }
 
         private void Finish(Playback playback, bool restoreState, bool stopRoutine = true)
@@ -221,6 +293,13 @@ namespace Pal3.Game.Video
             _videoPlayer = _videoPlayerTemplate;
             if (_videoPlayerUI != null)
                 _videoPlayerUI.enabled = false;
+            if (playback.Image != null)
+                playback.Image.texture = playback.PreviousTexture;
+            if (playback.Fitter != null)
+            {
+                playback.Fitter.aspectRatio = playback.PreviousAspect;
+                playback.Fitter.aspectMode = playback.PreviousAspectMode;
+            }
             playback.Waiter.CancelWait();
             if (stopRoutine && playback.Routine != null && Pal3.Instance != null)
                 Pal3.Instance.StopCoroutine(playback.Routine);
@@ -228,7 +307,6 @@ namespace Pal3.Game.Video
             BinkVideoPlayer binkPlayer = playback.BinkPlayer;
             if (binkPlayer != null)
             {
-                RenderTexture binkTexture = playback.BinkTargetTexture;
                 try
                 {
                     binkPlayer.Stop();
@@ -240,9 +318,14 @@ namespace Pal3.Game.Video
                 finally
                 {
                     UnityEngine.Object.Destroy(binkPlayer.gameObject);
-                    if (binkTexture != null)
-                        binkTexture.Release();
                 }
+            }
+            RenderTexture binkTexture = playback.BinkTargetTexture;
+            playback.BinkTargetTexture = null;
+            if (binkTexture != null)
+            {
+                binkTexture.Release();
+                UnityEngine.Object.Destroy(binkTexture);
             }
             VideoPlayer player = playback.Player;
             if (player != null)

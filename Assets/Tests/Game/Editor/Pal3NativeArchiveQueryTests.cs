@@ -86,15 +86,21 @@ namespace Pal3.Game.Tests
             using var fixture = new SceneData(Info(0, 26, 0), Info(0, 41, 7), Info(5, 25, 4));
             fixture.States.NativeArchiveQueries.Restore(null);
             SceneObject flagged = fixture.Scene.GetSceneObject(5);
-            flagged.ObjectInfo.ScriptActivated = 0x80000000u;
-            flagged.ObjectInfo.SwitchState = 11;
+            var updatedInfo = flagged.ObjectInfo;
+            updatedInfo.ScriptActivated = 0x80000000u;
+            flagged.ObjectInfo = updatedInfo;
+            var updatedInfo2 = flagged.ObjectInfo;
+            updatedInfo2.SwitchState = 11;
+            flagged.ObjectInfo = updatedInfo2;
             NativeArchiveQueryScene captured = fixture.Scene.CaptureNativeArchiveQueryScene();
             CollectionAssert.AreEqual(new byte[] { 0, 0, 5 }, captured.Records.Select(record => record.Id));
             CollectionAssert.AreEqual(new byte[] { 0, 7, 11 }, captured.Records.Select(record => record.Switch));
             Assert.That(captured.Records.All(record => record.SubState == null), Is.True);
             Assert.That(fixture.States.NativeArchiveQueries.Lookup("m04", "1", 0).Status,
                 Is.EqualTo(NativeArchiveQueryStatus.Unknown), "Sampling alone does not publish.");
-            flagged.ObjectInfo.ScriptActivated = 0;
+            var updatedInfo3 = flagged.ObjectInfo;
+            updatedInfo3.ScriptActivated = 0;
+            flagged.ObjectInfo = updatedInfo3;
             Assert.That(fixture.Scene.CaptureNativeArchiveQueryScene().Records.Count, Is.EqualTo(2));
             fixture.States.NativeArchiveQueries.Publish(captured.City, captured.Room, captured.Records);
             Assert.That(fixture.States.NativeArchiveQueries.Lookup("m04", "1", 0).Record.Switch, Is.Zero);

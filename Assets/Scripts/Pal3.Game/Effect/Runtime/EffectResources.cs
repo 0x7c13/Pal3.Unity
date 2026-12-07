@@ -53,10 +53,11 @@ namespace Pal3.Game.Effect.Runtime
 
         public string OverridesPath => $"Effects/{GameVariant}Overrides";
 
-        public EffectResources(ICpkFileSystem fileSystem, int codepage = 936)
+        public EffectResources(ICpkFileSystem fileSystem, int codepage = 936, EffectDefinitionFile definitions = null)
         {
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _codepage = codepage;
+            _definitions = definitions;
         }
 
         public static string Normalize(string path)

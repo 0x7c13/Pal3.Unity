@@ -36,7 +36,9 @@ namespace Pal3.Game.Tests
             using var history = new NativeQueryHistoryScope();
             using var cleanup = new GhostAiFrameWorldScope();
             GameScene world = SceneStorageLoad("q09", "b");
-            world.GetSceneObject(51).ObjectInfo.SwitchState = 37; // controlled live byte, not an original3012 writer
+            var updatedInfo = world.GetSceneObject(51).ObjectInfo;
+            updatedInfo.SwitchState = 37;
+            world.GetSceneObject(51).ObjectInfo = updatedInfo; // controlled live byte, not an original3012 writer
             NativeArchiveQueryLedger ledger = Get<SceneStateManager>().NativeArchiveQueries;
             ledger.Publish("q09", "b", new[]
             {
@@ -77,7 +79,9 @@ namespace Pal3.Game.Tests
             GameScene world = SceneStorageLoad("q09", "b");
             NativeArchiveQueryLedger ledger = Get<SceneStateManager>().NativeArchiveQueries;
             ledger.Publish("q09", "b", new[] { new NativeArchiveQueryRecord { Id = 51, Type = 0, Switch = 7 } });
-            world.GetSceneObject(51).ObjectInfo.SwitchState = 37;
+            var updatedInfo = world.GetSceneObject(51).ObjectInfo;
+            updatedInfo.SwitchState = 37;
+            world.GetSceneObject(51).ObjectInfo = updatedInfo;
             var saves = Get<SaveManager>();
             var checkpoint = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
             Assert.That(checkpoint.NativeArchiveQueries.Scenes.First(scene => scene.City == "q09" && scene.Room == "b").Records[0].Switch,
@@ -107,7 +111,9 @@ namespace Pal3.Game.Tests
             using var history = new NativeQueryHistoryScope();
             using var cleanup = new GhostAiFrameWorldScope();
             GameScene world = SceneStorageLoad("q09", "b");
-            world.GetSceneObject(51).ObjectInfo.SwitchState = 37;
+            var updatedInfo = world.GetSceneObject(51).ObjectInfo;
+            updatedInfo.SwitchState = 37;
+            world.GetSceneObject(51).ObjectInfo = updatedInfo;
             NativeArchiveQueryLedger ledger = Get<SceneStateManager>().NativeArchiveQueries;
             ScnFile original = Get<GameResourceProvider>().GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath("y01", "1"));
             ScnObjectInfo fixedInfo = NativeObjectInfo.Copy(original.ObjectInfos.Single(info => info.Id == 140));
@@ -132,7 +138,9 @@ namespace Pal3.Game.Tests
             Assert.That(globals.Store.Get(marker), Is.EqualTo(79));
             ExecuteNativeArchiveQuery(126, "b", 51, marker);
             Assert.That(globals.Store.Get(marker), Is.EqualTo(83), "Use virtual city y01, not hidden q09.");
-            world.GetSceneObject(51).ObjectInfo.SwitchState = 99;
+            var updatedInfo2 = world.GetSceneObject(51).ObjectInfo;
+            updatedInfo2.SwitchState = 99;
+            world.GetSceneObject(51).ObjectInfo = updatedInfo2;
             GhostScreen(round).Close();
             yield return Wait(() => Get<MiniGameHost>().Current == null, "normal Ghost archive publication/return");
             Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Not.SameAs(world));

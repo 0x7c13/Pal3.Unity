@@ -256,7 +256,9 @@ namespace Pal3.Game.Tests
                 foreach (bool active in new[] { false, true, false, true })
                 {
                     door.IsActivated = active;
-                    door.ObjectInfo.SwitchState = active ? (byte)0 : (byte)1;
+                    var updatedInfo = door.ObjectInfo;
+                    updatedInfo.SwitchState = active ? (byte)0 : (byte)1;
+                    door.ObjectInfo = updatedInfo;
                     map.Refresh();
                     CollectionAssert.AreEqual(grid, Grid(map, nav));
                     Assert.That(map.CanGoMovementTile(info.LayerIndex, covered.x, covered.y, 3), Is.False,

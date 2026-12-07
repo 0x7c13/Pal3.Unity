@@ -38,50 +38,30 @@ namespace Pal3.Game.Tests
             Assert.That(manual.IsAutomaticCombatEnabled, Is.False);
         }
 
-        [TestCase(60, false, new[] { 30, 60 }, 60)]
-        [TestCase(75, false, new[] { 30, 60 }, 60)]
-        [TestCase(120, false, new[] { 30, 60, 90, 120 }, 120)]
-        [TestCase(144, false, new[] { 30, 60, 90, 120 }, 120)]
-        [TestCase(165, false, new[] { 30, 60, 90, 120 }, 120)]
-        [TestCase(240, false, new[] { 30, 60, 90, 120, 240 }, 120)]
-        [TestCase(360, false, new[] { 30, 60, 90, 120, 240 }, 120)]
-        [TestCase(240, true, new[] { 30, 60, 90, 120 }, 60)]
-        [TestCase(360, true, new[] { 30, 60, 90, 120 }, 60)]
-        [TestCase(90, true, new[] { 30, 60, 90 }, 60)]
-        [TestCase(59.94, true, new[] { 30, 60 }, 60)]
-        [TestCase(119.88, false, new[] { 30, 60, 90, 120 }, 120)]
-        [TestCase(24, false, new int[0], 24)]
-        [TestCase(25, true, new int[0], 25)]
-        public void OptionsAndDefaultsRespectTheDisplayAndMobileCeiling(double refresh, bool handheld, int[] options, int expected)
+        [TestCase(false, 120)]
+        [TestCase(true, 60)]
+        public void AllDevicesOfferTheSameRefreshRateCaps(bool handheld, int expectedDefault)
         {
-            Assert.That(DisplayFrameRate.AvailableLimits(refresh, handheld), Is.EqualTo(options));
-            Assert.That(DisplayFrameRate.DefaultLimit(refresh, handheld), Is.EqualTo(expected));
+            Assert.That(DisplayFrameRate.AvailableLimits(), Is.EqualTo(new[] { 30, 60, 90, 120 }));
+            Assert.That(DisplayFrameRate.DefaultLimit(handheld), Is.EqualTo(expectedDefault));
         }
 
-        [TestCase(240, 120, false, 120)]
-        [TestCase(240, 144, false, 120)]
-        [TestCase(240, 165, false, 120)]
-        [TestCase(240, 360, false, 240)]
-        [TestCase(300, 360, false, 240)]
-        [TestCase(120, 75, false, 60)]
-        [TestCase(75, 144, false, 60)]
-        [TestCase(240, 240, true, 120)]
-        [TestCase(240, 360, true, 120)]
-        [TestCase(30, 120, true, 30)]
-        [TestCase(-1, 75, false, 60)]
-        [TestCase(-1, 144, false, 120)]
-        [TestCase(-1, 165, false, 120)]
-        [TestCase(-1, 360, false, 120)]
-        [TestCase(-1, 240, true, 60)]
-        [TestCase(-1, 240, false, 120)]
-        [TestCase(60, 59.94, true, 60)]
-        [TestCase(60, 60.004, false, 60)]
-        [TestCase(120, 120.01, false, 120)]
-        [TestCase(60, 24, false, 24)]
-        [TestCase(-1, 24, false, 24)]
-        [TestCase(20, 60, false, 20)]
-        public void RuntimeAlsoCapsSavedPreferences(int requested, double refresh, bool handheld, int expected) =>
-            Assert.That(DisplayFrameRate.DeviceLimit(requested, refresh, handheld), Is.EqualTo(expected));
+        [TestCase(30, false, 30)]
+        [TestCase(60, false, 60)]
+        [TestCase(90, false, 90)]
+        [TestCase(120, false, 120)]
+        [TestCase(30, true, 30)]
+        [TestCase(60, true, 60)]
+        [TestCase(90, true, 90)]
+        [TestCase(120, true, 120)]
+        [TestCase(240, false, 120)]
+        [TestCase(240, true, 120)]
+        [TestCase(75, false, 60)]
+        [TestCase(-1, false, 120)]
+        [TestCase(-1, true, 60)]
+        [TestCase(20, false, 20)]
+        public void SavedPreferencesUseTheSelectedCapWithoutInspectingTheCurrentDisplay(int requested, bool handheld, int expected) =>
+            Assert.That(DisplayFrameRate.SettingsLimit(requested, handheld), Is.EqualTo(expected));
 
         [TestCase(1, 60, 60.004, 1)]
         [TestCase(1, 120, 120.01, 1)]
@@ -113,16 +93,15 @@ namespace Pal3.Game.Tests
                         settings.ToonFireShadows && settings.BloomEnabled && settings.ToonRendering, Is.True);
                     settings.SaveSettings();
                     Assert.That(store.TryGet(nameof(GameSettings.TargetFrameRate), out int _), Is.False,
-                        "First-run default must stay unselected instead of persisting a display-clamped rate.");
+                        "First-run default must stay unselected instead of persisting a platform-specific rate.");
                 }
 
                 using (var stillDefault = new GameSettings(store))
                 {
                     stillDefault.InitOrLoadSettings();
                     Assert.That(stillDefault.TargetFrameRate, Is.EqualTo(-1));
-                    Assert.That(DisplayFrameRate.DeviceLimit(stillDefault.TargetFrameRate, 60, false), Is.EqualTo(60));
-                    Assert.That(DisplayFrameRate.DeviceLimit(stillDefault.TargetFrameRate, 144, false), Is.EqualTo(120));
-                    Assert.That(DisplayFrameRate.DeviceLimit(stillDefault.TargetFrameRate, 240, true), Is.EqualTo(60));
+                    Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, false), Is.EqualTo(120));
+                    Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, true), Is.EqualTo(60));
 
                     stillDefault.CameraRotationSpeed = 1.75f;
                     stillDefault.TargetFrameRate = 240;
@@ -136,9 +115,8 @@ namespace Pal3.Game.Tests
                 reloaded.InitOrLoadSettings();
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
-                Assert.That(DisplayFrameRate.DeviceLimit(reloaded.TargetFrameRate, 60, false), Is.EqualTo(60));
-                Assert.That(DisplayFrameRate.DeviceLimit(reloaded.TargetFrameRate, 144, false), Is.EqualTo(120));
-                Assert.That(DisplayFrameRate.DeviceLimit(reloaded.TargetFrameRate, 240, false), Is.EqualTo(240));
+                Assert.That(DisplayFrameRate.SettingsLimit(reloaded.TargetFrameRate, false), Is.EqualTo(120));
+                Assert.That(DisplayFrameRate.SettingsLimit(reloaded.TargetFrameRate, true), Is.EqualTo(120));
                 Assert.That(reloaded.BloomEnabled, Is.False);
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));

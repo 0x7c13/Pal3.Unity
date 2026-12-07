@@ -28,6 +28,9 @@ namespace Engine.Core.Abstraction
         /// <summary>Conservative indication that alpha coverage must be preserved.</summary>
         bool HasTransparency { get; }
 
+        /// <summary>Conservative opacity guarantee across the complete mip chain.</summary>
+        bool IsFullyOpaque => !HasTransparency;
+
         /// <summary>Borrow one tightly packed mip in Format encoding; do not modify its data.</summary>
         ArraySegment<byte> GetMipData(int mip);
 

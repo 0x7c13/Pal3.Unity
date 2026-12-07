@@ -36,6 +36,9 @@ namespace Engine.Core.Abstraction
         /// </summary>
         public int Height { get; }
 
+        /// <summary>True only when every sampled mip is known to have alpha one.</summary>
+        public bool IsFullyOpaque => false;
+
         /// <summary>
         /// Sets the wrap mode of the texture.
         /// </summary>

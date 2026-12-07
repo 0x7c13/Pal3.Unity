@@ -18,9 +18,20 @@ namespace Pal3.Game.State
 
         internal int Cycle { get; private set; } = -1;
 
+        private bool _isLegacySession;
+
+        internal event Action PolicyChanged;
+
         internal bool IsLegacySession
         {
-            get; private set;
+            get => _isLegacySession;
+            private set
+            {
+                if (_isLegacySession == value)
+                    return;
+                _isLegacySession = value;
+                PolicyChanged?.Invoke();
+            }
         }
 
         internal bool RotationPositiveDone

@@ -388,9 +388,11 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             target.Rotation = new GameBoxVector3(end.x, end.y, end.z).ToUnityQuaternion();
-            ObjectInfo.GameBoxXRotation = end.x;
-            ObjectInfo.GameBoxYRotation = end.y;
-            ObjectInfo.GameBoxZRotation = end.z;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxXRotation = end.x;
+            updatedInfo.GameBoxYRotation = end.y;
+            updatedInfo.GameBoxZRotation = end.z;
+            ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectRotationCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, end.x, end.y, end.z));
         }
 

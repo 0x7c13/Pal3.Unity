@@ -106,7 +106,9 @@ namespace Pal3.Game.Tests
                     NativeMinimapObjectMap map = NativeMinimapObjectMap.FromAuthoredScene(isolated, nav, files, 936,
                         _ => NativeMinimapObjectMap.Capture(bridge, authored));
                     Assert.That(map.TryGetNativeThreePhaseStoredRect(authored.Id, out GameBoxRect created), Is.True);
-                    bridge.ObjectInfo.TileMapTriggerRect = created;
+                    var updatedInfo = bridge.ObjectInfo;
+                    updatedInfo.TileMapTriggerRect = created;
+                    bridge.ObjectInfo = updatedInfo;
                     Assert.That(map.Refresh(), Is.False, "Fresh Info.rect synchronization is not a map callback.");
                     bool writes = authored.GetParameterValue(5) <= 0f;
                     int[] initial = Grid(map, nav);
@@ -122,14 +124,18 @@ namespace Pal3.Game.Tests
                     else
                         pose.Y += controller.GetParameterValue(2) * .5f;
                     map.BeginNativeObjectPoseUpdate(authored.Id);
-                    bridge.ObjectInfo.GameBoxPosition = pose;
+                    var updatedInfo2 = bridge.ObjectInfo;
+                    updatedInfo2.GameBoxPosition = pose;
+                    bridge.ObjectInfo = updatedInfo2;
                     NativeMinimapObjectMap.ObjectSnapshot captured = NativeMinimapObjectMap.Capture(bridge, authored);
                     Assert.That(captured.Info.GameBoxPosition, Is.EqualTo(pose));
                     Assert.That(captured.Position, Is.EqualTo(new Vector3(pose.X, pose.Y, pose.Z)));
                     Assert.That(captured.ModelPath, Is.EqualTo(bridge.ModelFileVirtualPath));
                     Assert.That(map.UpdateNativeThreePhaseFootprint(authored.Id, bridge.NativeMapLayer,
                         created, out GameBoxRect next), Is.True);
-                    bridge.ObjectInfo.TileMapTriggerRect = next;
+                    var updatedInfo3 = bridge.ObjectInfo;
+                    updatedInfo3.TileMapTriggerRect = next;
+                    bridge.ObjectInfo = updatedInfo3;
                     if (writes)
                     {
                         int x = (Math.Max(0, next.Left) + next.Right) / 2;

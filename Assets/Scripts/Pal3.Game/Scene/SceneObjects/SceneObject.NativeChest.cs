@@ -113,6 +113,7 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 Info = NativeChestObjectRecord.CopyInfo(ObjectInfo),
             };
+            NotifyNativeMapChanged();
         }
 
         internal void RememberLegacyChestCompletion(byte value)
@@ -131,7 +132,9 @@ namespace Pal3.Game.Scene.SceneObjects
             // creation hook, not a constructor, capture or display callback.
             if (!UsesNativeChest || ObjectInfo.Name == "+3")
                 return false;
-            ObjectInfo.IsNonBlocking = 0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = 0;
+            ObjectInfo = updatedInfo;
             return true;
         }
 
@@ -582,6 +585,7 @@ namespace Pal3.Game.Scene.SceneObjects
             CancelNativeChestApproach();
             CancelNativeChest41Interaction(persistIfCurrent: false);
             _nativeChestDisposed = true;
+            NotifyNativeMapChanged();
             _nativeChestRewardQueued = false;
             _nativeChestLevelQueued = false;
             var pending = _nativeChestPendingLevel;

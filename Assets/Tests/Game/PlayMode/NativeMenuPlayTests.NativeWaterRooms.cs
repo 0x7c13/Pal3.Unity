@@ -103,12 +103,16 @@ namespace Pal3.Game.Tests
                 }
 
                 float beforeMotion = water.ObjectInfo.GameBoxPosition.Y;
-                water.ObjectInfo.Times = 0;
+                var updatedInfo = water.ObjectInfo;
+                updatedInfo.Times = 0;
+                water.ObjectInfo = updatedInfo;
                 Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(ids[index]));
                 Assert.That(water.HasNativeWaterMotion, Is.False);
                 Assert.That(counter.Value, Is.EqualTo(2));
                 Assert.That(sounds.Commands, Is.Empty, "Rejected Times0 must not dispatch sound.");
-                water.ObjectInfo.Times = 255;
+                var updatedInfo2 = water.ObjectInfo;
+                updatedInfo2.Times = 255;
+                water.ObjectInfo = updatedInfo2;
                 // Both values are controlled command operands, not a
                 // naturally authored high-word m17 script claim.
                 int actor = Get<GamePlay.PlayerActorManager>().GetPlayerActorId();

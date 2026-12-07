@@ -212,26 +212,17 @@ namespace Pal3.Game.Dev
                 _gameSettings.SaveSettings();
                 UpdateNativeButtonLabel(resolutionButton, $"渲染分辨率：{_gameSettings.ResolutionScale:P0}");
             });
-            int effectiveLimit = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
-                DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
+            int selectedLimit = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
             Button rateButton = null;
-            rateButton = NativeButton($"帧率上限：{effectiveLimit} FPS", new Rect(145, 429, 510, 40), () =>
+            rateButton = NativeButton($"刷新率上限：{selectedLimit} Hz", new Rect(145, 429, 510, 40), () =>
             {
-                int[] available = DisplayFrameRate.AvailableLimits(DisplayFrameRate.RefreshRate,
-                    UnityEngineUtility.IsHandheldDevice());
-                if (available.Length == 0)
-                {
-                    return;
-                }
-
-                int current = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
-                    DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
+                int[] available = DisplayFrameRate.AvailableLimits();
+                int current = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
                 int next = Array.FindIndex(available, value => value > current);
                 _gameSettings.TargetFrameRate = available[next >= 0 ? next : 0];
                 _gameSettings.SaveSettings();
-                int updatedLimit = DisplayFrameRate.DeviceLimit(_gameSettings.TargetFrameRate,
-                    DisplayFrameRate.RefreshRate, UnityEngineUtility.IsHandheldDevice());
-                UpdateNativeButtonLabel(rateButton, $"帧率上限：{updatedLimit} FPS");
+                int updatedLimit = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
+                UpdateNativeButtonLabel(rateButton, $"刷新率上限：{updatedLimit} Hz");
             });
             NativeButton("返回", new Rect(310, 484, 180, 36), ShowNativeSettings);
             NativeComplete();

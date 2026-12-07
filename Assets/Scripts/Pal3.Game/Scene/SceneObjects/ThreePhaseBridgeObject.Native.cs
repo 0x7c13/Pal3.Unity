@@ -18,14 +18,22 @@ namespace Pal3.Game.Scene.SceneObjects
         internal void InitializeNativeStoredRect(GameScene scene, MinimapManager map)
         {
             if (IsNativeThreePhase && map != null && map.TryGetNativeThreePhaseStoredRect(scene, ObjectInfo.Id, out var rect))
-                ObjectInfo.TileMapTriggerRect = rect;
+            {
+                var updatedInfo = ObjectInfo;
+                updatedInfo.TileMapTriggerRect = rect;
+                ObjectInfo = updatedInfo;
+            }
         }
 
         internal void WriteNativeThreePhaseFootprint(GameScene scene, MinimapManager map)
         {
             if (map != null && map.UpdateNativeThreePhaseFootprint(scene, ObjectInfo.Id,
                     ObjectInfo.TileMapTriggerRect, out var next))
-                ObjectInfo.TileMapTriggerRect = next;
+            {
+                var updatedInfo = ObjectInfo;
+                updatedInfo.TileMapTriggerRect = next;
+                ObjectInfo = updatedInfo;
+            }
             PersistNativeThreePhaseState();
         }
 

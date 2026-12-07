@@ -13,18 +13,18 @@ namespace Pal3.BattleEditor
     public sealed partial class BattleData
     {
         private readonly Dictionary<string, BattleAnimationMetadata> _animationMetadata = new(StringComparer.OrdinalIgnoreCase);
-        private bool _animationMetadataDisposed;
+        private bool _disposed;
 
         public BattleAnimationMetadata GetAnimationMetadata(string path)
         {
-            if (_animationMetadataDisposed)
+            if (_disposed)
                 throw new ObjectDisposedException(nameof(BattleData));
             var entry = Resources.Find(path) ?? throw new FileNotFoundException("Missing battle animation: " + path);
             if (_animationMetadata.TryGetValue(entry.Path, out BattleAnimationMetadata metadata))
                 return metadata;
-            // Keep full reader validation on the first read. Only the small
-            // immutable projection survives in this data owner's cache.
-            Mv3File model = Read(entry.Path, new Mv3FileReader());
+            // Validate the original structure without building render geometry.
+            // Only the immutable timing/bounds projection survives in this cache.
+            Mv3File model = new Mv3MetadataReader().Read(Bytes(entry.Path), Resources.Codepage);
             metadata = new BattleAnimationMetadata(model);
             _animationMetadata.Add(entry.Path, metadata);
             return metadata;
@@ -32,7 +32,7 @@ namespace Pal3.BattleEditor
 
         private void DisposeAnimationMetadata()
         {
-            _animationMetadataDisposed = true;
+            _disposed = true;
             _animationMetadata.Clear();
         }
     }

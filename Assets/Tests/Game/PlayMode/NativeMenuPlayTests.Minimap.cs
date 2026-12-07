@@ -450,10 +450,14 @@ namespace Pal3.Game.Tests
             context.CurrentScene = scene;
             context.PlayerActorGameEntity = scene.GetActorGameEntity(0);
             byte times = restored.ObjectInfo.Times;
-            restored.ObjectInfo.Times = 0;
+            var updatedInfo = restored.ObjectInfo;
+            updatedInfo.Times = 0;
+            restored.ObjectInfo = updatedInfo;
             Assert.That(restored.InteractAsync(context).MoveNext(), Is.False);
             Assert.That(restored.InteractionCount, Is.EqualTo(before + 1));
-            restored.ObjectInfo.Times = times;
+            var updatedInfo2 = restored.ObjectInfo;
+            updatedInfo2.Times = times;
+            restored.ObjectInfo = updatedInfo2;
         }
 #endif
 

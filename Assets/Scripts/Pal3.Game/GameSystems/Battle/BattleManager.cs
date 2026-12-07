@@ -80,7 +80,7 @@ namespace Pal3.Game.GameSystems.Battle
         internal BattleProgress Progress => _progress;
 
         internal BattleManager(GameResourceProvider resources, SceneManager scenes, AudioManager audio,
-            GameSettings settings, GameStateManager gameState, BattleProgress progress)
+            GameSettings settings, GameStateManager gameState, BattleProgress progress, BattleStartupCache startupCache = null)
         {
             _resources = resources;
             _scenes = scenes;
@@ -88,6 +88,7 @@ namespace Pal3.Game.GameSystems.Battle
             _settings = settings;
             _gameState = gameState;
             _progress = progress;
+            _data = startupCache?.TakeData();
             _settings.PropertyChanged += OnSettingsChanged;
             _gameState.DebugStateLeft += OnDebugStateLeft;
         }
@@ -109,6 +110,7 @@ namespace Pal3.Game.GameSystems.Battle
             var view = new BattlePreview(_data, setup, scenario.Music, manualAudioUpdate: true);
             try
             {
+                view.View.ApplyRuntimeSettings(_settings);
 #if PAL3A
                 _titleBinding = _titles?.PrepareBattle((item, count) => _titleInventory.TryAdd(item, count));
                 Action<BattleModel.BattleSession, BattleModel.BattleProgressSignal> progress =
@@ -192,6 +194,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
+            _view?.View.ApplyRuntimeSettings(_settings);
             if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled))
                 return;
             if (!_settings.IsAutomaticCombatEnabled)

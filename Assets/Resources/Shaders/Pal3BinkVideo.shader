@@ -15,6 +15,7 @@ Shader "Pal3/BinkVideo"
         _UvClamp ("UV Clamp (Yxy, UVxy)", Vector) = (1, 1, 1, 1)
         _ContentRect ("Content Rect (xMin, yMin, xMax, yMax)", Vector) = (0, 0, 1, 1)
         _ColorRange ("Color Range (0=MPEG, 1=JPEG)", Float) = 0
+        _CropRect ("Source Crop (x, y, width, height)", Vector) = (0, 0, 1, 1)
     }
     SubShader
     {
@@ -58,6 +59,7 @@ Shader "Pal3/BinkVideo"
                 float4 _UvClamp;
                 float4 _ContentRect;
                 float _ColorRange;
+                float4 _CropRect;
             CBUFFER_END
 
             v2f vert(appdata v)
@@ -81,6 +83,7 @@ Shader "Pal3/BinkVideo"
 
                 // Raw decoded YUV buffers are top-down while Unity Texture2D is bottom-up.
                 vidUv.y = 1.0 - vidUv.y;
+                vidUv = _CropRect.xy + vidUv * _CropRect.zw;
 
                 float2 yUv = min(vidUv * _UvScale.xy, _UvClamp.xy);
                 float2 uvUv = min(vidUv * _UvScale.zw, _UvClamp.zw);

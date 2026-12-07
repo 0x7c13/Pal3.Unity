@@ -169,7 +169,7 @@ namespace Pal3.Game.Audio
             Func<bool> isCurrent = null,
             bool isWorldSfx = false)
         {
-            if (audioSource == null || !audioSource.enabled || cancellationToken.IsCancellationRequested || isCurrent?.Invoke() == false)
+            if (audioSource == null || !audioSource.isActiveAndEnabled || cancellationToken.IsCancellationRequested || isCurrent?.Invoke() == false)
                 yield break;
 
             if (loopCount == -1 && interval == 0f)
@@ -200,7 +200,7 @@ namespace Pal3.Game.Audio
 
                 while (!cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
                 {
-                    if (isWorldSfx && _worldSfx.IsSuspended)
+                    if (!audioSource.isActiveAndEnabled || isWorldSfx && _worldSfx.IsSuspended)
                     {
                         yield return null;
                         continue;
@@ -219,7 +219,7 @@ namespace Pal3.Game.Audio
 
                 while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
                 {
-                    if (!isWorldSfx || !_worldSfx.IsSuspended)
+                    if (audioSource.isActiveAndEnabled && (!isWorldSfx || !_worldSfx.IsSuspended))
                     {
                         audioSource.PlayOneShot(audioClip, volume);
                     }

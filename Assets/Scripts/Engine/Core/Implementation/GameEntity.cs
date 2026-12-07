@@ -60,6 +60,7 @@ namespace Engine.Core.Implementation
         public void SetParent(IGameEntity parent, bool worldPositionStays)
         {
             _gameObject.transform.SetParent((Transform)parent?.Transform.NativeObject, worldPositionStays);
+            ((UnityTransform)Transform).NotifyParentChanged();
         }
 
         public T AddComponent<T>() where T : class
@@ -129,12 +130,15 @@ namespace Engine.Core.Implementation
 
         public void Destroy()
         {
+            UnityTransformChangeSource[] observed = null;
             if (!IsNativeObjectDisposed)
             {
+                observed = UnityTransformChangeSource.CaptureHierarchy(_gameObject);
                 _gameObject.Destroy();
             }
 
             _gameObject = null;
+            UnityTransformChangeSource.ReleaseHierarchy(observed);
         }
     }
 }

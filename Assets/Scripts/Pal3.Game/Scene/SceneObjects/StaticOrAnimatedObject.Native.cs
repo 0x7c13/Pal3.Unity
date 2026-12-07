@@ -25,9 +25,16 @@ namespace Pal3.Game.Scene.SceneObjects
         private bool _nativeType17Prepared;
         private double _nativeType17EngineDelta;
 
+        private bool _usesNativeType17;
+
         internal bool UsesNativeType17
         {
-            get; private set;
+            get => _usesNativeType17;
+            private set
+            {
+                _usesNativeType17 = value;
+                NotifyNativeMapChanged();
+            }
         }
 
         internal NativeType17ObjectRecord NativeType17Record
@@ -78,9 +85,13 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!UsesNativeType17)
                 return;
 #if PAL3
-            ObjectInfo.IsNonBlocking = unchecked((byte)ObjectInfo.Parameters[0]);
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = unchecked((byte)ObjectInfo.Parameters[0]);
+            ObjectInfo = updatedInfo;
 #elif PAL3A
-            ObjectInfo.IsNonBlocking = unchecked((byte)(int)ObjectInfo.GetParameterValue(0));
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = unchecked((byte)(int)ObjectInfo.GetParameterValue(0));
+            ObjectInfo = updatedInfo;
 #endif
             SynchronizeNativeType17Collision();
         }
@@ -192,7 +203,11 @@ namespace Pal3.Game.Scene.SceneObjects
                     break;
                 }
                 case 2:
-                    ObjectInfo.GameBoxYRotation += incomingDelta * 80f;
+                {
+                    var updatedInfo = ObjectInfo;
+                    updatedInfo.GameBoxYRotation += incomingDelta * 80f;
+                    ObjectInfo = updatedInfo;
+                }
                     SynchronizeNativeType17Rotation();
                     break;
             }

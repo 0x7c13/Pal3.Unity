@@ -44,7 +44,11 @@ namespace Pal3.Game.Tests
             SceneObject[] owners = file.ObjectInfos.Select(fixture.AddFromFactory).ToArray();
             SceneObject[] duplicates = owners.Where(item => item.ObjectInfo.Id == 0).ToArray();
             for (int index = 0; index < duplicates.Length; index++)
-                duplicates[index].ObjectInfo.SwitchState = (byte)(0xa1 + index);
+            {
+                var updatedInfo = duplicates[index].ObjectInfo;
+                updatedInfo.SwitchState = (byte)(0xa1 + index);
+                duplicates[index].ObjectInfo = updatedInfo;
+            }
 
             Assert.That(fixture.Scene.GetSceneObjects().ToArray(), Is.EqualTo(owners));
             Assert.That(fixture.Scene.GetSceneObject(0), Is.SameAs(duplicates[0]));
@@ -54,7 +58,9 @@ namespace Pal3.Game.Tests
             NativeArchiveQueryScene captured = fixture.Scene.CaptureNativeArchiveQueryScene();
             Assert.That(captured.Records.Where(item => item.Id == 0).Select(item => item.Switch),
                 Is.EqualTo(new byte[] { 0xa1, 0xa2, 0xa3, 0xa4 }));
-            duplicates[0].ObjectInfo.SwitchState = 0;
+            var updatedInfo2 = duplicates[0].ObjectInfo;
+            updatedInfo2.SwitchState = 0;
+            duplicates[0].ObjectInfo = updatedInfo2;
             Assert.That(captured.Records.First(item => item.Id == 0).Switch, Is.EqualTo(0xa1));
         }
 
@@ -191,7 +197,9 @@ namespace Pal3.Game.Tests
             SceneObject[] owners = unknown.Select(fixture.AddFromFactory).ToArray();
             Assert.That(owners.All(item => item != null), Is.True);
             SceneObject first = owners[0];
-            first.ObjectInfo.SwitchState = 0xa7;
+            var updatedInfo = first.ObjectInfo;
+            updatedInfo.SwitchState = 0xa7;
+            first.ObjectInfo = updatedInfo;
             fixture.Scene.Execute(new SceneActivateObjectCommand(first.ObjectInfo.Id + 65536, 0));
             Assert.That(first.ObjectInfo.InitActive, Is.Zero);
             Assert.That(first.ObjectInfo.ScriptActivated, Is.EqualTo(1u));
@@ -205,7 +213,9 @@ namespace Pal3.Game.Tests
             Assert.That(captured.Records[0].ObjectInfo.Value.InitActive, Is.Zero);
             Assert.That(captured.Records[0].ObjectInfo.Value.ScriptMoved, Is.EqualTo(1u));
             float previous = captured.Records[0].ObjectInfo.Value.GetParameterValue(0);
-            first.ObjectInfo.RawParameters[0] += .25f;
+            var updatedInfo2 = first.ObjectInfo;
+            updatedInfo2.RawParameters[0] += .25f;
+            first.ObjectInfo = updatedInfo2;
             Assert.That(captured.Records[0].ObjectInfo.Value.GetParameterValue(0), Is.EqualTo(previous));
             Assert.That(first.HasPendingScriptMovement, Is.True, "Sampling cannot consume an action.");
         }
@@ -224,7 +234,7 @@ namespace Pal3.Game.Tests
             Assert.That(fresh, Is.Zero);
             owner.ScriptMovementSpecialState = 255;
             fixture.States.GetSceneObjectStateOverrides()[(file.SceneInfo.CityName.ToLowerInvariant(),
-                file.SceneInfo.SceneName.ToLowerInvariant(), owner.ObjectInfo.Id)] = new SceneObjectStateOverride { ChestState = 2 };
+                            file.SceneInfo.SceneName.ToLowerInvariant(), owner.ObjectInfo.Id)] = new SceneObjectStateOverride { ChestState = 2 };
             NativeArchiveQueryScene first = fixture.Scene.CaptureNativeArchiveQueryScene();
             NativeArchiveQueryScene second = fixture.Scene.CaptureNativeArchiveQueryScene();
             Assert.That(first.Records.Single().SubState, Is.EqualTo((byte)255));
@@ -242,7 +252,7 @@ namespace Pal3.Game.Tests
             SceneObject owner = fixture.AddFromFactory(file.ObjectInfos.First(item => (int)item.Type == 26));
             var checkpoint = new SceneObjectStateOverride { ChestState = 3 };
             fixture.States.GetSceneObjectStateOverrides()[(file.SceneInfo.CityName.ToLowerInvariant(),
-                file.SceneInfo.SceneName.ToLowerInvariant(), owner.ObjectInfo.Id)] = checkpoint;
+                            file.SceneInfo.SceneName.ToLowerInvariant(), owner.ObjectInfo.Id)] = checkpoint;
             owner.ConfigureNativeChest(checkpoint);
             Assert.That(owner.TryCaptureNativeChestSubState(out _), Is.False);
             NativeArchiveQueryRecord row = fixture.Scene.CaptureNativeArchiveQueryScene().Records.Single();
@@ -400,7 +410,11 @@ namespace Pal3.Game.Tests
                 // Full SCN allocation/restore initialization is retained. This
                 // display fixture suppresses unrelated real models explicitly.
                 foreach (SceneObject owner in Scene.GetSceneObjects().Where(item => item.ObjectInfo.Id != 0))
-                    owner.ObjectInfo.InitActive = 0;
+                {
+                    var updatedInfo = owner.ObjectInfo;
+                    updatedInfo.InitActive = 0;
+                    owner.ObjectInfo = updatedInfo;
+                }
                 InitializeDisplays();
             }
 

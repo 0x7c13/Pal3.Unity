@@ -18,10 +18,16 @@ namespace Engine.Core.Implementation
         private Texture2D _texture2D;
         private ITexturePixelReader _pixelReader;
 
-        public UnityTexture2D(Texture2D texture2D, ITexturePixelReader pixelReader = null)
+        public UnityTexture2D(Texture2D texture2D, ITexturePixelReader pixelReader = null, bool isFullyOpaque = false)
         {
             _texture2D = texture2D;
             _pixelReader = pixelReader;
+            IsFullyOpaque = isFullyOpaque;
+        }
+
+        public bool IsFullyOpaque
+        {
+            get;
         }
 
         public int Width => _texture2D.width;

@@ -44,15 +44,22 @@ ToonVaryings ToonVertex(ToonAttributes input)
 #if defined(_ADDITIONAL_LIGHTS)
 float3 ShadeToonFill(uint lightIndex, float3 positionWS, half3 normalWS)
 {
-    Light light;
-    #if defined(_ADDITIONAL_LIGHT_SHADOWS)
-        if (_ReceiveShadows > 0.5)
-            light = GetAdditionalLight(lightIndex, positionWS, half4(1, 1, 1, 1));
-        else
-    #endif
-            light = GetAdditionalLight(lightIndex, positionWS);
+    Light light = GetAdditionalLight(lightIndex, positionWS);
     half weight = smoothstep(-0.16, 0.54, dot(normalWS, light.direction));
-    return light.color * (weight * light.distanceAttenuation * light.shadowAttenuation);
+    // Point lights outside their range and back-facing bands contribute exactly
+    // zero. Avoid their shadow atlas reads, especially in dense fire scenes.
+    float3 contribution = 0;
+    UNITY_BRANCH
+    if (weight * light.distanceAttenuation > 0.0)
+    {
+        #if defined(_ADDITIONAL_LIGHT_SHADOWS)
+            UNITY_BRANCH
+            if (_ReceiveShadows > 0.5)
+                light = GetAdditionalLight(lightIndex, positionWS, half4(1, 1, 1, 1));
+        #endif
+        contribution = light.color * (weight * light.distanceAttenuation * light.shadowAttenuation);
+    }
+    return contribution;
 }
 #endif
 
@@ -156,10 +163,11 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
     half3 selectionTexture = color.rgb;
     half classificationAlpha = color.a;
     half4 lightmap = 1.0;
-    if (_HasShadowTex > 0.5)
-        lightmap = SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV);
     if (_UnlitBackground > 0.5)
     {
+        // Painted POL alpha depends on the original lightmap texture stage.
+        if (_HasShadowTex > 0.5)
+            lightmap = SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV);
         color = ToonPaintedTextureStages(color, lightmap, input.paintedVertexColor);
         classificationAlpha = color.a;
     }
@@ -177,6 +185,9 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
     }
     else
     {
+        // Ordinary cutout/blended pixels can reject alpha before this second texture read.
+        if (_HasShadowTex > 0.5)
+            lightmap = SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV);
         half3 baked = _HasShadowTex > 0.5 ? lightmap.rgb * _LightmapScale : 1.0;
         color *= _TintColor;
         #if defined(PAL3_TOON_WATER)

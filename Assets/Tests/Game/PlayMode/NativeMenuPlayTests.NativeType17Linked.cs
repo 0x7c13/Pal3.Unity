@@ -122,7 +122,9 @@ namespace Pal3.Game.Tests
                     // Controlled link between real installed objects, not an
                     // authored story chain. Source script bytes are unchanged:
                     // P1001 exits at story21000; A3002 exits at var32780=0.
-                    source.ObjectInfo.LinkedObjectId = targetId;
+                    var updatedInfo = source.ObjectInfo;
+                    updatedInfo.LinkedObjectId = targetId;
+                    source.ObjectInfo = updatedInfo;
 #if PAL3
                     Assert.That(source.ObjectInfo.ScriptId, Is.EqualTo(1001));
                     Assert.That(target.ObjectInfo.ScriptId, Is.EqualTo(ownScriptId));
@@ -132,7 +134,9 @@ namespace Pal3.Game.Tests
                     // All eight installed q09/b type17 records have script0.
                     // Reuse unchanged original q09.sce3014 (Var32783=2), rather
                     // than introducing a synthetic script/marker in this leg.
-                    target.ObjectInfo.ScriptId = ownScriptId;
+                    var updatedInfo2 = target.ObjectInfo;
+                    updatedInfo2.ScriptId = ownScriptId;
+                    target.ObjectInfo = updatedInfo2;
 #endif
                     Pal3.Instance.Execute(new SceneActivateObjectCommand(targetId, 0));
                     Assert.That(target.IsActivated, Is.False);
@@ -190,8 +194,12 @@ namespace Pal3.Game.Tests
                 }
                 finally
                 {
-                    source.ObjectInfo.LinkedObjectId = originalLink;
-                    target.ObjectInfo.ScriptId = originalOwnScript;
+                    var updatedInfo3 = source.ObjectInfo;
+                    updatedInfo3.LinkedObjectId = originalLink;
+                    source.ObjectInfo = updatedInfo3;
+                    var updatedInfo4 = target.ObjectInfo;
+                    updatedInfo4.ScriptId = originalOwnScript;
+                    target.ObjectInfo = updatedInfo4;
                     // Cancel P's real boat question instead of selecting travel.
                     Pal3.Instance.Execute(new ResetGameStateCommand());
                 }

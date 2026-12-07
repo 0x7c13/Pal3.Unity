@@ -22,6 +22,7 @@ namespace Pal3.Game
     using Core.FileSystem;
     using Core.Utilities;
     using Data;
+    using GameSystems.Battle;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -47,12 +48,14 @@ namespace Pal3.Game
         [SerializeField] private TextMeshProUGUI loadingText;
 
         private CancellationTokenSource _resourceImportCancellation;
+        private BattleStartupCache _battleStartupCache;
 
         private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation?.IsCancellationRequested == true;
 
         protected override void OnDisableGameEntity()
         {
             _resourceImportCancellation?.Cancel();
+            _battleStartupCache?.Dispose();
         }
 
         private IEnumerator Start()
@@ -267,6 +270,26 @@ namespace Pal3.Game
                 gameSettings);
             ServiceLocator.Instance.Register(resourceProvider);
 
+            loadingText.text = "正在准备游戏...";
+            yield return null;
+            if (InitializationRetired)
+                yield break;
+            _battleStartupCache = new BattleStartupCache(resourceProvider.DataRoot, codepage, _resourceImportCancellation.Token);
+            while (!_battleStartupCache.IsCompleted)
+                yield return null;
+            if (InitializationRetired)
+                yield break;
+            try
+            {
+                _battleStartupCache.EnsureCompleted();
+            }
+            catch (Exception error)
+            {
+                _battleStartupCache.Dispose();
+                loadingText.text = "游戏数据准备失败，请检查数据文件后重新启动。";
+                EngineLogger.LogError($"Battle startup data could not be loaded: {error}");
+                yield break;
+            }
             EngineLogger.Log($"Game resources initialized");
 
             loadingText.text = $"正在启动 {startingComponent.name}...";
@@ -275,6 +298,10 @@ namespace Pal3.Game
             {
                 yield break;
             }
+
+            // Keep ownership through the last yield so retiring startup can still release it.
+            ServiceLocator.Instance.Register(_battleStartupCache);
+            _battleStartupCache = null;
 
             // Instantiate starting component
             GameObject startingGameObject = Instantiate(startingComponent, null);

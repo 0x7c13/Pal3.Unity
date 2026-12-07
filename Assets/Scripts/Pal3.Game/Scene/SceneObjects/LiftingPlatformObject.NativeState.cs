@@ -89,7 +89,9 @@ namespace Pal3.Game.Scene.SceneObjects
             if (complete)
             {
                 SetNativePlatformState(up ? (byte)2 : (byte)0);
-                ObjectInfo.IsNonBlocking = 1;
+                var updatedInfo = ObjectInfo;
+                updatedInfo.IsNonBlocking = 1;
+                ObjectInfo = updatedInfo;
                 MarkNonBlocking();
                 if (ObjectInfo.Parameters[1] != 0)
                     MoveNativePlatformLayer(scene, ownership);
@@ -119,7 +121,9 @@ namespace Pal3.Game.Scene.SceneObjects
             int newLayer = ScriptMovementSpecialState == 2 ? 1 : 0;
             if (newLayer >= scene.GetTilemap().GetLayerCount())
                 return;
-            ObjectInfo.LayerIndex = (byte)newLayer;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.LayerIndex = (byte)newLayer;
+            ObjectInfo = updatedInfo;
             ownership?.TransferNativeObjectLayer(scene, ObjectInfo.Id, oldLayer, newLayer, newLayer);
             NativeMapLayer = newLayer;
             _platformController?.SetLayerIndex(newLayer);
@@ -137,7 +141,9 @@ namespace Pal3.Game.Scene.SceneObjects
             Vector3 position = carried.ScriptMovementPosition;
             position.y = ScriptMovementPosition.y;
             carried.SetRuntimeMovementPosition(position);
-            carried.ObjectInfo.GameBoxPosition.Y = position.ToGameBoxPosition().Y;
+            var updatedInfo = carried.ObjectInfo;
+            updatedInfo.GameBoxPosition.Y = position.ToGameBoxPosition().Y;
+            carried.ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName, SceneInfo.SceneName, carried.ObjectInfo.Id,
                 carried.ObjectInfo.GameBoxPosition.X, carried.ObjectInfo.GameBoxPosition.Y, carried.ObjectInfo.GameBoxPosition.Z));
             int oldLayer = carried.ObjectInfo.LayerIndex;
@@ -146,7 +152,9 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 ownership?.TransferNativeObjectLayer(scene, carried.ObjectInfo.Id, oldLayer, newLayer, oldLayer);
                 carried.NativeMapLayer = newLayer;
-                carried.ObjectInfo.LayerIndex = (byte)newLayer;
+                var updatedInfo2 = carried.ObjectInfo;
+                updatedInfo2.LayerIndex = (byte)newLayer;
+                carried.ObjectInfo = updatedInfo2;
                 Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName, SceneInfo.SceneName,
                     carried.ObjectInfo.Id, (byte)newLayer));
             }
@@ -192,9 +200,13 @@ namespace Pal3.Game.Scene.SceneObjects
             Vector3 position = ScriptMovementPosition;
             position.y = ObjectInfo.GetParameterValue(0).ToUnityYPosition();
             SetRuntimeMovementPosition(position);
-            ObjectInfo.GameBoxPosition.Y = ObjectInfo.GetParameterValue(0);
+            var updatedInfo = ObjectInfo;
+            updatedInfo.GameBoxPosition.Y = ObjectInfo.GetParameterValue(0);
+            ObjectInfo = updatedInfo;
             SetNativePlatformState(2);
-            ObjectInfo.IsNonBlocking = 1;
+            var updatedInfo2 = ObjectInfo;
+            updatedInfo2.IsNonBlocking = 1;
+            ObjectInfo = updatedInfo2;
             MarkNonBlocking();
             Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id,
                 ObjectInfo.GameBoxPosition.X, ObjectInfo.GameBoxPosition.Y, ObjectInfo.GameBoxPosition.Z));
@@ -225,7 +237,9 @@ namespace Pal3.Game.Scene.SceneObjects
                     Vector3 position = ScriptMovementPosition;
                     position.y = ObjectInfo.GetParameterValue(0).ToUnityYPosition();
                     SetRuntimeMovementPosition(position);
-                    ObjectInfo.IsNonBlocking = 1;
+                    var updatedInfo = ObjectInfo;
+                    updatedInfo.IsNonBlocking = 1;
+                    ObjectInfo = updatedInfo;
                     MarkNonBlocking();
                     if (ObjectInfo.GetParameterValue(1) != 0f)
                         MoveNativePlatformLayer(scene, ownership);
