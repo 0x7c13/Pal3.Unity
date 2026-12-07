@@ -414,6 +414,7 @@ namespace Pal3.Battle
         {
             source.Movement?.Stop();
             source.Movement = null;
+            source.MovementRestoresFacing = false;
             source.MovementQueue.Clear();
             source.HurtUntil = checked((int)SimulationTick);
             source.Dodging = false;

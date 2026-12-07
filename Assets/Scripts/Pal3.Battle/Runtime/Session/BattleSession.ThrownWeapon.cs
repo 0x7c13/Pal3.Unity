@@ -127,12 +127,14 @@ namespace Pal3.Battle
             else if (actor.Movement != null)
             {
                 body.PausedMovement = actor.Movement.Plan;
+                body.PausedMovementRestoresFacing = actor.MovementRestoresFacing;
                 body.PausedBlend = actor.Movement.Blend;
                 body.PausedAnimation = GetBodyBinding(actor).CurrentAnimation;
                 body.PausedPose = GetBodyBinding(actor).LogicalPose;
                 body.PausedNativeAction = GetBodyBinding(actor).RequestedNativeActionIndex;
             }
             actor.Movement = null;
+            actor.MovementRestoresFacing = false;
             body.Tasks.Insert(0, new PhysicalBodyTask { Kind = BattlePhysicalBodyKind.RestoreThrownWeapon, DiscardOnPush = true });
         }
 

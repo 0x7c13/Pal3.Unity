@@ -28,6 +28,7 @@ namespace Pal3.Battle
             internal long Owner;
             internal bool Pushed, PushExecuted, PushDodge;
             internal BattleMovementPlan PausedMovement;
+            internal bool PausedMovementRestoresFacing;
             internal BattlePhysicalAnimation PausedAnimation;
             internal BattlePose PausedPose;
             internal int PausedNativeAction;
@@ -307,15 +308,25 @@ namespace Pal3.Battle
             if (body.Tasks.Count == 0 && body.PausedMovement is { } paused)
             {
                 body.PausedMovement = null;
+                bool restoreFacing = body.PausedMovementRestoresFacing;
+                body.PausedMovementRestoresFacing = false;
                 actor.Movement = new BattleMovement(_scenario.Variant, new BattleMovementPlan(paused.Kind, actor.Position, paused.To,
                     paused.FlyUpTick, paused.FlyDownTick, paused.OverTick, paused.TargetBlend, body.PausedBlend));
+                actor.MovementRestoresFacing = restoreFacing;
                 actor.Movement.SetHeading(actor.FacingDegrees);
                 body.Pose = body.PausedPose;
                 TryPlayBodyAnimation(actor, body.PausedAnimation, true, body.Pose, body.PausedNativeAction);
-                AdvanceBodyMovement(actor, actor.Alive, BattleMovementMessage.None);
+                AdvanceBodyMovement(actor, actor.Alive && !actor.Escaped, BattleMovementMessage.None);
                 actor.Position = actor.Movement.Position;
                 if (actor.Movement.FacingDegrees is { } facing)
                     actor.FacingDegrees = facing;
+                if (actor.Movement.Finished)
+                {
+                    Add(BattleEventKind.MovementEnded, actor.Initial.InstanceId);
+                    CompleteFormationMovementSegment(actor);
+                    if (actor.Movement == null)
+                        EnsureProperBodyAnimation(actor);
+                }
                 return true;
             }
             if (body.Tasks.Count == 0)
@@ -467,6 +478,7 @@ namespace Pal3.Battle
             if (body.Tasks.Count == 0 && actor.Movement != null)
             {
                 body.PausedMovement = actor.Movement.Plan;
+                body.PausedMovementRestoresFacing = actor.MovementRestoresFacing;
                 body.PausedBlend = actor.Movement.Blend;
                 body.PausedAnimation = GetBodyBinding(actor).CurrentAnimation;
                 body.PausedPose = GetBodyBinding(actor).LogicalPose;
@@ -477,6 +489,7 @@ namespace Pal3.Battle
             if (body.Tasks.Count > 0)
                 body.Tasks[0].Executed = false;
             actor.Movement = null;
+            actor.MovementRestoresFacing = false;
             return true;
         }
 
@@ -489,8 +502,10 @@ namespace Pal3.Battle
             body.Owner = 0;
             body.Pushed = false;
             body.PausedMovement = null;
+            body.PausedMovementRestoresFacing = false;
             actor.Movement?.Stop();
             actor.Movement = null;
+            actor.MovementRestoresFacing = false;
             actor.MovementQueue.Clear();
             actor.HurtUntil = checked((int)SimulationTick);
             actor.Dodging = false;

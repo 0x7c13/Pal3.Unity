@@ -262,6 +262,8 @@ namespace Pal3.BattleEditor.Tests
             session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4201));
             Until(session, () => director.Started.Count > 0);
             Assert.That(session.Actors.Single(actor => actor.Id == "A").Position.Z, Is.EqualTo(20));
+            // Non-formation approach movement must not auto-snap facing to Initial before Act/ReturnHome runs.
+            Assert.That(session.Actors.Single(actor => actor.Id == "A").FacingDegrees, Is.EqualTo(180f).Within(0.01f));
             Until(session, () => session.Events.Any(entry => entry.Kind == BattleEventKind.ActionEnded));
             Assert.That(session.Actors.Single(actor => actor.Id == "A").Position.Z, Is.EqualTo(100));
             Assert.That(session.Actors.Single(actor => actor.Id == "A").FacingDegrees, Is.EqualTo(BattleFacingRules.Initial(BattleSide.Ally)));

@@ -23,6 +23,7 @@ namespace Pal3.BattleEditor.Tests
             internal float AbilityWorkSeconds;
             internal int AbilityEffectGroup = -1;
             internal bool AbilityMoves;
+            internal Func<string, BattleSlot, BattleMovementPoint> CustomFormationHome;
 
             internal Catalog(BattleScenario scenario, bool thrown = false)
             {
@@ -54,7 +55,8 @@ namespace Pal3.BattleEditor.Tests
 
             public BattleMovementPoint InitialHome(string actor) => actor == "A" ? new(0, 0, 0) : actor == "B" ? new(100, 0, 0) : new(Scenario.Participants.Count == 2 ? 100 : 200, 0, 0);
 
-            public BattleMovementPoint FormationHome(string actor, BattleSlot slot) => InitialHome(actor);
+            public BattleMovementPoint FormationHome(string actor, BattleSlot slot) =>
+                CustomFormationHome != null ? CustomFormationHome(actor, slot) : InitialHome(actor);
 
             public BattleAttackPlan PlanAttack(string source, string target, BattleMovementPoint sourceHome, BattleMovementPoint targetHome) => new(Attack(source, target), sourceHome, sourceHome, targetHome);
 
@@ -881,6 +883,160 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Snapshot(replay, "B").Gauge, Is.EqualTo(Snapshot(session, "B").Gauge));
             Assert.That(Snapshot(replay, "E").Gauge, Is.EqualTo(Snapshot(session, "E").Gauge));
             Assert.That(Snapshot(replay, "A").Hp, Is.EqualTo(Snapshot(session, "A").Hp));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void MidFormationMovePhysicalHurtResumesAndRestoresFacingWithoutDisturbingOtherActions(string variant)
+        {
+            var rules = new Rules { GaugeIncrement = 0 };
+            rules.InitialGauges["A"] = BattleSession.FullGauge;
+            rules.InitialGauges["B"] = BattleSession.FullGauge;
+            rules.InitialGauges["E"] = 0;
+
+            BattleSession session = Session(variant, out Catalog catalog, party: true, rules: rules);
+            catalog.CustomFormationHome = (id, slot) => slot == BattleSlot.Earth ? new(0f, 0f, -120f) : catalog.InitialHome(id);
+
+            float initialFacing = BattleFacingRules.Initial(BattleSide.Ally);
+            Assert.That(session.BeginFormation("A"), Is.True);
+            Assert.That(session.SwapFormation("A", BattleSlot.Earth), Is.True);
+            Steps(session, 2);
+            Assert.That(Snapshot(session, "A").Movement, Is.Not.Null);
+            Assert.That(Snapshot(session, "A").FacingDegrees, Is.EqualTo(180f).Within(0.01f));
+
+            // Close formation panel mid-move so A queues ReturnHome to Earth while B can concurrently execute an action.
+            Assert.That(session.EndFormation("A"), Is.True);
+            Assert.That(session.Submit("B", BattleAction.Defend), Is.True);
+            Steps(session, 1);
+            Assert.That(Snapshot(session, "A").FacingDegrees, Is.EqualTo(180f).Within(0.01f));
+
+            // Push a non-lethal physical hurt onto A mid-move.
+            Invoke(session, "ChangeHp", Actor(session, "A"), -10, Actor(session, "E"), 0L, "mid-move hurt", true, false, false);
+            bool sawHurt = false;
+            bool sawResumedMovementAfterHurt = false;
+            float hurtZ = 0f;
+            for (int tick = 0; tick < 80; tick++)
+            {
+                Steps(session, 1);
+                BattleActorSnapshot current = Snapshot(session, "A");
+                bool returnHomeActive = session.StageTasks.Any(task => task.Kind == "return home" && task.Owner == "A");
+                if (current.Pose == BattlePose.Hurt)
+                {
+                    if (!sawHurt)
+                        hurtZ = current.Position.Z;
+                    sawHurt = true;
+                    Assert.That(current.FacingDegrees, Is.EqualTo(180f).Within(0.01f));
+                    Assert.That(returnHomeActive, Is.True, "ReturnHome stage must stay alive while formation movement is paused for hurt.");
+                }
+                else if (sawHurt && current.Movement != null && current.Position.Z < hurtZ - 1f)
+                {
+                    sawResumedMovementAfterHurt = true;
+                    Assert.That(current.FacingDegrees, Is.EqualTo(180f).Within(0.01f));
+                    Assert.That(returnHomeActive, Is.True, "ReturnHome stage must remain active across the post-hurt resume gap until arrival.");
+                }
+                else if (sawResumedMovementAfterHurt && current.Movement == null && current.Pose == BattlePose.Idle && !returnHomeActive)
+                    break;
+            }
+
+            Assert.That(sawHurt, Is.True);
+            Assert.That(sawResumedMovementAfterHurt, Is.True, "Paused formation movement must resume after hurt and travel to the new slot.");
+            BattleActorSnapshot finished = Snapshot(session, "A");
+            Assert.That(finished.Movement, Is.Null);
+            Assert.That(finished.Slot, Is.EqualTo(BattleSlot.Earth));
+            Assert.That(finished.Position.Z, Is.EqualTo(-120f).Within(0.01f));
+            Assert.That(finished.FacingDegrees, Is.EqualTo(initialFacing));
+            Assert.That(session.StageTasks.Any(task => task.Kind == "return home" && task.Owner == "A"), Is.False);
+            Assert.That(Snapshot(session, "B").Guarding, Is.True);
+            Assert.That(Snapshot(session, "B").FacingDegrees, Is.EqualTo(initialFacing));
+
+            // Subsequent physical attack from the new formation slot approaches enemy and returns facing 45 deg.
+            object liveA = Actor(session, "A");
+            liveA.GetType().GetField("Gauge").SetValue(liveA, BattleSession.FullGauge);
+            liveA.GetType().GetField("Ready").SetValue(liveA, true);
+            Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
+            for (int tick = 0; tick < 200 && Snapshot(session, "A").CurrentAction != null; tick++)
+                Steps(session, 1);
+            Assert.That(Snapshot(session, "A").CurrentAction, Is.Null);
+            Assert.That(Snapshot(session, "A").Position.Z, Is.EqualTo(-120f).Within(0.01f));
+            Assert.That(Snapshot(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void MidFormationMoveLethalHitStopsQueuedSegmentsWithoutTurningCorpse(string variant)
+        {
+            var rules = new Rules { GaugeIncrement = 0 };
+            rules.InitialGauges["A"] = 0;
+            rules.InitialGauges["B"] = BattleSession.FullGauge;
+            rules.InitialGauges["E"] = 0;
+
+            BattleSession session = Session(variant, out Catalog catalog, party: true, rules: rules);
+            catalog.CustomFormationHome = (id, slot) => slot switch
+            {
+                BattleSlot.Earth => new(0f, 0f, -120f),
+                BattleSlot.Wind => new(0f, 0f, 120f),
+                _ => catalog.InitialHome(id)
+            };
+
+            Assert.That(session.BeginFormation("B"), Is.True);
+            Assert.That(session.SwapFormation("A", BattleSlot.Earth), Is.True);
+            Steps(session, 2);
+            // Queue a second segment (Earth -> Wind) while A is still moving toward Earth (heading 180 deg).
+            Assert.That(session.SwapFormation("A", BattleSlot.Wind), Is.True);
+            float travelHeadingBeforeDeath = Snapshot(session, "A").FacingDegrees;
+            Assert.That(travelHeadingBeforeDeath, Is.EqualTo(180f).Within(0.01f));
+
+            // Lethal hit while moving.
+            object liveA = Actor(session, "A");
+            var movementQueue = (ICollection)liveA.GetType().GetField("MovementQueue").GetValue(liveA);
+            Assert.That(movementQueue.Count, Is.EqualTo(1), "Follow-up Earth -> Wind segment must be queued before lethal hit.");
+
+            Invoke(session, "ChangeHp", liveA, -9999, Actor(session, "E"), 0L, "mid-move lethal hit", true, false, false);
+            bool sawPausedMovement = false;
+            bool drainedAfterDeath = false;
+            for (int tick = 0; tick < 80; tick++)
+            {
+                Steps(session, 1);
+                bool bodyBusy = (bool)Invoke(session, "PhysicalBodyBusy", liveA);
+                object physicalBody = Invoke(session, "PhysicalBody", liveA);
+                object pausedMovement = physicalBody.GetType().GetField("PausedMovement", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(physicalBody);
+                if (pausedMovement != null)
+                    sawPausedMovement = true;
+                if (!Snapshot(session, "A").ModelAliveFlag && Snapshot(session, "A").Movement == null && !bodyBusy && pausedMovement == null)
+                {
+                    drainedAfterDeath = true;
+                    break;
+                }
+            }
+
+            Assert.That(sawPausedMovement, Is.True, "Lethal physical hit mid-move must push hurt and pause the active formation movement.");
+            Assert.That(drainedAfterDeath, Is.True, "Paused movement must be consumed after lethal hurt Over instead of exiting in the 1-frame post-hurt gap.");
+            Assert.That(movementQueue.Count, Is.Zero, "Dead guard in CompleteFormationMovementSegment must clear queued follow-up segments.");
+            Assert.That((bool)liveA.GetType().GetField("MovementRestoresFacing").GetValue(liveA), Is.False);
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.MovementStarted && entry.Source == "A"), Is.EqualTo(1),
+                "Queued follow-up segment Earth -> Wind must never start for a dead actor.");
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.MovementEnded && entry.Source == "A"), Is.EqualTo(1),
+                "Paused first segment must finish on the post-hurt resume tick.");
+
+            BattleActorSnapshot dead = Snapshot(session, "A");
+            Assert.That(dead.Alive, Is.False);
+            Assert.That(dead.ModelAliveFlag, Is.False);
+            Assert.That(dead.Movement, Is.Null);
+            Assert.That(dead.Position.Z, Is.LessThan(0f).And.GreaterThan(-120f));
+            Assert.That(dead.FacingDegrees, Is.EqualTo(travelHeadingBeforeDeath).Within(0.01f),
+                "A corpse killed mid-formation-move must not snap-turn to Initial or step into a queued follow-up segment.");
+
+            // Step additional ticks after full drain to confirm the corpse stays frozen and never turns or starts queued moves.
+            Steps(session, 10);
+            BattleActorSnapshot deadLater = Snapshot(session, "A");
+            Assert.That(deadLater.Alive, Is.False);
+            Assert.That(deadLater.ModelAliveFlag, Is.False);
+            Assert.That(deadLater.Movement, Is.Null);
+            Assert.That(deadLater.Position, Is.EqualTo(dead.Position));
+            Assert.That(deadLater.FacingDegrees, Is.EqualTo(travelHeadingBeforeDeath).Within(0.01f));
+            Assert.That(movementQueue.Count, Is.Zero);
+            Assert.That((bool)Invoke(session, "PhysicalBodyBusy", liveA), Is.False);
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.MovementStarted && entry.Source == "A"), Is.EqualTo(1));
         }
     }
 }

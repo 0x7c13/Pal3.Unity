@@ -26,7 +26,8 @@ namespace Pal3.Battle
             public BattleMovementPoint Position;
             public float FacingDegrees;
             public BattleMovement Movement;
-            public readonly Queue<BattleMovementPlan> MovementQueue = new();
+            public bool MovementRestoresFacing;
+            public readonly Queue<(BattleMovementPlan Plan, bool RestoreFacing)> MovementQueue = new();
             public int Hp, Sp, Mp, Gauge, CastGauge, CastSpeed, Rounds, ProcessedRounds, HurtUntil, PoseStarted;
             public int Level, Experience, Love;
             public long PresentationTick;
