@@ -118,7 +118,7 @@ namespace Pal3.Game.Dev
 
             int actorId = (int)actor;
             _nativeActor = actorId;
-            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
 
             (int Id, string Name, int Uses, int Proficiency)[] allSkills = _progress.GetSkills(actorId);
             if (selected.HasValue && _nativeSkillFilter != NativeSkillFilter.All &&

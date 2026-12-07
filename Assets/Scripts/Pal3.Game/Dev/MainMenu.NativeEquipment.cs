@@ -87,7 +87,7 @@ namespace Pal3.Game.Dev
             EquipmentSlot activeSlot = slot ?? EquipmentSlot.Weapon;
             int actorId = (int)actor;
             _nativeActor = actorId;
-            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
 
             NativeMenuView view = NativeBegin(NativeMenuPage.Equipment, "装备", CloseNativePartyPage);
             DrawNativePartyRightFrame(view, @"ui\GameMainUI\Equip\Frame.tga");

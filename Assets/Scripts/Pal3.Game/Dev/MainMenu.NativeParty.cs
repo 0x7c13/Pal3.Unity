@@ -77,7 +77,7 @@ namespace Pal3.Game.Dev
             if (activating && HasNativeToolbarSession && !_isInInitView)
                 EvaluateNativeTitles();
 #endif
-            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
             PlayerActorId focused = ResolveNativePartyActor(actor, team);
             _nativeActor = (int)focused;
 

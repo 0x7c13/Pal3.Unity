@@ -54,6 +54,16 @@ namespace Pal3.Game.GameSystems.Team
         private readonly Dictionary<PlayerActorId, ElementPosition> _formation = new();
 
 #if PAL3
+        // Original PAL3 StateUI / MainPropUI / MainEquipUI / MagicUI / DealUI iterate m_inteam[0..4] by fixed identity.
+        private static readonly PlayerActorId[] NativeMenuActorOrder =
+        {
+            PlayerActorId.JingTian,
+            PlayerActorId.XueJian,
+            PlayerActorId.LongKui,
+            PlayerActorId.ZiXuan,
+            PlayerActorId.ChangQing,
+        };
+
         private static readonly float[] ActorSpawnPositionDirectionInDegrees =
         {
             40f,
@@ -63,6 +73,16 @@ namespace Pal3.Game.GameSystems.Team
             80f,
         };
 #elif PAL3A
+        // Original PAL3A StateUI::SwitchUIRender (0x0049ec1e..0x0049ed6a) iterates m_inteam[0..4] by fixed identity.
+        private static readonly PlayerActorId[] NativeMenuActorOrder =
+        {
+            PlayerActorId.NanGongHuang,
+            PlayerActorId.WenHui,
+            PlayerActorId.WangPengXu,
+            PlayerActorId.XingXuan,
+            PlayerActorId.LeiYuanGe,
+        };
+
         private static readonly float[] ActorSpawnPositionDirectionInDegrees =
         {
             -40f,
@@ -94,6 +114,26 @@ namespace Pal3.Game.GameSystems.Team
 
         public IReadOnlyList<PlayerActorId> GetActorsInTeam() =>
             _formation.OrderBy(member => member.Value).Select(member => member.Key).ToArray();
+
+        public IReadOnlyList<PlayerActorId> GetActorsInMenuOrder()
+        {
+            if (_formation.Count == 0)
+            {
+                return Array.Empty<PlayerActorId>();
+            }
+
+            var ordered = new List<PlayerActorId>(_formation.Count);
+            for (int i = 0; i < NativeMenuActorOrder.Length; i++)
+            {
+                PlayerActorId actor = NativeMenuActorOrder[i];
+                if (_formation.ContainsKey(actor))
+                {
+                    ordered.Add(actor);
+                }
+            }
+
+            return ordered;
+        }
 
         public ElementPosition GetFormationPosition(PlayerActorId actor) => _formation[actor];
 

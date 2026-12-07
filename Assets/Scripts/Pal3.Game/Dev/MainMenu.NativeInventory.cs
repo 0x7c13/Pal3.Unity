@@ -72,7 +72,7 @@ namespace Pal3.Game.Dev
         internal void ShowNativeInventory(int category = 0, int page = 0, int? selected = null)
         {
             category = Math.Clamp(category, 0, NativeInventoryTabs.Length - 1);
-            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
             PlayerActorId inspected = ResolveNativePartyActor(_nativeActor, team);
             _nativeActor = (int)inspected;
 

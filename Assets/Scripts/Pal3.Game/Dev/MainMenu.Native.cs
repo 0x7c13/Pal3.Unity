@@ -120,7 +120,7 @@ namespace Pal3.Game.Dev
 
         private void NativeRoleTabs(PlayerActorId current, Action<PlayerActorId> select, Rect bounds)
         {
-            var team = _teamManager.GetActorsInTeam().ToArray();
+            var team = _teamManager.GetActorsInMenuOrder().ToArray();
             float step = bounds.width / Math.Max(1, team.Length);
             for (int i = 0; i < team.Length; i++)
             {
@@ -306,7 +306,7 @@ namespace Pal3.Game.Dev
 
         private void NativeNavigate(NativeMenuPage page)
         {
-            var team = _teamManager.GetActorsInTeam();
+            var team = _teamManager.GetActorsInMenuOrder();
             PlayerActorId actor = team.FirstOrDefault(candidate => (int)candidate == _nativeActor);
             if (!team.Contains(actor) && team.Count > 0)
                 actor = team[0];
