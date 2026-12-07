@@ -45,7 +45,7 @@ jobs:
           versioning: None
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.73
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: PAL3-Mono-${{ matrix.targetPlatform }}
           path: build/${{ matrix.targetPlatform }}
