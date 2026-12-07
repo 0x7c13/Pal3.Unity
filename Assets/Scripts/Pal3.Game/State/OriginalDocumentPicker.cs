@@ -56,6 +56,8 @@ namespace Pal3.Game.State
 
     internal sealed class OriginalDocumentBytes
     {
+        internal OriginalArchiveBytes[] Archives;
+
         internal byte[] Data
         {
             get;
@@ -138,6 +140,8 @@ namespace Pal3.Game.State
         {
             try
             {
+                if (kind == OriginalDocumentKind.Save && paths is { Length: 1 } && Directory.Exists(paths[0]))
+                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
                 string archive;
                 string screenshot = null;
                 if (kind == OriginalDocumentKind.Save)

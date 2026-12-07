@@ -25,10 +25,7 @@ namespace Pal3.Game.Dev
         {
             if (!IsOpen || !CheckLoadLocation() || FileBrowserIsBusy())
                 return false;
-            if (_saveManager.HasFreeManualSlot())
-                return true;
-            Pal3.Instance.Execute(new UIDisplayNoteCommand("导入原版存档需要空闲手动存档位"));
-            return false;
+            return true;
         }
 
         private bool FileBrowserIsBusy() => SimpleFileBrowser.FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null;
@@ -44,7 +41,10 @@ namespace Pal3.Game.Dev
             };
             NativeBegin(NativeMenuPage.Dialog, title, back, navigation: false);
             NativePanel(new Rect(165, 155, 470, 290));
-            NativeDialogBody("选择文件来源。\n“文件 App”可浏览 iCloud Drive 和其他文件提供方；“游戏目录”可浏览已拷入游戏的文件。\n读取过程中可点“返回”取消。",
+            string selectionHint = kind == OriginalDocumentKind.Save
+                ? "可选择一个 .arc 或文件夹（包含子文件夹），重复存档会跳过。"
+                : kind == OriginalDocumentKind.Completion ? "请选择外传通关存档 pal3a98.arc。" : "请选择原版 .reg 或 registry.txt。";
+            NativeDialogBody($"选择文件来源。\n“文件 App”可浏览 iCloud Drive 和其他文件提供方；“游戏目录”可浏览已拷入游戏的文件。\n{selectionHint}\n读取过程中可点“返回”取消。",
                 new Rect(195, 180, 410, 135), 21);
             var external = NativeButton("文件 App", new Rect(205, 335, 170, 42),
                 () => Pal3.Instance.StartCoroutine(PickOriginalExternalDocuments(kind)));
@@ -122,7 +122,7 @@ namespace Pal3.Game.Dev
                 if (selected.Status != OriginalDocumentStatus.Selected)
                 {
                     EngineLogger.LogWarning($"Unable to read selected iOS documents: {selected.Error}");
-                    ReportOriginalDocumentFailure(kind);
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand($"读取失败：{selected.Error ?? "无法读取所选文件，请重试。"}"));
                     yield break;
                 }
 
@@ -135,8 +135,20 @@ namespace Pal3.Game.Dev
                     OriginalDocumentBytes bytes = read.Result;
                     if (bytes.Error != null)
                         EngineLogger.LogWarning($"Unable to read original document: {bytes.Error.GetBaseException().Message}");
-                    if (bytes.Error != null || !_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot,
-                            generation, HideMenu))
+                    if (bytes.Error != null)
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand($"读取失败：{bytes.Error.GetBaseException().Message}"));
+                    else if (bytes.Archives != null)
+                    {
+                        var result = _saveManager.ImportOriginalFolder(bytes.Archives, generation);
+                        release(false);
+#if PAL3
+                        ShowNativeSaveSlots(NativeSaveMode.Load);
+#elif PAL3A
+                        ShowNativeSaveSlots(_nativeCurrentSaveMode);
+#endif
+                        NativeMessage("导入存档", result.Message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+                    }
+                    else if (!_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot, generation, HideMenu))
                         ReportOriginalDocumentFailure(kind);
                 }
                 else
@@ -155,6 +167,45 @@ namespace Pal3.Game.Dev
                     release(false);
                 session?.Dispose();
             }
+        }
+
+        private IEnumerator ReadOriginalSandboxFolder(string path, Action restore)
+        {
+            int generation = _saveManager.OriginalImportGeneration;
+            Task<OriginalDocumentBytes> read = Task.Run(() => OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { path }));
+            Action<bool> lease = null;
+            bool cancelled = false;
+            NativeBegin(NativeMenuPage.Dialog, "导入存档", () => lease?.Invoke(true), navigation: false);
+            NativePanel(new Rect(165, 155, 470, 290));
+            NativeDialogBody("正在读取存档文件夹……", new Rect(195, 190, 410, 110), 21);
+            var back = NativeButton("返回", new Rect(315, 345, 170, 42), () => lease?.Invoke(true));
+            NativeComplete(back);
+            lease = fromBack =>
+            {
+                if (!ReferenceEquals(_releaseOriginalSaveReadMenu, lease))
+                    return;
+                cancelled = true;
+                _releaseOriginalSaveReadMenu = null;
+                _cancelOriginalDocuments = null;
+                restore();
+                if (fromBack && IsOpen)
+                    ShowNativeSaveSlots(NativeSaveMode.Load);
+            };
+            _releaseOriginalSaveReadMenu = lease;
+            _cancelOriginalDocuments = () => lease(false);
+            yield return new WaitUntil(() => read.IsCompleted || cancelled);
+            if (cancelled || !IsOpen || generation != _saveManager.OriginalImportGeneration)
+            {
+                lease(false);
+                yield break;
+            }
+            _releaseOriginalSaveReadMenu = null;
+            _cancelOriginalDocuments = null;
+            restore();
+            OriginalDocumentBytes bytes = read.Result;
+            string message = bytes.Error != null ? $"读取失败：{bytes.Error.GetBaseException().Message}"
+                : _saveManager.ImportOriginalFolder(bytes.Archives, generation).Message;
+            NativeMessage("导入存档", message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
         }
 
         private static async Task<(byte[] Data, Exception Error)> ProjectOriginalDocumentRead(Task<OriginalDocumentBytes> read)

@@ -362,7 +362,7 @@ static void PAL3PresentRequest(PAL3OriginalDocumentRequest *request)
         // UTTypeData also admits providers which do not advertise a custom
         // ARC/REG UTI. Strict extension/count rules still run on the worker.
         PAL3OriginalDocumentPicker *picker = [[PAL3OriginalDocumentPicker alloc]
-            initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
+            initForOpeningContentTypes:request.kind == 0 ? @[UTTypeData, UTTypeFolder] : @[UTTypeData] asCopy:NO];
         request.picker = picker;
         picker.request = request;
         picker.delegate = request;
@@ -375,14 +375,18 @@ static void PAL3PresentRequest(PAL3OriginalDocumentRequest *request)
             if (PAL3RequestIsCancelled(request) || request.selectionHandled)
                 PAL3DismissOwnedPicker(request);
         }];
-        // UIKit rejects an invalid presentation synchronously without calling
-        // its completion. Do not leave the global lease stuck in that case.
-        if (picker.presentingViewController == nil && !picker.isBeingPresented)
-        {
-            request.presentationInFlight = NO;
-            PAL3Publish(request, 3, nil, @"iOS did not present the document picker.");
-            PAL3FinishUI(request);
-        }
+        // UIKit can defer attachment until after this call returns. Keep the
+        // request pending through that transition instead of rejecting a picker
+        // which is about to appear (notably on recent iOS versions).
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (request.presentationInFlight && picker.presentingViewController == nil &&
+                picker.viewIfLoaded.window == nil && !picker.isBeingPresented)
+            {
+                request.presentationInFlight = NO;
+                PAL3Publish(request, 3, nil, @"iOS did not present the document picker.");
+                PAL3DismissOwnedPicker(request);
+            }
+        });
     }
     @catch (NSException *exception)
     {
@@ -599,6 +603,119 @@ static BOOL PAL3ReadDocument(PAL3OriginalDocumentRequest *request, NSURL *source
     return YES;
 }
 
+// The selected folder's security scope is held by PAL3StageSelection until
+// enumeration and all coordinated reads have completed. Copy only import data;
+// never follow aliases/symlinks into an unselected directory.
+static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source, NSURL *destination, NSError **error)
+{
+    NSMutableArray<NSURL *> *files = [[NSMutableArray alloc] init];
+    __block NSError *enumerationError = nil;
+    __block NSUInteger archives = 0;
+    __block NSString *prefix = nil;
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [PAL3StateLock lock];
+    BOOL cancelled = !PAL3RequestIsCurrentLocked(request);
+    if (!cancelled)
+        request.coordinator = coordinator;
+    [PAL3StateLock unlock];
+    if (cancelled)
+    {
+        *error = PAL3DocumentError(@"Document import was cancelled.");
+        return NO;
+    }
+    [coordinator coordinateReadingItemAtURL:source options:NSFileCoordinatorReadingWithoutChanges
+        error:&enumerationError byAccessor:^(NSURL *folder) {
+            NSURL *canonicalFolder = folder.URLByResolvingSymlinksInPath.URLByStandardizingPath;
+            prefix = [canonicalFolder.path stringByAppendingString:@"/"];
+            NSDirectoryEnumerator<NSURL *> *enumerator = [[NSFileManager defaultManager] enumeratorAtURL:canonicalFolder
+                includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey, NSURLIsRegularFileKey]
+                options:0 errorHandler:^BOOL(NSURL *url, NSError *failure) {
+                    enumerationError = failure;
+                    return NO;
+                }];
+            for (NSURL *file in enumerator)
+            {
+                if (PAL3RequestIsCancelled(request))
+                {
+                    enumerationError = PAL3DocumentError(@"Document import was cancelled.");
+                    break;
+                }
+                if ([file.lastPathComponent hasPrefix:@"._"] || [file.lastPathComponent isEqualToString:@"__MACOSX"])
+                {
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                NSNumber *link = nil;
+                NSNumber *regular = nil;
+                if (![file getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&enumerationError] ||
+                    ![file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:&enumerationError])
+                    break;
+                if (link.boolValue)
+                {
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                if (!regular.boolValue)
+                    continue;
+                NSString *extension = file.pathExtension.lowercaseString;
+                BOOL archive = [extension isEqualToString:@"arc"];
+                if (!archive && ![extension isEqualToString:@"jpg"] && ![extension isEqualToString:@"jpeg"])
+                    continue;
+                if (archive)
+                    archives++;
+                if (archives > 1024 || files.count >= 4096)
+                {
+                    enumerationError = PAL3DocumentError(@"文件夹包含过多存档或截图（最多 1024 个存档）。");
+                    break;
+                }
+                [files addObject:file];
+            }
+        }];
+    [PAL3StateLock lock];
+    if (request.coordinator == coordinator)
+        request.coordinator = nil;
+    [PAL3StateLock unlock];
+    if (enumerationError != nil || archives == 0)
+    {
+        *error = enumerationError ?: PAL3DocumentError(@"所选文件夹中没有 .arc 存档。");
+        return NO;
+    }
+    uint64_t total = 0;
+    for (NSURL *file in files)
+    {
+        NSURL *canonicalFile = file.URLByResolvingSymlinksInPath.URLByStandardizingPath;
+        if (PAL3RequestIsCancelled(request) || ![canonicalFile.path hasPrefix:prefix])
+        {
+            *error = PAL3DocumentError(@"无法读取所选存档文件夹。");
+            return NO;
+        }
+        NSString *relative = [canonicalFile.path substringFromIndex:prefix.length];
+        NSURL *target = [destination URLByAppendingPathComponent:relative];
+        if (![[NSFileManager defaultManager] createDirectoryAtURL:target.URLByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:error])
+            return NO;
+        BOOL archive = [file.pathExtension.lowercaseString isEqualToString:@"arc"];
+        NSError *fileError = nil;
+        if (!PAL3ReadDocument(request, file, target, archive ? 16 * 1024 * 1024 : 128 * 1024, &fileError))
+        {
+            if (!archive)
+                continue;
+            *error = fileError;
+            return NO;
+        }
+        NSNumber *size = nil;
+        if (![target getResourceValue:&size forKey:NSURLFileSizeKey error:error])
+            return NO;
+        total += size.unsignedLongLongValue;
+        if (total > 256ULL * 1024 * 1024)
+        {
+            *error = PAL3DocumentError(@"文件夹中的存档和截图总大小超过 256 MiB。");
+            return NO;
+        }
+    }
+    return YES;
+}
+
 static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSURL *> *urls)
 {
     @autoreleasepool
@@ -606,9 +723,19 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
         NSError *error = nil;
         NSMutableArray<NSString *> *paths = [[NSMutableArray alloc] init];
         BOOL success = NO;
+        NSURL *selectedFolder = nil;
+        BOOL scoped = NO;
         @try
         {
-            if (!PAL3RequestIsCancelled(request) && PAL3ValidateSelection(request, urls, &error))
+            if (request.kind == 0 && urls.count == 1)
+            {
+                scoped = [urls.firstObject startAccessingSecurityScopedResource];
+                NSNumber *isDirectory = nil;
+                [urls.firstObject getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+                if (isDirectory.boolValue)
+                    selectedFolder = urls.firstObject;
+            }
+            if (!PAL3RequestIsCancelled(request) && (selectedFolder != nil || PAL3ValidateSelection(request, urls, &error)))
             {
                 NSURL *root = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                     URLByAppendingPathComponent:@"PAL3OriginalDocuments" isDirectory:YES];
@@ -620,7 +747,13 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                 [PAL3StateLock unlock];
                 success = [[NSFileManager defaultManager] createDirectoryAtURL:directory
                     withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:&error];
-                if (success)
+                if (success && selectedFolder != nil)
+                {
+                    success = PAL3StageFolder(request, selectedFolder, directory, &error);
+                    if (success)
+                        [paths addObject:directory.path];
+                }
+                else if (success)
                 {
                     // Preallocate ALL names before reading. An unreadable
                     // optional JPEG still has a returned (nonexistent) path,
@@ -655,6 +788,8 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
             success = NO;
             error = PAL3DocumentError(exception.reason);
         }
+        if (scoped)
+            [urls.firstObject stopAccessingSecurityScopedResource];
         BOOL cancelled = PAL3RequestIsCancelled(request);
         if (!success || cancelled)
             PAL3CleanupStaging(request);
