@@ -16,6 +16,7 @@ namespace Pal3.BattleEditor
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Core.DataReader.Bink;
     using Core.DataReader.Cpk;
     using Core.FileSystem;
     using Game.Effect.Runtime;
@@ -240,7 +241,7 @@ namespace Pal3.BattleEditor
         private readonly int _codepage;
         private readonly CancellationTokenSource _shutdown = new();
         private readonly IBattleMovieAudioTransport _audioTransport;
-        private readonly string _workspace, _cache, _ffmpeg;
+        private readonly string _workspace, _cache, _configuredFfmpeg, _ffmpeg;
         private readonly ResourceModelPreview _preview;
         private readonly Dictionary<string, Task<Preparation>> _prepared = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _reportedFailures = new(StringComparer.OrdinalIgnoreCase);
@@ -303,9 +304,9 @@ namespace Pal3.BattleEditor
                 : _workspace == null
                     ? Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/BattleMovies"))
                     : Path.Combine(_workspace, "Cache", "BattleMovies"));
-            string configured = Environment.GetEnvironmentVariable("PAL3_BATTLE_FFMPEG");
+            _configuredFfmpeg = Environment.GetEnvironmentVariable("PAL3_BATTLE_FFMPEG");
             string filename = Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer ? "ffmpeg.exe" : "ffmpeg";
-            _ffmpeg = configured ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            _ffmpeg = _configuredFfmpeg ?? (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
                 .Select(path => Path.Combine(path, filename)).FirstOrDefault(File.Exists) ?? (_workspace == null ? null : Path.Combine(_workspace, "Tools", "ffmpeg", "bin", filename));
         }
 
@@ -441,7 +442,8 @@ namespace Pal3.BattleEditor
                     return result;
                 if (cacheError != null)
                     File.Delete(Path.Combine(result.Directory, "complete"));
-                if (_ffmpeg == null || !File.Exists(_ffmpeg))
+                bool useBuiltInBink = string.IsNullOrEmpty(_configuredFfmpeg) && BinkOfflineDecoder.CanDecode(bytes);
+                if (!useBuiltInBink && (_ffmpeg == null || !File.Exists(_ffmpeg)))
                 {
                     const string missingDecoder = "Set PAL3_BATTLE_FFMPEG to a local ffmpeg binary for original Bink playback.";
                     throw new FileNotFoundException(cacheError == null ? missingDecoder : cacheError + " " + missingDecoder, _ffmpeg);
@@ -450,7 +452,20 @@ namespace Pal3.BattleEditor
                 Directory.CreateDirectory(staging);
                 try
                 {
-                    DecodeInto(staging, original, bytes, result.HasAudio, cancellation);
+                    if (useBuiltInBink)
+                    {
+                        BinkOfflineDecoder.DecodeToRgbaAndWav(
+                            bytes,
+                            Path.Combine(staging, "video.rgba"),
+                            Path.Combine(staging, "audio.wav"),
+                            result.HasAudio,
+                            outputSampleRate: 48000,
+                            cancellation);
+                    }
+                    else
+                    {
+                        DecodeInto(staging, original, bytes, result.HasAudio, cancellation);
+                    }
                     cancellation.ThrowIfCancellationRequested();
                     ValidateDecodedFiles(result, staging);
                     File.WriteAllText(Path.Combine(staging, "complete"), "Original Bink SHA256 " + hash);

@@ -822,8 +822,7 @@ namespace Pal3.Game.Dev
         {
             try
             {
-                string path = _partyResources.GetVideoFilePath(movieKey);
-                return !string.IsNullOrEmpty(path) && File.Exists(path);
+                return _partyResources != null && _partyResources.HasVideo(movieKey);
             }
             catch (Exception)
             {
@@ -842,26 +841,13 @@ namespace Pal3.Game.Dev
 
             try
             {
-                string dataRoot = _partyResources?.DataRoot;
-                if (!string.IsNullOrEmpty(dataRoot))
+                if (_partyResources != null)
                 {
-                    string movieFolder = Path.Combine(dataRoot, FileConstants.MovieFolderName);
-                    if (Directory.Exists(movieFolder))
+                    foreach (string stem in _partyResources.GetAvailableVideoNames())
                     {
-                        HashSet<string> supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
-                        foreach (FileInfo file in new DirectoryInfo(movieFolder).GetFiles("*.*", SearchOption.AllDirectories))
+                        if (!string.IsNullOrEmpty(stem) && !videos.ContainsKey(stem))
                         {
-                            string ext = Path.GetExtension(file.Name).ToLowerInvariant();
-                            if (!supported.Contains(ext))
-                            {
-                                continue;
-                            }
-
-                            string stem = Path.GetFileNameWithoutExtension(file.Name);
-                            if (!string.IsNullOrEmpty(stem) && !videos.ContainsKey(stem))
-                            {
-                                videos.Add(stem, stem);
-                            }
+                            videos.Add(stem, stem);
                         }
                     }
                 }

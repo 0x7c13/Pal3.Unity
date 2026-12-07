@@ -514,18 +514,202 @@ namespace Pal3.Game.Data
 
             HashSet<string> supportedVideoFormats = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
 
+            if (TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out string matchedPath))
+            {
+                return matchedPath;
+            }
+
+            throw new FileNotFoundException($"Cannot find video file: {videoName} under path: {videoFolder}. " +
+                                $"Supported video formats are: {string.Join(" ", supportedVideoFormats)}");
+        }
+
+        public bool TryGetVideoFilePath(string videoName, out string videoFilePath)
+        {
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            if (!Directory.Exists(videoFolder))
+            {
+                videoFilePath = null;
+                return false;
+            }
+
+            HashSet<string> supportedVideoFormats = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
+            return TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out videoFilePath);
+        }
+
+        public bool HasVideo(string videoName)
+        {
+            if (string.IsNullOrEmpty(videoName))
+            {
+                return false;
+            }
+
+            if (TryGetVideoFilePath(videoName, out string videoFilePath) &&
+                !string.IsNullOrEmpty(videoFilePath) &&
+                File.Exists(videoFilePath))
+            {
+                return true;
+            }
+
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            return TryFindLooseBinkVideo(videoFolder, videoName, out _) ||
+                TryFindBinkVideoInArchives(videoName, out _);
+        }
+
+        public HashSet<string> GetAvailableVideoNames()
+        {
+            HashSet<string> videos = new(StringComparer.OrdinalIgnoreCase);
+
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            if (Directory.Exists(videoFolder))
+            {
+                HashSet<string> supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
+                foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
+                {
+                    string ext = Path.GetExtension(file.Name).ToLowerInvariant();
+                    if (!supported.Contains(ext) && !ext.Equals(".bik", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string stem = Path.GetFileNameWithoutExtension(file.Name);
+                    if (!string.IsNullOrEmpty(stem))
+                    {
+                        videos.Add(stem);
+                    }
+                }
+            }
+
+            foreach (string virtualPath in _fileSystem.Search(".bik"))
+            {
+                if (string.IsNullOrEmpty(virtualPath) ||
+                    !virtualPath.EndsWith(".bik", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                int sepIndex = virtualPath.IndexOf(DIR_SEPARATOR);
+                if (sepIndex <= 0)
+                {
+                    continue;
+                }
+
+                string archiveName = virtualPath.Substring(0, sepIndex);
+                bool isMovieArchive = false;
+                foreach (string movieCpkName in FileConstants.MovieCpkFileNames)
+                {
+                    if (archiveName.Equals(movieCpkName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        isMovieArchive = true;
+                        break;
+                    }
+                }
+
+                if (!isMovieArchive)
+                {
+                    continue;
+                }
+
+                string fileName = CoreUtility.GetFileName(virtualPath, DIR_SEPARATOR);
+                string stem = Path.GetFileNameWithoutExtension(fileName);
+                if (!string.IsNullOrEmpty(stem) && TryFindBinkVideoInArchives(stem, out _))
+                {
+                    videos.Add(stem);
+                }
+            }
+
+            return videos;
+        }
+
+        public bool TryOpenBinkVideoStream(string videoName, out Stream binkStream)
+        {
+            if (string.IsNullOrEmpty(videoName))
+            {
+                binkStream = null;
+                return false;
+            }
+
+            // 1. Check loose .bik files under the movie directory first
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            if (TryFindLooseBinkVideo(videoFolder, videoName, out string looseFilePath))
+            {
+                binkStream = File.OpenRead(looseFilePath);
+                return true;
+            }
+
+            // 2. Fall back to mounted movie.cpk / movie_end.cpk archives
+            if (TryFindBinkVideoInArchives(videoName, out string virtualPath))
+            {
+                binkStream = _fileSystem.OpenRead(virtualPath);
+                return true;
+            }
+
+            binkStream = null;
+            return false;
+        }
+
+        private static bool TryFindLooseBinkVideo(string videoFolder, string videoName, out string filePath)
+        {
+            if (Directory.Exists(videoFolder))
+            {
+                foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
+                {
+                    if (Path.GetExtension(file.Name).Equals(".bik", StringComparison.OrdinalIgnoreCase) &&
+                        Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        filePath = file.FullName;
+                        return true;
+                    }
+                }
+            }
+
+            filePath = null;
+            return false;
+        }
+
+        private bool TryFindBinkVideoInArchives(string videoName, out string matchedVirtualPath)
+        {
+            foreach (string movieCpkName in FileConstants.MovieCpkFileNames)
+            {
+                string[] candidatePaths =
+                {
+                    $"{movieCpkName}{DIR_SEPARATOR}{FileConstants.MovieFolderName}{DIR_SEPARATOR}{videoName}.bik",
+                    $"{movieCpkName}{DIR_SEPARATOR}2DEFFECT{DIR_SEPARATOR}{videoName}.bik",
+                    $"{movieCpkName}{DIR_SEPARATOR}{videoName}.bik",
+                };
+
+                foreach (string virtualPath in candidatePaths)
+                {
+                    if (_fileSystem.FileExists(virtualPath))
+                    {
+                        matchedVirtualPath = virtualPath;
+                        return true;
+                    }
+                }
+            }
+
+            matchedVirtualPath = null;
+            return false;
+        }
+
+        private static bool TryGetVideoFilePathInternal(
+            string videoFolder,
+            string videoName,
+            HashSet<string> supportedVideoFormats,
+            out string videoFilePath)
+        {
             foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles($"*.*", SearchOption.AllDirectories))
             {
                 string fileExtension = Path.GetExtension(file.Name).ToLower();
                 if (supportedVideoFormats.Contains(fileExtension) &&
                     Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase))
                 {
-                    return file.FullName;
+                    videoFilePath = file.FullName;
+                    return true;
                 }
             }
 
-            throw new FileNotFoundException($"Cannot find video file: {videoName} under path: {videoFolder}. " +
-                                $"Supported video formats are: {string.Join(" ", supportedVideoFormats)}");
+            videoFilePath = null;
+            return false;
         }
 
         public (ITexture2D texture, bool hasAlphaChannel)[] GetEffectTextures(GraphicsEffectType effect, string texturePathFormat)
