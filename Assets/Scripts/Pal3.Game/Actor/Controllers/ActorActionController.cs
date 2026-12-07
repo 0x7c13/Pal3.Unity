@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -7,12 +7,18 @@ namespace Pal3.Game.Actor.Controllers
 {
     using System;
     using System.Collections;
+    using System.Collections.Generic;
+    using System.IO;
     using Command;
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Mov;
+    using Core.DataReader.Msh;
+    using Core.DataReader.Mtl;
+    using Core.DataReader.Mv3;
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -30,10 +36,16 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorStopActionAndStandCommand>,
         ICommandExecutor<ActorEnablePlayerControlCommand>,
         ICommandExecutor<ActorShowEmojiCommand>,
-        #if PAL3A
+        ICommandExecutor<ActorFadeInCommand>,
+        ICommandExecutor<ActorFadeOutCommand>,
+        ICommandExecutor<ActorLoadActionCommand>,
+        ICommandExecutor<ActorChangeTextureCommand>,
+        ICommandExecutor<ActorChangeColliderSettingCommand>,
+#if PAL3A
         ICommandExecutor<ActorShowEmoji2Command>,
+        ICommandExecutor<ActorChangeTransparencyCommand>,
         ICommandExecutor<ActorPerformAttackCommand>,
-        #endif
+#endif
         ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<ActorPerformActionCommand>
     {
@@ -49,11 +61,41 @@ namespace Pal3.Game.Actor.Controllers
         private SpriteRenderer _shadowSpriteRenderer;
 
         private string _currentAction = string.Empty;
-        public int CurrentActionLoopCount { get; private set; }
+        private bool _fieldMonsterOwnsWalk;
+        private bool _isFieldMonsterWalkPaused;
+        private bool _isScriptOwnedAction;
+        private bool _startingScriptOwnedAction;
+        private WaitUntilCanceled _currentActionWaiter;
+
+        public int CurrentActionLoopCount
+        {
+            get; private set;
+        }
+
+#if PAL3A
+        internal bool NativeActionIsWaiting => _currentActionWaiter?.ShouldWait() == true;
+#endif
 
         private bool _hasColliderAndRigidBody;
+        private float _opacity = 1f;
+        private (string Path, ITexture2D Texture, bool HasAlphaChannel) _textureOverride;
+        private WaitUntilCanceled _fadeWaiter;
         private Rigidbody _rigidbody;
+
+        internal bool AllowsActorOverlap
+        {
+            get; private set;
+        }
+
+        protected float Opacity => _opacity;
+
         private CapsuleCollider _collider;
+        private readonly HashSet<ActorActionController> _teamCollisionPartners = new();
+
+        internal Func<IEnumerable<IGameEntity>> GetSceneActors
+        {
+            get; set;
+        }
 
         // By default, all none-player actors are kinematic.
         // Also, the player actor is only non-kinematic during gameplay state.
@@ -83,13 +125,166 @@ namespace Pal3.Game.Actor.Controllers
 
         public Rigidbody GetRigidBody()
         {
-            return _rigidbody;
+            return _rigidbody != null && _rigidbody.detectCollisions ? _rigidbody : null;
         }
 
         public CapsuleCollider GetCollider()
         {
-            return _collider;
+            return _collider != null && _collider.enabled ? _collider : null;
         }
+
+        internal bool TryIgnoreTeamCollision(ActorActionController partner)
+        {
+            CapsuleCollider ownCollider = GetCollider();
+            CapsuleCollider partnerCollider = partner.GetCollider();
+            if (ownCollider == null || partnerCollider == null || _teamCollisionPartners.Contains(partner))
+                return false;
+
+            Physics.IgnoreCollision(ownCollider, partnerCollider);
+            _teamCollisionPartners.Add(partner);
+            partner._teamCollisionPartners.Add(this);
+            return true;
+        }
+
+        internal void RestoreTeamCollision(ActorActionController partner)
+        {
+            if (!_teamCollisionPartners.Remove(partner))
+                return;
+
+            partner._teamCollisionPartners.Remove(this);
+            UpdateActorCollision(partner);
+        }
+
+        private void UpdateActorCollision(ActorActionController partner)
+        {
+            CapsuleCollider own = GetCollider();
+            CapsuleCollider other = partner.GetCollider();
+            if (own != null && other != null)
+                Physics.IgnoreCollision(own, other, AllowsActorOverlap || partner.AllowsActorOverlap ||
+                    _teamCollisionPartners.Contains(partner));
+        }
+
+        private void RefreshActorCollisions()
+        {
+            if (GetSceneActors == null)
+                return;
+
+            foreach (IGameEntity entity in GetSceneActors())
+            {
+                var partner = entity.GetComponent<ActorActionController>();
+                if (partner != null && partner != this && (AllowsActorOverlap || partner.AllowsActorOverlap ||
+                        PhysicsIgnoreMightHaveChanged(partner)))
+                    UpdateActorCollision(partner);
+            }
+        }
+
+        private bool PhysicsIgnoreMightHaveChanged(ActorActionController partner) =>
+            GetCollider() is { } own && partner.GetCollider() is { } other && Physics.GetIgnoreCollision(own, other);
+
+        private void SetOpacity(float opacity)
+        {
+            _opacity = Mathf.Clamp01(opacity);
+            ApplyModelOpacity(_opacity);
+            if (_shadowSpriteRenderer != null)
+                _shadowSpriteRenderer.color = new Color(0f, 0f, 0f, 0.6f * _opacity);
+        }
+
+        protected abstract void ApplyModelOpacity(float opacity);
+
+        protected abstract void ApplyModelTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel);
+
+        protected void ApplyTextureOverride()
+        {
+            if (_textureOverride.Texture != null)
+                ApplyModelTexture(_textureOverride.Path, _textureOverride.Texture, _textureOverride.HasAlphaChannel);
+        }
+
+        public void Execute(ActorChangeTextureCommand command)
+        {
+            if (_actor.Id != command.ActorId || string.IsNullOrEmpty(command.TextureName))
+                return;
+
+            string textureName = Path.HasExtension(command.TextureName) ? command.TextureName : command.TextureName + ".tga";
+            var textures = _resourceProvider.CreateTextureResourceProvider(FileConstants.GetActorFolderVirtualPath(_actor.Name));
+            string texturePath = textures.GetTexturePath(textureName);
+            if (!_resourceProvider.FileExists(texturePath) && !_resourceProvider.FileExists(Path.ChangeExtension(texturePath, ".dds")))
+                return;
+
+            ITexture2D texture = textures.GetTexture(textureName, out bool hasAlphaChannel);
+            if (texture == null)
+                return;
+
+            // Keep the original resource path when a role switches models or rebuilds its renderer.
+            _textureOverride = (texturePath, texture, hasAlphaChannel);
+            ApplyTextureOverride();
+        }
+
+        private IEnumerator FadeActorAsync(float from, float to, WaitUntilCanceled waiter)
+        {
+            const float duration = 5f;
+            float time = 0f;
+            while (time < duration && waiter.ShouldWait())
+            {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
+                float progress = time / duration;
+                float eased = (1f - Mathf.Cos(Mathf.PI * progress)) * 0.5f;
+                SetOpacity(Mathf.Lerp(from, to, eased));
+                yield return null;
+                time += GameTimeProvider.Instance.DeltaTime;
+            }
+
+            if (waiter.ShouldWait())
+            {
+                SetOpacity(to);
+                waiter.CancelWait();
+            }
+
+            if (ReferenceEquals(_fadeWaiter, waiter))
+                _fadeWaiter = null;
+        }
+
+        private void StartActorFade(float from, float to)
+        {
+            _fadeWaiter?.CancelWait();
+            _fadeWaiter = new WaitUntilCanceled();
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_fadeWaiter));
+            StartCoroutine(FadeActorAsync(from, to, _fadeWaiter));
+        }
+
+        public void Execute(ActorFadeInCommand command)
+        {
+            if (command.ActorId == _actor.Id && _actor.IsActive)
+                StartActorFade(0f, 1f);
+        }
+
+        public void Execute(ActorFadeOutCommand command)
+        {
+            if (command.ActorId == _actor.Id && _actor.IsActive)
+                StartActorFade(1f, 0f);
+        }
+
+        public void Execute(ActorChangeColliderSettingCommand command)
+        {
+            if (command.ActorId != _actor.Id)
+                return;
+            AllowsActorOverlap = command.DisableCollider != 0;
+            RefreshActorCollisions();
+        }
+
+#if PAL3A
+        public void Execute(ActorChangeTransparencyCommand command)
+        {
+            if (command.ActorId != _actor.Id || !float.IsFinite(command.Alpha))
+                return;
+            _fadeWaiter?.CancelWait();
+            SetOpacity(command.Alpha);
+        }
+#endif
 
         public void PerformAction(ActorActionType actorActionType,
             bool overwrite = false,
@@ -111,7 +306,13 @@ namespace Pal3.Game.Actor.Controllers
             int loopCount = -1,
             WaitUntilCanceled waiter = null)
         {
+            _fieldMonsterOwnsWalk = false;
+            _isFieldMonsterWalkPaused = false;
+            _isScriptOwnedAction = _startingScriptOwnedAction &&
+                !string.Equals(actionName, _actor.GetIdleAction(), StringComparison.OrdinalIgnoreCase);
+            _currentActionWaiter = waiter;
             _currentAction = actionName.ToLower();
+            Scene.ScenePlaneFog.ApplyActor(GameEntity);
             CurrentActionLoopCount = loopCount;
 
             if (_isDropShadowEnabled)
@@ -124,6 +325,81 @@ namespace Pal3.Game.Actor.Controllers
                 SetupCollider();
                 SetupRigidBody();
             }
+        }
+
+        private bool CanFieldMonsterControlAction()
+        {
+            if (_currentActionWaiter?.ShouldWait() == true || _isScriptOwnedAction)
+                return false;
+
+            if (string.IsNullOrEmpty(_currentAction))
+                return true;
+
+            if (CurrentActionLoopCount == -2)
+                return false;
+
+            if (CurrentActionLoopCount > 0)
+                return _currentActionWaiter != null && IsCurrentActionIdleAction();
+
+            return true;
+        }
+
+        internal void AdoptFieldMonsterWalkIfWalking()
+        {
+            if (CanFieldMonsterControlAction() && !_isFieldMonsterWalkPaused &&
+                string.Equals(_currentAction, _actor.GetMovementAction(MovementMode.Walk), StringComparison.OrdinalIgnoreCase))
+            {
+                _fieldMonsterOwnsWalk = true;
+            }
+        }
+
+        internal void StartFieldMonsterWalk()
+        {
+            if (!CanFieldMonsterControlAction())
+                return;
+
+            string walking = _actor.GetMovementAction(MovementMode.Walk);
+            if (string.Equals(_currentAction, walking, StringComparison.OrdinalIgnoreCase) &&
+                !_isFieldMonsterWalkPaused)
+            {
+                _fieldMonsterOwnsWalk = true;
+                return;
+            }
+
+            PerformAction(walking, overwrite: _isFieldMonsterWalkPaused);
+            _fieldMonsterOwnsWalk = string.Equals(_currentAction, walking, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal void PauseFieldMonsterWalk()
+        {
+            if (_fieldMonsterOwnsWalk)
+            {
+                _isFieldMonsterWalkPaused = true;
+                PauseAnimation();
+            }
+        }
+
+        internal void StopFieldMonsterWalk(bool preservePlayback = false)
+        {
+            if (!_fieldMonsterOwnsWalk)
+                return;
+
+            _fieldMonsterOwnsWalk = false;
+            _isFieldMonsterWalkPaused = false;
+            if (!preservePlayback)
+                PerformAction(_actor.GetIdleAction());
+        }
+
+        internal void RestoreFieldMonsterWalkAfterBattle(bool hasScriptedPath)
+        {
+            if (!_fieldMonsterOwnsWalk)
+                return;
+
+            // A pending script can finish pathfinding during battle and request the same paused walk.
+            if (hasScriptedPath)
+                PerformAction(_currentAction, overwrite: true);
+            else
+                StopFieldMonsterWalk();
         }
 
         /// <summary>
@@ -146,6 +422,10 @@ namespace Pal3.Game.Actor.Controllers
 
         internal virtual void DisposeCurrentAction()
         {
+            _fieldMonsterOwnsWalk = false;
+            _isFieldMonsterWalkPaused = false;
+            _isScriptOwnedAction = false;
+            _currentActionWaiter = null;
             _currentAction = string.Empty;
             CurrentActionLoopCount = 0;
         }
@@ -153,6 +433,9 @@ namespace Pal3.Game.Actor.Controllers
         internal virtual void DeActivate()
         {
             DisposeCurrentAction();
+            _fadeWaiter?.CancelWait();
+            _fadeWaiter = null;
+            _opacity = 1f;
 
             if (_shadow != null)
             {
@@ -160,16 +443,23 @@ namespace Pal3.Game.Actor.Controllers
                 _shadow = null;
             }
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.Destroy();
-                _rigidbody = null;
-            }
+            // A script can show this actor again before Unity processes deferred destruction.
+            foreach (ActorActionController partner in new List<ActorActionController>(_teamCollisionPartners))
+                RestoreTeamCollision(partner);
 
             if (_collider != null)
+                _collider.enabled = false;
+
+            if (_rigidbody != null)
             {
-                _collider.Destroy();
-                _collider = null;
+                if (!_rigidbody.isKinematic)
+                {
+                    _rigidbody.linearVelocity = Vector3.zero;
+                    _rigidbody.angularVelocity = Vector3.zero;
+                }
+
+                _rigidbody.isKinematic = true;
+                _rigidbody.detectCollisions = false;
             }
         }
 
@@ -179,28 +469,32 @@ namespace Pal3.Game.Actor.Controllers
                 ActorConstants.NameToActionMap[actionName.ToLower()] : null;
 
             // Disable shadow for some of the actors.
-            #if PAL3
-            if (_actor.Id == (int) PlayerActorId.HuaYing) return;
-            #elif PAL3A
+#if PAL3
+            if (_actor.Id == (int)PlayerActorId.HuaYing)
+                return;
+#elif PAL3A
             switch (_actor.Id)
             {
-                case (int) PlayerActorId.TaoZi:
-                case (int) FengYaSongActorId.Feng:
-                case (int) FengYaSongActorId.Ya:
-                case (int) FengYaSongActorId.Song:
+                case (int)PlayerActorId.TaoZi:
+                case (int)FengYaSongActorId.Feng:
+                case (int)FengYaSongActorId.Ya:
+                case (int)FengYaSongActorId.Song:
                     return;
             }
-            #endif
+#endif
 
             // Disable shadow for some actions
             if (actionType.HasValue && ActorConstants.ActionWithoutShadow.Contains(actionType.Value))
             {
-                if (!_shadow.IsNullOrDisposed()) _shadowSpriteRenderer.enabled = false;
+                if (!_shadow.IsNullOrDisposed())
+                    _shadowSpriteRenderer.enabled = false;
             }
             else
             {
-                if (_shadow.IsNullOrDisposed()) RenderShadow();
-                else _shadowSpriteRenderer.enabled = true;
+                if (_shadow.IsNullOrDisposed())
+                    RenderShadow();
+                else
+                    _shadowSpriteRenderer.enabled = true;
             }
         }
 
@@ -209,8 +503,13 @@ namespace Pal3.Game.Actor.Controllers
             if (_collider == null)
             {
                 _collider = GameEntity.AddComponent<CapsuleCollider>();
+                _collider.enabled = false;
             }
 
+            bool colliderWasEnabled = _collider.enabled;
+            _collider.enabled = true;
+            if (!colliderWasEnabled)
+                RefreshActorCollisions();
             Bounds bounds = GetMeshBounds();
             _collider.center = bounds.center;
 
@@ -247,6 +546,7 @@ namespace Pal3.Game.Actor.Controllers
 
             GameState currentGameState = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
             _rigidbody.isKinematic = currentGameState != GameState.Gameplay || _isKinematic;
+            _rigidbody.detectCollisions = true;
         }
 
         private void RenderShadow()
@@ -260,19 +560,18 @@ namespace Pal3.Game.Actor.Controllers
 
             _shadowSpriteRenderer = _shadow.AddComponent<SpriteRenderer>();
             _shadowSpriteRenderer.sprite = _resourceProvider.GetShadowSprite().NativeObject as Sprite;
-            _shadowSpriteRenderer.color = new Color(0f, 0f, 0f, 0.6f);
+            _shadowSpriteRenderer.color = new Color(0f, 0f, 0f, 0.6f * _opacity);
         }
 
-        private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType)
+        private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
-            if (!_actor.IsActive) yield break;
+            if (!_actor.IsActive)
+                yield break;
 
             // For some reason, there are 12 emoji types exist in the game script,
             // but only 11 sprite sheet in the data folder (PAL3A has 12 but PAL3 has 11).
-            if (!Enum.IsDefined(typeof(ActorEmojiType), emojiType)) yield break;
-
-            WaitUntilCanceled waiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            if (!Enum.IsDefined(typeof(ActorEmojiType), emojiType))
+                yield break;
 
             ISprite[] sprites = _resourceProvider.GetEmojiSprites(emojiType);
 
@@ -284,24 +583,54 @@ namespace Pal3.Game.Actor.Controllers
             AnimatedBillboardRenderer billboardRenderer = emojiGameEntity.AddComponent<AnimatedBillboardRenderer>();
             billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS);
 
-            #if PAL3
+            WaitUntilCanceled waiter = null;
+            if (waitForAnimation)
+            {
+                waiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            }
+
+#if PAL3
             string emojiSfx = ActorEmojiConstants.EmojiSfxInfo[emojiType];
             if (!string.IsNullOrEmpty(emojiSfx))
             {
                 Pal3.Instance.Execute(new PlaySfxCommand(emojiSfx, 1));
             }
-            #endif
+#endif
 
             yield return billboardRenderer.PlayAnimationAsync(ActorEmojiConstants.AnimationLoopCountInfo[emojiType]);
 
             billboardRenderer.Destroy();
             emojiGameEntity.Destroy();
-            waiter.CancelWait();
+            waiter?.CancelWait();
+        }
+
+        public void Execute(ActorLoadActionCommand command)
+        {
+            if (command.ActorId != _actor.Id || !_actor.HasAction(command.ActionName))
+                return;
+
+            try
+            {
+                string action = _actor.GetActionFilePath(command.ActionName);
+                if (_actor.AnimationType == ActorAnimationType.Vertex)
+                    _resourceProvider.GetGameResourceFile<Mv3File>(action);
+                else
+                {
+                    _resourceProvider.GetGameResourceFile<MshFile>(_actor.GetMeshFilePath(command.ActionName));
+                    _resourceProvider.GetGameResourceFile<MtlFile>(_actor.GetMaterialFilePath(command.ActionName));
+                    _resourceProvider.GetGameResourceFile<MovFile>(action);
+                }
+            }
+            catch (Exception exception)
+            {
+                EngineLogger.LogWarning($"Unable to preload actor {_actor.Id} action {command.ActionName}: {exception.Message}");
+            }
         }
 
         public void Execute(ActorPerformActionCommand command)
         {
-            if (command.ActorId == _actor.Id)
+            if (command.ActorId == _actor.Id && command.LoopCount != 0)
             {
                 if (!_actor.IsActive && !_actor.IsMainActor())
                 {
@@ -320,15 +649,24 @@ namespace Pal3.Game.Actor.Controllers
                     waiter = new WaitUntilCanceled();
                     Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
                 }
-                PerformAction(command.ActionName, true, command.LoopCount, waiter);
+                _startingScriptOwnedAction = true;
+                try
+                {
+                    PerformAction(command.ActionName, true, command.LoopCount, waiter);
+                }
+                finally
+                {
+                    _startingScriptOwnedAction = false;
+                }
             }
         }
 
-        #if PAL3A
+#if PAL3A
         public void Execute(ActorPerformAttackCommand command)
         {
             if (_actor.Id != command.ActorId || !_actor.IsMainActor() || command.LoopCount == 0 ||
-                !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)command.ActorId)) return;
+                !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)command.ActorId))
+                return;
             int weaponType = ServiceLocator.Instance.Get<GameSystems.Team.PlayerProgressManager>().GetWeaponType(command.ActorId);
             string action = weaponType switch
             {
@@ -341,11 +679,12 @@ namespace Pal3.Game.Actor.Controllers
             else if (action != null)
                 EngineLogger.LogWarning($"Attack action {action} is not available for actor {_actor.Id} ({_actor.Name})");
         }
-        #endif
+#endif
 
         public void Execute(ActorStopActionAndStandCommand command)
         {
-            if (_actor.Id != command.ActorId) return;
+            if (_actor.Id != command.ActorId)
+                return;
             PerformAction(_actor.GetIdleAction());
         }
 
@@ -353,10 +692,8 @@ namespace Pal3.Game.Actor.Controllers
         {
             _isKinematic = _actor.Id != command.ActorId;
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.isKinematic = _isKinematic;
-            }
+            if (GetRigidBody() is { } rigidbody)
+                rigidbody.isKinematic = _isKinematic;
         }
 
         public void Execute(GameStateChangedNotification command)
@@ -371,24 +708,24 @@ namespace Pal3.Game.Actor.Controllers
                 _isKinematic = _actor.Id != playerActorId;
             }
 
-            if (_rigidbody != null)
-            {
-                _rigidbody.isKinematic = _isKinematic;
-            }
+            if (GetRigidBody() is { } rigidbody)
+                rigidbody.isKinematic = _isKinematic;
         }
 
         public void Execute(ActorShowEmojiCommand command)
         {
-            if (_actor.Id != command.ActorId) return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType) command.EmojiId));
+            if (_actor.Id != command.ActorId)
+                return;
+            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: true));
         }
 
-        #if PAL3A
+#if PAL3A
         public void Execute(ActorShowEmoji2Command command)
         {
-            if (_actor.Id != command.ActorId) return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType) command.EmojiId));
+            if (_actor.Id != command.ActorId)
+                return;
+            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: false));
         }
-        #endif
+#endif
     }
 }

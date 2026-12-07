@@ -46,6 +46,8 @@ namespace Pal3.Core.DataReader.Nav
     {
         public GameBoxVector3[] GameBoxVertices;
         public int[] GameBoxTriangles;
+        // Original WORD indices, before display-only winding correction.
+        public ushort[] NativeGameBoxTriangleIndices;
         //public NavLayerNode[] Nodes;
     }
 

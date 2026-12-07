@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -76,7 +76,14 @@ namespace Pal3.Game.Actor.Controllers
             _movementController = movementController;
 
             // Init facing direction
+#if PAL3A
+            var retainedHeading = GamePlay.NativeMainActorPoseState.Process.Read(_actor.Id).NativeYawDegrees;
+            Transform.Rotation = Quaternion.Euler(0, -(retainedHeading ?? _actor.Info.FacingDirection), 0);
+            if (!retainedHeading.HasValue)
+                GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(_actor.Id, _actor.Info.FacingDirection, compatible: true);
+#elif PAL3
             Transform.Rotation = Quaternion.Euler(0, -_actor.Info.FacingDirection, 0);
+#endif
 
             // Activate if InitActive == 1
             if (_actor.Info.InitActive == 1) IsActive = true;
@@ -153,6 +160,18 @@ namespace Pal3.Game.Actor.Controllers
                 }
             }
 
+            StartAuthoredPatrol();
+        }
+
+        internal void ResumeAuthoredPatrol()
+        {
+            if (_actor.IsActive && !_movementController.IsMovementInProgress() && !_movementController.IsWaitingToResumePath &&
+                !_movementController.HasScriptedMovement)
+                StartAuthoredPatrol();
+        }
+
+        private void StartAuthoredPatrol()
+        {
             if (_currentBehaviour == ActorBehaviourType.PathFollow &&
                 _actor.Info.Path.NumberOfWaypoints > 0)
             {
@@ -183,20 +202,22 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        private IEnumerator AnimateScaleAsync(float toScale, float duration, Action onFinished = null)
+        private IEnumerator AnimateScaleAsync(float toScale, float duration)
         {
             yield return CoreAnimation.EnumerateValueAsync(Transform.LocalScale.x,
                 toScale, duration, AnimationCurveType.Linear, value =>
                 {
                     Transform.LocalScale = new Vector3(value, value, value);
                 });
-            onFinished?.Invoke();
         }
 
         public void Execute(ActorSetFacingCommand command)
         {
             if (_actor.Id != command.ActorId) return;
             Transform.Rotation = Quaternion.Euler(0, command.Degrees, 0);
+#if PAL3A
+            GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(_actor.Id, -command.Degrees, compatible: true);
+#endif
         }
 
         public void Execute(ActorRotateFacingCommand command)
@@ -207,6 +228,7 @@ namespace Pal3.Game.Actor.Controllers
             Transform.Rotation = Quaternion.Euler(0, currentYAngles - command.Degrees, 0);
             #elif PAL3A
             Transform.Rotation = Quaternion.Euler(0, - command.Degrees, 0);
+            GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(_actor.Id, command.Degrees);
             #endif
         }
 
@@ -217,6 +239,9 @@ namespace Pal3.Game.Actor.Controllers
             if (command.Direction is >= 0 and < 8)
             {
                 Transform.Rotation = Quaternion.Euler(0, -command.Direction * 45, 0);
+#if PAL3A
+                GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(_actor.Id, command.Direction * 45f);
+#endif
             }
             else
             {
@@ -236,6 +261,9 @@ namespace Pal3.Game.Actor.Controllers
             if (command.Direction is >= 0 and < 8)
             {
                 Transform.Rotation = Quaternion.Euler(0, -command.Direction * 45, 0);
+#if PAL3A
+                GamePlay.NativeMainActorPoseState.Process.SetNativeYaw(_actor.Id, command.Direction * 45f);
+#endif
             }
             else
             {
@@ -260,14 +288,15 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorChangeScaleCommand command)
         {
             if (command.ActorId != _actor.Id) return;
-            WaitUntilCanceled waiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
-            StartCoroutine(AnimateScaleAsync(command.Scale, 2f, () => waiter.CancelWait()));
+            StartCoroutine(AnimateScaleAsync(command.Scale, 2f));
         }
 
         public void Execute(ActorSetYPositionCommand command)
         {
             if (command.ActorId != _actor.Id) return;
+#if PAL3A
+            GamePlay.NativeMainActorPoseState.Process.SetLogicalY(_actor.Id, command.GameBoxYPosition);
+#endif
             Vector3 oldPosition = Transform.Position;
             Transform.Position = new Vector3(oldPosition.x,
                 command.GameBoxYPosition.ToUnityYPosition(),

@@ -235,7 +235,7 @@ namespace Pal3.Game.Input
                     ""priority"": 0
                 },
                 {
-                    ""name"": ""ToggleStorySelector"",
+                    ""name"": ""ToggleMainMenu"",
                     ""type"": ""Button"",
                     ""id"": ""58d6c2f0-684c-4453-9d6c-261e37881b3f"",
                     ""expectedControlType"": ""Button"",
@@ -547,7 +547,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -558,7 +558,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -569,7 +569,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -760,12 +760,12 @@ namespace Pal3.Game.Input
             ""actions"": [
                 {
                     ""name"": ""Navigate"",
-                    ""type"": ""PassThrough"",
+                    ""type"": ""Value"",
                     ""id"": ""5c559bc6-fbe2-4a8b-ad85-f086001768ca"",
                     ""expectedControlType"": ""Vector2"",
                     ""processors"": """",
                     ""interactions"": """",
-                    ""initialStateCheck"": false,
+                    ""initialStateCheck"": true,
                     ""priority"": 0
                 },
                 {
@@ -869,7 +869,7 @@ namespace Pal3.Game.Input
                     ""priority"": 0
                 },
                 {
-                    ""name"": ""ToggleStorySelector"",
+                    ""name"": ""ToggleMainMenu"",
                     ""type"": ""Button"",
                     ""id"": ""ac2e00e5-0cba-4594-96e0-b8a39e97c5f7"",
                     ""expectedControlType"": ""Button"",
@@ -1293,7 +1293,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -1304,7 +1304,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -1315,7 +1315,7 @@ namespace Pal3.Game.Input
                     ""interactions"": """",
                     ""processors"": """",
                     ""groups"": """",
-                    ""action"": ""ToggleStorySelector"",
+                    ""action"": ""ToggleMainMenu"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 },
@@ -1374,7 +1374,7 @@ namespace Pal3.Game.Input
             m_Gameplay_Touch0Delta = m_Gameplay.FindAction("Touch0Delta", throwIfNotFound: true);
             m_Gameplay_Touch1Start = m_Gameplay.FindAction("Touch1Start", throwIfNotFound: true);
             m_Gameplay_Touch1Delta = m_Gameplay.FindAction("Touch1Delta", throwIfNotFound: true);
-            m_Gameplay_ToggleStorySelector = m_Gameplay.FindAction("ToggleStorySelector", throwIfNotFound: true);
+            m_Gameplay_ToggleMainMenu = m_Gameplay.FindAction("ToggleMainMenu", throwIfNotFound: true);
             m_Gameplay_ToggleWorldMap = m_Gameplay.FindAction("ToggleWorldMap", throwIfNotFound: true);
             m_Gameplay_SwitchToPreviousPlayerActor = m_Gameplay.FindAction("SwitchToPreviousPlayerActor", throwIfNotFound: true);
             m_Gameplay_SwitchToNextPlayerActor = m_Gameplay.FindAction("SwitchToNextPlayerActor", throwIfNotFound: true);
@@ -1397,7 +1397,7 @@ namespace Pal3.Game.Input
             m_UI_TrackedDevicePosition = m_UI.FindAction("TrackedDevicePosition", throwIfNotFound: true);
             m_UI_TrackedDeviceOrientation = m_UI.FindAction("TrackedDeviceOrientation", throwIfNotFound: true);
             m_UI_ToggleWorldMap = m_UI.FindAction("ToggleWorldMap", throwIfNotFound: true);
-            m_UI_ToggleStorySelector = m_UI.FindAction("ToggleStorySelector", throwIfNotFound: true);
+            m_UI_ToggleMainMenu = m_UI.FindAction("ToggleMainMenu", throwIfNotFound: true);
             m_UI_ExitCurrentShowingMenu = m_UI.FindAction("ExitCurrentShowingMenu", throwIfNotFound: true);
             // Debug
             m_Debug = asset.FindActionMap("Debug", throwIfNotFound: true);
@@ -1502,7 +1502,7 @@ namespace Pal3.Game.Input
         private readonly InputAction m_Gameplay_Touch0Delta;
         private readonly InputAction m_Gameplay_Touch1Start;
         private readonly InputAction m_Gameplay_Touch1Delta;
-        private readonly InputAction m_Gameplay_ToggleStorySelector;
+        private readonly InputAction m_Gameplay_ToggleMainMenu;
         private readonly InputAction m_Gameplay_ToggleWorldMap;
         private readonly InputAction m_Gameplay_SwitchToPreviousPlayerActor;
         private readonly InputAction m_Gameplay_SwitchToNextPlayerActor;
@@ -1574,9 +1574,9 @@ namespace Pal3.Game.Input
             /// </summary>
             public InputAction @Touch1Delta => m_Wrapper.m_Gameplay_Touch1Delta;
             /// <summary>
-            /// Provides access to the underlying input action "Gameplay/ToggleStorySelector".
+            /// Provides access to the underlying input action "Gameplay/ToggleMainMenu".
             /// </summary>
-            public InputAction @ToggleStorySelector => m_Wrapper.m_Gameplay_ToggleStorySelector;
+            public InputAction @ToggleMainMenu => m_Wrapper.m_Gameplay_ToggleMainMenu;
             /// <summary>
             /// Provides access to the underlying input action "Gameplay/ToggleWorldMap".
             /// </summary>
@@ -1657,9 +1657,9 @@ namespace Pal3.Game.Input
                 @Touch1Delta.started += instance.OnTouch1Delta;
                 @Touch1Delta.performed += instance.OnTouch1Delta;
                 @Touch1Delta.canceled += instance.OnTouch1Delta;
-                @ToggleStorySelector.started += instance.OnToggleStorySelector;
-                @ToggleStorySelector.performed += instance.OnToggleStorySelector;
-                @ToggleStorySelector.canceled += instance.OnToggleStorySelector;
+                @ToggleMainMenu.started += instance.OnToggleMainMenu;
+                @ToggleMainMenu.performed += instance.OnToggleMainMenu;
+                @ToggleMainMenu.canceled += instance.OnToggleMainMenu;
                 @ToggleWorldMap.started += instance.OnToggleWorldMap;
                 @ToggleWorldMap.performed += instance.OnToggleWorldMap;
                 @ToggleWorldMap.canceled += instance.OnToggleWorldMap;
@@ -1722,9 +1722,9 @@ namespace Pal3.Game.Input
                 @Touch1Delta.started -= instance.OnTouch1Delta;
                 @Touch1Delta.performed -= instance.OnTouch1Delta;
                 @Touch1Delta.canceled -= instance.OnTouch1Delta;
-                @ToggleStorySelector.started -= instance.OnToggleStorySelector;
-                @ToggleStorySelector.performed -= instance.OnToggleStorySelector;
-                @ToggleStorySelector.canceled -= instance.OnToggleStorySelector;
+                @ToggleMainMenu.started -= instance.OnToggleMainMenu;
+                @ToggleMainMenu.performed -= instance.OnToggleMainMenu;
+                @ToggleMainMenu.canceled -= instance.OnToggleMainMenu;
                 @ToggleWorldMap.started -= instance.OnToggleWorldMap;
                 @ToggleWorldMap.performed -= instance.OnToggleWorldMap;
                 @ToggleWorldMap.canceled -= instance.OnToggleWorldMap;
@@ -1974,7 +1974,7 @@ namespace Pal3.Game.Input
         private readonly InputAction m_UI_TrackedDevicePosition;
         private readonly InputAction m_UI_TrackedDeviceOrientation;
         private readonly InputAction m_UI_ToggleWorldMap;
-        private readonly InputAction m_UI_ToggleStorySelector;
+        private readonly InputAction m_UI_ToggleMainMenu;
         private readonly InputAction m_UI_ExitCurrentShowingMenu;
         /// <summary>
         /// Provides access to input actions defined in input action map "UI".
@@ -2032,9 +2032,9 @@ namespace Pal3.Game.Input
             /// </summary>
             public InputAction @ToggleWorldMap => m_Wrapper.m_UI_ToggleWorldMap;
             /// <summary>
-            /// Provides access to the underlying input action "UI/ToggleStorySelector".
+            /// Provides access to the underlying input action "UI/ToggleMainMenu".
             /// </summary>
-            public InputAction @ToggleStorySelector => m_Wrapper.m_UI_ToggleStorySelector;
+            public InputAction @ToggleMainMenu => m_Wrapper.m_UI_ToggleMainMenu;
             /// <summary>
             /// Provides access to the underlying input action "UI/ExitCurrentShowingMenu".
             /// </summary>
@@ -2098,9 +2098,9 @@ namespace Pal3.Game.Input
                 @ToggleWorldMap.started += instance.OnToggleWorldMap;
                 @ToggleWorldMap.performed += instance.OnToggleWorldMap;
                 @ToggleWorldMap.canceled += instance.OnToggleWorldMap;
-                @ToggleStorySelector.started += instance.OnToggleStorySelector;
-                @ToggleStorySelector.performed += instance.OnToggleStorySelector;
-                @ToggleStorySelector.canceled += instance.OnToggleStorySelector;
+                @ToggleMainMenu.started += instance.OnToggleMainMenu;
+                @ToggleMainMenu.performed += instance.OnToggleMainMenu;
+                @ToggleMainMenu.canceled += instance.OnToggleMainMenu;
                 @ExitCurrentShowingMenu.started += instance.OnExitCurrentShowingMenu;
                 @ExitCurrentShowingMenu.performed += instance.OnExitCurrentShowingMenu;
                 @ExitCurrentShowingMenu.canceled += instance.OnExitCurrentShowingMenu;
@@ -2148,9 +2148,9 @@ namespace Pal3.Game.Input
                 @ToggleWorldMap.started -= instance.OnToggleWorldMap;
                 @ToggleWorldMap.performed -= instance.OnToggleWorldMap;
                 @ToggleWorldMap.canceled -= instance.OnToggleWorldMap;
-                @ToggleStorySelector.started -= instance.OnToggleStorySelector;
-                @ToggleStorySelector.performed -= instance.OnToggleStorySelector;
-                @ToggleStorySelector.canceled -= instance.OnToggleStorySelector;
+                @ToggleMainMenu.started -= instance.OnToggleMainMenu;
+                @ToggleMainMenu.performed -= instance.OnToggleMainMenu;
+                @ToggleMainMenu.canceled -= instance.OnToggleMainMenu;
                 @ExitCurrentShowingMenu.started -= instance.OnExitCurrentShowingMenu;
                 @ExitCurrentShowingMenu.performed -= instance.OnExitCurrentShowingMenu;
                 @ExitCurrentShowingMenu.canceled -= instance.OnExitCurrentShowingMenu;
@@ -2463,12 +2463,12 @@ namespace Pal3.Game.Input
             /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
             void OnTouch1Delta(InputAction.CallbackContext context);
             /// <summary>
-            /// Method invoked when associated input action "ToggleStorySelector" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+            /// Method invoked when associated input action "ToggleMainMenu" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
             /// </summary>
             /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
             /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
             /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
-            void OnToggleStorySelector(InputAction.CallbackContext context);
+            void OnToggleMainMenu(InputAction.CallbackContext context);
             /// <summary>
             /// Method invoked when associated input action "ToggleWorldMap" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
             /// </summary>
@@ -2606,12 +2606,12 @@ namespace Pal3.Game.Input
             /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
             void OnToggleWorldMap(InputAction.CallbackContext context);
             /// <summary>
-            /// Method invoked when associated input action "ToggleStorySelector" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+            /// Method invoked when associated input action "ToggleMainMenu" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
             /// </summary>
             /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
             /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
             /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
-            void OnToggleStorySelector(InputAction.CallbackContext context);
+            void OnToggleMainMenu(InputAction.CallbackContext context);
             /// <summary>
             /// Method invoked when associated input action "ExitCurrentShowingMenu" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
             /// </summary>

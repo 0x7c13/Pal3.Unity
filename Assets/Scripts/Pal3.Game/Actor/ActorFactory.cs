@@ -28,9 +28,10 @@ namespace Pal3.Game.Actor
             float movementMaxYDifferential,
             float movementMaxYDifferentialCrossLayer,
             float movementMaxYDifferentialCrossPlatform,
-            Func<int, int[], HashSet<Vector2Int>> getAllActiveActorBlockingTilePositions)
+            Func<int, int[], HashSet<Vector2Int>> getAllActiveActorBlockingTilePositions,
+            IGameEntity parent = null)
         {
-            IGameEntity actorGameEntity = GameEntityFactory.Create($"Actor_{actor.Id}_{actor.Name}");
+            IGameEntity actorGameEntity = GameEntityFactory.Create($"Actor_{actor.Id}_{actor.Name}", parent, worldPositionStays: false);
 
             // Attach ScnNpcInfo to the GameEntity for better debuggability
             #if UNITY_EDITOR
@@ -67,7 +68,7 @@ namespace Pal3.Game.Actor
                         actor,
                         hasColliderAndRigidBody,
                         isDropShadowEnabled,
-                        tintColor);
+                        tintColor, autoStand: actor.Info.InitBehaviour != ActorBehaviourType.Hold);
                     actionController = skeletalActionController;
                     break;
                 }
@@ -101,8 +102,11 @@ namespace Pal3.Game.Actor
             #elif PAL3A
             switch ((PlayerActorId)actor.Id)
             {
+                case PlayerActorId.LeiYuanGe:
+                    actorGameEntity.AddComponent<LongKuiController>().Init(actor, actionController);
+                    break;
                 case PlayerActorId.TaoZi:
-                    actorGameEntity.AddComponent<FlyingActorController>().Init(actor, actorController, actionController);
+                    actorGameEntity.AddComponent<HuaYingController>().Init(actor, actorController, actionController);
                     break;
             }
             #endif

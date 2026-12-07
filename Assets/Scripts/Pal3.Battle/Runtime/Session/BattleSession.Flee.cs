@@ -168,13 +168,15 @@ namespace Pal3.Battle
                     actor.Gauge = actor.CastGauge = 0;
                     if (stage.Running)
                     {
-                        if (!_actors.Any(member => member.Initial.Side == actor.Initial.Side && member.Hp > 0))
+                        if (!_actors.Any(member => member.Initial.Side == actor.Initial.Side && member.Hp > 0) ||
+                            _scenario.Variant == "PAL3A" && _outcomeProgressPublished)
                         {
                             ReleaseRunningFleeBodies(stage);
                             CompleteFleeThread(stage);
                             continue;
                         }
                         _partyEscaped = true;
+                        PublishOutcomeProgress(null, escaped: true);
                         Add(BattleEventKind.Escaped, actor.Initial.InstanceId, actionId: stage.Run.Id, detail: "party escape run completed");
                         End(BattleSessionStatus.Completed, null, "party escaped");
                         return;

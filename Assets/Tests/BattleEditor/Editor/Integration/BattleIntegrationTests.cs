@@ -185,7 +185,7 @@ namespace Pal3.BattleEditor.Tests
 #if PAL3A
             Assert.That(catalog.DamageDivisor(source.InstanceId), Is.EqualTo(2));
             Assert.That(catalog.Attack(source.InstanceId, target.InstanceId).HitTicks, Is.EqualTo(new[] { 14, 30 }));
-#else
+#elif PAL3
             Assert.That(catalog.DamageDivisor(source.InstanceId), Is.EqualTo(1));
             Assert.That(catalog.Attack(source.InstanceId, target.InstanceId).HitTicks, Is.EqualTo(new[] { 25 }));
 #endif
@@ -242,7 +242,7 @@ namespace Pal3.BattleEditor.Tests
             }
             Assert.That(seen, Is.True, "The type 4 spear must bind its actual second attack clip.");
         }
-#else
+#elif PAL3
         [Test]
         public void EmptyWeaponUsesThePublishedLongkuiDefaultWithoutGrantingJingtiansSwordAbility()
         {

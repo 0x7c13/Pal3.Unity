@@ -15,7 +15,7 @@ using UnityEngine.InputSystem;
 
 namespace SimpleFileBrowser
 {
-	public class FileBrowser : MonoBehaviour, IListViewAdapter
+	public class FileBrowser : MonoBehaviour, IListViewAdapter, IMoveHandler, ISubmitHandler
 	{
 		public enum Permission { Denied = 0, Granted = 1, ShouldAsk = 2 };
 		public enum PickMode { Files = 0, Folders = 1, FilesAndFolders = 2 };
@@ -488,7 +488,7 @@ namespace SimpleFileBrowser
 		private Image filenameImage;
 
 		[SerializeField]
-		private Dropdown filtersDropdown;
+		private FileBrowserFilterDropdown filtersDropdown;
 
 		[SerializeField]
 		private RectTransform filtersDropdownContainer;
@@ -592,7 +592,6 @@ namespace SimpleFileBrowser
 			{
 				if( value != null )
 				{
-					value = value.Trim();
 #if !UNITY_EDITOR && UNITY_ANDROID
 					if( !FileBrowserHelpers.ShouldUseSAFForPath( value ) )
 #endif
@@ -601,6 +600,8 @@ namespace SimpleFileBrowser
 
 				if( string.IsNullOrEmpty( value ) )
 				{
+					if( navigateFileList )
+						ClearFileSelectionForNavigation();
 					pathInputField.text = m_currentPath;
 					return;
 				}
@@ -609,10 +610,19 @@ namespace SimpleFileBrowser
 				{
 					if( !FileBrowserHelpers.DirectoryExists( value ) )
 					{
+						if( navigateFileList )
+							ClearFileSelectionForNavigation();
 						pathInputField.text = m_currentPath;
 						return;
 					}
 
+					keyboardQuickLink = -1;
+					if( navigateFileList )
+					{
+						pendingFileEntrySelection.Clear();
+						ClearSelectionFilename( clearTypedText: true );
+						moreOptionsButton.interactable = true;
+					}
 					m_currentPath = value;
 					pathInputField.text = m_currentPath;
 
@@ -651,7 +661,10 @@ namespace SimpleFileBrowser
 					}
 
 					m_searchString = string.Empty;
-					searchInputField.text = m_searchString;
+					if( navigateFileList )
+						searchInputField.SetTextWithoutNotify( m_searchString );
+					else
+						searchInputField.text = m_searchString;
 
 					multiSelectionPivotFileEntry = 0;
 					filesScrollRect.verticalNormalizedPosition = 1;
@@ -663,30 +676,7 @@ namespace SimpleFileBrowser
 						filenameInputField.interactable = true;
 					}
 
-					// If a quick link points to this directory, highlight it
-#if !UNITY_EDITOR && UNITY_ANDROID
-					// Path strings aren't deterministic on Storage Access Framework but the paths' absolute parts usually are
-					if( FileBrowserHelpers.ShouldUseSAFForPath( m_currentPath ) )
-					{
-						int SAFAbsolutePathSeparatorIndex = m_currentPath.LastIndexOf( '/' );
-						if( SAFAbsolutePathSeparatorIndex >= 0 )
-						{
-							string absoluteSAFPath = m_currentPath.Substring( SAFAbsolutePathSeparatorIndex );
-							for( int i = 0; i < allQuickLinks.Count; i++ )
-								allQuickLinks[i].SetSelected( allQuickLinks[i].TargetPath == m_currentPath || allQuickLinks[i].TargetPath.EndsWith( absoluteSAFPath ) );
-						}
-						else
-						{
-							for( int i = 0; i < allQuickLinks.Count; i++ )
-								allQuickLinks[i].SetSelected( allQuickLinks[i].TargetPath == m_currentPath );
-						}
-					}
-					else
-#endif
-					{
-						for( int i = 0; i < allQuickLinks.Count; i++ )
-							allQuickLinks[i].SetSelected( allQuickLinks[i].TargetPath == m_currentPath );
-					}
+					UpdateQuickLinkHighlights();
 				}
 
 				m_multiSelectionToggleSelectionMode = false;
@@ -745,6 +735,18 @@ namespace SimpleFileBrowser
 			}
 		}
 
+		private bool navigateFileList;
+		private bool navigateControls;
+		private bool moreOptionsWasInteractable;
+		private Selectable[] navigationControls;
+		private int keyboardQuickLink = -1;
+		private string selectionFilename;
+		private string filenameCompletionExtension;
+		private string renameConflictMessage;
+		private string renameFailureMessage;
+		private string filenameSelectionBeforeEdit;
+		private InputField queuedTextSubmit;
+		private int textSubmitFrame = -1;
 		private bool m_allowMultiSelection;
 		internal bool AllowMultiSelection
 		{
@@ -840,6 +842,14 @@ namespace SimpleFileBrowser
 
 			filenameInputField.onValidateInput += OnValidateFilenameInput;
 			filenameInputField.onValueChanged.AddListener( OnFilenameInputChanged );
+			filenameInputField.onEndEdit.AddListener( OnFilenameEditEnded );
+			filenameInputField.onSubmit.AddListener( OnFilenameSubmitted );
+			navigationControls = new Selectable[]
+			{
+				null, // The file list uses this component as its focus target.
+				pathInputField, searchInputField, backButton, forwardButton, upButton, moreOptionsButton,
+				showHiddenFilesToggle, filenameInputField, filtersDropdown, allButtons[0], allButtons[1]
+			};
 
 			allFilesFilter = new Filter( AllFilesFilterText );
 			filters.Add( allFilesFilter );
@@ -895,6 +905,22 @@ namespace SimpleFileBrowser
 
 		private void LateUpdate()
 		{
+			if( navigateFileList )
+				CycleNavigationControlsOnInput();
+
+			if( queuedTextSubmit )
+			{
+				InputField input = queuedTextSubmit;
+				queuedTextSubmit = null;
+				if( textSubmitFrame == Time.frameCount && input.isFocused && EventSystem.current &&
+					EventSystem.current.currentSelectedGameObject == input.gameObject && CanSubmitText( input ) )
+				{
+					input.onSubmit.Invoke( input.text );
+					input.DeactivateInputField();
+					return;
+				}
+			}
+
 			if( canvasDimensionsChanged )
 			{
 				canvasDimensionsChanged = false;
@@ -912,7 +938,10 @@ namespace SimpleFileBrowser
 
 #if UNITY_EDITOR || UNITY_STANDALONE || UNITY_WEBGL || UNITY_WSA || UNITY_WSA_10_0
 			// Handle keyboard shortcuts
-			if( !EventSystem.current.currentSelectedGameObject )
+			GameObject selection = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
+			if( navigateFileList
+				? CanNavigateFileList && keyboardQuickLink < 0 && ( !selection || selection == gameObject )
+				: !HasActiveFileOperation && !selection )
 			{
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
 				if( Keyboard.current != null )
@@ -923,19 +952,19 @@ namespace SimpleFileBrowser
 #else
 					if( Input.GetKeyDown( KeyCode.Delete ) )
 #endif
-						DeleteSelectedFiles();
+						DeleteSelectedFiles( focusConfirmation: true );
 
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
-					if( Keyboard.current[Key.F2].wasPressedThisFrame )
+					else if( Keyboard.current[Key.F2].wasPressedThisFrame )
 #else
-					if( Input.GetKeyDown( KeyCode.F2 ) )
+					else if( Input.GetKeyDown( KeyCode.F2 ) )
 #endif
 						RenameSelectedFile();
 
 #if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
-					if( Keyboard.current[Key.A].wasPressedThisFrame && IsCtrlKeyHeld() )
+					else if( Keyboard.current[Key.A].wasPressedThisFrame && IsCtrlKeyHeld() )
 #else
-					if( Input.GetKeyDown( KeyCode.A ) && IsCtrlKeyHeld() )
+					else if( Input.GetKeyDown( KeyCode.A ) && IsCtrlKeyHeld() )
 #endif
 						SelectAllFiles();
 				}
@@ -945,7 +974,7 @@ namespace SimpleFileBrowser
 			// 2 Text objects are used in the filename input field:
 			// filenameInputField.textComponent: visible when editing the text, has Horizontal Overflow set to Wrap (cuts out words, ugly)
 			// filenameInputFieldOverlayText: visible when not editing the text, has Horizontal Overflow set to Overflow (doesn't cut out words)
-			if( EventSystem.current.currentSelectedGameObject == filenameInputField.gameObject )
+			if( EventSystem.current && EventSystem.current.currentSelectedGameObject == filenameInputField.gameObject )
 			{
 				if( filenameInputFieldOverlayText.enabled )
 				{
@@ -1104,6 +1133,7 @@ namespace SimpleFileBrowser
 			driveQuickLinks = drives;
 #endif
 
+			keyboardQuickLink = -1;
 			// Drives has changed, remove previous drive quick links
 			for( ; numberOfDriveQuickLinks > 0; numberOfDriveQuickLinks-- )
 			{
@@ -1204,6 +1234,7 @@ namespace SimpleFileBrowser
 				quickLinksContainer.sizeDelta = new Vector2( 0f, -anchoredPos.y );
 			}
 
+			UpdateQuickLinkHighlights();
 			// Verify that current directory still exists
 			try
 			{
@@ -1371,18 +1402,37 @@ namespace SimpleFileBrowser
 			}
 
 			contextMenu.Show( selectAllButtonVisible, deselectAllButtonVisible, deleteButtonVisible, renameButtonVisible, position, isMoreOptionsMenu );
+			if( navigateFileList && EventSystem.current )
+				contextMenu.RestoreFocus( EventSystem.current );
 		}
 
 		public void OnSubmitButtonClicked()
 		{
+			SubmitSelection( HasCurrentListSelection() );
+		}
+
+		private bool HasCurrentListSelection()
+		{
+			return navigateFileList && selectedFileEntries.Count > 0 &&
+				selectionFilename == filenameInputField.text;
+		}
+
+		private void SubmitSelection( bool useSelectedEntries )
+		{
+			if( HasActiveFileOperation )
+				return;
+
 			string[] result = null;
-			string filenameInput = filenameInputField.text.Trim();
+			string rawFilenameInput = filenameInputField.text;
+			bool isQuotedMultiSelectionInput = m_allowMultiSelection && rawFilenameInput.TrimStart().StartsWith( "\"" );
+			bool preserveFilenameWhitespace = navigateFileList && !isQuotedMultiSelectionInput;
+			string filenameInput = preserveFilenameWhitespace ? rawFilenameInput : rawFilenameInput.Trim();
 
 			submittedFileEntryPaths.Clear();
 			submittedFolderPaths.Clear();
 			submittedFileEntriesToOverwrite.Clear();
 
-			if( filenameInput.Length == 0 )
+			if( !useSelectedEntries && filenameInput.Length == 0 )
 			{
 				if( m_pickerMode == PickMode.Files )
 				{
@@ -1398,11 +1448,9 @@ namespace SimpleFileBrowser
 
 			if( result == null )
 			{
-				if( m_allowMultiSelection && selectedFileEntries.Count > 1 )
+				if( useSelectedEntries || ( m_allowMultiSelection && selectedFileEntries.Count > 1 ) )
 				{
-					// When multiple files are selected via file browser UI, filenameInputField is not interactable and will show
-					// only the first FILENAME_INPUT_FIELD_MAX_FILE_COUNT entries for performance reasons. We should iterate over
-					// selectedFileEntries instead of filenameInputField
+					// Use the exact selected paths. The input may be abbreviated or trim significant spaces.
 
 					// Beforehand, check if a folder is selected in file selection mode. If so, open that directory
 					if( m_pickerMode == PickMode.Files )
@@ -1420,13 +1468,20 @@ namespace SimpleFileBrowser
 					result = new string[selectedFileEntries.Count];
 					for( int i = 0; i < selectedFileEntries.Count; i++ )
 					{
-						result[i] = validFileEntries[selectedFileEntries[i]].Path;
+						FileSystemEntry entry = validFileEntries[selectedFileEntries[i]];
+						if( useSelectedEntries && !( entry.IsDirectory ? FileBrowserHelpers.DirectoryExists( entry.Path ) : FileBrowserHelpers.FileExists( entry.Path ) ) )
+						{
+							RefreshFiles( true );
+							filenameImage.color = m_skin.InputFieldInvalidBackgroundColor;
+							return;
+						}
 
-						if( validFileEntries[selectedFileEntries[i]].IsDirectory )
+						result[i] = entry.Path;
+						if( entry.IsDirectory )
 							submittedFolderPaths.Add( result[i] );
 						else if( m_acceptNonExistingFilename )
 						{
-							submittedFileEntriesToOverwrite.Add( validFileEntries[selectedFileEntries[i]] );
+							submittedFileEntriesToOverwrite.Add( entry );
 
 							if( !submittedFolderPaths.Contains( m_currentPath ) )
 								submittedFolderPaths.Add( m_currentPath );
@@ -1444,7 +1499,9 @@ namespace SimpleFileBrowser
 						if( filenameLength == 0 )
 							continue;
 
-						string filename = filenameInput.Substring( startIndex, filenameLength ).Trim();
+						string filename = filenameInput.Substring( startIndex, filenameLength );
+						if( !preserveFilenameWhitespace )
+							filename = filename.Trim();
 						if( !VerifyFilename( filename ) )
 						{
 							// Check if user has entered a full path to input field instead of just a filename. Even if it's the case, don't immediately accept the full path,
@@ -1495,8 +1552,10 @@ namespace SimpleFileBrowser
 
 						try
 						{
-							int fileEntryIndex = FilenameToFileEntryIndex( filename );
-							if( fileEntryIndex < 0 )
+							int fileEntryIndex = preserveFilenameWhitespace
+								? SingleFilenameToFileEntryIndex( filename )
+								: FilenameToFileEntryIndex( filename );
+							if( fileEntryIndex < 0 && !preserveFilenameWhitespace )
 							{
 								if( m_pickerMode != PickMode.Folders )
 								{
@@ -1613,6 +1672,8 @@ namespace SimpleFileBrowser
 						if( !string.IsNullOrEmpty( submittedFolderPaths[i] ) && !CheckDirectoryWriteAccess( submittedFolderPaths[i] ) )
 						{
 							accessRestrictedPanel.Show();
+						if( navigateFileList && EventSystem.current )
+							accessRestrictedPanel.RestoreFocus( EventSystem.current );
 							return;
 						}
 					}
@@ -1678,7 +1739,7 @@ namespace SimpleFileBrowser
 			if( !canvas )
 				return;
 
-			CurrentPath = newPath;
+			CurrentPath = navigateFileList ? newPath : newPath?.Trim();
 		}
 
 		public void OnSearchStringChanged( string newSearchString )
@@ -1717,13 +1778,410 @@ namespace SimpleFileBrowser
 			RefreshFiles( false );
 		}
 
+		private Coroutine folderPreparation;
+
+		private bool HasActiveFileOperation => folderPreparation != null || renameItem.gameObject.activeInHierarchy ||
+			fileOperationConfirmationPanel.gameObject.activeInHierarchy || accessRestrictedPanel.gameObject.activeInHierarchy ||
+			filtersDropdown.IsExpanded;
+
+		private bool CanNavigateFileList => navigateFileList && !contextMenu.gameObject.activeInHierarchy && !HasActiveFileOperation;
+
+		public static void FocusFileList( string controlsHint = null, string filenameCompletionExtension = null,
+			string renameConflictMessage = null, string renameFailureMessage = null )
+		{
+			if( !IsOpen || EventSystem.current == null )
+				return;
+
+			if( !Instance.navigateFileList )
+			{
+				if( !string.IsNullOrEmpty( controlsHint ) )
+					Instance.Title += "   ·   " + controlsHint;
+				Instance.moreOptionsWasInteractable = Instance.moreOptionsButton.interactable;
+				Instance.moreOptionsButton.interactable = !string.IsNullOrEmpty( Instance.CurrentPath );
+			}
+
+			Instance.navigateFileList = true;
+			Instance.filenameCompletionExtension = filenameCompletionExtension;
+			Instance.renameConflictMessage = renameConflictMessage;
+			Instance.renameFailureMessage = renameFailureMessage;
+			if( Instance.CanNavigateFileList )
+			{
+				RestoreFileListFocus( keepTextFocus: false );
+				Instance.MoveFileSelection( 1 );
+			}
+		}
+
+		public static void RestoreFileListFocus( bool keepTextFocus )
+		{
+			EventSystem events = EventSystem.current;
+			if( !IsOpen || !events )
+				return;
+
+			if( Instance.filtersDropdown.IsExpanded )
+			{
+				Instance.filtersDropdown.FocusCurrentOption( events );
+				return;
+			}
+			if( !Instance.CanNavigateFileList )
+				return;
+
+			GameObject selected = events.currentSelectedGameObject;
+			if( keepTextFocus && selected != null && selected.TryGetComponent( out InputField input ) && input.isFocused )
+				return;
+
+			Instance.navigateControls = false;
+			events.SetSelectedGameObject( Instance.gameObject );
+		}
+
+		public static void RestoreNavigationFocus( bool keepTextFocus )
+		{
+			EventSystem events = EventSystem.current;
+			if( !IsOpen || !events || !Instance.navigateFileList )
+				return;
+
+			if( Instance.RestorePopupFocus( events ) )
+				return;
+
+			GameObject selected = events.currentSelectedGameObject;
+			if( Instance.navigateControls && selected && selected.transform.IsChildOf( Instance.transform ) &&
+				selected.TryGetComponent( out Selectable control ) && control.IsActive() && control.IsInteractable() )
+				return;
+
+			RestoreFileListFocus( keepTextFocus );
+		}
+
+		private bool RestorePopupFocus( EventSystem events )
+		{
+			if( fileOperationConfirmationPanel.gameObject.activeInHierarchy )
+				fileOperationConfirmationPanel.RestoreFocus( events );
+			else if( accessRestrictedPanel.gameObject.activeInHierarchy )
+				accessRestrictedPanel.RestoreFocus( events );
+			else if( contextMenu.gameObject.activeInHierarchy )
+				contextMenu.RestoreFocus( events );
+			else if( filtersDropdown.IsExpanded )
+				filtersDropdown.FocusCurrentOption( events );
+			else
+				return false;
+
+			return true;
+		}
+
+		private void CycleNavigationControlsOnInput()
+		{
+			if( !CanNavigateFileList || !EventSystem.current )
+				return;
+
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+			Keyboard keyboard = Keyboard.current;
+			Gamepad gamepad = Gamepad.current;
+			if( keyboard != null && keyboard.tabKey.wasPressedThisFrame )
+				CycleNavigationControls( keyboard.shiftKey.isPressed ? -1 : 1 );
+			else if( gamepad != null && gamepad.leftShoulder.wasPressedThisFrame )
+				CycleNavigationControls( -1 );
+			else if( gamepad != null && gamepad.rightShoulder.wasPressedThisFrame )
+				CycleNavigationControls( 1 );
+#else
+			if( Input.GetKeyDown( KeyCode.Tab ) )
+				CycleNavigationControls( Input.GetKey( KeyCode.LeftShift ) || Input.GetKey( KeyCode.RightShift ) ? -1 : 1 );
+#endif
+		}
+
+		private void CycleNavigationControls( int step )
+		{
+			GameObject selected = EventSystem.current.currentSelectedGameObject;
+			int index = Array.FindIndex( navigationControls, control => control && control.gameObject == selected );
+			index = Mathf.Max( 0, index );
+			do
+			{
+				index = ( index + step + navigationControls.Length ) % navigationControls.Length;
+				Selectable control = navigationControls[index];
+				if( !control )
+				{
+					RestoreFileListFocus( keepTextFocus: false );
+					return;
+				}
+				if( !control.IsActive() || !control.IsInteractable() )
+					continue;
+
+				navigateControls = true;
+				if( control is InputField input && input.shouldActivateOnSelect )
+				{
+					// Give controllers a chance to move past a text field without opening the software keyboard.
+					input.shouldActivateOnSelect = false;
+					input.Select();
+					input.shouldActivateOnSelect = true;
+				}
+				else
+					control.Select();
+				return;
+			} while( index != 0 );
+		}
+
+		public static void QueueFocusedTextSubmit()
+		{
+			// Process after the UI input module has sent this frame's events to the text field.
+			GameObject selected = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
+			if( !IsOpen || !selected || !selected.TryGetComponent( out InputField input ) ||
+				!input.isFocused || !Instance.CanSubmitText( input ) )
+				return;
+
+			Instance.queuedTextSubmit = input;
+			Instance.textSubmitFrame = Time.frameCount;
+		}
+
+		private bool CanSubmitText( InputField input )
+		{
+			if( navigateFileList && renameItem.gameObject.activeInHierarchy )
+				return input == renameItem.InputField;
+
+			return CanNavigateFileList &&
+				( input == filenameInputField || input == pathInputField || input == searchInputField );
+		}
+
+		public static bool TryDismissNavigationPopup()
+		{
+			if( !IsOpen || !Instance.DismissPopup() )
+				return false;
+
+			RestoreFileListFocus( keepTextFocus: false );
+			return true;
+		}
+
+		private bool DismissPopup()
+		{
+			if( fileOperationConfirmationPanel.gameObject.activeSelf )
+				fileOperationConfirmationPanel.NoButtonClicked();
+			else if( accessRestrictedPanel.gameObject.activeSelf )
+				accessRestrictedPanel.OKButtonClicked();
+			else if( contextMenu.gameObject.activeSelf )
+				contextMenu.Hide();
+			else if( folderPreparation != null )
+			{
+				StopCoroutine( folderPreparation );
+				folderPreparation = null;
+				ResetFolderEditorLayout();
+			}
+			else if( renameItem.gameObject.activeSelf )
+			{
+				// End editing without applying a partially entered name.
+				renameItem.InputField.SetTextWithoutNotify( string.Empty );
+				renameItem.InputField.DeactivateInputField();
+				if( renameItem.gameObject.activeSelf )
+					renameItem.OnInputFieldEndEdit( string.Empty );
+			}
+			else if( filtersDropdown.IsExpanded )
+				filtersDropdown.Hide();
+			else
+				return CancelFocusedTextField();
+
+			return true;
+		}
+
+		private bool CancelFocusedTextField()
+		{
+			GameObject selected = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
+			if( !selected || !selected.TryGetComponent( out InputField input ) || !input.isFocused ||
+				( input != pathInputField && input != searchInputField && input != filenameInputField ) )
+				return false;
+
+			input.ProcessEvent( new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape } );
+			input.DeactivateInputField();
+			return true;
+		}
+
+		public void OnMove( AxisEventData eventData )
+		{
+			if( !CanNavigateFileList )
+				return;
+
+			if( keyboardQuickLink >= 0 )
+			{
+				switch( eventData.moveDir )
+				{
+					case MoveDirection.Up:
+						MoveQuickLinkSelection( -1 );
+						break;
+					case MoveDirection.Down:
+						MoveQuickLinkSelection( 1 );
+						break;
+					case MoveDirection.Right:
+						ActivateFileSelection( foldersOnly: true );
+						break;
+				}
+				eventData.Use();
+				return;
+			}
+
+			switch( eventData.moveDir )
+			{
+				case MoveDirection.Up:
+					MoveFileSelection( -1 );
+					break;
+				case MoveDirection.Down:
+					MoveFileSelection( 1 );
+					break;
+				case MoveDirection.Left:
+					if( upButton.interactable )
+					{
+						string previousPath = CurrentPath;
+						OnUpButtonPressed();
+						if( CurrentPath != previousPath )
+							MoveFileSelection( 1 );
+					}
+					else
+						MoveQuickLinkSelection( 1 );
+					break;
+				case MoveDirection.Right:
+					ActivateFileSelection( foldersOnly: true );
+					break;
+			}
+			eventData.Use();
+		}
+
+		public void OnSubmit( BaseEventData eventData )
+		{
+			if( CanNavigateFileList )
+			{
+				if( keyboardQuickLink >= 0 || HasCurrentListSelection() )
+					ActivateFileSelection( foldersOnly: false );
+				else
+					SubmitSelection( useSelectedEntries: false );
+
+				eventData.Use();
+			}
+		}
+
+		private void MoveFileSelection( int direction )
+		{
+			if( validFileEntries.Count == 0 )
+				return;
+
+			int index = selectedFileEntries.Count > 0
+				? Mathf.Clamp( selectedFileEntries[0] + direction, 0, validFileEntries.Count - 1 )
+				: direction > 0 ? 0 : validFileEntries.Count - 1;
+			selectedFileEntries.Clear();
+			selectedFileEntries.Add( index );
+			UpdateFilenameInputFieldWithSelection();
+
+			float rowHeight = m_skin.FileHeight;
+			float viewportHeight = filesScrollRect.viewport.rect.height;
+			float extent = validFileEntries.Count * rowHeight - viewportHeight;
+			filesScrollRect.StopMovement();
+			if( extent > 0f )
+			{
+				float offset = ( 1f - filesScrollRect.verticalNormalizedPosition ) * extent;
+				float top = index * rowHeight;
+				float minimum = Mathf.Min( top, top + rowHeight - viewportHeight );
+				float visibleOffset = Mathf.Clamp( offset, minimum, top );
+				filesScrollRect.verticalNormalizedPosition = 1f - Mathf.Clamp01( visibleOffset / extent );
+			}
+			listView.UpdateList();
+		}
+
+		private void MoveQuickLinkSelection( int direction )
+		{
+			if( allQuickLinks.Count == 0 || !quickLinksContainer.gameObject.activeInHierarchy )
+				return;
+
+			int index = Mathf.Clamp( keyboardQuickLink + direction, 0, allQuickLinks.Count - 1 );
+			ClearFileSelectionForNavigation();
+			keyboardQuickLink = index;
+			UpdateQuickLinkHighlights();
+			if( allQuickLinks.Count > 1 )
+				quickLinksScrollRect.verticalNormalizedPosition = 1f - (float) index / ( allQuickLinks.Count - 1 );
+		}
+
+		private void ClearFileSelectionForNavigation()
+		{
+			pendingFileEntrySelection.Clear();
+			ClearSelectionFilename( clearTypedText: true );
+			if( selectedFileEntries.Count > 0 )
+			{
+				selectedFileEntries.Clear();
+				UpdateFilenameInputFieldWithSelection();
+				listView.UpdateList();
+			}
+		}
+
+		private void ClearQuickLinkSelection()
+		{
+			if( keyboardQuickLink < 0 )
+				return;
+
+			keyboardQuickLink = -1;
+			UpdateQuickLinkHighlights();
+		}
+
+		private void UpdateQuickLinkHighlights()
+		{
+			string absoluteSAFPath = null;
+#if !UNITY_EDITOR && UNITY_ANDROID
+			// SAF path prefixes can differ for the same directory.
+			if( FileBrowserHelpers.ShouldUseSAFForPath( m_currentPath ) )
+			{
+				int separator = m_currentPath.LastIndexOf( '/' );
+				if( separator >= 0 )
+					absoluteSAFPath = m_currentPath.Substring( separator );
+			}
+#endif
+			for( int i = 0; i < allQuickLinks.Count; i++ )
+			{
+				string path = allQuickLinks[i].TargetPath;
+				allQuickLinks[i].SetSelected( keyboardQuickLink >= 0
+					? i == keyboardQuickLink
+					: path == m_currentPath || ( absoluteSAFPath != null && path.EndsWith( absoluteSAFPath ) ) );
+			}
+		}
+
+		private void ActivateFileSelection( bool foldersOnly )
+		{
+			if( keyboardQuickLink >= 0 && keyboardQuickLink < allQuickLinks.Count )
+			{
+				FileBrowserQuickLink quickLink = allQuickLinks[keyboardQuickLink];
+				string previousPath = CurrentPath;
+				OnItemSelected( quickLink, false );
+				if( CurrentPath != previousPath || CurrentPath == quickLink.TargetPath )
+					MoveFileSelection( 1 );
+				return;
+			}
+
+			if( selectedFileEntries.Count == 0 )
+				return;
+
+			FileSystemEntry entry = validFileEntries[selectedFileEntries[0]];
+			if( entry.IsDirectory )
+			{
+				string previousPath = CurrentPath;
+				CurrentPath = entry.Path;
+				if( CurrentPath != previousPath )
+					MoveFileSelection( 1 );
+				else
+					RefreshFiles( true );
+			}
+			else if( !foldersOnly )
+				SubmitSelection( useSelectedEntries: true );
+		}
+
 		public void OnItemSelected( FileBrowserItem item, bool isDoubleClick )
 		{
 			if( item == null )
 				return;
 
+			if( navigateFileList )
+			{
+				if( renameItem.gameObject.activeInHierarchy )
+					renameItem.OnInputFieldEndEdit( string.Empty );
+				if( HasActiveFileOperation )
+					return;
+
+				ClearQuickLinkSelection();
+				RestoreFileListFocus( keepTextFocus: false );
+			}
+
 			if( item is FileBrowserQuickLink )
 			{
+				if( navigateFileList )
+					ClearFileSelectionForNavigation();
 #if !UNITY_EDITOR && UNITY_ANDROID
 				if( ( (FileBrowserQuickLink) item ).TargetPath == SAF_PICK_FOLDER_QUICK_LINK_PATH )
 					FileBrowserHelpers.AJC.CallStatic( "PickSAFFolder", FileBrowserHelpers.Context, new FBDirectoryReceiveCallbackAndroid( OnSAFDirectoryPicked ) );
@@ -1733,6 +2191,10 @@ namespace SimpleFileBrowser
 
 				return;
 			}
+
+			// A click can follow keyboard navigation away from the row's earlier click.
+			if( navigateFileList && isDoubleClick && !selectedFileEntries.Contains( item.Position ) )
+				isDoubleClick = false;
 
 			if( m_multiSelectionToggleSelectionMode )
 			{
@@ -1816,8 +2278,10 @@ namespace SimpleFileBrowser
 			{
 				if( !item.IsDirectory )
 				{
-					// Submit selection
-					OnSubmitButtonClicked();
+					if( navigateFileList )
+						SubmitSelection( useSelectedEntries: true );
+					else
+						OnSubmitButtonClicked();
 				}
 				else
 				{
@@ -1945,19 +2409,36 @@ namespace SimpleFileBrowser
 
 		private char OnValidateFilenameInput( string text, int charIndex, char addedChar )
 		{
-			if( addedChar == '\n' )
-			{
-				OnSubmitButtonClicked();
-				return '\0';
-			}
-
-			return addedChar;
+			return addedChar is '\r' or '\n' || ( navigateFileList && addedChar == '\t' ) ? '\0' : addedChar;
 		}
 
 		private void OnFilenameInputChanged( string text )
 		{
+			if( navigateFileList && selectionFilename != null && selectionFilename != text )
+			{
+				if( filenameInputField.isFocused )
+					filenameSelectionBeforeEdit = selectionFilename;
+				selectionFilename = null;
+			}
+
 			filenameInputFieldOverlayText.text = text;
 			filenameImage.color = m_skin.InputFieldNormalBackgroundColor;
+		}
+
+		private void OnFilenameEditEnded( string text )
+		{
+			if( navigateFileList && filenameInputField.wasCanceled && text == filenameSelectionBeforeEdit )
+				selectionFilename = filenameSelectionBeforeEdit;
+			filenameSelectionBeforeEdit = null;
+		}
+
+		private void OnFilenameSubmitted( string _ )
+		{
+			if( !IsOpen || ( navigateFileList && !CanNavigateFileList ) )
+				return;
+
+			SubmitSelection( filenameInputField.text.Length > 0 && HasCurrentListSelection() );
+			RestoreFileListFocus( keepTextFocus: false );
 		}
 		#endregion
 
@@ -1993,7 +2474,21 @@ namespace SimpleFileBrowser
 
 		public void Hide()
 		{
+			while( DismissPopup() ) { }
+
 			IsOpen = false;
+			if( navigateFileList )
+				moreOptionsButton.interactable = moreOptionsWasInteractable;
+
+			navigateFileList = false;
+			navigateControls = false;
+			selectionFilename = null;
+			filenameCompletionExtension = null;
+			renameConflictMessage = null;
+			renameFailureMessage = null;
+			filenameSelectionBeforeEdit = null;
+			queuedTextSubmit = null;
+			ClearQuickLinkSelection();
 
 			currentPathIndex = -1;
 			pathsFollowed.Clear();
@@ -2076,7 +2571,9 @@ namespace SimpleFileBrowser
 				pendingFileEntrySelection.Clear();
 			}
 
-			if( !filenameInputField.interactable && selectedFileEntries.Count <= 1 )
+			if( navigateFileList && ( selectedFileEntries.Count == 0 || selectionFilename == filenameInputField.text ) )
+				UpdateFilenameInputFieldWithSelection();
+			else if( !filenameInputField.interactable && selectedFileEntries.Count <= 1 )
 			{
 				filenameInputField.interactable = true;
 
@@ -2189,10 +2686,11 @@ namespace SimpleFileBrowser
 		// Prompts user to create a new folder in the current directory
 		public void CreateNewFolder()
 		{
-			StartCoroutine( CreateNewFolderCoroutine() );
+			if( !HasActiveFileOperation )
+				folderPreparation = StartCoroutine( CreateNewFolderCoroutine( CurrentPath ) );
 		}
 
-		private IEnumerator CreateNewFolderCoroutine()
+		private IEnumerator CreateNewFolderCoroutine( string parentPath )
 		{
 			filesScrollRect.verticalNormalizedPosition = 1f;
 			filesScrollRect.velocity = Vector2.zero;
@@ -2215,15 +2713,20 @@ namespace SimpleFileBrowser
 			yield return null;
 			filesContainer.anchoredPosition = new Vector2( 0f, -m_skin.FileHeight );
 			yield return null;
-			filesContainer.anchoredPosition = new Vector2( 0f, -m_skin.FileHeight );
+			folderPreparation = null;
+			if( CurrentPath != parentPath )
+			{
+				ResetFolderEditorLayout();
+				yield break;
+			}
 
+			filesContainer.anchoredPosition = new Vector2( 0f, -m_skin.FileHeight );
 			( (RectTransform) renameItem.transform ).anchoredPosition = new Vector2( 1f, m_skin.FileHeight );
 			renameItem.Show( string.Empty, m_skin.FileSelectedBackgroundColor, m_skin.FolderIcon, ( folderName ) =>
 			{
-				filesScrollRect.movementType = ScrollRect.MovementType.Clamped;
-				filesContainer.anchoredPosition = Vector2.zero;
+				ResetFolderEditorLayout();
 
-				if( string.IsNullOrEmpty( folderName ) )
+				if( string.IsNullOrEmpty( folderName ) || CurrentPath != parentPath )
 					return;
 
 				FileBrowserHelpers.CreateFolderInDirectory( CurrentPath, folderName );
@@ -2233,7 +2736,9 @@ namespace SimpleFileBrowser
 
 				RefreshFiles( true );
 
-				if( m_pickerMode != PickMode.Files )
+				if( navigateFileList )
+					UpdateFilenameInputFieldWithSelection();
+				else if( m_pickerMode != PickMode.Files )
 					filenameInputField.text = folderName;
 
 				// Focus on the newly created folder
@@ -2242,16 +2747,23 @@ namespace SimpleFileBrowser
 			} );
 		}
 
+		private void ResetFolderEditorLayout()
+		{
+			filesScrollRect.movementType = ScrollRect.MovementType.Clamped;
+			filesContainer.anchoredPosition = Vector2.zero;
+		}
+
 		// Prompts user to rename the selected file/folder
 		public void RenameSelectedFile()
 		{
-			if( selectedFileEntries.Count != 1 )
+			if( HasActiveFileOperation || selectedFileEntries.Count != 1 )
 				return;
 
 			MultiSelectionToggleSelectionMode = false;
 
 			int fileEntryIndex = selectedFileEntries[0];
 			FileSystemEntry fileInfo = validFileEntries[fileEntryIndex];
+			string parentPath = CurrentPath;
 
 			// Check if selected file is currently visible in ScrollRect
 			// We consider it visible if both the previous file entry and the next file entry are visible
@@ -2285,37 +2797,114 @@ namespace SimpleFileBrowser
 			( (RectTransform) renameItem.transform ).anchoredPosition = new Vector2( 1f, -fileEntryIndex * m_skin.FileHeight );
 			renameItem.Show( fileInfo.Name, m_skin.FileSelectedBackgroundColor, GetIconForFileEntry( fileInfo ), ( newName ) =>
 			{
-				if( string.IsNullOrEmpty( newName ) || newName == fileInfo.Name )
+				if( string.IsNullOrEmpty( newName ) || newName == fileInfo.Name || CurrentPath != parentPath )
 					return;
 
-				if( fileInfo.IsDirectory )
-					FileBrowserHelpers.RenameDirectory( fileInfo.Path, newName );
-				else
-					FileBrowserHelpers.RenameFile( fileInfo.Path, newName );
+				if( !VerifyRenameFilename( newName ) )
+				{
+					ShowRenameFailure( nameConflict: false );
+					return;
+				}
+
+				try
+				{
+					if( RenameDestinationExists( parentPath, fileInfo.Name, newName ) )
+					{
+						ShowRenameFailure( nameConflict: true );
+						return;
+					}
+
+					string renamedPath = fileInfo.IsDirectory
+						? FileBrowserHelpers.RenameDirectory( fileInfo.Path, newName )
+						: FileBrowserHelpers.RenameFile( fileInfo.Path, newName );
+					if( string.IsNullOrEmpty( renamedPath ) )
+					{
+						ShowRenameFailure( nameConflict: false );
+						return;
+					}
+				}
+				catch( IOException )
+				{
+					ShowRenameFailure( RenameDestinationExists( parentPath, fileInfo.Name, newName ) );
+					return;
+				}
+				catch( Exception exception ) when( exception is UnauthorizedAccessException or ArgumentException or NotSupportedException )
+				{
+					ShowRenameFailure( nameConflict: false );
+					return;
+				}
 
 				pendingFileEntrySelection.Clear();
 				pendingFileEntrySelection.Add( newName );
 
 				RefreshFiles( true );
 
-				if( ( fileInfo.IsDirectory && m_pickerMode != PickMode.Files ) || ( !fileInfo.IsDirectory && m_pickerMode != PickMode.Folders ) )
+				if( navigateFileList )
+					UpdateFilenameInputFieldWithSelection();
+				else if( ( fileInfo.IsDirectory && m_pickerMode != PickMode.Files ) || ( !fileInfo.IsDirectory && m_pickerMode != PickMode.Folders ) )
 					filenameInputField.text = newName;
 			} );
 		}
 
-		// Prompts user to delete the selected files & folders
-		public void DeleteSelectedFiles()
+		private bool VerifyRenameFilename( string newName )
 		{
-			if( selectedFileEntries.Count == 0 )
+#if UNITY_EDITOR_WIN || (!UNITY_EDITOR && UNITY_STANDALONE_WIN)
+			if( newName[^1] is '.' or ' ' )
+				return false;
+#endif
+			return newName is not ("." or "..") && VerifyFilename( newName, allowWhitespaceOnly: true );
+		}
+
+		private bool RenameDestinationExists( string parentPath, string sourceName, string newName )
+		{
+			FileSystemEntry[] entries = FileBrowserHelpers.GetEntriesInDirectory( parentPath, extractOnlyLastSuffixFromExtensions: true );
+			if( entries != null )
+			{
+				foreach( FileSystemEntry entry in entries )
+				{
+					if( entry.Name == newName )
+						return true;
+				}
+			}
+
+#if !UNITY_EDITOR && UNITY_ANDROID
+			if( FileBrowserHelpers.ShouldUseSAFForPath( parentPath ) )
+				return false;
+#endif
+			if( string.Equals( sourceName, newName, StringComparison.OrdinalIgnoreCase ) )
+				return false;
+
+			string destination = Path.Combine( parentPath, newName );
+			return File.Exists( destination ) || Directory.Exists( destination );
+		}
+
+		private void ShowRenameFailure( bool nameConflict )
+		{
+			accessRestrictedPanel.Show( nameConflict
+				? renameConflictMessage ?? "An item with that name already exists."
+				: renameFailureMessage ?? "Couldn't rename the item. Check the name and directory permissions." );
+			if( navigateFileList && EventSystem.current )
+				accessRestrictedPanel.RestoreFocus( EventSystem.current );
+		}
+
+		// Prompts user to delete the selected files & folders
+		public void DeleteSelectedFiles() => DeleteSelectedFiles( focusConfirmation: false );
+
+		internal void DeleteSelectedFiles( bool focusConfirmation )
+		{
+			if( HasActiveFileOperation || selectedFileEntries.Count == 0 )
 				return;
 
 			selectedFileEntries.Sort();
+			FileSystemEntry[] entriesToDelete = new FileSystemEntry[selectedFileEntries.Count];
+			for( int i = 0; i < selectedFileEntries.Count; i++ )
+				entriesToDelete[i] = validFileEntries[selectedFileEntries[i]];
 
 			fileOperationConfirmationPanel.Show( this, validFileEntries, selectedFileEntries, FileBrowserFileOperationConfirmationPanel.OperationType.Delete, () =>
 			{
-				for( int i = selectedFileEntries.Count - 1; i >= 0; i-- )
+				for( int i = entriesToDelete.Length - 1; i >= 0; i-- )
 				{
-					FileSystemEntry fileInfo = validFileEntries[selectedFileEntries[i]];
+					FileSystemEntry fileInfo = entriesToDelete[i];
 					if( fileInfo.IsDirectory )
 						FileBrowserHelpers.DeleteDirectory( fileInfo.Path );
 					else
@@ -2327,6 +2916,9 @@ namespace SimpleFileBrowser
 				MultiSelectionToggleSelectionMode = false;
 				RefreshFiles( true );
 			} );
+
+			if( focusConfirmation && navigateFileList && EventSystem.current )
+				fileOperationConfirmationPanel.EnableNavigation( EventSystem.current );
 		}
 
 		// Makes sure that the selection persists after Refreshing the file entries
@@ -2353,7 +2945,7 @@ namespace SimpleFileBrowser
 #endif
 					return false;
 
-				path = GetPathWithoutTrailingDirectorySeparator( path.Trim() );
+				path = GetPathWithoutTrailingDirectorySeparator( path );
 			}
 
 			// Don't add quick link if it already exists
@@ -2385,6 +2977,7 @@ namespace SimpleFileBrowser
 
 		private void ClearQuickLinksInternal()
 		{
+			ClearQuickLinkSelection();
 			Vector2 anchoredPos = Vector2.zero;
 			for( int i = 0; i < allQuickLinks.Count; i++ )
 			{
@@ -2586,8 +3179,13 @@ namespace SimpleFileBrowser
 
 			if( filenameContributingFileCount == 0 )
 			{
-				// If multiple files were previously selected, clear the input field. If a single file was selected, preserve the filename
-				if( filenameInputField.text.StartsWith( "\"" ) )
+				if( navigateFileList )
+				{
+					ClearSelectionFilename( clearTypedText: selectedFileEntries.Count > 0 );
+					if( selectedFileEntries.Count > 0 )
+						selectionFilename = string.Empty;
+				}
+				else if( filenameInputField.text.StartsWith( "\"" ) )
 					filenameInputField.text = string.Empty;
 			}
 			else
@@ -2625,7 +3223,21 @@ namespace SimpleFileBrowser
 
 				if( filenameContributingFileCount > 1 )
 					filenameInputField.text = multiSelectionFilenameBuilder.ToString();
+
+				if( navigateFileList )
+				{
+					selectionFilename = filenameInputField.text;
+					filenameSelectionBeforeEdit = null;
+				}
 			}
+		}
+
+		private void ClearSelectionFilename( bool clearTypedText )
+		{
+			if( clearTypedText || filenameInputField.text == selectionFilename )
+				filenameInputField.text = string.Empty;
+			selectionFilename = null;
+			filenameSelectionBeforeEdit = null;
 		}
 
 		// Extracts filenames from input field. Input can be in 2 formats:
@@ -2679,6 +3291,97 @@ namespace SimpleFileBrowser
 			}
 		}
 
+		private int SingleFilenameToFileEntryIndex( string filename )
+		{
+			bool completeExtension = !string.IsNullOrEmpty( filenameCompletionExtension ) &&
+				!filename.EndsWith( filenameCompletionExtension, StringComparison.OrdinalIgnoreCase );
+			string extensionPrefix = completeExtension ? filename + "." : null;
+			string completedName = completeExtension ? filename + filenameCompletionExtension : null;
+			int insensitiveMatch = -1;
+			int insensitiveCount = 0;
+			int completedMatch = -1;
+			int extensionCount = 0;
+			int fallbackMatch = -1;
+			int fallbackCount = 0;
+
+			for( int i = 0; i < validFileEntries.Count; i++ )
+			{
+				FileSystemEntry entry = validFileEntries[i];
+				if( entry.Name == filename )
+					return i;
+
+				if( string.Equals( entry.Name, filename, StringComparison.OrdinalIgnoreCase ) )
+				{
+					insensitiveMatch = i;
+					insensitiveCount++;
+				}
+
+				if( completeExtension && !entry.IsDirectory &&
+					entry.Name.StartsWith( extensionPrefix, StringComparison.OrdinalIgnoreCase ) )
+				{
+					if( entry.Name.EndsWith( filenameCompletionExtension, StringComparison.OrdinalIgnoreCase ) )
+					{
+						extensionCount++;
+						if( string.Equals( entry.Name, completedName, StringComparison.OrdinalIgnoreCase ) )
+							completedMatch = i;
+					}
+					else if( !m_allowMultiSelection && TryMatchFallbackCompletionExtension( filename, entry.Name, out bool exactFallbackMatch ) )
+					{
+						fallbackCount++;
+						if( exactFallbackMatch )
+							fallbackMatch = i;
+					}
+				}
+			}
+
+			if( insensitiveCount > 0 )
+				return insensitiveCount == 1 ? insensitiveMatch : -1;
+
+			// Refuse to guess which visible archive the user meant when several names share the prefix.
+			if( extensionCount > 0 )
+				return extensionCount == 1 ? completedMatch : -1;
+
+			return fallbackCount == 1 ? fallbackMatch : -1;
+		}
+
+		private bool TryMatchFallbackCompletionExtension( string filename, string entryName, out bool exactCompletedMatch )
+		{
+			exactCompletedMatch = false;
+			if( filters == null || filters.Count == 0 )
+				return false;
+
+			Filter activeFilter = filtersDropdown != null && filtersDropdown.value >= 0 && filtersDropdown.value < filters.Count
+				? filters[filtersDropdown.value]
+				: null;
+			bool useAllConfiguredFilters = activeFilter == null || activeFilter.extensions == null;
+			bool matchedPrefix = false;
+
+			for( int i = 0; i < filters.Count; i++ )
+			{
+				Filter filter = filters[i];
+				if( filter == null || filter.extensions == null || ( !useAllConfiguredFilters && filter != activeFilter ) )
+					continue;
+
+				for( int j = 0; j < filter.extensions.Length; j++ )
+				{
+					string extension = filter.extensions[j];
+					if( string.IsNullOrEmpty( extension ) ||
+						string.Equals( extension, filenameCompletionExtension, StringComparison.OrdinalIgnoreCase ) ||
+						filename.EndsWith( extension, StringComparison.OrdinalIgnoreCase ) )
+						continue;
+
+					if( entryName.EndsWith( extension, StringComparison.OrdinalIgnoreCase ) )
+					{
+						matchedPrefix = true;
+						if( string.Equals( entryName, filename + extension, StringComparison.OrdinalIgnoreCase ) )
+							exactCompletedMatch = true;
+					}
+				}
+			}
+
+			return matchedPrefix;
+		}
+
 		// Checks if a substring of the input field points to an existing file
 		private int FilenameToFileEntryIndex( string filename )
 		{
@@ -2699,7 +3402,7 @@ namespace SimpleFileBrowser
 		}
 
 		// Verifies that filename doesn't contain any invalid characters
-		private bool VerifyFilename( string filename )
+		private bool VerifyFilename( string filename, bool allowWhitespaceOnly = false )
 		{
 			bool isWhitespace = true;
 			for( int i = 0; i < filename.Length; i++ )
@@ -2712,7 +3415,7 @@ namespace SimpleFileBrowser
 					isWhitespace = false;
 			}
 
-			return !isWhitespace;
+			return allowWhitespaceOnly || !isWhitespace;
 		}
 
 		// Credit: http://answers.unity3d.com/questions/898770/how-to-get-the-width-of-ui-text-with-horizontal-ov.html

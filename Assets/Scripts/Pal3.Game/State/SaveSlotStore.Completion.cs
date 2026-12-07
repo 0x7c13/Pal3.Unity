@@ -1,0 +1,61 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+#if PAL3A
+namespace Pal3.Game.State
+{
+    using System;
+    using System.IO;
+
+    internal sealed partial class SaveSlotStore
+    {
+        internal Func<OriginalCompletionRecord, bool> CompletionValidator
+        {
+            get; set;
+        }
+
+        internal Func<GameSaveSnapshot, bool> CompletionSnapshotValidator
+        {
+            get; set;
+        }
+
+        internal (SlotRevision Revision, GameSaveSnapshot Snapshot, OriginalCompletionRecord Original,
+            DateTime Modified, bool RecoveredBackup) ReadCompletionPreview(Func<GameSaveSnapshot, bool> validate)
+        {
+            lock (SlotLock)
+            {
+                string path = GetSlotPath(SaveManager.CompletionSaveSlotIndex);
+                var primary = ReadSlotFile(path);
+                var backup = ReadSlotFile(path + ".bak");
+                var revision = new SlotRevision(primary.Revision, backup.Revision);
+                string payload = DecodePayload(primary.Bytes);
+                GameSaveSnapshot snapshot = ReadValidated(payload, validate, out _);
+                OriginalCompletionRecord original = ReadOriginalCompletion(payload);
+                if (snapshot != null || original != null)
+                    return (revision, snapshot, original, primary.Modified, false);
+                payload = DecodePayload(backup.Bytes);
+                snapshot = ReadValidated(payload, validate, out _);
+                original = ReadOriginalCompletion(payload);
+                return (revision, snapshot, original, backup.Modified, snapshot != null || original != null);
+            }
+        }
+
+        internal bool WriteOriginalCompletion(OriginalCompletionRecord record, Func<GameSaveSnapshot, bool> validateSnapshot,
+            SlotRevision expectedRevision)
+        {
+            if (validateSnapshot == null)
+                throw new ArgumentNullException(nameof(validateSnapshot));
+            if (record?.IsValid() != true || CompletionValidator?.Invoke(record) == false || expectedRevision == null)
+                throw new InvalidDataException("Cannot write an invalid or unapproved original completion record.");
+            return WriteRecord(SaveManager.CompletionSaveSlotIndex, record, validateSnapshot,
+                replaceExisting: true, expectedRevision, allowOverwriteCorrupt: false);
+        }
+
+        private OriginalCompletionRecord ReadOriginalCompletion(string payload) =>
+            ReadValidatedRecord<OriginalCompletionRecord>(payload,
+                record => record?.IsValid() == true && CompletionValidator?.Invoke(record) != false, out _);
+    }
+}
+#endif

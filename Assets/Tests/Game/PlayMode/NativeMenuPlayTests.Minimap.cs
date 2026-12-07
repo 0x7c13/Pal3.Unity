@@ -1,0 +1,495 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using System.Linq;
+    using Core.Command.SceCommands;
+    using Command.Extensions;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
+    using UnityEngine.Rendering.Universal;
+    using Core.Contract.Enums;
+    using GameSystems.Minimap;
+    using GameSystems.Team;
+    using Data;
+    using NUnit.Framework;
+    using Scene;
+    using Script;
+    using State;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionMinimapImportsTheActualOriginalArchives()
+        {
+            yield return BootAndEnter();
+            string data = Get<GameResourceProvider>().DataRoot;
+#if PAL3
+            string folder = System.IO.Path.GetFullPath(System.IO.Path.Combine(data, "..", "..", "PAL3 Installation", "save"));
+#elif PAL3A
+            string folder = System.IO.Path.GetFullPath(System.IO.Path.Combine(data, "..", "..", "others", "游戏存档", "PAL3A", "save"));
+#endif
+            if (!System.IO.Directory.Exists(folder))
+                Assert.Ignore("Original local archives are required.");
+            int maps = 0;
+            foreach (string path in System.IO.Directory.GetFiles(folder, "*.arc"))
+            {
+#if PAL3A
+                // Native slot 98 is an inheritance record, not a playable checkpoint.
+                if (string.Equals(System.IO.Path.GetFileName(path), "pal3a98.arc", System.StringComparison.OrdinalIgnoreCase))
+                    continue;
+#endif
+                GameSaveSnapshot save = OriginalSaveImporter.Read(System.IO.File.ReadAllBytes(path),
+                    Get<GameResourceProvider>(), Get<PlayerProgressManager>());
+                Assert.That((bool)Call(Get<SaveManager>(), "ValidateSnapshot", save), Is.True, path);
+                Assert.That(save.NativeType17Semantics, Is.True, path);
+                Assert.That(save.KeepSceneEntryObjectChanges, Is.True, path);
+                Assert.That(save.Minimap.IsValid(), Is.True, path);
+                Assert.That(save.Minimap.CurrentScene, Is.EqualTo(MinimapExplorationState.SceneKey(save.City, save.Scene)));
+                Assert.That(save.Minimap.VisitedScenes.Count, Is.Positive);
+                maps += save.Minimap.Layers.Count;
+            }
+            Assert.That(maps, Is.Positive, "At least one native maze save must contain a real exploration bitmap.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionMinimapRevealsSavesResumesAndTogglesWithoutBlockingMenus()
+        {
+            yield return BootAndEnter();
+            var map = Get<MinimapManager>();
+            map.Execute(new ResetGameStateCommand());
+#if PAL3
+            GameScene scene = Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            GameScene scene = Get<SceneManager>().LoadScene("m12", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var tilemap = scene.GetTilemap();
+            var layer = tilemap.GetLayer(0);
+            Assert.That(scene.GetSceneInfo().SceneType, Is.EqualTo(SceneType.Maze));
+            int first = System.Array.FindIndex(layer.Tiles, tile => tile.DistanceToNearestObstacle == 2);
+            int tileX = first % layer.Width;
+            int tileY = first / layer.Width;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tileX, tileY));
+            map.Execute(new PlayerActorTilePositionUpdatedNotification(tileX, tileY, 0, false));
+            int distant = Enumerable.Range(0, layer.Tiles.Length).First(index =>
+                layer.Tiles[index].DistanceToNearestObstacle == 2 &&
+                !map.Capture().Layers[0].IsRevealed(index % layer.Width, index / layer.Width) &&
+                (Mathf.Abs(index % layer.Width - tileX) > 32 || Mathf.Abs(index / layer.Width - tileY) > 32));
+            int farX = distant % layer.Width;
+            int farY = distant / layer.Width;
+            var state = map.Capture();
+            Assert.That(state.Layers[0].IsRevealed(tileX, tileY), Is.True);
+            Assert.That(state.Layers[0].IsRevealed(farX, farY), Is.False);
+            var textures = (Engine.Core.Abstraction.ITexture2D[])Field(map, "_miniMapTextures");
+            var texture = (Texture2D)textures[0].NativeObject;
+            Assert.That(texture.width, Is.EqualTo(256));
+            Assert.That(texture.height, Is.EqualTo(256));
+            Assert.That(texture.GetPixels32().Count(pixel => pixel.a > 0), Is.Positive);
+            var images = (Image[])Field(map, "_layerImages");
+            Assert.That(images.Length, Is.EqualTo(2), "Both games use a real two-layer NAV fixture.");
+            Assert.That(images.All(image => !image.raycastTarget), Is.True);
+            var native = (NativeMinimapView)Field(map, "_view");
+            if (native.Expanded)
+                map.ToggleExpanded();
+            Assert.That(native.Expanded, Is.False);
+            Assert.That(images.All(image => !image.enabled), Is.True);
+            map.ToggleExpanded();
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            Assert.That(images.All(image => image.enabled), Is.True);
+            Assert.That(images[0].color.a, Is.EqualTo(1f));
+            Assert.That(images[1].color.a, Is.EqualTo(200f / 255f).Within(.0001f));
+            map.ToggleExpanded();
+            Assert.That(images.All(image => !image.enabled), Is.True, "Closing style 1 is immediate.");
+            map.ToggleExpanded();
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            var controls = (CanvasGroup)Field(map, "_toggleGroup");
+            Assert.That(controls.blocksRaycasts, Is.True);
+            Get<GameStateManager>().TryGoToState(GameState.UI);
+            Assert.That(controls.blocksRaycasts, Is.False);
+            map.Execute(new ResetGameStateCommand());
+            map.Restore(state);
+#if PAL3
+            Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            Get<SceneManager>().LoadScene("m12", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Assert.That(map.Capture().Layers[0].IsRevealed(tileX, tileY), Is.True);
+            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.False);
+            // FinishRestore reapplies progression after entry scripts. Renderers must bind
+            // to that replacement state, so subsequent walking also reaches the next save.
+            map.Restore(state);
+            map.Execute(new PlayerActorTilePositionUpdatedNotification(farX, farY, 0, false));
+            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.True);
+            map.Restore(state);
+            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.False);
+            map.Execute(new SceneLeavingCurrentSceneNotification());
+#if PAL3
+            Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            Get<SceneManager>().LoadScene("m12", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.True);
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            yield return null;
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            Color32[] expanded = CaptureMinimap(map, "SceneCompletion-minimap");
+            map.ToggleExpanded();
+            Color32[] collapsed = CaptureMinimap(map, "SceneCompletion-minimap-collapsed");
+            Assert.That(expanded.Where((pixel, index) => !pixel.Equals(collapsed[index])).Count(), Is.GreaterThan(100),
+                "The real HUD must render the map and its collapse state on the GPU.");
+            map.ToggleExpanded();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionNativeMinimapUsesOriginalArtMotionHeadingsAndInput()
+        {
+            yield return BootAndEnter();
+            Get<Dev.MainMenu>().HideMenu();
+            var map = Get<MinimapManager>();
+            map.Execute(new ResetGameStateCommand());
+#if PAL3
+            Get<SceneManager>().LoadScene("m09", "1");
+            Vector2 nativeSize = new(182, 182);
+            Vector2 viewportSize = new(172, 167);
+            Vector2 compassSize = new(61, 61);
+            Vector2 openingOrigin = new(36, 563);
+            int framePixelSize = 32;
+#elif PAL3A
+            Get<SceneManager>().LoadScene("m12", "1");
+            Vector2 nativeSize = new(220, 220);
+            Vector2 viewportSize = new(190, 170);
+            Vector2 compassSize = new(64, 74);
+            Vector2 openingOrigin = new(11, 589);
+            int framePixelSize = 64;
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            var native = (NativeMinimapView)Field(map, "_view");
+            var frame = (RectTransform)Field(native, "_frame");
+            var compass = (Image)Field(native, "_compass");
+            var role = (Image)Field(native, "_role");
+            var parts = (Image[])Field(native, "_frameParts");
+            var freshRoot = new GameObject("Fresh minimap QA", typeof(RectTransform), typeof(CanvasGroup));
+            freshRoot.transform.SetParent(frame.GetComponentInParent<Canvas>().transform, false);
+            var freshImage = new GameObject("Fresh minimap image", typeof(RectTransform), typeof(Image));
+            freshImage.transform.SetParent(freshRoot.transform, false);
+            try
+            {
+                using var fresh = new NativeMinimapView(Get<GameResourceProvider>(), freshRoot.GetComponent<CanvasGroup>(),
+                    freshImage.GetComponent<Image>(), () => { });
+                Assert.That(fresh.Expanded, Is.False, "A newly constructed application HUD starts collapsed.");
+            }
+            finally
+            {
+                Object.Destroy(freshRoot);
+            }
+            // A shared application preserves the HUD state across earlier scenarios.
+            if (native.Expanded)
+                map.ToggleExpanded();
+            Assert.That(native.Expanded, Is.False);
+            Assert.That(native.Probe.image.sprite.name, Does.Contain("probe0"));
+            Assert.That(parts.Select(image => image.sprite.rect.width), Is.All.EqualTo(framePixelSize));
+            Assert.That(compass.rectTransform.rect.size, Is.EqualTo(compassSize));
+            Assert.That(role.rectTransform.rect.size, Is.EqualTo(new Vector2(14, 14)));
+            Assert.That(frame.anchoredPosition, Is.EqualTo(openingOrigin), "The collapsed frame starts at its new upper-left corner.");
+            Assert.That(native.Probe.image.rectTransform.localScale, Is.EqualTo(new Vector3(1, -1, 1)),
+                "The expansion decoration points downward; the map itself is not mirrored.");
+            map.ToggleExpanded();
+            map.LateUpdate(NativeMinimapView.OpeningDuration * .5f);
+            Assert.That(frame.rect.width, Is.EqualTo(nativeSize.x * .5f).Within(1f));
+            Assert.That(frame.rect.height, Is.EqualTo(nativeSize.y * .5f).Within(1f));
+            Assert.That(frame.anchoredPosition + Vector2.up * frame.rect.height, Is.EqualTo(openingOrigin));
+            Assert.That(frame.anchoredPosition.y, Is.LessThan(openingOrigin.y));
+            Assert.That(role.enabled, Is.False, "The original role appears after the frame has opened.");
+            float progress = native.OpeningProgress;
+            Get<GameStateManager>().TryGoToState(GameState.UI);
+            map.LateUpdate(1f);
+            Assert.That(native.OpeningProgress, Is.EqualTo(progress));
+            Assert.That(native.Probe.IsInteractable(), Is.False);
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            Assert.That(frame.rect.size, Is.EqualTo(nativeSize));
+            Assert.That(native.MapViewport.rect.size, Is.EqualTo(viewportSize));
+            Assert.That(frame.anchoredPosition + Vector2.up * frame.rect.height, Is.EqualTo(openingOrigin),
+                "Opening keeps the upper-left fixed and extends toward the lower-right.");
+            Assert.That(frame.anchoredPosition.x + frame.rect.width, Is.EqualTo(openingOrigin.x + nativeSize.x));
+            Assert.That(compass.rectTransform.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(role.rectTransform.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(role.enabled, Is.True);
+            native.Update(0f, true, 90f, 180f);
+            Assert.That(Mathf.DeltaAngle(compass.rectTransform.localEulerAngles.z, -90f), Is.Zero.Within(.01f));
+            Assert.That(Mathf.DeltaAngle(role.rectTransform.localEulerAngles.z, -180f), Is.Zero.Within(.01f));
+            var layers = (Image[])Field(map, "_layerImages");
+            Assert.That(layers.All(image => Quaternion.Angle(image.rectTransform.localRotation, Quaternion.identity) < .01f), Is.True,
+                "The map stays north-up while compass and role rotate independently.");
+            Assert.That(layers.All(image => image.rectTransform.localScale == Vector3.one), Is.True,
+                "Terrain, text and world-coordinate presentation must not be reflected.");
+
+            foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1280, 720),
+                new Vector2Int(720, 1280), new Vector2Int(1920, 1080) })
+            {
+                var restore = SetRenderSize(size);
+                try
+                {
+                    yield return null;
+                    yield return null;
+                    Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(size),
+                        "Exercise the actual player render size, including in a windowless batch runner.");
+                    map.LateUpdate(0f);
+                    var corners = new Vector3[4];
+                    frame.GetWorldCorners(corners);
+                    Rect safe = Screen.safeArea;
+                    if (Application.isBatchMode)
+                        Assert.That(safe, Is.EqualTo(new Rect(0, 0, size.x, size.y)),
+                            "Windowless QA must resize the display safe area as well as the render target.");
+                    foreach (Vector3 corner in corners)
+                    {
+                        Vector2 point = RectTransformUtility.WorldToScreenPoint(null, corner);
+                        Assert.That(point.x, Is.InRange(safe.xMin - 1f, safe.xMax + 1f));
+                        Assert.That(point.y, Is.InRange(safe.yMin - 1f, safe.yMax + 1f));
+                    }
+                    Vector2 mapCenter = RectTransformUtility.WorldToScreenPoint(null, (corners[0] + corners[2]) * .5f);
+                    Assert.That(mapCenter.x, Is.LessThan(safe.center.x));
+                    Assert.That(mapCenter.y, Is.GreaterThan(safe.center.y));
+                    native.Probe.image.rectTransform.GetWorldCorners(corners);
+                    foreach (Vector3 corner in corners)
+                    {
+                        Vector2 point = RectTransformUtility.WorldToScreenPoint(null, corner);
+                        Assert.That(point.x, Is.InRange(safe.xMin - 1f, safe.xMax + 1f));
+                        Assert.That(point.y, Is.InRange(safe.yMin - 1f, safe.yMax + 1f));
+                    }
+                    Color32[] expanded = CaptureMinimap(map, "NativeMinimap-" + size.x + "x" + size.y);
+                    map.ToggleExpanded();
+                    Color32[] collapsed = CaptureMinimap(map, "NativeMinimap-collapsed-" + size.x + "x" + size.y);
+                    Assert.That(expanded.Where((pixel, index) => !pixel.Equals(collapsed[index])).Count(), Is.GreaterThan(100));
+                    map.ToggleExpanded();
+                    map.LateUpdate(NativeMinimapView.OpeningDuration);
+                }
+                finally
+                {
+                    restore();
+                }
+            }
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var touch = InputSystem.AddDevice<Touchscreen>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var pad = InputSystem.AddDevice<Gamepad>();
+            int clicks = 0;
+            UnityEngine.Events.UnityAction recordClick = () => clicks++;
+            native.Probe.onClick.AddListener(recordClick);
+            try
+            {
+                yield return null;
+                yield return null;
+                map.LateUpdate(0f);
+                Assert.That(native.Probe.IsInteractable(), Is.True);
+                yield return Activate(native.Probe, "mouse");
+                Assert.That(native.Expanded, Is.False,
+                    "Mouse clicks=" + clicks + ", state=" + Get<GameStateManager>().GetCurrentState() +
+                    ", interactable=" + native.Probe.IsInteractable());
+                yield return Activate(native.Probe, "touch");
+                Assert.That(native.Expanded, Is.True);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(native.Expanded, Is.False);
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(native.Expanded, Is.True);
+                Get<GameStateManager>().TryGoToState(GameState.UI);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(native.Expanded, Is.True, "A menu must not toggle the hidden HUD.");
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                Assert.That(native.Expanded, Is.True, "Expanded state survives temporary menu hiding.");
+            }
+            finally
+            {
+                native.Probe.onClick.RemoveListener(recordClick);
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(touch);
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(pad);
+            }
+            // SceneMgr hides the whole compass indoors in both originals, while
+            // retaining the same HUD object's expanded state for the next room.
+#if PAL3
+            GameScene indoor = Get<SceneManager>().LoadScene("q01", "1n01");
+#elif PAL3A
+            GameScene indoor = Get<SceneManager>().LoadScene("q01", "n01");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            yield return null;
+            Assert.That(indoor.GetSceneInfo().SceneType, Is.EqualTo(SceneType.InDoor));
+            var group = (CanvasGroup)Field(map, "_miniMapCanvasGroup");
+            Assert.That(group.alpha, Is.Zero);
+            Assert.That(group.blocksRaycasts, Is.False);
+            Assert.That(native.Expanded, Is.True);
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionMinimapBuildsTheActualModelBoundsForEveryAuthoredMaze()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            var files = Get<Core.FileSystem.ICpkFileSystem>();
+            var modelType = typeof(NativeMinimapObjectMap).GetNestedType("ModelBounds", System.Reflection.BindingFlags.NonPublic);
+            int mazes = 0;
+            int requested = 0;
+            int supported = 0;
+            foreach (string path in files.Search(".scn").Where(path => path.EndsWith(".scn", System.StringComparison.OrdinalIgnoreCase)))
+            {
+                var scn = resources.GetGameResourceFile<Core.DataReader.Scn.ScnFile>(path);
+                if (scn.SceneInfo.SceneType != SceneType.Maze)
+                    continue;
+                var nav = resources.GetGameResourceFile<Core.DataReader.Nav.NavFile>(
+                    Core.Contract.Constants.FileConstants.GetNavFileVirtualPath(scn.SceneInfo.CityName, scn.SceneInfo.Model));
+                object models = System.Activator.CreateInstance(modelType, resources, files, scn.SceneInfo);
+                NativeMinimapObjectMap.NativeObb? Bounds(Core.DataReader.Scn.ScnObjectInfo info)
+                {
+                    requested++;
+                    var box = (NativeMinimapObjectMap.NativeObb?)Call(models, "Get", info);
+                    if (box.HasValue)
+                    {
+                        supported++;
+                        Assert.That(float.IsFinite(box.Value.Size.x) && float.IsFinite(box.Value.Size.y) &&
+                            float.IsFinite(box.Value.Size.z), Is.True, path + ": " + info.Id);
+                        Assert.That(box.Value.Size.x >= 0 && box.Value.Size.y >= 0 && box.Value.Size.z >= 0, Is.True,
+                            path + ": " + info.Id);
+                    }
+                    return box;
+                }
+                var ownerMap = new NativeMinimapObjectMap(scn.SceneInfo, nav.Layers, scn.ObjectInfos, index =>
+                {
+                    var info = scn.ObjectInfos[index];
+                    return new NativeMinimapObjectMap.ObjectSnapshot(info, info.InitActive != 0,
+                        new Vector3(info.GameBoxPosition.X, info.GameBoxPosition.Y, info.GameBoxPosition.Z),
+                        NativeMinimapObjectMap.NativeRotation(info));
+                }, Bounds, info => (NativeMinimapObjectMap.NativeObb?)Call(models, "GetSubObject", info));
+                Assert.That(ownerMap.UnsupportedObjectIds, scn.SceneInfo.Is("m02", "1")
+                    ? Is.EquivalentTo(new[] { 26 }) : Is.Empty, path);
+                mazes++;
+                if (mazes % 10 == 0)
+                    yield return null;
+            }
+            Assert.That(mazes, Is.EqualTo(90));
+            Assert.That(requested, Is.EqualTo(919));
+            Assert.That(supported, Is.EqualTo(918), "Only the known unnamed inactive native record has no defined bounds.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionMinimapRoadCounterSurvivesRestoreAndRejectsConcurrentInteractions()
+        {
+            yield return BootAndEnter();
+            GameScene scene = Get<SceneManager>().LoadScene("m06", "2");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            var road = scene.GetAllSceneObjects().Values.OfType<Scene.SceneObjects.RoadElevatorOrBlockerObject>()
+                .First(item => item.IsActivated && item.ObjectInfo.Times != 0);
+            int before = road.InteractionCount;
+            var context = new Scene.SceneObjects.InteractionContext
+            {
+                CurrentScene = scene,
+                InitObjectId = road.ObjectInfo.Id,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+            };
+            IEnumerator first = road.InteractAsync(context);
+            try
+            {
+                Assert.That(first.MoveNext(), Is.False,
+                    "Native touch2 enqueues a scene action without yielding a visual interaction waiter.");
+                Assert.That(road.InteractionCount, Is.EqualTo(before + 1));
+                Assert.That(road.InteractionState, Is.EqualTo(1));
+                Assert.That(road.HasNativeRoadActions, Is.True);
+                Assert.That(road.InteractAsync(context).MoveNext(), Is.False);
+                Assert.That(road.InteractionCount, Is.EqualTo(before + 1));
+            }
+            finally
+            {
+                (first as System.IDisposable)?.Dispose();
+            }
+            Assert.That(road.HasNativeRoadActions, Is.True,
+                "Disposing the completed coroutine cannot cancel the separately owned native action.");
+            var states = Get<SceneStateManager>();
+            var world = states.GetSceneObjectStateOverrides().Select(entry => new SavedSceneObject
+            {
+                City = entry.Key.cityName,
+                Scene = entry.Key.sceneName,
+                Id = entry.Key.objectId,
+                State = entry.Value.Copy(),
+            }).ToArray();
+            world = Newtonsoft.Json.JsonConvert.DeserializeObject<SavedSceneObject[]>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(world));
+            states.RestoreOverrides(world);
+            scene = Get<SceneManager>().LoadScene("m06", "2");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            var restored = (Scene.SceneObjects.RoadElevatorOrBlockerObject)scene.GetSceneObject(road.ObjectInfo.Id);
+            Assert.That(restored.InteractionCount, Is.EqualTo(before + 1));
+            Assert.That(restored.InteractionState, Is.EqualTo(1));
+            Assert.That(restored.HasNativeRoadActions, Is.False,
+                "Native records keep busy but do not serialize an action queue.");
+            context.CurrentScene = scene;
+            context.PlayerActorGameEntity = scene.GetActorGameEntity(0);
+            byte times = restored.ObjectInfo.Times;
+            restored.ObjectInfo.Times = 0;
+            Assert.That(restored.InteractAsync(context).MoveNext(), Is.False);
+            Assert.That(restored.InteractionCount, Is.EqualTo(before + 1));
+            restored.ObjectInfo.Times = times;
+        }
+#endif
+
+        private static Color32[] CaptureMinimap(MinimapManager map, string name)
+        {
+            // The menu capture helper renders only its own canvas. Include the separate
+            // gameplay HUD canvas when checking the minimap in a batch-mode render target.
+            Canvas canvas = ((CanvasGroup)Field(map, "_miniMapCanvasGroup")).GetComponentInParent<Canvas>();
+            RenderMode mode = canvas.renderMode;
+            Camera previous = canvas.worldCamera;
+            float distance = canvas.planeDistance;
+            Camera camera = Camera.main;
+            int mask = camera.cullingMask;
+            var cameraData = camera.GetComponent<UniversalAdditionalCameraData>();
+            bool postProcessing = cameraData != null && cameraData.renderPostProcessing;
+            try
+            {
+                if (cameraData != null)
+                    cameraData.renderPostProcessing = false;
+                camera.cullingMask |= 1 << 5;
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = camera;
+                canvas.planeDistance = Mathf.Max(1f, camera.nearClipPlane + .1f);
+                Canvas.ForceUpdateCanvases();
+                return Capture(View(), name);
+            }
+            finally
+            {
+                if (cameraData != null)
+                    cameraData.renderPostProcessing = postProcessing;
+                camera.cullingMask = mask;
+                canvas.renderMode = mode;
+                canvas.worldCamera = previous;
+                canvas.planeDistance = distance;
+                Canvas.ForceUpdateCanvases();
+            }
+        }
+    }
+}

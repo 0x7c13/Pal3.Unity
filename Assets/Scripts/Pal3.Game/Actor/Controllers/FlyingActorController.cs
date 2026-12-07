@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -26,8 +26,18 @@ namespace Pal3.Game.Actor.Controllers
         public const float DefaultFlySpeed = 7.5f;
         public const float MaxFlySpeed = 11f;
 
-        private const float FLYING_MOVEMENT_MODE_SWITCH_DISTANCE = 5f;
-        private const float MAX_TARGET_DISTANCE = 20f;
+        private const float SCRIPT_FLY_SPEED = 144f / 20f;
+
+        private IEnumerator _flight;
+
+        private sealed class FlightWaiter : IScriptRunnerWaiter
+        {
+            private readonly FlyingActorController _owner;
+
+            internal FlightWaiter(FlyingActorController owner) => _owner = owner;
+
+            public bool ShouldWait(float deltaTime = 0) => _owner._flight != null;
+        }
 
         private ActorBase _actor;
         private ActorController _actorController;
@@ -35,12 +45,14 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnEnableGameEntity()
         {
-            CommandExecutorRegistry<ICommand>.Instance.Register(this);
+            // Register derived controllers' command interfaces as well as flight.
+            CommandExecutorRegistry<ICommand>.Instance.Register((object)this);
         }
 
         protected override void OnDisableGameEntity()
         {
-            CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            CancelScriptFlight();
+            CommandExecutorRegistry<ICommand>.Instance.UnRegister((object)this);
         }
 
         public void Init(ActorBase actor, ActorController actorController, ActorActionController actionController)
@@ -50,50 +62,54 @@ namespace Pal3.Game.Actor.Controllers
             _actionController = actionController;
         }
 
-        public void Execute(FlyingActorFlyToCommand command)
+        public virtual void Execute(FlyingActorFlyToCommand command)
         {
+            CancelScriptFlight();
             Vector3 targetPosition = new GameBoxVector3(
                 command.GameBoxXPosition,
                 command.GameBoxYPosition,
                 command.GameBoxZPosition).ToUnityPosition();
 
-            // If actor is inactive or at it's init position, just teleport to target position
-            if (!_actorController.IsActive ||
-                Vector3.Distance(Transform.Position, NpcInfoFactory.ActorInitPosition) < float.Epsilon)
+            // The remake uses a synthetic position before the first authored placement.
+            if (Vector3.Distance(Transform.Position, NpcInfoFactory.ActorInitPosition) < float.Epsilon)
             {
                 Transform.Position = targetPosition;
                 return;
             }
 
-            // In case the target position is too far away
-            if (Vector3.Distance(Transform.Position, targetPosition) > MAX_TARGET_DISTANCE)
-            {
-                Transform.Position = (Transform.Position - targetPosition).normalized * MAX_TARGET_DISTANCE + targetPosition;
-            }
-
-            WaitUntilCanceled waiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
-
-            float distance = (targetPosition - Transform.Position).magnitude;
-            float duration = distance / DefaultFlySpeed;
-
-            _actionController.PerformAction(distance < FLYING_MOVEMENT_MODE_SWITCH_DISTANCE
-                ? _actor.GetMovementAction(MovementMode.Walk)
-                : _actor.GetMovementAction(MovementMode.Run));
-
-            StartCoroutine(FlyToAsync(targetPosition, duration, () => waiter.CancelWait()));
+            float duration = Vector3.Distance(targetPosition, Transform.Position) / SCRIPT_FLY_SPEED;
+            if (_actorController.IsActive)
+                _actionController.PerformAction(_actor.GetMovementAction(MovementMode.Run));
+            _flight = FlyToAsync(targetPosition, duration);
+            StartCoroutine(_flight);
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(new FlightWaiter(this)));
         }
 
-        private IEnumerator FlyToAsync(Vector3 targetPosition, float duration, Action onFinished = null)
+        protected void CancelScriptFlight()
+        {
+            if (_flight == null)
+                return;
+            StopCoroutine(_flight);
+            _flight = null;
+        }
+
+        private IEnumerator FlyToAsync(Vector3 targetPosition, float duration)
         {
             Vector3 oldPosition = Transform.Position;
 
             // Facing towards target position, ignoring y
-            Transform.LookAt(new Vector3(targetPosition.x, oldPosition.y, targetPosition.z));
+            if (new Vector3(targetPosition.x, oldPosition.y, targetPosition.z) != oldPosition)
+                Transform.LookAt(new Vector3(targetPosition.x, oldPosition.y, targetPosition.z));
 
             float timePast = 0f;
             while (timePast < duration)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 Vector3 newPosition = oldPosition;
                 newPosition += (timePast / duration) * (targetPosition - oldPosition);
 
@@ -104,8 +120,9 @@ namespace Pal3.Game.Actor.Controllers
             }
 
             Transform.Position = targetPosition;
-            _actionController.PerformAction(_actor.GetIdleAction());
-            onFinished?.Invoke();
+            if (_actorController.IsActive)
+                _actionController.PerformAction(_actor.GetIdleAction());
+            _flight = null;
         }
     }
 }

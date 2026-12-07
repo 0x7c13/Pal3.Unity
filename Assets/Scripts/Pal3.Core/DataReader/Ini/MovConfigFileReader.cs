@@ -25,7 +25,9 @@ namespace Pal3.Core.DataReader.Ini
 
         public MovActionConfig Read(IBinaryReader reader, int codepage)
         {
-            throw new NotImplementedException();
+            if (reader == null)
+                throw new ArgumentNullException(nameof(reader));
+            return Read(reader.ReadExactly(checked((int)(reader.Length - reader.Position))), codepage);
         }
 
         public MovActionConfig Read(byte[] data, int codepage)

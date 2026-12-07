@@ -1,0 +1,251 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+#if PAL3A
+namespace Pal3.Game.Scene.SceneObjects
+{
+    using System;
+    using System.Collections;
+    using System.Linq;
+    using Actor.Controllers;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Core.Contract.Constants;
+    using Core.DataReader.Scn;
+    using Core.Primitives;
+    using Data;
+    using Engine.Extensions;
+    using Engine.Services;
+    using GamePlay;
+    using GameSystems.Minimap;
+    using State;
+    using UnityEngine;
+
+    public sealed partial class LiftingPlatformObject
+    {
+        private bool _nativePoseObserved;
+        private SceneObject _nativeObservedCarried;
+        private bool _nativeLiftPlayer;
+        private InteractionContext? _nativeInteractionContext;
+
+        private void SetNativePlatformState(byte state)
+        {
+            ScriptMovementSpecialState = state;
+            var states = ServiceLocator.Instance.Get<SceneStateManager>();
+            states.SetScriptObjectSpecialState(SceneInfo, ObjectInfo.Id, state);
+            states.SetLiftingPlatformNonBlocking(SceneInfo, ObjectInfo.Id, RuntimeNonBlocking);
+        }
+
+        private IEnumerator InteractNativePlatformAsync(InteractionContext context)
+        {
+            if (ScriptMovementSpecialState is not (0 or 2) || !IsInteractableBasedOnTimesCount())
+                yield break;
+            _nativeLiftPlayer = IsPlayerOnNativePlatform(context.CurrentScene, context.PlayerActorGameEntity);
+            _nativeInteractionContext = context;
+            SetNativePlatformState(ScriptMovementSpecialState == 0 ? (byte)1 : (byte)3);
+            PlaySfxIfAny();
+            CameraFocusOnObject(ObjectInfo.Id);
+            while (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement)
+                yield return null;
+        }
+
+        private bool IsPlayerOnNativePlatform(GameScene scene, Engine.Core.Abstraction.IGameEntity player)
+        {
+            if (player.IsNullOrDisposed() || player.GetComponent<ActorMovementController>().GetCurrentLayerIndex() != ObjectInfo.LayerIndex)
+                return false;
+            var ownership = ServiceLocator.Instance.Get<MinimapManager>().GetInteractionObjectMap(scene);
+            if (ownership == null)
+                return false;
+            var resources = ServiceLocator.Instance.Get<GameResourceProvider>();
+            ScnFile file = resources.GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath(SceneInfo.CityName, SceneInfo.SceneName));
+            int allocation = Array.FindIndex(file.ObjectInfos, info => info.Id == ObjectInfo.Id);
+            Vector2Int tile = scene.GetTilemap().GetTilePosition(player.Transform.Position, ObjectInfo.LayerIndex);
+            return allocation >= 0 && ownership.GetOwner(ObjectInfo.LayerIndex, tile.x, tile.y) == allocation;
+        }
+
+        internal void TickNativePlatform(GameScene scene, float deltaTime)
+        {
+            if (!IsActivated || GetGameEntity().IsNullOrDisposed() || ScriptMovementSpecialState is not (1 or 3))
+                return;
+            var ownership = ServiceLocator.Instance.GetAllRegisteredServices().OfType<MinimapManager>().FirstOrDefault();
+            if (!_nativePoseObserved)
+            {
+                ownership?.BeginNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+                _nativeObservedCarried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
+                if (_nativeObservedCarried != null)
+                    ownership?.BeginNativeObjectPoseUpdate(scene, _nativeObservedCarried.ObjectInfo.Id);
+                _nativePoseObserved = true;
+            }
+            bool up = ScriptMovementSpecialState == 1;
+            Vector3 position = GetGameEntity().Transform.Position;
+            float target = (up ? ObjectInfo.GetParameterValue(0) : ObjectInfo.GameBoxPosition.Y).ToUnityYPosition();
+            position.y += (up ? 1f : -1f) * (30f / 20f) * deltaTime;
+            bool complete = up ? position.y >= target : position.y <= target;
+            if (complete)
+                position.y = target;
+            GetGameEntity().Transform.Position = position;
+            if (complete)
+            {
+                SetNativePlatformState(up ? (byte)2 : (byte)0);
+                ObjectInfo.IsNonBlocking = 1;
+                MarkNonBlocking();
+                if (ObjectInfo.Parameters[1] != 0)
+                    MoveNativePlatformLayer(scene, ownership);
+            }
+            MoveNativeCarriedObject(scene, ownership);
+            if (ScriptMovementSpecialState is not (1 or 3))
+            {
+                _nativeLiftPlayer = false;
+                if (complete)
+                    EnqueueScriptMovementDelay(2f, ResetCamera);
+                EndNativePoseObservation(scene, ownership);
+                InteractionContext context = _nativeInteractionContext ?? new InteractionContext
+                {
+                    CurrentScene = scene,
+                    InitObjectId = ObjectInfo.Id,
+                    PlayerActorGameEntity = scene.GetActorGameEntity(ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId()),
+                };
+                _nativeInteractionContext = null;
+                scene.StartNativeObjectAction(ActivateOrInteractWithObjectIfAnyAsync(context, ObjectInfo.LinkedObjectId));
+                ExecuteScriptIfAny();
+            }
+        }
+
+        private void MoveNativePlatformLayer(GameScene scene, MinimapManager ownership)
+        {
+            int oldLayer = ScriptMovementSpecialState == 2 ? 0 : 1;
+            int newLayer = ScriptMovementSpecialState == 2 ? 1 : 0;
+            if (newLayer >= scene.GetTilemap().GetLayerCount())
+                return;
+            ObjectInfo.LayerIndex = (byte)newLayer;
+            ownership?.TransferNativeObjectLayer(scene, ObjectInfo.Id, oldLayer, newLayer, newLayer);
+            NativeMapLayer = newLayer;
+            _platformController?.SetLayerIndex(newLayer);
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, (byte)newLayer));
+            if (_nativeLiftPlayer)
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId(), newLayer));
+        }
+
+        internal void MoveNativeCarriedObject(GameScene scene, MinimapManager ownership)
+        {
+            ApplyNativeDependentPlatform(scene, ownership);
+            SceneObject carried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
+            if (carried == null || ReferenceEquals(carried, this))
+                return;
+            Vector3 position = carried.ScriptMovementPosition;
+            position.y = ScriptMovementPosition.y;
+            carried.SetRuntimeMovementPosition(position);
+            carried.ObjectInfo.GameBoxPosition.Y = position.ToGameBoxPosition().Y;
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName, SceneInfo.SceneName, carried.ObjectInfo.Id,
+                carried.ObjectInfo.GameBoxPosition.X, carried.ObjectInfo.GameBoxPosition.Y, carried.ObjectInfo.GameBoxPosition.Z));
+            int oldLayer = carried.ObjectInfo.LayerIndex;
+            int newLayer = ObjectInfo.LayerIndex;
+            if (oldLayer != newLayer)
+            {
+                ownership?.TransferNativeObjectLayer(scene, carried.ObjectInfo.Id, oldLayer, newLayer, oldLayer);
+                carried.NativeMapLayer = newLayer;
+                carried.ObjectInfo.LayerIndex = (byte)newLayer;
+                Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName, SceneInfo.SceneName,
+                    carried.ObjectInfo.Id, (byte)newLayer));
+            }
+        }
+
+        private void EndNativePoseObservation(GameScene scene, MinimapManager ownership)
+        {
+            ownership?.EndNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+            if (_nativeObservedCarried != null)
+                ownership?.EndNativeObjectPoseUpdate(scene, _nativeObservedCarried.ObjectInfo.Id);
+            _nativeObservedCarried = null;
+            _nativePoseObserved = false;
+        }
+
+        internal void SyncNativePlatformLayer() => _platformController?.SetLayerIndex(ObjectInfo.LayerIndex);
+
+        internal void BindCreatedNativeObjects(GameScene scene, MinimapManager ownership)
+        {
+            SceneObject carried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
+            ownership?.BeginNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+            if (carried != null)
+                ownership?.BeginNativeObjectPoseUpdate(scene, carried.ObjectInfo.Id);
+            try
+            {
+                MoveNativeCarriedObject(scene, ownership);
+            }
+            finally
+            {
+                ownership?.EndNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+                if (carried != null)
+                    ownership?.EndNativeObjectPoseUpdate(scene, carried.ObjectInfo.Id);
+            }
+        }
+
+        private void ApplyNativeDependentPlatform(GameScene scene, MinimapManager ownership)
+        {
+            if (string.IsNullOrEmpty(ObjectInfo.DependentSceneName) || ObjectInfo.DependentObjectId == byte.MaxValue)
+                return;
+            var states = ServiceLocator.Instance.Get<SceneStateManager>();
+            if (!states.TryGetSceneObjectStateOverride(SceneInfo.CityName, ObjectInfo.DependentSceneName,
+                    ObjectInfo.DependentObjectId, out var dependency) || dependency.SwitchState is not > 0)
+                return;
+            Vector3 position = ScriptMovementPosition;
+            position.y = ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+            SetRuntimeMovementPosition(position);
+            ObjectInfo.GameBoxPosition.Y = ObjectInfo.GetParameterValue(0);
+            SetNativePlatformState(2);
+            ObjectInfo.IsNonBlocking = 1;
+            MarkNonBlocking();
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id,
+                ObjectInfo.GameBoxPosition.X, ObjectInfo.GameBoxPosition.Y, ObjectInfo.GameBoxPosition.Z));
+            if (ObjectInfo.GetParameterValue(1) != 0f)
+                MoveNativePlatformLayer(scene, ownership);
+        }
+
+        internal void ReplayNativePlatformRestore(GameScene scene, MinimapManager ownership, NativeScriptObjectRestore restore,
+            object preCopyToken = null)
+        {
+            if (restore.IgnoreSavedRecord)
+            {
+                ownership?.ReplayScriptObjectRestore(scene, ObjectInfo.Id, NativeObjectRestorePlacement.RetainCreated);
+                return;
+            }
+            SceneObject carried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
+            ownership?.BeginNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+            if (carried != null)
+                ownership?.BeginNativeObjectPoseUpdate(scene, carried.ObjectInfo.Id);
+            try
+            {
+                if (restore.SpecialState == 2)
+                    ownership?.ReplayScriptObjectRestore(scene, ObjectInfo.Id, NativeObjectRestorePlacement.ClearCreated,
+                        clearBeforeRecordCopy: true, preCopyToken: preCopyToken);
+                bool dependent = !string.IsNullOrEmpty(ObjectInfo.DependentSceneName) && ObjectInfo.DependentObjectId != byte.MaxValue;
+                if (!dependent && restore.SpecialState == 2)
+                {
+                    Vector3 position = ScriptMovementPosition;
+                    position.y = ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+                    SetRuntimeMovementPosition(position);
+                    ObjectInfo.IsNonBlocking = 1;
+                    MarkNonBlocking();
+                    if (ObjectInfo.GetParameterValue(1) != 0f)
+                        MoveNativePlatformLayer(scene, ownership);
+                }
+                if (dependent || restore.SpecialState == 2)
+                    MoveNativeCarriedObject(scene, ownership);
+                if (ObjectInfo.ScriptMoved != 0)
+                    SetRuntimeMovementPosition(ObjectInfo.GameBoxPosition.ToUnityPosition());
+                if (!dependent && restore.SpecialState == 2)
+                    ownership?.EndScriptObjectMovement(scene, ObjectInfo.Id);
+                SyncNativePlatformLayer();
+                ownership?.ReplayScriptObjectRestore(scene, ObjectInfo.Id, NativeObjectRestorePlacement.RetainCreated);
+            }
+            finally
+            {
+                ownership?.EndNativeObjectPoseUpdate(scene, ObjectInfo.Id);
+                if (carried != null)
+                    ownership?.EndNativeObjectPoseUpdate(scene, carried.ObjectInfo.Id);
+            }
+        }
+    }
+}
+#endif

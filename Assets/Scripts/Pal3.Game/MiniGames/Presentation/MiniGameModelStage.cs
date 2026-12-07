@@ -1,0 +1,300 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.MiniGames
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
+    using Core.DataReader.Mv3;
+    using Core.DataReader.Cvd;
+    using Core.DataReader.Pol;
+    using Rendering.Renderer;
+    using ResourceBrowser;
+    using UnityEngine;
+    using UnityEngine.UI;
+
+    internal sealed partial class MiniGameModelStage : IDisposable
+    {
+        private readonly MiniGameData _resources;
+        private readonly ResourceCatalog _catalog;
+        private readonly ResourceModelPreview _preview;
+        private readonly RawImage _image;
+        private readonly bool _fullViewport;
+
+        internal MiniGameModelStage(MiniGameScreen screen, bool fullViewport = false)
+        {
+            _resources = screen.Resources;
+            _catalog = _resources.Catalog;
+            _fullViewport = fullViewport;
+            try
+            {
+                _preview = new ResourceModelPreview(_catalog, false);
+                _image = MiniGameScreen.Rect("Game view", fullViewport ? screen.Root : screen.Board,
+                    fullViewport ? new Vector2(800, 600) : screen.Board.sizeDelta, Vector2.zero).gameObject.AddComponent<RawImage>();
+                _image.raycastTarget = false;
+            }
+            catch
+            {
+                _preview?.Dispose();
+                throw;
+            }
+        }
+
+        internal void MountScene(string archive) => _resources.MountScene(archive);
+
+        internal bool GroundPoint(Vector2 point, out Vector3 world, float height = 0)
+        {
+            return _preview.GroundPoint(point / _image.rectTransform.sizeDelta + Vector2.one * .5f, out world, height);
+        }
+
+        internal Vector2 ProjectionNdc(Vector2 boardLocalPoint)
+        {
+            RectTransform image = _image.rectTransform;
+            // The image is a direct child of Board. Include its local transform
+            // and pivot instead of assuming a centered sizeDelta rectangle.
+            Vector3 point = image.InverseTransformPoint(image.parent.TransformPoint(boardLocalPoint));
+            Rect rect = image.rect;
+            return new Vector2((point.x - rect.xMin) / rect.width * 2f - 1f,
+                (point.y - rect.yMin) / rect.height * 2f - 1f);
+        }
+
+        internal void ProjectionRay(Vector2 ndc, out Vector3 eye, out Vector3 origin, out Vector3 direction)
+        {
+            _preview.ProjectionRay(ndc, out eye, out origin, out direction);
+        }
+
+        internal Vector3 PointScrToWorld(Vector2 ndc) => _preview.PointScrToWorld(ndc);
+
+        internal void Remove(GameObject model) => _preview.ReleaseCompositeObject(model);
+
+        internal bool Project(Vector3 world, out Vector2 point) => _preview.Project(world, out point);
+
+        internal bool ProjectInsideDepth(Vector3 world, out Vector2 point) => _preview.ProjectInsideDepth(world, out point);
+
+        internal GameObject AddCvd(string path)
+        {
+            GameObject model = _preview.CreateObject(path);
+            _preview.SetHierarchicalModel(model, path, _resources.GetGameResourceFile<CvdFile>(path));
+            _preview.HideFromRuntimeCameras();
+            return model;
+        }
+
+        internal GameObject AddPol(string path)
+        {
+            ResourceEntry entry = _catalog.Find(path) ?? throw new FileNotFoundException(path);
+            GameObject model = _preview.CreateObject(entry.Name);
+            _preview.AddPolyModel(model, path, _resources.GetGameResourceFile<PolFile>(path));
+            _preview.HideFromRuntimeCameras();
+            return model;
+        }
+
+        internal static void SetVisible(GameObject model, bool visible)
+        {
+            // POL owns its meshes until disposal; disabling its GameObject releases those meshes.
+            foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>())
+                renderer.enabled = visible;
+        }
+
+        internal static Bounds Bounds(GameObject model)
+        {
+            var renderers = model.GetComponentsInChildren<Renderer>();
+            var bounds = new Bounds(model.transform.position, Vector3.zero);
+            if (renderers.Length > 0)
+            {
+                bounds = renderers[0].bounds;
+                foreach (Renderer renderer in renderers.Skip(1))
+                    bounds.Encapsulate(renderer.bounds);
+            }
+            return bounds;
+        }
+
+        internal Character AddCharacter(string name, string action, string weapon) => new(this, name, action, weapon);
+
+        internal void Render(Vector3 position, Vector3 target, float fov)
+        {
+            _preview.SetCamera(position, target, fov);
+            _image.texture = _preview.RenderIsolated(_fullViewport ? 800 : 960, _fullViewport ? 600 : 540);
+#if PAL3A
+            _preview.CaptureNativeRenderFrustum();
+#endif
+        }
+
+#if PAL3
+        internal void RenderSki(Vector3 position, Vector3 target)
+        {
+            if (!_fullViewport)
+                throw new InvalidOperationException("Ski requires its original full viewport.");
+            // GameBox's 26-degree lens measures the horizontal frustum angle.
+            _preview.SetCamera(position, target, Camera.HorizontalToVerticalFieldOfView(26, 4f / 3));
+            _preview.SetClipPlanes(2.5f, 300);
+            _image.texture = _preview.RenderIsolated(800, 600);
+        }
+#endif
+
+#if PAL3A
+        // Raw VIP model bounds are supplied in already-converted Unity units.
+        // This plane/corner test is bounded P/Unity-compatible culling, not an
+        // independent reconstruction of the unavailable A engine Attach body.
+        internal bool BoxInsideLastNativeRender(Vector3 localCenter, Vector3 localSize, Matrix4x4 modelToWorld)
+            => _preview.BoxInsideLastNativeRender(localCenter, localSize, modelToWorld);
+#endif
+
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            DisposeNativeEffects();
+#if PAL3A
+            ClearNativeFrameShadow();
+#endif
+            _preview.Dispose();
+            MiniGameScreen.DestroyOwned(_image.gameObject);
+        }
+
+        internal sealed class Character
+        {
+            private readonly MiniGameModelStage _stage;
+            private readonly string _actor;
+            private readonly string _weapon;
+            private Mv3ModelRenderer _renderer;
+            private string _action;
+            private float _duration;
+            private float _time;
+            private float _opacity = 1;
+            private Mv3File _model;
+            private Mv3AnimationEvent[] _events;
+            private readonly HashSet<string> _messages = new(StringComparer.OrdinalIgnoreCase);
+            private int _nextEvent;
+            private bool _loop = true;
+
+            internal float Duration => _duration;
+
+            internal Mv3File Model => _model;
+
+            internal string Action => _action;
+
+            internal bool Completed => !_loop && _time >= _duration;
+
+            internal float PlaybackTime => _time;
+
+            internal bool ConsumeEvent(string name) => _messages.Remove(name);
+
+            internal float EventTime(string name) => _model.AnimationEvents.Where(evt =>
+                string.Equals(evt.Name, name, StringComparison.OrdinalIgnoreCase)).Select(evt => evt.GameBoxTick / 4800f).DefaultIfEmpty(_duration).First();
+
+            internal readonly GameObject Root;
+
+            internal Character(MiniGameModelStage stage, string name, string action, string weapon)
+            {
+                _stage = stage;
+                _actor = name;
+                _weapon = weapon;
+                Root = stage._preview.CreateObject(name);
+                SetAction(action);
+            }
+
+            internal void SetAction(string action, bool restart = false, bool loop = true)
+            {
+                if (_action == action)
+                {
+                    _loop = loop;
+                    if (restart)
+                    {
+                        _time = 0;
+                        _nextEvent = 0;
+                        _messages.Clear();
+                    }
+                    return;
+                }
+                string path = _stage._resources.ActionPath(_actor, action);
+                Mv3File model = _stage._resources.GetGameResourceFile<Mv3File>(path);
+                _renderer = _stage._preview.SetVertexModel(Root, path, model, _weapon,
+                    _weapon == null ? null : _stage._resources.GetGameResourceFile<PolFile>(_weapon));
+                _renderer.SetOpacity(_opacity);
+                _model = model;
+                _events = model.AnimationEvents.OrderBy(evt => evt.GameBoxTick).ToArray();
+                _duration = Math.Max(.001f, model.TotalGameBoxTicks / 4800f);
+                _time = 0;
+                _nextEvent = 0;
+                _messages.Clear();
+                _loop = loop;
+                _action = action;
+                _stage._preview.HideFromRuntimeCameras();
+            }
+
+            internal void SetOpacity(float opacity)
+            {
+                _opacity = opacity;
+                _renderer.SetOpacity(opacity);
+            }
+
+            internal bool TrySetAction(string action, bool restart = false, bool loop = true)
+            {
+                try
+                {
+                    _stage._resources.ActionPath(_actor, action);
+                }
+                catch (KeyNotFoundException)
+                {
+                    return false;
+                }
+                SetAction(action, restart, loop);
+                return true;
+            }
+
+#if PAL3A
+            private readonly HashSet<string> _missingNativeActions = new(StringComparer.OrdinalIgnoreCase);
+
+            // Native MyMdl rejects absent action names without changing the
+            // current model. Cache only those absent names for this actor, so
+            // the Boss's legal genericz1/z3 attempts do not throw each frame.
+            internal bool TrySetNativeAction(string action)
+            {
+                if (_missingNativeActions.Contains(action))
+                    return false;
+                if (TrySetAction(action))
+                    return true;
+                _missingNativeActions.Add(action);
+                return false;
+            }
+
+            internal void SampleNative(float delta, float modelRate)
+            {
+                Sample((float)((double)delta * modelRate));
+            }
+#endif
+
+#if PAL3
+            internal void SampleNativeLoop(float delta)
+            {
+                // gbMVAction synthesizes OVER when a looping update crosses its
+                // duration, even if the MV3 has no explicit animation events.
+                if (delta > 0 && _time + delta >= _duration)
+                    _messages.Add("over");
+                Sample(delta);
+            }
+
+            internal void SetWeaponVisible(bool visible) => _renderer.SetWeaponVisibility(visible, visible);
+#endif
+
+            internal void Sample(float delta)
+            {
+                float next = _time + delta;
+                while (_nextEvent < _events.Length && _events[_nextEvent].GameBoxTick / 4800f <= next)
+                    _messages.Add(_events[_nextEvent++].Name);
+                _time = _loop ? Mathf.Repeat(next, _duration) : Math.Min(next, _duration);
+                if (_loop && next >= _duration)
+                    _nextEvent = 0;
+                _renderer.SampleAnimation(_time);
+            }
+        }
+    }
+
+}

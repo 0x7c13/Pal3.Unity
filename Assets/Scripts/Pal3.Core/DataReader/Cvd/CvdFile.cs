@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -143,6 +143,8 @@ namespace Pal3.Core.DataReader.Cvd
 
     public struct CvdMesh
     {
+        // Retained independently: legacy playback uses AnimationTimeKeys.
+        public float[] RawAnimationTimeKeys;
         public float[] AnimationTimeKeys;
         public CvdMeshSection[] MeshSections;
     }
@@ -153,6 +155,7 @@ namespace Pal3.Core.DataReader.Cvd
         public int[] GameBoxTriangles;
         public GameBoxBlendFlag BlendFlag;
         public GameBoxMaterial Material;
+        public float[] RawAnimationTimeKeys;
         public float[] AnimationTimeKeys;
         public GameBoxMaterial[] AnimationMaterials;
     }

@@ -74,7 +74,7 @@ namespace Pal3.ResourceBrowser.Tests
         };
 
         private static Mv3File Model() => new(4800, Array.Empty<Mv3AnimationEvent>(),
-            new[] { new Mv3TagNode { Name = "tag_weapon", TagFrames = new[] { new Mv3TagFrame { GameBoxRotation = new GameBoxQuaternion(0, 0, 0, 1) } } } },
+            new[] { new Mv3TagNode { Name = "tag_weapon1", TagFrames = new[] { new Mv3TagFrame { GameBoxRotation = new GameBoxQuaternion(0, 0, 0, 1) } } } },
             new[]
             {
                 new Mv3Mesh
@@ -277,7 +277,7 @@ namespace Pal3.ResourceBrowser.Tests
             using var catalog = ResourceCatalog.Load(dataRoot, 936, variant);
             var actorModel = catalog.Entries.Where(entry => entry.Extension == ".mv3")
                 .Select(entry => (entry, model: (Mv3File)ResourceFormats.Read(entry, catalog.Read(entry), catalog.Codepage)))
-                .First(value => value.model.TagNodes.Any(tag => !tag.Name.Equals("tag_weapon3", StringComparison.OrdinalIgnoreCase)));
+                .First(value => value.model.TagNodes.Any(tag => tag.Name.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase) || tag.Name.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase)));
             ResourceEntry actor = actorModel.entry;
             Mv3File model = actorModel.model;
             ResourceEntry weaponEntry = catalog.Entries.First(entry => entry.Extension == ".pol" && entry.Path.IndexOf("weapon", StringComparison.OrdinalIgnoreCase) >= 0);

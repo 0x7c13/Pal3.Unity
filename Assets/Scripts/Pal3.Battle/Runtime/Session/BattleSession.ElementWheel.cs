@@ -22,6 +22,8 @@ namespace Pal3.Battle
             if (Definitions?.Variant != "PAL3A" || command.Action != BattleAction.Skill || command.Target != null ||
                 command.AbilityId is < 264 or > 268 || ability == null || ability.Range != BattleTargetRange.None)
                 return "Choose a PAL3A five-spirit wheel element.";
+            if (!_scenario.Pal3A.NangongAbilitiesEnabled)
+                return "Nangong Huang has not unlocked the five-spirit wheel abilities.";
             if (actor.Initial.Side != BattleSide.Ally || NativeActorIndex(actor) != 0 || WaitingActor != command.Actor)
                 return "The spirit wheel needs Nangong Huang as the current ready controller.";
             if (_pal3AForms.TryGetValue(command.Actor, out Pal3AFormState form) && form.Pending)

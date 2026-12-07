@@ -15,6 +15,7 @@ namespace Pal3.Game.Effect
     using Engine.Core.Implementation;
     using Engine.Extensions;
     using Engine.Logging;
+    using Engine.Services;
     using UnityEngine;
 
     internal sealed class EffectRuntime : IDisposable
@@ -22,6 +23,10 @@ namespace Pal3.Game.Effect
         private readonly EffectResources _resources;
         private readonly HashSet<int> _failures = new();
         private readonly List<IGameEntity> _playedEffects = new();
+        private readonly List<IGameEntity> _sceneEffectRoots = new();
+
+        internal void TrackSceneEffect(IGameEntity root) => _sceneEffectRoots.Add(root);
+
         private readonly List<PersistentEffect> _persistentEffects = new();
         private int _preloadGeneration;
         private bool _disposed;
@@ -95,16 +100,25 @@ namespace Pal3.Game.Effect
                 }
                 root = new GameObject(groupId == -1 ? "Effect transport" : $"Effect {groupId}");
                 root.transform.SetParent((Transform)parent.Transform.NativeObject, false);
+                Scene.SceneManager scenes = ServiceLocator.GetExisting<Scene.SceneManager>();
+                Func<bool> suspendAutoAdvance = scenes != null ? () => scenes.IsOverworldSuspendedForBattle : null;
                 if (groupId == -1)
-                    root.AddComponent<PortalEffectPlayer>().Initialize(_resources, portalType);
+                {
+                    var portal = root.AddComponent<PortalEffectPlayer>();
+                    portal.SuspendAutoAdvance = suspendAutoAdvance;
+                    portal.Initialize(_resources, portalType);
+                }
                 else
                 {
                     var player = root.AddComponent<EffectPlayer>();
+                    player.SuspendAutoAdvance = suspendAutoAdvance;
                     player.Initialize(_resources, groupId, (uint)UnityEngine.Random.Range(1, int.MaxValue), overrides: edits,
                         sound: name => Pal3.Instance.Execute(new PlaySfxCommand(name, 1)));
                     player.DestroyOnComplete = true;
                     if (player.Error != null)
+                    {
                         throw new InvalidOperationException(player.Error);
+                    }
                 }
                 return new GameEntity(root);
             }
@@ -168,6 +182,9 @@ namespace Pal3.Game.Effect
 
         private IEnumerable<GameObject> LiveRoots()
         {
+            _sceneEffectRoots.RemoveAll(root => root.IsNullOrDisposed());
+            foreach (IGameEntity root in _sceneEffectRoots)
+                yield return (GameObject)root.NativeObject;
             foreach (IGameEntity effect in _playedEffects)
                 if (!effect.IsNullOrDisposed())
                     yield return (GameObject)effect.NativeObject;

@@ -1,0 +1,21 @@
+{
+    "name": "Pal3.NativeMenus.PlayMode.Tests",
+    "references": [
+        "Pal3.Core",
+        "Pal3.Game",
+        "Pal3.MiniGames",
+        "Pal3.Battle",
+        "Pal3.Battle.Presentation",
+        "Engine",
+        "SimpleFileBrowser.Runtime",
+        "Unity.InputSystem",
+        "Unity.TextMeshPro",
+        "UnityEngine.UI",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll", "Newtonsoft.Json.dll"],
+    "optionalUnityReferences": ["TestAssemblies"],
+    "autoReferenced": false
+}

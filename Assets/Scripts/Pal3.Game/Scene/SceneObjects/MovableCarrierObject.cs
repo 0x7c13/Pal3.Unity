@@ -101,8 +101,15 @@ namespace Pal3.Game.Scene.SceneObjects
             if (SceneInfo.Is("m23", "5") &&
                 ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
             {
-                // TODO: Remove this and implement the correct logic
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("中途不停车哦~"));
+                try
+                {
+                    yield return MoveWithIntermediateStopsAsync(ctx);
+                }
+                finally
+                {
+                    _isInteractionInProgress = false;
+                }
+                yield break;
             }
             #endif
 
@@ -247,6 +254,59 @@ namespace Pal3.Game.Scene.SceneObjects
             SaveCurrentPosition();
             _isInteractionInProgress = false;
         }
+
+#if PAL3
+        internal static int CarrierDirection(IReadOnlyList<Vector3> points, int index, Vector3 approach)
+        {
+            if (index == 0)
+                return 1;
+            if (index == points.Count - 1)
+                return -1;
+            Vector3 forward = points[index + 1] - points[index];
+            Vector3 backward = points[index - 1] - points[index];
+            forward.y = backward.y = approach.y = 0f;
+            return Vector3.Dot(forward.normalized, approach) < Vector3.Dot(backward.normalized, approach) ? -1 : 1;
+        }
+
+        private IEnumerator MoveWithIntermediateStopsAsync(InteractionContext ctx)
+        {
+            var points = new List<Vector3>();
+            for (int i = 0; i < ObjectInfo.Path.NumberOfWaypoints; i++)
+                points.Add(ObjectInfo.Path.GameBoxWaypoints[i].ToUnityPosition());
+            if (points.Count < 2 || ctx.InitObjectId != ObjectInfo.Id)
+                yield break;
+            ITransform carrier = GetGameEntity().Transform;
+            ITransform actor = ctx.PlayerActorGameEntity.Transform;
+            Vector3 approach = carrier.Position - actor.Position;
+            int current = 0;
+            for (int i = 1; i < points.Count; i++)
+                if ((points[i] - carrier.Position).sqrMagnitude < (points[current] - carrier.Position).sqrMagnitude)
+                    current = i;
+            int direction = CarrierDirection(points, current, approach);
+            var movement = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
+            yield return movement.MoveDirectlyToAsync(new Vector3(carrier.Position.x,
+                _platformController.GetPlatformHeight(), carrier.Position.z), 0, true);
+            // Reboarding at a middle dock selects the route by the player's approach.
+            while (current + direction >= 0 && current + direction < points.Count)
+            {
+                int next = current + direction;
+                Vector3 heading = points[next] - carrier.Position;
+                yield return carrier.MoveAsync(points[next], heading.magnitude / 4.5f);
+                current = next;
+                SaveCurrentPosition();
+                heading.y = 0f;
+                if (heading.sqrMagnitude < .0001f)
+                    continue;
+                Vector3 landing = carrier.Position + heading.normalized * 7.2f;
+                if (ctx.CurrentScene.GetTilemap().TryGetTile(landing, ObjectInfo.LayerIndex, out var tile) && tile.IsWalkable())
+                {
+                    landing.y = tile.GameBoxYPosition.ToUnityYPosition();
+                    yield return movement.MoveDirectlyToAsync(landing, 0, true);
+                    yield break;
+                }
+            }
+        }
+#endif
 
         private bool IsNearFirstWaypoint()
         {

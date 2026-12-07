@@ -124,9 +124,22 @@ namespace Pal3.Battle
 
         public string WaitingActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome || IsBattleInputSuspended ? null : _formationController ?? _actors.FirstOrDefault(actor => actor.Ready && actor.Alive && !actor.Escaped && (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null && ActionBodyIdle(actor) && !IsUncontrollable(actor) && !IsAiEnabled(actor))?.Initial.InstanceId;
 
-        public BattleSession(BattleSetup setup, IBattleCatalog catalog, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null)
+        // Display ownership survives a modal movie; WaitingActor still gates actual input.
+        public string PendingInputActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome ? null : _formationController ?? _actors.FirstOrDefault(IsPendingInputActor)?.Initial.InstanceId;
+
+        public bool IsInputPending(string actorId) => Status == BattleSessionStatus.Running && !_ending && !_resolvingOutcome &&
+            (_formationController != null ? _formationController == actorId :
+                actorId != null && _byId.TryGetValue(actorId, out Actor actor) && IsPendingInputActor(actor));
+
+        private bool IsPendingInputActor(Actor actor) => actor.Ready && actor.Alive && !actor.Escaped &&
+            (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null &&
+            !IsUncontrollable(actor) && !IsAiEnabled(actor);
+
+        public BattleSession(BattleSetup setup, IBattleCatalog catalog, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             BattleScenario scenario = setup?.CreateInstance() ?? throw new ArgumentNullException(nameof(setup));
+            _progress = progress;
             _effects = effects;
             _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
             _rules = rules ?? new BattleBasicRules();
@@ -167,6 +180,10 @@ namespace Pal3.Battle
             InitializeAi();
             InitializeStartupSpecials();
             Add(BattleEventKind.Started, detail: scenario.Variant + (Definitions == null ? "; explicit attributes; neutral elements" : "; captured definitions, equipment and ordinary statuses") + "; encounter is already resolved.");
+            if (scenario.Encounter == BattleEncounter.AllyAmbush)
+                IncrementProgress(20);
+            else if (scenario.Encounter == BattleEncounter.EnemyAmbush)
+                IncrementProgress(21);
             CheckResult();
         }
 
@@ -174,6 +191,7 @@ namespace Pal3.Battle
 
         public void SetAutomatic(BattleSide side, bool enabled)
         {
+            EnsureOutsideProgressCallback();
             if (!Enum.IsDefined(typeof(BattleSide), side))
                 throw new ArgumentOutOfRangeException(nameof(side));
             if (Status != BattleSessionStatus.Running || _automatic[(int)side] == enabled && AutomaticMatches(side, enabled))
@@ -194,6 +212,7 @@ namespace Pal3.Battle
 
         public void Advance(double seconds)
         {
+            EnsureOutsideProgressCallback();
             if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0 || seconds > 60)
                 throw new ArgumentOutOfRangeException(nameof(seconds), "Advance between 0 and 60 seconds per call.");
             _remainder += seconds;
@@ -212,6 +231,7 @@ namespace Pal3.Battle
 
         public void Step()
         {
+            EnsureOutsideProgressCallback();
             if (Status != BattleSessionStatus.Running || IsPreparingPresentation)
                 return;
             try
@@ -500,6 +520,7 @@ namespace Pal3.Battle
 
         public bool CancelAction(string actorId)
         {
+            EnsureOutsideProgressCallback();
             if (Status != BattleSessionStatus.Running || actorId == null || !_byId.TryGetValue(actorId, out Actor actor) || actor.Run == null)
                 return false;
             ActionRun run = actor.Run;
@@ -536,6 +557,7 @@ namespace Pal3.Battle
 
         public void Abort(string reason = "editor stop")
         {
+            EnsureOutsideProgressCallback();
             if (Status == BattleSessionStatus.Running)
             {
                 _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.Abort, Reason = reason ?? "editor stop" });
@@ -545,6 +567,7 @@ namespace Pal3.Battle
 
         public void Fault(string reason)
         {
+            EnsureOutsideProgressCallback();
             if (Status == BattleSessionStatus.Running)
             {
                 reason ??= "external fault";
@@ -613,6 +636,7 @@ namespace Pal3.Battle
                 winner = ally ? BattleSide.Ally : enemy ? BattleSide.Enemy : null;
                 reason = ally || enemy ? "opposing team defeated" : "both teams defeated";
             }
+            PublishOutcomeProgress(winner);
             if (winner == BattleSide.Ally)
                 QueuePal3AVictoryReturns();
             if (Definitions == null || SimulationTick == 0 && !_pal3AWinReturnQueued)

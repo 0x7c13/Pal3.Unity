@@ -21,12 +21,13 @@ namespace Pal3.Game.Data
         private readonly ITextureCache _textureCache;
         private readonly string _relativeDirectoryPath;
         private readonly TextureUsage _usage;
+        private readonly string _textureOverride;
 
         public TextureProvider(ICpkFileSystem fileSystem,
             ITextureLoaderFactory textureLoaderFactory,
             ITextureFactory textureFactory,
             string relativeDirectoryPath,
-            ITextureCache textureCache = null, TextureUsage usage = TextureUsage.World)
+            ITextureCache textureCache = null, TextureUsage usage = TextureUsage.World, string textureOverride = null)
         {
             if (!relativeDirectoryPath.EndsWith(CpkConstants.DirectorySeparatorChar))
             {
@@ -39,6 +40,7 @@ namespace Pal3.Game.Data
             _relativeDirectoryPath = relativeDirectoryPath.ToLower(); // Texture path is case insensitive
             _textureCache = textureCache;
             _usage = usage;
+            _textureOverride = textureOverride;
         }
 
         private bool TryGetTextureFromCache(string textureFullPath,
@@ -63,7 +65,7 @@ namespace Pal3.Game.Data
 
         public string GetTexturePath(string name)
         {
-            return _relativeDirectoryPath + name;
+            return _relativeDirectoryPath + (_textureOverride ?? name);
         }
 
         public ITexture2D GetTexture(string name)
@@ -73,6 +75,7 @@ namespace Pal3.Game.Data
 
         public ITexture2D GetTexture(string name, out bool hasAlphaChannel)
         {
+            name = _textureOverride ?? name;
             // Return if name is invalid
             if (string.IsNullOrEmpty(name) || !name.Contains('.'))
             {

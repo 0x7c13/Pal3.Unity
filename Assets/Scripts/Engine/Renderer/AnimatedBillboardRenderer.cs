@@ -52,7 +52,7 @@ namespace Engine.Renderer
                 _spriteRenderer.material = material.NativeObject as Material;
             }
 
-            _spriteAnimationFrameWaiter = CoroutineYieldInstruction.WaitForSeconds(1 / fps);
+            _spriteAnimationFrameWaiter = CoroutineYieldInstruction.WaitForGameSeconds(1 / fps);
 
             _initialized = true;
         }

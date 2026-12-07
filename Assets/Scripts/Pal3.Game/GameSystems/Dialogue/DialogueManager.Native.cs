@@ -1,0 +1,426 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.GameSystems.Dialogue
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Engine.Extensions;
+    using Engine.UI;
+    using Script;
+    using Script.Waiter;
+    using State;
+    using TMPro;
+    using UI;
+    using UnityEngine;
+    using UnityEngine.EventSystems;
+    using UnityEngine.UI;
+    using Object = UnityEngine.Object;
+
+    public sealed partial class DialogueManager
+    {
+        private sealed class HeadDialogue
+        {
+            internal RectTransform Rect;
+            internal PalScriptRunner Owner;
+            internal WaitUntilCanceled Waiter;
+        }
+
+        private readonly Dictionary<int, HeadDialogue> _heads = new();
+        private GameObject _headCanvas;
+        private Vector3 _defaultDialoguePosition;
+        private ScrollRect _choiceScroll;
+        private Vector2 _choiceLayoutSize;
+        private Rect _choiceSafeArea;
+        private CanvasGroup _nativeDialogueBackground;
+
+        private readonly Dictionary<TextMeshProUGUI, (Material Original, Material Body)> _dialogueShadowMaterials = new();
+
+        private void StyleNativeDialogue()
+        {
+            _dialogueSkin = new DialogueSkin(_resourceProvider);
+            var root = (RectTransform)_dialogueCanvasGroup.transform;
+            if (root.TryGetComponent(out RectTransformMaxWidthLimiter limiter))
+                limiter.enabled = false;
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
+            root.offsetMin = root.offsetMax = Vector2.zero;
+            _defaultDialoguePosition = root.localPosition;
+            _dialoguePosition = _defaultDialoguePosition;
+            _backgroundFrostedGlassImage.enabled = false;
+            _dialogueSkin.ApplyDialogue(_dialogueBackgroundImage);
+            _nativeDialogueBackground = _dialogueBackgroundImage.gameObject.AddComponent<CanvasGroup>();
+            _nativeDialogueBackground.blocksRaycasts = false;
+            foreach (var label in new[] { _dialogueTextDefault, _dialogueTextLeft, _dialogueTextRight })
+            {
+                StyleDialogueBodyShadow(label);
+                label.color = DialogueSkin.TextColor;
+                label.fontSize = DialogueBodyFontSize;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = DialogueBodyFontSize - 2;
+                label.fontSizeMax = DialogueBodyFontSize;
+                label.alignment = TextAlignmentOptions.TopLeft;
+                label.useMaxVisibleDescender = false;
+                label.textWrappingMode = TextWrappingModes.Normal;
+                label.lineSpacing = 8;
+                label.margin = Vector4.zero;
+                label.overflowMode = TextOverflowModes.Truncate;
+            }
+            _avatarImageLeft.gameObject.AddComponent<DialoguePortraitFade>();
+            _avatarImageRight.gameObject.AddComponent<DialoguePortraitFade>();
+        }
+
+        public void SetTintPreset(int preset)
+        {
+            if (preset is < 0 or > 3)
+                return;
+            _dialogueSkin.SetTintPreset(preset);
+            if (_layoutText != null && _pageText != null)
+            {
+                RefreshDialogueText(_layoutText);
+            }
+        }
+
+        private void StyleDialogueBodyShadow(TextMeshProUGUI label)
+        {
+            Material original = label.fontSharedMaterial;
+            if (original == null || !original.HasProperty(ShaderUtilities.ID_UnderlayColor))
+                return;
+
+            // Keep the softened underlay material owned by this manager and shared
+            // uniformly across speaker name and body text.
+            var body = new Material(original) { name = "Dialogue body shadow" };
+            Color shadow = body.GetColor(ShaderUtilities.ID_UnderlayColor);
+            shadow.a *= .5f;
+            body.SetColor(ShaderUtilities.ID_UnderlayColor, shadow);
+            body.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, original.GetFloat(ShaderUtilities.ID_UnderlayOffsetX) * .5f);
+            body.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, original.GetFloat(ShaderUtilities.ID_UnderlayOffsetY) * .5f);
+            _dialogueShadowMaterials.Add(label, (original, body));
+            label.fontSharedMaterial = body;
+        }
+
+        private void ApplyDialogueText(TextMeshProUGUI label, string formattedText, int visibleCharacterCount)
+        {
+            label.text = formattedText;
+            label.maxVisibleCharacters = visibleCharacterCount;
+            label.ForceMeshUpdate(ignoreActiveState: true);
+        }
+
+        private void RefreshDialogueText(TextMeshProUGUI label)
+        {
+            ApplyDialogueText(label,
+                FormatDialogueText(label, _pageText, _pageText.Contains('\n')),
+                _visibleCharacterCount);
+        }
+
+        private void RevealAllDialogueText(TextMeshProUGUI label, string fullText)
+        {
+            _visibleCharacterCount = int.MaxValue;
+            _visibleDialogueText = fullText;
+            if (string.IsNullOrEmpty(label.text) && !string.IsNullOrEmpty(fullText))
+            {
+                ApplyDialogueText(label, FormatDialogueText(label, fullText, fullText.Contains('\n')), int.MaxValue);
+                return;
+            }
+
+            label.maxVisibleCharacters = int.MaxValue;
+        }
+
+        private string FormatDialogueText(TextMeshProUGUI _, string text, bool hasSpeakerName)
+        {
+            if (!hasSpeakerName || text.Length == 0)
+                return text;
+
+            // The script's first line is the speaker, repeated on every page.
+            // Keep the same font asset, size, spacing, and shadow as the body while preserving speaker color.
+            int end = text.IndexOf('\n');
+            if (end < 0)
+                end = text.Length;
+            string speaker = text[..end];
+            string color = ColorUtility.ToHtmlStringRGB(_dialogueSkin.NameColor);
+            return $"<color=#{color}>{speaker}</color>" + text[end..];
+        }
+
+        private void ClearDialogueBodyShadows()
+        {
+            foreach (var entry in _dialogueShadowMaterials)
+            {
+                if (entry.Key != null)
+                    entry.Key.fontSharedMaterial = entry.Value.Original;
+                Object.Destroy(entry.Value.Body);
+            }
+            _dialogueShadowMaterials.Clear();
+        }
+
+        private void LayoutNativeChoices()
+        {
+            var root = (RectTransform)_dialogueSelectionButtonsCanvas.transform;
+            var parent = (RectTransform)root.parent;
+            Rect safeContent = GetDialogueContentRect(parent);
+            bool narrow = safeContent.width < 700;
+            float outerPadding = narrow ? 24 : 32;
+            float width = Mathf.Min(_selectionButtons.Count > 5 ? 560 : 320, safeContent.width - outerPadding * 2);
+            if (_choiceScroll == null)
+            {
+                root.GetComponent<VerticalLayoutGroup>().enabled = false;
+                root.GetComponent<RoundedFrostedGlassImage>().enabled = false;
+                root.GetComponent<Image>().material = null;
+                _dialogueSkin.ApplyPanel(root.GetComponent<Image>());
+                root.gameObject.AddComponent<GraphicRaycaster>();
+                var viewport = new GameObject("Choice viewport", typeof(RectTransform), typeof(RectMask2D)).GetComponent<RectTransform>();
+                viewport.SetParent(root, false);
+                viewport.anchorMin = Vector2.zero;
+                viewport.anchorMax = Vector2.one;
+                var hit = viewport.gameObject.AddComponent<Image>();
+                hit.color = Color.clear;
+                viewport.gameObject.layer = root.gameObject.layer;
+                var content = new GameObject("Choice content", typeof(RectTransform), typeof(VerticalLayoutGroup)).GetComponent<RectTransform>();
+                content.SetParent(viewport, false);
+                content.gameObject.layer = root.gameObject.layer;
+                content.anchorMin = Vector2.up;
+                content.anchorMax = Vector2.one;
+                content.pivot = Vector2.up;
+                _choiceScroll = root.gameObject.AddComponent<ScrollRect>();
+                _choiceScroll.viewport = viewport;
+                _choiceScroll.content = content;
+                _choiceScroll.horizontal = false;
+                _choiceScroll.movementType = ScrollRect.MovementType.Clamped;
+            }
+
+            root.anchorMin = root.anchorMax = new Vector2(.5f, .5f);
+            root.pivot = new Vector2(.5f, .5f);
+            root.anchoredPosition = Vector2.zero;
+            _choiceScroll.viewport.offsetMin = new Vector2(14, 14);
+            _choiceScroll.viewport.offsetMax = new Vector2(-14, -14);
+            var layout = _choiceScroll.content.GetComponent<VerticalLayoutGroup>();
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            layout.spacing = 10;
+            float height = 0;
+            RectTransform selectedItem = null;
+            foreach (GameObject item in _selectionButtons)
+            {
+                item.transform.SetParent(_choiceScroll.content, false);
+                var button = item.GetComponentInChildren<Button>();
+                var buttonRect = (RectTransform)button.transform;
+                buttonRect.offsetMin = buttonRect.offsetMax = Vector2.zero;
+                var label = button.GetComponentInChildren<TextMeshProUGUI>();
+                label.rectTransform.offsetMin = new Vector2(20, 8);
+                label.rectTransform.offsetMax = new Vector2(-20, -8);
+                label.enableAutoSizing = false;
+                label.fontSize = narrow ? 24 : 26;
+                label.textWrappingMode = TextWrappingModes.Normal;
+                var focus = button.GetComponent<DialogueChoiceFocus>();
+                if (focus == null)
+                {
+                    _dialogueSkin.Apply(button);
+                    focus = button.gameObject.AddComponent<DialogueChoiceFocus>();
+                    focus.Selected = () => ScrollChoiceIntoView((RectTransform)item.transform);
+                }
+                float rowHeight = Mathf.Max(narrow ? 56 : 68,
+                    label.GetPreferredValues(label.text, Mathf.Max(40, width - 68), float.PositiveInfinity).y + 24);
+                var element = item.GetComponent<LayoutElement>() ?? item.AddComponent<LayoutElement>();
+                element.minHeight = element.preferredHeight = rowHeight;
+                element.flexibleHeight = 1;
+                height += rowHeight;
+                if (_eventSystem.currentSelectedGameObject == button.gameObject)
+                    selectedItem = (RectTransform)item.transform;
+            }
+            height += Mathf.Max(0, _selectionButtons.Count - 1) * layout.spacing;
+            Rect safeArea = Screen.safeArea;
+            Vector2 minimum = safeContent.min;
+            Vector2 maximum = safeContent.max;
+            const float padding = 14;
+            float availableHeight = Mathf.Max(1, maximum.y - minimum.y - outerPadding * 2);
+            bool expanded = _selectionButtons.Count > 5 || height + padding * 2 > availableHeight * .56f;
+            float panelHeight = expanded ? availableHeight : Mathf.Min(height + padding * 2, availableHeight);
+            bool withDialogue = !expanded && _layoutText != null && _dialogueBackgroundImage.enabled;
+            float preferredCenter = withDialogue ? minimum.y + _dialogueBackgroundImage.rectTransform.rect.height - 32 + panelHeight / 2 :
+                parent.rect.yMin + parent.rect.height * .62f;
+            float center = expanded ? (minimum.y + maximum.y) / 2 :
+                Mathf.Clamp(preferredCenter, minimum.y + outerPadding + panelHeight / 2,
+                    maximum.y - outerPadding - panelHeight / 2);
+            float horizontal = withDialogue ? _layoutText == _dialogueTextRight ? minimum.x + 48 + width / 2 : maximum.x - 48 - width / 2 : parent.rect.center.x;
+            horizontal = Mathf.Clamp(horizontal, minimum.x + outerPadding + width / 2, maximum.x - outerPadding - width / 2);
+            root.sizeDelta = new Vector2(width, panelHeight);
+            root.anchoredPosition = new Vector2(horizontal - parent.rect.center.x, center - parent.rect.center.y);
+            _choiceScroll.content.sizeDelta = new Vector2(0, Mathf.Max(height, panelHeight - padding * 2));
+            _choiceScroll.content.anchoredPosition = Vector2.zero;
+            _choiceScroll.scrollSensitivity = 48;
+            _choiceScroll.StopMovement();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(_choiceScroll.content);
+            _choiceLayoutSize = parent.rect.size;
+            _choiceSafeArea = safeArea;
+            if (selectedItem != null)
+                ScrollChoiceIntoView(selectedItem);
+        }
+
+        private void UpdateChoiceLayout()
+        {
+            if (_selectionButtons.Count > 0 &&
+                (_choiceLayoutSize != ((RectTransform)_dialogueSelectionButtonsCanvas.transform.parent).rect.size ||
+                 _choiceSafeArea != Screen.safeArea))
+                LayoutNativeChoices();
+        }
+
+        private void ScrollChoiceIntoView(RectTransform item)
+        {
+            var viewport = _choiceScroll.viewport;
+            Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, item);
+            Vector2 position = _choiceScroll.content.anchoredPosition;
+            if (bounds.min.y < viewport.rect.yMin)
+                position.y += viewport.rect.yMin - bounds.min.y;
+            else if (bounds.max.y > viewport.rect.yMax)
+                position.y -= bounds.max.y - viewport.rect.yMax;
+            position.y = Mathf.Clamp(position.y, 0, Mathf.Max(0, _choiceScroll.content.rect.height - viewport.rect.height));
+            _choiceScroll.StopMovement();
+            _choiceScroll.content.anchoredPosition = position;
+        }
+
+        public void Execute(DialogueMoveWindowCommand command)
+        {
+            var parent = (RectTransform)_dialogueCanvasGroup.transform.parent;
+            _dialoguePosition = _defaultDialoguePosition + new Vector3(
+                command.X * parent.rect.width / 800f, (450 - command.Y) * parent.rect.height / 600f);
+            _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
+        }
+
+        public void Execute(DialogueSetFontCommand command)
+        {
+            // UIRoleDialog::SetFont is empty in both released games.
+        }
+
+        public void Execute(DialogueRenderHeadTextCommand command)
+        {
+            if (command.Slot is < 0 or >= 5)
+                return;
+            CloseHeadDialogue(command.Slot);
+            if (_headCanvas == null)
+            {
+                _headCanvas = new GameObject("Head dialogues", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+                var canvas = _headCanvas.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.sortingOrder = 60;
+                var scaler = _headCanvas.GetComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(800, 600);
+                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            }
+            var rect = new GameObject($"Head dialogue {command.Slot}", typeof(RectTransform), typeof(Image), typeof(Button))
+                .GetComponent<RectTransform>();
+            rect.SetParent(_headCanvas.transform, false);
+            rect.sizeDelta = new Vector2(180, 50);
+            _dialogueSkin.ApplyPanel(rect.GetComponent<Image>());
+            var text = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+            text.rectTransform.SetParent(rect, false);
+            text.rectTransform.anchorMin = Vector2.zero;
+            text.rectTransform.anchorMax = Vector2.one;
+            text.rectTransform.sizeDelta = new Vector2(-12, -8);
+            text.font = _dialogueTextDefault.font;
+            text.color = DialogueSkin.TextColor;
+            text.fontSize = 16;
+            text.alignment = TextAlignmentOptions.Center;
+            text.raycastTarget = false;
+            text.text = DialogueTextProcessor.GetDisplayText(command.Text, INFORMATION_TEXT_COLOR_HEX);
+            var waiter = new WaitUntilCanceled();
+            var head = new HeadDialogue
+            {
+                Rect = rect,
+                Owner = _scriptManager.ExecutingScript,
+                Waiter = waiter,
+            };
+            _heads[command.Slot] = head;
+            Button button = rect.GetComponent<Button>();
+            button.onClick.AddListener(() =>
+            {
+                if (!CanCloseHeadDialogueFromUi(command.Slot, head, button))
+                {
+                    return;
+                }
+
+                CloseHeadDialogue(command.Slot);
+            });
+            UpdateHeadDialogues();
+            Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+        }
+
+        private bool CanCloseHeadDialogueFromUi(int slot, HeadDialogue head, Button button)
+        {
+            return !_gameStateManager.IsDebugging &&
+                _gameStateManager.GetCurrentState() == GameState.Cutscene &&
+                !_dialogueSelectionButtonsCanvas.enabled &&
+                button != null &&
+                button.IsInteractable() &&
+                button.gameObject.activeInHierarchy &&
+                _heads.TryGetValue(slot, out HeadDialogue active) &&
+                ReferenceEquals(active, head);
+        }
+
+        private void UpdateHeadDialogues()
+        {
+            var camera = Camera.main;
+            if (camera == null || _headCanvas == null)
+                return;
+            var root = (RectTransform)_headCanvas.transform;
+            foreach ((int slot, HeadDialogue head) in _heads)
+            {
+                var actor = _sceneManager.GetCurrentScene()?.GetActorGameEntity(slot);
+                if (actor.IsNullOrDisposed())
+                    continue;
+                Vector3 screen = camera.WorldToScreenPoint(actor.Transform.Position + Vector3.up * 4);
+                head.Rect.gameObject.SetActive(screen.z > 0);
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, null, out Vector2 point);
+                head.Rect.anchoredPosition = point;
+            }
+        }
+
+        private void CloseHeadDialogue(int slot)
+        {
+            if (!_heads.Remove(slot, out HeadDialogue head))
+            {
+                return;
+            }
+
+            if (head.Rect != null)
+            {
+                if (head.Rect.TryGetComponent(out Button button))
+                {
+                    button.interactable = false;
+                    button.onClick.RemoveAllListeners();
+                }
+
+                head.Rect.gameObject.SetActive(false);
+                Object.Destroy(head.Rect.gameObject);
+            }
+
+            head.Waiter.CancelWait();
+        }
+
+        private void ClearHeadDialogues()
+        {
+            foreach (int slot in _heads.Keys.ToArray())
+                CloseHeadDialogue(slot);
+            if (_headCanvas != null)
+                Object.Destroy(_headCanvas);
+            _headCanvas = null;
+        }
+    }
+
+    internal sealed class DialogueChoiceFocus : MonoBehaviour, ISelectHandler
+    {
+        internal Action Selected;
+
+        public void OnSelect(BaseEventData eventData)
+        {
+            if (eventData is not PointerEventData)
+                Selected?.Invoke();
+        }
+    }
+}

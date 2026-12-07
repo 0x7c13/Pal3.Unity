@@ -104,12 +104,15 @@ namespace Pal3.Battle
                         });
                     }
                     else if (index == 2)
+                    {
                         QueuePhysicalTask(guardian, new PhysicalBodyTask
                         {
                             Kind = BattlePhysicalBodyKind.Protect,
                             Target = stage.Protected,
                             Animation = stage.Profile.Animation(BattlePose.Guard)
                         });
+                        IncrementProgress(25);
+                    }
                     else
                         QueuePhysicalReturn(stage, new[] { BattlePhysicalBodyKind.Run, BattlePhysicalBodyKind.Turn });
                     stage.Executed[index] = true;

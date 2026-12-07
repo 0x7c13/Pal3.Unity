@@ -33,6 +33,7 @@ jobs:
         with:
           targetPlatform: ${{ matrix.targetPlatform }}
           buildName: PAL3
-          versioning: Semantic
+          versioning: None
+          containerRegistryImageVersion: '4'
           cliVersion: v0.1.73
       # do not upload artifacts for iOS builds

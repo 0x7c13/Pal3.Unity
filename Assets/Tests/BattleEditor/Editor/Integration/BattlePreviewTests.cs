@@ -543,6 +543,47 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void EquippedWeaponsOnlyAttachToHandSocketsAcrossRealActionModels()
+        {
+            BattleScenario scenario = CreateScenario();
+            BattleParticipant ally = scenario.Participants[0];
+            Assert.That(ally.ActorId, Is.EqualTo(101));
+            _session.Start(scenario);
+            string[] actions = _session.Data.Actions(ally).Select(action => action.ActionName).ToArray();
+            int checkedAnchors = 0, checkedSockets = 0;
+            foreach (string action in actions.Where(action => _session.Data.TryActionPath(ally, action, out _)))
+            {
+                _session.Preview.PlayAction(ally.InstanceId, action);
+                var renderer = _session.Preview.View.Root.transform.Find(ally.InstanceId).GetComponentInChildren<Mv3ModelRenderer>();
+                const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+                var tags = (Mv3TagNode[])typeof(Mv3ModelRenderer).GetField("_tagNodesInfo", fields).GetValue(renderer);
+                var entities = (Engine.Core.Abstraction.IGameEntity[])typeof(Mv3ModelRenderer).GetField("_tagNodes", fields).GetValue(renderer);
+                for (int index = 0; index < tags.Length; index++)
+                {
+                    bool hand = tags[index].Name.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase) ||
+                        tags[index].Name.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase);
+                    if (hand)
+                    {
+                        checkedSockets++;
+                        Assert.That(entities[index], Is.Not.Null, action + ": " + tags[index].Name);
+                    }
+                    else
+                    {
+                        checkedAnchors++;
+                        Assert.That(entities[index], Is.Null, action + ": head/effect anchors must not grow duplicate weapons.");
+                    }
+                }
+                renderer.SetWeaponVisibility(false, false);
+                Assert.That(renderer.GetComponentsInChildren<PolyModelRenderer>()
+                    .SelectMany(weapon => weapon.GetComponentsInChildren<MeshRenderer>()).All(mesh => !mesh.enabled), Is.True);
+            }
+            Assert.That(checkedSockets, Is.GreaterThan(0));
+#if PAL3A
+            Assert.That(checkedAnchors, Is.GreaterThan(0), "Nangong Huang's real models include head/effect anchors.");
+#endif
+        }
+
+        [Test]
         public void WeaponDrawingFlagsKeepTheLoadedGeometryAvailableForRestoration()
         {
             _session.Start(CreateScenario());

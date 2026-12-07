@@ -20,11 +20,13 @@ Shader "Pal3/Snow"
 		#define vec2 float2
 		#define vec3 float3
 		#define vec4 float4
-		#define mod fmod
+		// Preserve GLSL floor modulo for negative lattice coordinates on Metal.
+		#define mod(x, y) ((x) - (y) * floor((x) / (y)))
 		#define fract frac
 
 		float _xSpeed;
 		float _ySpeed;
+		float _Pal3GameTime;
 
 		// This shader uses noise shaders by stegu -- http://webstaff.itn.liu.se/~stegu/
 		// This is supposed to look like snow falling, for example like
@@ -129,7 +131,7 @@ Shader "Pal3/Snow"
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 			float2 uv = i.texcoord;
         	float2 originUV = uv;
-			const float time = _Time.y;
+			float time = _Pal3GameTime;
 
 			uv.x *= _ScreenParams.x / _ScreenParams.y;
 

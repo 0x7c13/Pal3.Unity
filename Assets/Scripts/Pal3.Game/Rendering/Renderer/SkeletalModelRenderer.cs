@@ -88,6 +88,7 @@ namespace Pal3.Game.Rendering.Renderer
         private (string textureName, ITexture2D texture) _mainTexture;
         private ITexture2D _texture;
         private Color _tintColor;
+        private RenderModelOpacity _materials;
 
         private readonly Dictionary<int, Bone> _bones = new ();
 
@@ -96,6 +97,9 @@ namespace Pal3.Game.Rendering.Renderer
         private RenderMeshComponent[] _renderMeshComponents;
 
         private CancellationTokenSource _animationCts;
+        private float? _heldAt;
+
+        public bool IsActionInHoldState => _heldAt.HasValue;
 
         private int[][] _indexBuffer;
         private Vector3[][] _allVerticesBuffer;
@@ -139,18 +143,60 @@ namespace Pal3.Game.Rendering.Renderer
             IsInitialized = true;
         }
 
-        public void StartAnimation(MovFile movFile, int loopCount = -1)
+        public void SetOpacity(float opacity)
+        {
+            if (_materials == null)
+                return;
+
+            IMaterial[] previous = _materials.Materials;
+            _materials.SetOpacity(RenderModelOpacity.Normalize(opacity));
+            if (_materials.Materials == previous)
+                return;
+
+            foreach (RenderMeshComponent mesh in _renderMeshComponents)
+                mesh.MeshRenderer.SetMaterials(_materials.Materials);
+        }
+
+        internal void ChangeTexture(string texturePath, ITexture2D texture) =>
+            _materials?.ChangeTexture(texturePath, texture);
+
+        public void StartAnimation(MovFile movFile, int loopCount = -1, Action onCompleted = null)
         {
             if (!IsInitialized)
             {
                 throw new Exception("Animation model not initialized");
             }
 
-            PauseAnimation();
             SetupAnimationTrack(movFile);
+            _heldAt = null;
+            float? holdPoint = null;
+            if (loopCount == -2 && movFile.AnimationEvents != null)
+            {
+                int index = Array.FindIndex(movFile.AnimationEvents, animationEvent =>
+                    string.Equals(animationEvent.Name, "hold", StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                    holdPoint = Mathf.Clamp(movFile.AnimationEvents[index].KeySeconds, 0f, movFile.Duration);
+            }
 
+            BeginAnimation(loopCount, 0f, holdPoint, onCompleted);
+        }
+
+        public void ResumeAction(Action onCompleted)
+        {
+            if (!_heldAt.HasValue)
+                return;
+
+            float resumeFrom = _heldAt.Value;
+            _heldAt = null;
+            BeginAnimation(1, resumeFrom, holdPoint: null, onCompleted);
+        }
+
+        private void BeginAnimation(int loopCount, float from, float? holdPoint, Action onCompleted)
+        {
+            PauseAnimation();
+            _animationCts?.Dispose();
             _animationCts = new CancellationTokenSource();
-            StartCoroutine(PlayAnimationInternalAsync(loopCount, _animationCts.Token));
+            StartCoroutine(PlayAnimationInternalAsync(loopCount, from, holdPoint, _animationCts.Token, onCompleted));
         }
 
         /// <summary>Sample a pose in seconds without starting playback or changing the game clock.</summary>
@@ -197,8 +243,8 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
-        private IEnumerator PlayAnimationInternalAsync(int loopCount,
-            CancellationToken cancellationToken)
+        private IEnumerator PlayAnimationInternalAsync(int loopCount, float from, float? holdPoint,
+            CancellationToken cancellationToken, Action onCompleted)
         {
             switch (loopCount)
             {
@@ -207,44 +253,55 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     while (!cancellationToken.IsCancellationRequested)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(0f, _movFile.Duration, cancellationToken);
                     }
 
                     break;
                 }
+                case -2:
+                    yield return PlayOneTimeAnimationInternalAsync(0f, holdPoint ?? _movFile.Duration, cancellationToken);
+                    if (!cancellationToken.IsCancellationRequested)
+                        _heldAt = holdPoint;
+                    break;
                 // Finite loop
                 case > 0:
                 {
                     while (!cancellationToken.IsCancellationRequested && --loopCount >= 0)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(from, _movFile.Duration, cancellationToken);
                     }
 
                     break;
                 }
             }
+            if (!cancellationToken.IsCancellationRequested)
+                onCompleted?.Invoke();
         }
 
-        private IEnumerator PlayOneTimeAnimationInternalAsync(CancellationToken cancellationToken)
+        private IEnumerator PlayOneTimeAnimationInternalAsync(float from, float to, CancellationToken cancellationToken)
         {
             double startTime = GameTimeProvider.Instance.TimeSinceStartup;
 
             while (!cancellationToken.IsCancellationRequested)
             {
-                float seconds = (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
-
-                if (seconds >= _movFile.Duration)
+                if (GameTimeProvider.Instance.IsPaused)
                 {
-                    yield break;
+                    yield return null;
+                    continue;
                 }
 
-                if (IsVisibleToCamera())
+                float seconds = from + (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
+
+                bool finished = seconds >= to;
+                if (finished || IsVisibleToCamera())
                 {
-                    uint tick = seconds.SecondsToGameBoxTick();
+                    uint tick = Mathf.Min(seconds, to).SecondsToGameBoxTick();
                     UpdateBone(_bones[0], tick);
                     UpdateSkinning();
                 }
 
+                if (finished)
+                    yield break;
                 yield return null;
             }
         }
@@ -435,12 +492,8 @@ namespace Pal3.Game.Rendering.Renderer
                 BuildBindNormals(subMeshIndex, subMesh.Vertices, renderMeshComponent.MeshDataBuffer);
             }
 
-            IMaterial[] materials = _materialManager.CreateStandardMaterials(
-                RendererType.Msh,
-                mainTexture: _mainTexture,
-                bakedLightmap: default,
-                tintColor: _tintColor,
-                blendFlag: GameBoxBlendFlag.Opaque);
+            _materials ??= new RenderModelOpacity(_materialManager, RendererType.Msh, _mainTexture,
+                default, _tintColor, GameBoxBlendFlag.Opaque);
 
             StaticMeshRenderer meshRenderer = _meshEntities[subMeshIndex].AddComponent<StaticMeshRenderer>();
             Mesh renderMesh = meshRenderer.Render(
@@ -449,14 +502,13 @@ namespace Pal3.Game.Rendering.Renderer
                 normals: _bindNormals != null ? renderMeshComponent.MeshDataBuffer.NormalBuffer : null,
                 mainTextureUvs: (channel: 0, uvs: renderMeshComponent.MeshDataBuffer.UvBuffer),
                 secondaryTextureUvs: default, // Skeletal model does not have secondary texture
-                materials: materials,
+                materials: _materials.Materials,
                 isDynamic: true);
 
             renderMesh.RecalculateBounds();
 
             renderMeshComponent.Mesh = renderMesh;
             renderMeshComponent.MeshRenderer = meshRenderer;
-            renderMeshComponent.Materials = materials;
         }
 
         private void BuildBindNormals(int subMeshIndex, PhyVertex[] vertices, MeshDataBuffer mesh)
@@ -564,8 +616,11 @@ namespace Pal3.Game.Rendering.Renderer
             if (!IsInitialized) return;
 
             IsInitialized = false;
+            _heldAt = null;
 
             PauseAnimation();
+            _animationCts?.Dispose();
+            _animationCts = null;
 
             if (_renderMeshComponents != null)
             {
@@ -577,10 +632,12 @@ namespace Pal3.Game.Rendering.Renderer
                         renderMeshComponent.MeshRenderer.Dispose();
                         renderMeshComponent.MeshRenderer.Destroy();
                     }
-                    _materialManager.ReturnToPool(renderMeshComponent.Materials);
-                    renderMeshComponent.Materials = null;
+
                 }
             }
+
+            _materials?.Dispose();
+            _materials = null;
 
             if (_meshEntities != null)
             {

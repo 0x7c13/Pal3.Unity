@@ -117,7 +117,7 @@ namespace Pal3.BattleEditor.Tests
             BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, new BattleSetup(scenario));
 #if PAL3
             const int lastTreasure = 6125;
-#else
+#elif PAL3A
             const int lastTreasure = 6124;
             Assert.That(definitions.Items.ContainsKey(6125), Is.False);
 #endif
@@ -140,7 +140,7 @@ namespace Pal3.BattleEditor.Tests
 #if PAL3
             const int actorId = 726;
             const int skillId = 217;
-#else
+#elif PAL3A
             const int actorId = 703;
             const int skillId = 251;
 #endif
@@ -164,7 +164,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(wind.Costs.Single(cost => cost.Resource == 2).Value, Is.EqualTo(4));
 #if PAL3A
             Assert.That(wind.UsesBeforeLevelUp, Is.EqualTo(new[] { 0, 10, 20, 30 }));
-#else
+#elif PAL3
             Assert.That(wind.UsesBeforeLevelUp, Is.EqualTo(new[] { 0, 15, 30, 45 }));
 #endif
             var command = new BattleCommand("A", BattleAction.Skill, "E", 301);
@@ -196,7 +196,7 @@ namespace Pal3.BattleEditor.Tests
 #if PAL3A
             const int sourceId = 105, skillId = 4506, remainingSp = 75;
             const BattleMovementKind approach = BattleMovementKind.Fly;
-#else
+#elif PAL3
             const int sourceId = 102, skillId = 4505, remainingSp = 65;
             const BattleMovementKind approach = BattleMovementKind.Run;
 #endif

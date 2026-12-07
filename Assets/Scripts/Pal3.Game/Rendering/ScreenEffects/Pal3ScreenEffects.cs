@@ -12,5 +12,19 @@ namespace Pal3.Game.Rendering.ScreenEffects
     {
         public bool Distortion { get; set; }
         public bool Snow { get; set; }
+
+        internal SnowRenderer ParticleSnow
+        {
+            get; set;
+        }
+
+#if PAL3
+        internal UnderwaterEffect NativeUnderwater
+        {
+            get; set;
+        }
+#endif
+
+        internal bool UsesScreenSpaceSnow => Snow && ParticleSnow == null;
     }
 }

@@ -62,7 +62,7 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
                         ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
-                yield return CoroutineYieldInstruction.WaitForSeconds(1);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
             }
             #endif
 

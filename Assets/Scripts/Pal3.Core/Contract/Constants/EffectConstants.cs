@@ -48,7 +48,7 @@ namespace Pal3.Core.Contract.Constants
                     FileConstants.EffectScnFolderVirtualPath + "Fire1" + DIR_SEPARATOR + "torch{0:00}.tga",
                     "", 3.3f, 0.5f) },
                 {FireEffectType.Type3, new (
-                    FileConstants.EffectScnFolderVirtualPath + "Candle" + DIR_SEPARATOR + "{0:000}.tga",
+                    FileConstants.EffectScnFolderVirtualPath + "Fire2" + DIR_SEPARATOR + "{0:00}.tga",
                     $"{FileConstants.EffectScnFolderVirtualPath}Lamp{DIR_SEPARATOR}lamp.pol", 0.7f, 0.2f) },
                 {FireEffectType.Type4, new (
                     FileConstants.EffectScnFolderVirtualPath + "Candle" + DIR_SEPARATOR + "{0:000}.tga",

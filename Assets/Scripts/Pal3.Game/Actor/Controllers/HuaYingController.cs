@@ -3,8 +3,6 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-#if PAL3
-
 namespace Pal3.Game.Actor.Controllers
 {
     using Command;
@@ -24,13 +22,22 @@ namespace Pal3.Game.Actor.Controllers
         private const float MAX_FLY_SPEED = 11f;
         private const float ROTATION_SPEED = 10f;
         private const float ROTATION_SYNCING_DISTANCE = 2f;
+#if PAL3
         private const float FOLLOW_TARGET_MIN_DISTANCE = 1f;
+#elif PAL3A
+        private const float FOLLOW_TARGET_MIN_DISTANCE = .5f;
+#endif
         private const float FOLLOW_TARGET_FLY_SPEED_CHANGE_DISTANCE = 8f;
         private const float FOLLOW_TARGET_MAX_DISTANCE = 15f;
+#if PAL3
         private const float FOLLOW_TARGET_X_OFFSET = 0.8f;
         private const float FOLLOW_TARGET_Y_OFFSET = -0.8f;
-
         private const PlayerActorId FOLLOW_ACTOR_ID = PlayerActorId.XueJian;
+#elif PAL3A
+        private const float FOLLOW_TARGET_X_OFFSET = 1f;
+        private const float FOLLOW_TARGET_Y_OFFSET = 0f;
+        private const PlayerActorId FOLLOW_ACTOR_ID = PlayerActorId.XingXuan;
+#endif
 
         private SceneManager _sceneManager;
         private ActorBase _actor;
@@ -42,18 +49,13 @@ namespace Pal3.Game.Actor.Controllers
         private ActorController _targetActorController;
         private ActorActionController _targetActorActionController;
         private float _targetHeight;
+#if PAL3
         private bool _followTarget = true;
-        private int _currentMode = 1; // defaults to follow target actor
-
-        protected override void OnEnableGameEntity()
-        {
-            CommandExecutorRegistry<ICommand>.Instance.Register(this);
-        }
-
-        protected override void OnDisableGameEntity()
-        {
-            CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
-        }
+        private int _currentMode = 1;
+#elif PAL3A
+        private bool _followTarget;
+        private int _currentMode = 2;
+#endif
 
         public new void Init(ActorBase actor,
             ActorController actorController,
@@ -64,6 +66,16 @@ namespace Pal3.Game.Actor.Controllers
             _actorController = actorController;
             _actorActionController = actionController;
             _sceneManager = ServiceLocator.Instance.Get<SceneManager>();
+        }
+
+        public bool IsFollowingTarget => _followTarget;
+
+        internal void RestoreFollowing(bool following) => _followTarget = following && _currentMode == 1;
+
+        public override void Execute(FlyingActorFlyToCommand command)
+        {
+            _followTarget = false;
+            base.Execute(command);
         }
 
         public int GetCurrentMode()
@@ -88,9 +100,11 @@ namespace Pal3.Game.Actor.Controllers
 
             if (!_isTargetRegistered)
             {
-                FindAndSetTarget();
+                if (!FindAndSetTarget())
+                    return;
             }
 
+#if PAL3
             if (!_targetActorController.IsActive && _actorController.IsActive)
             {
                 _actorController.IsActive = false;
@@ -104,11 +118,20 @@ namespace Pal3.Game.Actor.Controllers
                 return;
             }
 
+#elif PAL3A
+            if (!_targetActorController.IsActive)
+                return;
+#endif
+
             if (!_actorController.IsActive) return;
 
             if (_targetHeight == 0f)
             {
+#if PAL3
                 _targetHeight = _targetActorActionController.GetMeshBounds().size.y;
+#elif PAL3A
+                _targetHeight = 3f;
+#endif
                 Transform.Position = GetTargetStayPosition();
             }
 
@@ -154,25 +177,34 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        private void FindAndSetTarget()
+        private bool FindAndSetTarget()
         {
             _target = _sceneManager.GetCurrentScene().GetActorGameEntity((int) FOLLOW_ACTOR_ID);
+            if (_target == null || _target.IsNativeObjectDisposed)
+                return false;
             _targetActorController = _target.GetComponent<ActorController>();
             _targetActorActionController = _target.GetComponent<ActorActionController>();
             _isTargetRegistered = true;
+            return true;
         }
 
         public void Execute(HuaYingSwitchBehaviourModeCommand command)
         {
+            if (command.Mode is < 0 or > 2)
+                return;
+            CancelScriptFlight();
             switch (command.Mode)
             {
                 case 0: // 隐藏
                     _actorController.IsActive = false;
                     _followTarget = false;
                     break;
-                case 1: // 跟随雪见
+                case 1: // Follow the variant-specific native target
                     _actorController.IsActive = true;
                     _followTarget = true;
+#if PAL3A
+                    Pal3.Instance.Execute(new ActorChangeTextureCommand(5, "106"));
+#endif
                     break;
                 case 2: // 单飞
                     _actorController.IsActive = true;
@@ -184,5 +216,3 @@ namespace Pal3.Game.Actor.Controllers
         }
     }
 }
-
-#endif

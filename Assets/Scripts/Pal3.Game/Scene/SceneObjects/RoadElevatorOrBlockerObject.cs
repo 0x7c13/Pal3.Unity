@@ -1,137 +1,113 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
 #if PAL3A
-
 namespace Pal3.Game.Scene.SceneObjects
 {
-    using System;
     using System.Collections;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Data;
-    using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
-    using Rendering.Renderer;
-
-    using Bounds = UnityEngine.Bounds;
+    using UnityEngine;
     using Color = Core.Primitives.Color;
-    using Vector3 = UnityEngine.Vector3;
 
     [ScnSceneObject(SceneObjectType.RoadElevatorOrBlocker)]
-    public sealed class RoadElevatorOrBlockerObject : SceneObject
+    public sealed partial class RoadElevatorOrBlockerObject : SceneObject
     {
         private StandingPlatformController _platformController;
         private SceneObjectMeshCollider _meshCollider;
 
+        internal int InteractionCount
+        {
+            get; set;
+        }
+
         public RoadElevatorOrBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+            ObjectInfo.IsNonBlocking = objectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
-            IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+            if (IsActivated)
+                return GetGameEntity();
+            PrepareNativeRoad(resourceProvider);
+            IGameEntity entity = base.Activate(resourceProvider, tintColor);
+            if (_nativeStateKnown)
+                UpdateNativeRoadCollisions();
+            else
+                ActivateLegacyRoadCollisions(entity);
+            return entity;
+        }
 
+        private void ActivateLegacyRoadCollisions(IGameEntity entity)
+        {
             Bounds bounds = GetMeshBounds();
-            bounds.size += new Vector3(0.6f, 0.2f, 0.6f); // Extend the bounds a little bit
-
-            // This is a blocker object
-            if (ObjectInfo.Parameters[4] == 1 &&
-                ObjectInfo.Parameters[5] == 1)
+            bounds.size += new Vector3(.6f, .2f, .6f);
+            if (ObjectInfo.Parameters[4] == 1 && ObjectInfo.Parameters[5] == 1)
             {
                 if (ObjectInfo.SwitchState == 1 && ModelType == SceneObjectModelType.CvdModel)
                 {
-                    CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
-                    cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
-                    _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+                    var renderer = GetCvdModelRenderer();
+                    renderer.SetCurrentTime(renderer.GetDefaultAnimationDuration());
+                    _meshCollider = entity.AddComponent<SceneObjectMeshCollider>();
                 }
             }
-            else // This is a road elevator object
+            else
             {
-                // Add a standing platform controller so that the player can stand on the floor
-                _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
+                _platformController = entity.AddComponent<StandingPlatformController>();
                 _platformController.Init(bounds, ObjectInfo.LayerIndex);
-
-                // Add a mesh collider to block the player from walking into the object
-                _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                _meshCollider.Init(new Vector3(-0.3f, -0.8f, -0.3f));
+                _meshCollider = entity.AddComponent<SceneObjectMeshCollider>();
+                _meshCollider.Init(new Vector3(-.3f, -.8f, -.3f));
             }
+        }
 
-            return sceneObjectGameEntity;
+        private void UpdateNativeRoadCollisions()
+        {
+            if (!_nativeStateKnown || !IsActivated || GetGameEntity().IsNullOrDisposed())
+                return;
+            bool standing = RuntimeNonBlocking && InteractionCount > 0 && (InteractionCount & 1) != 0;
+            if (!standing && _platformController != null)
+            {
+                _platformController.Destroy();
+                _platformController = null;
+            }
+            // Native ordinary navigation owns type49 blocking. A raw mesh
+            // box extends outside its shrunk/projected allocation footprint.
+            // Keep the previous box only for the explicit legacy path.
+            if (_meshCollider != null)
+            {
+                _meshCollider.Destroy();
+                _meshCollider = null;
+            }
+            if (standing && _platformController == null)
+            {
+                Bounds bounds = GetMeshBounds();
+                bounds.center = new Vector3(bounds.center.x, 2f / 20f, bounds.center.z);
+                bounds.size = new Vector3(bounds.size.x, 1f, bounds.size.z);
+                _platformController = GetGameEntity().AddComponent<StandingPlatformController>();
+                _platformController.NativeGroundPassability = QueryNativeRoadStanding;
+                // Native GetHeight returns groundInfoY; actor render feet are
+                // ground +2GB in A. Never substitute animated mesh.bounds.maxY.
+                _platformController.Init(bounds, NativeMapLayer,
+                    groundHeightOverride: () => ObjectInfo.GameBoxPosition.Y.ToUnityYPosition() + 2f / 20f);
+            }
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() => false;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
+        public override IEnumerator InteractAsync(InteractionContext context)
         {
-            PlaySfxIfAny();
-
-            IGameEntity floorEntity = GetGameEntity();
-
-            // This is a blocker object
-            if (ObjectInfo.Parameters[4] == 1 &&
-                ObjectInfo.Parameters[5] == 1)
-            {
-                FlipAndSaveSwitchState();
-
-                yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-
-                if (ObjectInfo.Parameters[2] != 0)
-                {
-                    ITransform transform = floorEntity.Transform;
-                    float yOffset = ((float)ObjectInfo.Parameters[2]).ToUnityDistance();
-                    Vector3 finalPosition = transform.Position + new Vector3(0f, -yOffset, 0f);
-                    yield return transform.MoveAsync(finalPosition, 0.5f);
-                    SaveCurrentPosition();
-                }
-
-                if (_meshCollider == null)
-                {
-                    _meshCollider = floorEntity.AddComponent<SceneObjectMeshCollider>();
-                }
-            }
-            else // This is an elevator floor object
-            {
-                Vector3 currentPosition = floorEntity.Transform.Position;
-
-                float lowerYPosition =
-                    ((float)ObjectInfo.Parameters[0] * ObjectInfo.Parameters[4]).ToUnityYPosition();
-                float upperYPosition =
-                    ((float)ObjectInfo.Parameters[2] * ObjectInfo.Parameters[5]).ToUnityYPosition();
-
-                if (SceneInfo.Is("m05", "3"))
-                {
-                    lowerYPosition = 0f;
-                }
-
-                float finalYPosition = lowerYPosition;
-
-                if (MathF.Abs(currentPosition.y - lowerYPosition) < MathF.Abs(currentPosition.y - upperYPosition))
-                {
-                    finalYPosition = upperYPosition;
-                }
-
-                Vector3 toPosition = new Vector3(currentPosition.x, finalYPosition, currentPosition.z);
-
-                float duration = 2f;
-
-                if (SceneInfo.Is("m06", "2"))
-                {
-                    duration = 0.3f;
-                }
-
-                yield return floorEntity.Transform.MoveAsync(toPosition, duration);
-
-                SaveCurrentPosition();
-            }
+            EnqueueNativeRoadInteraction(context);
+            yield break;
         }
 
         public override void Deactivate()
@@ -141,16 +117,14 @@ namespace Pal3.Game.Scene.SceneObjects
                 _platformController.Destroy();
                 _platformController = null;
             }
-
             if (_meshCollider != null)
             {
                 _meshCollider.Destroy();
                 _meshCollider = null;
             }
-
+            // Visibility is not ClearChain: hidden motion/actions keep running.
             base.Deactivate();
         }
     }
 }
-
 #endif

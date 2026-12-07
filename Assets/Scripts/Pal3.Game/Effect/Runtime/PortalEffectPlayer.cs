@@ -7,6 +7,7 @@ namespace Pal3.Game.Effect.Runtime
 {
     using System;
     using System.Collections.Generic;
+    using Engine.Services;
     using UnityEngine;
 
     // MXTransport is a scene effect, not flexeff group zero.
@@ -20,6 +21,15 @@ namespace Pal3.Game.Effect.Runtime
         private Color32 _outerColor = new(245, 188, 28, 255), _innerColor = new(10, 67, 227, 255);
 
         public bool AutoAdvance { get; set; } = true;
+
+        internal float CurrentTime => _time;
+
+        internal Func<bool> SuspendAutoAdvance
+        {
+            get; set;
+        }
+
+        private bool IsAutoAdvanceSuspended => SuspendAutoAdvance?.Invoke() == true;
 
         public void Initialize(EffectResources resources, uint type = 0)
         {
@@ -88,16 +98,22 @@ namespace Pal3.Game.Effect.Runtime
 
         private void Update()
         {
-            if (AutoAdvance)
+            if (AutoAdvance && !GameTimeProvider.Instance.IsPaused && !IsAutoAdvanceSuspended)
+            {
                 Sample(_time + Time.deltaTime);
+            }
         }
 
         public void Dispose()
         {
             if (_disposed)
+            {
                 return;
+            }
+
             _disposed = true;
             AutoAdvance = false;
+            SuspendAutoAdvance = null;
             _base?.Dispose();
             _outer?.Dispose();
             _inner?.Dispose();

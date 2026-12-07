@@ -9,110 +9,164 @@ namespace Pal3.Game.UI
     using Command;
     using Command.Extensions;
     using Core.Command;
-    using Core.Contract.Enums;
-    using Core.Utilities;
+    using Core.Command.SceCommands;
+    using Data;
     using Engine.Utilities;
+    using GamePlay;
     using Scene;
     using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.DualShock;
-    using UnityEngine.UI;
 
     public sealed class TouchControlUIManager : IDisposable,
         ICommandExecutor<GameStateChangedNotification>,
-        ICommandExecutor<ActiveInputDeviceChangedNotification>
+        ICommandExecutor<ActiveInputDeviceChangedNotification>,
+        ICommandExecutor<ActorEnablePlayerControlCommand>,
+        ICommandExecutor<PlayerEnableInputCommand>,
+        ICommandExecutor<SceneLeavingCurrentSceneNotification>,
+        ICommandExecutor<ScenePreLoadingNotification>,
+        ICommandExecutor<ScenePostLoadingNotification>,
+        ICommandExecutor<ResetGameStateCommand>
     {
         private readonly SceneManager _sceneManager;
-        private readonly Canvas _touchControlUI;
-        private readonly Button _interactionButton;
-        private readonly Button _multiFunctionButton;
-        private readonly Button _mainMenuButton;
+        private readonly GameStateManager _state;
+        private readonly PlayerActorManager _player;
+        private readonly GameSystems.Team.PlayerProgressManager _progress;
+        private readonly FieldControlView _view;
         private readonly bool _isTouchSupported;
+        private SaveManager _saveManager;
+        private bool _keyboardOrGamepad;
+        private bool _sceneReady;
 
-        private bool _isInGamePlayState;
-        private bool _lastActiveDeviceIsGamepadOrKeyboard;
-
-        public TouchControlUIManager(SceneManager sceneManager,
-            Canvas touchControlUI,
-            Button interactionButton,
-            Button multiFunctionButton,
-            Button mainMenuButton)
+        public TouchControlUIManager(GameResourceProvider resources, SceneManager sceneManager,
+            GameStateManager state, PlayerActorManager player, GameSystems.Team.PlayerProgressManager progress, Canvas touchControlUI)
         {
-            _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
-            _touchControlUI = Requires.IsNotNull(touchControlUI, nameof(touchControlUI));
-            _interactionButton = Requires.IsNotNull(interactionButton, nameof(interactionButton));
-            _multiFunctionButton = Requires.IsNotNull(multiFunctionButton, nameof(multiFunctionButton));
-            _mainMenuButton = Requires.IsNotNull(mainMenuButton, nameof(mainMenuButton));
-
-            _touchControlUI.enabled = false;
-
-            #if UNITY_EDITOR
+            _sceneManager = sceneManager;
+            _state = state;
+            _player = player;
+            _progress = progress;
+            _sceneReady = sceneManager.GetCurrentScene() != null;
+            _view = new FieldControlView(resources, touchControlUI);
+#if UNITY_EDITOR
             _isTouchSupported = true;
-            #else
+#else
             _isTouchSupported = UnityEngineUtility.IsHandheldDevice();
-            #endif
-
-            if (_isTouchSupported)
-            {
-                _lastActiveDeviceIsGamepadOrKeyboard = false;
-                _interactionButton.onClick.AddListener(InteractionButtonClicked);
-                _multiFunctionButton.onClick.AddListener(MultiFunctionButtonClicked);
-                _mainMenuButton.onClick.AddListener(MainMenuButtonClicked);
-            }
-
+#endif
+            _view.InteractionArea.Clicked += Interact;
+            _view.MenuButton.onClick.AddListener(OpenMenu);
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
-        private void MultiFunctionButtonClicked()
+        private bool IsTitleReplayActive =>
+            (_saveManager ??= Engine.Services.ServiceLocator.GetExisting<SaveManager>())?.IsTitleReplayActive == true;
+
+        private bool CanUseFieldControls => _sceneReady && _sceneManager.GetCurrentScene() != null &&
+            _state.GetCurrentState() == GameState.Gameplay && !_state.IsDebugging &&
+            _player.IsPlayerActorControlEnabled() && _player.IsPlayerInputEnabled();
+
+        private bool CanUseFieldMenu
         {
-            if (_sceneManager.GetCurrentScene() is { } currentScene &&
-                currentScene.GetSceneInfo().SceneType == SceneType.Maze)
+            get
             {
-                Pal3.Instance.Execute(new SwitchPlayerActorRequest());
-            }
-            else
-            {
-                Pal3.Instance.Execute(new ToggleWorldMapRequest());
+                if (IsTitleReplayActive)
+                    return false;
+                if (CanUseFieldControls)
+                    return true;
+#if PAL3
+                return _sceneReady && !_state.IsDebugging &&
+                    Engine.Services.ServiceLocator.GetExisting<GameSystems.MiniGames.SailingMiniGame>()?.CanOpenMenu == true;
+#elif PAL3A
+                return false;
+#endif
             }
         }
 
-        private void InteractionButtonClicked()
+        public void Update()
         {
-            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            // Native UISceneFrm also suppresses rendering when RoleCtrl is disabled.
+            // Poll control lockers, which can change without a game-state transition.
+            bool visible = CanUseFieldMenu;
+            if (visible)
+            {
+                int actor = _player.GetPlayerActorId();
+                _view.SetActor(actor, _sceneManager.GetCurrentScene().GetActor(actor)?.Name);
+                int identity = actor;
+#if PAL3A
+                if (identity == 5)
+                    identity = 2;
+#endif
+                if (_progress.TryGetActor(identity, out _))
+                {
+                    int[] values = _progress.GetCurrentAttributes(identity);
+                    int[] maximum = _progress.GetMaximumAttributes(identity);
+                    _view.SetVitals(values[0], maximum[0], values[2], maximum[2]);
+                }
+                else
+                    _view.SetVitals(0, 0, 0, 0);
+            }
+            _view.SetVisible(visible, CanUseFieldControls && _isTouchSupported && !_keyboardOrGamepad);
+            _view.UpdateLayout();
         }
 
-        private void MainMenuButtonClicked()
+        internal bool AllowsCameraDrag(Vector2 startPosition) => CanUseFieldControls &&
+            startPosition.x >= Screen.width * .5f && !(CanUseFieldMenu && _view.IsOverMenu(startPosition));
+
+        private void Interact()
         {
-            Pal3.Instance.Execute(new ToggleMainMenuRequest());
+            if (CanUseFieldControls)
+                Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+        }
+
+        private void OpenMenu()
+        {
+            if (CanUseFieldMenu)
+                Pal3.Instance.Execute(new ToggleMainMenuRequest { ActorId = _player.GetPlayerActorId() });
+        }
+
+        public void Execute(GameStateChangedNotification command) => Update();
+
+        public void Execute(ActorEnablePlayerControlCommand command) => Update();
+
+        public void Execute(PlayerEnableInputCommand command) => Update();
+
+        public void Execute(ActiveInputDeviceChangedNotification notification)
+        {
+            _keyboardOrGamepad = notification.Device is Keyboard or Mouse or Gamepad;
+            Update();
+        }
+
+        public void Execute(ScenePreLoadingNotification command)
+        {
+            _sceneReady = false;
+            Update();
+        }
+
+        public void Execute(SceneLeavingCurrentSceneNotification command)
+        {
+            // Release the virtual input device before scene actor components are disabled.
+            _sceneReady = false;
+            Update();
+        }
+
+        public void Execute(ScenePostLoadingNotification command)
+        {
+            _sceneReady = true;
+            Update();
+        }
+
+        public void Execute(ResetGameStateCommand command)
+        {
+            _sceneReady = false;
+            Update();
         }
 
         public void Dispose()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
-
-            if (_isTouchSupported)
-            {
-                _interactionButton.onClick.RemoveAllListeners();
-                _multiFunctionButton.onClick.RemoveAllListeners();
-                _mainMenuButton.onClick.RemoveAllListeners();
-            }
-        }
-
-        public void Execute(GameStateChangedNotification command)
-        {
-            if (!_isTouchSupported) return;
-            _isInGamePlayState = command.NewState == GameState.Gameplay;
-            _touchControlUI.enabled = _isInGamePlayState && !_lastActiveDeviceIsGamepadOrKeyboard;
-        }
-
-        public void Execute(ActiveInputDeviceChangedNotification notification)
-        {
-            if (!_isTouchSupported) return;
-            _lastActiveDeviceIsGamepadOrKeyboard = notification.Device == Keyboard.current ||
-                                                   notification.Device == Gamepad.current ||
-                                                   notification.Device == DualShockGamepad.current;
-            _touchControlUI.enabled = _isInGamePlayState && !_lastActiveDeviceIsGamepadOrKeyboard;
+            _view.InteractionArea.Clicked -= Interact;
+            _view.MenuButton.onClick.RemoveListener(OpenMenu);
+            _view.SetVisible(false, false);
+            _view.Dispose();
         }
     }
 }

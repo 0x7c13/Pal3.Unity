@@ -12,7 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using NUnit.Framework;
     using Pal3.Battle;
 
-    public sealed class BattleFleeTests
+    public sealed partial class BattleFleeTests
     {
         private sealed class Catalog : IBattleCatalog, IBattlePhysicalTimings, IBattleAbilityTimings, IBattleStageGeometry
         {
@@ -74,7 +74,8 @@ namespace Pal3.BattleEditor.Tests
             Vitals = new[] { 100, 100, 100 }
         };
 
-        private static BattleSession Session(string variant, bool script = false, bool enemyFlee = false, bool secondAlly = false)
+        private static BattleSession Session(string variant, bool script = false, bool enemyFlee = false, bool secondAlly = false,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "portable", DataFingerprint = "flee-fixture", ScriptBattle = script, Seed = 1 };
             scenario.Participants.Add(Participant("A", BattleSide.Ally));
@@ -95,7 +96,7 @@ namespace Pal3.BattleEditor.Tests
                 Identity = actor.Side == BattleSide.Enemy ? -1 : actor.InstanceId == "A" ? 0 : 1,
                 EscapePercent = enemyFlee && actor.Side == BattleSide.Enemy ? 100 : 0
             })));
-            var session = new BattleSession(new BattleSetup(scenario), new Catalog(variant), new ReadyRules(enemyFlee ? "E" : "A"), definitions);
+            var session = new BattleSession(new BattleSetup(scenario), new Catalog(variant), new ReadyRules(enemyFlee ? "E" : "A"), definitions, progress: progress);
             session.SetAutomatic(BattleSide.Enemy, false);
             session.SetAutomatic(BattleSide.Ally, false);
             return session;

@@ -20,7 +20,9 @@ namespace Pal3.Core.DataReader.Ini
 
         public CombatCameraConfigFile Read(IBinaryReader reader, int _)
         {
-            throw new NotImplementedException();
+            if (reader == null)
+                throw new ArgumentNullException(nameof(reader));
+            return Read(reader.ReadExactly(checked((int)(reader.Length - reader.Position))), _);
         }
 
         public CombatCameraConfigFile Read(byte[] data, int _)

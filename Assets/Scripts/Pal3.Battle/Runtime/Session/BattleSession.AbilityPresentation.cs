@@ -177,6 +177,8 @@ namespace Pal3.Battle
                         if (stage.Profile.Kind == BattleAbilityStageKind.Item)
                             ResetActorFacing(actor);
                         run.StageStarted = true;
+                        if (run.ElementWheel && actor.Alive && !run.EndRequested)
+                            IncrementProgress(24);
                         if (_catalog is IBattleAbilityBodyAnimations bodies)
                         {
                             stage.UsesBodyBinding = true;
@@ -187,6 +189,7 @@ namespace Pal3.Battle
                         run.BodyElapsed = 0;
                         run.BodyRestartPending = true;
                         stage.BodyQueuedAt = context.Tick;
+                        CountPal3ASpiritCaptureAct(actor, run);
                     }
                     double elapsed = (double)context.Time - sub.Started;
                     if (!stage.FirstStarted && elapsed >= stage.Profile.First.WaitSeconds)

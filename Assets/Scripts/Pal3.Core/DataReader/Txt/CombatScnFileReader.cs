@@ -16,7 +16,9 @@ namespace Pal3.Core.DataReader.Txt
 
         public CombatScnFile Read(IBinaryReader reader, int _)
         {
-            throw new System.NotImplementedException();
+            if (reader == null)
+                throw new ArgumentNullException(nameof(reader));
+            return Read(reader.ReadExactly(checked((int)(reader.Length - reader.Position))), _);
         }
 
         public CombatScnFile Read(byte[] data, int _)

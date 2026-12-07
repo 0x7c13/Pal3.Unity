@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -22,12 +22,14 @@ namespace Pal3.Game.Audio
     using Engine.Core.Implementation;
     using Engine.Coroutine;
     using Engine.Extensions;
+    using Engine.Services;
+    using GameSystems.Battle;
     using Scene;
     using Settings;
     using State;
     using UnityEngine;
 
-    public sealed class AudioManager : IDisposable,
+    public sealed partial class AudioManager : IDisposable,
         ICommandExecutor<PlaySfxCommand>,
         ICommandExecutor<PlayScriptMusicCommand>,
         ICommandExecutor<StopScriptMusicCommand>,
@@ -51,13 +53,20 @@ namespace Pal3.Game.Audio
 
         private string _currentMusicClipName = string.Empty;
         private string _currentScriptMusic = string.Empty;
-        private readonly List<string> _playingSfxSourceNames = new ();
+        private readonly List<string> _playingSfxSourceNames = new();
 
         // TODO: Maybe it is better to control movement sfx
         // by the player gameplay controller instead of AudioManager?
         private bool _playerMovementSfxInProgress;
 
-        private CancellationTokenSource _sceneAudioCts = new ();
+        private CancellationTokenSource _sceneAudioCts = new();
+        private CancellationTokenSource _musicCts = new();
+        private CancellationTokenSource _retainedBattleMusic;
+        private bool _resumeSceneMusicAfterBattle;
+        private float _retainedMusicGain = 1f;
+
+        private float EffectiveMusicVolume =>
+            ReferenceEquals(_retainedBattleMusic, _musicCts) ? _musicVolume * _retainedMusicGain : _musicVolume;
 
         public AudioManager(IGameEntity cameraEntity,
             GameResourceProvider resourceProvider,
@@ -74,11 +83,31 @@ namespace Pal3.Game.Audio
             _musicVolume = _gameSettings.MusicVolume;
             _sfxVolume = _gameSettings.SfxVolume;
 
+            GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();
+            GameState currentState = states?.GetCurrentState() ?? GameState.UI;
+            _worldSfx.SetStateReasons(
+                video: currentState == GameState.VideoPlaying,
+                combatState: currentState == GameState.Combat);
+            _worldSfx.SetReason(WorldSfxMuteReasons.OverworldBattleSuspension, _sceneManager.IsOverworldSuspendedForBattle);
+            SyncVariantWorldSfxState();
+            _sceneManager.OverworldBattleSuspensionChanged += OnOverworldBattleSuspensionChanged;
+
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            _sceneManager.OverworldBattleSuspensionChanged -= OnOverworldBattleSuspensionChanged;
+            _worldSfx.Clear();
+#if PAL3
+            DisposeNative2DSounds();
+#endif
+            _videoMusicRestore = null;
+            _retainedBattleMusic = null;
+            _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
+            _musicCts.Cancel();
+            _musicCts.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -87,11 +116,14 @@ namespace Pal3.Game.Audio
             if (command.SettingName == nameof(_gameSettings.MusicVolume))
             {
                 _musicVolume = _gameSettings.MusicVolume;
-                _musicPlayer.volume = _musicVolume;
+                _musicPlayer.volume = EffectiveMusicVolume;
             }
             else if (command.SettingName == nameof(_gameSettings.SfxVolume))
             {
                 _sfxVolume = _gameSettings.SfxVolume;
+#if PAL3
+                ChangeNative2DSoundVolume();
+#endif
             }
         }
 
@@ -110,7 +142,7 @@ namespace Pal3.Game.Audio
 
             if (string.IsNullOrEmpty(musicName) || musicName.Equals(AudioConstants.StopMusicName))
             {
-                _currentMusicClipName = string.Empty;
+                BeginMusicPlayback(string.Empty);
                 _musicPlayer.Stop();
                 yield break;
             }
@@ -121,11 +153,11 @@ namespace Pal3.Game.Audio
                 yield break;
             }
 
-            _currentMusicClipName = musicName;
+            CancellationToken token = BeginMusicPlayback(musicName);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(musicName);
-            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicName);
+            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
 
-            yield return PlayMusicAsync(musicName, musicFileVirtualPath, musicFileCachePath, -1);
+            yield return PlayMusicAsync(musicFileVirtualPath, musicFileCachePath, -1, token, _musicPlaybackRevision);
         }
 
         private IEnumerator PlayAudioClipAsync(AudioSource audioSource,
@@ -133,9 +165,12 @@ namespace Pal3.Game.Audio
             int loopCount,
             float interval,
             float volume,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Func<bool> isCurrent = null,
+            bool isWorldSfx = false)
         {
-            if (audioSource == null || !audioSource.enabled) yield break;
+            if (audioSource == null || !audioSource.enabled || cancellationToken.IsCancellationRequested || isCurrent?.Invoke() == false)
+                yield break;
 
             if (loopCount == -1 && interval == 0f)
             {
@@ -147,21 +182,48 @@ namespace Pal3.Game.Audio
                 audioSource.clip = audioClip;
                 audioSource.volume = volume;
                 audioSource.loop = true;
-                audioSource.Play();
+                if (isWorldSfx)
+                {
+                    StartWorldSfxLoop(audioSource);
+                }
+                else
+                {
+                    audioSource.Play();
+                }
             }
             else if (loopCount == -1 && interval > 0f)
             {
-                while (!cancellationToken.IsCancellationRequested && audioSource != null)
+                if (isWorldSfx)
                 {
+                    _worldSfx.MarkStopped(audioSource);
+                }
+
+                while (!cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
+                {
+                    if (isWorldSfx && _worldSfx.IsSuspended)
+                    {
+                        yield return null;
+                        continue;
+                    }
+
                     audioSource.PlayOneShot(audioClip, volume);
                     yield return CoroutineYieldInstruction.WaitForSeconds(audioClip.length + interval);
                 }
             }
             else
             {
-                while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null)
+                if (isWorldSfx)
                 {
-                    audioSource.PlayOneShot(audioClip, volume);
+                    _worldSfx.MarkStopped(audioSource);
+                }
+
+                while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
+                {
+                    if (!isWorldSfx || !_worldSfx.IsSuspended)
+                    {
+                        audioSource.PlayOneShot(audioClip, volume);
+                    }
+
                     yield return CoroutineYieldInstruction.WaitForSeconds(audioClip.length);
                 }
             }
@@ -176,7 +238,8 @@ namespace Pal3.Game.Audio
             float interval = 0f,
             CancellationToken cancellationToken = default)
         {
-            if (parent.IsNullOrDisposed() || cancellationToken.IsCancellationRequested) yield break;
+            if (parent.IsNullOrDisposed() || cancellationToken.IsCancellationRequested)
+                yield break;
 
             AudioClip sfxAudioClip = null;
 
@@ -185,7 +248,8 @@ namespace Pal3.Game.Audio
 
             if (parent.IsNullOrDisposed() ||
                 cancellationToken.IsCancellationRequested ||
-                sfxAudioClip == null) yield break;
+                sfxAudioClip == null)
+                yield break;
 
             if (parent.NativeObject != _cameraEntity.NativeObject &&
                 audioSourceName == AudioConstants.PlayerActorMovementSfxAudioSourceName &&
@@ -211,8 +275,9 @@ namespace Pal3.Game.Audio
             audioSource.spatialBlend = 1.0f;
             audioSource.rolloffMode = AudioRolloffMode.Linear;
             audioSource.maxDistance = 75f;
+            RegisterWorldSfxSource(audioSource);
 
-            yield return PlayAudioClipAsync(audioSource, sfxAudioClip, loopCount, interval, volume, cancellationToken);
+            yield return PlayAudioClipAsync(audioSource, sfxAudioClip, loopCount, interval, volume, cancellationToken, isWorldSfx: true);
         }
 
         private IEnumerator StartWithDelayAsync(
@@ -231,26 +296,103 @@ namespace Pal3.Game.Audio
             }
         }
 
-        public IEnumerator PlayMusicAsync(string musicName,
-            string musicFileVirtualPath,
-            string musicFileCachePath,
-            int loopCount)
+        private CancellationToken BeginMusicPlayback(string musicName, int loopCount = -1)
         {
+            _musicPlaybackRevision++;
+            _currentMusicLoopCount = loopCount;
+            _currentMusicClipName = musicName;
+            bool replacesRetainedTrack = ReferenceEquals(_retainedBattleMusic, _musicCts);
+            _musicCts.Cancel();
+            _musicCts.Dispose();
+            _musicCts = new CancellationTokenSource();
+            if (replacesRetainedTrack)
+            {
+                _musicPlayer.Stop();
+                _musicPlayer.volume = _musicVolume;
+            }
+            return _musicCts.Token;
+        }
+
+        private IEnumerator PlayMusicAsync(string musicFileVirtualPath,
+            string musicFileCachePath,
+            int loopCount,
+            CancellationToken cancellationToken,
+            int revision)
+        {
+            bool Current() => !cancellationToken.IsCancellationRequested && revision == _musicPlaybackRevision;
+            if (!Current())
+                yield break;
             yield return _resourceProvider.ExtractAndMoveMp3FileToCacheFolderAsync(musicFileVirtualPath, musicFileCachePath);
+            if (!Current())
+                yield break;
 
             AudioClip musicClip = null;
             yield return _resourceProvider.LoadAudioClipAsync(musicFileCachePath, AudioType.MPEG, streamAudio: true,
                 audioClip => { musicClip = audioClip; });
 
-            // We need to check if current music clip is the same as the one we are trying to play,
-            // since we are using coroutine to load and play music, there is a chance that the music
-            // clip we are trying to play is not the same as the one we supposed to play.
-            if (musicClip == null ||
-                !string.Equals(_currentMusicClipName, musicName, StringComparison.OrdinalIgnoreCase)) yield break;
+            if (musicClip == null || !Current())
+                yield break;
 
-            yield return PlayAudioClipAsync(_musicPlayer, musicClip, loopCount, 0f, _musicVolume,
-                new CancellationToken(false)); // Should not stop music during scene switch
+            float volume = loopCount == -1 ? EffectiveMusicVolume : _musicVolume;
+            yield return PlayAudioClipAsync(_musicPlayer, musicClip, loopCount, 0f, volume, cancellationToken, Current);
         }
+
+        internal void BeginBattleMusic(bool hasSeparateTrack, bool replacesScriptMusic)
+        {
+            bool hasOverride = !string.IsNullOrEmpty(_currentScriptMusic);
+            bool hasScriptTrack = hasOverride && !_currentScriptMusic.Equals(AudioConstants.StopMusicName,
+                StringComparison.OrdinalIgnoreCase);
+            _resumeSceneMusicAfterBattle = hasSeparateTrack &&
+                (!hasOverride && !string.IsNullOrEmpty(_currentMusicClipName) ||
+                 replacesScriptMusic && hasScriptTrack);
+            if (replacesScriptMusic && hasScriptTrack)
+                StopScriptMusic(resumeSceneMusic: false);
+
+            _musicPlayer.mute = hasSeparateTrack;
+            _retainedBattleMusic = !hasSeparateTrack && !replacesScriptMusic && hasScriptTrack ? _musicCts : null;
+            _retainedMusicGain = 1f;
+            SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, true);
+        }
+
+        internal void ApplyBattleResultMusic(float gain, bool stop)
+        {
+            if (!ReferenceEquals(_retainedBattleMusic, _musicCts) || _musicCts.IsCancellationRequested)
+                return;
+
+            _retainedMusicGain = gain;
+            _musicPlayer.volume = EffectiveMusicVolume;
+            if (stop)
+            {
+                // Cancel pending playback of the same track as well as the active source.
+                _musicCts.Cancel();
+                _musicPlayer.Stop();
+            }
+        }
+
+        internal void EndBattleMusic(bool restoreOverworld)
+        {
+            bool stoppedRetainedTrack = ReferenceEquals(_retainedBattleMusic, _musicCts) && _musicCts.IsCancellationRequested;
+            bool resumeSceneMusic = restoreOverworld && _resumeSceneMusicAfterBattle &&
+                string.IsNullOrEmpty(_currentScriptMusic) && !_musicPlayer.isPlaying;
+            _resumeSceneMusicAfterBattle = false;
+            _retainedBattleMusic = null;
+            _retainedMusicGain = 1f;
+            _musicPlayer.volume = _musicVolume;
+            if (!restoreOverworld && string.IsNullOrEmpty(_currentScriptMusic))
+            {
+                BeginMusicPlayback(string.Empty);
+                _musicPlayer.Stop();
+            }
+            _musicPlayer.mute = false;
+            SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
+
+            if (stoppedRetainedTrack)
+                StopScriptMusic(restoreOverworld);
+            else if (resumeSceneMusic)
+                ResumeSceneMusic();
+        }
+
+        internal void MuteOverworldMusic() => _musicPlayer.mute = true;
 
         public string GetCurrentScriptMusic()
         {
@@ -259,12 +401,16 @@ namespace Pal3.Game.Audio
 
         private void DestroyAllSfxAudioSource()
         {
+#if PAL3
+            ClearNative2DSounds();
+#endif
             // Destroy current playing sfx
             foreach (IGameEntity audioSourceParent in _playingSfxSourceNames
                          .Select(sfxName => _cameraEntity.FindChild(sfxName)))
             {
                 if (audioSourceParent?.GetComponent<AudioSource>() is { } audioSource)
                 {
+                    _worldSfx.Unregister(audioSource);
                     audioSource.Stop();
                 }
 
@@ -272,41 +418,21 @@ namespace Pal3.Game.Audio
             }
 
             _playingSfxSourceNames.Clear();
+            _worldSfx.Clear();
         }
 
         private void ChangeAllSfxAudioSourceMuteSetting(bool mute)
         {
-            foreach (IGameEntity audioSourceParent in _playingSfxSourceNames
-                         .Select(sfxName => _cameraEntity.FindChild(sfxName)))
-            {
-                if (audioSourceParent?.GetComponent<AudioSource>() is { } audioSource)
-                {
-                    audioSource.mute = mute;
-                }
-            }
+            SetWorldSfxUserMuted(mute);
         }
 
         public void Execute(PlaySfxCommand command)
         {
-            #if PAL3
-            string sfxName = command.SfxName.ToLower();
-            #elif PAL3A
+#if PAL3
+            RequestNative2DSound(command.SfxName, command.LoopCount);
+#elif PAL3A
             string sfxName = command.SfxName.ToUpper();
-            #endif
-
             int loopCount = command.LoopCount;
-
-            #if PAL3
-            // Fix actor movement sfx name
-            if (sfxName.Equals("we021", StringComparison.OrdinalIgnoreCase))
-            {
-                sfxName = "we021a";
-            }
-            if (sfxName.Equals("we022", StringComparison.OrdinalIgnoreCase))
-            {
-                sfxName = "we022a";
-            }
-            #endif
 
             switch (loopCount)
             {
@@ -344,6 +470,7 @@ namespace Pal3.Game.Audio
                     break;
                 }
             }
+#endif
         }
 
         public void Execute(AttachSfxToGameEntityRequest request)
@@ -373,34 +500,44 @@ namespace Pal3.Game.Audio
                 _playerMovementSfxInProgress = false;
             }
 
-            if (command.Parent == null || command.Parent.IsNativeObjectDisposed) return;
+            if (command.Parent == null || command.Parent.IsNativeObjectDisposed)
+                return;
 
             IGameEntity audioSourceParent = command.Parent.FindChild(command.AudioSourceName);
-            if (audioSourceParent.IsNullOrDisposed()) return;
+            if (audioSourceParent.IsNullOrDisposed())
+                return;
 
             AudioSource audioSource = audioSourceParent.GetComponentInChildren<AudioSource>();
-            if (audioSource == null) return;
+            if (audioSource == null)
+                return;
 
             audioSource.Stop();
             audioSource.clip = null;
 
             if (command.DisposeSource)
             {
+                _worldSfx.Unregister(audioSource);
                 audioSourceParent.Destroy();
+            }
+            else
+            {
+                _worldSfx.MarkStopped(audioSource);
             }
         }
 
         public void Execute(PlayScriptMusicCommand command)
         {
-            if (command.MusicName.Equals(AudioConstants.StopMusicName))
+            if (string.Equals(command.MusicName, AudioConstants.StopMusicName, StringComparison.OrdinalIgnoreCase))
             {
-                _currentScriptMusic = string.Empty;
+                // NONE is an explicit script override that must survive scene changes and checkpoints.
+                _currentScriptMusic = AudioConstants.StopMusicName;
+                BeginMusicPlayback(string.Empty);
                 _musicPlayer.Stop();
                 return;
             }
 
             // Ignore combat music if combat is not enabled
-            if (!_gameSettings.IsTurnBasedCombatEnabled)
+            if (!ServiceLocator.Instance.Get<BattleCoordinator>().EncountersEnabled)
             {
                 if (MusicConstants.CombatMusicInfo.Any(musicInfo =>
                         command.MusicName.Equals(musicInfo.Value, StringComparison.OrdinalIgnoreCase)) ||
@@ -412,18 +549,21 @@ namespace Pal3.Game.Audio
             }
 
             _currentScriptMusic = command.MusicName;
-            _currentMusicClipName = command.MusicName;
+            CancellationToken token = BeginMusicPlayback(command.MusicName, command.Loop == 0 ? -1 : command.Loop);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(command.MusicName);
             string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
-            Pal3.Instance.StartCoroutine(PlayMusicAsync(command.MusicName,
-                musicFileVirtualPath,
+            Pal3.Instance.StartCoroutine(PlayMusicAsync(musicFileVirtualPath,
                 musicFileCachePath,
-                command.Loop == 0 ? -1 : command.Loop));
+                command.Loop == 0 ? -1 : command.Loop,
+                token, _musicPlaybackRevision));
         }
 
-        public void Execute(StopScriptMusicCommand command)
+        public void Execute(StopScriptMusicCommand command) => StopScriptMusic(resumeSceneMusic: true);
+
+        private void StopScriptMusic(bool resumeSceneMusic)
         {
-            if (string.IsNullOrEmpty(_currentScriptMusic)) return;
+            if (string.IsNullOrEmpty(_currentScriptMusic))
+                return;
 
             if (_musicPlayer.isPlaying)
             {
@@ -431,9 +571,15 @@ namespace Pal3.Game.Audio
             }
 
             _currentScriptMusic = string.Empty;
-            _currentMusicClipName = string.Empty;
+            BeginMusicPlayback(string.Empty);
 
-            if (_sceneManager.GetCurrentScene() is {} scene)
+            if (resumeSceneMusic)
+                ResumeSceneMusic();
+        }
+
+        private void ResumeSceneMusic()
+        {
+            if (_sceneManager.GetCurrentScene() is { } scene)
             {
                 ScnSceneInfo sceneInfo = scene.GetSceneInfo();
                 Pal3.Instance.StartCoroutine(PlaySceneMusicAsync(sceneInfo.CityName, sceneInfo.SceneName));
@@ -442,8 +588,11 @@ namespace Pal3.Game.Audio
 
         public void Execute(ScenePreLoadingNotification command)
         {
+            _videoMusicRestore = null;
             DestroyAllSfxAudioSource();
+            SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
             _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
             _sceneAudioCts = new CancellationTokenSource();
         }
 
@@ -458,27 +607,48 @@ namespace Pal3.Game.Audio
 
         public void Execute(ResetGameStateCommand command)
         {
+            _videoMusicRestore = null;
             DestroyAllSfxAudioSource();
+            SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
+            _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
+            _sceneAudioCts = new CancellationTokenSource();
             _currentScriptMusic = string.Empty;
+            BeginMusicPlayback(string.Empty);
             _musicPlayer.Stop();
         }
 
         public void Execute(GameStateChangedNotification command)
         {
-            if (command.NewState == GameState.VideoPlaying)
+            GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();
+            if (states != null && (states.GetCurrentState() != command.NewState ||
+                    command.TransitionGeneration != 0 && command.TransitionGeneration != states.TransitionGeneration))
+                return;
+
+            bool isVideo = command.NewState == GameState.VideoPlaying;
+            bool isCombat = command.NewState == GameState.Combat;
+
+            if (isVideo)
             {
+                BeginVideoMusic(command.PreviousState);
                 if (_musicPlayer.isPlaying)
                 {
                     _musicPlayer.Stop();
                 }
 
                 _musicPlayer.mute = true;
-                ChangeAllSfxAudioSourceMuteSetting(true);
             }
-            else if (command.PreviousState == GameState.VideoPlaying)
+
+            UpdateWorldSfxStateReasons(video: isVideo, combatState: isCombat);
+
+            if (!isVideo && command.PreviousState == GameState.VideoPlaying)
             {
-                _musicPlayer.mute = false;
-                ChangeAllSfxAudioSourceMuteSetting(false);
+                if (!isCombat)
+                {
+                    _musicPlayer.mute = false;
+                }
+
+                EndVideoMusic(command.NewState);
             }
         }
     }

@@ -25,7 +25,9 @@ namespace Pal3.ResourceBrowser.Tests
         [OneTimeSetUp]
         public void Load()
         {
-            string root = Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data", ResourceBrowserWindow.Variant));
+            string configured = Environment.GetEnvironmentVariable(ResourceBrowserWindow.Variant + "_TEST_DATA_ROOT");
+            string root = Path.GetFullPath(string.IsNullOrWhiteSpace(configured)
+                ? Path.Combine(Application.dataPath, "../../Game Data", ResourceBrowserWindow.Variant) : configured);
             if (!Directory.Exists(root))
                 Assert.Ignore("Local game data is unavailable.");
             _catalog = ResourceCatalog.Load(root, 936, ResourceBrowserWindow.Variant);

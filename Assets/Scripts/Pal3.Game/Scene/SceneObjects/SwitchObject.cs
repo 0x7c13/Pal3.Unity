@@ -8,8 +8,6 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
-    using System.Collections.Generic;
-    using System.Linq;
     using Command;
     using Command.Extensions;
     using Common;
@@ -179,16 +177,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         ObjectInfo.Id,
                         ObjectInfo.SwitchState));
 
-                HashSet<int> allActivatedSceneObjects = ctx.CurrentScene.GetAllActivatedSceneObjects();
-                IEnumerable<KeyValuePair<int, SceneObject>> allFlowerObjects = ctx.CurrentScene.GetAllSceneObjects().Where(
-                    _ => allActivatedSceneObjects.Contains(_.Key) &&
-                         _.Value.ObjectInfo.Type == SceneObjectType.DivineTreeFlower);
-                foreach (KeyValuePair<int, SceneObject> flowerObject in allFlowerObjects)
-                {
-                    // Re-activate all flowers in current scene to refresh their state
-                    ctx.CurrentScene.DeactivateSceneObject(flowerObject.Key);
-                    ctx.CurrentScene.ActivateSceneObject(flowerObject.Key);
-                }
+                ctx.CurrentScene.RefreshDivineTreeFlowers();
             }
 
             if (shouldResetCamera)

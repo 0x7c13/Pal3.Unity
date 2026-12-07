@@ -1,0 +1,5 @@
+{
+    "name": "Pal3.MiniGameEditor",
+    "references": ["Pal3.MiniGames", "Pal3.Game", "Pal3.Core", "Engine", "Unity.TextMeshPro", "Unity.ugui", "Unity.InputSystem", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Runtime"],
+    "includePlatforms": ["Editor"]
+}

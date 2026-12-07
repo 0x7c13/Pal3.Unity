@@ -18,9 +18,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
+    using Engine.Services;
+    using State;
 
     [ScnSceneObject(SceneObjectType.Chest)]
-    public sealed class ChestObject : SceneObject
+    public sealed partial class ChestObject : SceneObject
     {
         private const float MAX_INTERACTION_DISTANCE = 3f;
 
@@ -29,6 +31,9 @@ namespace Pal3.Game.Scene.SceneObjects
         public ChestObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+#if PAL3A
+            ConfigureNativeChest(null);
+#endif
         }
 
         public override bool IsDirectlyInteractable(float distance)
@@ -36,19 +41,36 @@ namespace Pal3.Game.Scene.SceneObjects
             return IsActivated && distance < MAX_INTERACTION_DISTANCE;
         }
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() =>
+#if PAL3A
+            !UsesNativeChest;
+#elif PAL3
+            true;
+#endif
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+#if PAL3A
+            SynchronizeNativeChestPose();
+#endif
             return sceneObjectGameEntity;
         }
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+#if PAL3A
+            if (UsesNativeChest)
+            {
+                yield return InteractNativeChest41Async(ctx);
+                yield break;
+            }
+#endif
+            if (!IsInteractableBasedOnTimesCount())
+                yield break;
 
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
@@ -58,16 +80,14 @@ namespace Pal3.Game.Scene.SceneObjects
             PlaySfx("wg011");
 
             if (ModelType == SceneObjectModelType.CvdModel)
-            {
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-                ExecuteScriptIfAny();
-                ChangeAndSaveActivationState(false);
-            }
-            else
-            {
-                ExecuteScriptIfAny();
-                ChangeAndSaveActivationState(false);
-            }
+
+#if PAL3A
+            RememberLegacyChestCompletion(2);
+            ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 2);
+#endif
+            ChangeAndSaveActivationState(false);
+            ExecuteScriptIfAny();
 
             for (int i = 0; i < 4; i++)
             {
@@ -77,12 +97,12 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
             }
 
-            #if PAL3A
+#if PAL3A
             if (ObjectInfo.Parameters[5] != 0) // money
             {
                 Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[5]));
             }
-            #endif
+#endif
 
             PlaySfx("wa006");
         }

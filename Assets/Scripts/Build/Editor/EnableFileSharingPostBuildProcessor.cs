@@ -3,7 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-#if UNITY_EDITOR_OSX && UNITY_IOS
+#if UNITY_EDITOR && (UNITY_EDITOR_OSX || UNITY_IOS)
 
 namespace Build.Editor
 {
@@ -32,6 +32,19 @@ namespace Build.Editor
             PlistElementDict rootDict = plist.root;
 
             rootDict.SetBoolean("UIFileSharingEnabled", true);
+            rootDict.SetBoolean("LSSupportsOpeningDocumentsInPlace", true);
+            // Modern Game Mode declaration, plus the original iOS 18 key for older systems.
+            rootDict.SetBoolean("LSSupportsGameMode", true);
+            rootDict.SetBoolean("GCSupportsGameMode", true);
+
+            string projectPath = PBXProject.GetPBXProjectPath(pathToBuiltProject);
+            var project = new PBXProject();
+            project.ReadFromFile(projectPath);
+            string framework = project.GetUnityFrameworkTargetGuid();
+            project.AddFrameworkToProject(framework, "UIKit.framework", false);
+            project.AddFrameworkToProject(framework, "Foundation.framework", false);
+            project.AddFrameworkToProject(framework, "UniformTypeIdentifiers.framework", false);
+            project.WriteToFile(projectPath);
 
             // Write to file
             File.WriteAllText(plistPath, plist.WriteToString());

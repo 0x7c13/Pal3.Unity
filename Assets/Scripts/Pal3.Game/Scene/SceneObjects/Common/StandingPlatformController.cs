@@ -21,9 +21,25 @@ namespace Pal3.Game.Scene.SceneObjects.Common
 
         public int LayerIndex { get; private set; }
 
+        internal bool HasGroundHeightOverride => _groundHeightOverride != null || GroundHeightAtPosition != null;
+
+        internal Func<Vector3, float> GroundHeightAtPosition
+        {
+            get; set;
+        }
+
+        internal Func<Vector3, (bool Owned, bool Passable)> NativeGroundPassability
+        {
+            get; set;
+        }
+
+        internal (bool Owned, bool Passable) QueryNativeGround(Vector3 position) =>
+            NativeGroundPassability?.Invoke(position) ?? (false, false);
+
         private BoxCollider _collider;
         private Bounds _triggerBounds;
         private float _platformHeightOffset;
+        private Func<float> _groundHeightOverride;
 
         private PlayerActorManager _playerActorManager;
 
@@ -41,11 +57,13 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             }
         }
 
-        public void Init(Bounds triggerBounds, int layerIndex, float platformHeightOffset = 0f)
+        public void Init(Bounds triggerBounds, int layerIndex, float platformHeightOffset = 0f,
+            Func<float> groundHeightOverride = null)
         {
             _triggerBounds = triggerBounds;
             LayerIndex = layerIndex;
             _platformHeightOffset = platformHeightOffset;
+            _groundHeightOverride = groundHeightOverride;
 
             if (_collider == null)
             {
@@ -62,8 +80,16 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             return _collider;
         }
 
-        public float GetPlatformHeight()
+        internal void SetLayerIndex(int layerIndex) => LayerIndex = layerIndex;
+
+        public float GetPlatformHeight() => GetPlatformHeight(GameEntity.Transform.Position);
+
+        internal float GetPlatformHeight(Vector3 position)
         {
+            if (GroundHeightAtPosition != null)
+                return GroundHeightAtPosition(position);
+            if (_groundHeightOverride != null)
+                return _groundHeightOverride();
             // A little bit lower than the collider bounds just to make sure
             // the actor is always inside the collider when standing on the platform.
             return _collider.bounds.max.y + _platformHeightOffset - 0.05f;

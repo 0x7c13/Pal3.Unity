@@ -21,7 +21,7 @@ namespace Pal3.BattleEditor.Tests
     {
         private sealed class Canvas : IDisposable
         {
-            public static readonly Vector2 Size = new(1320, 940);
+            public static readonly Vector2 Size = new(1680, 1000);
             private readonly OffscreenGui _gui;
 
             public readonly BattleEditorSession Editor;
@@ -61,7 +61,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void OriginalTitleTextureAndFontReachAllFourViewportBuffers()
+        public void OriginalTitleBackgroundAndVectorTextReachTheViewportBuffers()
         {
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT") ??
                 Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data", BattleData.Variant));
@@ -85,7 +85,11 @@ namespace Pal3.BattleEditor.Tests
             editor.StepBattle();
             Assert.That(editor.Preview.BattleMessageText(editor.Battle.StageMessages.Single()), Is.EqualTo("我方偷袭成功"));
             using var canvas = new Canvas(editor);
-            foreach (Vector2 size in new[] { new Vector2(1050, 450), new Vector2(800, 600), new Vector2(1200, 600), new Vector2(800, 800) })
+            foreach (Vector2 size in new[]
+            {
+                new Vector2(1050, 450), new Vector2(800, 600), new Vector2(1200, 600), new Vector2(800, 800),
+                new Vector2(1600, 570), new Vector2(1600, 900)
+            })
             {
                 canvas.Area = new Rect(new Vector2(30, 60), size);
                 canvas.Paint();
@@ -102,10 +106,8 @@ namespace Pal3.BattleEditor.Tests
             Vector2 density = new(buffer.width / Canvas.Size.x, buffer.height / Canvas.Size.y);
             var context = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
             float nativeX = BattleData.Variant == "PAL3A" ? ((int)context.CanvasSize.x - 161) / 2 : 300 + (context.CanvasSize.x - 800) / 2;
-            // Independent native UIStatic arithmetic: inset8, six 20px Chinese
-            // cells, center inside145x41; the glyph top is y30+8+10=48.
-            Vector2 location = context.ToViewport(new Vector2(nativeX + 20, 48));
-            Rect text = new(Vector2.Scale(location, density), Vector2.Scale(new Vector2(120, 20) * context.Scale, density));
+            Vector2 location = context.ToViewport(new Vector2(nativeX + 14, 46));
+            Rect text = new(Vector2.Scale(location, density), Vector2.Scale(new Vector2(133, 25) * context.Scale, density));
             Vector2 panelLocation = context.ToViewport(new Vector2(nativeX, 30));
             Rect panel = new(Vector2.Scale(panelLocation, density), Vector2.Scale(new Vector2(161, 57) * context.Scale, density));
             var image = new Texture2D(buffer.width, buffer.height, TextureFormat.RGBA32, false);
@@ -121,12 +123,14 @@ namespace Pal3.BattleEditor.Tests
                     for (int x = Math.Max(0, (int)panel.xMin); x < Math.Min(buffer.width, (int)panel.xMax); x++)
                     {
                         Color32 pixel = pixels[(buffer.height - 1 - y) * buffer.width + x];
-                        if (text.Contains(new Vector2(x, y)) && pixel.r > 235 && pixel.g > 235 && pixel.b > 235)
+                        int brightest = Math.Max(pixel.r, Math.Max(pixel.g, pixel.b));
+                        int darkest = Math.Min(pixel.r, Math.Min(pixel.g, pixel.b));
+                        if (text.Contains(new Vector2(x, y)) && darkest > 145 && brightest - darkest < 32)
                             ink++;
-                        if (!text.Contains(new Vector2(x, y)) && Math.Max(pixel.r, Math.Max(pixel.g, pixel.b)) > 35)
+                        if (!text.Contains(new Vector2(x, y)) && brightest > 35)
                             background++;
                     }
-                Assert.That(ink, Is.GreaterThan(40), "The native TFT title must reach the expected text rectangle.");
+                Assert.That(ink, Is.GreaterThan(40), "The antialiased title must reach the expected text rectangle.");
                 Assert.That(background, Is.GreaterThan(30), "The original padded title background must also be rendered.");
                 string output = Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT");
                 if (!string.IsNullOrEmpty(output))

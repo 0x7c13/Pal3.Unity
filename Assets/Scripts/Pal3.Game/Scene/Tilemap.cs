@@ -7,6 +7,7 @@ namespace Pal3.Game.Scene
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
     using Core.Algorithm.PathFinding;
     using Core.Contract.Enums;
     using Core.DataReader.Nav;
@@ -26,42 +27,48 @@ namespace Pal3.Game.Scene
         private const int MOVE_COST_STRAIGHT = 10;
         private const int MOVE_COST_DIAGONAL = 14; // sqrt(200)
 
-        private readonly NavFile _navFile;
+        private static readonly Vector2Int[] CardinalSteps =
+        {
+            Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down
+        };
+
+        private readonly NavLayer[] _layers;
 
         public Tilemap(NavFile navFile)
         {
-            _navFile = navFile;
+            // Scene mechanisms replace tile arrays without modifying the cached NAV resource.
+            _layers = (NavLayer[])navFile.Layers.Clone();
         }
 
         public int GetLayerCount()
         {
-            return _navFile.Layers.Length;
+            return _layers.Length;
         }
 
         public bool IsTilePositionInsideTileMap(Vector2Int tilePosition, int layerIndex)
         {
-            return tilePosition.x >=0 && tilePosition.x < _navFile.Layers[layerIndex].Width &&
-                   tilePosition.y >=0 && tilePosition.y < _navFile.Layers[layerIndex].Height;
+            return tilePosition.x >= 0 && tilePosition.x < _layers[layerIndex].Width &&
+                   tilePosition.y >= 0 && tilePosition.y < _layers[layerIndex].Height;
         }
 
         public Vector3 GetWorldPosition(Vector2Int tilePosition, int layerIndex)
         {
             bool isInside = IsTilePositionInsideTileMap(tilePosition, layerIndex);
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             GameBoxVector3 position = new(
-                currentLayer.GameBoxMinWorldPosition.X + (tilePosition.x + 1/2f) * NAV_TILE_SIZE,
+                currentLayer.GameBoxMinWorldPosition.X + (tilePosition.x + 1 / 2f) * NAV_TILE_SIZE,
                 isInside ? GetTile(tilePosition, layerIndex).GameBoxYPosition : 0f,
-                currentLayer.GameBoxMinWorldPosition.Z + (tilePosition.y + 1/2f) * NAV_TILE_SIZE);
+                currentLayer.GameBoxMinWorldPosition.Z + (tilePosition.y + 1 / 2f) * NAV_TILE_SIZE);
             return position.ToUnityPosition();
         }
 
         public Vector2Int GetTilePosition(Vector3 position, int layerIndex)
         {
             GameBoxVector3 gameBoxPosition = position.ToGameBoxPosition();
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             return new Vector2Int(
-                (int) ((gameBoxPosition.X - currentLayer.GameBoxMinWorldPosition.X) / NAV_TILE_SIZE),
-                (int) ((gameBoxPosition.Z - currentLayer.GameBoxMinWorldPosition.Z) / NAV_TILE_SIZE));
+                (int)((gameBoxPosition.X - currentLayer.GameBoxMinWorldPosition.X) / NAV_TILE_SIZE),
+                (int)((gameBoxPosition.Z - currentLayer.GameBoxMinWorldPosition.Z) / NAV_TILE_SIZE));
         }
 
         public bool TryGetTile(Vector3 position, int layerIndex, out NavTile tile)
@@ -74,27 +81,28 @@ namespace Pal3.Game.Scene
         public bool TryGetTile(Vector2Int tilePosition, int layerIndex, out NavTile tile)
         {
             tile = default;
-            if (!IsTilePositionInsideTileMap(tilePosition, layerIndex)) return false;
+            if (!IsTilePositionInsideTileMap(tilePosition, layerIndex))
+                return false;
             tile = GetTile(tilePosition, layerIndex);
             return true;
         }
 
         private NavTile GetTile(Vector2Int position, int layerIndex)
         {
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
             return currentLayer.Tiles[position.x + position.y * currentLayer.Width];
         }
 
         public NavLayer GetLayer(int layerIndex)
         {
-            return _navFile.Layers[layerIndex];
+            return _layers[layerIndex];
         }
 
         public bool IsPositionInsidePortalArea(Vector3 position, int layerIndex)
         {
             Vector2Int tilePosition = GetTilePosition(position, layerIndex);
 
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            NavLayer currentLayer = _layers[layerIndex];
 
             foreach (GameBoxRect portalRect in currentLayer.Portals)
             {
@@ -114,7 +122,8 @@ namespace Pal3.Game.Scene
                     Bottom = horizontalLength < verticalLength ? portalRect.Bottom : portalRect.Bottom + 1
                 };
 
-                if (tweakedRect.IsPointInsideRect(tilePosition.x, tilePosition.y)) return true;
+                if (tweakedRect.IsPointInsideRect(tilePosition.x, tilePosition.y))
+                    return true;
             }
 
             return false;
@@ -123,8 +132,18 @@ namespace Pal3.Game.Scene
         public Vector2Int[] FindPathToTilePositionThreadSafe(Vector2Int from,
             Vector2Int to,
             int layerIndex,
-            HashSet<Vector2Int> obstacles)
+            HashSet<Vector2Int> obstacles,
+            bool requireReachable = false,
+            bool[] walkability = null)
         {
+            NavLayer currentLayer = _layers[layerIndex];
+            if (walkability != null && walkability.Length != currentLayer.Tiles.Length)
+                throw new ArgumentException("Path walkability must match the selected NAV layer.", nameof(walkability));
+
+            bool IsWalkable(Vector2Int position) => walkability == null
+                ? GetTile(position, layerIndex).IsWalkable()
+                : walkability[position.x + position.y * currentLayer.Width];
+
             if (!IsTilePositionInsideTileMap(from, layerIndex))
             {
                 EngineLogger.LogWarning("[From] position is not inside tilemap bounds");
@@ -139,9 +158,12 @@ namespace Pal3.Game.Scene
 
             // In case "to" position is not walkable, we try to get a walkable tile right
             // next to the "to" tile to compensate (if there is any walkable tile right next to it).
-            if (!GetTile(to, layerIndex).IsWalkable())
+            if (!IsWalkable(to))
             {
-                if (TryGetAdjacentWalkableTile(to, layerIndex, out Vector2Int nearestWalkableTile))
+                if (requireReachable)
+                    return Array.Empty<Vector2Int>();
+
+                if (TryGetAdjacentWalkableTile(to, layerIndex, out Vector2Int nearestWalkableTile, walkability))
                 {
                     to = nearestWalkableTile;
                 }
@@ -152,21 +174,19 @@ namespace Pal3.Game.Scene
                 }
             }
 
-            List<Vector2Int> path = new ();
-            NavLayer currentLayer = _navFile.Layers[layerIndex];
+            List<Vector2Int> path = new();
 
             bool IsObstacle((int x, int y) position)
             {
                 Vector2Int pos = new Vector2Int(position.x, position.y);
 
-                // Check if position is blocked by predefined obstacles
-                // Ignore obstacles nearest to from and to positions just to be safe
-                if (Vector2Int.Distance(from, pos) > 1 &&
-                    Vector2Int.Distance(to, pos) > 1 &&
-                    obstacles.Contains(pos)) return true;
+                // Ordinary movement tolerates obstacles immediately beside either endpoint.
+                if (obstacles.Contains(pos) && (requireReachable ||
+                    (Vector2Int.Distance(from, pos) > 1 && Vector2Int.Distance(to, pos) > 1)))
+                    return true;
                 int index = position.x + position.y * currentLayer.Width;
 
-                return !currentLayer.Tiles[index].IsWalkable();
+                return walkability == null ? !currentLayer.Tiles[index].IsWalkable() : !walkability[index];
             }
 
             int GetDistanceCost((int x, int y) fromTile, (int x, int y) toTile)
@@ -184,25 +204,74 @@ namespace Pal3.Game.Scene
                 (to.x, to.y),
                 (currentLayer.Width, currentLayer.Height),
                 IsObstacle,
-                GetDistanceCost);
+                GetDistanceCost,
+                requireReachable);
+
+            // The legacy permissive planner can return an isolated goal when
+            // no route exists. A captured bridge floor must still connect back
+            // to the actor before its start point is removed from the result.
+            if (walkability != null && (result.Count == 0 || result[0].x != from.x || result[0].y != from.y))
+                return Array.Empty<Vector2Int>();
 
             for (int i = 0; i < result.Count; i++)
             {
-                if (i == 0 && result[i].x == from.x && result[i].y == from.y) continue;
+                if (i == 0 && result[i].x == from.x && result[i].y == from.y)
+                    continue;
                 path.Add(new Vector2Int(result[i].x, result[i].y));
             }
 
             return path.ToArray();
         }
 
+        internal HashSet<Vector2Int> GetReachableFormationTiles(Vector2Int origin, Vector2Int center,
+            int layer, float maxWorldDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken = default)
+        {
+            var reachable = new HashSet<Vector2Int>();
+            if (!TryGetTile(origin, layer, out NavTile start) || !start.IsWalkable())
+                return reachable;
+
+            int radius = (int)MathF.Ceiling(maxWorldDistance / NAV_TILE_SIZE.ToUnityDistance());
+            var queue = new Queue<Vector2Int>();
+            reachable.Add(origin);
+            queue.Enqueue(origin);
+
+            // Strict diagonals require both cardinal side tiles to be open, so cardinal connectivity suffices.
+            while (queue.Count > 0)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return new HashSet<Vector2Int>();
+                Vector2Int tile = queue.Dequeue();
+                foreach (Vector2Int step in CardinalSteps)
+                {
+                    Vector2Int next = tile + step;
+                    if (Math.Abs(next.x - center.x) > radius || Math.Abs(next.y - center.y) > radius ||
+                        obstacles.Contains(next) || !TryGetTile(next, layer, out NavTile nextTile) ||
+                        !nextTile.IsWalkable() || !reachable.Add(next))
+                        continue;
+
+                    queue.Enqueue(next);
+                }
+            }
+
+            return reachable;
+        }
+
         // Get a walkable tile right next to the tile if any.
         public bool TryGetAdjacentWalkableTile(Vector2Int position, int layerIndex, out Vector2Int nearestWalkableTile)
+        {
+            return TryGetAdjacentWalkableTile(position, layerIndex, out nearestWalkableTile, null);
+        }
+
+        private bool TryGetAdjacentWalkableTile(Vector2Int position, int layerIndex,
+            out Vector2Int nearestWalkableTile, bool[] walkability)
         {
             foreach (Direction direction in DirectionUtils.AllDirections)
             {
                 Vector2Int tile = position + DirectionUtils.ToVector2Int(direction);
-                if (!IsTilePositionInsideTileMap(tile, layerIndex)) continue;
-                if (GetTile(tile, layerIndex).IsWalkable())
+                if (!IsTilePositionInsideTileMap(tile, layerIndex))
+                    continue;
+                if (walkability == null ? GetTile(tile, layerIndex).IsWalkable() :
+                    walkability[tile.x + tile.y * _layers[layerIndex].Width])
                 {
                     nearestWalkableTile = tile;
                     return true;
@@ -215,13 +284,13 @@ namespace Pal3.Game.Scene
 
         public void MarkFloorTypeAsObstacle(FloorType floorType, bool isObstacle)
         {
-            for (int i = 0; i < _navFile.Layers.Length; i++)
+            for (int i = 0; i < _layers.Length; i++)
             {
-                NavTile[] newTiles = new NavTile[_navFile.Layers[i].Tiles.Length];
+                NavTile[] newTiles = new NavTile[_layers[i].Tiles.Length];
 
-                for (int j = 0; j < _navFile.Layers[i].Tiles.Length; j++)
+                for (int j = 0; j < _layers[i].Tiles.Length; j++)
                 {
-                    NavTile navTile = _navFile.Layers[i].Tiles[j];
+                    NavTile navTile = _layers[i].Tiles[j];
 
                     if (navTile.FloorType == floorType)
                     {
@@ -231,7 +300,7 @@ namespace Pal3.Game.Scene
                     newTiles[j] = navTile;
                 }
 
-                _navFile.Layers[i].Tiles = newTiles;
+                _layers[i].Tiles = newTiles;
             }
         }
 

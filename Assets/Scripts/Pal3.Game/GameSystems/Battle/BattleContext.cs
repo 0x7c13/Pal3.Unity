@@ -29,6 +29,17 @@ namespace Pal3.Game.GameSystems.Battle
         public int MaxRound { get; set; } = -1; // -1 means no limit
         public bool IsUnbeatable { get; set; } = false;
         public bool IsNoGameOverWhenLose { get; set; } = false;
+
+        internal int PlayerActorId
+        {
+            get; set;
+        }
+
+        internal int? MazeActorId
+        {
+            get; set;
+        }
+
         public uint[] EnemyIds { get; set; } = new uint[6];
 
 #if PAL3A
@@ -48,6 +59,11 @@ namespace Pal3.Game.GameSystems.Battle
         }
 
         public bool WangPengXuStartsTransformed
+        {
+            get; set;
+        }
+
+        public bool PreserveLiaoRiLosses
         {
             get; set;
         }

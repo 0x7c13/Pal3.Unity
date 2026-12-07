@@ -20,6 +20,7 @@ namespace Pal3.Game.Script.Waiter
 
         private readonly PalScriptType _scriptType;
         private readonly uint _scriptId;
+        private readonly PalScriptRunner _runner;
         private bool _isFinished;
 
         public WaitUntilScriptFinished(PalScriptType scriptType, uint scriptId)
@@ -29,10 +30,17 @@ namespace Pal3.Game.Script.Waiter
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        internal WaitUntilScriptFinished(PalScriptRunner runner) : this(runner.ScriptType, runner.ScriptId)
+        {
+            _runner = runner;
+        }
+
         public void Execute(ScriptFinishedRunningNotification command)
         {
-            if (_scriptType == command.ScriptType && _scriptId == command.ScriptId)
+            if (_scriptType == command.ScriptType && _scriptId == command.ScriptId &&
+                (_runner == null || ReferenceEquals(_runner, command.Runner)))
             {
+                IsCanceled = command.IsCanceled;
                 _isFinished = true;
                 CommandExecutorRegistry<ICommand>.Instance.UnRegister<ScriptFinishedRunningNotification>(this);
             }

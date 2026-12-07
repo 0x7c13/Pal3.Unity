@@ -18,7 +18,8 @@ namespace Pal3.Game.Script.Patcher
             long positionInScript,
             int codepage,
             ICommand command,
-            out ICommand fixedCommand)
+            out ICommand fixedCommand,
+            string scriptFile = null)
         {
             string cmdHashKey = $"{codepage}_{scriptType}_{scriptId}_{scriptDescription}" +
                                 $"_{positionInScript}_{command.GetType()}";

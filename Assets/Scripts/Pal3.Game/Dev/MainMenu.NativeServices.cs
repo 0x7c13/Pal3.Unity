@@ -1,0 +1,1030 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Dev
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+    using GameSystems.Team;
+    using TMPro;
+    using UI.NativeMenus;
+    using UnityEngine;
+    using UnityEngine.UI;
+
+    public sealed partial class MainMenu
+    {
+        private static readonly Color NativeInkMuted = new(0.24f, 0.22f, 0.16f);
+        private static readonly Color NativeInkDanger = new(0.62f, 0.12f, 0.10f);
+        private static readonly Color NativeInkGood = new(0.08f, 0.36f, 0.14f);
+        private static readonly Color NativeAccentGold = new(0.98f, 0.84f, 0.38f);
+        private static readonly Color NativeAccentCyan = new(143 / 255f, 244 / 255f, 1f);
+        private static readonly Color NativeDisabledLight = new(0.66f, 0.62f, 0.52f);
+
+#if PAL3
+        private const string NativeRawBtnPrefix = @"SubGame\HockShop\Control\rawbtn";
+        private const string NativeRawBtnDisabled = @"SubGame\HockShop\Control\unrawbtn.tga";
+        private const string NativeListFramePath = @"ui\GameMainUI\Equip\ListFrame.tga";
+        private const string NativeExitBtnPrefix = @"ui\GameMainUI\Communal\StpCtl\Exit";
+        private static readonly Rect NativeExitBtnRect = new(756, 548, 38, 48);
+#elif PAL3A
+        private const string NativeRawBtnPrefix = @"ui\subgame\hockshop\control\rawbtn";
+        private const string NativeRawBtnDisabled = @"ui\subgame\hockshop\control\unrawbtn.tga";
+        private const string NativeListFramePath = @"ui\gamemainui\communal\listframe.tga";
+        private const string NativeExitBtnPrefix = @"ui\gamemainui\communal\stpctl\exit";
+        private static readonly Rect NativeExitBtnRect = new(736, 536, 64, 64);
+#endif
+
+        private const string NativeInfoFramePath = @"ui\GameMainUI\Communal\Info.tga";
+        private const string NativeYesBtnPrefix = @"ui\GameMainUI\MUIDialog\Normal\Yes";
+        private const string NativeNoBtnPrefix = @"ui\GameMainUI\MUIDialog\Normal\No";
+        private const string NativeBuyGridPath = @"ui\assistant\Communal\Buy_Grid.tga";
+        private const string NativeSaleGridPath = @"ui\assistant\Communal\Sale_Grid.tga";
+        private const string NativeSelRowPath = @"ui\assistant\Communal\ListBoxSelPic.tga";
+        private const string NativeAddBtnPrefix = @"ui\assistant\Communal\Add";
+        private const string NativeAddBtnDisabled = @"ui\assistant\Communal\UnAdd.tga";
+        private const string NativeSubBtnPrefix = @"ui\assistant\Communal\Sub";
+        private const string NativeSubBtnDisabled = @"ui\assistant\Communal\UnSub.tga";
+
+        private bool ShouldShowServiceToolbar(Action back) => HasNativeToolbarSession && back != null;
+
+        private void NativeRenderServicePage(string title, string description, Action back,
+            IEnumerable<(string Text, Action Select)> rows)
+        {
+            var list = rows?.ToList() ?? new List<(string Text, Action Select)>();
+            NativeMenuPage page = _nativeServicePage;
+            bool showToolbar = ShouldShowServiceToolbar(back);
+            NativeBegin(page, title, back, navigation: showToolbar);
+
+            bool hasDescription = !string.IsNullOrWhiteSpace(description);
+            float bottomLimit = showToolbar ? 536f : 566f;
+
+            if (_serviceWaiter != null && page is NativeMenuPage.Trade or NativeMenuPage.Hotel or NativeMenuPage.Pawnshop)
+            {
+                RenderFlagServiceFallback(title, description, back, list, bottomLimit);
+                return;
+            }
+
+            Rect panel = new(118, 56, 564, bottomLimit - 72f);
+            NativePanel(panel);
+
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                var heading = _nativeView.Text("Service title", title,
+                    new Rect(panel.x + 26, panel.y + 18, panel.width - 52, 32), 22, NativeAccentGold);
+                heading.alignment = TextAlignmentOptions.Center;
+            }
+
+            float contentTop = panel.y + 58f;
+            if (hasDescription)
+            {
+                string clean = CleanServiceText(description);
+                float descHeight = Mathf.Clamp(EstimateWrappedHeight(clean, panel.width - 68f, 17) + 12f, 44f, 120f);
+                ScrollRect descScroll = _nativeView.Scroll("Service desc scroll",
+                    new Rect(panel.x + 26, contentTop, panel.width - 52, descHeight),
+                    Mathf.Max(descHeight, EstimateWrappedHeight(clean, panel.width - 84f, 17) + 8f));
+                _nativeView.Text("Service desc", clean,
+                    new Rect(4, 2, panel.width - 86, Mathf.Max(descHeight, EstimateWrappedHeight(clean, panel.width - 84f, 17) + 8f)),
+                    17, NativeLight, descScroll.content);
+                contentTop += descHeight + 10f;
+            }
+
+            float footerHeight = back != null ? 54f : 18f;
+            float listHeight = Mathf.Max(80f, panel.yMax - contentTop - footerHeight);
+            const float rowHeight = 40f;
+            const float rowStep = 46f;
+            float innerHeight = Mathf.Max(listHeight, list.Count * rowStep + 8f);
+            ScrollRect scroll = _nativeView.Scroll("Service rows",
+                new Rect(panel.x + 26, contentTop, panel.width - 52, listHeight), innerHeight);
+
+            Button preferred = null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                (string text, Action select) = list[i];
+                Rect rowRect = new(6, 4 + i * rowStep, panel.width - 90, rowHeight);
+                if (select != null)
+                {
+                    Button button = NativeArtLabelButton(text, rowRect, select,
+                        NativeRawBtnPrefix, NativeInk, 17, TextAlignmentOptions.Center,
+                        enabled: true, parent: scroll.content);
+                    preferred ??= button;
+                }
+                else
+                {
+                    _nativeView.Picture(NativeRawBtnDisabled, rowRect, scroll.content, sliced: true);
+                    var label = _nativeView.Text("Info row " + i, text,
+                        new Rect(rowRect.x + 12, rowRect.y + 4, rowRect.width - 24, rowRect.height - 8),
+                        16, NativeInkMuted, scroll.content);
+                    label.alignment = TextAlignmentOptions.Center;
+                }
+            }
+
+            if (back != null)
+            {
+                Button backButton = NativeArtLabelButton("返回",
+                    new Rect(panel.x + (panel.width - 132) * 0.5f, panel.yMax - 46, 132, 32),
+                    back, NativeRawBtnPrefix, NativeInk, 17);
+                preferred ??= backButton;
+            }
+
+            NativeComplete(preferred);
+        }
+
+        private void NativeRenderServiceText(string title, string text, Action back, int page = 0)
+        {
+            NativeMenuPage kind = _nativeServicePage;
+            bool showToolbar = ShouldShowServiceToolbar(back);
+            NativeBegin(kind, title, back, navigation: showToolbar);
+
+            float bottomLimit = showToolbar ? 536f : 568f;
+            Rect panel = new(92, 54, 616, bottomLimit - 68f);
+            NativePanel(panel);
+
+            var heading = _nativeView.Text("Text title", title ?? string.Empty,
+                new Rect(panel.x + 28, panel.y + 18, panel.width - 56, 34), 22, NativeAccentGold);
+            heading.alignment = TextAlignmentOptions.Center;
+
+            string body = CleanServiceText(text);
+            float bodyTop = panel.y + 62f;
+            float bodyHeight = panel.yMax - bodyTop - (back != null ? 58f : 24f);
+            float textWidth = panel.width - 96f;
+            float contentHeight = Mathf.Max(bodyHeight, EstimateWrappedHeight(body, textWidth, 18) + 24f);
+            ScrollRect scroll = _nativeView.Scroll("Service text scroll",
+                new Rect(panel.x + 30, bodyTop, panel.width - 60, bodyHeight), contentHeight);
+            _nativeView.Text("Service text body", body,
+                new Rect(6, 6, textWidth, contentHeight - 8f), 18, NativeLight, scroll.content);
+
+            Button preferred = null;
+            if (back != null)
+            {
+                preferred = NativeArtLabelButton("返回",
+                    new Rect(panel.x + (panel.width - 136) * 0.5f, panel.yMax - 48, 136, 34),
+                    back, NativeRawBtnPrefix, NativeInk, 17);
+            }
+
+            NativeComplete(preferred);
+        }
+
+        private void RenderFlagServiceFallback(string title, string description, Action back,
+            List<(string Text, Action Select)> list, float bottomLimit)
+        {
+            var entries = new List<(string Label, Action Action, bool Enabled)>();
+            foreach ((string text, Action select) in list)
+                entries.Add((text, select, select != null));
+            if (back != null)
+                entries.Add(("离开", back, true));
+
+            Button preferred = RenderScrollFlagColumn(new Vector2(68, 76), entries);
+
+            Rect infoRect = new(246, 76, 486, Mathf.Min(420f, bottomLimit - 96f));
+            NativePanel(infoRect);
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                _nativeView.Text("Service heading", title,
+                    new Rect(infoRect.x + 24, infoRect.y + 20, infoRect.width - 48, 32), 21, NativeAccentGold);
+            }
+
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                string body = CleanServiceText(description);
+                float bodyH = infoRect.height - 84f;
+                float contentH = Mathf.Max(bodyH, EstimateWrappedHeight(body, infoRect.width - 78f, 18) + 16f);
+                ScrollRect scroll = _nativeView.Scroll("Flag body scroll",
+                    new Rect(infoRect.x + 24, infoRect.y + 62, infoRect.width - 48, bodyH), contentH);
+                _nativeView.Text("Flag body", body,
+                    new Rect(4, 4, infoRect.width - 80f, contentH), 18, NativeLight, scroll.content);
+            }
+
+            if (back != null)
+                NativeServiceExitButton(back);
+
+            NativeComplete(preferred);
+        }
+
+        internal void NativeRenderHotelHome(string hotelName, int price, int money, string greeting,
+            Action stayAction, Action talkAction, Action leaveAction)
+        {
+            _nativeServicePage = NativeMenuPage.Hotel;
+            NativeBegin(NativeMenuPage.Hotel, hotelName, leaveAction, navigation: false);
+
+            var flagItems = new List<(string Label, Action Action, bool Enabled)>
+            {
+                ("住宿", stayAction, stayAction != null),
+            };
+            if (talkAction != null)
+                flagItems.Add(("交谈", talkAction, true));
+            flagItems.Add(("离开", leaveAction, true));
+
+            Button preferred = RenderScrollFlagColumn(new Vector2(88, 120), flagItems);
+
+            Rect card = new(268, 120, 446, 300);
+            NativePanel(card);
+            _nativeView.Text("Hotel title", string.IsNullOrWhiteSpace(hotelName) ? "客栈" : hotelName,
+                new Rect(card.x + 26, card.y + 22, card.width - 52, 34), 24, NativeAccentGold);
+
+            string summary = string.IsNullOrWhiteSpace(greeting)
+                ? "住宿可恢复全队的精与神。"
+                : CleanServiceText(greeting);
+            _nativeView.Text("Hotel greeting", summary,
+                new Rect(card.x + 26, card.y + 68, card.width - 52, 118), 18, NativeLight);
+
+            _nativeView.Text("Hotel price", $"住宿费用：{price} 文",
+                new Rect(card.x + 26, card.y + 198, card.width - 52, 28), 19,
+                money >= price ? NativeAccentCyan : new Color(1f, 0.55f, 0.48f));
+            _nativeView.Text("Hotel money", $"当前持有：{money} 文",
+                new Rect(card.x + 26, card.y + 232, card.width - 52, 26), 17, NativeLight);
+
+            NativeServiceExitButton(leaveAction);
+            NativeComplete(preferred);
+        }
+
+        internal void NativeRenderHotelConfirm(string hotelName, int price, int money, string prompt,
+            Action confirmAction, Action backAction)
+        {
+            _nativeServicePage = NativeMenuPage.Hotel;
+            NativeBegin(NativeMenuPage.Hotel, "确认住宿", backAction, navigation: false);
+
+            Rect card = new(166, 138, 468, 296);
+            NativePanel(card);
+
+            var titleText = _nativeView.Text("Confirm title",
+                string.IsNullOrWhiteSpace(hotelName) ? "确认住宿" : $"{hotelName} · 确认住宿",
+                new Rect(card.x + 26, card.y + 20, card.width - 52, 34), 22, NativeAccentGold);
+            titleText.alignment = TextAlignmentOptions.Center;
+
+            string body = string.IsNullOrWhiteSpace(prompt)
+                ? $"是否花费 {price} 文住宿休息？"
+                : CleanServiceText(prompt);
+            _nativeView.Text("Confirm body", body,
+                new Rect(card.x + 28, card.y + 66, card.width - 56, 116), 18, NativeLight);
+
+            _nativeView.Text("Confirm cost", $"需支付 {price} 文（持有 {money} 文）",
+                new Rect(card.x + 28, card.y + 192, card.width - 56, 28), 17,
+                money >= price ? NativeAccentCyan : new Color(1f, 0.55f, 0.48f)).alignment = TextAlignmentOptions.Center;
+
+            Button confirm = NativeButton($"确认支付 {price} 文",
+                new Rect(card.x + 96, card.y + 236, 112, 34), confirmAction, NativeYesBtnPrefix);
+            NativeButton("取消",
+                new Rect(card.x + 260, card.y + 236, 112, 34), backAction, NativeNoBtnPrefix);
+
+            NativeComplete(confirm);
+        }
+
+#if PAL3
+        internal sealed class NativePawnshopHomeModel
+        {
+            internal int Level;
+            internal int Investment;
+            internal string ModeName;
+            internal int Money;
+            internal string PeriodLabel;
+            internal string AccrualLabel;
+            internal string UnhockLabel;
+            internal Action Invest;
+            internal Action Exhibit;
+            internal Action BuyStock;
+            internal Action SellItems;
+            internal Action Settings;
+            internal Action Talk;
+            internal Action Rest;
+            internal Action Leave;
+        }
+
+        internal void NativeRenderPawnshopHome(NativePawnshopHomeModel model)
+        {
+            _nativeServicePage = NativeMenuPage.Pawnshop;
+            NativeBegin(NativeMenuPage.Pawnshop, "新安当", model.Leave, navigation: false);
+
+            var flagItems = new List<(string Label, Action Action, bool Enabled)>();
+            if (model.Invest != null)
+                flagItems.Add(("投资", model.Invest, true));
+            if (model.Exhibit != null)
+                flagItems.Add(("古董陈列", model.Exhibit, true));
+            if (model.BuyStock != null)
+                flagItems.Add(("收购死当物", model.BuyStock, true));
+            if (model.SellItems != null)
+                flagItems.Add(("出售物品", model.SellItems, true));
+            if (model.Settings != null)
+                flagItems.Add(("经营方针", model.Settings, true));
+            if (model.Talk != null)
+                flagItems.Add(("交谈", model.Talk, true));
+            if (model.Rest != null)
+                flagItems.Add(("休息", model.Rest, true));
+            flagItems.Add(("离开", model.Leave, true));
+
+            Button preferred = RenderScrollFlagColumn(new Vector2(68, 72), flagItems);
+
+            Rect card = new(244, 72, 490, 386);
+            NativePanel(card);
+            char grade = "EDCBA"[Math.Clamp(model.Level, 0, 4)];
+            _nativeView.Text("Pawnshop title", $"新安当 · {grade} 级当铺",
+                new Rect(card.x + 28, card.y + 22, card.width - 56, 36), 24, NativeAccentGold);
+
+            _nativeView.Text("Pawnshop stats",
+                $"累计投资：{model.Investment:N0} / 500,000 文\n" +
+                $"当前持有：{model.Money:N0} 文\n" +
+                $"经营重点：{model.ModeName}\n" +
+                $"当期：{model.PeriodLabel}   ·   利息：{model.AccrualLabel}   ·   赎当：{model.UnhockLabel}",
+                new Rect(card.x + 28, card.y + 72, card.width - 56, 134), 18, NativeLight);
+
+            string nextHint = model.Level >= 4
+                ? "新安当已达最高 A 级，所有经营权限已全部开放。"
+                : $"距升至 {"EDCBA"[model.Level + 1]} 级还需投资 {((model.Level + 1) * 125000 - model.Investment):N0} 文。";
+            _nativeView.Text("Pawnshop grade hint", nextHint,
+                new Rect(card.x + 28, card.y + 216, card.width - 56, 56), 17, NativeAccentCyan);
+
+            var unlocked = new List<string>();
+            if (model.Invest != null)
+                unlocked.Add("投资");
+            if (model.SellItems != null)
+                unlocked.Add("出售");
+            if (model.BuyStock != null)
+                unlocked.Add("收购死当物");
+            if (model.Settings != null)
+                unlocked.Add("经营方针");
+            if (model.Rest != null)
+                unlocked.Add("休息");
+            if (model.Exhibit != null)
+                unlocked.Add("古董陈列");
+            _nativeView.Text("Pawnshop unlocked",
+                "当前开放：" + string.Join("、", unlocked),
+                new Rect(card.x + 28, card.y + 284, card.width - 56, 68), 16, NativeLight);
+
+            NativeServiceExitButton(model.Leave);
+            NativeComplete(preferred);
+        }
+
+        internal void NativeRenderPawnshopInvest(int level, int currentInvestment, int money, int amount, int maximum,
+            Action<int> confirmInvest, Action back)
+        {
+            _nativeServicePage = NativeMenuPage.Pawnshop;
+            NativeBegin(NativeMenuPage.Pawnshop, "当铺投资", back, navigation: false);
+
+            const string investBg = @"SubGame\HockShop\Invest\Invest_Frame.tga";
+            const string dragBg = @"SubGame\HockShop\Invest\DragBar_bk.tga";
+
+            int selectedAmount = maximum > 0 ? Math.Clamp(amount, 1, maximum) : 0;
+
+            Rect board = new(112, 84, 543, 234);
+            bool nativeFrame = _nativeView.Picture(investBg, board) != null;
+            if (!nativeFrame)
+                NativePanel(board);
+
+            // The native frame already contains the captions; fill its original value slots.
+            char grade = "EDCBA"[Math.Clamp(level, 0, 4)];
+            _nativeView.Text("Invest grade", nativeFrame ? grade.ToString() : $"当铺等级：{grade} 级",
+                new Rect(board.x + 288, board.y, 128, 32), 19, NativeAccentGold);
+            _nativeView.Text("Invest cap", nativeFrame ? "500,000" : "上限 500,000 文",
+                new Rect(board.x + 172, board.y + 42, 128, 32), 17, NativeLight);
+            TextMeshProUGUI totalText = _nativeView.Text("Invest existing", string.Empty,
+                new Rect(board.x + 446, board.y + 42, 96, 32), 17, NativeLight);
+            TextMeshProUGUI cashText = _nativeView.Text("Invest cash", string.Empty,
+                new Rect(board.x + 172, board.y + 82, 128, 32), 17, NativeLight);
+            TextMeshProUGUI selectedText = _nativeView.Text("Invest selected", string.Empty,
+                new Rect(board.x + 446, board.y + 82, 96, 32), 18, NativeAccentCyan);
+
+            _nativeView.Picture(dragBg, new Rect(board.x + 70, board.y + 130, 404, 37));
+
+            Slider amountSlider = null;
+            Button decButton = null;
+            TextMeshProUGUI decLabel = null;
+            Button incButton = null;
+            TextMeshProUGUI incLabel = null;
+            Button nextGradeButton = null;
+            TextMeshProUGUI nextGradeLabel = null;
+            Button maxButton = null;
+            TextMeshProUGUI maxLabel = null;
+            Button confirmButton = null;
+            TextMeshProUGUI confirmLabelText = null;
+            Button backButton = null;
+            Button exitButton = null;
+            int nextGradeTarget = (level + 1) * 125000 - currentInvestment;
+
+            void RebuildInvestNavigation()
+            {
+                if (maximum <= 0 || confirmButton == null || backButton == null)
+                    return;
+
+                var stepRow = new List<Button>(4);
+                void CollectStep(Button candidate)
+                {
+                    if (candidate == null)
+                        return;
+
+                    if (candidate.interactable)
+                    {
+                        stepRow.Add(candidate);
+                    }
+                    else
+                    {
+                        candidate.navigation = new Navigation
+                        {
+                            mode = Navigation.Mode.None,
+                        };
+                    }
+                }
+
+                CollectStep(decButton);
+                CollectStep(incButton);
+                CollectStep(nextGradeButton);
+                CollectStep(maxButton);
+
+                for (int i = 0; i < stepRow.Count; i++)
+                {
+                    stepRow[i].navigation = new Navigation
+                    {
+                        mode = Navigation.Mode.Explicit,
+                        selectOnLeft = i > 0 ? stepRow[i - 1] : null,
+                        selectOnRight = i + 1 < stepRow.Count ? stepRow[i + 1] : null,
+                        selectOnUp = amountSlider,
+                        selectOnDown = i < (stepRow.Count + 1) / 2 ? confirmButton : backButton,
+                    };
+                }
+
+                if (amountSlider != null)
+                {
+                    amountSlider.navigation = new Navigation
+                    {
+                        mode = Navigation.Mode.Explicit,
+                        selectOnLeft = null,
+                        selectOnRight = null,
+                        selectOnUp = null,
+                        selectOnDown = stepRow.Count > 0 ? (Selectable)stepRow[0] : confirmButton,
+                    };
+                }
+
+                confirmButton.navigation = new Navigation
+                {
+                    mode = Navigation.Mode.Explicit,
+                    selectOnLeft = null,
+                    selectOnRight = backButton,
+                    selectOnUp = stepRow.Count > 0 ? (Selectable)stepRow[0] : amountSlider,
+                    selectOnDown = null,
+                };
+
+                backButton.navigation = new Navigation
+                {
+                    mode = Navigation.Mode.Explicit,
+                    selectOnLeft = confirmButton,
+                    selectOnRight = exitButton,
+                    selectOnUp = stepRow.Count > 0 ? (Selectable)stepRow[^1] : amountSlider,
+                    selectOnDown = exitButton,
+                };
+
+                if (exitButton != null)
+                {
+                    exitButton.navigation = new Navigation
+                    {
+                        mode = Navigation.Mode.Explicit,
+                        selectOnLeft = backButton,
+                        selectOnRight = null,
+                        selectOnUp = backButton,
+                        selectOnDown = null,
+                    };
+                }
+            }
+
+            static TextMeshProUGUI GetStepLabel(Button button) =>
+                button == null ? null : button.GetComponentsInChildren<TextMeshProUGUI>(includeInactive: false).FirstOrDefault();
+
+            void SetStepButtonState(Button button, TextMeshProUGUI label, bool enabled)
+            {
+                if (button == null)
+                    return;
+
+                button.interactable = enabled;
+                if (label != null)
+                    label.color = enabled ? NativeInk : NativeInkMuted;
+            }
+
+            void ApplyAmount(int nextAmount, bool syncSlider)
+            {
+                if (maximum <= 0)
+                    return;
+
+                selectedAmount = Math.Clamp(nextAmount, 1, maximum);
+                selectedText.text = nativeFrame ? $"{selectedAmount:N0}" : $"投资：{selectedAmount:N0}";
+                cashText.text = nativeFrame ? $"{money - selectedAmount:N0}" : $"持有：{money - selectedAmount:N0}";
+                totalText.text = nativeFrame ? $"{currentInvestment + selectedAmount:N0}" : $"已投资：{currentInvestment + selectedAmount:N0}";
+
+                if (syncSlider && amountSlider != null && maximum > 1)
+                    amountSlider.SetValueWithoutNotify((selectedAmount - 1f) / (maximum - 1f));
+
+                if (confirmButton != null)
+                {
+                    string confirmText = $"确认投资 {selectedAmount} 文";
+                    confirmButton.gameObject.name = confirmText;
+                    if (confirmButton.TryGetComponent(out NativeMenuControl control))
+                        control.Label = confirmText;
+                    if (confirmLabelText != null)
+                        confirmLabelText.text = confirmText;
+                }
+
+                SetStepButtonState(decButton, decLabel, selectedAmount > 1);
+                SetStepButtonState(incButton, incLabel, selectedAmount < maximum);
+                SetStepButtonState(nextGradeButton, nextGradeLabel, selectedAmount != nextGradeTarget);
+                SetStepButtonState(maxButton, maxLabel, selectedAmount != maximum);
+
+                _nativeView.RefreshNavigation();
+                RebuildInvestNavigation();
+            }
+
+            if (maximum > 1)
+            {
+                float normalized = (selectedAmount - 1f) / (maximum - 1f);
+                amountSlider = _nativeView.Slider("投资金额滑条", new Rect(board.x + 92, board.y + 136, 360, 26), normalized, value =>
+                {
+                    int target = Mathf.Clamp(Mathf.RoundToInt(1f + value * (maximum - 1)), 1, maximum);
+                    if (target != selectedAmount)
+                        ApplyAmount(target, syncSlider: false);
+                });
+            }
+
+            Rect controls = new(board.x, 336, board.width, 196);
+            NativePanel(controls);
+
+            _nativeView.Text("Invest guide",
+                "总投资达到 125,000 / 250,000 / 375,000 / 500,000 文时，当铺将分别升至 D / C / B / A 级。",
+                new Rect(controls.x + 24, controls.y + 16, controls.width - 48, 44), 16, NativeLight);
+
+            Button preferred = null;
+            if (maximum > 0)
+            {
+                int stepY = (int)(controls.y + 70);
+
+                decButton = NativeArtLabelButton("-10,000", new Rect(controls.x + 24, stepY, 108, 32),
+                    () => ApplyAmount(selectedAmount - 10000, syncSlider: true), NativeRawBtnPrefix, NativeInk, 15,
+                    enabled: selectedAmount > 1);
+                decLabel = GetStepLabel(decButton);
+
+                incButton = NativeArtLabelButton("+10,000", new Rect(controls.x + 144, stepY, 108, 32),
+                    () => ApplyAmount(selectedAmount + 10000, syncSlider: true), NativeRawBtnPrefix, NativeInk, 15,
+                    enabled: selectedAmount < maximum);
+                incLabel = GetStepLabel(incButton);
+
+                if (level < 4 && nextGradeTarget > 0 && nextGradeTarget <= maximum)
+                {
+                    nextGradeButton = NativeArtLabelButton($"升至 {"EDCBA"[level + 1]} 级",
+                        new Rect(controls.x + 264, stepY, 122, 32),
+                        () => ApplyAmount(nextGradeTarget, syncSlider: true), NativeRawBtnPrefix, NativeInk, 15,
+                        enabled: selectedAmount != nextGradeTarget);
+                    nextGradeLabel = GetStepLabel(nextGradeButton);
+                }
+
+                maxButton = NativeArtLabelButton($"全部 ({maximum:N0})",
+                    new Rect(controls.x + 398, stepY, 122, 32),
+                    () => ApplyAmount(maximum, syncSlider: true), NativeRawBtnPrefix, NativeInk, 15,
+                    enabled: selectedAmount != maximum);
+                maxLabel = GetStepLabel(maxButton);
+
+                confirmButton = NativeButton($"确认投资 {selectedAmount} 文",
+                    new Rect(controls.x + 146, controls.y + 128, 114, 34),
+                    () => confirmInvest?.Invoke(selectedAmount), NativeYesBtnPrefix);
+                confirmLabelText = confirmButton.GetComponentInChildren<TextMeshProUGUI>(includeInactive: true);
+                preferred = confirmButton;
+
+                backButton = NativeButton("返回",
+                    new Rect(controls.x + 286, controls.y + 128, 114, 34), back, NativeNoBtnPrefix);
+            }
+            else
+            {
+                _nativeView.Text("Invest blocked",
+                    currentInvestment >= 500000 ? "已达到最高投资额，无需继续投资。" : "当前金钱不足，无法投资。",
+                    new Rect(controls.x + 24, controls.y + 76, controls.width - 48, 32), 18,
+                    new Color(1f, 0.72f, 0.52f)).alignment = TextAlignmentOptions.Center;
+                preferred = NativeArtLabelButton("返回",
+                    new Rect(controls.x + 210, controls.y + 128, 124, 34), back, NativeRawBtnPrefix, NativeInk, 17);
+            }
+
+            exitButton = NativeServiceExitButton(back);
+            NativeComplete(preferred);
+            if (maximum > 0)
+                ApplyAmount(selectedAmount, syncSlider: false);
+            else
+            {
+                selectedText.text = "0";
+                cashText.text = money.ToString("N0");
+                totalText.text = currentInvestment.ToString("N0");
+            }
+        }
+
+        internal void NativeRenderPawnshopSettings(string[] modes, int currentMode,
+            int period, int accrual, int unhock,
+            Action<int> selectMode, Action<int> setPeriod, Action<int> setAccrual, Action<int> setUnhock, Action back)
+        {
+            _nativeServicePage = NativeMenuPage.Pawnshop;
+            NativeBegin(NativeMenuPage.Pawnshop, "经营方针", back, navigation: false);
+
+            string[] levels = { "高", "中", "低" };
+            Rect left = new(64, 72, 274, 434);
+            Rect right = new(356, 72, 384, 434);
+            NativePanel(left);
+            NativePanel(right);
+
+            _nativeView.Text("Policy mode heading", "经营重点",
+                new Rect(left.x + 22, left.y + 20, left.width - 44, 30), 21, NativeAccentGold);
+            _nativeView.Text("Policy mode sub", "影响死当物进货品类比例",
+                new Rect(left.x + 22, left.y + 52, left.width - 44, 24), 15, NativeLight);
+
+            Button preferred = null;
+            for (int i = 0; i < modes.Length; i++)
+            {
+                int idx = i;
+                bool active = i == currentMode;
+                string prefix = active ? NativeSelRowPath : NativeRawBtnPrefix;
+                Button btn = NativeArtLabelButton(active ? $"★ {modes[i]}" : modes[i],
+                    new Rect(left.x + 24, left.y + 94 + i * 54, left.width - 48, 40),
+                    () => selectMode(idx), prefix, active ? NativeLight : NativeInk, 18);
+                if (active)
+                    preferred = btn;
+            }
+
+            _nativeView.Text("Policy params heading", "分红与营业策略",
+                new Rect(right.x + 24, right.y + 20, right.width - 48, 30), 21, NativeAccentGold);
+            _nativeView.Text("Policy params sub", "各项设为高、中、低三档，影响定期分红收益",
+                new Rect(right.x + 24, right.y + 52, right.width - 48, 24), 15, NativeLight);
+
+            RenderPawnshopPolicyRow("当期", period, levels, setPeriod, right.x + 24, right.y + 106, right.width - 48);
+            RenderPawnshopPolicyRow("利息", accrual, levels, setAccrual, right.x + 24, right.y + 184, right.width - 48);
+            RenderPawnshopPolicyRow("赎当", unhock, levels, setUnhock, right.x + 24, right.y + 262, right.width - 48);
+
+            NativeArtLabelButton("返回当铺", new Rect(right.x + 122, right.yMax - 54, 140, 34),
+                back, NativeRawBtnPrefix, NativeInk, 17);
+
+            NativeServiceExitButton(back);
+            NativeComplete(preferred);
+        }
+
+        private void RenderPawnshopPolicyRow(string label, int current, string[] levels,
+            Action<int> select, float x, float y, float width)
+        {
+            _nativeView.Text("Policy " + label, $"{label}：{levels[Math.Clamp(current, 0, 2)]}",
+                new Rect(x, y, width, 24), 18, NativeAccentCyan);
+            float btnW = (width - 20f) / 3f;
+            for (int i = 0; i < 3; i++)
+            {
+                int val = i;
+                bool active = i == current;
+                NativeArtLabelButton(active ? $"[{levels[i]}]" : levels[i],
+                    new Rect(x + i * (btnW + 10f), y + 28, btnW, 32),
+                    () => select(val), active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 16);
+            }
+        }
+
+        internal void NativeRenderPawnshopAntiques(int[] antiqueIds, int? selectedId, Action<int> selectAntique, Action back)
+        {
+            _nativeServicePage = NativeMenuPage.Pawnshop;
+            NativeBegin(NativeMenuPage.Pawnshop, "古董陈列室", back, navigation: false);
+
+            int chosen = selectedId.HasValue && antiqueIds.Contains(selectedId.Value)
+                ? selectedId.Value
+                : antiqueIds.FirstOrDefault();
+
+            Rect detailFrame = new(44, 62, 250, 444);
+            if (chosen > 0)
+            {
+                NativeItemDetailCard(chosen, detailFrame, "持有古董将陈列于新安当古董陈列室。");
+            }
+            else
+            {
+                NativePanel(detailFrame);
+                _nativeView.Text("Antique empty", "尚未持有古董。\n\n持有的古董会陈列于新安当的古董陈列室。",
+                    new Rect(detailFrame.x + 20, detailFrame.y + 42, detailFrame.width - 40, 220), 17, NativeLight);
+            }
+
+            Rect listFrame = new(316, 62, 434, 444);
+            if (_nativeView.Picture(NativeListFramePath, listFrame) == null)
+                NativePanel(listFrame);
+
+            _nativeView.Text("Antique header", $"古董藏品（{antiqueIds.Length} 件）",
+                new Rect(listFrame.x + 24, listFrame.y + 18, listFrame.width - 48, 28), 19, NativeInk);
+
+            const float rowStep = 34f;
+            Rect scrollRect = new(listFrame.x + 20, listFrame.y + 58, listFrame.width - 40, listFrame.height - 84);
+            float contentH = Mathf.Max(scrollRect.height, antiqueIds.Length * rowStep + 8f);
+            ScrollRect scroll = _nativeView.Scroll("Antique scroll", scrollRect, contentH);
+
+            Button preferred = null;
+            for (int i = 0; i < antiqueIds.Length; i++)
+            {
+                int id = antiqueIds[i];
+                _inventory.TryGetItemInfo(id, out GameItemInfo item);
+                bool isSelected = id == chosen;
+                Rect row = new(2, 2 + i * rowStep, scrollRect.width - 34, 30);
+                Button btn = NativeButton(item.Name, row, () => selectAntique(id),
+                    isSelected ? NativeSelRowPath : NativeBuyGridPath, parent: scroll.content);
+                SuppressButtonDefaultText(btn);
+                NativeItemIcon(id, new Rect(6, 3, 24, 24), btn.transform);
+                _nativeView.Text("Name", item.Name, new Rect(36, 3, row.width - 130, 24), 16, isSelected ? NativeLight : NativeInk, btn.transform);
+                var qty = _nativeView.Text("Qty", $"持有 {_inventory.GetQuantity(id)}",
+                    new Rect(row.width - 90, 3, 82, 24), 15, isSelected ? NativeLight : NativeInkMuted, btn.transform);
+                qty.alignment = TextAlignmentOptions.Right;
+                if (isSelected)
+                    preferred = btn;
+            }
+
+            Button backBtn = NativeArtLabelButton("返回当铺", new Rect(332, 520, 136, 34),
+                back, NativeRawBtnPrefix, NativeInk, 17);
+            NativeServiceExitButton(back);
+            NativeComplete(preferred ?? backBtn);
+        }
+#endif
+
+        private Button RenderScrollFlagColumn(Vector2 origin, IReadOnlyList<(string Label, Action Action, bool Enabled)> items)
+        {
+            const float btnW = 112f;
+            const float btnH = 30f;
+            const float stepH = 32f;
+
+            _nativeView.Picture(@"ui\assistant\Deal\FlagT.tga", new Rect(origin.x + 14, origin.y, 84, 34));
+            Button preferred = null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                float y = origin.y + 34f + i * stepH;
+                _nativeView.Picture(@"ui\assistant\Deal\FlagM.tga", new Rect(origin.x + 4, y + 1, 104, stepH));
+                (string label, Action action, bool enabled) = items[i];
+                Button btn = NativeArtLabelButton(label, new Rect(origin.x, y, btnW, btnH),
+                    action, enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+                    enabled ? NativeInk : NativeInkMuted, 17, TextAlignmentOptions.Center, enabled);
+                if (enabled)
+                    preferred ??= btn;
+            }
+
+            float tailY = origin.y + 34f + items.Count * stepH;
+            _nativeView.Picture(@"ui\assistant\Deal\FlagB.tga", new Rect(origin.x + 14, tailY, 84, 14));
+            return preferred;
+        }
+
+        private Button NativeArtLabelButton(string label, Rect bounds, Action action, string artPrefix,
+            Color textColor, int fontSize = 16, TextAlignmentOptions alignment = TextAlignmentOptions.Midline,
+            bool enabled = true, Transform parent = null)
+        {
+            Button button = NativeButton(label, bounds, action, artPrefix, enabled, parent);
+            SuppressButtonDefaultText(button);
+            TextMeshProUGUI text = _nativeView.Text("Label", label,
+                new Rect(8, 2, Mathf.Max(8f, bounds.width - 16f), Mathf.Max(8f, bounds.height - 4f)),
+                fontSize, textColor, button.transform);
+            text.alignment = alignment;
+            text.overflowMode = TextOverflowModes.Ellipsis;
+            return button;
+        }
+
+        private static void SuppressButtonDefaultText(Button button)
+        {
+            if (button == null)
+                return;
+            foreach (TextMeshProUGUI existing in button.GetComponentsInChildren<TextMeshProUGUI>(includeInactive: true))
+                existing.gameObject.SetActive(false);
+        }
+
+        private Button NativeServiceExitButton(Action back)
+        {
+            if (back == null)
+                return null;
+            return NativeButton("离开", NativeExitBtnRect, back, NativeExitBtnPrefix);
+        }
+
+        private void NativeItemDetailCard(int itemId, Rect frame, string footerNote = null, int? unitPrice = null,
+            bool? purchaseMode = null, int? cartQuantity = null)
+        {
+            bool hasParchment = _nativeView.Picture(NativeInfoFramePath, frame) != null;
+            if (!hasParchment)
+                NativePanel(frame);
+
+#if PAL3
+            float showcaseTop = frame.y + frame.height * 0.048f;
+            float showcaseBottom = frame.y + frame.height * 0.515f;
+            float paperTop = frame.y + frame.height * 0.595f;
+#elif PAL3A
+            float showcaseTop = frame.y + frame.height * 0.055f;
+            float showcaseBottom = frame.y + frame.height * 0.565f;
+            float paperTop = frame.y + frame.height * 0.625f;
+#endif
+            float showcaseHeight = Mathf.Max(120f, showcaseBottom - showcaseTop);
+            float paperBottom = frame.yMax - 14f;
+
+            // The upper showcase window of Info.tga is pitch-black/deep-navy on both games;
+            // the lower paper region is light jade (PAL3) or light ice-blue (PAL3A).
+            Color showcaseTitle = NativeAccentGold;
+            Color showcaseMeta = NativeAccentCyan;
+            Color paperPrimary = hasParchment ? NativeInk : NativeLight;
+            Color paperStat = hasParchment ? NativeInkGood : NativeAccentCyan;
+
+            if (itemId <= 0 || !_inventory.TryGetItemInfo(itemId, out GameItemInfo item))
+            {
+                var empty = _nativeView.Text("Empty item", "请选择物品查看详情",
+                    new Rect(frame.x + 22, showcaseTop + (showcaseHeight - 48f) * 0.5f, frame.width - 44, 48),
+                    16, NativeLight);
+                empty.alignment = TextAlignmentOptions.Center;
+                return;
+            }
+
+            // Fill the dark top showcase with the 3D/2D item preview, keeping title + meta in warm light text below it.
+            const float titleHeight = 24f;
+            const float metaHeight = 20f;
+            const float showcaseTextReserve = titleHeight + metaHeight + 14f;
+            float previewSize = Mathf.Clamp(Mathf.Min(frame.width - 52f, showcaseHeight - showcaseTextReserve), 96f, 140f);
+            float previewTop = showcaseTop + 4f;
+            Rect previewBox = new(frame.x + (frame.width - previewSize) * 0.5f, previewTop, previewSize, previewSize);
+            NativeItemIcon(itemId, previewBox);
+
+            float nameY = Mathf.Min(previewBox.yMax + 4f, showcaseBottom - titleHeight - metaHeight - 4f);
+            var nameText = _nativeView.Text("Item name", item.Name,
+                new Rect(frame.x + 22, nameY, frame.width - 44, titleHeight), 18, showcaseTitle);
+            nameText.alignment = TextAlignmentOptions.Center;
+            nameText.overflowMode = TextOverflowModes.Ellipsis;
+
+            string metaLine = $"持有：{_inventory.GetQuantity(itemId)}";
+            if (unitPrice.HasValue)
+                metaLine = $"{(purchaseMode == false ? "售价" : "单价")}：{unitPrice.Value} 文 · {metaLine}";
+            if (cartQuantity is > 0)
+                metaLine += $" · 待购 {cartQuantity.Value}";
+            var metaText = _nativeView.Text("Item meta", metaLine,
+                new Rect(frame.x + 20, nameY + titleHeight + 2f, frame.width - 40, metaHeight), 13, showcaseMeta);
+            metaText.alignment = TextAlignmentOptions.Center;
+            metaText.overflowMode = TextOverflowModes.Ellipsis;
+
+            float descTop = paperTop;
+            string stats = FormatItemStats(item);
+            if (!string.IsNullOrEmpty(stats))
+            {
+                float statsWidth = frame.width - 36f;
+                float statsHeight = Mathf.Clamp(EstimateWrappedHeight(stats, statsWidth, 14) + 2f, 20f, 40f);
+                _nativeView.Text("Item stats", stats,
+                    new Rect(frame.x + 18, descTop, statsWidth, statsHeight), 14, paperStat);
+                descTop += statsHeight + 4f;
+            }
+
+            string desc = CleanServiceText(item.Description);
+            if (!string.IsNullOrWhiteSpace(footerNote))
+                desc = string.IsNullOrWhiteSpace(desc) ? footerNote : $"{desc}\n\n{footerNote}";
+
+            float descHeight = Mathf.Max(56f, paperBottom - descTop);
+            Rect scrollBounds = new(frame.x + 16, descTop, frame.width - 32, descHeight);
+            float viewportW = scrollBounds.width > 44f ? scrollBounds.width - 22f : scrollBounds.width;
+            float contentW = Mathf.Max(40f, viewportW - 4f);
+            float contentH = Mathf.Max(descHeight, EstimateWrappedHeight(desc, contentW, 14) + 16f);
+            ScrollRect descScroll = _nativeView.Scroll("Item desc scroll", scrollBounds, contentH, focusScrollbar: true);
+            _nativeView.Text("Item desc", desc,
+                new Rect(2, 2, contentW, contentH - 2f), 14, paperPrimary, descScroll.content);
+        }
+
+        private void NativeRoleEquipStrip(int selectedItemId, Rect frame)
+        {
+            bool hasFrame = _nativeView.Picture(@"ui\assistant\Communal\Frame.tga", frame) != null;
+            if (!hasFrame)
+                NativePanel(frame);
+
+            // Original assistant Communal\Frame.tga is light jade (PAL3) / light ice-blue (PAL3A).
+            Color primaryText = hasFrame ? NativeInk : NativeLight;
+            Color equipableText = hasFrame ? NativeInkGood : NativeAccentCyan;
+            Color disabledText = hasFrame ? NativeInkMuted : NativeDisabledLight;
+
+            PlayerActorId[] team = _teamManager.GetActorsInTeam().ToArray();
+            GameItemInfo item = default;
+            bool hasItem = selectedItemId > 0 && _inventory.TryGetItemInfo(selectedItemId, out item);
+            EquipmentSlot? slot = hasItem ? ResolveEquipmentSlot(item.Type) : null;
+
+            float rowHeight = team.Length > 0 ? Mathf.Min(112f, (frame.height - 28f) / team.Length) : 112f;
+            for (int i = 0; i < team.Length; i++)
+            {
+                PlayerActorId actor = team[i];
+                int actorId = (int)actor;
+                float y = frame.y + 14f + i * rowHeight;
+
+                int portrait = NativePortraitIndex(actor);
+#if PAL3
+                string headPath = $@"ui\GameMainUI\Communal\RoleHead{portrait}0.tga";
+#elif PAL3A
+                string headPath = $@"ui\assistant\Communal\RoleHead{portrait}.tga";
+#endif
+                _nativeView.Picture(headPath, new Rect(frame.x + 10, y + 2, 74, Math.Min(96, rowHeight - 6)));
+
+                _nativeView.Text("Role name " + i, _progress.GetName(actorId),
+                    new Rect(frame.x + 90, y + 6, 102, 22), 16, primaryText);
+
+                if (slot.HasValue && hasItem)
+                {
+                    bool canEquip = _progress.CanEquip(actorId, slot.Value, selectedItemId);
+                    if (canEquip)
+                    {
+                        string slotIcon = ResolveEquipSlotArt(item.Type);
+                        if (!string.IsNullOrEmpty(slotIcon))
+                            _nativeView.Picture(slotIcon, new Rect(frame.x + 90, y + 30, 18, 22));
+                        _nativeView.Text("Equip tag " + i, "可装备",
+                            new Rect(frame.x + 112, y + 32, 78, 20), 13, equipableText);
+                        RenderEquipDeltaArrows(actorId, slot.Value, selectedItemId, frame.x + 90, y + 58);
+                    }
+                    else
+                    {
+                        _nativeView.Text("Equip none " + i, "不可装备",
+                            new Rect(frame.x + 90, y + 34, 96, 20), 13, disabledText);
+                    }
+                }
+                else
+                {
+                    int[] current = _progress.GetCurrentAttributes(actorId);
+                    int[] maximum = _progress.GetMaximumAttributes(actorId);
+                    if (current != null && maximum != null && current.Length > 2 && maximum.Length > 2)
+                    {
+                        _nativeView.Text("Role vitals " + i,
+                            $"精 {current[0]}/{maximum[0]}\n神 {current[2]}/{maximum[2]}",
+                            new Rect(frame.x + 90, y + 32, 104, 46), 13, primaryText);
+                    }
+                }
+            }
+        }
+
+        private void RenderEquipDeltaArrows(int actorId, EquipmentSlot slot, int candidateItemId, float x, float y)
+        {
+            int equippedId = _progress.GetEquipment(actorId, slot);
+            int[] deltas = ComputeNativeEquipmentDeltas(actorId, slot, equippedId, candidateItemId);
+
+            var checks = new (ActorAttributeType Attr, string Key)[]
+            {
+                (ActorAttributeType.Attack, "W"),
+                (ActorAttributeType.Defense, "F"),
+                (ActorAttributeType.Speed, "S"),
+                (ActorAttributeType.Luck, "Y"),
+            };
+
+            float cursorX = x;
+            foreach ((ActorAttributeType attr, string key) in checks)
+            {
+                int delta = deltas[(int)attr];
+                if (delta == 0)
+                    continue;
+                string arrowPath = $@"ui\assistant\Equip\{key}_{(delta > 0 ? "up" : "down")}.tga";
+                _nativeView.Picture(arrowPath, new Rect(cursorX, y, 22, 23));
+                cursorX += 24f;
+            }
+        }
+
+        private static EquipmentSlot? ResolveEquipmentSlot(ItemType type) => type switch
+        {
+            ItemType.Weapon => EquipmentSlot.Weapon,
+            ItemType.Hat => EquipmentSlot.Hat,
+            ItemType.Cloth => EquipmentSlot.Clothing,
+            ItemType.Shoes => EquipmentSlot.Shoes,
+            ItemType.Wearable => EquipmentSlot.Accessory1,
+            _ => null,
+        };
+
+        private static string ResolveEquipSlotArt(ItemType type) => type switch
+        {
+            ItemType.Weapon => @"ui\assistant\Equip\Weapon_small.tga",
+            ItemType.Hat => @"ui\assistant\Equip\Hat_small.tga",
+            ItemType.Cloth => @"ui\assistant\Equip\Cloth_small.tga",
+            ItemType.Shoes => @"ui\assistant\Equip\Shoes_small.tga",
+            ItemType.Wearable => @"ui\assistant\Equip\Adorn_small.tga",
+            _ => null,
+        };
+
+        private static string FormatItemStats(GameItemInfo item)
+        {
+            var parts = new List<string>();
+            if (item.AttributeImpacts != null)
+            {
+                void Append(ActorAttributeType attr, string label)
+                {
+                    if (item.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact) && impact.Value != 0)
+                    {
+                        string sign = impact.Value > 0 ? "+" : string.Empty;
+                        parts.Add($"{label}{sign}{impact.Value}");
+                    }
+                }
+
+                Append(ActorAttributeType.Attack, "武");
+                Append(ActorAttributeType.Defense, "防");
+                Append(ActorAttributeType.Speed, "速");
+                Append(ActorAttributeType.Luck, "运");
+                Append(ActorAttributeType.Hp, "精");
+                Append(ActorAttributeType.Sp, "气");
+                Append(ActorAttributeType.Mp, "神");
+            }
+
+            if (item.AncientValue > 0)
+                parts.Add($"古值{item.AncientValue}");
+
+            return string.Join(" ", parts);
+        }
+
+        private static string CleanServiceText(string text) =>
+            string.IsNullOrEmpty(text) ? string.Empty : text.Trim().Replace("$", "\n").Replace("\\n", "\n");
+
+        private static float EstimateWrappedHeight(string text, float width, int fontSize)
+        {
+            if (string.IsNullOrEmpty(text))
+                return fontSize * 1.4f;
+            float charsPerLine = Mathf.Max(6f, width / (fontSize * 0.95f));
+            int lines = 0;
+            foreach (string paragraph in text.Replace("\r", string.Empty).Split('\n'))
+                lines += Math.Max(1, Mathf.CeilToInt(paragraph.Length / charsPerLine));
+            return lines * (fontSize * 1.38f);
+        }
+    }
+}

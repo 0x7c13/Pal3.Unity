@@ -92,6 +92,7 @@ namespace Pal3.Battle
 
         public bool SkipCoAttackPresentation()
         {
+            EnsureOutsideProgressCallback();
             if (Status != BattleSessionStatus.Running || IsBattleInputSuspended)
                 return false;
             bool requested = false;
@@ -369,6 +370,10 @@ namespace Pal3.Battle
             BattleFormationRules formation = FormationRules();
             foreach (string id in stage.Targets)
             {
+                // Native applies/records a combo per target. Id is its GDB key,
+                // not the skill which caused the command substitution.
+                if (stage.Combo.Id is >= 501 and <= 510)
+                    EmitProgress(BattleProgressSignalKind.CombinedAttack, stage.Combo.Id - 501);
                 Actor target = _byId[id];
                 int returned = 0;
                 bool hpRecovered = false, mpRecovered = false;

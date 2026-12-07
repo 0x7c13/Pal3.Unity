@@ -33,7 +33,7 @@ namespace Pal3.Core.DataReader.Scn
         public string CityName;         // char[32] 关卡/区块名称
         public string SceneName;        // char[32] 场景名称
         public string Model;            // char[32] 模型名称
-        public SceneType SceneType;     // 0 普通场景, 1 战斗场景, 2 室内场景
+        public SceneType SceneType;     // 0 城市村镇外景, 1 建筑内部, 2 迷宫场景
         public int LightMap;            // 0 日景灯光, 1 夜景灯光, -1 无灯光？(比如M01)
         public uint SkyBox;
         public uint[] Reserved;         // 6 DWORDs
@@ -45,11 +45,11 @@ namespace Pal3.Core.DataReader.Scn
         /// <returns>True if two scene share the same model</returns>
         public bool ModelEquals(ScnSceneInfo sceneInfo)
         {
-            #if PAL3
+#if PAL3
             return string.Equals(CityName, sceneInfo.CityName, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(Model, sceneInfo.Model, StringComparison.OrdinalIgnoreCase);
 
-            #elif PAL3A
+#elif PAL3A
             var modelAName = Model;
             if (modelAName.EndsWith("y", StringComparison.OrdinalIgnoreCase))
             {
@@ -63,7 +63,7 @@ namespace Pal3.Core.DataReader.Scn
             }
             return string.Equals(CityName, sceneInfo.CityName, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(modelAName, modelBName, StringComparison.OrdinalIgnoreCase);
-            #endif
+#endif
         }
 
         public bool Is(string cityName, string sceneName)
@@ -227,22 +227,27 @@ namespace Pal3.Core.DataReader.Scn
 
         public int[] Parameters;
 
-        #if PAL3A
-        public uint NotUsed; // always 0
-        #endif
+#if PAL3A
+        // Keep authored fractions alongside the existing integer view. Platform
+        // endpoints, for example, use 147.5 and 99.5 GameBox units.
+        public float[] RawParameters;
+#endif
 
         // 触发条件
         public byte RequireSpecialAction;          // 对应特殊行走技能,0xFF为无此条件
-        public ushort RequireItem;                 // 需要物品,0xFF为无此条件
+        public ushort RequireItem;                 // 需要物品,0xFFFF为无此条件
         public ushort RequireMoney;                // 需要金钱值
         public ushort RequireLevel;                // 需要等级数
         public ushort RequireAttackValue;          // 需要武力值 (如果无此限制,则设成最小值)
         public byte RequireAllMechanismsSolved;    // 场景中所有需检测的机关都为开
         public string FailedMessage;               // char[16] 失败提示字符串名称
 
-        #if PAL3A
-        public ushort LinkedObjectGroupId;        // 同时触发的关联编号 （如阳名百纳二的机关浮板，神魔结界的三相桥）
-        #endif
+#if PAL3A
+        // Opaque native DWORD at80; seven released A records are nonzero.
+        public uint NotUsed;
+
+        public byte LinkedObjectGroupId;        // 同时触发的关联编号 （如阳名百纳二的机关浮板，神魔结界的三相桥）
+#endif
 
         public uint ScriptId;
 
@@ -259,9 +264,9 @@ namespace Pal3.Core.DataReader.Scn
         public GameBoxVector3 GameBoxBoundsMax;
 
         public float GameBoxXRotation;     // 绕X轴旋转
-        #if PAL3A
+#if PAL3A
         public float GameBoxZRotation;     // 绕Z轴旋转
-        #endif
+#endif
         public string SfxName;             // 音效文件名
 
         public uint EffectModelType;
@@ -269,11 +274,20 @@ namespace Pal3.Core.DataReader.Scn
         public uint ScriptActivated;
         public uint ScriptMoved;
 
-        #if PAL3A
-        public uint CanOnlyBeTriggeredOnce;
-        #endif
+#if PAL3A
+        public byte CanOnlyBeTriggeredOnce; // Native1A8; three following bytes are padding.
+#endif
 
         public uint[] Reserved;            // PAL3: 52 DWORDs PAL3A: 44 DWORDs
+
+        public float GetParameterValue(int index)
+        {
+#if PAL3
+            return Parameters[index];
+#elif PAL3A
+            return RawParameters != null ? RawParameters[index] : Parameters[index];
+#endif
+        }
     }
 
     /// <summary>
@@ -281,9 +295,20 @@ namespace Pal3.Core.DataReader.Scn
     /// </summary>
     public sealed class ScnFile
     {
-        public ScnSceneInfo SceneInfo { get; }
-        public ScnNpcInfo[] NpcInfos { get; }
-        public ScnObjectInfo[] ObjectInfos { get; }
+        public ScnSceneInfo SceneInfo
+        {
+            get;
+        }
+
+        public ScnNpcInfo[] NpcInfos
+        {
+            get;
+        }
+
+        public ScnObjectInfo[] ObjectInfos
+        {
+            get;
+        }
 
         public ScnFile(ScnSceneInfo sceneInfo, ScnNpcInfo[] npcInfos, ScnObjectInfo[] objectInfos)
         {

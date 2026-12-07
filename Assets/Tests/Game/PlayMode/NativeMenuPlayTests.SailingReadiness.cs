@@ -1,0 +1,174 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+#if PAL3
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using System.Linq;
+    using Core.Command.SceCommands;
+    using GameSystems.MiniGames;
+    using global::Pal3.Game.MiniGames;
+    using NUnit.Framework;
+    using Script;
+    using State;
+    using TMPro;
+    using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingControlsWaitForReadinessAndHideAgainOnSegmentLoad()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            try
+            {
+                // Enter through the production command while already in a cutscene:
+                // no new Cutscene notification can hide a newly created HUD.
+                sailing.Execute(new MiniGameStartSailingCommand(0, 0));
+                var hud = (GameObject)Field(sailing, "_hud");
+                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "全速");
+                MiniGamePointer left = hud.GetComponentsInChildren<MiniGamePointer>(true)
+                    .Single(pointer => pointer.name == "左舵");
+                Assert.That(hud.activeSelf, Is.False);
+                Assert.That(Field(sailing, "_ready"), Is.False);
+                full.onClick.Invoke();
+                left.Pressed(Vector2.zero);
+                Assert.That(Field(sailing, "_gear"), Is.Null);
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
+                Assert.That(Field(sailing, "_heldTurn"), Is.EqualTo(0f));
+
+                // Complete only this controlled entry's script ownership, then
+                // run the real readiness transition without moving the boat.
+                Call(scripts, "ClearScripts");
+                sailing.Update(0f);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(hud.activeSelf, Is.True);
+                full.onClick.Invoke();
+                left.Pressed(Vector2.zero);
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(3));
+                Assert.That(Field(sailing, "_heldTurn"), Is.EqualTo(-1f));
+                Assert.That(states.TryGoToState(GameState.UI), Is.True);
+                Assert.That(hud.activeSelf, Is.False);
+                full.onClick.Invoke();
+                left.Pressed(Vector2.zero);
+                Assert.That(Field(sailing, "_heldTurn"), Is.EqualTo(0f));
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+                Assert.That(hud.activeSelf, Is.True);
+
+                Call(sailing, "LoadSegment", 1);
+                Assert.That(hud.activeSelf, Is.False, "A new segment has its own readiness boundary even when the old state was Gameplay.");
+                full.onClick.Invoke();
+                left.Pressed(Vector2.zero);
+                Assert.That(Field(sailing, "_gear"), Is.Null);
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
+                Assert.That(Field(sailing, "_heldTurn"), Is.EqualTo(0f));
+            }
+            finally
+            {
+                Call(sailing, "Stop");
+                Call(scripts, "ClearScripts");
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingGearSeparatesUnshiftedNativeSpeedFromManualGears()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            Keyboard keyboard = Keyboard.current;
+            bool addedKeyboard = keyboard == null || keyboard.native;
+            if (addedKeyboard)
+                keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                sailing.Execute(new MiniGameStartSailingCommand(0, 0));
+                Call(scripts, "ClearScripts");
+                sailing.Update(0f);
+
+                var hud = (GameObject)Field(sailing, "_hud");
+                var status = (TextMeshProUGUI)Field(sailing, "_status");
+                Button low = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "低速");
+                Button medium = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "中速");
+                Button high = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "高速");
+                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "全速");
+
+                // Unshifted initial state keeps native 2.26 speed and original-speed label.
+                Assert.That(Field(sailing, "_gear"), Is.Null);
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
+                Assert.That(status.text, Does.Contain("原速"));
+                Assert.That(status.text, Does.Not.Contain("中速"));
+                Assert.That(sailing.CanOpenMenu, Is.True);
+
+                // Relative Up from unshifted 2.26 must not reverse-slowdown to gear 2 (1.26).
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(Field(sailing, "_gear"), Is.Null);
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
+                Assert.That(status.text, Does.Contain("原速"));
+
+                // Relative Down from unshifted 2.26 selects top manual gear 3 (1.6).
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.DownArrow));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(3));
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(1.6f));
+                Assert.That(status.text, Does.Contain("全速"));
+
+                // Reloading a segment resets back to unshifted 2.26, and clicking "中速" directly applies 0.68.
+                Call(sailing, "LoadSegment", 1);
+                Call(scripts, "ClearScripts");
+                sailing.Update(0f);
+                Assert.That(Field(sailing, "_gear"), Is.Null);
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
+                Assert.That(status.text, Does.Contain("原速"));
+
+                medium.onClick.Invoke();
+                sailing.Update(0f);
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(1));
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(0.68f));
+                Assert.That(status.text, Does.Contain("中速"));
+
+                low.onClick.Invoke();
+                sailing.Update(0f);
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(0));
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(0.28f));
+
+                high.onClick.Invoke();
+                sailing.Update(0f);
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(2));
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(1.26f));
+
+                full.onClick.Invoke();
+                sailing.Update(0f);
+                Assert.That(Field(sailing, "_gear"), Is.EqualTo(3));
+                Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(1.6f));
+            }
+            finally
+            {
+                if (addedKeyboard && keyboard != null)
+                    InputSystem.RemoveDevice(keyboard);
+                Call(sailing, "Stop");
+                Call(scripts, "ClearScripts");
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+    }
+}
+#endif

@@ -10,6 +10,9 @@ namespace Pal3.Core.Command
     using System.Reflection;
     using Contract.Constants;
     using DataReader;
+#if PAL3
+    using SceCommands;
+#endif
     using Utilities;
 
     /// <summary>
@@ -45,6 +48,12 @@ namespace Pal3.Core.Command
                     $"user variable mask: {Convert.ToString(userVariableMask, 2)})");
             }
 
+#if PAL3
+            if (commandType == typeof(UIShowHotelMenuCommand) &&
+                TryReadDreamHotel(reader, codepage, out UIShowHotelMenuCommand hotel))
+                return hotel;
+#endif
+
             PropertyInfo[] properties = SceCommandSchema.GetProperties(commandType);
             object[] args = new object[properties.Length];
 
@@ -74,6 +83,32 @@ namespace Pal3.Core.Command
 
             return Activator.CreateInstance(commandType, args) as ICommand;
         }
+
+#if PAL3
+        private static bool TryReadDreamHotel(IBinaryReader reader, int codepage, out UIShowHotelMenuCommand command)
+        {
+            command = null;
+            long start = reader.Position;
+            if (reader.Length - start < sizeof(ushort))
+                return false;
+
+            // The two dream rooms encode opcode 119 as a final string with no callback IDs.
+            ushort length = reader.ReadUInt16();
+            if (length == reader.Length - reader.Position)
+            {
+                string path = reader.ReadString(length, codepage);
+                if (path.StartsWith("DealScript\\rest\\", StringComparison.OrdinalIgnoreCase) &&
+                    path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    command = new UIShowHotelMenuCommand(path, 0, 0, 0);
+                    return true;
+                }
+            }
+
+            reader.Seek(start, SeekOrigin.Begin);
+            return false;
+        }
+#endif
 
         // Read property value by type, property index and parameter flag using reflection
         private static object ReadPropertyValue(IBinaryReader reader,

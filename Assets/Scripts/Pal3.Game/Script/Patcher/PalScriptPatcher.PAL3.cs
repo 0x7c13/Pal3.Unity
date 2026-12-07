@@ -22,7 +22,7 @@ namespace Pal3.Game.Script.Patcher
                 new DialogueRenderTextCommand($"知道吗？您现在玩的{GameConstants.AppNameCNFull}是由\\i柒才\\r使用C#/Unity开发(完全重写)的复刻版，" +
                                               "免费开源且支持全平台(Win/Mac/Linux/iOS/Android)。" +
                                               "如果您是花钱得到的，那么恭喜您成为盗版游戏的受害者。" +
-                                              "当前游戏还在开发中，包括战斗在内的很多功能尚未实现，请耐心等待。" +
+                                              "当前仍在进行完整流程和多平台验收，欢迎反馈遇到的问题。" +
                                               "也欢迎加入Q群与作者联系或下载最新版：\\i252315306\\r，" +
                                               "您也可以在B站关注Up主\\i@柒才\\r获取最新开发信息！另外，全平台都支持手柄哦~")
             },
@@ -31,7 +31,7 @@ namespace Pal3.Game.Script.Patcher
                 new DialogueRenderTextCommand($"知道嗎？您現在玩的{GameConstants.AppNameCNFull}是由\\i柒才\\r使用C#/Unity開發（完全重寫）的復刻版，" +
                                               "免費開源且支持全平台(Win/Mac/Linux/iOS/Android)。" +
                                               "如果您是花錢得到的，那麼恭喜您成為盜版遊戲的受害者。" +
-                                              "目前遊戲還在開發中，包括戰鬥在內的很多功能尚未實現，請耐心等待。" +
+                                              "目前仍在進行完整流程和多平台驗收，歡迎回饋遇到的問題。" +
                                               "也歡迎加入Q群與作者聯絡或下載最新版：\\i252315306\\r，" +
                                               "您也可以在B站關注Up主\\i@柒才\\r獲取最新開發信息！另外，全平台都支持摇杆哦~")
             },

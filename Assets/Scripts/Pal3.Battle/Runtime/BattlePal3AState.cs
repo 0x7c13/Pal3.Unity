@@ -26,6 +26,9 @@ namespace Pal3.Battle
     {
         public BattleSpiritWheel SpiritWheel = new();
         public int SpiritVisualSeed = 1;
+        public int SpiritWheelUseCount;
+        public bool NangongAbilitiesEnabled = true;
+        public bool PengxuTransformEnabled = true;
         public bool NangongStartsTransformed;
         public bool PengxuStartsTransformed;
         public bool PreserveLiaoRiLosses;
@@ -36,6 +39,9 @@ namespace Pal3.Battle
         {
             SpiritWheel = SpiritWheel?.Copy(),
             SpiritVisualSeed = SpiritVisualSeed,
+            SpiritWheelUseCount = SpiritWheelUseCount,
+            NangongAbilitiesEnabled = NangongAbilitiesEnabled,
+            PengxuTransformEnabled = PengxuTransformEnabled,
             NangongStartsTransformed = NangongStartsTransformed,
             PengxuStartsTransformed = PengxuStartsTransformed,
             PreserveLiaoRiLosses = PreserveLiaoRiLosses,
@@ -48,6 +54,8 @@ namespace Pal3.Battle
             if (SpiritWheel == null)
                 throw new ArgumentException("PAL3A needs an explicit spirit wheel snapshot.");
             _ = SpiritWheel.Capture();
+            if (SpiritWheelUseCount < 0)
+                throw new ArgumentException("Spirit wheel uses must be nonnegative.");
             if (PreserveLiaoRiLosses && (HpLoss < 0 || MpLoss < 0))
                 throw new ArgumentException("Captured PAL3A HP and MP losses must be nonnegative signed int32 values.");
         }
@@ -143,6 +151,11 @@ namespace Pal3.Battle
             get;
         }
 
+        public int SpiritWheelUseCount
+        {
+            get;
+        }
+
         public bool PreserveLiaoRiLosses
         {
             get;
@@ -158,10 +171,11 @@ namespace Pal3.Battle
             get;
         }
 
-        internal BattlePal3AStateSnapshot(BattleSpiritWheelSnapshot spiritWheel, bool preserveLiaoRiLosses, int hpLoss, int mpLoss, uint spiritVisualRandomState)
+        internal BattlePal3AStateSnapshot(BattleSpiritWheelSnapshot spiritWheel, bool preserveLiaoRiLosses, int hpLoss, int mpLoss, uint spiritVisualRandomState, int spiritWheelUseCount)
         {
             SpiritWheel = spiritWheel;
             SpiritVisualRandomState = spiritVisualRandomState;
+            SpiritWheelUseCount = spiritWheelUseCount;
             PreserveLiaoRiLosses = preserveLiaoRiLosses;
             HpLoss = hpLoss;
             MpLoss = mpLoss;

@@ -5,6 +5,7 @@
 
 namespace Engine.Core.Implementation
 {
+    using Services;
     using UnityEngine;
 
     public abstract class TickableGameEntityScript : GameEntityScript
@@ -17,17 +18,20 @@ namespace Engine.Core.Implementation
 
         private void Update()
         {
-            OnUpdateGameEntity(Time.deltaTime);
+            if (!GameTimeProvider.Instance.IsPaused)
+                OnUpdateGameEntity(Time.deltaTime);
         }
 
         private void LateUpdate()
         {
-            OnLateUpdateGameEntity(Time.deltaTime);
+            if (!GameTimeProvider.Instance.IsPaused)
+                OnLateUpdateGameEntity(Time.deltaTime);
         }
 
         private void FixedUpdate()
         {
-            OnFixedUpdateGameEntity(Time.fixedDeltaTime);
+            if (!GameTimeProvider.Instance.IsPaused)
+                OnFixedUpdateGameEntity(Time.fixedDeltaTime);
         }
     }
 }

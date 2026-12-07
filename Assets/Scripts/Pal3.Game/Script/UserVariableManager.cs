@@ -14,20 +14,26 @@ namespace Pal3.Game.Script
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
-    using Core.DataReader.Scn;
     using Core.Utilities;
     using Engine.Logging;
     using Engine.Services;
     using GameSystems.Dialogue;
+    using GameSystems.Battle;
     using GameSystems.Favor;
+    using GameSystems.Inventory;
+    using GameSystems.Team;
     using GameSystems.MiniGames;
     using Scene;
     using State;
 
     public sealed class UserVariableManager : IDisposable, IUserVariableStore<ushort, int>,
         ICommandExecutor<ScriptVarSetValueCommand>,
+        ICommandExecutor<ScriptVarSetLongKuiDressIdCommand>,
+        ICommandExecutor<InventoryConsumeFirstCommand>,
         ICommandExecutor<ScriptVarSetRandomValueCommand>,
         ICommandExecutor<ScriptVarAddValueCommand>,
+        ICommandExecutor<ScriptVarSubtractValueCommand>,
+        ICommandExecutor<ScriptVarSetActorAttributeCommand>,
         ICommandExecutor<ScriptVarDistractAnotherVarCommand>,
         ICommandExecutor<ScriptVarSetDialogueSelectionResultCommand>,
         ICommandExecutor<ScriptVarSetLimitTimeDialogueSelectionResultCommand>,
@@ -46,8 +52,9 @@ namespace Pal3.Game.Script
         ICommandExecutor<ResetGameStateCommand>
     {
         private const int DEFAULT_VARIABLE_VALUE = 0;
+        private static readonly int[] LongKuiDressItemIds = { 6308, 6309, 6310 };
         private readonly Dictionary<ushort, int> _variables = new ();
-        private IUserVariableStore<ushort, int> _scriptVariables;
+        private ScriptVariableStore _scriptVariables;
 
         public UserVariableManager()
         {
@@ -74,7 +81,14 @@ namespace Pal3.Game.Script
                    throw new InvalidOperationException("Local variables require an executing script instance");
         }
 
-        internal void ExecuteInScope(IUserVariableStore<ushort, int> variables,
+        internal void RestoreGlobals(Dictionary<ushort, int> variables)
+        {
+            _variables.Clear();
+            foreach ((ushort id, int value) in variables)
+                _variables.Add(id, value);
+        }
+
+        internal void ExecuteInScope(ScriptVariableStore variables,
             ICommand command, Action<ICommand> execute)
         {
             var previous = _scriptVariables;
@@ -95,8 +109,41 @@ namespace Pal3.Game.Script
 
         public void Execute(ScriptVarSetValueCommand command)
         {
-            EngineLogger.LogWarning($"Set var {command.Variable} with value: {command.Value}");
+            EngineLogger.Log($"Set var {command.Variable} with value: {command.Value}");
             Set(command.Variable, command.Value);
+        }
+
+        public void Execute(InventoryConsumeFirstCommand command) =>
+            ConsumeFirstInventoryItem(command.Variable, command.ItemIds, missingValue: -1);
+
+        public void Execute(ScriptVarSetLongKuiDressIdCommand command) =>
+            ConsumeFirstInventoryItem(command.Variable, LongKuiDressItemIds, missingValue: null, consumeStack: true);
+
+        private void ConsumeFirstInventoryItem(ushort variable, IReadOnlyList<int> itemIds, int? missingValue,
+            bool consumeStack = false)
+        {
+            if ((variable & ScriptConstants.GlobalVariableFlag) == 0 &&
+                _scriptVariables?.ContainsLocal(variable) != true)
+            {
+                EngineLogger.LogWarning("InventoryConsumeFirst requires a valid variable in the current script.");
+                return;
+            }
+
+            var inventory = ServiceLocator.Instance.Get<InventoryManager>();
+            for (int index = 0; index < itemIds.Count; index++)
+            {
+                int itemId = itemIds[index];
+                int count = consumeStack ? inventory.GetQuantity(itemId) : 1;
+                if (!inventory.TryTake(itemId, count))
+                    continue;
+
+                Set(variable, index);
+                inventory.NotifyItemRemoved(itemId, count);
+                return;
+            }
+
+            if (missingValue.HasValue)
+                Set(variable, missingValue.Value);
         }
 
         public void Execute(ScriptVarSetRandomValueCommand command)
@@ -109,6 +156,18 @@ namespace Pal3.Game.Script
             Set(command.Variable, Get(command.Variable) + command.Value);
         }
 
+        public void Execute(ScriptVarSubtractValueCommand command)
+        {
+            Set(command.Variable, unchecked(Get(command.Variable) - command.Value));
+        }
+
+        public void Execute(ScriptVarSetActorAttributeCommand command)
+        {
+            var actors = ServiceLocator.Instance.Get<PlayerProgressManager>();
+            if (command.AttributeType is >= 0 and < 12 && actors.TryGetActor(command.ActorId, out _))
+                Set(command.Variable, actors.GetCurrentAttributes(command.ActorId)[command.AttributeType]);
+        }
+
         public void Execute(ScriptVarDistractAnotherVarCommand command)
         {
             int result = Get(command.VariableA) - Get(command.VariableB);
@@ -116,7 +175,6 @@ namespace Pal3.Game.Script
         }
 
         #if PAL3
-        // TODO: Impl
         public void Execute(ScriptVarSetAppraisalsResultCommand command)
         {
             bool result = ServiceLocator.Instance.Get<AppraisalsMiniGame>().GetResult();
@@ -139,24 +197,13 @@ namespace Pal3.Game.Script
 
         public void Execute(ScriptVarSetMazeSwitchStatusCommand command)
         {
-            string currentCity = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene().GetSceneInfo().CityName;
-
-            if (ServiceLocator.Instance.Get<SceneStateManager>()
-                    .TryGetSceneObjectStateOverride(currentCity,
-                        command.SceneName,
-                        command.ObjectId,
-                        out SceneObjectStateOverride state) && state.SwitchState.HasValue)
-            {
-                Set(command.Variable, state.SwitchState.Value == 1 ? 1 : 0);
-            }
-            else Set(command.Variable, 0); // Default to off
+            GameScene scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
+            Set(command.Variable, scene.GetScriptSwitchState(command.SceneName, command.ObjectId));
         }
 
         public void Execute(ScriptVarSetMoneyCommand command)
         {
-            // TODO: Remove this and uncomment the following line
-            int totalMoney = 777777;
-            // var totalMoney = ServiceLocator.Instance.Get<InventoryManager>().GetTotalMoney();
+            int totalMoney = ServiceLocator.Instance.Get<InventoryManager>().GetTotalMoney();
             Set(command.Variable, totalMoney);
         }
 
@@ -179,47 +226,19 @@ namespace Pal3.Game.Script
         }
 
         #if PAL3A
-        // TODO: Impl
-        public void Execute(ScriptVarSetWheelOfTheFiveElementsUsageCountCommand command)
-        {
-            float rand = RandomGenerator.Range(0f, 1f);
-            int usageCount = rand > 0.35f ? 360 : 0;
-            Set(command.Variable, usageCount);
-        }
+        public void Execute(ScriptVarSetWheelOfTheFiveElementsUsageCountCommand command) =>
+            Set(command.Variable, ServiceLocator.Instance.Get<BattleManager>().Progress.SpiritWheelUseCount);
 
         public void Execute(ScriptVarSetObjectUsageStatusCommand command)
         {
             GameScene scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
-            ScnSceneInfo sceneInfo = scene.GetSceneInfo();
-            SceneStateManager sceneStateManager = ServiceLocator.Instance.Get<SceneStateManager>();
-
-            if (sceneStateManager.TryGetSceneObjectStateOverride(sceneInfo.CityName,
-                    command.SceneName,
-                    command.ObjectId,
-                    out SceneObjectStateOverride state) && state.TimesCount.HasValue)
-            {
-                // Set variable to 1 if it's fully used, otherwise 0
-                Set(command.Variable, state.TimesCount.Value == 0 ? 1 : 0);
-            }
-            else Set(command.Variable, 0); // Default to not used
+            if (scene.TryGetScriptChestState(command.SceneName, command.ObjectId, out byte state))
+                Set(command.Variable, state);
         }
         #endif
 
-        // TODO: Impl
-        public void Execute(ScriptVarSetCombatResultCommand command)
-        {
-            bool won = RandomGenerator.Range(0f, 1f) > 0.35f;
-            #if PAL3
-            Pal3.Instance.Execute(won
-                ? new UIDisplayNoteCommand("你战胜了重楼")
-                : new UIDisplayNoteCommand("你输给了重楼"));
-            #elif PAL3A
-            Pal3.Instance.Execute(won
-                ? new UIDisplayNoteCommand("你战胜了景小楼")
-                : new UIDisplayNoteCommand("你输给了景小楼"));
-            #endif
-            Set(command.Variable, won ? 1 : 0);
-        }
+        public void Execute(ScriptVarSetCombatResultCommand command) =>
+            Set(command.Variable, ServiceLocator.Instance.Get<BattleManager>().Progress.ScriptReportsSuccess ? 1 : 0);
 
         public void Execute(ResetGameStateCommand command)
         {

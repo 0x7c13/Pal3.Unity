@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -41,7 +41,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            if (ObjectInfo.SwitchState == 1 && ModelType == SceneObjectModelType.CvdModel)
+            if (CompletedAnimation() && ModelType == SceneObjectModelType.CvdModel)
             {
                 CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
                 cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
@@ -63,40 +63,32 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             return IsActivated &&
                    distance < MAX_INTERACTION_DISTANCE &&
-                   ObjectInfo.Times > 0 &&
-                   ObjectInfo.Parameters[1] is 0 or 2; // 0 means directly interactable,
-                                                       // 2 means interactable but executing script only
+                   ObjectInfo.Times > 0;
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        // TODO: Implement element interaction logic for this switch
-        // Can only toggle this switch if ObjectInfo.ElementType matches current player actor's element type.
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (ObjectInfo is { Times: INFINITE_TIMES_COUNT, CanOnlyBeTriggeredOnce: 1 })
-            {
-                ObjectInfo.Times = 1;
-            }
-
-            if (!IsInteractableBasedOnTimesCount()) yield break;
-
-            FlipAndSaveSwitchState();
-
-            if (ctx.StartedByPlayer &&
-                ctx.InitObjectId == ObjectInfo.Id)
-            {
-                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-                Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
-                Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
-                        ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
-            }
+            // Native touch type 1 only: direct scripts and linked-object interactions are rejected.
+            if (!ctx.StartedByPlayer || ctx.InitObjectId != ObjectInfo.Id || ObjectInfo.Times == 0)
+                yield break;
+            if (ObjectInfo.LinkedObjectId == INVALID_SCENE_OBJECT_ID ||
+                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) == null)
+                yield break;
+            bool success = false;
+            yield return ElementMechanismRules.AttemptAsync(this, ctx, value => success = value);
+            if (!success)
+                yield break;
+            if (ObjectInfo.CanOnlyBeTriggeredOnce != 0)
+                ElementMechanismRules.CommitSpecialUse(this);
 
             PlaySfxIfAny();
 
             if (ModelType == SceneObjectModelType.CvdModel)
             {
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                Pal3.Instance.Execute(new SceneSaveGlobalObjectAnimationCompletedCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, true));
 
                 // Remove collider to allow player to pass through
                 if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
@@ -107,7 +99,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             // Disable associated effect object if any
-            if (ObjectInfo.EffectModelType != 0)
+            if (ObjectInfo.Times == 0 && ObjectInfo.EffectModelType != 0)
             {
                 Pal3.Instance.Execute(new SceneActivateObjectCommand((int)ObjectInfo.EffectModelType, 0));
             }
@@ -132,13 +124,21 @@ namespace Pal3.Game.Scene.SceneObjects
 
                 yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
                 yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-                yield return CoroutineYieldInstruction.WaitForSeconds(1);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
             }
 
             if (shouldResetCamera)
             {
                 ResetCamera();
             }
+        }
+
+        private bool CompletedAnimation()
+        {
+            var states = Engine.Services.ServiceLocator.Instance.Get<State.SceneStateManager>();
+            return states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var state) &&
+                (state.InteractionAnimationCompleted == true || state.InteractionAnimationCompleted == null &&
+                    ObjectInfo.SwitchState == 1 && ObjectInfo.Times == 0);
         }
 
         public override void Deactivate()

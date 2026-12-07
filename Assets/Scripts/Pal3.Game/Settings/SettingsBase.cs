@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -77,7 +77,7 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private int _targetFrameRate = -1; // -1 follows the display refresh rate
+        private int _targetFrameRate = -1; // -1 selects the platform default
 
         public int TargetFrameRate
         {
@@ -87,13 +87,38 @@ namespace Pal3.Game.Settings
                 if (_targetFrameRate != value && value is > 0 or -1)
                 {
                     _targetFrameRate = value;
-                    SettingsStore.Set(nameof(TargetFrameRate), value);
+                    if (value == -1)
+                    {
+                        SettingsStore.DeleteKey(nameof(TargetFrameRate));
+                    }
+                    else
+                    {
+                        SettingsStore.Set(nameof(TargetFrameRate), value);
+                    }
+
                     NotifyPropertyChanged();
                 }
             }
         }
 
-        private float _resolutionScale = 1.0f; // Default to 1.0f for full resolution
+        private float _cameraRotationSpeed = 1f;
+
+        public float CameraRotationSpeed
+        {
+            get => _cameraRotationSpeed;
+            internal set
+            {
+                if (value is >= .5f and <= 2f && _cameraRotationSpeed != value)
+                {
+                    _cameraRotationSpeed = value;
+                    SettingsStore.Set(nameof(CameraRotationSpeed), value);
+                    NotifyPropertyChanged();
+                }
+            }
+        }
+
+        private float _resolutionScale = .75f;
+
         public float ResolutionScale
         {
             get => _resolutionScale;
@@ -311,19 +336,15 @@ namespace Pal3.Game.Settings
             NotifyPropertyChanged(propertyName);
         }
 
-        private bool _isVoiceOverEnabled = true; // Default to enable voice over
-        public bool IsVoiceOverEnabled
+        // Neither installed game currently provides character voice playback.
+        public bool IsVoiceOverEnabled => false;
+
+        private bool _isDebugInfoDetailed = true;
+
+        public bool IsDebugInfoDetailed
         {
-            get => _isVoiceOverEnabled;
-            internal set
-            {
-                if (_isVoiceOverEnabled != value)
-                {
-                    _isVoiceOverEnabled = value;
-                    SettingsStore.Set(nameof(IsVoiceOverEnabled), value);
-                    NotifyPropertyChanged();
-                }
-            }
+            get => _isDebugInfoDetailed;
+            internal set => SetBooleanOption(ref _isDebugInfoDetailed, value);
         }
 
         private bool _isDebugInfoEnabled = true; // Default to enable debug info
@@ -356,7 +377,24 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private bool _isTurnBasedBattleEnabled = false;
+        private bool _isAutomaticCombatEnabled;
+
+        public bool IsAutomaticCombatEnabled
+        {
+            get => _isAutomaticCombatEnabled;
+            set
+            {
+                if (_isAutomaticCombatEnabled == value)
+                    return;
+                _isAutomaticCombatEnabled = value;
+                SettingsStore.Set(nameof(IsAutomaticCombatEnabled), value);
+                NotifyPropertyChanged();
+            }
+        }
+
+        internal const string TurnBasedCombatPreference = "TurnBasedCombatEnabled";
+
+        private bool _isTurnBasedBattleEnabled = true;
 
         public bool IsTurnBasedCombatEnabled
         {
@@ -366,7 +404,7 @@ namespace Pal3.Game.Settings
                 if (_isTurnBasedBattleEnabled != value)
                 {
                     _isTurnBasedBattleEnabled = value;
-                    SettingsStore.Set(nameof(IsTurnBasedCombatEnabled), value);
+                    SettingsStore.Set(TurnBasedCombatPreference, value);
                     NotifyPropertyChanged();
                 }
             }

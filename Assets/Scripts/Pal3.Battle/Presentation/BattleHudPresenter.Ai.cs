@@ -48,7 +48,7 @@ namespace Pal3.Battle.Presentation
         {
             if (Page != BattleHudPage.Ai || Controller == null)
                 return false;
-            string actor = AiActor ?? Controller;
+            string actor = AllowToolAiEditing ? AiActor ?? Controller : Controller;
             int before = AiFlags(actor);
             int next = ToggleAiFlag(before, bit);
             int generation = _session.MonsterGeneration(actor);
@@ -78,16 +78,32 @@ namespace Pal3.Battle.Presentation
                 if (playerController)
                 {
                     if (!_session.CommitAiControl(controller, flags))
+                    {
                         return false;
+                    }
+                }
+                else if (AllowToolAiEditing)
+                {
+                    _session.SetAiProfile(controller, flags);
                 }
                 else
-                    _session.SetAiProfile(controller, flags);
+                {
+                    return false;
+                }
             }
+
             // Editing a different participant is an explicit tool extension.
             // It retains the existing recorded debug profile command.
-            foreach (BattleActorSnapshot actor in _session.Actors)
-                if (actor.Id != controller && _aiDraft.ContainsKey(actor.Id))
-                    _session.SetAiProfile(actor.Id, AiFlags(actor.Id));
+            if (AllowToolAiEditing)
+            {
+                foreach (BattleActorSnapshot actor in _session.Actors)
+                {
+                    if (actor.Id != controller && _aiDraft.ContainsKey(actor.Id))
+                    {
+                        _session.SetAiProfile(actor.Id, AiFlags(actor.Id));
+                    }
+                }
+            }
             _aiDraft.Clear();
             Page = BattleHudPage.Commands;
             ResetFocus();

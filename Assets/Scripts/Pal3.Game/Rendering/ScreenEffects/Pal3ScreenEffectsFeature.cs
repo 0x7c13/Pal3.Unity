@@ -5,6 +5,7 @@
 
 namespace Pal3.Game.Rendering.ScreenEffects
 {
+    using Engine.Services;
     using Engine.UI;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -20,6 +21,10 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private Material _distortion;
         private Material _snow;
         private ScreenEffectsPass _pass;
+        private NativeSnowPass _nativeSnowPass;
+#if PAL3
+        private NativeUnderwaterPass _nativeUnderwaterPass;
+#endif
 
         public override void Create()
         {
@@ -27,6 +32,17 @@ namespace Pal3.Game.Rendering.ScreenEffects
             CoreUtils.Destroy(_snow);
             _distortion = CoreUtils.CreateEngineMaterial(distortionShader);
             _snow = CoreUtils.CreateEngineMaterial(snowShader);
+            _nativeSnowPass = new NativeSnowPass
+            {
+                renderPassEvent = RenderPassEvent.BeforeRenderingTransparents,
+            };
+#if PAL3
+            _nativeUnderwaterPass = new NativeUnderwaterPass
+            {
+                renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing,
+                requiresIntermediateTexture = true,
+            };
+#endif
             _pass = new ScreenEffectsPass(_distortion, _snow)
             {
                 renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing,
@@ -37,12 +53,21 @@ namespace Pal3.Game.Rendering.ScreenEffects
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
             var cameraData = renderingData.cameraData;
-            if (cameraData.camera.TryGetComponent(out Pal3ScreenEffects effects) && effects.isActiveAndEnabled &&
-                (effects.Distortion || effects.Snow ||
-                 (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay))))
-            {
+            if (!cameraData.camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
+                return;
+            if (effects.Snow && effects.ParticleSnow != null)
+                renderer.EnqueuePass(_nativeSnowPass);
+#if PAL3
+            if (effects.Distortion && effects.NativeUnderwater != null)
+                renderer.EnqueuePass(_nativeUnderwaterPass);
+#endif
+            if (effects.Distortion
+#if PAL3
+                && effects.NativeUnderwater == null
+#endif
+                || effects.UsesScreenSpaceSnow ||
+                (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay)))
                 renderer.EnqueuePass(_pass);
-            }
         }
 
         protected override void Dispose(bool disposing)
@@ -51,9 +76,100 @@ namespace Pal3.Game.Rendering.ScreenEffects
             CoreUtils.Destroy(_snow);
         }
 
+        private sealed class NativeSnowPass : ScriptableRenderPass
+        {
+            private sealed class PassData
+            {
+                public Camera Camera;
+                public SnowRenderer Renderer;
+                public Mesh Mesh;
+                public Material Material;
+                public Matrix4x4 Matrix;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                if (!camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
+                    return;
+                SnowRenderer snow = effects.ParticleSnow;
+                if (snow == null || !snow.TryGetDrawData(camera, out Mesh mesh, out Material material, out Matrix4x4 matrix))
+                    return;
+                UniversalResourceData resources = frameData.Get<UniversalResourceData>();
+                TextureHandle color = resources.activeColorTexture;
+                TextureHandle depth = resources.activeDepthTexture;
+                if (!color.IsValid() || !depth.IsValid())
+                    return;
+
+                using var builder = graph.AddRasterRenderPass<PassData>("Pal3 Native Snow", out var data);
+                data.Camera = camera;
+                data.Renderer = snow;
+                data.Mesh = mesh;
+                data.Material = material;
+                data.Matrix = matrix;
+                // These are the same active attachments used by URP's next
+                // transparent pass, including their original MSAA sample count.
+                // Additive RGB needs the loaded scene; snow tests depth only.
+                builder.SetRenderAttachment(color, 0, AccessFlags.ReadWrite);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.Read);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (PassData pass, RasterGraphContext context) =>
+                {
+                    if (pass.Renderer == null || !pass.Renderer.IsDrawDataCurrent(pass.Camera, pass.Mesh, pass.Material))
+                        return;
+                    context.cmd.DrawMesh(pass.Mesh, pass.Matrix, pass.Material, 0, 0);
+                    // This records an actual raster command, not preparation
+                    // or a claim that the GPU has already finished its work.
+                    pass.Renderer.RecordDrawSubmission(pass.Camera, pass.Mesh, pass.Material);
+                });
+            }
+        }
+
+#if PAL3
+        private sealed class NativeUnderwaterPass : ScriptableRenderPass
+        {
+            private static readonly int PhaseId = Shader.PropertyToID("_UnderwaterPhase");
+            private static readonly int HasUpdatedId = Shader.PropertyToID("_UnderwaterHasUpdated");
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                if (!camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
+                    return;
+                UnderwaterEffect underwater = effects.NativeUnderwater;
+                if (underwater == null || !underwater.TryGetDrawData(camera, out Material material,
+                    out float phase, out bool hasUpdated))
+                    return;
+                UniversalResourceData resources = frameData.Get<UniversalResourceData>();
+                if (resources.isActiveTargetBackBuffer)
+                    return;
+                TextureHandle source = resources.activeColorTexture;
+                if (!source.IsValid())
+                    return;
+                TextureDesc descriptor = source.GetDescriptor(graph);
+                descriptor.name = "Pal3 Native Underwater";
+                descriptor.msaaSamples = MSAASamples.None;
+                descriptor.bindTextureMS = false;
+                descriptor.clearBuffer = false;
+                TextureHandle destination = graph.CreateTexture(descriptor);
+                // A fresh block snapshots scalars for this camera render.
+                // AddBlitPass tracks and binds the source itself; no caller
+                // property-block textures bypass render-graph tracking.
+                var properties = new MaterialPropertyBlock();
+                properties.SetFloat(PhaseId, phase);
+                properties.SetFloat(HasUpdatedId, hasUpdated ? 1f : 0f);
+                var parameters = new RenderGraphUtils.BlitMaterialParameters(source, destination, material, 0,
+                    properties, geometry: RenderGraphUtils.FullScreenGeometryType.ProceduralTriangle);
+                graph.AddBlitPass(parameters, "Pal3 Native Underwater");
+                resources.cameraColor = destination;
+            }
+        }
+#endif
+
         private sealed class ScreenEffectsPass : ScriptableRenderPass
         {
             private static readonly int SceneColorId = Shader.PropertyToID("_Pal3SceneColor");
+            private static readonly int GameTimeId = Shader.PropertyToID("_Pal3GameTime");
             private readonly Material _distortion;
             private readonly Material _snow;
 
@@ -70,13 +186,21 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
                 var cameraData = frameData.Get<UniversalCameraData>();
                 Pal3ScreenEffects effects = cameraData.camera.GetComponent<Pal3ScreenEffects>();
-                if (effects.Distortion)
+                GameTimeProvider clock = GameTimeProvider.Instance;
+                float time = clock.PauseRequested == null ? Time.time : (float)clock.TimeSinceStartup;
+                if (effects.Distortion
+#if PAL3
+                    && effects.NativeUnderwater == null
+#endif
+                    )
                 {
+                    _distortion.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _distortion, "Pal3 Distortion");
                 }
 
-                if (effects.Snow)
+                if (effects.UsesScreenSpaceSnow)
                 {
+                    _snow.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _snow, "Pal3 Snow");
                 }
 

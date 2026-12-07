@@ -55,6 +55,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 _ => Vector3.one
             };
 
+            if (GraphicsEffectType == GraphicsEffectType.PoisonFog)
+                boundsSizeOffset = Vector3.zero;
+
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
             _meshCollider.Init(boundsSizeOffset);
 
@@ -87,7 +90,7 @@ namespace Pal3.Game.Scene.SceneObjects
             Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
                     ActorConstants.ActionToNameMap[ActorActionType.Skill], 1));
 
-            yield return CoroutineYieldInstruction.WaitForSeconds(1.2f); // Wait for actor animation to finish
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(1.2f); // Wait for actor animation to finish
 
             string sfxName = actorId switch
             {
@@ -108,6 +111,10 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
             }
+
+            if (GraphicsEffectType == GraphicsEffectType.PoisonFog &&
+                GetGameEntity().GetComponent<Effect.PoisonFogEffect>() is { } fog)
+                yield return fog.DissipateAsync();
 
             ChangeAndSaveActivationState(false);
         }

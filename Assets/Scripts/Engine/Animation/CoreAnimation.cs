@@ -74,6 +74,12 @@ namespace Engine.Animation
             float timePast = 0f;
             while (timePast < duration && !cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 float newValue = Lerp(from, to, GetInterpolationRatio(timePast / duration, curveType));
                 onValueChanged?.Invoke(newValue);
                 timePast += GameTimeProvider.Instance.DeltaTime;
@@ -98,6 +104,12 @@ namespace Engine.Animation
             float timePast = 0f;
             while (timePast < duration && !target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 target.Position = oldPosition + (toPosition - oldPosition) *
                     GetInterpolationRatio(timePast / duration, curveType);
                 timePast += GameTimeProvider.Instance.DeltaTime;
@@ -112,12 +124,19 @@ namespace Engine.Animation
             float duration,
             float xAxisAmplitude,
             float yAxisAmplitude,
-            float zAxisAmplitude)
+            float zAxisAmplitude,
+            CancellationToken cancellationToken = default)
         {
             Vector3 originalPosition = target.LocalPosition;
 
-            while (duration > 0 && !target.IsNativeObjectDisposed)
+            while (duration > 0 && !target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 (float x, float y, float z) = RandomGenerator.RandomPointInsideUnitSphere();
                 target.LocalPosition = originalPosition + new Vector3(
                     x * xAxisAmplitude / 2f,
@@ -127,7 +146,8 @@ namespace Engine.Animation
                 yield return null;
             }
 
-            if (!target.IsNativeObjectDisposed) target.LocalPosition = originalPosition;
+            if (!target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
+                target.LocalPosition = originalPosition;
             yield return null;
         }
 
@@ -145,6 +165,12 @@ namespace Engine.Animation
             float timePast = 0f;
             while (timePast < duration && !target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 Quaternion newRotation = Quaternion.Slerp(startRotation, toRotation,
                     GetInterpolationRatio(timePast / duration, curveType));
 
@@ -177,6 +203,12 @@ namespace Engine.Animation
             float timePast = 0f;
             while (timePast < duration && !target.IsNativeObjectDisposed && !cancellationToken.IsCancellationRequested)
             {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 Quaternion rotation = Quaternion.Slerp(startRotation, toRotation,
                     GetInterpolationRatio(timePast / duration, curveType));
 

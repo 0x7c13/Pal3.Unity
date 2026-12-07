@@ -58,6 +58,7 @@ namespace Pal3.Battle
         public int Seed = 1;
         public int RoundLimit = -1;
         public bool ScriptBattle;
+        public bool FieldExperienceBoost;
         public bool MustFail;
         public bool GameOverOnDefeat = true;
         public int Money;
@@ -208,8 +209,8 @@ namespace Pal3.Battle
             foreach (BattleSide side in Enum.GetValues(typeof(BattleSide)))
             {
                 int count = Participants.Count(actor => actor != null && actor.Side == side);
-                if (count == 0 || count > (side == BattleSide.Ally ? 4 : 6))
-                    errors.Add(side + ": configure 1–" + (side == BattleSide.Ally ? 4 : 6) + " participants.");
+                if (count == 0 || count > (side == BattleSide.Ally ? 5 : 6))
+                    errors.Add(side + ": configure 1–" + (side == BattleSide.Ally ? 5 : 6) + " participants.");
             }
             if (Items.Any(item => item == null || item.Id <= 0 || item.Count < 1) ||
                 Items.Where(item => item != null).GroupBy(item => item.Id).Any(group => group.Count() > 1))
@@ -312,6 +313,17 @@ namespace Pal3.Battle
         public int NativeMagicSlot = -1;
 
         public BattleSkill Copy() => (BattleSkill)MemberwiseClone();
+
+        public static int CalculateProficiency(int uses, int currentTier, IReadOnlyList<int> cumulativeThresholds)
+        {
+            for (int tier = Math.Min(4, cumulativeThresholds.Count); tier > currentTier; tier--)
+            {
+                if (uses >= cumulativeThresholds[tier - 1])
+                    return tier;
+            }
+
+            return currentTier;
+        }
     }
 
     [Serializable]

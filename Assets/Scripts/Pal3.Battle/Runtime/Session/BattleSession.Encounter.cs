@@ -21,6 +21,9 @@ namespace Pal3.Battle
 
         public int BossRounds => _bossRounds;
 
+        public bool ConcealsHealth(string actorId) => _byId.TryGetValue(actorId, out Actor actor) &&
+            (_scenario.MustFail && NativeActorIndex(actor) == 10 || actor.Definition?.Boss == true && actor.Hp > actor.Attributes[0] / 4);
+
         public string ActiveScene => _activeEncounterScene ?? _scenario.Scene;
 
         public int MonsterGeneration(string instanceId) => _monsterGenerations.GetValueOrDefault(instanceId);

@@ -7,19 +7,14 @@ namespace Pal3.BattleEditor
 {
     using System;
     using Battle;
-    using Battle.Presentation;
     using UnityEditor;
 
     public sealed partial class BattleEditorWindow
     {
         private Func<EditorWindow> _gamepadFocusedWindow = () => focusedWindow;
-        private (BattleSession Battle, string Controller, BattleHudPage Page, int Category, string FormationActor, string AiActor)? _gamepadContext;
 
         private bool CanReceiveGamepad() => _session != null && _gamepadFocusedWindow() == this && !DraftPending &&
             !EditorApplication.isPlayingOrWillChangePlaymode && !EditorGUIUtility.editingTextField;
-
-        private (BattleSession Battle, string Controller, BattleHudPage Page, int Category, string FormationActor, string AiActor) CurrentGamepadContext() =>
-            (_session.Battle, _session.Battle?.WaitingActor, _hud.Presenter.Page, _hud.Presenter.Category, _hud.Presenter.FormationActor, _hud.Presenter.AiActor);
 
         private bool GamepadPresentationBlocksHud => _session?.Battle is { } battle &&
             (battle.IsModalPresentation || battle.IsCoAttackPresentationBlockingInput);
@@ -43,8 +38,7 @@ namespace Pal3.BattleEditor
                 if (PrimaryAction() is WorkspaceAction.Start or WorkspaceAction.Pause or WorkspaceAction.Resume or WorkspaceAction.Restart)
                 {
                     RunPrimaryAction();
-                    _gamepadContext = null;
-                    _gamepadInput?.ResetNavigation();
+                    _hud.ResetGamepadNavigation(_gamepadInput);
                 }
                 return;
             }
@@ -74,22 +68,7 @@ namespace Pal3.BattleEditor
             if (_session.Battle?.Status != BattleSessionStatus.Running)
                 return;
             _hud.BindBattle(_session.Battle, _session.Data, _session.Preview, SyncHudBattle, SelectHudActor, Repaint);
-            var before = CurrentGamepadContext();
-            bool contextChanged = _gamepadContext.HasValue && _gamepadContext.Value != before;
-            if (contextChanged)
-                _gamepadInput?.ResetNavigation();
-            _gamepadContext = before;
-            // A repeat from the previous actor or mouse-selected page must not
-            // move the new page. A fresh button edge remains fully usable.
-            if (contextChanged && input.IsRepeat)
-                return;
-            _hud.TakeGamepadInput(_session.Battle);
-            before = CurrentGamepadContext();
-            _hud.SendGamepadIntent(input);
-            var after = CurrentGamepadContext();
-            if (after != before)
-                _gamepadInput?.ResetNavigation();
-            _gamepadContext = after;
+            _hud.DispatchGamepadNavigation(_session.Battle, input, _gamepadInput);
             Repaint();
         }
     }

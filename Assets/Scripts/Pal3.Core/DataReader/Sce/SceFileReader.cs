@@ -28,10 +28,20 @@ namespace Pal3.Core.DataReader.Sce
 
             ushort numberOfBlocks = reader.ReadUInt16();
 
+            // The released pawnshop investment script omits the optional index descriptions.
+            bool compactIndexes = false;
+            if (numberOfBlocks > 0)
+            {
+                long start = reader.Position;
+                _ = reader.ReadUInt32();
+                compactIndexes = reader.ReadUInt32() == start + numberOfBlocks * 8;
+                reader.Seek(start, SeekOrigin.Begin);
+            }
+
             SceIndex[] indexes = new SceIndex[numberOfBlocks];
             for (int i = 0; i < numberOfBlocks; i++)
             {
-                indexes[i] = ReadSceIndex(reader, codepage);
+                indexes[i] = ReadSceIndex(reader, codepage, compactIndexes);
             }
 
             SceScriptBlock[] scriptBlocks = new SceScriptBlock[numberOfBlocks];
@@ -84,13 +94,13 @@ namespace Pal3.Core.DataReader.Sce
             };
         }
 
-        private static SceIndex ReadSceIndex(IBinaryReader reader, int codepage)
+        private static SceIndex ReadSceIndex(IBinaryReader reader, int codepage, bool compact)
         {
             return new SceIndex()
             {
                 Id = reader.ReadUInt32(),
                 Offset = reader.ReadUInt32(),
-                Description = reader.ReadString(64, codepage)
+                Description = compact ? string.Empty : reader.ReadString(64, codepage)
             };
         }
     }

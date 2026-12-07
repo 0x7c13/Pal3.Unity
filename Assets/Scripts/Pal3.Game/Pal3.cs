@@ -7,7 +7,6 @@ namespace Pal3.Game
 {
     using System;
     using System.Collections;
-    using System.Collections.Generic;
     using System.Linq;
     using System.Text;
     using Actor.Controllers;
@@ -55,23 +54,20 @@ namespace Pal3.Game
     using UI;
     using UnityEngine;
     using UnityEngine.EventSystems;
-    using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.Controls;
-    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.Rendering;
     using UnityEngine.UI;
     using UnityEngine.Video;
     using Video;
     using PostProcessManager = Effect.PostProcessing.PostProcessManager;
 
-    #if PAL3A
+#if PAL3A
     using GameSystems.Task;
-    #endif
+#endif
 
     /// <summary>
     /// Pal3 game model
     /// </summary>
-    public sealed class Pal3 : Singleton<Pal3>
+    public sealed partial class Pal3 : Singleton<Pal3>
     {
         // Camera
         [SerializeField] private UnityEngine.Camera mainCamera;
@@ -87,7 +83,6 @@ namespace Pal3.Game
         // Information
         [SerializeField] private CanvasGroup noteCanvasGroup;
         [SerializeField] private TextMeshProUGUI noteText;
-        [SerializeField] private TextMeshProUGUI taskInfoText;
         [SerializeField] private CanvasGroup miniMapCanvasGroup;
         [SerializeField] private Image miniMapImage;
 
@@ -116,26 +111,16 @@ namespace Pal3.Game
 
         // Main menu
         [SerializeField] private CanvasGroup mainMenuCanvasGroup;
-        [SerializeField] private GameObject menuButtonPrefab;
-        [SerializeField] private RectTransform backgroundTransform;
-        [SerializeField] private RectTransform contentTransform;
-        [SerializeField] private ScrollRect contentScrollRect;
+        [SerializeField] private TMP_FontAsset menuFont;
 
         // Touch control
         [SerializeField] private Canvas touchControlUI;
-        [SerializeField] private Button interactionButton;
-        [SerializeField] private Button multiFunctionButton;
-        [SerializeField] private Button mainMenuButton;
 
         // Event system
         [SerializeField] private EventSystem eventSystem;
 
         // Post-processing
         [SerializeField] private VolumeProfile postProcessProfile;
-
-        // Game logo
-        [SerializeField] private GameObject logoCanvas;
-        [SerializeField] private Image logoImage;
 
         // Global texture cache store
         private readonly ITextureCache _textureCache = new TextureCache();
@@ -170,6 +155,7 @@ namespace Pal3.Game
         private TouchControlUIManager _touchControlUIManager;
         private PlayerGamePlayManager _playerGamePlayManager;
         private TeamManager _teamManager;
+        private PlayerProgressManager _playerProgressManager;
         private HotelManager _hotelManager;
         private InformationManager _informationManager;
         private WorldMapManager _worldMapManager;
@@ -179,9 +165,11 @@ namespace Pal3.Game
         private SaveManager _saveManager;
         private RenderingSettingsManager _renderingSettingsManager;
         private BattleManager _battleManager;
+        private MiniGameHost _miniGameHost;
         private BattleCoordinator _battleCoordinator;
 
 #if PAL3 // PAL3 specific components
+        private GameSystems.Special.SceneChallengeManager _sceneChallenges;
         private AppraisalsMiniGame _appraisalsMiniGame;
         private SailingMiniGame _sailingMiniGame;
         private HideFightMiniGame _hideFightMiniGame;
@@ -189,14 +177,14 @@ namespace Pal3.Game
         private SkiMiniGame _skiMiniGame;
         private SwatAFlyMiniGame _swatAFlyMiniGame;
         private CaveExperienceMiniGame _caveExperienceMiniGame;
-        #elif PAL3A // PAL3A specific components
+#elif PAL3A // PAL3A specific components
         private GhostHuntingMiniGame _ghostHuntingMiniGame;
+        private Pal3ALegacyCommandExecutor _legacyCommandExecutor;
         private SkyboxEffectManager _skyboxEffects;
         private TaskManager _taskManager;
-        #endif
+#endif
 
         // Dev tools
-        private MazeSkipper _mazeSkipper;
         private MainMenu _mainMenu;
 
         private IDisposable[] _allDisposableServices;
@@ -253,16 +241,14 @@ namespace Pal3.Game
                 new InputManager(_inputActions)
             );
 
-            ServiceLocator.Instance.Register(_playerActorManager =
-                new PlayerActorManager()
-            );
-
             ServiceLocator.Instance.Register<IUserVariableStore<ushort, int>>(_userVariableManager =
                 new UserVariableManager()
             );
 
             ServiceLocator.Instance.Register(_scriptPatcher =
-                new PalScriptPatcher()
+                InventoryScriptPatcher.Load(new PalScriptPatcher(),
+                    System.IO.Path.Combine(Application.persistentDataPath, InventoryScriptPatcher.FileName),
+                    itemId => itemId > 0 && _gameResourceProvider.GetGameItemInfos().ContainsKey(itemId))
             );
 
             ServiceLocator.Instance.Register(_scriptManager =
@@ -272,9 +258,18 @@ namespace Pal3.Game
                     _scriptPatcher)
             );
 
+            ServiceLocator.Instance.Register(_playerActorManager =
+                new PlayerActorManager(_scriptManager)
+            );
+
             ServiceLocator.Instance.Register(_gameStateManager =
                 new GameStateManager(_inputManager, _scriptManager)
             );
+
+            _gameTimeProvider.PauseRequested = () => _mainMenu?.SuspendsScripts == true ||
+                _worldMapManager?.IsVisible() == true || _miniGameHost?.Current != null;
+            _scriptManager.SuspendUpdates = () => _gameStateManager.GetCurrentState() == GameState.Combat ||
+                _battleCoordinator?.IsWaitingForDestinationScene == true || _gameTimeProvider.IsPaused;
 
             ServiceLocator.Instance.Register(_sceneStateManager =
                 new SceneStateManager());
@@ -292,21 +287,20 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_tradingManager =
-                new TradingManager()
+                new TradingManager(_gameResourceProvider, _inventoryManager, () => _mainMenu)
             );
 
             ServiceLocator.Instance.Register(_teamManager =
                 new TeamManager(_playerActorManager, _sceneManager, _gameResourceProvider)
             );
 
-            ServiceLocator.Instance.Register(new PlayerProgressManager(_gameResourceProvider, _teamManager));
+            ServiceLocator.Instance.Register(_playerProgressManager =
+                new PlayerProgressManager(_gameResourceProvider, _teamManager, _inventoryManager));
+            _playerProgressManager.WeaponChanged += RefreshSceneWeapon;
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
-                new TouchControlUIManager(_sceneManager,
-                    touchControlUI,
-                    interactionButton,
-                    multiFunctionButton,
-                    mainMenuButton)
+                new TouchControlUIManager(_gameResourceProvider, _sceneManager,
+                    _gameStateManager, _playerActorManager, _playerProgressManager, touchControlUI)
             );
 
             ServiceLocator.Instance.Register(_favorManager =
@@ -318,7 +312,8 @@ namespace Pal3.Game
                     _gameStateManager,
                     _inputActions,
                     videoPlayerCanvas,
-                    videoPlayer)
+                    videoPlayer,
+                    _gameSettings.Progress.MarkMovie)
             );
 
             ServiceLocator.Instance.Register(_audioManager =
@@ -335,78 +330,159 @@ namespace Pal3.Game
                     captionImage)
             );
 
-            ServiceLocator.Instance.Register(_hotelManager =
-                new HotelManager(_userVariableManager,
-                    _scriptManager,
-                    _sceneManager)
-            );
-
             ServiceLocator.Instance.Register(_worldMapManager =
                 new WorldMapManager(eventSystem,
                     _gameStateManager,
                    _sceneManager,
                    _inputManager,
                    _scriptManager,
+                   _gameResourceProvider,
                    worldMapCanvasGroup,
                    worldMapRegionButtonPrefab,
                    worldMapBackground)
             );
 
+#if PAL3
+            Func<Texture2D> snowTextureSource = () => _gameResourceProvider.EffectResources.Texture("effect\\snow.tga");
+#elif PAL3A
+            Func<Texture2D> snowTextureSource = null;
+#endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings)
+                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings, snowTextureSource)
             );
 
             ServiceLocator.Instance.Register(_effectManager =
                 new EffectManager(_gameResourceProvider, _sceneManager)
             );
 
-            ServiceLocator.Instance.Register(_mazeSkipper =
-                new MazeSkipper(_userVariableManager, _sceneManager)
-            );
-
             ServiceLocator.Instance.Register(_renderingSettingsManager =
                 new RenderingSettingsManager(_gameSettings)
             );
 
-            #if UNITY_STANDALONE || UNITY_EDITOR
+#if UNITY_STANDALONE || UNITY_EDITOR
             ServiceLocator.Instance.Register(_cursorManager =
                 new CursorManager(_gameResourceProvider)
             );
-            #endif
+#endif
 
-            #if PAL3
+#if PAL3 || PAL3A
+            var miniGameContext = new MiniGames.MiniGameContext(new GameMiniGameEconomy(_inventoryManager),
+                new GameMiniGameParty(_teamManager, _playerProgressManager, _favorManager), new global::Pal3.MiniGames.MiniGameOptions());
+            miniGameContext.PlaySound = name => _audioManager.Execute(new PlaySfxCommand(name, 1));
+            miniGameContext.LoopSound = _audioManager.BeginMiniGameSound;
+            miniGameContext.Music = _audioManager.BeginMiniGameMusic;
+#if PAL3
+            miniGameContext.CaptureFlyBackground = () => MiniGames.MiniGameWorldSnapshot.Capture(mainCamera);
+            miniGameContext.EncampSeed = Scene.SceneObjects.NativeType17Random.Seed;
+            miniGameContext.EncampNext = Scene.SceneObjects.NativeType17Random.Next;
+            miniGameContext.EncampUiMilliseconds = () => unchecked((uint)Environment.TickCount);
+            miniGameContext.EncampSeedMilliseconds = miniGameContext.EncampUiMilliseconds;
+            miniGameContext.EncampActorEmissiveFactor = () =>
+            {
+                var scene = _sceneManager.GetCurrentScene() ?? throw new InvalidOperationException("Encampment requires its entry scene lighting.");
+                var info = scene.GetSceneInfo();
+                return info.LightMap != 1 || info.Is("m19", null) || info.Is("m20", null) || info.Is("m25", null) ? .7f : 0f;
+            };
+#elif PAL3A
+            miniGameContext.TaskCompleted = id => Execute(new TaskCompleteCommand(id));
+            miniGameContext.PrepareGhostNativeScene = PrepareGhostNativeScene;
+            miniGameContext.BeginGhostNativeFrame = BeginGhostNativeFrame;
+            miniGameContext.GhostNativeControlChanged = PublishGhostNativeControl;
+            miniGameContext.EndGhostNativeFrame = EndGhostNativeFrame;
+            miniGameContext.AllowGhostWorldReturn = () => _sceneManager.GetCurrentScene() != null &&
+                _gameStateManager.GetCurrentState() != GameState.Combat && _mainMenu?.IsInInitView != true;
+            miniGameContext.PrepareGhostCombatReturn = requester =>
+            {
+                if (requester == null || !requester.IsOpen || !ReferenceEquals(_miniGameHost?.Current, requester) ||
+                    !ReferenceEquals(_ghostNativeFrameScreen, requester) ||
+                    !ReferenceEquals(_ghostNativeFrameScene, _sceneManager.GetCurrentScene()) ||
+                    _gameStateManager.GetCurrentState() != GameState.Combat)
+                    return null;
+                var world = _ghostNativeFrameScene;
+                var scripts = _scriptManager;
+                var worldSource = _ghostNativeWorldScriptSource;
+                return _battleCoordinator?.CaptureNativeGhostBattleReturn(() =>
+                {
+                    // Battle retains the modern overworld allocation. Restore
+                    // only its SCE source; no CG normal-close reload or pool
+                    // reset may discard the real battle waiter/decoder.
+                    if (ReferenceEquals(_sceneManager.GetCurrentScene(), world) &&
+                        ReferenceEquals(_scriptManager, scripts))
+                        scripts.RestoreNativeFrameSceneSource(worldSource);
+                });
+            };
+            miniGameContext.ExecuteGhostNativeFrameCommand = ExecuteGhostNativeFrameCommand;
+            miniGameContext.GhostPlayerContactAllowed = requester =>
+                requester != null && requester.IsOpen && ReferenceEquals(_miniGameHost?.Current, requester) &&
+                _sceneManager.GetCurrentScene() != null && _gameStateManager.GetCurrentState() == GameState.UI &&
+                _scriptManager.NativeInteractions.IsContactClear;
+            miniGameContext.UpdateGhostInteractionRegistry = requester =>
+            {
+                if (requester != null && requester.IsOpen && ReferenceEquals(_miniGameHost?.Current, requester) &&
+                    _sceneManager.GetCurrentScene() != null && _gameStateManager.GetCurrentState() == GameState.UI)
+                    _scriptManager.NativeInteractions.Update();
+            };
+            miniGameContext.CaptureGhostPlayerEntryPose = requester =>
+            {
+                if (requester == null || _miniGameHost?.Current != requester || !requester.IsOpen)
+                    return default;
+                var scene = _sceneManager.GetCurrentScene();
+                if (scene == null)
+                    return default;
+                if (ReferenceEquals(_ghostNativeFrameScreen, requester) && ReferenceEquals(_ghostNativeFrameScene, scene))
+                    return CaptureGhostNativeFrameStart();
+                int current = _playerActorManager.GetPlayerActorId();
+                var entity = scene.GetActorGameEntity(current);
+                if (entity.IsNullOrDisposed())
+                    return default;
+                var poses = _playerActorManager.NativePoses;
+                var state = poses.Read(current);
+                float physicalYaw = -entity.Transform.EulerAngles.y;
+                if (!state.NativeYawDegrees.HasValue || Quaternion.Angle(entity.Transform.Rotation,
+                        Quaternion.Euler(0f, -state.NativeYawDegrees.Value, 0f)) > .001f)
+                    poses.SetNativeYaw(current, physicalYaw, compatible: true);
+                // True native Start40D3CF(0,true), not constructor/edit preview.
+                Execute(new ActorEnablePlayerControlCommand(0));
+                return poses.Read(0);
+            };
+#endif
+            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, menuFont, eventSystem, miniGameContext, _gameSettings.Progress);
+            ServiceLocator.Instance.Register(miniGames);
+#endif
+
+#if PAL3
             ServiceLocator.Instance.Register(_appraisalsMiniGame =
-                new AppraisalsMiniGame()
+                new AppraisalsMiniGame(miniGames, _userVariableManager)
             );
             ServiceLocator.Instance.Register(_sailingMiniGame =
-                new SailingMiniGame()
+                new SailingMiniGame(_gameResourceProvider, _sceneManager, _gameStateManager, _scriptManager,
+                    _playerActorManager, menuFont)
             );
             ServiceLocator.Instance.Register(_hideFightMiniGame =
                 new HideFightMiniGame(_userVariableManager)
             );
             ServiceLocator.Instance.Register(_encampMiniGame =
-                new EncampMiniGame()
+                new EncampMiniGame(miniGames)
             );
             ServiceLocator.Instance.Register(_skiMiniGame =
-                new SkiMiniGame(_scriptManager)
+                new SkiMiniGame(miniGames)
             );
             ServiceLocator.Instance.Register(_swatAFlyMiniGame =
-                new SwatAFlyMiniGame()
+                new SwatAFlyMiniGame(miniGames)
             );
             ServiceLocator.Instance.Register(_caveExperienceMiniGame =
                 new CaveExperienceMiniGame()
             );
-            #elif PAL3A
-            ServiceLocator.Instance.Register(new FortuneTellingMiniGame(_gameResourceProvider, _gameStateManager,
-                _userVariableManager, taskInfoText.font, eventSystem));
+#elif PAL3A
+            ServiceLocator.Instance.Register(new FortuneTellingMiniGame(miniGames, _userVariableManager));
             ServiceLocator.Instance.Register(_skyboxEffects = new SkyboxEffectManager(_gameResourceProvider, mainCamera.transform));
             ServiceLocator.Instance.Register(_ghostHuntingMiniGame =
-                new GhostHuntingMiniGame()
+                new GhostHuntingMiniGame(miniGames)
             );
             ServiceLocator.Instance.Register(_taskManager =
-                new TaskManager(_gameResourceProvider, taskInfoText)
+                new TaskManager(_gameResourceProvider)
             );
-            #endif
+#endif
 
             ServiceLocator.Instance.Register(_cameraManager =
                 new CameraManager(_inputActions,
@@ -415,8 +491,10 @@ namespace Pal3.Game
                     _playerActorManager,
                     mainCamera,
                     cameraEntity.Transform,
-                    touchControlUI,
-                    curtainImage)
+                    _touchControlUIManager,
+                    curtainImage,
+                    _scriptManager,
+                    _gameSettings)
             );
 
             ServiceLocator.Instance.Register(_playerGamePlayManager =
@@ -424,6 +502,7 @@ namespace Pal3.Game
                     _gameStateManager,
                     _playerActorManager,
                     _teamManager,
+                    _playerProgressManager,
                     _inputActions,
                     _sceneManager,
                     _cameraManager,
@@ -431,15 +510,11 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_minimapManager =
-                new MinimapManager(cameraEntity.Transform,
+                new MinimapManager(_gameResourceProvider, cameraEntity.Transform,
                     _sceneManager,
                     miniMapCanvasGroup,
                     miniMapImage,
-                    new MinimapTextureCreator(
-                        textureFactory,
-                        UITheme.MinimapObstacleColor,
-                        UITheme.MinimapWallColor,
-                        UITheme.MinimapFloorColor))
+                    new MinimapTextureCreator(textureFactory))
             );
 
             ServiceLocator.Instance.Register(_informationManager =
@@ -447,13 +522,15 @@ namespace Pal3.Game
                     fpsCounter,
                     noteCanvasGroup,
                     noteText,
-                    debugInfo)
+                    debugInfo,
+                    _gameResourceProvider)
             );
 
             ServiceLocator.Instance.Register(_dialogueManager =
                 new DialogueManager(_gameResourceProvider,
                     _gameStateManager,
                     _sceneManager,
+                    _scriptManager,
                     _inputManager,
                     eventSystem,
                     dialogueCanvasGroup,
@@ -468,10 +545,8 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_battleManager =
-                new BattleManager(_gameResourceProvider,
-                    _teamManager,
-                    _cameraManager,
-                    _sceneManager)
+                new BattleManager(_gameResourceProvider, _sceneManager, _audioManager, _gameSettings, _gameStateManager,
+                    new BattleProgress(_teamManager, _playerProgressManager, _inventoryManager, _favorManager))
             );
 
             ServiceLocator.Instance.Register(_battleCoordinator =
@@ -481,22 +556,28 @@ namespace Pal3.Game
                     _playerActorManager,
                     _audioManager,
                     _sceneManager,
-                    _gameStateManager)
+                    _gameStateManager,
+                    _scriptManager,
+                    () => _mainMenu?.IsOpen == true)
             );
+            _gameStateManager.HoldsCombatState = () => _battleCoordinator.HasActiveBattle;
 
             ServiceLocator.Instance.Register(_saveManager =
                 new SaveManager(_sceneManager,
+                    _gameResourceProvider,
+                    _gameStateManager,
                     _playerActorManager,
                     _teamManager,
                     _inventoryManager,
+                    _playerProgressManager,
                     _sceneStateManager,
                     _worldMapManager,
                     _userVariableManager,
                     _scriptManager,
                     _favorManager,
-                    #if PAL3A
+#if PAL3A
                     _taskManager,
-                    #endif
+#endif
                     _cameraManager,
                     _audioManager,
                     _postProcessManager)
@@ -510,15 +591,62 @@ namespace Pal3.Game
                     _userVariableManager,
                     _scriptManager,
                     _teamManager,
+                    _playerProgressManager,
+                    _inventoryManager,
+                    _gameResourceProvider,
                     _saveManager,
-                    _informationManager,
-                    _mazeSkipper,
                     mainMenuCanvasGroup,
-                    menuButtonPrefab,
-                    contentScrollRect,
-                    backgroundTransform,
-                    contentTransform,
+                    menuFont,
                     eventSystem)
+            );
+
+#if PAL3A
+            ServiceLocator.Instance.Register(_legacyCommandExecutor =
+                new Pal3ALegacyCommandExecutor(_gameResourceProvider, _sceneManager, _sceneStateManager, _mainMenu));
+            var titles = new GameSystems.Special.TitleAchievementManager(
+                GameSystems.Special.TitleAchievementRules.Parse(_gameResourceProvider.ReadBaseDataText(@"datascript\NameSys.txt")),
+                item => _inventoryManager.TryAdd(item, 1));
+            titles.TrackFieldEvents(_inventoryManager, _playerProgressManager, _playerGamePlayManager);
+            _battleManager.TrackTitleProgress(titles, _inventoryManager);
+            miniGameContext.GhostLevelWon = _gameSettings.Progress.RecordGhostWin;
+            miniGameContext.BeginGhostAllClear = () =>
+            {
+                long generation = titles.Generation;
+                return () =>
+                {
+                    if (titles.Generation != generation)
+                        return;
+                    titles.RecordEvent(27);
+                    Execute(new TaskCompleteCommand("041"));
+                };
+            };
+            ServiceLocator.Instance.Register(titles);
+#endif
+            ServiceLocator.Instance.Register(new GameSystems.Special.CraftingManager(_gameResourceProvider, _inventoryManager,
+                _playerProgressManager, _teamManager, _favorManager, () => _mainMenu));
+            ServiceLocator.Instance.Register(new GameSystems.Presentation.ScriptViewManager(_gameStateManager, _mainMenu, _worldMapManager, miniGames));
+
+#if PAL3
+            ServiceLocator.Instance.Register(_sceneChallenges = new GameSystems.Special.SceneChallengeManager(
+                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, CreateSceneChallengeHud(), _gameSettings.Progress));
+            ServiceLocator.Instance.Register(_mainMenu.TitleReplays = new TitleReplayManager(
+                _gameResourceProvider, _gameStateManager, _scriptManager, _sceneManager, _teamManager,
+                _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, menuFont, eventSystem));
+            ServiceLocator.Instance.Register(new GameSystems.Special.PawnshopManager(_gameResourceProvider, _inventoryManager,
+                _userVariableManager, () => _mainMenu));
+#endif
+
+            ServiceLocator.Instance.Register(_hotelManager =
+                new HotelManager(_userVariableManager,
+                    _scriptManager,
+                    _sceneManager,
+                    _gameResourceProvider,
+                    _inventoryManager,
+                    _teamManager,
+                    _playerProgressManager,
+                    _gameStateManager,
+                    _cameraManager,
+                    () => _mainMenu)
             );
 
             _allDisposableServices = ServiceLocator.Instance.GetAllRegisteredServices().OfType<IDisposable>().Distinct().ToArray();
@@ -526,7 +654,6 @@ namespace Pal3.Game
             DebugLogManager.Instance.OnLogWindowShown += OnDebugWindowShown;
             DebugLogManager.Instance.OnLogWindowHidden += OnDebugWindowHidden;
 
-            DebugLogConsole.AddCommand("state", "Get current game state in commands form.", PrintCurrentGameStateInCommandsForm);
             DebugLogConsole.AddCommand("info", "Get current game info.", PrintCurrentGameInfo);
 
             DisableInGameDebugConsoleButtonNavigation();
@@ -540,71 +667,10 @@ namespace Pal3.Game
 
             _mainMenu.ShowInitView();
 
-            // Show logo image.
-            logoImage.sprite = _gameResourceProvider.GetLogoSprite().NativeObject as Sprite;
-            logoImage.preserveAspect = true;
-            #if PAL3
-            logoImage.transform.localScale = new Vector3(0.85f, 0.85f, 1f);
-            #elif PAL3A
-            logoImage.transform.localScale = new Vector3(1.25f, 1.25f, 1f);
-            #endif
-            logoImage.enabled = true;
-
-            // Listen to input events to detect any key or touch press
-            // to hide the logo and show the main menu.
-            InputSystem.onEvent += OnInputEvent;
-
-            #if !UNITY_EDITOR
+#if !UNITY_EDITOR
             // Check latest version and notify if a newer version is found.
             StartCoroutine(CheckLatestVersionAndNotifyAsync());
-            #endif
-        }
-
-        private void OnInputEvent(InputEventPtr eventPtr, InputDevice device)
-        {
-            if (!eventPtr.IsA<StateEvent>() && !eventPtr.IsA<DeltaStateEvent>()) return;
-            
-            float buttonPressPoint = InputSystem.settings.defaultButtonPressPoint;
-
-            foreach (InputControl control in device.allControls)
-            {
-                if (control.synthetic || control.noisy) continue;
-
-                switch (control)
-                {
-                    case TouchControl:
-                        OnAnyKeyOrTouchTriggered();
-                        return;
-                    case ButtonControl buttonControl when
-                        buttonControl.ReadValueFromEvent(eventPtr, out var value) &&
-                        value >= buttonPressPoint:
-                        OnAnyKeyOrTouchTriggered();
-                        return;
-                }
-            }
-
-            return;
-
-            void OnAnyKeyOrTouchTriggered()
-            {
-                if (!Application.isPlaying) return;
-
-                InputSystem.onEvent -= OnInputEvent; // Only listen to the first touch event.
-                logoImage.sprite.texture.Destroy();
-                logoImage.sprite.Destroy();
-                logoImage.Destroy();
-                logoCanvas.Destroy();
-                StartCoroutine(ShowMainMenuAfterLogoAsync());
-            }
-        }
-
-        private IEnumerator ShowMainMenuAfterLogoAsync()
-        {
-            // Wait one frame to make sure the logo image is destroyed.
-            // Also make sure InputManager captures the active input device, so
-            // that the main menu can auto-select the first button if necessary.
-            yield return null;
-            _mainMenu.ShowMenu();
+#endif
         }
 
         private IEnumerator CheckLatestVersionAndNotifyAsync()
@@ -617,11 +683,11 @@ namespace Pal3.Game
                         CoreUtility.IsVersionGreater(latestVersion.Replace("v", "", StringComparison.OrdinalIgnoreCase), Application.version))
                     {
                         Execute(
-                            #if UNITY_IOS
+#if UNITY_IOS
                             new UIDisplayNoteCommand($"检测到新版本：{latestVersion}，请用TestFlight应用更新。")
-                            #else
+#else
                             new UIDisplayNoteCommand($"检测到新版本：{latestVersion}，请在讨论群内或者Github下载。")
-                            #endif
+#endif
                         );
                     }
                 });
@@ -636,11 +702,30 @@ namespace Pal3.Game
             _gameTimeProvider.Tick(deltaTime);
 
             GameState currentState = _gameStateManager.GetCurrentState();
+            _saveManager.TickPlayTime(deltaTime, ShouldAdvancePlayTime(currentState));
+#if PAL3
+            // Native underwater updates before script commands can enable or
+            // disable it, preserving the newly enabled frame's retained UV.
+            if (!_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene)
+                _postProcessManager.Update(_gameTimeProvider.DeltaTime);
+#endif
             if (currentState != GameState.VideoPlaying &&
                 currentState != GameState.Combat)
             {
-                _scriptManager.Update(deltaTime);
-                _dialogueManager.Update(deltaTime);
+                try
+                {
+                    _scriptManager.Update(_gameTimeProvider.DeltaTime);
+                }
+                catch (Exception exception)
+                {
+                    if (!_saveManager.TryRecoverFromSceneInitializationFailure(exception))
+                        throw;
+                    return;
+                }
+
+                currentState = _gameStateManager.GetCurrentState();
+                if (currentState is not (GameState.Combat or GameState.VideoPlaying) && !_mainMenu.IsServiceMenuOpen)
+                    _dialogueManager.Update(_gameTimeProvider.DeltaTime);
             }
 
             if (currentState == GameState.Combat)
@@ -648,17 +733,79 @@ namespace Pal3.Game
                 _battleManager.Update(deltaTime);
             }
 
-            _playerGamePlayManager.Update(deltaTime);
+#if PAL3A
+            TickScriptObjectMovements();
+#endif
+            _playerGamePlayManager.Update(_gameTimeProvider.DeltaTime);
+#if PAL3
+            TickScriptObjectMovements();
+#endif
+#if PAL3
+            _sceneChallenges.Update(_gameTimeProvider.DeltaTime);
+            _sailingMiniGame.Update(_gameTimeProvider.DeltaTime);
+#endif
             _informationManager.Update(deltaTime);
             _renderingSettingsManager.Update(deltaTime);
+            _touchControlUIManager.Update();
         }
+
+#if PAL3
+        private TextMeshProUGUI CreateSceneChallengeHud()
+        {
+            var text = Instantiate(debugInfo, debugInfo.transform.parent);
+            text.name = "Scene challenge status";
+            text.text = string.Empty;
+            text.font = menuFont;
+            text.fontSize = 24;
+            text.color = Color.white;
+            text.raycastTarget = false;
+            text.alignment = TextAlignmentOptions.Center;
+            text.rectTransform.anchorMin = text.rectTransform.anchorMax = new Vector2(.5f, 1);
+            text.rectTransform.pivot = new Vector2(.5f, 1);
+            text.rectTransform.anchoredPosition = new Vector2(0, -24);
+            text.rectTransform.sizeDelta = new Vector2(600, 48);
+            text.enabled = false;
+            return text;
+        }
+#endif
+
+        private void TickScriptObjectMovements()
+        {
+            if (!_gameTimeProvider.IsPaused &&
+                _gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.Cutscene)
+                _sceneManager.GetCurrentScene()?.TickScriptObjectMovements(_gameTimeProvider.DeltaTime);
+        }
+
+        private bool ShouldAdvancePlayTime(GameState currentState)
+        {
+            return PlayTimeTracker.ShouldCount(
+                currentState,
+                isDebugging: _gameStateManager.IsDebugging,
+                hasActiveScene: _sceneManager.GetCurrentScene() != null,
+                isInInitView: _mainMenu?.IsInInitView == true,
+                isMainMenuOpen: _mainMenu?.IsOpen == true || _mainMenu?.IsServiceMenuOpen == true,
+                isWorldMapVisible: _worldMapManager?.IsVisible() == true,
+                isRestoring: _saveManager.IsRestoring,
+                hasActiveMiniGame: _miniGameHost?.Current != null,
+                isWorldClockPaused: _gameTimeProvider.IsPaused);
+        }
+
+#if PAL3
+        private void OnGUI()
+        {
+            _playerGamePlayManager?.DrawFieldMonsterCounts();
+        }
+#endif
 
         /// <summary>
         /// Main game late update loop.
         /// </summary>
         private void LateUpdate()
         {
-            float deltaTime = Time.deltaTime;
+            _minimapManager?.RefreshObjectOwnership();
+            if (_gameTimeProvider.IsPaused)
+                return;
+            float deltaTime = _gameTimeProvider.DeltaTime;
 
             GameState currentState = _gameStateManager.GetCurrentState();
             if (currentState != GameState.VideoPlaying &&
@@ -667,9 +814,9 @@ namespace Pal3.Game
                 _cameraManager.LateUpdate(deltaTime);
                 _minimapManager.LateUpdate(deltaTime);
             }
-            #if PAL3A
+#if PAL3A
             _skyboxEffects.Update(deltaTime);
-            #endif
+#endif
         }
 
         private void OnGameSettingsChanged(string settingName)
@@ -684,26 +831,50 @@ namespace Pal3.Game
         /// <param name="command"></param>
         public void Execute(ICommand command)
         {
+#if PAL3A
+            if (command is ResetGameStateCommand or GameSwitchToMainMenuCommand)
+                _battleManager?.InvalidateTitleProgress();
+            if (_miniGameHost?.TryExecuteNativeGhostFrameCommand(command) == true)
+                return;
+#endif
             // Preprocess the command
+#if PAL3A
+            _commandPreprocessor.Process(command, CommandPlayerActorId());
+#elif PAL3
             _commandPreprocessor.Process(command, _playerActorManager.GetPlayerActorId());
+#endif
 
             // Dispatch and execute the command
             bool success = _commandDispatcher.TryDispatchAndExecute(command);
 
-            // Just a reminder for not implemented sce commands
-            // TODO: remove this after all sce commands are implemented
+            // Keep a diagnostic for commands whose executor failed to register.
             if (!success && Attribute.GetCustomAttribute(command.GetType(), typeof(SceCommandAttribute)) != null)
             {
                 EngineLogger.LogWarning($"No command executor found for sce command: {command.GetType().Name}");
             }
         }
 
+        private void RefreshSceneWeapon(int actorId)
+        {
+            _sceneManager.GetCurrentScene()?.GetActorGameEntity(actorId)?
+                .GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+        }
+
         private void OnDisable()
         {
+#if PAL3A
+            _battleManager?.InvalidateTitleProgress();
+#endif
+            if (_gameTimeProvider != null)
+                _gameTimeProvider.PauseRequested = null;
             try
             {
-                if (_toonCameraLighting != null) _toonCameraLighting.Detach();
-                if (_gameSettings != null) _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
+                if (_playerProgressManager != null)
+                    _playerProgressManager.WeaponChanged -= RefreshSceneWeapon;
+                if (_toonCameraLighting != null)
+                    _toonCameraLighting.Detach();
+                if (_gameSettings != null)
+                    _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
 
                 var console = DebugLogManager.Instance;
                 if (console != null)
@@ -763,16 +934,10 @@ namespace Pal3.Game
             }
         }
 
-        private void PrintCurrentGameStateInCommandsForm()
-        {
-            IList<ICommand> commands = _saveManager.ConvertCurrentGameStateToCommands(SaveLevel.Minimal);
-            string state = commands == null ? null : string.Join('\n', commands.Select(CommandExtensions.ToString).ToList());
-            EngineLogger.Log(state + '\n');
-        }
-
         private void PrintCurrentGameInfo()
         {
-            if (_sceneManager.GetCurrentScene() is not { } currentScene) return;
+            if (_sceneManager.GetCurrentScene() is not { } currentScene)
+                return;
 
             StringBuilder info = new();
 

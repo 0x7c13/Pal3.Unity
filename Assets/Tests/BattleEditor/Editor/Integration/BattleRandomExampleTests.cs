@@ -164,7 +164,7 @@ namespace Pal3.BattleEditor.Tests
             BattleScenario scenario = _builder.Create(new Random(871));
 #if PAL3
             scenario.Scene = "z39";
-#else
+#elif PAL3A
             scenario.Scene = "q09";
 #endif
             BattleSetup setup = _data.Capture(scenario);
@@ -226,14 +226,14 @@ namespace Pal3.BattleEditor.Tests
             {
 #if PAL3
                 Scene = "z01"
-#else
+#elif PAL3A
                 Scene = "m01a"
 #endif
             };
             Assert.That(BattleMusicResolver.Resolve(_data, scenario, diagnostics).ToUpperInvariant(),
 #if PAL3
                 Is.EqualTo("PI24"));
-#else
+#elif PAL3A
                 Is.EqualTo("P54"));
 #endif
             Assert.That(diagnostics, Is.Empty);
@@ -243,7 +243,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(diagnostics, Has.Count.EqualTo(1));
             diagnostics.Clear();
             scenario.Scene = "z39";
-#else
+#elif PAL3A
             scenario.Scene = "q09";
 #endif
             Assert.That(BattleMusicResolver.Resolve(_data, scenario, diagnostics), Is.Not.Empty);

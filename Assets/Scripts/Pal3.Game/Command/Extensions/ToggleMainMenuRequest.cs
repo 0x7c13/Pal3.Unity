@@ -10,6 +10,11 @@ namespace Pal3.Game.Command.Extensions
     [AvailableInConsole]
     public sealed class ToggleMainMenuRequest: ICommand
     {
+        public int? ActorId
+        {
+            get; set;
+        }
+
         public ToggleMainMenuRequest() {}
     }
 }

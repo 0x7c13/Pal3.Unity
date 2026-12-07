@@ -40,9 +40,10 @@ namespace Pal3.Game.GamePlay
         ICommandExecutor<ActorEnablePlayerControlCommand>,
         ICommandExecutor<ActorSetTilePositionCommand>,
         ICommandExecutor<PlayerEnableInputCommand>,
-        #if PAL3
+        ICommandExecutor<GameStateChangedNotification>,
+#if PAL3
         ICommandExecutor<LongKuiSwitchModeCommand>,
-        #endif
+#endif
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ScenePostLoadingNotification>,
         ICommandExecutor<PlayerActorLookAtSceneObjectCommand>,
@@ -52,6 +53,7 @@ namespace Pal3.Game.GamePlay
         private readonly GameStateManager _gameStateManager;
         private readonly PlayerActorManager _playerActorManager;
         private readonly TeamManager _teamManager;
+        private readonly PlayerProgressManager _progress;
         private readonly PlayerInputActions _inputActions;
         private readonly SceneManager _sceneManager;
         private readonly CameraManager _cameraManager;
@@ -64,9 +66,12 @@ namespace Pal3.Game.GamePlay
 
         private string _lastKnownPlayerActorAction = string.Empty;
 
-        #if PAL3
+#if PAL3
         private int _longKuiLastKnownMode = 0;
-        #endif
+#endif
+
+        // Jump/climb ownership is narrower than the interaction-script epoch.
+        private int _specialActionGeneration;
 
         private GameActor _playerActor;
         private IGameEntity _playerActorGameEntity;
@@ -78,12 +83,13 @@ namespace Pal3.Game.GamePlay
         private readonly List<(ScnSceneInfo sceneInfo,
             int actorNavIndex,
             Vector2Int actorTilePosition,
-            Vector3 actorFacing)> _playerActorLastKnownSceneState = new ();
+            Vector3 actorFacing)> _playerActorLastKnownSceneState = new();
 
         public PlayerGamePlayManager(GameResourceProvider resourceProvider,
             GameStateManager gameStateManager,
             PlayerActorManager playerActorManager,
             TeamManager teamManager,
+            PlayerProgressManager progress,
             PlayerInputActions inputActions,
             SceneManager sceneManager,
             CameraManager cameraManager,
@@ -93,6 +99,7 @@ namespace Pal3.Game.GamePlay
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
+            _progress = Requires.IsNotNull(progress, nameof(progress));
             _inputActions = Requires.IsNotNull(inputActions, nameof(inputActions));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _cameraManager = Requires.IsNotNull(cameraManager, nameof(cameraManager));
@@ -112,6 +119,11 @@ namespace Pal3.Game.GamePlay
 
         public void Dispose()
         {
+            _interactionGeneration++;
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
+            ResetFieldItemPresentation();
             _inputActions.Gameplay.OnTap.performed -= OnTapPerformed;
             _inputActions.Gameplay.OnMove.performed -= OnMovePerformed;
             _inputActions.Gameplay.OnDoubleTap.performed -= OnDoubleTapPerformed;
@@ -125,22 +137,52 @@ namespace Pal3.Game.GamePlay
 
         public void Update(float deltaTime)
         {
-            if (_playerActorGameEntity.IsNullOrDisposed()) return;
+            if (_playerActorGameEntity.IsNullOrDisposed())
+                return;
+
+            GameState state = _gameStateManager.GetCurrentState();
+            if (state is GameState.Gameplay or GameState.Cutscene)
+                _progress.UpdateFieldExperienceBoost(deltaTime);
 
             bool isPlayerInControl = false;
 
-            if (_gameStateManager.GetCurrentState() == GameState.Gameplay &&
+            if (state == GameState.Gameplay &&
                 _playerActorManager.IsPlayerInputEnabled() &&
-                _playerActorManager.IsPlayerActorControlEnabled())
+                (_playerActorManager.IsPlayerActorControlEnabled() || IsApproachingSavingPoint))
             {
-                isPlayerInControl = true;
-                ReadInputAndMovePlayerIfNeeded(deltaTime);
+                isPlayerInControl = !IsApproachingSavingPoint;
+                if (isPlayerInControl)
+                {
+#if PAL3A
+                    UpdateNativeInteractionOwners();
+#endif
+                    ReadInputAndMovePlayerIfNeeded(deltaTime);
+                }
+                if (!IsTitleReplay)
+                    UpdateFieldMonsters(deltaTime);
+            }
+            else
+            {
+                StandDownFieldMonsters(overworldHidden: state == GameState.Combat);
             }
 
             bool shouldUpdatePlayerActorMovementSfx = false;
 
             Vector3 position = _playerActorGameEntity.Transform.Position;
             int layerIndex = _playerActorMovementController.GetCurrentLayerIndex();
+
+            if (_gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.Cutscene &&
+                _sceneManager.GetCurrentScene()?.GetTilemap() is { } tilemap &&
+                layerIndex >= 0 && layerIndex < tilemap.GetLayerCount())
+            {
+                var floor = tilemap.TryGetTile(position, layerIndex, out var tile) ? tile.FloorType : FloorType.Default;
+                float traveled = _playerActorManager.LastKnownLayerIndex == layerIndex &&
+                    _playerActorManager.LastKnownPosition is { } lastPosition && !_isTilePositionPendingNotify
+                    ? Vector3.Distance(lastPosition, position) * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit
+                    : 0f;
+                if (_progress.UpdateFieldPoison((PlayerActorId)_playerActor.Id, floor, deltaTime, traveled))
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(_playerActor.Id)}中毒"));
+            }
 
             if (!(position == _playerActorManager.LastKnownPosition &&
                   layerIndex == _playerActorManager.LastKnownLayerIndex))
@@ -152,12 +194,13 @@ namespace Pal3.Game.GamePlay
                 {
                     shouldUpdatePlayerActorMovementSfx = true;
                     _playerActorManager.LastKnownTilePosition = tilePosition;
+                    _isTilePositionPendingNotify = false;
                     PlayerActorTilePositionChanged(layerIndex, tilePosition, !isPlayerInControl);
                 }
                 else if (_isTilePositionPendingNotify)
                 {
-                    PlayerActorTilePositionChanged(layerIndex, tilePosition, !isPlayerInControl);
                     _isTilePositionPendingNotify = false;
+                    PlayerActorTilePositionChanged(layerIndex, tilePosition, !isPlayerInControl);
                 }
             }
 
@@ -187,7 +230,23 @@ namespace Pal3.Game.GamePlay
 
         private void MovementCanceled(InputAction.CallbackContext _)
         {
-            _playerActorActionController.PerformAction(ActorActionType.Stand);
+            // Removing an on-screen device can cancel input after scene actors have been disabled.
+            if (IsApproachingSavingPoint ||
+                _gameStateManager.GetCurrentState() != GameState.Gameplay ||
+                !_playerActorManager.IsPlayerActorControlEnabled() ||
+                !_playerActorManager.IsPlayerInputEnabled() ||
+                _playerActor is not { IsActive: true } ||
+                _playerActorGameEntity.IsNullOrDisposed() ||
+                _playerActorActionController == null ||
+                !_playerActorActionController.isActiveAndEnabled)
+                return;
+
+            string action = _playerActorActionController.GetCurrentAction();
+            if (string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Walk], StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Run], StringComparison.OrdinalIgnoreCase))
+            {
+                _playerActorActionController.PerformAction(ActorActionType.Stand);
+            }
         }
 
         private void OnTapPerformed(InputAction.CallbackContext _)
@@ -262,6 +321,8 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ActorEnablePlayerControlCommand command)
         {
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
             // Check if actor is player actor.
             if (!Enum.IsDefined(typeof(PlayerActorId), command.ActorId))
             {
@@ -269,6 +330,18 @@ namespace Pal3.Game.GamePlay
                                $"{command.ActorId} since actor is not a player actor");
                 return;
             }
+
+            // Native initialization scripts can select the protagonist before loading their scene.
+            // PlayerActorManager keeps that selection; bind the entity after ScenePostLoadingNotification.
+            if (_sceneManager.GetCurrentScene() == null)
+                return;
+
+#if PAL3A
+            if (command.CopiesNativePose())
+                _specialActionGeneration++;
+#elif PAL3
+            _specialActionGeneration++;
+#endif
 
             // Stop & dispose current player actor movement sfx
             if (!_playerActorGameEntity.IsNullOrDisposed())
@@ -307,13 +380,13 @@ namespace Pal3.Game.GamePlay
             _playerActorActionController = _playerActorGameEntity.GetComponent<ActorActionController>();
             _playerActorMovementController = _playerActorGameEntity.GetComponent<ActorMovementController>();
 
-            #if PAL3
+#if PAL3
             // LongKui should stay blue form when player control is enabled
             if (command.ActorId == (int)PlayerActorId.LongKui)
             {
                 Pal3.Instance.Execute(new LongKuiSwitchModeCommand(0));
             }
-            #endif
+#endif
 
             // Just to make sure the new actor is activated
             if (!_playerActorController.IsActive)
@@ -352,10 +425,24 @@ namespace Pal3.Game.GamePlay
             }
         }
 
+        public void Execute(GameStateChangedNotification command)
+        {
+            if (command.NewState != GameState.Gameplay)
+            {
+                CancelNpcPointerApproach();
+                CancelSavingPointApproach();
+            }
+            if (command.NewState != GameState.Gameplay)
+                StandDownFieldMonsters(overworldHidden: command.NewState == GameState.Combat);
+        }
+
         public void Execute(PlayerEnableInputCommand command)
         {
             if (command.Enable == 0)
             {
+                CancelNpcPointerApproach();
+                CancelSavingPointApproach();
+                StandDownFieldMonsters(overworldHidden: _gameStateManager.GetCurrentState() == GameState.Combat);
                 if (_playerActorMovementController != null)
                 {
                     _playerActorMovementController.CancelMovement();
@@ -386,27 +473,32 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
-            if (_sceneManager.GetCurrentScene() is not { } currentScene) return;
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
+            ResetFieldItemPresentation();
+            if (_sceneManager.GetCurrentScene() is not { } currentScene)
+                return;
 
-            // Stop current player actor movement sfx
-            if (!_playerActorGameEntity.IsNullOrDisposed())
+            ResetAndDisposeJumpIndicators();
+            _currentMovementSfxAudioName = string.Empty;
+
+            // A failed post-load listener may leave the old player binding in place.
+            if (_playerActor == null || _playerActorGameEntity.IsNullOrDisposed() ||
+                !ReferenceEquals(currentScene.GetActorGameEntity(_playerActor.Id), _playerActorGameEntity) ||
+                _playerActorGameEntity.GetComponent<ActorMovementController>() is not { } movement)
             {
-                _currentMovementSfxAudioName = string.Empty;
-                Pal3.Instance.Execute(new StopSfxPlayingAtGameEntityRequest(_playerActorGameEntity,
-                        AudioConstants.PlayerActorMovementSfxAudioSourceName,
-                        disposeSource: true));
+                return;
             }
 
-            // Remove game play indicators
-            ResetAndDisposeJumpIndicators();
+            Pal3.Instance.Execute(new StopSfxPlayingAtGameEntityRequest(_playerActorGameEntity,
+                AudioConstants.PlayerActorMovementSfxAudioSourceName, disposeSource: true));
 
             _playerActorLastKnownSceneState.Add((
                 currentScene.GetSceneInfo(),
-                _playerActorMovementController.GetCurrentLayerIndex(),
-                _playerActorMovementController.GetTilePosition(),
-                !_playerActorGameEntity.IsNullOrDisposed()
-                    ? _playerActorGameEntity.Transform.Forward
-                    : Vector3.forward));
+                movement.GetCurrentLayerIndex(),
+                movement.GetTilePosition(),
+                _playerActorGameEntity.Transform.Forward));
 
             if (_playerActorLastKnownSceneState.Count > LAST_KNOWN_SCENE_STATE_LIST_MAX_LENGTH)
             {
@@ -435,7 +527,11 @@ namespace Pal3.Game.GamePlay
 
             if (_playerActorManager.IsPlayerActorControlEnabled())
             {
+#if PAL3A
+                Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(playerActorId));
+#elif PAL3
                 Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(playerActorId));
+#endif
             }
 
             if (_playerActorManager.IsPlayerInputEnabled())
@@ -443,15 +539,19 @@ namespace Pal3.Game.GamePlay
                 Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
             }
 
-            #if PAL3
+#if PAL3
             Pal3.Instance.Execute(new LongKuiSwitchModeCommand(_longKuiLastKnownMode));
-            #endif
+#endif
 
             _isTilePositionPendingNotify = true;
         }
 
         public void Execute(ResetGameStateCommand command)
         {
+            _specialActionGeneration++;
+            CancelNpcPointerApproach();
+            CancelSavingPointApproach();
+            ResetFieldItemPresentation();
             _interactionGeneration++;
             ResetAndDisposeJumpIndicators();
 
@@ -463,9 +563,9 @@ namespace Pal3.Game.GamePlay
             _lastKnownPlayerActorAction = string.Empty;
             _isTilePositionPendingNotify = false;
 
-            #if PAL3
+#if PAL3
             _longKuiLastKnownMode = 0;
-            #endif
+#endif
 
             _playerActor = null;
             _playerActorGameEntity = null;
@@ -474,11 +574,11 @@ namespace Pal3.Game.GamePlay
             _playerActorMovementController = null;
         }
 
-        #if PAL3
+#if PAL3
         public void Execute(LongKuiSwitchModeCommand command)
         {
             _longKuiLastKnownMode = command.Mode;
         }
-        #endif
+#endif
     }
 }

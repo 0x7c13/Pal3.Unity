@@ -7,6 +7,7 @@ namespace Pal3.Game.Actor.Controllers
 {
     using System;
     using Command;
+    using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.DataReader.Cpk;
@@ -26,12 +27,15 @@ namespace Pal3.Game.Actor.Controllers
     using Color = Core.Primitives.Color;
 
     public sealed class SkeletalAnimationActorActionController : ActorActionController,
+        ICommandExecutor<ActorAutoStandCommand>,
         ICommandExecutor<ActorStopActionCommand>
     {
         private GameResourceProvider _resourceProvider;
         private IMaterialManager _materialManager;
         private ActorBase _actor;
         private Color _tintColor;
+        private bool _autoStand;
+        private WaitUntilCanceled _actionWaiter;
 
         private SkeletalModelRenderer _skeletalModelRenderer;
 
@@ -64,13 +68,14 @@ namespace Pal3.Game.Actor.Controllers
             ActorBase actor,
             bool hasColliderAndRigidBody,
             bool isDropShadowEnabled,
-            Color tintColor)
+            Color tintColor, bool autoStand)
         {
             base.Init(resourceProvider, actor, hasColliderAndRigidBody, isDropShadowEnabled);
 
             _resourceProvider = resourceProvider;
             _actor = actor;
             _tintColor = tintColor;
+            _autoStand = autoStand;
             _materialManager = resourceProvider.GetMaterialManager();
         }
 
@@ -124,13 +129,26 @@ namespace Pal3.Game.Actor.Controllers
                 textureProvider,
                 _tintColor);
 
-            _skeletalModelRenderer.StartAnimation(movFile, loopCount);
+            ApplyTextureOverride();
+            _skeletalModelRenderer.SetOpacity(Opacity);
 
             _rendererBounds = _skeletalModelRenderer.GetRendererBounds();
             _meshBounds = _skeletalModelRenderer.GetMeshBounds();
 
             base.PerformAction(actionName, overwrite, loopCount, waiter);
+            _actionWaiter = waiter;
+            _skeletalModelRenderer.StartAnimation(movFile, loopCount, OnAnimationFinished);
         }
+
+        private void OnAnimationFinished()
+        {
+            _actionWaiter?.CancelWait();
+            _actionWaiter = null;
+            if (_autoStand && !_skeletalModelRenderer.IsActionInHoldState)
+                PerformAction(_actor.GetIdleAction(), overwrite: true);
+        }
+
+        protected override void ApplyModelOpacity(float opacity) => _skeletalModelRenderer?.SetOpacity(opacity);
 
         public override void PauseAnimation()
         {
@@ -164,6 +182,8 @@ namespace Pal3.Game.Actor.Controllers
 
         internal override void DisposeCurrentAction()
         {
+            _actionWaiter?.CancelWait();
+            _actionWaiter = null;
             if (_skeletalModelRenderer != null)
             {
                 _skeletalModelRenderer.Dispose();
@@ -177,13 +197,32 @@ namespace Pal3.Game.Actor.Controllers
             base.DeActivate();
         }
 
+        protected override void ApplyModelTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel) =>
+            _skeletalModelRenderer?.ChangeTexture(texturePath, texture);
+
+        public void Execute(ActorAutoStandCommand command)
+        {
+            if (command.ActorId == _actor.Id)
+                _autoStand = command.AutoStand != 0;
+        }
+
         public void Execute(ActorStopActionCommand command)
         {
             if (command.ActorId != _actor.Id ||
                 _skeletalModelRenderer == null ||
                 !_skeletalModelRenderer.IsInitialized) return;
 
-            PerformAction(_actor.GetIdleAction());
+            if (_skeletalModelRenderer.IsActionInHoldState)
+            {
+                _actionWaiter?.CancelWait();
+                _actionWaiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_actionWaiter));
+                _skeletalModelRenderer.ResumeAction(OnAnimationFinished);
+            }
+            else
+            {
+                PerformAction(_actor.GetIdleAction(), overwrite: true);
+            }
         }
     }
 }

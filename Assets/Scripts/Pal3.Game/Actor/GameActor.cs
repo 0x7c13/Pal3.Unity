@@ -10,6 +10,7 @@ namespace Pal3.Game.Actor
     using Core.DataReader.Scn;
     using Data;
     using Engine.Extensions;
+    using GameSystems.Team;
 
     public sealed class GameActor : ActorBase
     {
@@ -25,10 +26,26 @@ namespace Pal3.Game.Actor
         private uint? _overwrittenScriptId;
         private uint? _overwrittenMoveSpeed;
 
-        public GameActor(GameResourceProvider resourceProvider, ScnNpcInfo npcInfo) :
+        private readonly PlayerProgressManager _progress;
+
+        public GameActor(GameResourceProvider resourceProvider, ScnNpcInfo npcInfo, PlayerProgressManager progress = null) :
             base(resourceProvider, npcInfo.Id, npcInfo.Name)
         {
             Info = npcInfo;
+            _progress = progress;
+        }
+
+        public override (string Model, string Texture) GetWeaponPresentation()
+        {
+#if PAL3A
+            if (string.Equals(Name, ActorConstants.NanGongHuangWolfModeActorName, System.StringComparison.OrdinalIgnoreCase))
+                return base.GetWeaponPresentation();
+#endif
+
+            if (_progress == null || !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)Id))
+                return base.GetWeaponPresentation();
+
+            return _progress.GetWeaponPresentation(Id);
         }
 
         public uint GetScriptId()

@@ -6,6 +6,16 @@
 namespace Pal3.Game.Effect
 {
     using System;
+#if PAL3A
+    using System.Collections;
+    using Core.Contract.Enums;
+    using Core.DataReader.Data;
+    using Engine.Core.Implementation;
+    using Engine.Logging;
+    using Engine.Services;
+    using Runtime;
+    using UnityEngine;
+#endif
     using Actor;
     using Actor.Controllers;
     using Command;
@@ -27,6 +37,11 @@ namespace Pal3.Game.Effect
         ICommandExecutor<EffectAttachToActorCommand>,
         ICommandExecutor<EffectSetPositionCommand>,
         ICommandExecutor<EffectPlayCommand>,
+#if PAL3A
+        ICommandExecutor<NanGongHuangEnableTransformEffectCommand>,
+        ICommandExecutor<NanGongHuangDisableTransformEffectCommand>,
+        ICommandExecutor<ScenePostLoadingNotification>,
+#endif
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -34,6 +49,9 @@ namespace Pal3.Game.Effect
         private readonly SceneManager _sceneManager;
 #if PAL3A
         private EffectAttachToActorCommand _attachedActor;
+        private readonly GameResourceProvider _resources;
+        private SparNode _transformAura;
+        private bool _transformAuraEnabled;
 #endif
         private Vector3 _originalPosition;
 
@@ -44,6 +62,9 @@ namespace Pal3.Game.Effect
             SceneManager sceneManager)
         {
             _effects = Requires.IsNotNull(resourceProvider, nameof(resourceProvider)).Effects;
+#if PAL3A
+            _resources = resourceProvider;
+#endif
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
 
             _effectLinkerFile = resourceProvider.GetGameResourceFile<EffectLinkerFile>(
@@ -60,13 +81,8 @@ namespace Pal3.Game.Effect
 
         public void Execute(EffectPreLoadCommand command)
         {
-            // In PAL3A, PreLoad command is always issued right before the effect is played.
-            // So it is pointless to pre-load the effect here for PAL3A.
-            // Even with a waiter, we need to make sure waiter's current execution mode is set
-            // to synchronous otherwise the effect will be played before the pre-load is finished.
-#if PAL3
+            // Playback also loads on demand if asynchronous preloading has not completed.
             Pal3.Instance.StartCoroutine(_effects.PreloadAsync(command.EffectGroupId));
-#endif
         }
 
         public void Execute(EffectPlayCommand command)
@@ -85,6 +101,88 @@ namespace Pal3.Game.Effect
         }
 
 #if PAL3A
+        public void Execute(NanGongHuangEnableTransformEffectCommand command)
+        {
+            _transformAuraEnabled = true;
+            StartTransformAura();
+        }
+
+        public void Execute(NanGongHuangDisableTransformEffectCommand command)
+        {
+            _transformAuraEnabled = false;
+            StopTransformAura();
+        }
+
+        public void Execute(ScenePostLoadingNotification notification)
+        {
+            if (_transformAuraEnabled)
+                StartTransformAura();
+        }
+
+        private void StartTransformAura()
+        {
+            const string path = "effect\\spar\\abc.par";
+            GameScene scene = _sceneManager.GetCurrentScene();
+            int id = (int)PlayerActorId.NanGongHuang;
+            if (_transformAura != null || scene?.GetActorGameEntity(id) is not { } actor ||
+                !_resources.FileExists(EffectResources.Normalize(path)))
+                return;
+
+            var root = new GameObject("Nangong Huang transformation aura") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var definition = new EffectDefinition { ParticleFileName = path, InitSize = 1, InitColor = uint.MaxValue };
+                _transformAura = new SparNode(root, definition, Array.Empty<EffectTask>(), Vector3.zero, 0,
+                    _resources.EffectResources, 1, standalone: true);
+                _effects.TrackSceneEffect(new GameEntity(root));
+                Pal3.Instance.StartCoroutine(UpdateTransformAura(scene, actor, id, root, _transformAura));
+            }
+            catch (Exception exception)
+            {
+                UnityEngine.Object.Destroy(root);
+                EngineLogger.LogWarning($"Unable to start the transformation aura: {exception.Message}");
+            }
+        }
+
+        private IEnumerator UpdateTransformAura(GameScene scene, Engine.Core.Abstraction.IGameEntity actor,
+            int actorId, GameObject root, SparNode aura)
+        {
+            float time = 0f;
+            UnityEngine.Camera camera = UnityEngine.Camera.main;
+            while (ReferenceEquals(_transformAura, aura) && !actor.IsNullOrDisposed())
+            {
+                if (GameTimeProvider.Instance.IsPaused)
+                {
+                    yield return null;
+                    continue;
+                }
+
+                GameActor model = scene.GetActor(actorId);
+                bool visible = model.IsActive && !_sceneManager.IsDisposing &&
+                    !_sceneManager.IsOverworldSuspendedForBattle;
+                if (root.activeSelf != visible)
+                    root.SetActive(visible);
+                if (visible)
+                {
+                    float delta = GameTimeProvider.Instance.DeltaTime;
+                    time += delta;
+                    float height = string.Equals(model.Name, ActorConstants.NanGongHuangWolfModeActorName,
+                        StringComparison.OrdinalIgnoreCase) ? 80f : 62f;
+                    root.transform.position = actor.Transform.Position + Vector3.up * height.ToUnityDistance();
+                    aura.Step(time, delta);
+                    aura.Render(camera);
+                }
+
+                yield return null;
+            }
+        }
+
+        private void StopTransformAura()
+        {
+            _transformAura?.Dispose();
+            _transformAura = null;
+        }
+
         private void HandleNanGongHuangTransformEffect(EffectAttachToActorCommand effectAttachToActorCommand,
             EffectPlayCommand effectPlayCommand,
             GameScene currentScene)
@@ -149,12 +247,19 @@ namespace Pal3.Game.Effect
 
         public void Execute(SceneLeavingCurrentSceneNotification command) => ClearSceneEffects();
 
-        public void Execute(ResetGameStateCommand command) => ClearSceneEffects();
+        public void Execute(ResetGameStateCommand command)
+        {
+#if PAL3A
+            _transformAuraEnabled = false;
+#endif
+            ClearSceneEffects();
+        }
 
         private void ClearSceneEffects()
         {
 #if PAL3A
             _attachedActor = null;
+            StopTransformAura();
 #endif
             _originalPosition = Vector3.zero;
             _effects.ClearPlayedEffects();

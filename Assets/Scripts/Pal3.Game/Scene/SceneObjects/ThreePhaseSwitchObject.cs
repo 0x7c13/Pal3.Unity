@@ -20,14 +20,13 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
-    using Engine.Services;
     using State;
 
     using Color = Core.Primitives.Color;
     using Quaternion = UnityEngine.Quaternion;
 
     [ScnSceneObject(SceneObjectType.ThreePhaseSwitch)]
-    public sealed class ThreePhaseSwitchObject : SceneObject,
+    public sealed partial class ThreePhaseSwitchObject : NativeThreePhaseObject,
         ICommandExecutor<ThreePhaseSwitchStateChangedNotification>
     {
         private const float MAX_INTERACTION_DISTANCE = 3f;
@@ -36,57 +35,49 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private SceneObjectMeshCollider _meshCollider;
 
-        private readonly SceneStateManager _sceneStateManager;
-
         // State is either -1, 0 or 1 (0 is the default state)
         // -1 means the switch is in the left position
         // 1 means the switch is in the right position
         private int _previousState;
         private int _currentState;
 
+        private int RotationDirection => ObjectInfo.Parameters[3] < 0 ? -1 : 1;
+
         public ThreePhaseSwitchObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
-            _sceneStateManager = ServiceLocator.Instance.Get<SceneStateManager>();
+            _currentState = objectInfo.Parameters[1];
+        }
+
+        internal void RestorePhase(SceneObjectStateOverride state)
+        {
+            _previousState = state?.ThreePhaseSwitchPreviousState ?? 0;
+            _currentState = state?.ThreePhaseSwitchCurrentState ?? ObjectInfo.Parameters[1];
         }
 
         public override bool IsDirectlyInteractable(float distance)
         {
+            if (IsNativeThreePhase)
+                return IsActivated && ObjectInfo.Times != 0 && NativeInteractionState == 0;
             return IsActivated &&
                    distance < MAX_INTERACTION_DISTANCE &&
                    ObjectInfo is {Times: > 0};
         }
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() => !IsNativeThreePhase;
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
+            if (IsNativeThreePhase)
+                return sceneObjectGameEntity;
+
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
-            if (_sceneStateManager.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName,
-                    ObjectInfo.Id, out SceneObjectStateOverride stateOverride))
-            {
-                if (stateOverride.ThreePhaseSwitchPreviousState.HasValue)
-                {
-                    _previousState = stateOverride.ThreePhaseSwitchPreviousState.Value;
-                }
-                if (stateOverride.ThreePhaseSwitchCurrentState.HasValue)
-                {
-                    _currentState = stateOverride.ThreePhaseSwitchCurrentState.Value;
-                }
-            }
-            else
-            {
-                _previousState = 0;
-                _currentState = ObjectInfo.Parameters[1];
-            }
-
-            var direction = ObjectInfo.Parameters[3] == -1 ? -1 : 1;
             sceneObjectGameEntity.Transform.Rotation *=
-                Quaternion.Euler(0, 0, SWITCH_ROTAION_ANGLE * -_currentState * direction);
+                Quaternion.Euler(0, 0, SWITCH_ROTAION_ANGLE * -_currentState * RotationDirection);
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
 
@@ -95,6 +86,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            if (IsNativeThreePhase)
+            {
+                EnqueueNativeThreePhaseInteraction(ctx);
+                yield break;
+            }
             if (ctx.StartedByPlayer && ctx.InitObjectId == ObjectInfo.Id)
             {
                 Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
@@ -122,8 +118,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
             ITransform objectTransform = GetGameEntity().Transform;
             Quaternion rotation = objectTransform.Rotation;
-            int direction = (_currentState - _previousState) * (ObjectInfo.Parameters[3] == -1 ? -1 : 1);
-            Quaternion targetRotation = rotation * Quaternion.Euler(0, 0, SWITCH_ROTAION_ANGLE * -direction);
+            int phaseChange = _currentState - _previousState;
+            Quaternion targetRotation = rotation * Quaternion.Euler(0, 0, SWITCH_ROTAION_ANGLE * -phaseChange * RotationDirection);
 
             yield return objectTransform.RotateAsync(targetRotation, SWITCH_ANIMATION_DURATION, AnimationCurveType.Sine);
 
@@ -134,6 +130,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public void Execute(ThreePhaseSwitchStateChangedNotification notification)
         {
+            if (IsNativeThreePhase)
+                return;
             if (notification.ObjectId == ObjectInfo.Id) return; // Ignore self
 
             if (_previousState != notification.PreviousState ||

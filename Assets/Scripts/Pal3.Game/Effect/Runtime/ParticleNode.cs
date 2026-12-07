@@ -14,9 +14,10 @@ namespace Pal3.Game.Effect.Runtime
 
     // sgpar's sampled curves and drag do not match Shuriken modules exactly.
     // Simulate those semantics in C#, and use the native particle renderer.
-    // This is PAL3's CEffgbParticle -> ParticleEffect/particle.cpp path, not
-    // gbengine9/physics/gbparteffect.cpp: the combat implementation scales both
-    // scope and displacement and forces ONE/ONE blending regardless of BlendMode.
+    // Combat follows PAL3's CEffgbParticle -> ParticleEffect/particle.cpp,
+    // scaling both scope and displacement and forcing ONE/ONE blending.
+    // Scene mode explicitly follows gbengine9/physics/gbparteffect.cpp instead:
+    // authored blending and emission space, unscaled velocity, native emitter life.
     internal sealed class ParticleNode : EffectNode
     {
         private struct Unit
@@ -45,6 +46,8 @@ namespace Pal3.Game.Effect.Runtime
         private readonly System.Random _random;
         private float _spaceScale;
         private bool _loopEmission;
+        private readonly bool _continuous;
+        private readonly bool _sceneEffect;
 
         public override int QuadCount
         {
@@ -58,9 +61,13 @@ namespace Pal3.Game.Effect.Runtime
         }
 
         public ParticleNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth,
-            EffectResources resources, uint seed, EffectOverrides edits) : base(root, d, tasks, origin, birth)
+            EffectResources resources, uint seed, EffectOverrides edits, bool continuous = false, bool sceneEffect = false)
+            : base(root, d, tasks, origin, birth)
         {
             _random = new System.Random(unchecked((int)seed));
+            _continuous = continuous;
+            _sceneEffect = sceneEffect;
+            _loopEmission = continuous;
             _file = resources.Particle(d.ParticleFileName, edits);
             _spaceScale = d.InitSize;
             _controllers = new Controller[_file.Controllers.Length];
@@ -91,7 +98,8 @@ namespace Pal3.Game.Effect.Runtime
                 var shape = c.System.shape;
                 shape.enabled = false;
                 var renderer = c.System.GetComponent<ParticleSystemRenderer>();
-                renderer.sharedMaterial = resources.Material(EffectResources.RelativeTo(d.ParticleFileName, c.Particle.Texture), true, false, 1);
+                renderer.sharedMaterial = resources.Material(EffectResources.RelativeTo(d.ParticleFileName, c.Particle.Texture),
+                    !sceneEffect || c.Particle.BlendMode == 0, false, sceneEffect ? 0 : 1);
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 renderer.alignment = ParticleSystemRenderSpace.View;
                 renderer.minParticleSize = 0;
@@ -116,6 +124,14 @@ namespace Pal3.Game.Effect.Runtime
             }
         }
 
+        internal void StopEmission()
+        {
+            _loopEmission = false;
+            if (!_sceneEffect)
+                foreach (Controller controller in _controllers)
+                    controller.Emitting = false;
+        }
+
         protected override void Apply(EffectTask t, EffectTaskClock clock, float dt)
         {
             if (clock.StartedNow)
@@ -137,15 +153,29 @@ namespace Pal3.Game.Effect.Runtime
                 // sgpar starts with one active emitter cycle. CEffgbParticle
                 // updates it before the tasks, which control future looping;
                 // disabling looping lets the current cycle finish normally.
-                if (c.CycleTime > cycle)
+                float emissionTime = c.CycleTime;
+                if (_sceneEffect)
+                {
+                    // gbengine9 uses the total emitter life; the combat copy resets
+                    // its cycle and applies an additional velocity/scope multiplier.
+                    int cycles = (int)(c.CycleTime / cycle);
+                    c.Emitting = cycles <= 1 || _loopEmission && e.Loop;
+                    if (cycles > 1 && c.Emitting)
+                        emissionTime -= cycles * cycle;
+                }
+                else if (c.CycleTime > cycle)
                 {
                     c.Emitting = _loopEmission;
                     if (_loopEmission)
-                        c.CycleTime = 0;
+                        c.CycleTime = emissionTime = 0;
                 }
-                float phase = c.CycleTime / cycle;
-                int lo = (int)(e.Emission.Evaluate(phase, 0) * e.SpeedMultiplier);
-                int hi = (int)(e.Emission.Evaluate(phase, 1) * e.SpeedMultiplier);
+                float phase = emissionTime / cycle;
+                if (_sceneEffect)
+                    phase = Mathf.Clamp01(phase);
+                float lo = _sceneEffect ? e.Emission.Evaluate(phase, 0) :
+                    (int)(e.Emission.Evaluate(phase, 0) * e.SpeedMultiplier);
+                float hi = _sceneEffect ? e.Emission.Evaluate(phase, 1) :
+                    (int)(e.Emission.Evaluate(phase, 1) * e.SpeedMultiplier);
                 if (c.Emitting)
                 {
                     c.Accumulator += RandomRange(lo, hi) * dt;
@@ -170,7 +200,7 @@ namespace Pal3.Game.Effect.Runtime
                     if (!u.Alive)
                         continue;
                     u.Age += dt;
-                    if (u.Age > u.Life)
+                    if (_sceneEffect ? u.Age >= u.Life : u.Age > u.Life)
                     {
                         u.Alive = false;
                         continue;
@@ -188,10 +218,13 @@ namespace Pal3.Game.Effect.Runtime
                     Vector3 offset = u.Velocity * dt;
                     offset.y -= p.Gravity * dt * dt / 2;
                     u.Velocity.y -= p.Gravity * dt;
-                    u.Position += offset * _spaceScale;
+                    u.Position += offset * (_sceneEffect ? 1f : _spaceScale);
                     c.Count++;
                 }
             }
+            if (_continuous)
+                return;
+
             base.Step(time, dt);
             if (!Alive)
                 _loopEmission = false;
@@ -204,18 +237,25 @@ namespace Pal3.Game.Effect.Runtime
             ParticleEmitter e = c.Emitter;
             ParticleDescription p = c.Particle;
             Vector3 direction = new(e.Direction.Evaluate(t, 0), e.Direction.Evaluate(t, 1), e.Direction.Evaluate(t, 2));
-            Vector3 scope = Raw(e.Scope) * _spaceScale;
+            Vector3 scope = Raw(e.Scope) * (_sceneEffect ? 1f : _spaceScale);
             Vector3 velocity = direction * RandomRange(e.RandomVelocity.Evaluate(t, 0), e.RandomVelocity.Evaluate(t, 1))
                 + new Vector3(RandomRange(-scope.x, scope.x), RandomRange(-scope.y, scope.y), RandomRange(-scope.z, scope.z));
             Vector3 position;
             if (e.Shape == 2)
                 position = Raw(c.Shape.Points[_random.Next(c.Shape.Points.Length)]);
+            else if (e.Shape == 1 && _sceneEffect)
+            {
+                float radius = RandomRange(0, _random.Next(2) == 0 ? e.Hotspot : e.Hotspot + e.Falloff);
+                float pitch = RandomRange(0, 180) * Mathf.Deg2Rad;
+                float yaw = RandomRange(0, 360) * Mathf.Deg2Rad;
+                position = new Vector3(Mathf.Sin(pitch) * Mathf.Sin(yaw), Mathf.Cos(pitch), Mathf.Sin(pitch) * Mathf.Cos(yaw)) * radius;
+            }
             else if (e.Shape == 1)
                 position = new Vector3(RandomRange(-100, 100), RandomRange(-100, 100), RandomRange(-100, 100)).normalized
                     * RandomRange(0, _random.Next(2) == 0 ? e.Hotspot : e.Hotspot + e.Falloff);
             else
                 position = new Vector3(RandomRange(e.BoxMin.X, e.BoxMax.X), RandomRange(e.BoxMin.Y, e.BoxMax.Y), RandomRange(e.BoxMin.Z, e.BoxMax.Z));
-            position = (position + Raw(e.Position)) * _spaceScale;
+            position = (position + Raw(e.Position)) * (_sceneEffect && _file.Space != 0 ? 1f : _spaceScale);
             return new Unit
             {
                 Alive = true,
@@ -250,7 +290,7 @@ namespace Pal3.Game.Effect.Runtime
                     // moves existing particles as well as newly emitted ones.
                     c.Output[n++] = new ParticleSystem.Particle
                     {
-                        position = UnityPosition(u.Position + Position + Orbit),
+                        position = UnityPosition(u.Position * (_sceneEffect && _file.Space != 0 ? _spaceScale : 1f) + Position + Orbit),
                         startSize = Mathf.Abs(u.Size * _spaceScale / 20),
                         rotation = -u.Rotation,
                         startColor = color,

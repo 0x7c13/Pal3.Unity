@@ -79,7 +79,7 @@ namespace Pal3.Core.Tests
         {
 #if PAL3
             const int stride = 0x278;
-#else
+#elif PAL3A
             const int stride = 0x27c;
 #endif
             var bytes = new byte[160 + stride * 2];

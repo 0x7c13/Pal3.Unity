@@ -38,6 +38,8 @@ Shader "Pal3/TransparentOpaquePart"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            float _Pal3FogReduction;
+
             struct appdata_t
             {
                 float4 vertex : POSITION;
@@ -55,6 +57,7 @@ Shader "Pal3/TransparentOpaquePart"
                 float2 texcoord1 : TEXCOORD1;
                 float fogFactor : TEXCOORD7;
                 float4 nativeColor : TEXCOORD2;
+                float3 positionWS : TEXCOORD6;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -77,6 +80,7 @@ Shader "Pal3/TransparentOpaquePart"
             CBUFFER_END
 
             #include "GameBoxNativeLighting.hlsl"
+            #include "Pal3PlaneFog.hlsl"
 
             v2f vert(appdata_t v)
             {
@@ -84,6 +88,7 @@ Shader "Pal3/TransparentOpaquePart"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.vertex = TransformObjectToHClip(v.vertex.xyz);
+                o.positionWS = TransformObjectToWorld(v.vertex.xyz);
                 o.nativeColor = GameBoxVertexColor(v.vertex.xyz, v.normal, v.color);
                 o.texcoord0 = TRANSFORM_TEX(v.texcoord0, _MainTex);
                 o.texcoord1 = TRANSFORM_TEX(v.texcoord1, _ShadowTex);
@@ -114,7 +119,8 @@ Shader "Pal3/TransparentOpaquePart"
                     color *= _TintColor;
                 if (_BattleSelection >= 0)
                     color.rgb = selectionTexture * _BattleSelection;
-                color.rgb = MixFog(color.rgb, i.fogFactor);
+                color.rgb = lerp(MixFog(color.rgb, i.fogFactor), color.rgb, _Pal3FogReduction);
+                color.rgb = ApplyPal3PlaneFog(color.rgb, i.positionWS);
                 return color;
             }
             ENDHLSL

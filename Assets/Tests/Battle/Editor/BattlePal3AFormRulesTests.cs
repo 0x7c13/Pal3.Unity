@@ -12,7 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using NUnit.Framework;
     using Pal3.Battle;
 
-    public sealed class BattlePal3AFormRulesTests
+    public sealed partial class BattlePal3AFormRulesTests
     {
         [TestCase(1, 0, 0, -1, false, 0, 1u)]
         [TestCase(1, 0, 0, -1, true, 0, 3357800067u)]
@@ -165,7 +165,8 @@ namespace Pal3.BattleEditor.Tests
                 => new BattleBasicRules().Hit(source, target, guarding, random, targetAtHome, damageDivisor);
         }
 
-        private static BattleSession Session(bool nangong = false, bool pengxu = false, BattleTargetRange nangongRange = BattleTargetRange.OpponentSingle, Catalog catalog = null)
+        private static BattleSession Session(bool nangong = false, bool pengxu = false, BattleTargetRange nangongRange = BattleTargetRange.OpponentSingle, Catalog catalog = null,
+            Action<BattleSession, BattleProgressSignal> progress = null)
         {
             var scenario = new BattleScenario { Variant = "PAL3A", Scene = "native", DataFingerprint = "native" };
             scenario.Pal3A.NangongStartsTransformed = nangong;
@@ -183,7 +184,7 @@ namespace Pal3.BattleEditor.Tests
                 new BattleActorDefinition(new BattleActorData { InstanceId = "P", Identity = 2 }),
                 new BattleActorDefinition(new BattleActorData { InstanceId = "E" })
             });
-            var session = new BattleSession(new BattleSetup(scenario), catalog ?? new Catalog(), new ReadyRules(), definitions);
+            var session = new BattleSession(new BattleSetup(scenario), catalog ?? new Catalog(), new ReadyRules(), definitions, progress: progress);
             session.SetAutomatic(BattleSide.Enemy, false);
             return session;
         }

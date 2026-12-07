@@ -9,7 +9,6 @@ namespace Pal3.Game.Scene.SceneObjects
 {
     using System;
     using System.Collections;
-    using System.Threading;
     using Actor.Controllers;
     using Command;
     using Common;
@@ -20,13 +19,14 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.DataReader.Cpk;
     using Core.DataReader.Pol;
     using Core.DataReader.Scn;
+    using Core.Primitives;
     using Core.Utilities;
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
-    using Engine.Coroutine;
     using Engine.Extensions;
+    using Engine.Services;
     using Rendering.Renderer;
 
     using Bounds = UnityEngine.Bounds;
@@ -64,6 +64,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
+            // Native type 13 renders both pieces with yaw only, unlike ordinary objects.
+            if (!IsActivatingForDisplay)
+                sceneObjectGameEntity.Transform.Rotation = new GameBoxVector3(0f,
+                    ObjectInfo.GameBoxYRotation, 0f).ToUnityQuaternion();
+
             _subObjectGameEntity = GameEntityFactory.Create($"Object_{ObjectInfo.Id}_{ObjectInfo.Type}_SubObject",
                 sceneObjectGameEntity, worldPositionStays: false);
 
@@ -79,7 +84,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 subObjectTintColor);
 
             _subObjectController = _subObjectGameEntity.AddComponent<ImpulsiveMechanismSubObjectController>();
-            _subObjectController.Init();
+            _subObjectController.Init(subObjectModelRenderer.GetMeshBounds());
             _subObjectController.OnPlayerActorHit += OnPlayerActorHit;
             return sceneObjectGameEntity;
         }
@@ -143,50 +148,44 @@ namespace Pal3.Game.Scene.SceneObjects
     {
         public event EventHandler<IGameEntity> OnPlayerActorHit;
 
-        private const float MIN_Z_POSITION = -1.7f;
-        private const float MAX_Z_POSITION = 4f;
-        private const float POSITION_HOLD_TIME = 3f;
-        private const float MOVEMENT_ANIMATION_DURATION = 2.5f;
-
         private BoundsTriggerController _triggerController;
-        private CancellationTokenSource _movementAnimationCts = new ();
+        private UnityEngine.BoxCollider _collider;
+        private SceneManager _sceneManager;
+        private float _phase;
 
-        protected override void OnDisableGameEntity()
+        public void Init(Bounds bounds)
         {
-            if (_movementAnimationCts is {IsCancellationRequested: false})
-            {
-                _movementAnimationCts.Cancel();
-            }
-
-            if (_triggerController != null)
-            {
-                _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
-                _triggerController.Destroy();
-                _triggerController = null;
-            }
-        }
-
-        public void Init()
-        {
-            // Add collider
-            Bounds bounds = new()
-            {
-                center = new Vector3(0f, 1f, -1f),
-                size = new Vector3(3f, 2f, 7f),
-            };
-
+            _sceneManager = ServiceLocator.Instance.Get<SceneManager>();
             _triggerController = GameEntity.AddComponent<BoundsTriggerController>();
             _triggerController.SetBounds(bounds, true);
             _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
+            _collider = GameEntity.GetComponent<UnityEngine.BoxCollider>();
+            _phase = RandomGenerator.Range(0, 300) / 100f;
+            UpdatePose();
+        }
 
-            // Set initial position
-            Vector3 subObjectInitPosition = Transform.Position;
-            subObjectInitPosition.z = MIN_Z_POSITION;
-            Transform.Position = subObjectInitPosition;
+        private void Update()
+        {
+            if (_triggerController == null || _sceneManager.IsOverworldSuspendedForBattle)
+                return;
+            float deltaTime = GameTimeProvider.Instance.DeltaTime;
+            if (deltaTime <= 0f)
+                return;
+            _phase += deltaTime * 1.4f;
+            UpdatePose();
+        }
 
-            // Start movement
-            _movementAnimationCts = new CancellationTokenSource();
-            StartCoroutine(StartMovementAsync(_movementAnimationCts.Token));
+        private void UpdatePose()
+        {
+            // SceneObj type 13: pos - (clamp(200*sin(t), -60, 60) - 30) * forward.
+            // Keep the complete displacement local to the authored pedestal. A world-Z
+            // assignment here turns its world position into a permanent lateral offset.
+            float stroke = 200f * MathF.Sin(_phase);
+            float displacement = (30f - Math.Clamp(stroke, -60f, 60f)) /
+                UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            Transform.LocalPosition = Vector3.forward * displacement;
+            // Native collision is disabled while fully withdrawn on the positive half-cycle.
+            _collider.enabled = stroke <= 60f;
         }
 
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
@@ -194,42 +193,15 @@ namespace Pal3.Game.Scene.SceneObjects
             OnPlayerActorHit?.Invoke(sender, playerActorGameEntity);
         }
 
-        private IEnumerator StartMovementAsync(CancellationToken cancellationToken)
+        protected override void OnDisableGameEntity()
         {
-            float startDelay = RandomGenerator.Range(0f, 3.5f);
-            yield return CoroutineYieldInstruction.WaitForSeconds(startDelay);
-
-            Vector3 initPosition = Transform.LocalPosition;
-            object holdTimeWaiter = CoroutineYieldInstruction.WaitForSeconds(POSITION_HOLD_TIME);
-
-            while (!cancellationToken.IsCancellationRequested)
+            if (_triggerController != null)
             {
-                yield return CoreAnimation.EnumerateValueAsync(MIN_Z_POSITION,
-                    MAX_Z_POSITION,
-                    MOVEMENT_ANIMATION_DURATION,
-                    AnimationCurveType.Linear,
-                    (value) =>
-                {
-                    Vector3 newPosition = initPosition;
-                    newPosition.z = value;
-                    Transform.LocalPosition = newPosition;
-                }, cancellationToken);
-
-                yield return holdTimeWaiter;
-
-                yield return CoreAnimation.EnumerateValueAsync(MAX_Z_POSITION,
-                    MIN_Z_POSITION,
-                    MOVEMENT_ANIMATION_DURATION,
-                    AnimationCurveType.Linear,
-                    (value) =>
-                    {
-                        Vector3 newPosition = initPosition;
-                        newPosition.z = value;
-                        Transform.LocalPosition = newPosition;
-                    }, cancellationToken);
-
-                yield return holdTimeWaiter;
+                _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
+                _triggerController.Destroy();
+                _triggerController = null;
             }
+            _collider = null;
         }
     }
 }

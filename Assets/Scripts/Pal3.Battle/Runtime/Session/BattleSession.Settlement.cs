@@ -58,6 +58,7 @@ namespace Pal3.Battle
 
         private IReadOnlyList<BattleActorReward> SettleExperienceAndSkills()
         {
+            PublishCaptureProgress();
             Actor[] dead = _actors.Where(actor => actor.Initial.Side == BattleSide.Enemy && actor.Hp <= 0 && !actor.Escaped).OrderBy(NativeActorIndex).ToArray();
             Actor[] survivors = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally && actor.Hp > 0 && !actor.Escaped).ToArray();
             var gains = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally).ToDictionary(actor => actor.Initial.InstanceId, actor => 0);
@@ -88,6 +89,8 @@ namespace Pal3.Battle
                 if (actor.Hp > 0 && !actor.Escaped)
                 {
                     int bonus = actor.Definition.Equipment.Where(item => item.Slot != 0).Sum(item => item.SpecialEffect switch { 20 => 5, 21 => 15, 24 => 20, _ => 0 });
+                    if (_scenario.FieldExperienceBoost)
+                        bonus += 20;
                     gained = BattleBasicRules.Round(gains[actor.Initial.InstanceId] * (float)(100 + bonus) / 100);
                     // The released commit adds signed int32 values before CalLevel.
                     // A wrapped runtime result is distinct from validated initial EXP.
@@ -170,12 +173,7 @@ namespace Pal3.Battle
                         continue;
                     BattleAbilityDefinition definition = slot.Definition;
                     int before = skill.Level;
-                    for (int tier = Math.Min(4, definition.UsesBeforeLevelUp.Count); tier > skill.Level; tier--)
-                        if (skill.Uses >= definition.UsesBeforeLevelUp[tier - 1])
-                        {
-                            skill.Level = tier;
-                            break;
-                        }
+                    skill.Level = BattleSkill.CalculateProficiency(skill.Uses, before, definition.UsesBeforeLevelUp);
                     if (skill.Level != before)
                         _events.Add(new BattleEvent
                         {

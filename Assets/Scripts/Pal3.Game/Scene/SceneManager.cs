@@ -22,7 +22,9 @@ namespace Pal3.Game.Scene
     using Engine.Core.Implementation;
     using Engine.Extensions;
     using Engine.Logging;
+    using Engine.Services;
     using GameSystems.Battle.Scene;
+    using GameSystems.Team;
     using Newtonsoft.Json;
     using Script;
     using State;
@@ -30,6 +32,7 @@ namespace Pal3.Game.Scene
 
     public sealed class SceneManager : IDisposable,
         ICommandExecutor<SceneLoadCommand>,
+        ICommandExecutor<EffectShowWaterMagicCommand>,
         ICommandExecutor<SceneObjectDoNotLoadFromSaveStateCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -44,8 +47,39 @@ namespace Pal3.Game.Scene
 
         private GameScene _currentGameScene;
         private BattleScene _currentBattleScene;
+        private UnityEngine.Camera _battleSuspendedCamera;
 
-        private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new ();
+        internal bool IsOverworldSuspendedForBattle
+        {
+            get; private set;
+        }
+
+        internal event Action<bool> OverworldBattleSuspensionChanged;
+
+        private void SetOverworldSuspendedForBattle(bool suspended)
+        {
+            if (IsOverworldSuspendedForBattle == suspended)
+            {
+                return;
+            }
+
+            IsOverworldSuspendedForBattle = suspended;
+            OverworldBattleSuspensionChanged?.Invoke(suspended);
+        }
+
+        internal (string City, string Scene) CurrentSceneAddress
+        {
+            get; private set;
+        }
+
+        private readonly HashSet<int> _sceneObjectIdsToNotLoadFromSaveState = new();
+
+        internal event Action<bool> SceneLoadFinished;
+
+        internal bool IsWaterMagicActive
+        {
+            get; private set;
+        }
 
         public SceneManager(GameResourceProvider resourceProvider,
             ISceneObjectFactory sceneObjectFactory,
@@ -61,8 +95,14 @@ namespace Pal3.Game.Scene
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        internal bool IsDisposing
+        {
+            get; private set;
+        }
+
         public void Dispose()
         {
+            IsDisposing = true;
             DisposeCurrentScene();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
@@ -91,41 +131,138 @@ namespace Pal3.Game.Scene
             return null;
         }
 
-        public GameScene LoadScene(string sceneCityName, string sceneName)
+        // A virtual native frame owns a different live scene from the hidden
+        // overworld. The exact frame lease installs/removes this sampler.
+        internal Func<NativeArchiveQueryScene> NativeArchiveQuerySceneProvider
+        {
+            get; set;
+        }
+
+        internal NativeArchiveQueryLedger.PreparedPublication PrepareNativeArchiveQueryPublication()
+        {
+            NativeArchiveQueryScene scene = NativeArchiveQuerySceneProvider != null
+                ? NativeArchiveQuerySceneProvider() : _currentGameScene?.CaptureNativeArchiveQueryScene();
+            if (scene == null)
+                return null;
+            return _sceneStateManager.NativeArchiveQueries.PreparePublication(scene.City, scene.Room, scene.Records);
+        }
+
+#if PAL3A
+        internal ScnObjectInfo[] ReadNativeGhostSceneObjects(ScnFile scene)
+        {
+            try
+            {
+                NativeArchiveQuerySnapshot history = _sceneStateManager.NativeArchiveQueries.Capture();
+                if ((_sceneStateManager.Compatibility & LegacySaveCompatibility.GhostAuthoredInitial) != 0)
+                {
+                    if (NativeGhostArchiveReplay.TryReadRetainedObjects(scene, history,
+                        out ScnObjectInfo[] retained, out NativeGhostArchiveReplayFailure failure, _sceneObjectIdsToNotLoadFromSaveState))
+                        return retained;
+                    if (failure is NativeGhostArchiveReplayFailure.MissingHistory or NativeGhostArchiveReplayFailure.MissingObjectInfo or
+                        NativeGhostArchiveReplayFailure.MissingPlatformState or NativeGhostArchiveReplayFailure.MissingDependencyHistory)
+                        return NativeGhostArchiveReplay.ReadLegacyInitialObjects(scene);
+                    throw new InvalidOperationException("An unclassified CG replay failure cannot select an old layout.");
+                }
+                return NativeGhostArchiveReplay.ReadRetainedObjects(scene, history, _sceneObjectIdsToNotLoadFromSaveState);
+            }
+            finally
+            {
+                _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            }
+        }
+#endif
+
+        public GameScene LoadScene(string sceneCityName, string sceneName) =>
+            LoadScene(sceneCityName, sceneName, saveCurrentScene: true);
+
+        internal GameScene LoadScene(string sceneCityName, string sceneName, bool saveCurrentScene,
+            bool restoreCheckpointObjects = false)
+        {
+            bool completed = false;
+            try
+            {
+                GameScene scene = LoadSceneCore(sceneCityName, sceneName, saveCurrentScene, restoreCheckpointObjects);
+                completed = scene != null;
+                return scene;
+            }
+            finally
+            {
+                SceneLoadFinished?.Invoke(completed);
+            }
+        }
+
+        private GameScene LoadSceneCore(string sceneCityName, string sceneName, bool saveCurrentScene, bool restoreCheckpointObjects)
         {
             Stopwatch timer = Stopwatch.StartNew();
 
-            DisposeCurrentScene();
-
             ScnFile scnFile = _resourceProvider.GetGameResourceFile<ScnFile>(
-                    FileConstants.GetScnFileVirtualPath(sceneCityName, sceneName));
+                FileConstants.GetScnFileVirtualPath(sceneCityName, sceneName));
+            SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
+                FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
 
+            // Only an ordinary transition archives current native object state.
+            // Reset and failed-candidate disposal deliberately discard it.
+            _currentGameScene?.CaptureNativeType17States();
+#if PAL3A
+            _currentGameScene?.CaptureNativeChestStates();
+            if (saveCurrentScene)
+                _currentGameScene?.CaptureNativeWaterStates();
+            else
+                _currentGameScene?.DiscardNativeWaterCheckpoints();
+#endif
+            if (saveCurrentScene)
+                PrepareNativeArchiveQueryPublication()?.Commit();
+            DisposeCurrentScene();
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
 
+            CurrentSceneAddress = (sceneCityName, sceneName);
             _currentSceneRoot = GameEntityFactory.Create($"Scene_{sceneCityName}_{sceneName}",
                 null, worldPositionStays: false);
-            _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
-            _currentGameScene.Init(_resourceProvider,
-                _sceneObjectFactory,
-                _sceneStateManager,
-                _resourceProvider.GetMaterialManager().UsesToonRendering,
-                _cameraEntity,
-                _sceneObjectIdsToNotLoadFromSaveState);
-            _currentGameScene.Load(scnFile, _currentSceneRoot);
+            try
+            {
+                _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
+                _currentGameScene.Init(_resourceProvider,
+                    _sceneObjectFactory,
+                    _sceneStateManager,
+                    _resourceProvider.GetMaterialManager().UsesToonRendering,
+                    _cameraEntity,
+                    _sceneObjectIdsToNotLoadFromSaveState,
+                    ServiceLocator.Instance.Get<PlayerProgressManager>());
+#if PAL3A
+                _currentGameScene.RestoreCheckpointObjects = restoreCheckpointObjects;
+#endif
+                _currentGameScene.Load(scnFile, _currentSceneRoot);
+                _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
+            }
+            catch
+            {
+                // Scene listeners have not bound to this scene yet.
+                _currentGameScene = null;
+                DisposeCurrentScene();
+                throw;
+            }
+            finally
+            {
+                _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            }
 
-            // Must to clear the exclude list after loading the scene.
-            _sceneObjectIdsToNotLoadFromSaveState.Clear();
+            // Add the entry script before notifying listeners that the scene is ready.
+            _scriptManager.TryStartSceneScript(sceFile, $"_{sceneCityName}_{sceneName}",
+                out PalScriptRunner sceneScript, $"{sceneCityName}.sce");
+            uint sceneScriptId = sceneScript?.ScriptId ?? ScriptConstants.InvalidScriptId;
 
-            // Add scene script if exists.
-            SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
-                FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
-
-            Pal3.Instance.Execute(
-                _scriptManager.TryAddSceneScript(sceFile, $"_{sceneCityName}_{sceneName}", out var sceneScriptId)
-                    ? new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId)
-                    : new ScenePostLoadingNotification(scnFile.SceneInfo, ScriptConstants.InvalidScriptId));
+            try
+            {
+                Pal3.Instance.Execute(new ScenePostLoadingNotification(scnFile.SceneInfo, sceneScriptId, sceneScript));
+            }
+            catch
+            {
+                if (sceneScript != null)
+                    _scriptManager.CancelPendingSceneScript(sceneScript);
+                throw;
+            }
 
             EngineLogger.Log($"Scene loaded in {timer.ElapsedMilliseconds} ms");
 
@@ -185,10 +322,39 @@ namespace Pal3.Game.Scene
             _currentBattleScene = null;
         }
 
+        internal void SuspendOverworldForBattle(GameScene scene)
+        {
+            if (scene == null || !ReferenceEquals(_currentGameScene, scene))
+                return;
+            if (_cameraEntity.GetComponent<UnityEngine.Camera>() is { enabled: true } camera)
+            {
+                _battleSuspendedCamera = camera;
+                camera.enabled = false;
+            }
+            HideCurrentScene();
+        }
+
+        internal void ResumeOverworldAfterBattle(GameScene scene, bool restoreScene)
+        {
+            if (_battleSuspendedCamera != null)
+                _battleSuspendedCamera.enabled = true;
+            _battleSuspendedCamera = null;
+            if (scene == null || !ReferenceEquals(_currentGameScene, scene))
+                return;
+
+            if (restoreScene)
+                ShowCurrentScene();
+            else
+                scene.StopNavigationBee();
+        }
+
         private readonly IList<Renderer> _temporarilyDisabledRenderers = new List<Renderer>();
         private readonly IList<GameObject> _temporarilyDisabledGameObjects = new List<GameObject>();
+
         private void HideCurrentScene()
         {
+            SetOverworldSuspendedForBattle(true);
+            _currentGameScene?.SetNavigationBeePaused(true);
             _currentGameScene?.SetLightingActive(false);
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
@@ -218,32 +384,34 @@ namespace Pal3.Game.Scene
                 }
             }
 
-            // Move the scene root to a lower position just to be safe.
-            _currentSceneRoot.Transform.LocalPosition = Vector3.down * 100f;
         }
 
         private void ShowCurrentScene()
         {
             _currentGameScene?.SetLightingActive(true);
-            // Move the scene root back to the original position.
-            _currentSceneRoot.Transform.LocalPosition = Vector3.zero;
 
             foreach (GameObject disabledGo in _temporarilyDisabledGameObjects)
             {
-                if (disabledGo != null) disabledGo.SetActive(true);
+                if (disabledGo != null)
+                    disabledGo.SetActive(true);
             }
 
             foreach (Renderer renderer in _temporarilyDisabledRenderers)
             {
-                if (renderer != null) renderer.enabled = true;
+                if (renderer != null)
+                    renderer.enabled = true;
             }
 
             foreach (ActorMovementController movementController in
                      _currentSceneRoot.GetComponentsInChildren<ActorMovementController>())
             {
                 movementController.ResumeMovement();
+                movementController.GetComponent<ActorActionController>()?.RestoreFieldMonsterWalkAfterBattle(
+                    movementController.IsMovementInProgress());
             }
 
+            _currentGameScene?.SetNavigationBeePaused(false);
+            SetOverworldSuspendedForBattle(false);
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
         }
@@ -256,22 +424,37 @@ namespace Pal3.Game.Scene
             if (_currentGameScene != null)
             {
                 Pal3.Instance.Execute(new SceneLeavingCurrentSceneNotification());
-                _currentGameScene.Destroy();
                 _currentGameScene = null;
             }
 
             DisposeBattleScene();
 
-            if (_currentSceneRoot != null)
+            if (_currentSceneRoot?.NativeObject is GameObject root && root != null)
             {
+                // Unregister scene and actor command targets before loading another scene this frame.
+                root.SetActive(false);
                 _currentSceneRoot.Destroy();
-                _currentSceneRoot = null;
             }
+
+            _currentSceneRoot = null;
+            SetOverworldSuspendedForBattle(false);
+            CurrentSceneAddress = default;
         }
 
         public void Execute(SceneLoadCommand command) => LoadScene(command.SceneCityName, command.SceneName);
 
-        public void Execute(ResetGameStateCommand command) => DisposeCurrentScene();
+        public void Execute(EffectShowWaterMagicCommand command)
+        {
+            IsWaterMagicActive = command.Active != 0;
+            _currentGameScene?.SetWaterMagicActive(IsWaterMagicActive);
+        }
+
+        public void Execute(ResetGameStateCommand command)
+        {
+            IsWaterMagicActive = false;
+            DisposeCurrentScene();
+            _sceneObjectIdsToNotLoadFromSaveState.Clear();
+        }
 
         public void Execute(SceneObjectDoNotLoadFromSaveStateCommand command)
         {

@@ -107,13 +107,17 @@ namespace Pal3.Core.DataReader.Nav
 
             GameBoxVector3[] gameBoxVertices = reader.ReadGameBoxVector3s(numberOfVertices);
 
+            ushort[] nativeGameBoxTriangleIndices = new ushort[numberOfFaces * 3];
             int[] gameBoxTriangles = new int[numberOfFaces * 3];
             for (int i = 0; i < numberOfFaces; i++)
             {
                 int index = i * 3;
-                gameBoxTriangles[index]     = reader.ReadUInt16();
-                gameBoxTriangles[index + 1] = reader.ReadUInt16();
-                gameBoxTriangles[index + 2] = reader.ReadUInt16();
+                nativeGameBoxTriangleIndices[index] = reader.ReadUInt16();
+                nativeGameBoxTriangleIndices[index + 1] = reader.ReadUInt16();
+                nativeGameBoxTriangleIndices[index + 2] = reader.ReadUInt16();
+                gameBoxTriangles[index] = nativeGameBoxTriangleIndices[index];
+                gameBoxTriangles[index + 1] = nativeGameBoxTriangleIndices[index + 1];
+                gameBoxTriangles[index + 2] = nativeGameBoxTriangleIndices[index + 2];
             }
 
             // Some of the nav meshes in the original game are upside down (don't know why),
@@ -142,6 +146,7 @@ namespace Pal3.Core.DataReader.Nav
             {
                 GameBoxVertices = gameBoxVertices,
                 GameBoxTriangles = gameBoxTriangles,
+                NativeGameBoxTriangleIndices = nativeGameBoxTriangleIndices,
             };
         }
     }

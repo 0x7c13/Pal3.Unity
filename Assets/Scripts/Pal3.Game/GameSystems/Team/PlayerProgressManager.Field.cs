@@ -1,0 +1,586 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.GameSystems.Team
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+
+    public sealed partial class PlayerProgressManager
+    {
+        private const int MaximumMedicineLevel = 99;
+        internal const float FieldEffectsDuration = 60f;
+        internal const int LuringPowderItemId = 6405;
+
+        [Flags]
+        internal enum FieldEffects
+        {
+            None = 0,
+            RepelDetection = 1,
+            Evade = 2,
+            RevealEnemyCount = 4,
+            LureMoreMonsters = 8,
+            ExperienceBoost = 16,
+        }
+
+        private const FieldEffects SupportedFieldEffects = FieldEffects.RepelDetection | FieldEffects.Evade |
+            FieldEffects.LureMoreMonsters | FieldEffects.ExperienceBoost
+#if PAL3
+            | FieldEffects.RevealEnemyCount
+#endif
+            ;
+
+        internal const float FieldPoisonDamageInterval = 4f;
+        internal const float FieldPoisonTravelLimit = 1200f; // 100 original navigation tiles.
+        private const int MoneyRecoverySkillId = Variant == "PAL3A" ? 4106 : 4102;
+        private const int PoisonRecoverySkillId = Variant == "PAL3A" ? 4105 : 4203;
+
+        internal bool TryGetFieldItem(int itemId, out GameItemInfo item)
+        {
+            if (!_items.TryGetValue(itemId, out item) ||
+                item.PlaceOfUseType is not (PlaceOfUseType.OutOfCombat or PlaceOfUseType.Anywhere) ||
+                !IsAllyRange(item.TargetRangeType))
+            {
+                return false;
+            }
+
+            if (item.Type == ItemType.Healing)
+                return HasVitalEffect(item.AttributeImpacts) ||
+                    item.CombatStates?.Any(effect => IsPoison(effect.Key) && effect.Value.Value >= 2) == true;
+            if (item.Type != ItemType.Treasure)
+                return false;
+
+            if (GetFieldItemEffect(itemId) != FieldEffects.None)
+                return item.TargetRangeType == TargetRangeType.FirstPartyAll;
+
+            if (item.TargetRangeType != TargetRangeType.FirstPartySingle)
+                return false;
+
+            int taughtSkill = GetTaughtSkill(item.ItemSpecialType);
+            return item.ItemSpecialType == ItemSpecialType.LevelIncrease ||
+                (taughtSkill > 0 && _skills.ContainsKey(taughtSkill)) ||
+                item.AttributeImpacts?.Any(effect => IsPermanentBoost(effect.Key, effect.Value)) == true;
+        }
+
+        internal bool TryGetFieldSkill(PlayerActorId caster, int id, out SkillInfo skill)
+        {
+            if (!_skills.TryGetValue(id, out skill) || !_team.IsActorInTeam(caster) ||
+                !Get((int)caster).SkillUses.ContainsKey(id) || !IsAllyRange(skill.TargetRangeType))
+            {
+                return false;
+            }
+
+            // 五毒归元 is available from the field technique list despite its GDB field flag.
+            if (IsPoisonRecoveryTechnique(skill))
+                return skill.ApplicableActors?.Contains(caster) == true &&
+                    skill.CombatStateImpactTypes?.Any(effect =>
+                        IsPoison(effect.Key) && effect.Value == CombatStateImpactType.Remove) == true;
+
+            if (!HasVitalEffect(skill.AttributeImpacts))
+                return false;
+
+            // Both original field menus let the protagonist cast this technique despite the GDB flag.
+            if (IsMoneyRecoverySkill(skill))
+                return skill.ApplicableActors?.Contains(caster) == true;
+
+            // The original technique list checks learned healing techniques independently of the spell field flag.
+            return skill.SpecialConsumeType == -1 &&
+                (skill.IsUsableOutsideCombat != 0 ||
+                    (skill.Type == SkillType.Technique && skill.ApplicableActors?.Contains(caster) == true));
+        }
+
+        internal bool TryGetSkillInfo(int id, out SkillInfo skill) => _skills.TryGetValue(id, out skill);
+
+        internal bool CanUseFieldItem(int itemId, PlayerActorId? target)
+        {
+            if (!TryGetFieldItem(itemId, out var item) || _inventory.GetQuantity(itemId) == 0)
+                return false;
+
+            if (GetFieldItemEffect(itemId) != FieldEffects.None)
+                return !target.HasValue;
+
+            int taughtSkill = GetTaughtSkill(item.ItemSpecialType);
+            return taughtSkill != 0
+                ? CanLearnFieldSkill(taughtSkill, target)
+                : CanUsePermanentItem(item, target) || ItemRecovery(item, target).Count > 0 ||
+                    FieldItemPoisonTargets(item, target).Any();
+        }
+
+        internal bool TryUseFieldItem(int itemId, PlayerActorId? target)
+        {
+            if (!TryGetFieldItem(itemId, out var item))
+                return false;
+#if PAL3A
+            FlushPendingRareChestLevels();
+#endif
+
+            FieldEffects effect = GetFieldItemEffect(itemId);
+            if (effect != FieldEffects.None)
+            {
+                if (target.HasValue || !_inventory.TryTake(itemId, 1))
+                    return false;
+
+                ActorProgress protagonist = Get(0);
+                RecalculatePartyAttributes(clampVitals: true);
+                protagonist.ActiveFieldEffects = GetActiveFieldEffects(protagonist) | effect;
+                protagonist.FieldExperienceBoostRemaining = FieldEffectsDuration;
+                return true;
+            }
+
+            int taughtSkill = GetTaughtSkill(item.ItemSpecialType);
+            if (taughtSkill != 0)
+            {
+                if (!CanLearnFieldSkill(taughtSkill, target) || !_inventory.TryTake(itemId, 1))
+                    return false;
+
+                Get((int)target.Value).SkillUses.Add(taughtSkill, 0);
+                RecalculatePartyAttributes(clampVitals: true);
+                return true;
+            }
+
+            bool applyBoost = CanUsePermanentItem(item, target);
+            var changes = ItemRecovery(item, target);
+            var poisonTargets = FieldItemPoisonTargets(item, target).ToArray();
+            if ((!applyBoost && changes.Count == 0 && poisonTargets.Length == 0) || !_inventory.TryTake(itemId, 1))
+                return false;
+
+            ApplyFieldVitals(changes);
+            foreach (PlayerActorId actor in poisonTargets)
+                Get((int)actor).SetFieldPoison(null);
+            if (applyBoost)
+                ApplyPermanentItem((int)target.Value, item);
+            RecalculatePartyAttributes(clampVitals: true);
+#if PAL3A
+            FieldItemUsed?.Invoke(itemId);
+#endif
+            return true;
+        }
+
+        private static FieldEffects GetFieldItemEffect(int itemId) => itemId switch
+        {
+            6402 => FieldEffects.RepelDetection,
+#if PAL3
+            6403 => FieldEffects.RevealEnemyCount,
+#endif
+            6404 => FieldEffects.Evade,
+            LuringPowderItemId => FieldEffects.LureMoreMonsters,
+            6406 => FieldEffects.ExperienceBoost,
+            _ => FieldEffects.None,
+        };
+
+        // The original shares one timer between the protagonist's field effect flags.
+        private static FieldEffects GetActiveFieldEffects(ActorProgress protagonist)
+        {
+            if (protagonist.FieldExperienceBoostRemaining <= 0f)
+                return FieldEffects.None;
+
+            // Earlier saves store only the remaining duration of 神炼水.
+            return protagonist.ActiveFieldEffects == FieldEffects.None
+                ? FieldEffects.ExperienceBoost
+                : protagonist.ActiveFieldEffects;
+        }
+
+        internal bool HasFieldEffect(FieldEffects effect) => (GetActiveFieldEffects(Get(0)) & effect) != 0;
+
+        internal bool HasFieldExperienceBoost => HasFieldEffect(FieldEffects.ExperienceBoost);
+
+        internal void UpdateFieldExperienceBoost(float elapsed)
+        {
+            ActorProgress protagonist = Get(0);
+            if (protagonist.FieldExperienceBoostRemaining <= 0f)
+                return;
+
+            protagonist.FieldExperienceBoostRemaining = Math.Max(0f, protagonist.FieldExperienceBoostRemaining - elapsed);
+            if (protagonist.FieldExperienceBoostRemaining == 0f)
+                protagonist.ActiveFieldEffects = FieldEffects.None;
+        }
+
+        private static bool IsValidFieldEffects(int actorId, ActorProgress progress)
+        {
+            float remaining = progress.FieldExperienceBoostRemaining;
+            FieldEffects effects = progress.ActiveFieldEffects;
+            return remaining is >= 0f and <= FieldEffectsDuration &&
+                (effects & ~SupportedFieldEffects) == 0 &&
+                (actorId == 0 || remaining == 0f) &&
+                (remaining != 0f || effects == FieldEffects.None);
+        }
+
+        internal ActorCombatStateType? GetFieldPoison(int actorId) => Get(actorId).FieldPoison;
+
+        internal bool UpdateFieldPoison(PlayerActorId actor, FloorType floor, float elapsed, float distance)
+        {
+            if (!_team.IsActorInTeam(actor))
+                return false;
+
+            int actorId = (int)actor;
+            ActorProgress progress = Get(actorId);
+            ActorCombatStateType? terrainPoison = floor switch
+            {
+                FloorType.Wet => ActorCombatStateType.PoisonWater,
+                FloorType.Wetland => ActorCombatStateType.PoisonWind,
+                FloorType.Rock1 => ActorCombatStateType.PoisonFire,
+                _ => null,
+            };
+            bool acquired = terrainPoison.HasValue && terrainPoison != progress.FieldPoison;
+            if (acquired)
+                progress.SetFieldPoison(terrainPoison);
+
+            if (progress.FieldPoison is not { } poison)
+                return false;
+
+            if (!acquired)
+            {
+                progress.FieldPoisonTime += elapsed;
+                progress.FieldPoisonDistance += distance;
+            }
+
+            if (acquired || progress.FieldPoisonTime >= FieldPoisonDamageInterval)
+            {
+                const int hp = (int)ActorAttributeType.Hp;
+                int current = GetCurrentAttributes(actorId)[hp];
+                int maximum = GetMaximumAttributes(actorId)[hp];
+                int damage = poison switch
+                {
+                    ActorCombatStateType.PoisonWind when acquired => current - Math.Max(1, current / 2),
+                    ActorCombatStateType.PoisonWind or ActorCombatStateType.PoisonThunder => 1,
+                    ActorCombatStateType.PoisonWater => maximum / 2 + maximum % 2,
+                    ActorCombatStateType.PoisonFire => (int)(maximum * 0.05f),
+                    // Earth poison can be loaded from a role record, which starts its damage accumulator at zero.
+                    _ => 0,
+                };
+                if (maximum > 0)
+                    progress.AttributeOverrides[hp] = Math.Max(1, current - damage);
+                progress.FieldPoisonTime = 0f;
+            }
+
+            if (progress.FieldPoisonDistance >= FieldPoisonTravelLimit)
+                progress.SetFieldPoison(null);
+            return acquired;
+        }
+
+        private IEnumerable<PlayerActorId> FieldItemPoisonTargets(GameItemInfo item, PlayerActorId? target)
+        {
+            if (item.CombatStates == null)
+                return Array.Empty<PlayerActorId>();
+
+            return FieldPoisonTargets(item.TargetRangeType, target, poison =>
+                item.CombatStates.TryGetValue(poison, out ItemCombatStateValue effect) && effect.Value >= 2);
+        }
+
+        private IEnumerable<PlayerActorId> FieldPoisonTargets(TargetRangeType range, PlayerActorId? target,
+            Func<ActorCombatStateType, bool> removesPoison)
+        {
+            foreach (PlayerActorId actor in _team.GetActorsInTeam())
+            {
+                if ((range == TargetRangeType.FirstPartyAll || actor == target) &&
+                    GetFieldPoison((int)actor) is { } poison && removesPoison(poison))
+                {
+                    yield return actor;
+                }
+            }
+        }
+
+        private static bool IsPoison(ActorCombatStateType state) =>
+            state is >= ActorCombatStateType.PoisonWind and <= ActorCombatStateType.PoisonEarth;
+
+        private static bool IsValidFieldPoison(ActorProgress state)
+        {
+            return state.FieldPoison is { } poison
+                ? IsPoison(poison) &&
+                    state.FieldPoisonTime is >= 0f and < FieldPoisonDamageInterval &&
+                    state.FieldPoisonDistance is >= 0f and < FieldPoisonTravelLimit
+                : state.FieldPoisonTime == 0f && state.FieldPoisonDistance == 0f;
+        }
+
+        internal bool CanUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target)
+        {
+            return TryGetFieldSkill(caster, id, out var skill) &&
+                PlanFieldSkill(caster, skill, target, out _, out _) != null;
+        }
+
+        internal bool TryUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target)
+        {
+#if PAL3A
+            FlushPendingRareChestLevels();
+#endif
+            if (!TryGetFieldSkill(caster, id, out var skill))
+                return false;
+
+            var changes = PlanFieldSkill(caster, skill, target, out int moneyCost,
+                out PlayerActorId[] poisonTargets, rollPower: true);
+            if (changes == null || (moneyCost > 0 && !_inventory.TrySpendMoney(moneyCost)))
+                return false;
+
+            if (!changes.TryGetValue(caster, out int[] source))
+            {
+                source = GetCurrentAttributes((int)caster);
+                changes.Add(caster, source);
+            }
+            source[(int)ActorAttributeType.Sp] -= Math.Max(0, skill.SpConsumeValue);
+            source[(int)ActorAttributeType.Mp] -= Math.Max(0, skill.MpConsumeValue);
+            ApplyFieldVitals(changes);
+            foreach (PlayerActorId actor in poisonTargets)
+                Get((int)actor).SetFieldPoison(null);
+
+            ActorProgress progress = Get((int)caster);
+            const int finalFieldRank = 4;
+            int previousRank = GetSkillProficiency(progress, id, skill);
+            int limit = Variant == "PAL3A" ? ushort.MaxValue : byte.MaxValue;
+            if (progress.SkillUses[id] < limit)
+                progress.SkillUses[id]++;
+            int rank = GetSkillProficiency(progress, id, skill);
+            if (previousRank < finalFieldRank && rank >= finalFieldRank &&
+                skill.NextSkillId is > 0 and <= int.MaxValue &&
+                _skills.TryGetValue((int)skill.NextSkillId, out var next) &&
+                (next.ApplicableActors == null || next.ApplicableActors.Contains(caster)) &&
+                progress.Level >= skill.LearningActorLevel &&
+                rank >= skill.NextSkillRequiredProficiency)
+            {
+                progress.SkillUses.TryAdd((int)skill.NextSkillId, 0);
+            }
+            return true;
+        }
+
+        private bool HasFieldSkillCost(PlayerActorId caster, SkillInfo skill)
+        {
+            int[] current = GetCurrentAttributes((int)caster);
+            return current[(int)ActorAttributeType.Sp] >= Math.Max(0, skill.SpConsumeValue) &&
+                current[(int)ActorAttributeType.Mp] >= Math.Max(0, skill.MpConsumeValue);
+        }
+
+        private static int GetTaughtSkill(ItemSpecialType type) => type switch
+        {
+            ItemSpecialType.LearnFireMagic => 306,
+            ItemSpecialType.LearnThunderMagic => 311,
+            ItemSpecialType.LearnWindMagic => 301,
+            ItemSpecialType.LearnWaterMagic => 316,
+            ItemSpecialType.LearnEarthMagic => 321,
+            _ => 0,
+        };
+
+        private bool CanLearnFieldSkill(int skillId, PlayerActorId? target)
+        {
+            return target is { } actor && _team.IsActorInTeam(actor) &&
+                _skills.TryGetValue(skillId, out SkillInfo skill) &&
+                skill.ApplicableActors?.Contains(actor) == true &&
+                !Get((int)actor).SkillUses.ContainsKey(skillId);
+        }
+
+        private bool CanUsePermanentItem(GameItemInfo item, PlayerActorId? target)
+        {
+            if (item.Type != ItemType.Treasure || target is not { } actor || !_team.IsActorInTeam(actor))
+                return false;
+
+            ActorProgress progress = Get((int)actor);
+            if (item.ItemSpecialType == ItemSpecialType.LevelIncrease)
+                return progress.Level < MaximumMedicineLevel;
+
+            int[] adjustments = progress.BaseAttributeAdjustments;
+            return item.AttributeImpacts?.Any(effect => IsPermanentBoost(effect.Key, effect.Value) &&
+                (adjustments == null || adjustments[(int)effect.Key] < MaximumBaseAttributeAdjustment)) == true;
+        }
+
+        private void ApplyPermanentItem(int actorId, GameItemInfo item)
+        {
+            int[] vitals = GetCurrentAttributes(actorId);
+            ActorProgress progress = Get(actorId);
+            if (item.ItemSpecialType == ItemSpecialType.LevelIncrease)
+            {
+                progress.Level++;
+#if PAL3A
+                progress.Experience = MinimumExperience(progress.Level);
+                LearnTechniquesForLevel(actorId, progress);
+                // PAL3A restores the new level's loadout vitals before applying persistent bonuses.
+                vitals = CalculateMaximumAttributes(actorId, progress, includePermanentBonuses: false);
+                Array.Clear(progress.AttributeOverrides, 0, progress.AttributeOverrides.Length);
+#endif
+            }
+            else
+            {
+                int[] adjustments = progress.BaseAttributeAdjustments ??= new int[12];
+                foreach ((ActorAttributeType attribute, AttributeImpact impact) in item.AttributeImpacts)
+                {
+                    if (IsPermanentBoost(attribute, impact))
+                        adjustments[(int)attribute] = (int)Math.Min(MaximumBaseAttributeAdjustment,
+                            (long)adjustments[(int)attribute] + impact.Value);
+                }
+            }
+            InvalidateAttributes(progress);
+
+            int[] maximum = MaximumAttributes(actorId, progress);
+            for (int index = 0; index < 3; index++)
+                progress.AttributeOverrides[index] = Math.Clamp(vitals[index], 0, Math.Max(0, maximum[index]));
+        }
+
+        private static bool IsPermanentBoost(ActorAttributeType attribute, AttributeImpact impact) =>
+            attribute is >= ActorAttributeType.Hp and <= ActorAttributeType.Earth &&
+            impact.Type == AttributeImpactType.IncreaseMax && impact.Value > 0;
+
+        private Dictionary<PlayerActorId, int[]> ItemRecovery(GameItemInfo item, PlayerActorId? target)
+        {
+            bool revives = item.CombatStates?.TryGetValue(ActorCombatStateType.Death, out var death) == true && death.Value == 2;
+            return PlanRecovery(item.TargetRangeType, item.AttributeImpacts, target, revives);
+        }
+
+        private Dictionary<PlayerActorId, int[]> PlanFieldSkill(PlayerActorId caster, SkillInfo skill,
+            PlayerActorId? target, out int moneyCost, out PlayerActorId[] poisonTargets, bool rollPower = false)
+        {
+            moneyCost = 0;
+            poisonTargets = Array.Empty<PlayerActorId>();
+            if (!HasFieldSkillCost(caster, skill))
+                return null;
+
+            int level = GetLevel((int)caster);
+            if (IsMoneyRecoverySkill(skill))
+            {
+                var changes = PlanMoneyRecovery(level, out moneyCost);
+                return moneyCost > 0 && _inventory != null &&
+                    _inventory.GetTotalMoney() >= Math.Max(moneyCost, skill.SpecialConsumeValue)
+                    ? changes
+                    : null;
+            }
+
+            bool revives = skill.CombatStateImpactTypes?.GetValueOrDefault(ActorCombatStateType.Death) == CombatStateImpactType.Remove;
+#if PAL3A
+            if (skill.TargetRangeType == TargetRangeType.FirstPartySingle)
+                level++;
+#endif
+            var recovery = PlanRecovery(skill.TargetRangeType, skill.AttributeImpacts, target, revives, level, rollPower);
+            if (IsPoisonRecoveryTechnique(skill))
+            {
+                poisonTargets = FieldPoisonTargets(skill.TargetRangeType, target, poison =>
+                    skill.CombatStateImpactTypes.GetValueOrDefault(poison) == CombatStateImpactType.Remove).ToArray();
+            }
+            return recovery.Count > 0 || poisonTargets.Length > 0 ? recovery : null;
+        }
+
+        private static bool IsPoisonRecoveryTechnique(SkillInfo skill) =>
+            skill.Id == PoisonRecoverySkillId && skill.Type == SkillType.Technique &&
+            skill.SpecialConsumeType == -1 && skill.TargetRangeType == TargetRangeType.FirstPartySingle;
+
+        private static bool IsMoneyRecoverySkill(SkillInfo skill) =>
+            skill.Id == MoneyRecoverySkillId && skill.SpecialConsumeType == 10 &&
+            skill.SpecialConsumeImpactType == AttributeImpactType.Absolute &&
+            skill.TargetRangeType == TargetRangeType.FirstPartyAll;
+
+        private Dictionary<PlayerActorId, int[]> PlanMoneyRecovery(int level, out int moneyCost)
+        {
+            var changes = new Dictionary<PlayerActorId, int[]>();
+            int recoverableHp = 40 + 2 * level;
+            const int hp = (int)ActorAttributeType.Hp;
+            moneyCost = 0;
+
+            // The field technique includes every active party member, even at zero HP.
+            foreach (PlayerActorId actor in _team.GetActorsInTeam())
+            {
+                int[] current = GetCurrentAttributes((int)actor);
+                int maximum = GetMaximumAttributes((int)actor)[hp];
+                int currentHp = Math.Max(0, current[hp]);
+                int recovered = Math.Min(maximum - currentHp, recoverableHp);
+                if (recovered <= 0)
+                    continue;
+
+                current[hp] = currentHp + recovered;
+                changes.Add(actor, current);
+                moneyCost += recovered;
+            }
+
+            return changes;
+        }
+
+        private Dictionary<PlayerActorId, int[]> PlanRecovery(TargetRangeType range,
+            Dictionary<ActorAttributeType, AttributeImpact> effects, PlayerActorId? target, bool revives,
+            int? casterLevel = null, bool rollPower = false)
+        {
+            var result = new Dictionary<PlayerActorId, int[]>();
+            if (effects == null)
+                return result;
+
+            foreach (PlayerActorId actor in _team.GetActorsInTeam())
+            {
+                if (range == TargetRangeType.FirstPartySingle && actor != target)
+                    continue;
+
+                int[] current = GetCurrentAttributes((int)actor);
+                int[] maximum = GetMaximumAttributes((int)actor);
+                bool affected = false;
+                foreach ((ActorAttributeType attribute, AttributeImpact impact) in effects)
+                {
+                    if (!IsVitalRecovery(attribute, impact))
+                        continue;
+
+                    int index = (int)attribute;
+                    if (current[index] >= maximum[index])
+                        continue;
+
+                    long delta;
+                    if (casterLevel is { } level)
+                    {
+                        // Field spells use raw power even if the battle effect is a percentage.
+                        delta = rollPower ? RollFieldSpellPower(impact.Value, level) : 0;
+                        affected = true;
+                    }
+                    else
+                    {
+                        delta = impact.Type switch
+                        {
+                            AttributeImpactType.RecoverToMax => maximum[index],
+                            AttributeImpactType.Percentage => (long)MathF.Round(maximum[index] * (float)impact.Value * 0.01f),
+                            _ => impact.Value,
+                        };
+                    }
+                    if (revives && index == (int)ActorAttributeType.Hp && current[index] <= 0)
+                        delta = Math.Max(1, delta);
+
+                    int updated = (int)Math.Min(Math.Max(0, maximum[index]), Math.Max(0, current[index]) + delta);
+                    if (updated > current[index])
+                    {
+                        affected = true;
+                        current[index] = updated;
+                    }
+                }
+                if (affected)
+                    result.Add(actor, current);
+            }
+
+            return result;
+        }
+
+        private static long RollFieldSpellPower(int power, int level)
+        {
+            long amount = (long)(power * (level / 20f) * 1.5f);
+            int spread = (int)MathF.Round(amount * 0.1f);
+            if (spread == 0)
+                return 0;
+
+            int variation = UnityEngine.Random.Range(0, spread);
+            return UnityEngine.Random.Range(0, 2) == 0 ? amount - variation : amount + variation;
+        }
+
+        private void ApplyFieldVitals(Dictionary<PlayerActorId, int[]> changes)
+        {
+            foreach ((PlayerActorId actor, int[] values) in changes)
+            {
+                ActorProgress progress = Get((int)actor);
+                for (int index = 0; index < 3; index++)
+                    progress.AttributeOverrides[index] = values[index];
+            }
+        }
+
+        private static bool IsAllyRange(TargetRangeType range) =>
+            range is TargetRangeType.FirstPartySingle or TargetRangeType.FirstPartyAll;
+
+        private static bool HasVitalEffect(Dictionary<ActorAttributeType, AttributeImpact> effects) =>
+            effects?.Any(effect => IsVitalRecovery(effect.Key, effect.Value)) == true;
+
+        private static bool IsVitalRecovery(ActorAttributeType attribute, AttributeImpact impact) =>
+            attribute is >= ActorAttributeType.Hp and <= ActorAttributeType.Mp &&
+            impact.Type is AttributeImpactType.Absolute or AttributeImpactType.Percentage or AttributeImpactType.RecoverToMax &&
+            (impact.Value > 0 || impact.Type == AttributeImpactType.RecoverToMax);
+    }
+}

@@ -30,7 +30,7 @@ namespace Pal3.Game.State
         private readonly InputManager _inputManager;
         private readonly ScriptManager _scriptManager;
         private bool _isDebugging;
-        private readonly HashSet<Guid> _gamePlayStateLockers = new ();
+        private readonly HashSet<Guid> _gamePlayStateLockers = new();
 
         public GameStateManager(InputManager inputManager, ScriptManager scriptManager)
         {
@@ -64,9 +64,19 @@ namespace Pal3.Game.State
             _gamePlayStateLockers.Remove(lockerId);
         }
 
+        internal Func<bool> HoldsCombatState
+        {
+            get; set;
+        }
+
         public bool TryGoToState(GameState newState)
         {
-            if (_currentState == newState) return true;
+            if (_currentState == newState)
+                return true;
+            bool hasActiveBattle = HoldsCombatState?.Invoke() == true;
+            if ((_currentState == GameState.Combat && hasActiveBattle) ||
+                (newState == GameState.Combat && !hasActiveBattle))
+                return false;
 
             if (newState == GameState.Gameplay)
             {
@@ -81,14 +91,22 @@ namespace Pal3.Game.State
 
             EngineLogger.Log($"Goto State: {newState.ToString()}");
 
-            _previousState = _currentState;
+            GameState previousState = _currentState;
+            _previousState = previousState;
             _currentState = newState;
-
+            long generation = ++TransitionGeneration;
             UpdateInputManagerState();
-
-            Pal3.Instance.Execute(new GameStateChangedNotification(_previousState, _currentState));
+            if (generation == TransitionGeneration)
+                Pal3.Instance.Execute(new GameStateChangedNotification(previousState, newState, generation));
 
             return true;
+        }
+
+        internal GameState PreviousState => _previousState;
+
+        internal long TransitionGeneration
+        {
+            get; private set;
         }
 
         public void GoToPreviousState()
@@ -99,21 +117,51 @@ namespace Pal3.Game.State
         private void UpdateInputManagerState()
         {
             if (!_isDebugging)
-            {
-                _inputManager.SwitchCurrentActionMap(_currentState);
-            }
+                ReconcileInputManagerState();
         }
+
+        private void ReconcileInputManagerState()
+        {
+            // Disable can synchronously invoke action cancellation handlers.
+            // A nested state/debug transition owns the final enabled map.
+            long generation;
+            bool debugging;
+            do
+            {
+                generation = TransitionGeneration;
+                debugging = _isDebugging;
+                _inputManager.SwitchCurrentActionMap(debugging ? GameState.Debug : _currentState);
+            }
+            while (generation != TransitionGeneration || debugging != _isDebugging);
+        }
+
+        internal bool IsDebugging => _isDebugging;
+
+        internal long DebugExitGeneration
+        {
+            get; private set;
+        }
+
+        internal event Action DebugStateLeft;
 
         public void EnterDebugState()
         {
             _isDebugging = true;
-            _inputManager.SwitchCurrentActionMap(GameState.Debug);
+            ReconcileInputManagerState();
         }
 
         public void LeaveDebugState()
         {
+            if (!_isDebugging)
+            {
+                ReconcileInputManagerState();
+                return;
+            }
+
             _isDebugging = false;
-            _inputManager.SwitchCurrentActionMap(_currentState);
+            DebugExitGeneration++;
+            DebugStateLeft?.Invoke();
+            ReconcileInputManagerState();
         }
 
         public void Execute(PlayerEnableInputCommand command)
@@ -122,7 +170,7 @@ namespace Pal3.Game.State
             {
                 TryGoToState(GameState.Cutscene);
             }
-            else if (command.Enable == 1)
+            else
             {
                 TryGoToState(GameState.Gameplay);
             }
@@ -135,12 +183,14 @@ namespace Pal3.Game.State
 
         public void Execute(DialogueRenderingStartedNotification command)
         {
-            TryGoToState(GameState.Cutscene);
+            if (_currentState != GameState.Combat)
+                TryGoToState(GameState.Cutscene);
         }
 
         public void Execute(ScriptFinishedRunningNotification notification)
         {
-            TryGoToState(GameState.Gameplay);
+            if (!notification.IsCanceled)
+                TryGoToState(GameState.Gameplay);
         }
 
         public void Execute(ScriptFailedToRunNotification notification)

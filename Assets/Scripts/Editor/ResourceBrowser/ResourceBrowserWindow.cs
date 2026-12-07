@@ -19,7 +19,7 @@ namespace Pal3.ResourceBrowser
     {
 #if PAL3A
         public const string Variant = "PAL3A";
-#else
+#elif PAL3
         public const string Variant = "PAL3";
 #endif
         [SerializeField] private string _dataPath, _query = "";

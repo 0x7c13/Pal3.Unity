@@ -39,7 +39,7 @@ namespace SimpleFileBrowser
 		private UISkin skin;
 
 		private float pressTime = Mathf.Infinity;
-		private float prevClickTime;
+		private float prevClickTime = float.NegativeInfinity;
 		#endregion
 
 		#region Properties
@@ -68,6 +68,8 @@ namespace SimpleFileBrowser
 
 		public void SetFile( Sprite icon, string name, bool isDirectory )
 		{
+			if( nameText.text != name || IsDirectory != isDirectory )
+				prevClickTime = float.NegativeInfinity;
 			this.icon.sprite = icon;
 			nameText.text = name;
 
@@ -167,6 +169,8 @@ namespace SimpleFileBrowser
 		#region Other Events
 		public void SetSelected( bool isSelected )
 		{
+			if( this.isSelected && !isSelected )
+				prevClickTime = float.NegativeInfinity;
 			this.isSelected = isSelected;
 
 			background.color = isSelected ? skin.FileSelectedBackgroundColor : ( ( Position % 2 ) == 0 ? skin.FileNormalBackgroundColor : skin.FileAlternatingBackgroundColor );

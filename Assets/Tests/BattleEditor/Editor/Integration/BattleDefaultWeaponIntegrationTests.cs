@@ -84,7 +84,7 @@ namespace Pal3.BattleEditor.Tests
             BattleParticipant captured = session.CapturedScenario.Participants[0];
 #if PAL3
             const int weapon = 6603;
-#else
+#elif PAL3A
             int weapon = new[] { 82110, 82209, 82310, 82402, 82508 }[identity];
 #endif
             Assert.That(captured.Equipment[0], Is.EqualTo(weapon));

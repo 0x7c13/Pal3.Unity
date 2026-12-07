@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -22,10 +22,14 @@ namespace Pal3.Game.Settings
     {
         public event Action<string> OnGameSettingsChanged;
 
-        private bool? _sessionUsesToon;
+        internal State.GlobalProgress Progress
+        {
+            get;
+        }
 
         public GameSettings(ITransactionalKeyValueStore settingsStore) : base(settingsStore)
         {
+            Progress = new State.GlobalProgress(settingsStore);
             InitDefaultSettings();
 
             DebugLogConsole.AddCommand<int>("Settings.VSyncCount",
@@ -33,15 +37,15 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<int>("Settings.AntiAliasing",
                 "设置抗锯齿设定（0：关闭，2：2倍抗锯齿，4：4倍抗锯齿，8：8倍抗锯齿)", _ => AntiAliasing = _);
             DebugLogConsole.AddCommand<int>("Settings.TargetFrameRate",
-                "设置目标帧率（-1：屏幕刷新率，正数：不高于刷新率的上限）", _ => TargetFrameRate = _);
+                "设置目标帧率（-1：平台默认，正数：不高于设备上限）", _ => TargetFrameRate = _);
+            DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
+                "设置视角转动速度（0.5–2倍）", value => CameraRotationSpeed = value);
             DebugLogConsole.AddCommand<float>("Settings.ResolutionScale",
                 "设置分辨率缩放设定（0.1：10%分辨率，0.5：50%分辨率，1.0：100%分辨率）", _ => ResolutionScale = _);
             DebugLogConsole.AddCommand<float>("Settings.MusicVolume",
                 "设置音乐音量设定（0.0：静音，1.0：最大音量）", _ => MusicVolume = _);
             DebugLogConsole.AddCommand<float>("Settings.SfxVolume",
                 "设置音效音量设定（0.0：静音，1.0：最大音量）", _ => SfxVolume = _);
-            DebugLogConsole.AddCommand<bool>("Settings.IsVoiceOverEnabled",
-                "设置角色配音设定（true：开启，false：关闭）", _ => IsVoiceOverEnabled = _);
             DebugLogConsole.AddCommand<bool>("Settings.IsDebugInfoEnabled",
                 "设置调试信息显示设定（true：开启，false：关闭）", _ => IsDebugInfoEnabled = _);
             DebugLogConsole.AddCommand<bool>("Settings.IsTurnBasedCombatEnabled",
@@ -178,34 +182,12 @@ namespace Pal3.Game.Settings
                 AntiAliasing = UnityEngineUtility.IsDesktopDevice() ? 2 : 0;
             }
 
-            // -1 follows the display. The rendering owner caps explicit saved
-            // limits too, and follows refresh-rate changes without rewriting preferences.
             TargetFrameRate = SettingsStore.TryGet(nameof(TargetFrameRate), out int targetFrameRate) && targetFrameRate > 0
                 ? targetFrameRate : -1;
-
-            if (SettingsStore.TryGet(nameof(ResolutionScale), out float resolutionScale))
-            {
-                ResolutionScale = resolutionScale;
-            }
-            else
-            {
-                // 75% resolution scale by default on mobile devices
-                #if UNITY_ANDROID || UNITY_IOS
-                ResolutionScale = 0.75f;
-                #else
-                ResolutionScale = 1.0f;
-                #endif
-            }
-
-            #if UNITY_STANDALONE
-            // Reset resolution scale if not in fullscreen mode for desktop devices
-            if (Screen.fullScreenMode != FullScreenMode.ExclusiveFullScreen &&
-                Screen.fullScreenMode != FullScreenMode.FullScreenWindow &&
-                MathF.Abs(ResolutionScale - 1.0f) > 0.01f)
-            {
-                ResolutionScale = 1.0f;
-            }
-            #endif
+            ResolutionScale = SettingsStore.TryGet(nameof(ResolutionScale), out float resolutionScale) &&
+                resolutionScale is > 0 and <= 1 ? resolutionScale : .75f;
+            CameraRotationSpeed = SettingsStore.TryGet(nameof(CameraRotationSpeed), out float rotationSpeed) &&
+                rotationSpeed is >= .5f and <= 2f ? rotationSpeed : 1f;
 
             if (SettingsStore.TryGet(nameof(MusicVolume), out float musicVolume))
             {
@@ -230,15 +212,14 @@ namespace Pal3.Game.Settings
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
             ToonContactShadows = SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows)
-                ? contactShadows : desktop;
+                ? contactShadows : true;
             ToonCharacterLighting = !SettingsStore.TryGet(nameof(ToonCharacterLighting), out bool characterLighting)
                 || characterLighting;
             ToonNightFireBoost = !SettingsStore.TryGet(NightFireBoostSettingsKey, out bool nightFireBoost)
                 || nightFireBoost;
-            _sessionUsesToon ??= ToonRendering;
-            LoadBloomSetting(defaultEnabled: desktop && !_sessionUsesToon.Value);
+            LoadBloomSetting(defaultEnabled: true);
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
-                ? fireShadows : desktop;
+                ? fireShadows : true;
 
             ToonEnvironmentContrast = !SettingsStore.TryGet(nameof(ToonEnvironmentContrast), out bool toonEnvironmentContrast) || toonEnvironmentContrast;
             ToonFireLighting = !SettingsStore.TryGet(nameof(ToonFireLighting), out bool toonFireLighting) || toonFireLighting;
@@ -254,25 +235,13 @@ namespace Pal3.Game.Settings
             ToonShadowStrength = LoadVisualStrength(nameof(ToonShadowStrength), 0.95f, 1.0f);
             ToonBakedShadowStrength = LoadVisualStrength(nameof(ToonBakedShadowStrength), 0.65f, 1.0f);
 
-            if (SettingsStore.TryGet(nameof(IsVoiceOverEnabled), out bool isVoiceOverEnabled))
-            {
-                IsVoiceOverEnabled = isVoiceOverEnabled;
-            }
-            else
-            {
-                // Enable voice over by default
-                IsVoiceOverEnabled = true;
-            }
+            SettingsStore.DeleteKey(nameof(IsVoiceOverEnabled));
+            IsDebugInfoDetailed = !SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) || detailed;
 
-            if (SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out bool isTurnBasedCombatEnabled))
-            {
-                IsTurnBasedCombatEnabled = isTurnBasedCombatEnabled;
-            }
-            else
-            {
-                // TODO: Enable turn-based combat by default when it is implemented
-                IsTurnBasedCombatEnabled = false;
-            }
+            IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;
+            bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
+                SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
+            IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
             {
@@ -342,6 +311,7 @@ namespace Pal3.Game.Settings
 
             SettingsStore.DeleteKey(NightFireBoostSettingsKey);
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
+            SettingsStore.DeleteKey(TurnBasedCombatPreference);
 
             // Re-initialize settings
             InitOrLoadSettings();

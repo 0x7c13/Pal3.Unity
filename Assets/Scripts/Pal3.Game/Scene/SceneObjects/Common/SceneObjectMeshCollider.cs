@@ -47,6 +47,15 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _initialized = true;
         }
 
+        // Disable the owned collider immediately before deferred component
+        // destruction, so a native cango change does not block for one frame.
+        internal void DisableNativeCollision()
+        {
+            if (_collider != null)
+                _collider.enabled = false;
+            enabled = false;
+        }
+
         private void UpdateBounds()
         {
             Bounds bounds;
@@ -58,6 +67,14 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             else if (GameEntity.GetComponent<PolyModelRenderer>() is { } polyModelRenderer)
             {
                 bounds = polyModelRenderer.GetMeshBounds();
+            }
+            else if (GameEntity.GetComponent<Effect.PoisonFogEffect>() != null)
+            {
+                bounds = Effect.PoisonFogEffect.CollisionBounds;
+            }
+            else if (GameEntity.GetComponent<Effect.SavingPointEffect>() != null)
+            {
+                bounds = Effect.SavingPointEffect.CollisionBounds;
             }
             else
             {

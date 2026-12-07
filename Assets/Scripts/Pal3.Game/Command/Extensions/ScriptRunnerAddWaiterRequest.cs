@@ -10,11 +10,17 @@ namespace Pal3.Game.Command.Extensions
 
     public sealed class ScriptRunnerAddWaiterRequest : ICommand
     {
-        public ScriptRunnerAddWaiterRequest(IScriptRunnerWaiter waiter)
+        public ScriptRunnerAddWaiterRequest(IScriptRunnerWaiter waiter, bool interruptsGroup = false)
         {
             Waiter = waiter;
+            InterruptsGroup = interruptsGroup;
         }
 
         public IScriptRunnerWaiter Waiter { get; }
+
+        public bool InterruptsGroup
+        {
+            get;
+        }
     }
 }

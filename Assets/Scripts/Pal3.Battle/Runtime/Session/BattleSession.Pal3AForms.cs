@@ -24,8 +24,11 @@ namespace Pal3.Battle
         private BattleRandom _spiritVisualRandom = new(1);
         private bool _preserveLiaoRiLosses;
         private int _pal3AHpLoss, _pal3AMpLoss;
+        private int _spiritWheelUseCount;
 
-        public BattlePal3AStateSnapshot Pal3AState => new(_spiritWheel, _preserveLiaoRiLosses, _pal3AHpLoss, _pal3AMpLoss, _spiritVisualRandom.State);
+        public BattlePal3AStateSnapshot Pal3AState => new(_spiritWheel, _preserveLiaoRiLosses, _pal3AHpLoss, _pal3AMpLoss, _spiritVisualRandom.State, _spiritWheelUseCount);
+
+        public bool NangongAbilitiesEnabled => _scenario.Variant == "PAL3A" && _scenario.Pal3A.NangongAbilitiesEnabled;
 
         public bool IsPal3ATransformed(string actorId) => actorId != null && _pal3AForms.TryGetValue(actorId, out Pal3AFormState state) &&
             state.Kind != BattlePal3AFormKind.Human;
@@ -41,6 +44,7 @@ namespace Pal3.Battle
             BattlePal3AState captured = scenario.Pal3A ?? throw new ArgumentException("PAL3A state is missing.");
             captured.Validate();
             _spiritWheel = captured.SpiritWheel.Capture();
+            _spiritWheelUseCount = captured.SpiritWheelUseCount;
             _spiritVisualRandom = new BattleRandom(captured.SpiritVisualSeed);
             _preserveLiaoRiLosses = captured.PreserveLiaoRiLosses;
             if (_preserveLiaoRiLosses)
@@ -90,6 +94,8 @@ namespace Pal3.Battle
                 return "The original form transition is still running.";
             if (command.Action == BattleAction.Transform)
             {
+                if (!_scenario.Pal3A.NangongAbilitiesEnabled)
+                    return "Nangong Huang has not unlocked the five-spirit wheel abilities.";
                 if (NativeActorIndex(actor) != 0 || actor.Initial.ActorId != 101 || state == null || state.Kind != BattlePal3AFormKind.Human)
                     return "Only Nangong Huang's human form can request the fire beast transformation.";
                 if (_spiritWheel.Tier == 0)
@@ -98,13 +104,15 @@ namespace Pal3.Battle
             }
             if (ability?.Id == BattlePal3ARules.PengxuTransformSkill)
             {
+                if (!_scenario.Pal3A.PengxuTransformEnabled)
+                    return "Wang Pengxu has not unlocked transformation.";
                 if (NativeActorIndex(actor) != 2 || actor.Initial.ActorId != 103 || state == null || state.Kind != BattlePal3AFormKind.Human)
                     return "朱仙变 requires Wang Pengxu's human form.";
                 if (actor.Sp < actor.Attributes[1])
                     return "朱仙变 requires full SP before equipment savings.";
                 return _catalog is IBattlePal3AFormCatalog ? null : "The original form animation catalog is missing.";
             }
-            if (ability?.Id == BattlePal3ARules.SpiritCaptureSkill && NativeActorIndex(actor) != 0)
+            if (ability?.Id == BattlePal3ARules.SpiritCaptureSkill && (NativeActorIndex(actor) != 0 || !_scenario.Pal3A.NangongAbilitiesEnabled))
                 return "摄灵法阵 requires Nangong Huang in native slot zero.";
             return fromController ? null : FormActionDenial(actor.Initial.InstanceId, command.Action, ability?.IsMagic == true);
         }
@@ -161,7 +169,12 @@ namespace Pal3.Battle
             if (!_pal3AForms.TryGetValue(actor.Initial.InstanceId, out Pal3AFormState state) || state.Kind == BattlePal3AFormKind.Human || state.Pending || !actor.Alive)
                 return;
             if (BattlePal3ARules.ExpiresOnRound(state.Rounds, state.RoundLimit))
-                QueuePal3AFormChange(actor, false, false);
+            {
+                if (NativeActorIndex(actor) == 0)
+                    QueuePal3AFormControl(actor, false);
+                else
+                    QueuePal3AFormChange(actor, false, false);
+            }
             else
                 state.Rounds++;
         }
@@ -284,9 +297,11 @@ namespace Pal3.Battle
         {
             internal BattleSession Session;
             internal Actor Actor;
+            internal ActionRun Run;
             internal bool Entering, Lethal;
             internal int Phase;
             internal bool AnimationStarted;
+            internal bool CountControlProgress;
             internal bool Finished;
             internal BattleStageHandle Handle;
             internal long EffectHandle;
@@ -337,8 +352,33 @@ namespace Pal3.Battle
 
         private void StartPal3ATransformAction(Actor actor, ActionRun run)
         {
-            if (run.Kind == BattleAction.Transform)
-                run.StageHandle = QueuePal3AFormChange(actor, true, false);
+            if (run.Kind != BattleAction.Transform)
+            {
+                return;
+            }
+
+            if (!actor.Alive || actor.Hp <= 0 || actor.Escaped || run.EndRequested)
+            {
+                run.EndRequested = true;
+                return;
+            }
+
+            BattleStageHandle handle = QueuePal3AFormControl(actor, true);
+            run.StageHandle = handle;
+            Pal3AFormStage stage = _pal3AFormStages.LastOrDefault(candidate => candidate.Handle == handle && !candidate.Finished);
+            if (stage != null)
+            {
+                stage.Run = run;
+            }
+        }
+
+        private BattleStageHandle QueuePal3AFormControl(Actor actor, bool entering)
+        {
+            bool pending = _pal3AForms[actor.Initial.InstanceId].Pending;
+            BattleStageHandle handle = QueuePal3AFormChange(actor, entering, false);
+            if (!pending && NativeActorIndex(actor) == 0)
+                _pal3AFormStages.Last(stage => stage.Actor == actor && !stage.Finished).CountControlProgress = true;
+            return handle;
         }
 
         private void StartPal3APengxuAction(Actor actor, ActionRun run)
@@ -359,12 +399,51 @@ namespace Pal3.Battle
             return true;
         }
 
+        private bool ShouldAbortPal3AFormEntry(Pal3AFormStage stage)
+        {
+            if (!stage.Entering)
+            {
+                return false;
+            }
+
+            Actor actor = stage.Actor;
+            if (!actor.Alive || actor.Hp <= 0 || actor.Escaped)
+            {
+                return true;
+            }
+
+            return stage.Run != null && (stage.Run.EndRequested || actor.Run != stage.Run);
+        }
+
+        private bool TryAbortPal3AFormEntry(Pal3AFormStage stage, out bool finished)
+        {
+            if (!ShouldAbortPal3AFormEntry(stage))
+            {
+                finished = false;
+                return false;
+            }
+
+            // Defer to PrepareStageActions's EndRequested cancellation while the
+            // owning Transform run is still attached so cancellation records normally.
+            if (stage.Run != null && stage.Actor.Run == stage.Run && stage.Run.EndRequested)
+            {
+                finished = false;
+                return true;
+            }
+
+            stage.Cancel();
+            finished = true;
+            return true;
+        }
+
         private bool AdvancePal3AFormStage(Pal3AFormStage stage)
         {
             Actor actor = stage.Actor;
             Pal3AFormState state = _pal3AForms[actor.Initial.InstanceId];
             if (_catalog is not IBattlePal3AFormCatalog catalog)
                 throw new NotSupportedException("The original form animation catalog is missing.");
+            if (stage.Phase < 3 && TryAbortPal3AFormEntry(stage, out bool aborted))
+                return aborted;
             if (stage.Phase == 0)
             {
                 if (!PhysicalBodyIdle(actor) || IsActorExternallyControlled(actor.Initial.InstanceId) ||
@@ -372,6 +451,13 @@ namespace Pal3.Battle
                     return false;
                 _absoluteTimeActor = actor.Initial.InstanceId;
                 stage.Phase = NativeActorIndex(actor) == 0 ? 1 : 2;
+                // Native's transform control thread waits for IsIdle before
+                // its first count. Queued/pending or canceled bodies do not count.
+                if (stage.CountControlProgress)
+                {
+                    stage.CountControlProgress = false;
+                    IncrementProgress(23);
+                }
             }
             if (stage.Phase == 1)
             {

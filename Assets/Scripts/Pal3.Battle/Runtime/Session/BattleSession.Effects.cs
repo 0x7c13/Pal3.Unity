@@ -138,6 +138,16 @@ namespace Pal3.Battle
                 }
                 // Ordinary spells and techniques change statuses before resource values. Resurrection depends on this order.
                 ApplyAbilityStates(source, target, run);
+                int progressIndex = ability.Id switch
+                {
+                    6201 => 2,
+                    6206 => 3,
+                    4106 => 6,
+                    4105 => 7,
+                    _ => 0
+                };
+                if (progressIndex != 0)
+                    IncrementProgress(progressIndex);
                 int oldHp = target.Hp;
                 int lastReturnedDelta = 0;
                 bool hpRecovered = false, mpRecovered = false;
@@ -203,6 +213,13 @@ namespace Pal3.Battle
             GainMagicSwordOnPhysicalWork(source, run.Id);
             int sourceLuck = EffectiveAttributes(source)[6];
             bool critical = _random.Probability((int)(Math.Sqrt(sourceLuck / 2) * 10));
+            int identity = NativeActorIndex(source);
+            if (source.Initial.Side == BattleSide.Ally && identity is >= 0 and < 5)
+            {
+                IncrementProgress(8 + identity);
+                if (critical)
+                    IncrementProgress(13 + identity);
+            }
             BattleTargetRange range = ActionRange(source, null);
             foreach (string targetId in run.Targets)
             {
@@ -329,7 +346,11 @@ namespace Pal3.Battle
                     actor.Mp = after;
             }
             else if (resource == 10)
+            {
                 _money = (int)Math.Clamp((long)_money + delta, 0, int.MaxValue);
+                if (_money < 50)
+                    IncrementProgress(1);
+            }
             else if (resource == 7 || resource == 8)
             {
                 actor.Attributes[resource == 7 ? 5 : 6] = (int)Math.Clamp((long)before + delta, 0, 1000000);
@@ -394,6 +415,8 @@ namespace Pal3.Battle
                 delta > 0 ? 2.5f : 2f, delta < 0 && showAction, recovery: delta > 0);
             if (target.Hp == 0)
             {
+                if (before > 0 && target.Initial.ActorId == 7412)
+                    IncrementProgress(19);
                 target.Reviving = false;
                 target.Killer = source?.Initial.InstanceId;
                 target.DeathTick = SimulationTick;

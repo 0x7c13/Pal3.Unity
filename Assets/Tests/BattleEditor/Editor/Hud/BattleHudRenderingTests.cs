@@ -117,6 +117,42 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void WideViewCentersTheCommandWheelAndItsPointerTargets()
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+            var scenario = new BattleScenario
+            {
+                Variant = BattleData.Variant,
+                Scene = editor.Data.Scenes.First(),
+                DataFingerprint = editor.Data.Fingerprint,
+                Encounter = BattleEncounter.AllyAmbush
+            };
+            scenario.Participants.Add(editor.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water));
+            int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
+            scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+
+            using var canvas = new Canvas(editor) { Area = new Rect(30, 60, 1260, 450) };
+            var viewport = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
+            float left = viewport.SafeRect.center.x - viewport.SafeRect.height * (8f / 9f);
+            var controlsField = typeof(BattleHudView).GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (bool touch in new[] { false, true })
+            {
+                canvas.Touch = touch;
+                canvas.Paint();
+                var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)controlsField.GetValue(canvas.View);
+                Rect attack = controls.Single(control => control.Id == "attack").Rect;
+                float scale = new BattleHudInteractionProfile(touch).ScaleFor(viewport);
+                Vector2 point = viewport.ToViewport(attack.center);
+                Assert.That(point.x, Is.EqualTo(left + 86 * scale * viewport.Scale).Within(.001));
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 83, point), Is.True);
+                Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo("attack"));
+            }
+        }
+
+        [Test]
         public void AbilityMenusUseOutsideTapsWithoutAnInvisibleBackControl()
         {
             using var editor = new BattleEditorSession();

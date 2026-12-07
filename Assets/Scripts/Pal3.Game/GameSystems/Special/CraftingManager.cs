@@ -1,0 +1,656 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.GameSystems.Special
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Command;
+    using Command.Extensions;
+    using Core.Command;
+    using Core.Command.SceCommands;
+    using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+    using Data;
+    using Dev;
+    using Engine.Services;
+    using Favor;
+    using Inventory;
+    using Team;
+    using UI.NativeMenus;
+
+    internal sealed partial class CraftingManager : IDisposable,
+        ICommandExecutor<PlayerLearnComposeCommand>,
+        ICommandExecutor<UIShowSmeltingMenuCommand>,
+        ICommandExecutor<FeatureEnableJusticeBookCommand>,
+        ICommandExecutor<ResetGameStateCommand>
+#if PAL3A
+        , ICommandExecutor<GameCompleteCommand>
+#endif
+        , ICommandExecutor<FeatureEnableSwordPurifyingCommand>, ICommandExecutor<FeatureEnableSwordSkillCommand>
+    {
+        private readonly IDictionary<int, GameItemInfo> _items;
+        private readonly IDictionary<int, SkillInfo> _skills;
+        private readonly GameResourceProvider _resources;
+        private readonly InventoryManager _inventory;
+        private readonly PlayerProgressManager _actors;
+        private readonly TeamManager _team;
+        private readonly FavorManager _favor;
+        private readonly Func<MainMenu> _menu;
+        private SpecialGameplayState _state = new();
+#if PAL3A
+        private readonly int[] _donateFavor = new int[5];
+        private readonly int[] _composeFavor = new int[5];
+#endif
+
+        internal CraftingManager(GameResourceProvider resources, InventoryManager inventory, PlayerProgressManager actors,
+            TeamManager team, FavorManager favor, Func<MainMenu> menu)
+        {
+            _resources = resources;
+            _items = resources.GetGameItemInfos();
+            _skills = resources.GetSkillInfos();
+            _inventory = inventory;
+            _actors = actors;
+            _team = team;
+            _favor = favor;
+            _menu = menu;
+#if PAL3A
+            int actor = 0;
+            foreach (string raw in resources.ReadBaseDataText(@"datascript\CompDonate.txt").Split('\n'))
+            {
+                string line = raw.Split(';')[0].Trim();
+                if (System.Text.RegularExpressions.Regex.Match(line, @"^(?:Begin,\s*)?sec([1-4])$") is { Success: true } section)
+                    actor = int.Parse(section.Groups[1].Value);
+                else if (System.Text.RegularExpressions.Regex.Match(line, @"^ADDINTIMACY_(DONATE|COMPOSE)\s*\$(\d+)&") is { Success: true } value)
+                    (value.Groups[1].Value == "DONATE" ? _donateFavor : _composeFavor)[actor] = int.Parse(value.Groups[2].Value);
+            }
+#endif
+            CommandExecutorRegistry<ICommand>.Instance.Register(this);
+        }
+
+        internal CraftingManager(IDictionary<int, GameItemInfo> items, InventoryManager inventory, PlayerProgressManager actors,
+            TeamManager team, FavorManager favor, Func<MainMenu> menu = null)
+        {
+            _items = items;
+            _skills = new Dictionary<int, SkillInfo>();
+            _inventory = inventory;
+            _actors = actors;
+            _team = team;
+            _favor = favor;
+            _menu = menu;
+            CommandExecutorRegistry<ICommand>.Instance.Register(this);
+        }
+
+        public void Dispose()
+        {
+#if PAL3
+            ClearWishPresentation();
+#endif
+            CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+        }
+
+        internal SpecialGameplayState Capture() => _state.Copy();
+
+        internal void Restore(SpecialGameplayState state) => _state = state?.Copy() ?? new SpecialGameplayState();
+
+        public void Execute(ResetGameStateCommand command)
+        {
+            _state = new SpecialGameplayState();
+#if PAL3
+            _smeltingTalkScript = 0;
+            _smeltingServiceActive = false;
+            _smeltingSessionId++;
+            ClearWishPresentation();
+#endif
+        }
+
+        public void Execute(FeatureEnableJusticeBookCommand command) => _state.JusticeBookEnabled = command.Enable != 0;
+
+        internal void OpenCatalogue(bool waitForScript) =>
+            _menu().TryOpenServiceMenu(() => ShowCatalogue(0, () => _menu().CloseServiceMenu()),
+                waitForScript, page: NativeMenuPage.Catalogue);
+
+        internal void ShowNativeMenu(NativeMenuPage page, Action back)
+        {
+            switch (page)
+            {
+#if PAL3
+                case NativeMenuPage.Sword:
+                    if (_state.SwordPurifyingEnabled)
+                        ShowSword(back);
+                    else
+                        back?.Invoke();
+                    break;
+#endif
+                case NativeMenuPage.Catalogue:
+                    if (_state.JusticeBookEnabled)
+                        ShowCatalogue(0, back);
+                    else
+                        back?.Invoke();
+                    break;
+#if PAL3A
+                case NativeMenuPage.Tasks:
+                    ShowTasks(0, back);
+                    break;
+#endif
+                case NativeMenuPage.Crafting:
+                    ShowCrafting(0, back);
+                    break;
+                default:
+                    ShowHome(back);
+                    break;
+            }
+        }
+
+#if PAL3A
+        public void Execute(GameCompleteCommand command)
+        {
+            var menu = _menu();
+            ServiceLocator.Instance.Get<Audio.AudioManager>().Execute(new ResetGameStateCommand());
+            if (!menu.TryOpenCompletionMenu())
+            {
+                throw new InvalidOperationException("Unable to display the game completion screen.");
+            }
+        }
+#endif
+
+#if PAL3
+        internal bool SwordSkillEnabled => _state.SwordSkillEnabled;
+
+#endif
+
+        public void Execute(FeatureEnableSwordPurifyingCommand command) => _state.SwordPurifyingEnabled = command.Enable != 0;
+
+        public void Execute(FeatureEnableSwordSkillCommand command)
+        {
+#if PAL3
+            _state.SwordSkillEnabled = command.Enable != 0;
+#endif
+        }
+
+        public void Execute(PlayerLearnComposeCommand command)
+        {
+#if PAL3
+            if (CraftingRules.Medicine(command.ObjectId) == null)
+                return;
+            MainMenu menu = _menu();
+            void Choose()
+            {
+                var members = new List<MainMenu.NativeLearnComposeMember>();
+                foreach (var member in _team.GetActorsInTeam())
+                {
+                    int actor = (int)member;
+                    bool hasDict = _state.Compose.TryGetValue(actor, out var learned);
+                    int learnedCount = hasDict ? learned.Count : 0;
+                    bool alreadyKnows = hasDict && learned.ContainsKey(command.ObjectId);
+                    bool canLearn = !hasDict || alreadyKnows || learnedCount < 6;
+                    members.Add(new MainMenu.NativeLearnComposeMember
+                    {
+                        Actor = member,
+                        Name = _actors.GetName(actor),
+                        LearnedCount = learnedCount,
+                        AlreadyKnows = alreadyKnows,
+                        CanLearn = canLearn,
+                        Select = canLearn
+                            ? () =>
+                            {
+                                if (!_state.Compose.TryGetValue(actor, out var recipes))
+                                    _state.Compose[actor] = recipes = new Dictionary<int, int>();
+                                recipes.TryAdd(command.ObjectId, 0);
+                                menu.CloseServiceMenu();
+                            }
+                        : null,
+                    });
+                }
+
+                Action noneConfirm = members.All(member => !member.CanLearn) ? () => menu.CloseServiceMenu() : null;
+                menu.NativeRenderLearnCompose(command.ObjectId, _items[command.ObjectId].Name, members, noneConfirm);
+            }
+
+            menu.TryOpenServiceMenu(Choose, waitForScript: true, page: NativeMenuPage.Crafting);
+#endif
+        }
+
+        public void Execute(UIShowSmeltingMenuCommand command)
+        {
+#if PAL3
+            _smeltingTalkScript = Math.Max(0, command.SmeltingScriptId);
+            OpenSmelting(waitForScript: true);
+#endif
+        }
+
+#if PAL3
+        private int _smeltingTalkScript;
+        private bool _smeltingServiceActive;
+        private int _smeltingSessionId;
+
+        internal void OpenNativeSmeltingView() => OpenSmelting(waitForScript: false);
+
+        private void OpenSmelting(bool waitForScript)
+        {
+            MainMenu menu = _menu();
+            int sessionId = ++_smeltingSessionId;
+            void Home()
+            {
+                if (!_smeltingServiceActive || _smeltingSessionId != sessionId)
+                    return;
+                Action talk = _smeltingTalkScript > 0 ? () => menu.TalkToServiceNpc((uint)_smeltingTalkScript) : null;
+                menu.NativeRenderSmeltingHome(
+                    () =>
+                    {
+                        if (!_smeltingServiceActive || _smeltingSessionId != sessionId)
+                            return;
+                        ShowCraftingView(filter: 0, selectedIndex: 0, feedback: null, isSmeltingEntry: true, talk: talk, back: Home);
+                    },
+                    talk,
+                    () => menu.CloseServiceMenu());
+            }
+
+            if (menu.TryOpenServiceMenu(() =>
+                {
+                    _smeltingServiceActive = true;
+                    Home();
+                }, waitForScript, page: NativeMenuPage.Crafting, onClosed: () =>
+                {
+                    if (_smeltingSessionId == sessionId)
+                        _smeltingServiceActive = false;
+                }))
+            {
+                return;
+            }
+
+            if (_smeltingSessionId == sessionId)
+                _smeltingServiceActive = false;
+        }
+#endif
+
+        internal void ShowHome(Action back)
+        {
+#if PAL3
+            var rows = new List<(string, Action)> { ("药品合成", () => ShowCrafting(0, () => ShowHome(back))) };
+            if (_state.SwordPurifyingEnabled)
+                rows.Add(("魔剑养成", () => ShowSword(() => ShowHome(back))));
+            if (_state.SwordSkillEnabled)
+                rows.Add(("御剑飞行", () => _menu().OpenSwordTravel()));
+#elif PAL3A
+            var rows = new List<(string, Action)> { ("合成与制作", () => ShowCrafting(0, () => ShowHome(back))) };
+            rows.Add(("任务", () => ShowTasks(0, () => ShowHome(back))));
+#endif
+            if (_state.JusticeBookEnabled)
+                rows.Add(("降妖谱", () => ShowCatalogue(0, () => ShowHome(back))));
+            _menu().RenderServicePage("专属玩法", null, back, rows);
+        }
+
+#if PAL3A
+        private void ShowTasks(int selectedIndex, Action back)
+        {
+            var tasks = ServiceLocator.Instance.Get<Task.TaskManager>().GetOpenedTasks();
+            _menu().NativeRenderTasksView(
+                tasks,
+                selectedIndex,
+                next => ShowTasks(next, back),
+                () => ShowCrafting(0, () => ShowTasks(selectedIndex, back)),
+                _state.JusticeBookEnabled ? () => ShowCatalogue(0, () => ShowTasks(selectedIndex, back)) : null,
+                back);
+        }
+#endif
+
+        private void ShowCatalogue(int page, Action back)
+        {
+            var progress = ServiceLocator.Instance.Get<Battle.BattleManager>().Progress;
+            var allRecorded = _resources.GetCombatActorInfos().Values
+                .Where(actor => (int)actor.Type != 0 && progress.IsMonsterRecorded((int)actor.Id))
+                .OrderBy(actor => actor.Id)
+                .ToArray();
+
+            CombatActorType[] raceOrder =
+            {
+                CombatActorType.God,
+                CombatActorType.Fairy,
+                CombatActorType.Ghost,
+                CombatActorType.Monster,
+                CombatActorType.Human,
+                CombatActorType.Demon,
+            };
+
+            int initialRace = 0;
+            for (int i = 0; i < raceOrder.Length; i++)
+            {
+                if (allRecorded.Any(actor => actor.Type == raceOrder[i]))
+                {
+                    initialRace = i;
+                    break;
+                }
+            }
+
+            ShowCatalogueRace(initialRace, Math.Max(0, page), back);
+        }
+
+        private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back)
+        {
+            var progress = ServiceLocator.Instance.Get<Battle.BattleManager>().Progress;
+            var allRecorded = _resources.GetCombatActorInfos().Values
+                .Where(actor => (int)actor.Type != 0 && progress.IsMonsterRecorded((int)actor.Id))
+                .OrderBy(actor => actor.Id)
+                .ToArray();
+
+            CombatActorType[] raceOrder =
+            {
+                CombatActorType.God,
+                CombatActorType.Fairy,
+                CombatActorType.Ghost,
+                CombatActorType.Monster,
+                CombatActorType.Human,
+                CombatActorType.Demon,
+            };
+
+            raceIndex = Math.Clamp(raceIndex, 0, raceOrder.Length - 1);
+            int[] raceCounts = raceOrder
+                .Select(race => allRecorded.Count(actor => actor.Type == race))
+                .ToArray();
+
+            var entries = allRecorded
+                .Where(actor => actor.Type == raceOrder[raceIndex])
+                .Select(actor => new MainMenu.NativeCatalogueEntry
+                {
+                    Actor = actor,
+                    SkillNames = actor.SkillIds == null
+                        ? Array.Empty<string>()
+                        : actor.SkillIds
+                            .Where(id => id != 0 && _skills.TryGetValue((int)id, out _))
+                            .Select(id => _skills[(int)id].Name)
+                            .Distinct()
+                            .ToArray(),
+                    LootSummary = FormatMonsterLoot(actor),
+                })
+                .ToArray();
+
+            _menu().NativeRenderCatalogueView(new MainMenu.NativeCatalogueViewModel
+            {
+                SelectedRaceIndex = raceIndex,
+                SelectedEntryIndex = entryIndex,
+                RaceCounts = raceCounts,
+                Entries = entries,
+                SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
+                SelectEntry = nextEntry => ShowCatalogueRace(raceIndex, nextEntry, back),
+                Back = back,
+            });
+        }
+
+        private string FormatMonsterLoot(CombatActorInfo actor)
+        {
+            var parts = new List<string>();
+            if (actor.NormalLoot != 0 && _items.TryGetValue((int)actor.NormalLoot, out GameItemInfo loot))
+                parts.Add($"战利品：{loot.Name}");
+            if (actor.StealableItemId != 0 && _items.TryGetValue((int)actor.StealableItemId, out GameItemInfo steal))
+                parts.Add($"可偷：{steal.Name}");
+            if (actor.CorpseId != 0 && _items.TryGetValue((int)actor.CorpseId, out GameItemInfo corpse))
+                parts.Add($"尸块：{corpse.Name}");
+            return string.Join(" · ", parts);
+        }
+
+        internal void ShowCrafting(int page, Action back) =>
+            ShowCraftingView(filter: 0, selectedIndex: Math.Max(0, page), feedback: null, isSmeltingEntry: false, talk: null, back: back);
+
+        internal CraftingRecipe[] GetRecipesForEntry(bool isSmeltingEntry)
+        {
+#if PAL3
+            if (isSmeltingEntry)
+            {
+                if (_menu != null && !_smeltingServiceActive)
+                    return Array.Empty<CraftingRecipe>();
+                return CraftingRules.ReadRecipes(_items)
+                    .OrderBy(recipe => recipe.Id)
+                    .ToArray();
+            }
+
+            return _state.Compose
+                .SelectMany(actor => actor.Value.Keys
+                    .Select(product =>
+                    {
+                        CraftingRecipe recipe = CraftingRules.Medicine(product);
+                        if (recipe == null)
+                            return null;
+                        recipe.Actor = actor.Key;
+                        return recipe;
+                    })
+                    .Where(recipe => recipe != null))
+                .OrderBy(recipe => recipe.Id)
+                .ThenBy(recipe => recipe.Actor)
+                .ToArray();
+#elif PAL3A
+            if (isSmeltingEntry)
+                return Array.Empty<CraftingRecipe>();
+
+            return CraftingRules.ReadRecipes(_items)
+                .Where(recipe => recipe.Blueprint == 0 ||
+                    _inventory.HaveItem(recipe.Blueprint) ||
+                    _state.KnownBlueprints.Contains(recipe.Blueprint))
+                .OrderBy(recipe => recipe.Id)
+                .ThenBy(recipe => recipe.Actor)
+                .ToArray();
+#endif
+        }
+
+        internal bool IsRecipeAllowedForEntry(CraftingRecipe recipe, bool isSmeltingEntry)
+        {
+            if (recipe == null || recipe.Materials == null)
+                return false;
+#if PAL3
+            if (isSmeltingEntry)
+            {
+                if (_menu != null && !_smeltingServiceActive)
+                    return false;
+                return recipe.Blueprint == 0 && recipe.Actor < 0 &&
+                    _items.TryGetValue(recipe.Id, out GameItemInfo source) &&
+                    source.Type == ItemType.Corpse &&
+                    source.OreId != 0 &&
+                    source.ProductId != 0 &&
+                    checked((int)source.ProductId) == recipe.Product &&
+                    recipe.Materials.Count == 2 &&
+                    recipe.Materials.GetValueOrDefault(recipe.Id) == 1 &&
+                    recipe.Materials.GetValueOrDefault(checked((int)source.OreId)) == 1;
+            }
+
+            return recipe.Blueprint == 0 && recipe.Actor >= 0 &&
+                CraftingRules.Medicine(recipe.Product) is { } canonical &&
+                recipe.Id == canonical.Id &&
+                recipe.Materials.Count == canonical.Materials.Count &&
+                canonical.Materials.All(pair => recipe.Materials.GetValueOrDefault(pair.Key) == pair.Value) &&
+                _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) &&
+                learned.ContainsKey(recipe.Product);
+#elif PAL3A
+            return !isSmeltingEntry && recipe.Blueprint != 0;
+#endif
+        }
+
+        internal bool TryCraftForEntry(CraftingRecipe recipe, bool isSmeltingEntry,
+            Func<int> rollPercent, out bool succeeded, out string feedback)
+        {
+            succeeded = false;
+            if (!CanCraft(recipe, isSmeltingEntry))
+            {
+                feedback = isSmeltingEntry
+                    ? "冶炼未完成：请核对材料和持有数量。"
+                    : "制作未完成：请核对材料、队友和持有数量。";
+                return false;
+            }
+
+            bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
+            int currentPractice = 0;
+            if (medicine && (!_state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) ||
+                !learned.TryGetValue(recipe.Product, out currentPractice)))
+            {
+                feedback = "制作未完成：请核对材料、队友和持有数量。";
+                return false;
+            }
+
+            int currentChance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, currentPractice + 1) : 100;
+            int roll = rollPercent != null ? rollPercent() : UnityEngine.Random.Range(0, 100);
+            bool success = roll < currentChance;
+            bool committed = CraftingRules.TryCraft(_inventory, recipe, success);
+            if (committed && medicine)
+            {
+                _state.Compose[recipe.Actor][recipe.Product] = Math.Min(100, currentPractice + 1);
+            }
+#if PAL3A
+            if (committed && recipe.Blueprint != 0)
+            {
+                _state.CraftedBlueprints.Add(recipe.Blueprint);
+                if (_favor != null && _favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                    _favor.Execute(new FavorAddCommand(recipe.Actor, _composeFavor[recipe.Actor]));
+            }
+#endif
+            succeeded = committed && success;
+            feedback = committed
+                ? success
+                    ? isSmeltingEntry
+                        ? $"冶炼成功：获得 {_items[recipe.Product].Name} × 1"
+                        : $"制作成功：获得 {_items[recipe.Product].Name} × 1"
+                    : "合成失败：材料已消耗，熟练度有所提升。"
+                : isSmeltingEntry
+                    ? "冶炼未完成：请核对材料和持有数量。"
+                    : "制作未完成：请核对材料、队友和持有数量。";
+            return committed;
+        }
+
+        private void ShowCraftingView(int filter, int selectedIndex, string feedback, bool isSmeltingEntry, Action talk, Action back)
+        {
+#if PAL3
+            if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
+                return;
+#endif
+            CraftingRecipe[] allRecipes = GetRecipesForEntry(isSmeltingEntry);
+
+#if PAL3
+            string[] filters = isSmeltingEntry
+                ? new[] { "全部", "可冶炼" }
+                : new[] { "全部", "可制药" };
+            filter = Math.Clamp(filter, 0, filters.Length - 1);
+            CraftingRecipe[] filtered = filter == 1
+                ? allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray()
+                : allRecipes;
+#elif PAL3A
+            string[] filters = { "全部", "待学习", "可制作" };
+            filter = Math.Clamp(filter, 0, filters.Length - 1);
+            CraftingRecipe[] filtered = filter switch
+            {
+                1 => allRecipes.Where(recipe => recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint)).ToArray(),
+                2 => allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray(),
+                _ => allRecipes,
+            };
+#endif
+
+            var entries = new List<MainMenu.NativeCraftingEntry>();
+            for (int i = 0; i < filtered.Length; i++)
+            {
+                CraftingRecipe recipe = filtered[i];
+                int entryIndex = i;
+                bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
+                int practice = medicine && _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> actorRecipes) &&
+                    actorRecipes.TryGetValue(recipe.Product, out int learnedPractice)
+                    ? learnedPractice
+                    : 0;
+                int chance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, practice + 1) : 100;
+#if PAL3A
+                bool needsLearning = recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint);
+                bool alreadyCrafted = recipe.Blueprint != 0 && recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint);
+                bool canLearn = needsLearning && _inventory.HaveItem(recipe.Blueprint) &&
+                    _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor);
+#elif PAL3
+                bool needsLearning = false;
+                bool alreadyCrafted = false;
+                bool canLearn = false;
+#endif
+                bool canCraft = CanCraft(recipe, isSmeltingEntry);
+                var materials = recipe.Materials
+                    .Select(item => (item.Key, _items[item.Key].Name, item.Value, _inventory.GetQuantity(item.Key)))
+                    .ToArray();
+
+                Action learnAction = null;
+#if PAL3A
+                if (needsLearning)
+                {
+                    learnAction = () =>
+                    {
+                        string nextFeedback = null;
+                        if (!_state.KnownBlueprints.Contains(recipe.Blueprint) &&
+                            _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor) &&
+                            _inventory.TryTake(recipe.Blueprint, 1))
+                        {
+                            _state.KnownBlueprints.Add(recipe.Blueprint);
+                            if (_favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                                _favor.Execute(new FavorAddCommand(recipe.Actor, _donateFavor[recipe.Actor]));
+                            nextFeedback = $"已向{_actors.GetName(recipe.Actor)}赠予图谱，习得{_items[recipe.Product].Name}的制作方法！";
+                        }
+                        else
+                        {
+                            nextFeedback = "无法学习该图谱，请核对队友是否在队及图谱数量。";
+                        }
+
+                        ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
+                    };
+                }
+#endif
+
+                Action craftAction = () =>
+                {
+#if PAL3
+                    if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
+                        return;
+#endif
+                    TryCraftForEntry(recipe, isSmeltingEntry, null, out _, out string nextFeedback);
+                    ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
+                };
+
+                entries.Add(new MainMenu.NativeCraftingEntry
+                {
+                    Key = recipe.Id,
+                    ProductId = recipe.Product,
+                    ProductName = _items[recipe.Product].Name,
+                    ActorId = recipe.Actor,
+                    ActorName = recipe.Actor >= 0 ? _actors.GetName(recipe.Actor) : string.Empty,
+                    BlueprintId = recipe.Blueprint,
+                    IsMedicine = medicine,
+                    NeedsLearning = needsLearning,
+                    AlreadyCrafted = alreadyCrafted,
+                    CanLearn = canLearn,
+                    CanCraft = canCraft,
+                    SuccessChance = chance,
+                    RequiredFavor = recipe.Favor,
+                    CurrentFavor = recipe.Actor >= 0 ? _favor.GetFavorByActor(recipe.Actor) : 0,
+                    Materials = materials,
+                    Learn = learnAction,
+                    Craft = craftAction,
+                });
+            }
+
+            _menu().NativeRenderCraftingView(new MainMenu.NativeCraftingViewModel
+            {
+                IsSmeltingEntry = isSmeltingEntry,
+                FilterIndex = filter,
+                Filters = filters,
+                Entries = entries,
+                SelectedIndex = selectedIndex,
+                Feedback = feedback,
+                SelectFilter = nextFilter => ShowCraftingView(nextFilter, 0, null, isSmeltingEntry, talk, back),
+                SelectEntry = nextIdx => ShowCraftingView(filter, nextIdx, null, isSmeltingEntry, talk, back),
+                Talk = talk,
+                Back = back,
+            });
+        }
+
+        internal bool CanCraft(CraftingRecipe recipe, bool isSmeltingEntry) =>
+            IsRecipeAllowedForEntry(recipe, isSmeltingEntry) &&
+            CraftingRules.HasMaterials(_inventory, recipe) &&
+#if PAL3A
+            (recipe.Blueprint == 0 || _state.KnownBlueprints.Contains(recipe.Blueprint)) &&
+            (recipe.Blueprint == 0 || recipe.Actor >= 3 || !_state.CraftedBlueprints.Contains(recipe.Blueprint)) &&
+#endif
+            (recipe.Actor < 0 || _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor)) &&
+            (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
+    }
+}

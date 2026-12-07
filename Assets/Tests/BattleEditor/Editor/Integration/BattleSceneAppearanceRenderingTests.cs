@@ -27,7 +27,7 @@ namespace Pal3.BattleEditor.Tests
             using var data = new BattleData(Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT"), 936);
 #if PAL3
             const string scene = "Z01";
-#else
+#elif PAL3A
             const string scene = "M06A";
 #endif
             var scenario = new BattleScenario

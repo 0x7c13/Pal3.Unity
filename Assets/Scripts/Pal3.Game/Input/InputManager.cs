@@ -6,18 +6,23 @@
 namespace Pal3.Game.Input
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Command;
     using Command.Extensions;
     using Core.Command;
     using Core.Utilities;
     using State;
+    using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.UI;
 
     public sealed class InputManager : IDisposable
     {
         private readonly PlayerInputActions _playerInputActions;
         private InputDevice _lastActiveInputDevice;
+        private int _uiRightStickReservations;
+        private Action _restoreUiRightStick;
 
         public InputManager(PlayerInputActions playerInputActions)
         {
@@ -35,6 +40,50 @@ namespace Pal3.Game.Input
         public void Dispose()
         {
             InputSystem.onActionChange -= OnInputActionChange;
+            RestoreUiRightStick();
+        }
+
+        internal Action ReserveUiRightStick(EventSystem events)
+        {
+            if (_uiRightStickReservations == 0)
+            {
+                InputAction move = events?.GetComponent<InputSystemUIInputModule>()?.move?.action;
+                if (move == null)
+                    return null;
+
+                var bindings = new List<(int Index, InputBinding Binding)>();
+                _restoreUiRightStick = () =>
+                {
+                    foreach ((int index, InputBinding binding) in bindings)
+                        move.ApplyBindingOverride(index, binding);
+                };
+
+                for (int index = 0; index < move.bindings.Count; index++)
+                {
+                    InputBinding binding = move.bindings[index];
+                    if (binding.effectivePath?.StartsWith("<Gamepad>/rightStick/", StringComparison.OrdinalIgnoreCase) != true)
+                        continue;
+                    bindings.Add((index, binding));
+                    binding.overridePath = string.Empty;
+                    move.ApplyBindingOverride(index, binding);
+                }
+            }
+
+            _uiRightStickReservations++;
+            return ReleaseUiRightStick;
+        }
+
+        private void ReleaseUiRightStick()
+        {
+            if (_uiRightStickReservations > 0 && --_uiRightStickReservations == 0)
+                RestoreUiRightStick();
+        }
+
+        private void RestoreUiRightStick()
+        {
+            _restoreUiRightStick?.Invoke();
+            _restoreUiRightStick = null;
+            _uiRightStickReservations = 0;
         }
 
         public PlayerInputActions GetPlayerInputActions()

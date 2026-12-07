@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -18,10 +18,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using Color = Core.Primitives.Color;
 
     [ScnSceneObject(SceneObjectType.Door)]
-    public sealed class DoorObject : SceneObject
+    public sealed partial class DoorObject : SceneObject
     {
         private TilemapTriggerController _triggerController;
         private bool _isInteractionInProgress;
+        private int _doorAnimationVersion;
 
         #if PAL3A
         private SceneObjectMeshCollider _meshCollider;
@@ -30,12 +31,18 @@ namespace Pal3.Game.Scene.SceneObjects
         public DoorObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+#if PAL3A
+            ObjectInfo.IsNonBlocking = objectInfo.GetParameterValue(2) <= 0f ? (byte)1 : (byte)0;
+#endif
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
             if (IsActivated) return GetGameEntity();
 
+#if PAL3A
+            PrepareNativeAnimation(resourceProvider);
+#endif
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             if (!ObjectInfo.TileMapTriggerRect.IsEmpty)
@@ -51,33 +58,69 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             #if PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
-            {
-                if (ObjectInfo.SwitchState == 0)
-                {
-                    // Add collider to block player
-                    _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                }
-                else if (ObjectInfo.SwitchState == 1)
-                {
-                    if (ModelType == SceneObjectModelType.CvdModel)
-                    {
-                        CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
-                        cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
-                    }
-                    else if (ModelType == SceneObjectModelType.PolModel)
-                    {
-                        var modelRenderer = GetPolyModelRenderer();
-                        modelRenderer.Dispose();
-                        modelRenderer.Destroy();
-                    }
-                }
-            }
+            ApplyNativeDoorVisualState();
             #endif
 
             return sceneObjectGameEntity;
         }
+
+        internal void SetOpenFromScript(bool open)
+        {
+#if PAL3A
+            if (open)
+                OpenNativeScriptAnimation();
+            else if (ModelType == SceneObjectModelType.CvdModel)
+                ResetNativeAnimation(completedPose: false);
+            PersistNativeDoorState();
+#elif PAL3
+            CvdModelRenderer animatedModel = ModelType == SceneObjectModelType.CvdModel ? GetCvdModelRenderer() : null;
+            float duration = animatedModel?.GetDefaultAnimationDuration() ?? 0f;
+            int version = ++_doorAnimationVersion;
+            if (duration > 0f)
+            {
+                if (open)
+                {
+                    animatedModel.StartOneTimeAnimation(true, timeScale: 2f, onFinished: () =>
+                    {
+                        if (version == _doorAnimationVersion)
+                            animatedModel.SetCurrentTime(duration);
+                    });
+                    PlaySfxIfAny();
+                }
+                else
+                {
+                    animatedModel.StopCurrentAnimation();
+                    animatedModel.SetCurrentTime(0f);
+                }
+            }
+
+#endif
+        }
+
+#if PAL3A
+        private bool HasPersistentBarrier => ObjectInfo.GetParameterValue(1) != 0f;
+
+        private void ApplyBarrierState(bool open, bool setAnimatedPose = true)
+        {
+            if (open && _meshCollider != null)
+            {
+                _meshCollider.Destroy();
+                _meshCollider = null;
+            }
+            else if (!open && _meshCollider == null)
+            {
+                _meshCollider = GetGameEntity().AddComponent<SceneObjectMeshCollider>();
+            }
+
+            if (ModelType == SceneObjectModelType.PolModel)
+                GetPolyModelRenderer().SetOpacity(open ? 0f : 1f);
+            else if (setAnimatedPose && ModelType == SceneObjectModelType.CvdModel)
+            {
+                CvdModelRenderer model = GetCvdModelRenderer();
+                model.SetCurrentTime(open ? model.GetDefaultAnimationDuration() : 0f);
+            }
+        }
+#endif
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
         {
@@ -87,12 +130,7 @@ namespace Pal3.Game.Scene.SceneObjects
             _isInteractionInProgress = true;
             RequestForInteraction();
             #elif PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
-            {
-                // Do nothing
-            }
-            else
+            if (!HasPersistentBarrier)
             {
                 _isInteractionInProgress = true;
                 RequestForInteraction();
@@ -102,47 +140,24 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted()
+        {
+#if PAL3A
+            return false;
+#elif PAL3
+            return true;
+#endif
+        }
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
             #if PAL3A
-            if (ObjectInfo.Parameters[1] == 1 &&
-                ObjectInfo.Parameters[2] == 1)
-            {
-                if (ObjectInfo.SwitchState == 1)
-                {
-                    _isInteractionInProgress = false;
-                    yield break;
-                }
-
-                PlaySfxIfAny();
-
-                if (ModelType == SceneObjectModelType.PolModel)
-                {
-                    PolyModelRenderer polyModelRenderer = GetPolyModelRenderer();
-                    polyModelRenderer.Dispose();
-                    polyModelRenderer.Destroy();
-                }
-                else if (ModelType == SceneObjectModelType.CvdModel)
-                {
-                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-                }
-
-                if (_meshCollider != null)
-                {
-                    _meshCollider.Destroy();
-                    _meshCollider = null;
-                }
-
-                FlipAndSaveSwitchState();
-
-                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-
-                _isInteractionInProgress = false;
-                yield break;
-            }
-            #endif
+            int version = EnqueueNativeDoorInteraction(ctx);
+            while (version == _nativeDoorVersion && HasNativeDoorAction)
+                yield return null;
+            _isInteractionInProgress = false;
+            yield break;
+#elif PAL3
 
             // There are doors controlled by the script for it's behaviour & animation which have
             // parameters[0] set to 1, so we are only playing the animation if parameters[0] == 0.
@@ -156,11 +171,13 @@ namespace Pal3.Game.Scene.SceneObjects
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
             _isInteractionInProgress = false;
+#endif
         }
 
         public override void Deactivate()
         {
             _isInteractionInProgress = false;
+            _doorAnimationVersion++;
 
             if (_triggerController != null)
             {

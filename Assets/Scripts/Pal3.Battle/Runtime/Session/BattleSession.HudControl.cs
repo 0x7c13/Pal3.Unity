@@ -13,6 +13,7 @@ namespace Pal3.Battle
         // One recorded input owns both the profile write and its gauge cost.
         public bool CommitAiControl(string controller, int flags)
         {
+            EnsureOutsideProgressCallback();
             if (flags is < 0 or > 63)
                 throw new ArgumentOutOfRangeException(nameof(flags));
             if (!CanRequestAiInput(controller, out Actor actor) || IsPal3ATransformed(controller))

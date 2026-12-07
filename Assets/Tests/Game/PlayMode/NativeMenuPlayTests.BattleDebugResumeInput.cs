@@ -1,0 +1,731 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections;
+    using System.Linq;
+    using System.Reflection;
+    using BattleEditor;
+    using Core.Command.SceCommands;
+    using Dev;
+    using GameSystems.Battle;
+    using NUnit.Framework;
+    using Script;
+    using Settings;
+    using State;
+    using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
+    using UnityEngine.TestTools;
+    using BattlePresentation = global::Pal3.Battle.Presentation;
+    using Model = global::Pal3.Battle;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        private static (IDictionary Stages, long Key, object FadeSubtask, FieldInfo SkipRequestedField)
+            AttachSkippableCoAttackPresentation(Model.BattleSession session)
+        {
+            Type stageType = typeof(Model.BattleSession).GetNestedType("CoAttackStageRun", BindingFlags.NonPublic);
+            Assert.That(stageType, Is.Not.Null, "BattleSession.CoAttackStageRun nested type must exist.");
+            ConstructorInfo constructor = stageType.GetConstructors(Members).Single();
+            object stage = constructor.Invoke(new object[]
+            {
+                session,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Array.Empty<string>(),
+                0f,
+            });
+            var subtasks = (Array)stageType.GetField("Subtasks", Members).GetValue(stage);
+            object fadeSubtask = subtasks.GetValue((int)Model.BattleCoAttackStep.FadeOutToCombo);
+            Type subtaskType = fadeSubtask.GetType();
+            subtaskType.GetField("Status", Members).SetValue(fadeSubtask, Model.BattleCoAttackStepStatus.Running);
+            FieldInfo skipRequestedField = subtaskType.GetField("SkipRequested", Members);
+
+            var stages = (IDictionary)Field(session, "_coAttackStages");
+            const long key = 999999L;
+            stages[key] = stage;
+            Assert.That(session.IsCoAttackPresentationBlockingInput, Is.True);
+            Assert.That((bool)skipRequestedField.GetValue(fadeSubtask), Is.False);
+            return (stages, key, fadeSubtask, skipRequestedField);
+        }
+
+        private static IEnumerator OpenDebugConsoleWithBackQuote(
+            Keyboard keyboard,
+            MonoBehaviour debugConsole,
+            GameStateManager states)
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Backquote));
+            yield return null;
+            Assert.That(IsDebugLogWindowVisible(debugConsole), Is.True,
+                "BackQuote InputSystem toggle must open IngameDebugConsole.");
+            Assert.That(states.IsDebugging, Is.True);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Assert.That(IsDebugLogWindowVisible(debugConsole), Is.True);
+            Assert.That(states.IsDebugging, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator RuntimeBattleDebugConsoleCloseSuppressesSameFrameInputAndRecoversNextFrame()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var states = Get<GameStateManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var manager = Get<BattleManager>();
+            MonoBehaviour debugConsole = GetDebugLogManager();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            bool previousAuto = settings.IsAutomaticCombatEnabled;
+            settings.MusicVolume = 0f;
+            settings.SfxVolume = 0f;
+            settings.IsTurnBasedCombatEnabled = true;
+            settings.IsAutomaticCombatEnabled = false;
+            AudioListener.pause = true;
+            AudioListener.volume = 0f;
+            using var devices = new MiniGameDebugDevicesScope();
+            try
+            {
+                uint enemyId = PrepareRuntimeBattleField(states);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
+                Assert.That(coordinator.HasActiveBattle, Is.True);
+                Assert.That(manager.Session, Is.Not.Null);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Combat));
+                MuteRuntimeBattleAudio(manager);
+
+                Model.BattleSession session = manager.Session;
+                session.SetAutomatic(Model.BattleSide.Ally, false);
+                session.SetAutomatic(Model.BattleSide.Enemy, false);
+                for (int step = 0; step < 600 && session.WaitingActor == null; step++)
+                    session.Step();
+                Assert.That(session.WaitingActor, Is.Not.Null);
+
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                var hud = (BattleHudView)Field(overlay, "_hud");
+                Assert.That(overlay, Is.Not.Null);
+                Call(overlay, "LateUpdate");
+
+                MethodInfo onGamepadMethod = typeof(BattleGameOverlay).GetMethod("OnGamepad", Members);
+                Rect viewport = BattleGameOverlay.CurrentViewport();
+
+#if UNITY_EDITOR
+                PropertyInfo lastViewportProperty = typeof(BattleHudView).GetProperty("LastViewport", Members);
+                Vector2 screenSize = new(Screen.width, Screen.height);
+                Rect foreignButton = new(Mathf.Max(0f, Screen.width - 110f), 8f, 100f, 32f);
+                bool drawForeignButton = false;
+                using var gui = new RuntimePersistentGuiHarness(() =>
+                {
+                    if (drawForeignButton)
+                        GUI.Button(foreignButton, "Foreign");
+                    if (overlay != null && overlay.enabled)
+                        Call(overlay, "OnGUI");
+                });
+
+                gui.Paint(screenSize);
+                if (!Application.isFocused)
+                    hud.SetInputFocus(true);
+#endif
+
+                // 0. Redundant LeaveDebugState/HideLogWindow when not debugging must not bump DebugExitGeneration or block input.
+                Assert.That(states.IsDebugging, Is.False);
+                long generationBeforeRedundantLeave = states.DebugExitGeneration;
+                states.LeaveDebugState();
+                HideDebugLogWindow(debugConsole);
+                Assert.That(states.DebugExitGeneration, Is.EqualTo(generationBeforeRedundantLeave),
+                    "Redundant LeaveDebugState when not debugging must not advance DebugExitGeneration.");
+
+                hud.Presenter.Synchronize(session);
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items));
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands),
+                    "Redundant debug leave must not suppress normal same-frame battle input.");
+
+                // 1a. Active combat: BackQuote EarlyUpdate close suppresses all battle inputs on the closing frame
+                //     while preserving BattleManager.CanAcceptInput and normal HUD presentation, then recovers next frame.
+                hud.Presenter.Synchronize(session);
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                yield return OpenDebugConsoleWithBackQuote(devices.Keyboard, debugConsole, states);
+
+                long exitGenerationBeforeClose = states.DebugExitGeneration;
+                int inputsBeforeActiveClose = session.RecordedInputCount;
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.Backquote));
+                yield return null;
+
+                Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False,
+                    "BackQuote must close IngameDebugConsole during EarlyUpdate.");
+                Assert.That(states.IsDebugging, Is.False);
+                Assert.That(states.DebugExitGeneration, Is.EqualTo(exitGenerationBeforeClose + 1));
+                Assert.That(manager.CanAcceptInput, Is.True,
+                    "BattleManager.CanAcceptInput presentation contract must immediately resume on debug exit.");
+
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+
+#if UNITY_EDITOR
+                lastViewportProperty.SetValue(hud, default(Rect));
+                gui.Paint(screenSize);
+                Assert.That(hud.LastViewport, Is.EqualTo(viewport),
+                    "Closing debug console must preserve normal IMGUI battle HUD painting on the exit frame.");
+
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Escape,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Space,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = viewport.center,
+                }, screenSize);
+#endif
+
+                // Repeated BattleManager.Update calls on the same closing frame must not lift exit-frame suppression.
+                for (int repeat = 0; repeat < 3; repeat++)
+                    manager.Update(1f / 30f);
+
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Escape,
+                }, screenSize);
+#endif
+                Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBeforeActiveClose),
+                    "Closing debug console via BackQuote must record zero battle inputs on the closing frame.");
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items),
+                    "Closing debug console via BackQuote must not change HUD page on the closing frame.");
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                yield return null;
+                AssertDebugPresentationHidden(overlay);
+
+#if UNITY_EDITOR
+                gui.Paint(screenSize);
+                if (!Application.isFocused)
+                    hud.SetInputFocus(true);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Escape,
+                }, screenSize);
+#else
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+#endif
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands),
+                    "Fresh normal battle input must work on the frame after BackQuote closes the debug console.");
+
+                // 1b. Explicit HideLogWindow without keyboard press, before Overlay.Update,
+                //     preserving foreign IMGUI hotControl and releasing only self-owned hotControl.
+                hud.Presenter.Synchronize(session);
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                ShowDebugLogWindow(debugConsole);
+                yield return null;
+                Assert.That(states.IsDebugging, Is.True);
+
+#if UNITY_EDITOR
+                drawForeignButton = true;
+                gui.Paint(screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = foreignButton.center,
+                }, screenSize);
+                int foreignHotControl = gui.HotControl;
+                Assert.That(foreignHotControl, Is.Not.Zero);
+#endif
+
+                int inputsBeforeExplicitHide = session.RecordedInputCount;
+                HideDebugLogWindow(debugConsole);
+                Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False);
+                Assert.That(states.IsDebugging, Is.False);
+                Assert.That(manager.CanAcceptInput, Is.True);
+
+                // Exercise input callbacks BEFORE BattleGameOverlay.Update runs on this closing frame.
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Escape,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+                Assert.That(gui.HotControl, Is.EqualTo(foreignHotControl),
+                    "Debug exit-frame suppression must never release a foreign IMGUI hotControl.");
+#endif
+                for (int repeat = 0; repeat < 2; repeat++)
+                    manager.Update(1f / 30f);
+
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+                Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBeforeExplicitHide));
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items),
+                    "Explicit HideLogWindow without keyboard must still suppress same-frame battle input before Overlay.Update.");
+
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = foreignButton.center,
+                }, screenSize);
+                Assert.That(gui.HotControl, Is.Zero);
+                drawForeignButton = false;
+#endif
+
+                yield return null;
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel),
+                });
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands),
+                    "Fresh input must recover on the frame after explicit HideLogWindow.");
+
+                // 1c. Same-frame ShowLogWindow -> HideLogWindow without intervening Update must release
+                //     self-owned auto-battle toggle hotControl and block same-frame click/cancel.
+#if UNITY_EDITOR
+                manager.SetAutomaticBattle(true);
+                Rect toggleRect = GetAutomaticToggleRect();
+                gui.Paint(screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = toggleRect.center,
+                }, screenSize);
+                Assert.That(gui.HotControl, Is.Not.Zero);
+                gui.RunOutsidePass(() => Assert.That(overlay.OwnsAnyGuiHotControl, Is.True));
+
+                ShowDebugLogWindow(debugConsole);
+                HideDebugLogWindow(debugConsole);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = toggleRect.center,
+                }, screenSize);
+                Assert.That(gui.HotControl, Is.Zero,
+                    "Instantaneous debug show/hide on the closing frame must release self-owned battle hotControl.");
+                Assert.That(manager.AutomaticBattleEnabled, Is.True,
+                    "MouseUp on the debug closing frame must not trigger the automatic-battle toggle.");
+
+                yield return null;
+                gui.Paint(screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = toggleRect.center,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseUp,
+                    button = 0,
+                    mousePosition = toggleRect.center,
+                }, screenSize);
+                Assert.That(manager.AutomaticBattleEnabled, Is.False,
+                    "Fresh click on the next frame must toggle automatic battle normally.");
+                session.SetAutomatic(Model.BattleSide.Ally, false);
+                session.SetAutomatic(Model.BattleSide.Enemy, false);
+#endif
+
+                // 2. Co-attack blocking presentation: BackQuote EarlyUpdate close and explicit HideLogWindow
+                //    must not skip co-attack on the closing frame; next-frame input skips cleanly.
+                var coAttack = AttachSkippableCoAttackPresentation(session);
+                try
+                {
+                    yield return OpenDebugConsoleWithBackQuote(devices.Keyboard, debugConsole, states);
+
+                    int inputsBeforeCoAttackClose = session.RecordedInputCount;
+                    InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.Backquote));
+                    yield return null;
+                    Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False);
+                    Assert.That(states.IsDebugging, Is.False);
+                    Assert.That(manager.CanAcceptInput, Is.True);
+
+                    Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                        Is.False, "Touch on debug closing frame must not skip co-attack presentation.");
+                    onGamepadMethod.Invoke(overlay, new object[]
+                    {
+                        new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                    });
+#if UNITY_EDITOR
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.KeyDown,
+                        keyCode = KeyCode.BackQuote,
+                    }, screenSize);
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.KeyDown,
+                        keyCode = KeyCode.Return,
+                    }, screenSize);
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.MouseDown,
+                        button = 0,
+                        mousePosition = viewport.center,
+                    }, screenSize);
+#endif
+                    for (int repeat = 0; repeat < 2; repeat++)
+                        manager.Update(1f / 30f);
+#if UNITY_EDITOR
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.KeyDown,
+                        keyCode = KeyCode.BackQuote,
+                    }, screenSize);
+#endif
+                    Assert.That((bool)coAttack.SkipRequestedField.GetValue(coAttack.FadeSubtask), Is.False,
+                        "BackQuote closing debug console must not skip co-attack presentation on the closing frame.");
+                    Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBeforeCoAttackClose),
+                        "Co-attack skip input must not be recorded on the debug closing frame.");
+
+                    InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                    yield return null;
+
+                    // Explicit HideLogWindow without keyboard before Overlay.Update on co-attack.
+                    ShowDebugLogWindow(debugConsole);
+                    yield return null;
+                    HideDebugLogWindow(debugConsole);
+                    Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                        Is.False);
+                    onGamepadMethod.Invoke(overlay, new object[]
+                    {
+                        new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                    });
+#if UNITY_EDITOR
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.KeyDown,
+                        keyCode = KeyCode.Space,
+                    }, screenSize);
+#endif
+                    Assert.That((bool)coAttack.SkipRequestedField.GetValue(coAttack.FadeSubtask), Is.False);
+                    Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBeforeCoAttackClose));
+
+                    yield return null;
+#if UNITY_EDITOR
+                    gui.SendEvent(new Event
+                    {
+                        type = EventType.KeyDown,
+                        keyCode = KeyCode.Space,
+                    }, screenSize);
+#else
+                    Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                        Is.True);
+#endif
+                    Assert.That((bool)coAttack.SkipRequestedField.GetValue(coAttack.FadeSubtask), Is.True,
+                        "Fresh next-frame input must skip co-attack presentation after debug closes.");
+                    Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBeforeCoAttackClose + 1));
+                    Assert.That(session.Inputs[session.Inputs.Count - 1].Kind,
+                        Is.EqualTo(Model.BattleInputKind.CoAttackPresentationSkip));
+                }
+                finally
+                {
+                    coAttack.Stages.Remove(coAttack.Key);
+                }
+
+                // 3. Result presentation: BackQuote EarlyUpdate close and explicit HideLogWindow
+                //    must not skip skippable result steps (LoseBanner) on the closing frame; next-frame input skips normally.
+                DefeatAllBattleAllies(session);
+                for (int frame = 0; frame < 60 && (manager.Results == null || !manager.Results.CanSkip); frame++)
+                    manager.Update(1f / 30f);
+                Assert.That(manager.Results, Is.Not.Null);
+                Assert.That(manager.Results.Completed, Is.False);
+                Assert.That(manager.Results.CanSkip, Is.True,
+                    "Result presentation must reach a skippable step before verifying close-frame suppression.");
+
+                yield return OpenDebugConsoleWithBackQuote(devices.Keyboard, debugConsole, states);
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.Backquote));
+                yield return null;
+                Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False);
+                Assert.That(states.IsDebugging, Is.False);
+                Assert.That(manager.CanAcceptInput, Is.True);
+                Assert.That(manager.Results.Completed, Is.False);
+                Assert.That(manager.Results.CanSkip, Is.True);
+
+                int resultIndexBeforeCloseInput = manager.Results.Index;
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.False, "Touch on debug closing frame must not skip battle result presentation.");
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = viewport.center,
+                }, screenSize);
+#endif
+                Assert.That(manager.Results.Index, Is.EqualTo(resultIndexBeforeCloseInput),
+                    "BackQuote closing debug console must not skip result step on the closing frame.");
+                Assert.That(manager.Results.Completed, Is.False);
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                yield return null;
+
+                // Explicit HideLogWindow without keyboard before Overlay.Update on skippable result step.
+                Assert.That(manager.Results.CanSkip, Is.True);
+                ShowDebugLogWindow(debugConsole);
+                yield return null;
+                HideDebugLogWindow(debugConsole);
+                Assert.That(manager.CanAcceptInput, Is.True);
+                int resultIndexBeforeExplicitHide = manager.Results.Index;
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.False);
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+#endif
+                Assert.That(manager.Results.Index, Is.EqualTo(resultIndexBeforeExplicitHide),
+                    "Explicit HideLogWindow without keyboard must not skip result step on the closing frame.");
+
+                yield return null;
+                Assert.That(manager.Results.CanSkip, Is.True);
+                int resultIndexBeforeFreshSkip = manager.Results.Index;
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+#else
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.True);
+#endif
+                Assert.That(manager.Results.Index > resultIndexBeforeFreshSkip || manager.Results.Completed, Is.True,
+                    "Fresh next-frame input must skip result step after debug closes.");
+
+                // 4. GameOver screen: BackQuote EarlyUpdate close, synchronous BackQuote before Overlay.Update,
+                //    and explicit HideLogWindow without keyboard must never confirm GameOver on the closing frame;
+                //    fresh next-frame input confirms GameOver cleanly.
+                for (int frame = 0; frame < 600 && !manager.ShowingGameOver; frame++)
+                {
+                    manager.Update(1f / 30f);
+                    if (manager.Results is { Completed: false })
+                        manager.SkipResultStep();
+                }
+
+                manager.Update(1f / 30f);
+                Assert.That(manager.ShowingGameOver, Is.True);
+                Assert.That((bool)Field(manager, "_gameOverConfirmed"), Is.False);
+
+                // 4a. Real BackQuote EarlyUpdate close on GameOver.
+                yield return OpenDebugConsoleWithBackQuote(devices.Keyboard, debugConsole, states);
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.Backquote));
+                yield return null;
+                Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False);
+                Assert.That(states.IsDebugging, Is.False);
+                Assert.That(manager.CanAcceptInput, Is.True);
+                Assert.That(manager.ShowingGameOver, Is.True);
+
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.False, "Touch on debug closing frame must not confirm GameOver.");
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+#if UNITY_EDITOR
+                gui.Paint(screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = viewport.center,
+                }, screenSize);
+#endif
+                for (int repeat = 0; repeat < 3; repeat++)
+                    manager.Update(1f / 30f);
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+#endif
+                Assert.That((bool)Field(manager, "_gameOverConfirmed"), Is.False,
+                    "BackQuote closing debug console must not confirm GameOver on the closing frame.");
+                Assert.That(manager.Session, Is.Not.Null);
+                Assert.That(coordinator.HasActiveBattle, Is.True);
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                yield return null;
+
+                // 4b. Explicit HideLogWindow without keyboard press, before Overlay.Update, on GameOver.
+                ShowDebugLogWindow(debugConsole);
+                yield return null;
+                HideDebugLogWindow(debugConsole);
+                Assert.That(manager.CanAcceptInput, Is.True);
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.False);
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+                gui.SendEvent(new Event
+                {
+                    type = EventType.MouseDown,
+                    button = 0,
+                    mousePosition = viewport.center,
+                }, screenSize);
+#endif
+                Assert.That((bool)Field(manager, "_gameOverConfirmed"), Is.False,
+                    "Explicit HideLogWindow without keyboard must suppress same-frame GameOver confirmation.");
+
+                yield return null;
+
+                // 4c. Synchronous BackQuote InputSystem.Update BEFORE Overlay.Update on GameOver, then next-frame confirm.
+                ShowDebugLogWindow(debugConsole);
+                yield return null;
+                int synchronousCloseFrame = Time.frameCount;
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.Backquote));
+                InputSystem.Update();
+                Assert.That(Time.frameCount, Is.EqualTo(synchronousCloseFrame));
+                Assert.That(IsDebugLogWindowVisible(debugConsole), Is.False);
+                Assert.That(states.IsDebugging, Is.False);
+                Assert.That(manager.CanAcceptInput, Is.True);
+
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.False);
+                onGamepadMethod.Invoke(overlay, new object[]
+                {
+                    new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm),
+                });
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.BackQuote,
+                }, screenSize);
+#endif
+                Assert.That((bool)Field(manager, "_gameOverConfirmed"), Is.False,
+                    "Synchronous BackQuote close before Overlay.Update must block same-frame GameOver confirmation.");
+
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                yield return null;
+
+#if UNITY_EDITOR
+                gui.SendEvent(new Event
+                {
+                    type = EventType.KeyDown,
+                    keyCode = KeyCode.Return,
+                }, screenSize);
+#else
+                Assert.That(overlay.TryHandleBlockingTouch(BattlePresentation.BattleHudIntentKind.PointerDown, viewport.center),
+                    Is.True);
+#endif
+                Assert.That((bool)Field(manager, "_gameOverConfirmed"), Is.True,
+                    "Fresh next-frame input must confirm GameOver after debug closes.");
+            }
+            finally
+            {
+                InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
+                if (debugConsole != null && IsDebugLogWindowVisible(debugConsole))
+                    HideDebugLogWindow(debugConsole);
+                else if (states.IsDebugging)
+                    states.LeaveDebugState();
+                Call(coordinator, "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                Call(Get<ScriptManager>(), "ClearScripts");
+                Get<MainMenu>().HideMenu();
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.IsAutomaticCombatEnabled = previousAuto;
+                settings.MusicVolume = 0f;
+                settings.SfxVolume = 0f;
+                states.TryGoToState(GameState.Gameplay);
+                AudioListener.pause = true;
+                AudioListener.volume = 0f;
+            }
+
+            AssertQaAudioMuted();
+        }
+    }
+}

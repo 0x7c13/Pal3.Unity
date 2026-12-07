@@ -56,7 +56,7 @@ namespace Pal3.BattleEditor
 
 #if PAL3A
         [MenuItem("PAL3A/Battle Editor", priority = 31)]
-#else
+#elif PAL3
         [MenuItem("PAL3/Battle Editor", priority = 31)]
 #endif
         public static void Open() => GetWindow<BattleEditorWindow>("Battle Editor");

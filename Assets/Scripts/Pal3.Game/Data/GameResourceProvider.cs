@@ -42,7 +42,7 @@ namespace Pal3.Game.Data
     /// Single resource provider for accessing game data.
     /// Also manages the lifecycle of the resource it provides.
     /// </summary>
-    public sealed class GameResourceProvider : IDisposable,
+    public sealed partial class GameResourceProvider : IDisposable,
         ICommandExecutor<ScenePreLoadingNotification>
     {
         private const string CACHE_FOLDER_NAME = "CacheData";
@@ -66,6 +66,10 @@ namespace Pal3.Game.Data
         private readonly Dictionary<Type, Dictionary<string, object>> _gameResourceFileCache = new();
 
         private readonly int _codepage;
+
+        internal int Codepage => _codepage;
+
+        internal string DataRoot => _fileSystem.GetRootPath();
 
         internal EffectRuntime Effects
         {
@@ -127,6 +131,10 @@ namespace Pal3.Game.Data
             _textureCache = textureCache;
         }
 
+        internal string ReadBaseDataText(string relativePath) =>
+            System.Text.Encoding.GetEncoding(_codepage).GetString(
+                _fileSystem.ReadAllBytes(Path.GetFileName(FileConstants.BaseDataCpkFileRelativePath) + DIR_SEPARATOR + relativePath));
+
         public bool FileExists(string path)
         {
             return _fileSystem.FileExists(path);
@@ -152,11 +160,12 @@ namespace Pal3.Game.Data
 
         public IMaterialManager GetMaterialManager() => _materialManager;
 
-        public ITextureResourceProvider CreateTextureResourceProvider(string relativeDirectoryPath, bool useCache = true, TextureUsage usage = TextureUsage.World)
+        public ITextureResourceProvider CreateTextureResourceProvider(string relativeDirectoryPath, bool useCache = true,
+            TextureUsage usage = TextureUsage.World, string textureOverride = null)
         {
             return (_textureCache != null && useCache) ?
-                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, _textureCache, usage) :
-                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, usage: usage);
+                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, _textureCache, usage, textureOverride) :
+                new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, usage: usage, textureOverride: textureOverride);
         }
 
         public T GetGameResourceFile<T>(string fileVirtualPath, bool useCache = true, byte[] data = null)
@@ -237,14 +246,27 @@ namespace Pal3.Game.Data
             EngineLogger.Log($"Writing MP3 file to App's persistent folder: {musicFileVirtualPath}");
             Thread dataMovementThread = new(() =>
             {
+                string temporaryPath = musicFileCachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
-                    new DirectoryInfo(Path.GetDirectoryName(musicFileCachePath) ?? string.Empty).Create();
-                    File.WriteAllBytes(musicFileCachePath, _fileSystem.ReadAllBytes(musicFileVirtualPath));
+                    Directory.CreateDirectory(Path.GetDirectoryName(musicFileCachePath) ?? string.Empty);
+                    File.WriteAllBytes(temporaryPath, _fileSystem.ReadAllBytes(musicFileVirtualPath));
+                    File.Move(temporaryPath, musicFileCachePath);
                 }
                 catch (Exception)
                 {
-                    // ignore
+                    // Another request may have published the same clip already.
+                }
+                finally
+                {
+                    try
+                    {
+                        File.Delete(temporaryPath);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // A cache cleanup failure must not terminate the background thread.
+                    }
                 }
             })
             {

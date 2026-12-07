@@ -44,6 +44,8 @@ Shader "Pal3/Water"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            float _Pal3FogReduction;
+
             struct appdata_t
             {
                 float4 vertex : POSITION;
@@ -95,7 +97,7 @@ Shader "Pal3/Water"
                 }
                 mixedColor.rgb *= _LightmapScale;
                 mixedColor.a = _Alpha;
-                mixedColor.rgb = MixFog(mixedColor.rgb, i.fogFactor);
+                mixedColor.rgb = lerp(MixFog(mixedColor.rgb, i.fogFactor), mixedColor.rgb, _Pal3FogReduction);
                 return mixedColor;
             }
             ENDHLSL

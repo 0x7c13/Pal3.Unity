@@ -55,6 +55,12 @@ namespace Pal3.Core.Contract.Enums
         Poison = 1,           // 随机中毒
         Flee = 2,             // 100%逃跑
 
+        LearnFireMagic = 7,
+        LearnThunderMagic = 8,
+        LearnWindMagic = 9,
+        LearnWaterMagic = 10,
+        LearnEarthMagic = 11,
+
         LevelIncrease = 15,           // 等级提升一级
         ExIncrease5Percent = 20,      // 经验增加5%
         ExIncrease15Percent = 21,     // 经验增加15%

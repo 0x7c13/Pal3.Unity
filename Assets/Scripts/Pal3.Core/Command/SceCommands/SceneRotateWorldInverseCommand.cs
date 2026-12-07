@@ -5,7 +5,6 @@
 
 namespace Pal3.Core.Command.SceCommands
 {
-    #if PAL3
     [SceCommand(128, "反方向旋转整个场景，" +
                     "参数：原GameBox坐标系下的X轴旋转角度, Y轴旋转角度, Z轴旋转角度")]
     public sealed class SceneRotateWorldInverseCommand : ICommand
@@ -21,5 +20,4 @@ namespace Pal3.Core.Command.SceCommands
         public int YDegrees { get; }
         public int ZDegrees { get; }
     }
-    #endif
 }

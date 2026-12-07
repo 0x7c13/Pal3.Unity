@@ -357,6 +357,7 @@ namespace Pal3.Battle
 
         private bool SubmitCommand(BattleCommand command, bool fromController, bool elementWheel = false)
         {
+            EnsureOutsideProgressCallback();
             if (ValidateCommand(command, fromController, elementWheel) != null)
                 return false;
             Actor actor = _byId[command.Actor];

@@ -474,17 +474,46 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(context.Viewport, Is.EqualTo(viewport));
             Assert.That(context.SafeRect.x, Is.EqualTo(53));
             Assert.That(context.SafeRect.y, Is.EqualTo(103));
+            float expectedWidth = Math.Min(context.SafeRect.width, context.SafeRect.height * (16f / 9f));
+            float left = context.SafeRect.center.x - expectedWidth / 2;
+            Assert.That(context.ToViewport(context.StateCard(0).position).x, Is.EqualTo(left).Within(.001));
             for (int index = 0; index < 4; index++)
             {
                 Rect logical = context.StateCard(index);
                 Vector2 topLeft = context.ToViewport(logical.position);
                 Vector2 bottomRight = context.ToViewport(logical.max);
-                Assert.That(topLeft.x, Is.GreaterThanOrEqualTo(context.SafeRect.x - .001));
-                Assert.That(bottomRight.x, Is.LessThanOrEqualTo(context.SafeRect.xMax + .001));
+                Assert.That(topLeft.x, Is.GreaterThanOrEqualTo(left - .001));
+                Assert.That(bottomRight.x, Is.LessThanOrEqualTo(left + expectedWidth + .001));
                 Assert.That(bottomRight.y, Is.LessThanOrEqualTo(context.SafeRect.yMax + .001));
                 Assert.That(Vector2.Distance(context.ToCanvas(topLeft), logical.position), Is.LessThan(.001));
             }
             Assert.That(context.ReferenceRect.width / context.ReferenceRect.height, Is.EqualTo(4f / 3).Within(.00001));
+        }
+
+        [TestCase(320, 640)]
+        [TestCase(1600, 900)]
+        [TestCase(3200, 1080)]
+        public void FivePartyCardsFitTheHudAndResultCanvas(float width, float height)
+        {
+            var viewport = new BattleHudViewport(new Rect(37, 91, width, height), new Vector4(16, 12, 24, 18));
+            Rect previousHud = default;
+            Rect previousResult = default;
+            for (int index = 0; index < 5; index++)
+            {
+                Rect hud = viewport.StateCard(index, 5);
+                Rect result = BattleHudLayout.ResultCard(index, 5, seconds: 1);
+                Assert.That(hud.xMin, Is.GreaterThanOrEqualTo(previousHud.xMax - .001f));
+                Assert.That(hud.xMax, Is.LessThanOrEqualTo(viewport.CanvasSize.x + .001f));
+                Assert.That(hud.yMax, Is.LessThanOrEqualTo(viewport.CanvasSize.y));
+                Assert.That(result.xMin, Is.GreaterThanOrEqualTo(previousResult.xMax));
+                Assert.That(result.xMax, Is.LessThanOrEqualTo(800f));
+                Assert.That(result.yMin, Is.EqualTo(0f));
+                Assert.That(result.height, Is.EqualTo(result.width));
+                previousHud = hud;
+                previousResult = result;
+            }
+
+            Assert.That(BattleHudLayout.ResultCard(3, 4, seconds: 1), Is.EqualTo(new Rect(600, 0, 256, 256)));
         }
 
         [TestCase(900, 675)]
@@ -504,7 +533,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void ExpandedTouchHitsChooseTheNearestNativeControlInsteadOfRegistrationOrder()
+        public void TouchPaddingChoosesNearestControlAndLeavesMouseHitsNative()
         {
             BattleSession session = Session();
             var view = new BattleHudView();
@@ -518,8 +547,14 @@ namespace Pal3.BattleEditor.Tests
             hits.Add(("defend", new Rect(146, 100, 40, 40)));
             hits.Add(("attack", new Rect(100, 100, 40, 40)));
             string before = State(session);
-            Assert.That(view.SendPointer(BattleHudIntentKind.PointerDown, 11, new Vector2(142, 120)), Is.True);
-            Assert.That(view.SendPointer(BattleHudIntentKind.PointerUp, 11, new Vector2(142, 120)), Is.True);
+            Vector2 point = new(142, 120);
+            var sendMouse = typeof(BattleHudView).GetMethod(nameof(BattleHudView.SendPointer), BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(sendMouse.Invoke(view, new object[] { BattleHudIntentKind.PointerDown, 0, point, false }), Is.False);
+            Assert.That(sendMouse.Invoke(view, new object[] { BattleHudIntentKind.PointerUp, 0, point, false }), Is.False);
+            Assert.That(view.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+
+            Assert.That(view.SendPointer(BattleHudIntentKind.PointerDown, 11, point), Is.True);
+            Assert.That(view.SendPointer(BattleHudIntentKind.PointerUp, 11, point), Is.True);
             Assert.That(view.Presenter.Page, Is.EqualTo(BattleHudPage.Targets));
             Assert.That(State(session), Is.EqualTo(before));
         }
@@ -553,6 +588,30 @@ namespace Pal3.BattleEditor.Tests
             Vector2 mapped = context.ProjectionReferencePoint(native, expand);
             Assert.That(Vector2.Distance(actual, mapped), Is.LessThan(.01));
             Assert.That(preview.HorizontalFieldOfView, Is.EqualTo(50));
+        }
+
+        [TestCase(1600, 570, 1600, 570)]
+        [TestCase(3840, 1080, 3840, 1080)]
+        [TestCase(1920, 1080, 1920, 1080)]
+        [TestCase(800, 600, 800, 600)]
+        [TestCase(720, 1280, 720, 720)]
+        public void BattleGameViewportFillsWideScreensAndCentersThePortraitView(int width, int height,
+            int expectedWidth, int expectedHeight)
+        {
+            var screen = new Rect(23, 49, width, height);
+            Rect viewport = Game.GameSystems.Battle.BattleGameOverlay.FitViewport(screen);
+            Assert.That(viewport.size, Is.EqualTo(new Vector2(expectedWidth, expectedHeight)));
+            Assert.That(viewport.center, Is.EqualTo(screen.center));
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(.5f, 37.5f)]
+        [TestCase(1f, 75f)]
+        public void SwordChargeUsesTheBladeInsetAndFillsUpFromTheSameBottom(float charge, float height)
+        {
+            var track = new Rect(12, 17, 30, 86);
+            Rect fill = BattleHudCanvas.SwordChargeFill(track, charge);
+            Assert.That(fill, Is.EqualTo(new Rect(16, 98 - height, 24, height)));
         }
 
         [TestCase(320, 640)]

@@ -26,6 +26,8 @@ namespace Pal3.Game.Script
     public sealed class PalScriptRunner : IDisposable,
         ICommandExecutor<ScriptRunnerChangeExecutionModeCommand>,
         ICommandExecutor<ScriptRunnerSetOperatorCommand>,
+        ICommandExecutor<ScriptRunnerClearConditionCommand>,
+        ICommandExecutor<ScriptRunnerInvertConditionCommand>,
         ICommandExecutor<ScriptRunnerGotoCommand>,
         ICommandExecutor<ScriptRunnerGotoIfNotCommand>,
         ICommandExecutor<ScriptRunnerWaitUntilTimeCommand>,
@@ -48,11 +50,16 @@ namespace Pal3.Game.Script
         public string ScriptDescription { get; }
 
         public bool IsCompleted => _isDisposed || _isCompleted;
-        internal IUserVariableStore<ushort, int> Variables => _userVariableStore;
+        internal ScriptVariableStore Variables => _userVariableStore;
+
+        internal PalScriptRunner CallRoot
+        {
+            get; private set;
+        }
 
         private readonly ISceCommandParser _sceCommandParser;
         private readonly IPalScriptPatcher _scriptPatcher;
-        private readonly IUserVariableStore<ushort, int> _userVariableStore;
+        private readonly ScriptVariableStore _userVariableStore;
 
         private readonly int _codepage;
         private readonly IBinaryReader _scriptDataReader;
@@ -66,7 +73,9 @@ namespace Pal3.Game.Script
         private readonly List<IScriptRunnerWaiter> _waiters = new ();
         private PalScriptRunner _calledScript;
         private bool _isCompleted;
+        private readonly string _scriptFile;
         private bool _isExecuting;
+        private bool _interruptsGroup;
         private bool _isDisposed;
 
         public static PalScriptRunner Create(SceFile sceFile,
@@ -74,7 +83,8 @@ namespace Pal3.Game.Script
             uint scriptId,
             IUserVariableStore<ushort, int> userVariableStore,
             ISceCommandParser sceCommandParser,
-            IPalScriptPatcher scriptPatcher)
+            IPalScriptPatcher scriptPatcher,
+            string scriptFile)
         {
             if (!sceFile.ScriptBlocks.TryGetValue(scriptId, out SceScriptBlock sceScriptBlock))
             {
@@ -89,7 +99,8 @@ namespace Pal3.Game.Script
                 sceFile.Codepage,
                 userVariableStore,
                 sceCommandParser,
-                scriptPatcher);
+                scriptPatcher,
+                scriptFile);
         }
 
         private PalScriptRunner(PalScriptType scriptType,
@@ -99,11 +110,13 @@ namespace Pal3.Game.Script
             IUserVariableStore<ushort, int> userVariableStore,
             ISceCommandParser sceCommandParser,
             IPalScriptPatcher scriptPatcher,
+            string scriptFile,
             ScriptExecutionMode executionMode = ScriptExecutionMode.Asynchronous)
         {
             ScriptType = scriptType;
             ScriptId = scriptId;
             ScriptDescription = scriptBlock.Description;
+            _scriptFile = scriptFile;
 
             _userVariableStore = new ScriptVariableStore(userVariableStore, scriptBlock.UserVariables);
             _codepage = codepage;
@@ -153,7 +166,33 @@ namespace Pal3.Game.Script
 
         internal void WaitForCalledScript(PalScriptRunner script)
         {
-            if (_isExecuting && !_isDisposed) _calledScript = script;
+            if (!_isExecuting || _isDisposed)
+                return;
+
+            script.CallRoot = CallRoot ?? this;
+            _calledScript = script;
+        }
+
+        internal bool IsWaitingFor(IScriptRunnerWaiter waiter)
+        {
+            for (PalScriptRunner script = this; script != null; script = script._calledScript)
+            {
+                if (script._waiters.Contains(waiter))
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal bool ContainsCall(PalScriptRunner runner)
+        {
+            for (PalScriptRunner script = this; script != null; script = script._calledScript)
+            {
+                if (ReferenceEquals(script, runner))
+                    return true;
+            }
+
+            return false;
         }
 
         private bool Execute()
@@ -165,6 +204,7 @@ namespace Pal3.Game.Script
                 return false;
             }
 
+            _interruptsGroup = false;
             _isExecuting = true;
 
             try
@@ -172,7 +212,8 @@ namespace Pal3.Game.Script
                 while (!_isDisposed && _scriptDataReader.Position < _scriptDataReader.Length)
                 {
                     ExecuteNextCommand();
-                    if (_executionMode == ScriptExecutionMode.Asynchronous || _calledScript != null) break;
+                    if (_executionMode == ScriptExecutionMode.Asynchronous || _calledScript != null || _interruptsGroup)
+                        break;
                 }
             }
             finally
@@ -197,7 +238,8 @@ namespace Pal3.Game.Script
                     cmdPosition,
                     _codepage,
                     command,
-                    out ICommand fixedCommand))
+                    out ICommand fixedCommand,
+                    _scriptFile))
             {
                 command = fixedCommand;
             }
@@ -253,6 +295,18 @@ namespace Pal3.Game.Script
             _waiters.Clear();
         }
 
+        public void Execute(ScriptRunnerClearConditionCommand command)
+        {
+            if (_isExecuting)
+                _tempVariable = false;
+        }
+
+        public void Execute(ScriptRunnerInvertConditionCommand command)
+        {
+            if (_isExecuting)
+                _tempVariable = !_tempVariable;
+        }
+
         public void Execute(ScriptRunnerSetOperatorCommand command)
         {
             if (!_isExecuting) return;
@@ -269,6 +323,7 @@ namespace Pal3.Game.Script
         {
             if (!_isExecuting) return;
             _waiters.Add(request.Waiter);
+            _interruptsGroup |= request.InterruptsGroup;
         }
 
         public void Execute(ScriptRunnerGotoCommand command)
@@ -295,19 +350,19 @@ namespace Pal3.Game.Script
         public void Execute(ScriptEvaluateVarIsGreaterThanCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) > command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) > unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsGreaterThanOrEqualToCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) >= command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) >= unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsGreaterThanOrEqualToAnotherVarCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.VariableA) >= GetVariableValue(command.VariableB));
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.VariableA)) >= unchecked((uint)GetVariableValue(command.VariableB)));
         }
 
         public void Execute(ScriptEvaluateVarIsEqualToCommand command)
@@ -325,13 +380,13 @@ namespace Pal3.Game.Script
         public void Execute(ScriptEvaluateVarIsLessThanCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) < command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) < unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsLessThanOrEqualToCommand command)
         {
             if (!_isExecuting) return;
-            EvaluateAndSetOperationResult(GetVariableValue(command.Variable) <= command.Value);
+            EvaluateAndSetOperationResult(unchecked((uint)GetVariableValue(command.Variable)) <= unchecked((uint)command.Value));
         }
 
         public void Execute(ScriptEvaluateVarIsInRangeCommand command)

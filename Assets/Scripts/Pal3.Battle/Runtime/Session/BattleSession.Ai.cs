@@ -78,6 +78,7 @@ namespace Pal3.Battle
 
         public void SetAiProfile(string actorId, int flags)
         {
+            EnsureOutsideProgressCallback();
             if (flags < 0 || flags > 63)
                 throw new ArgumentOutOfRangeException(nameof(flags));
             int current = GetAiProfile(actorId);
@@ -101,6 +102,7 @@ namespace Pal3.Battle
 
         public void SetAiAutoOnly(bool enabled)
         {
+            EnsureOutsideProgressCallback();
             InitializeAi();
             if (_ai == null || Status != BattleSessionStatus.Running || _ai.Automatic == enabled)
                 return;
@@ -112,6 +114,7 @@ namespace Pal3.Battle
 
         public bool RequestAiNormal(string actorId)
         {
+            EnsureOutsideProgressCallback();
             if (!CanRequestAiInput(actorId, out Actor actor))
                 return false;
             int index = NativeActorIndex(actor);
@@ -125,6 +128,7 @@ namespace Pal3.Battle
 
         public bool RequestAiRepeat(string actorId)
         {
+            EnsureOutsideProgressCallback();
             if (!CanRequestAiInput(actorId, out Actor actor))
                 return false;
             // PAL3A checks Pengxu and then Nangong before repeating for the active controller.
@@ -154,6 +158,7 @@ namespace Pal3.Battle
 
         public bool InspectMagicMenuAbility(string actorId, int abilityId)
         {
+            EnsureOutsideProgressCallback();
             if (Definitions?.Variant != "PAL3A" || _fiveSpiritElement == 0 ||
                 !CanRequestAiInput(actorId, out Actor actor) || !_aiLastCommands.ContainsKey(NativeActorIndex(actor)) ||
                 !Definitions.Skills.TryGetValue(abilityId, out BattleAbilityDefinition ability))
@@ -276,7 +281,7 @@ namespace Pal3.Battle
         {
             if (actor.Initial.Side == BattleSide.Enemy)
                 return actor.Skills.Take(4).Select(skill => Definitions.Skills.TryGetValue(skill.Id, out BattleAbilityDefinition ability)
-                    ? CaptureAiSkill(ability, skill) : new BattleAiSkill { Id = skill.Id, Level = skill.Level }).ToArray();
+                    ? CaptureAiSkill(ability, skill, mastered: true) : new BattleAiSkill { Id = skill.Id, Level = skill.Level }).ToArray();
             var learned = actor.Skills.ToDictionary(skill => skill.Id);
             BattleAbilityDefinition[] magic = Definitions.SkillsInOriginalOrder.Where(ability => ability.IsMagic && learned.ContainsKey(ability.Id) && AiMagicGroup(ability.ElementMask) >= 0)
                 .OrderBy(ability => AiMagicGroup(ability.ElementMask)).ThenBy(ability => ability.Id).ToArray();
@@ -312,7 +317,7 @@ namespace Pal3.Battle
             };
         }
 
-        private static BattleAiSkill CaptureAiSkill(BattleAbilityDefinition ability, BattleSkill learned, int count = 1)
+        private static BattleAiSkill CaptureAiSkill(BattleAbilityDefinition ability, BattleSkill learned, int count = 1, bool? mastered = null)
         {
             BattleAttributeEffect hp = ability.Attributes.FirstOrDefault(effect => effect.Attribute == 0);
             var states = new int[32];
@@ -328,7 +333,7 @@ namespace Pal3.Battle
                 ElementMask = ability.ElementMask,
                 Level = learned?.Level ?? 1,
                 Count = count,
-                Mastered = learned?.Mastered ?? true,
+                Mastered = mastered ?? learned?.Mastered ?? true,
                 IsMagic = ability.IsMagic,
                 IsItem = ability.IsItem,
                 NullCureOperation = ability.IsItem ? ability.AiNullCureOperation : ability.SuccessRate,
