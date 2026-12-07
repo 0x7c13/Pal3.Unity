@@ -72,7 +72,9 @@ namespace Pal3.Game.Scene
         {
             if (!ContainsNativeAllocation(paperweight))
                 return;
-            paperweight.ObjectInfo.InitActive = 1;
+            var updatedInfo = paperweight.ObjectInfo;
+            updatedInfo.InitActive = 1;
+            paperweight.ObjectInfo = updatedInfo;
             ActivateSceneObjectAllocation(paperweight, restoreRuntimePose: true);
             // Native Info.active is not opcode85: preserve ScriptActivated.
             // Only the first ID owner may write the older keyed World override.
@@ -85,7 +87,9 @@ namespace Pal3.Game.Scene
         {
             if (desk.ObjectInfo.Times is 0 or byte.MaxValue)
                 return;
-            desk.ObjectInfo.Times--;
+            var updatedInfo = desk.ObjectInfo;
+            updatedInfo.Times--;
+            desk.ObjectInfo = updatedInfo;
             if (ReferenceEquals(GetSceneObject(desk.ObjectInfo.Id), desk))
                 _sceneStateManager.Execute(new SceneSaveGlobalObjectTimesCountCommand(
                     ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, desk.ObjectInfo.Id, desk.ObjectInfo.Times));

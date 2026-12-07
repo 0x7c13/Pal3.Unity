@@ -22,15 +22,24 @@ namespace Pal3.Game.Scene.SceneObjects
         private StandingPlatformController _platformController;
         private SceneObjectMeshCollider _meshCollider;
 
+        private int _interactionCount;
+
         internal int InteractionCount
         {
-            get; set;
+            get => _interactionCount;
+            set
+            {
+                _interactionCount = value;
+                NotifyNativeMapChanged();
+            }
         }
 
         public RoadElevatorOrBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
-            ObjectInfo.IsNonBlocking = objectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = objectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
+            ObjectInfo = updatedInfo;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)

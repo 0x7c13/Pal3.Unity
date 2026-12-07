@@ -461,7 +461,9 @@ namespace Pal3.Game.Tests
                 SubBoxState = 251,
                 SubTime = -7.25f
             };
-            source.ObjectInfo.IsNonBlocking = 7;
+            var updatedInfo = source.ObjectInfo;
+            updatedInfo.IsNonBlocking = 7;
+            source.ObjectInfo = updatedInfo;
             Get<SceneStateManager>().SetNativeThreePhaseState(scene.GetSceneInfo(), 23, record, 249, source.ObjectInfo);
             scene.RestoreObjectState(23);
             ThreePhaseSave99();
@@ -1197,11 +1199,19 @@ namespace Pal3.Game.Tests
                     GameBoxVector3 approachPoint = outPoint ?? new GameBoxVector3(30f, 2f, 15f);
                     Vector3 direction = new Vector3(approachPoint.X, 0, approachPoint.Z).normalized;
                     float radius = (direction.x * raw.Size.x + direction.z * raw.Size.z) * .5f;
-                    Source.ObjectInfo.GameBoxXRotation = 0;
-                    Source.ObjectInfo.GameBoxYRotation = 0;
-                    Source.ObjectInfo.GameBoxZRotation = 0;
-                    Source.ObjectInfo.GameBoxPosition = new GameBoxVector3(approachPoint.X + direction.x * (radius + 24f),
+                    var updatedInfo = Source.ObjectInfo;
+                    updatedInfo.GameBoxXRotation = 0;
+                    Source.ObjectInfo = updatedInfo;
+                    var updatedInfo2 = Source.ObjectInfo;
+                    updatedInfo2.GameBoxYRotation = 0;
+                    Source.ObjectInfo = updatedInfo2;
+                    var updatedInfo3 = Source.ObjectInfo;
+                    updatedInfo3.GameBoxZRotation = 0;
+                    Source.ObjectInfo = updatedInfo3;
+                    var updatedInfo4 = Source.ObjectInfo;
+                    updatedInfo4.GameBoxPosition = new GameBoxVector3(approachPoint.X + direction.x * (radius + 24f),
                         approachPoint.Y, approachPoint.Z + direction.z * (radius + 24f));
+                    Source.ObjectInfo = updatedInfo4;
                     Source.SetRuntimeMovementPosition(Source.ObjectInfo.GameBoxPosition.ToUnityPosition());
                     Source.SynchronizeNativeRuntimeRotation();
                     ScnObjectInfo controlledInfo = Source.ObjectInfo;

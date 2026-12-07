@@ -32,7 +32,9 @@ namespace Pal3.Game.Scene.SceneObjects
             : base(objectInfo, sceneInfo)
         {
 #if PAL3A
-            ObjectInfo.IsNonBlocking = objectInfo.GetParameterValue(2) <= 0f ? (byte)1 : (byte)0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.IsNonBlocking = objectInfo.GetParameterValue(2) <= 0f ? (byte)1 : (byte)0;
+            ObjectInfo = updatedInfo;
 #endif
         }
 

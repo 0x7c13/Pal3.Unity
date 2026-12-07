@@ -155,9 +155,13 @@ namespace Pal3.Game.Tests
                 player.Transform.Position = near + (near - chest.ScriptMovementPosition).normalized * 15f;
                 AssertRejected();
                 player.Transform.Position = near;
-                chest.ObjectInfo.LayerIndex = checked((byte)(layer + 1)); // controlled other-floor record
+                var updatedInfo = chest.ObjectInfo;
+                updatedInfo.LayerIndex = checked((byte)(layer + 1));
+                chest.ObjectInfo = updatedInfo; // controlled other-floor record
                 AssertRejected();
-                chest.ObjectInfo.LayerIndex = originalLayer;
+                var updatedInfo2 = chest.ObjectInfo;
+                updatedInfo2.LayerIndex = originalLayer;
+                chest.ObjectInfo = updatedInfo2;
                 map.Refresh(); // finish restoring the controlled other-floor footprint first
                 Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
                 Assert.That(blocked, Is.GreaterThanOrEqualTo(0), "A controlled intervening distance barrier must block this nonzero approach line.");
@@ -186,7 +190,9 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                chest.ObjectInfo.LayerIndex = originalLayer;
+                var updatedInfo3 = chest.ObjectInfo;
+                updatedInfo3.LayerIndex = originalLayer;
+                chest.ObjectInfo = updatedInfo3;
                 Array.Copy(originalTiles, nav.Tiles, originalTiles.Length);
                 for (int index = 0; index < distances.Length; index++)
                 {

@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -56,7 +56,58 @@ namespace Pal3.Game.Scene.SceneObjects
         internal const ushort INVALID_SCENE_OBJECT_ID = 0xFFFF;
         internal const byte INFINITE_TIMES_COUNT = 0xFF;
 
-        public ScnObjectInfo ObjectInfo;
+        private ScnObjectInfo _objectInfo;
+        private bool _isActivated;
+        private string _modelFileVirtualPath;
+        private RuntimePose? _retainedRuntimePose;
+        private Action _nativeMapChanged;
+        private UnityTransform _nativeMapTransform;
+
+        public ScnObjectInfo ObjectInfo
+        {
+            get => _objectInfo;
+            set
+            {
+                _objectInfo = value;
+                NotifyNativeMapChanged();
+            }
+        }
+
+        internal event Action NativeMapChanged
+        {
+            add
+            {
+                _nativeMapChanged += value;
+                ObserveNativeMapTransform();
+            }
+
+            remove
+            {
+                _nativeMapChanged -= value;
+                if (_nativeMapChanged == null && _nativeMapTransform != null)
+                {
+                    _nativeMapTransform.Changed -= NotifyNativeMapChanged;
+                    _nativeMapTransform = null;
+                }
+            }
+        }
+
+        internal void NotifyNativeMapChanged() => _nativeMapChanged?.Invoke();
+
+        private void ObserveNativeMapTransform()
+        {
+            if (_nativeMapChanged == null)
+                return;
+            var next = !_sceneObjectGameEntity.IsNullOrDisposed() ? _sceneObjectGameEntity.Transform as UnityTransform : null;
+            if (ReferenceEquals(next, _nativeMapTransform))
+                return;
+            if (_nativeMapTransform != null)
+                _nativeMapTransform.Changed -= NotifyNativeMapChanged;
+            _nativeMapTransform = next;
+            if (next != null)
+                next.Changed += NotifyNativeMapChanged;
+        }
+
         public ScnSceneInfo SceneInfo;
 
         public GraphicsEffectType GraphicsEffectType
@@ -69,14 +120,37 @@ namespace Pal3.Game.Scene.SceneObjects
             get;
         }
 
-        internal bool IsActivated;
-        internal string ModelFileVirtualPath;
+        internal bool IsActivated
+        {
+            get => _isActivated;
+            set
+            {
+                _isActivated = value;
+                ObserveNativeMapTransform();
+                NotifyNativeMapChanged();
+            }
+        }
+
+        internal string ModelFileVirtualPath
+        {
+            get => _modelFileVirtualPath;
+            set
+            {
+                _modelFileVirtualPath = value;
+                NotifyNativeMapChanged();
+            }
+        }
 
         // Visibility toggles and scene owner maps retain the last runtime pose.
         // ObjectInfo is the current runtime/save anchor; raw SCN stays read-only.
         internal RuntimePose? RetainedRuntimePose
         {
-            get; private set;
+            get => _retainedRuntimePose;
+            private set
+            {
+                _retainedRuntimePose = value;
+                NotifyNativeMapChanged();
+            }
         }
 
         private RuntimePose? _displayActivationPose;
@@ -192,6 +266,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 return _sceneObjectGameEntity;
 
             _sceneObjectGameEntity = GameEntityFactory.Create($"Object_{ObjectInfo.Id}_{ObjectInfo.Type}");
+            ObserveNativeMapTransform();
 
             // Attach SceneObjectInfo to the GameEntity for better debuggability
 #if UNITY_EDITOR
@@ -377,6 +452,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 _sceneObjectGameEntity.Destroy();
                 _sceneObjectGameEntity = null;
             }
+            ObserveNativeMapTransform();
         }
 
         #region Internal helpper methods
@@ -395,7 +471,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 case <= 0:
                     return false;
                 default:
-                    ObjectInfo.Times--;
+                {
+                    var updatedInfo = ObjectInfo;
+                    updatedInfo.Times--;
+                    ObjectInfo = updatedInfo;
+                }
                     Pal3.Instance.Execute(new SceneSaveGlobalObjectTimesCountCommand(
                             SceneInfo.CityName,
                             SceneInfo.SceneName,
@@ -463,7 +543,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void FlipAndSaveSwitchState()
         {
-            ObjectInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte)1 : (byte)0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte)1 : (byte)0;
+            ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand(SceneInfo.CityName,
                     SceneInfo.SceneName,
                     ObjectInfo.Id,
@@ -581,7 +663,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void ChangeAndSaveNavLayerIndex(byte layerIndex)
         {
-            ObjectInfo.LayerIndex = layerIndex;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.LayerIndex = layerIndex;
+            ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName,
                     SceneInfo.SceneName,
                     ObjectInfo.Id,

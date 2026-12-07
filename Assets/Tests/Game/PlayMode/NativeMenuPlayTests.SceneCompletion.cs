@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -80,9 +80,13 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, point.ObjectInfo.LayerIndex));
             Assert.That(point.IsDirectlyInteractable(0f), Is.True);
             byte layer = point.ObjectInfo.LayerIndex;
-            point.ObjectInfo.LayerIndex = (byte)(layer + 1);
+            var updatedInfo = point.ObjectInfo;
+            updatedInfo.LayerIndex = (byte)(layer + 1);
+            point.ObjectInfo = updatedInfo;
             Assert.That(point.IsDirectlyInteractable(0f), Is.False, "Other floors must not steal the facing interaction.");
-            point.ObjectInfo.LayerIndex = layer;
+            var updatedInfo2 = point.ObjectInfo;
+            updatedInfo2.LayerIndex = layer;
+            point.ObjectInfo = updatedInfo2;
             var routine = point.InteractAsync(new InteractionContext
             {
                 StartedByPlayer = true,
@@ -121,14 +125,18 @@ namespace Pal3.Game.Tests
                 Assert.That(entity.Transform.Position.y, Is.EqualTo(ground).Within(.0001f));
                 Assert.That((Vector3)Field(motion, "_origin"), Is.EqualTo(authored));
                 Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.False);
-                hammer.ObjectInfo.SwitchState = 1;
+                var updatedInfo = hammer.ObjectInfo;
+                updatedInfo.SwitchState = 1;
+                hammer.ObjectInfo = updatedInfo;
                 motion.RefreshBlocking();
                 typeof(SceneDamageTrapController).GetField("_elapsed", Members).SetValue(motion, -Mathf.PI / 2f);
                 yield return null;
                 Assert.That(entity.Transform.Position.y, Is.GreaterThanOrEqualTo(ground));
                 Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.True);
                 entity.Transform.Position = authored + Vector3.up * 10f;
-                hammer.ObjectInfo.SwitchState = 0;
+                var updatedInfo2 = hammer.ObjectInfo;
+                updatedInfo2.SwitchState = 0;
+                hammer.ObjectInfo = updatedInfo2;
                 motion.RefreshBlocking();
                 Assert.That(entity.Transform.Position.y, Is.EqualTo(ground).Within(.0001f));
                 Assert.That(entity.GetComponent<BoxCollider>().isTrigger, Is.False);

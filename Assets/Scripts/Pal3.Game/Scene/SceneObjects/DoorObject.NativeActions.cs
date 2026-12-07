@@ -59,7 +59,11 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             _nativeStateKnown = HasNativeDoorRecord(state);
             if (_nativeStateKnown && state.IsActivated is { } active)
-                ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            {
+                var updatedInfo = ObjectInfo;
+                updatedInfo.InitActive = active ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo;
+            }
             _nativeLegacyOpen = !_nativeStateKnown && ObjectInfo.SwitchState != 0;
             NativeDoorInteractionCount = state?.DoorInteractionCount ?? 0;
             NativeDoorInteractionState = state?.DoorInteractionState ?? 0;
@@ -67,13 +71,23 @@ namespace Pal3.Game.Scene.SceneObjects
             _nativeCompleted = _nativeStateKnown ? state.InteractionAnimationCompleted == true :
                 _nativeLegacyOpen && ModelType == SceneObjectModelType.CvdModel;
             if (_nativeStateKnown && state.DoorNonBlocking is { } cango)
-                ObjectInfo.IsNonBlocking = cango ? (byte)1 : (byte)0;
+            {
+                var updatedInfo2 = ObjectInfo;
+                updatedInfo2.IsNonBlocking = cango ? (byte)1 : (byte)0;
+                ObjectInfo = updatedInfo2;
+            }
             else if (_nativeLegacyOpen)
-                ObjectInfo.IsNonBlocking = 1;
+            {
+                var updatedInfo3 = ObjectInfo;
+                updatedInfo3.IsNonBlocking = 1;
+                ObjectInfo = updatedInfo3;
+            }
             if (_nativeCompleted && ModelType == SceneObjectModelType.CvdModel)
             {
                 CancelNativeDoorActions();
-                ObjectInfo.IsNonBlocking = 1;
+                var updatedInfo4 = ObjectInfo;
+                updatedInfo4.IsNonBlocking = 1;
+                ObjectInfo = updatedInfo4;
                 ResetNativeAnimation(completedPose: true);
             }
             ApplyNativeDoorVisualState();
@@ -198,7 +212,11 @@ namespace Pal3.Game.Scene.SceneObjects
                         _nativeCompleted = true;
                         NativeDoorInteractionState = 0;
                         if (_nativeCangoFlag > 0)
-                            ObjectInfo.IsNonBlocking = RuntimeNonBlocking ? (byte)0 : (byte)1;
+                        {
+                            var updatedInfo = ObjectInfo;
+                            updatedInfo.IsNonBlocking = RuntimeNonBlocking ? (byte)0 : (byte)1;
+                            ObjectInfo = updatedInfo;
+                        }
                         ApplyNativeDoorVisualState();
                         PersistNativeDoorState();
                         _nativeDoorPhase = _nativeAnimationOnly ? NativeDoorPhase.None : NativeDoorPhase.StartScript;

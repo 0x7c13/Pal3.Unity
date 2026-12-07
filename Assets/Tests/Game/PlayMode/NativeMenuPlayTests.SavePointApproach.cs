@@ -169,10 +169,14 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(point.ObjectInfo.Id));
                 Assert.That(Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.False);
                 Assert.That(Get<MainMenu>().IsOpen, Is.False);
-                point.ObjectInfo.Times = 0;
+                var updatedInfo = point.ObjectInfo;
+                updatedInfo.Times = 0;
+                point.ObjectInfo = updatedInfo;
                 StartSavingPointFixture(scene, point, player);
                 Assert.That(Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.False);
-                point.ObjectInfo.Times = 1;
+                var updatedInfo2 = point.ObjectInfo;
+                updatedInfo2.Times = 1;
+                point.ObjectInfo = updatedInfo2;
                 for (int repetition = 0; repetition < 2; repetition++)
                 {
                     StartSavingPointFixture(scene, point, player);
@@ -183,7 +187,9 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                point.ObjectInfo.Times = times;
+                var updatedInfo3 = point.ObjectInfo;
+                updatedInfo3.Times = times;
+                point.ObjectInfo = updatedInfo3;
                 Get<MainMenu>().CloseServiceMenu();
             }
         }

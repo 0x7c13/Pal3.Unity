@@ -1073,8 +1073,12 @@ namespace Pal3.Game.Scene
             if (sceneObject == null)
                 return;
             int objectId = sceneObject.ObjectInfo.Id;
-            sceneObject.ObjectInfo.ScriptActivated = 1;
-            sceneObject.ObjectInfo.InitActive = unchecked((byte)command.IsActive);
+            var updatedInfo = sceneObject.ObjectInfo;
+            updatedInfo.ScriptActivated = 1;
+            sceneObject.ObjectInfo = updatedInfo;
+            var updatedInfo2 = sceneObject.ObjectInfo;
+            updatedInfo2.InitActive = unchecked((byte)command.IsActive);
+            sceneObject.ObjectInfo = updatedInfo2;
 
             if (sceneObject.ObjectInfo.InitActive != 0)
             {
@@ -1377,7 +1381,9 @@ namespace Pal3.Game.Scene
         {
             if (!ContainsNativeAllocation(door))
                 return;
-            door.ObjectInfo.InitActive = active ? (byte)1 : (byte)0;
+            var updatedInfo = door.ObjectInfo;
+            updatedInfo.InitActive = active ? (byte)1 : (byte)0;
+            door.ObjectInfo = updatedInfo;
             if (active)
                 ActivateSceneObjectAllocation(door, restoreRuntimePose: true);
             else
@@ -1424,12 +1430,18 @@ namespace Pal3.Game.Scene
                     return;
                 }
                 if (MarksScriptObjectMoved())
-                    sceneObject.ObjectInfo.ScriptMoved = 1;
+                {
+                    var updatedInfo = sceneObject.ObjectInfo;
+                    updatedInfo.ScriptMoved = 1;
+                    sceneObject.ObjectInfo = updatedInfo;
+                }
 #if PAL3A
                 if (sceneObject is LiftingPlatformObject platform && sceneObject.ScriptMovementSpecialState is 0 or 2)
                 {
                     sceneObject.ScriptMovementSpecialState = sceneObject.ScriptMovementSpecialState == 0 ? (byte)2 : (byte)0;
-                    sceneObject.ObjectInfo.IsNonBlocking = 1;
+                    var updatedInfo2 = sceneObject.ObjectInfo;
+                    updatedInfo2.IsNonBlocking = 1;
+                    sceneObject.ObjectInfo = updatedInfo2;
                     platform.RuntimeNonBlocking = true;
                     _sceneStateManager.SetLiftingPlatformNonBlocking(ScnFile.SceneInfo, command.ObjectId, true);
                 }

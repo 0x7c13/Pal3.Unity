@@ -201,9 +201,15 @@ namespace Pal3.Game.Scene.SceneObjects
                 _nativePlayer.Transform.Position = position;
             }
             ObservePose(this);
-            ObjectInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte)1 : (byte)0;
+            var updatedInfo = ObjectInfo;
+            updatedInfo.SwitchState = ObjectInfo.SwitchState == 0 ? (byte)1 : (byte)0;
+            ObjectInfo = updatedInfo;
             if (ObjectInfo.Times is > 0 and < 255)
-                ObjectInfo.Times--;
+            {
+                var updatedInfo2 = ObjectInfo;
+                updatedInfo2.Times--;
+                ObjectInfo = updatedInfo2;
+            }
             PersistNativeThreePhaseState();
             return true;
         }

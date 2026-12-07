@@ -189,7 +189,9 @@ namespace Pal3.Game.Tests
             // Controlled completed-upper-state fixture, followed by a real
             // script move. It does not claim a natural full mechanism solution.
 #if PAL3
-            platform.ObjectInfo.SwitchState = 1;
+            var updatedInfo = platform.ObjectInfo;
+            updatedInfo.SwitchState = 1;
+            platform.ObjectInfo = updatedInfo;
 #elif PAL3A
             platform.ScriptMovementSpecialState = 2;
 #endif

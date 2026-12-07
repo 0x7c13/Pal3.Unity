@@ -448,7 +448,9 @@ namespace Pal3.Game.Tests
             var scene = ObjectMovementLoad("m08", "3");
             const int id = 14;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m08", "3", 13, 1));
-            scene.GetSceneObject(13).ObjectInfo.SwitchState = 1;
+            var updatedInfo = scene.GetSceneObject(13).ObjectInfo;
+            updatedInfo.SwitchState = 1;
+            scene.GetSceneObject(13).ObjectInfo = updatedInfo;
             Vector3 lower = ObjectMovementAuthored(scene, id).GameBoxPosition.ToUnityPosition() +
                 new GameBoxVector3(0, -475, 0).ToUnityPosition();
             Get<SceneStateManager>().Execute(new SceneSaveGlobalObjectPositionCommand("m08", "3", id,
@@ -549,7 +551,9 @@ namespace Pal3.Game.Tests
             using var files = new SceneStorageSlotScope();
             var scene = ObjectMovementLoad("m08", "3");
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m08", "3", 13, 1));
-            scene.GetSceneObject(13).ObjectInfo.SwitchState = 1;
+            var updatedInfo = scene.GetSceneObject(13).ObjectInfo;
+            updatedInfo.SwitchState = 1;
+            scene.GetSceneObject(13).ObjectInfo = updatedInfo;
             var authored = Enumerable.Range(14, 4).ToDictionary(id => id, id => ObjectMovementAuthored(scene, id));
             foreach (int id in authored.Keys)
                 Pal3.Instance.Execute(new SceneMoveObjectCommand(id, 0, -475, 0, .04f));

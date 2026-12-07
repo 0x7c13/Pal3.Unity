@@ -62,7 +62,11 @@ namespace Pal3.Game.Script
             }
             byte state = info.SwitchState == 0 ? (byte)1 : (byte)0;
             if (live != null)
-                live.ObjectInfo.SwitchState = state;
+            {
+                var updatedInfo = live.ObjectInfo;
+                updatedInfo.SwitchState = state;
+                live.ObjectInfo = updatedInfo;
+            }
             _sceneStates.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m16", "4", 22, state));
             FlowerToggled = true;
         }

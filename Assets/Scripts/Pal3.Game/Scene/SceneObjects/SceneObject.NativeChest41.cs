@@ -99,7 +99,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 _nativeChest.AnimationCompleted = 1;
                 _nativeChest.SubState = 2;
                 _nativeChest.InteractionState = 0;
-                ObjectInfo.InitActive = 0;
+                var updatedInfo = ObjectInfo;
+                updatedInfo.InitActive = 0;
+                ObjectInfo = updatedInfo;
                 ServiceLocator.Instance.Get<MinimapManager>().WriteNativeChestFootprint(_nativeChestScene, ObjectInfo.Id, clear: true);
                 _nativeChestScene.SetNativeChestActivation(this, false);
                 ExecuteScriptIfAny();

@@ -86,7 +86,9 @@ namespace Pal3.Game.Scene.SceneObjects.Common
 
         internal static void CommitSpecialUse(SceneObject owner)
         {
-            owner.ObjectInfo.Times = 0;
+            var updatedInfo = owner.ObjectInfo;
+            updatedInfo.Times = 0;
+            owner.ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectTimesCountCommand(owner.SceneInfo.CityName, owner.SceneInfo.SceneName, owner.ObjectInfo.Id, 0));
         }
     }
