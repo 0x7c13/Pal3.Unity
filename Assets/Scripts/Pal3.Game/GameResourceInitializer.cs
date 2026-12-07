@@ -515,7 +515,40 @@ namespace Pal3.Game
                 cpkFileSystem.Mount(cpkFileRelativePath, codepage);
             }
 
+            MountOptionalMovieCpks(cpkFileSystem, gameRootPath, codepage);
+
             return cpkFileSystem;
+        }
+
+        private static void MountOptionalMovieCpks(ICpkFileSystem cpkFileSystem, string gameRootPath, int codepage)
+        {
+            string movieDirectory = Path.Combine(gameRootPath, FileConstants.MovieFolderName);
+            if (!Directory.Exists(movieDirectory))
+            {
+                return;
+            }
+
+            foreach (string cpkFileName in FileConstants.MovieCpkFileNames)
+            {
+                string matchedFile = Directory.EnumerateFiles(movieDirectory)
+                    .FirstOrDefault(path => Path.GetFileName(path).Equals(cpkFileName, StringComparison.OrdinalIgnoreCase));
+
+                if (matchedFile == null)
+                {
+                    continue;
+                }
+
+                string relativePath = FileConstants.GetMovieCpkFileRelativePath(Path.GetFileName(matchedFile));
+                try
+                {
+                    EngineLogger.Log($"Mounting optional movie CPK file: <{relativePath}>");
+                    cpkFileSystem.Mount(relativePath, codepage);
+                }
+                catch (Exception ex)
+                {
+                    EngineLogger.LogWarning($"Failed to mount optional movie CPK <{relativePath}>: {ex.Message}");
+                }
+            }
         }
     }
 }

@@ -6,6 +6,7 @@
 namespace Pal3.Core.FileSystem
 {
     using System.Collections.Generic;
+    using System.IO;
 
     /// <summary>
     /// File system wrapper for CPack archives
@@ -48,6 +49,13 @@ namespace Pal3.Core.FileSystem
         /// <param name="fileVirtualPath">File virtual path inside CPK archive</param>
         /// <returns>Decompressed, ready-to-go file content in byte array</returns>
         public byte[] ReadAllBytes(string fileVirtualPath);
+
+        /// <summary>
+        /// Open a read-only seekable stream for the given file inside a mounted CPK archive.
+        /// </summary>
+        /// <param name="fileVirtualPath">File virtual path inside CPK archive</param>
+        /// <returns>Readable, seekable stream</returns>
+        public Stream OpenRead(string fileVirtualPath);
 
         /// <summary>
         /// Preload archive into memory for faster read performance.

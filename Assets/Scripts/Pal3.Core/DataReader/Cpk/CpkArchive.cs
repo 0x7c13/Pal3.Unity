@@ -232,6 +232,55 @@ namespace Pal3.Core.DataReader.Cpk
             }
         }
 
+        /// <summary>
+        /// Open a read-only seekable stream for the given file stored inside the archive.
+        /// Uncompressed on-disk entries are streamed directly without reading the whole file into memory.
+        /// </summary>
+        public Stream OpenRead(uint fileVirtualPathCrcHash)
+        {
+            if (!_isInitialized)
+            {
+                throw new InvalidOperationException("Initialize the archive before accessing its content");
+            }
+
+            if (!_crcToTableEntityMap.TryGetValue(fileVirtualPathCrcHash, out CpkTableEntity entity))
+            {
+                throw new FileNotFoundException(
+                    $"File <{fileVirtualPathCrcHash}> does not exists in the archive");
+            }
+
+            if (entity.IsDirectory())
+            {
+                throw new InvalidOperationException(
+                    $"Cannot read file <{fileVirtualPathCrcHash}> since it is a directory");
+            }
+
+            if (_isArchiveInMemory)
+            {
+                if (!entity.IsCompressed())
+                {
+                    return new MemoryStream(_inMemoryArchiveData, (int)entity.StartPos, (int)entity.PackedSize, writable: false);
+                }
+
+                Span<byte> rawData = _inMemoryArchiveData.AsSpan()
+                    .Slice((int)entity.StartPos, length: (int)entity.PackedSize);
+                return new MemoryStream(DecompressDataInArchive(rawData, entity.OriginSize), writable: false);
+            }
+
+            if (!entity.IsCompressed())
+            {
+                FileStream fileStream = new(_filePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite,
+                    bufferSize: 65536,
+                    FileOptions.RandomAccess);
+                return new CpkSubStream(fileStream, entity.StartPos, entity.PackedSize, leaveOpen: false);
+            }
+
+            return new MemoryStream(ReadAllBytes(fileVirtualPathCrcHash), writable: false);
+        }
+
         private byte[] DecompressDataInArchive(Span<byte> compressedData, uint originSize)
         {
             byte[] decompressedData = new byte[originSize];

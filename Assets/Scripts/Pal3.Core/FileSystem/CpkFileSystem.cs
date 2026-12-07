@@ -115,6 +115,22 @@ namespace Pal3.Core.FileSystem
                 $"The file <{fileVirtualPath}> does not exist in any of the CPK archives");
         }
 
+        /// <summary>
+        /// Open a read-only seekable stream for the given file inside a mounted CPK archive.
+        /// </summary>
+        public Stream OpenRead(string fileVirtualPath)
+        {
+            if (FileExistsInternal(fileVirtualPath,
+                    out uint filePathCrcHash,
+                    out string archiveName))
+            {
+                return _cpkArchives[archiveName].OpenRead(filePathCrcHash);
+            }
+
+            throw new FileNotFoundException(
+                $"The file <{fileVirtualPath}> does not exist in any of the CPK archives");
+        }
+
         /// <summary>Read uncompressed and stored sizes, including segmented archive resolution.</summary>
         public (long length, long packedLength) GetFileSizes(string fileVirtualPath)
         {

@@ -7,6 +7,7 @@ namespace Pal3.Game.Video
 {
     using System;
     using System.Collections;
+    using System.IO;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -31,6 +32,8 @@ namespace Pal3.Game.Video
             internal readonly GameState ReturnState;
             internal readonly WaitUntilCanceled Waiter = new();
             internal VideoPlayer Player;
+            internal BinkVideoPlayer BinkPlayer;
+            internal RenderTexture BinkTargetTexture;
             internal Coroutine Routine;
             internal VideoPlayer.EventHandler Completed;
             internal VideoPlayer.ErrorEventHandler Failed;
@@ -48,6 +51,7 @@ namespace Pal3.Game.Video
         private readonly VideoPlayer _videoPlayerTemplate;
         private readonly Canvas _videoPlayerUI;
         private readonly Action<string> _onPlay;
+        private readonly Func<string, string> _defaultVideoPathResolver;
         private VideoPlayer _videoPlayer;
         private WaitUntilCanceled _videoPlayingWaiter;
         private Playback _playback;
@@ -76,7 +80,8 @@ namespace Pal3.Game.Video
             _videoPlayerUI = Requires.IsNotNull(videoPlayerUI, nameof(videoPlayerUI));
             _videoPlayerTemplate = _videoPlayer = Requires.IsNotNull(videoPlayer, nameof(videoPlayer));
             _onPlay = onPlay;
-            VideoPathResolver = _resourceProvider.GetVideoFilePath;
+            _defaultVideoPathResolver = _resourceProvider.GetVideoFilePath;
+            VideoPathResolver = _defaultVideoPathResolver;
             _videoPlayerUI.enabled = false;
             _videoPlayerTemplate.Stop();
             _videoPlayerTemplate.playOnAwake = false;
@@ -102,7 +107,8 @@ namespace Pal3.Game.Video
 
         private void StopVideoInternal(VideoPlayer source)
         {
-            if (_playback != null && ReferenceEquals(source, _playback.Player))
+            if (_playback != null && (ReferenceEquals(source, _playback.Player) ||
+                (_playback.Player == null && ReferenceEquals(source, _videoPlayer))))
                 Finish(_playback, restoreState: true);
         }
 
@@ -177,6 +183,34 @@ namespace Pal3.Game.Video
             }
         }
 
+        private void StartBinkPlayback(Playback playback, Stream binkStream)
+        {
+            RenderTexture targetTexture = _videoPlayerTemplate.targetTexture;
+            if (targetTexture != null && !targetTexture.IsCreated())
+                targetTexture.Create();
+
+            var host = new GameObject("Owned bink playback");
+            host.transform.SetParent(_videoPlayerTemplate.transform.parent, false);
+            BinkVideoPlayer binkPlayer = host.AddComponent<BinkVideoPlayer>();
+            playback.BinkPlayer = binkPlayer;
+            playback.BinkTargetTexture = targetTexture;
+            playback.Started = true;
+
+            if (Owns(playback))
+                _videoPlayerUI.enabled = true;
+
+            binkPlayer.Play(
+                binkStream,
+                targetTexture,
+                volume: 1.0f,
+                onCompleted: () =>
+                {
+                    if (Owns(playback))
+                        Finish(playback, restoreState: true);
+                },
+                onError: exception => Fail(playback, exception.Message));
+        }
+
         private void Finish(Playback playback, bool restoreState, bool stopRoutine = true)
         {
             if (playback == null || !ReferenceEquals(playback, _playback))
@@ -191,6 +225,25 @@ namespace Pal3.Game.Video
             if (stopRoutine && playback.Routine != null && Pal3.Instance != null)
                 Pal3.Instance.StopCoroutine(playback.Routine);
             playback.Routine = null;
+            BinkVideoPlayer binkPlayer = playback.BinkPlayer;
+            if (binkPlayer != null)
+            {
+                RenderTexture binkTexture = playback.BinkTargetTexture;
+                try
+                {
+                    binkPlayer.Stop();
+                }
+                catch (Exception exception)
+                {
+                    EngineLogger.LogWarning($"Bink video stop failed: {exception.Message}");
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(binkPlayer.gameObject);
+                    if (binkTexture != null)
+                        binkTexture.Release();
+                }
+            }
             VideoPlayer player = playback.Player;
             if (player != null)
             {
@@ -262,7 +315,30 @@ namespace Pal3.Game.Video
                 _onPlay?.Invoke(command.Name);
                 if (!Owns(playback))
                     return;
-                string path = (VideoPathResolver ?? _resourceProvider.GetVideoFilePath)(command.Name);
+
+                bool usesCustomResolver = VideoPathResolver != null &&
+                                          !Equals(VideoPathResolver, _defaultVideoPathResolver);
+                string path;
+                if (usesCustomResolver)
+                {
+                    path = VideoPathResolver(command.Name);
+                }
+                else if (!_resourceProvider.TryGetVideoFilePath(command.Name, out path))
+                {
+                    if (_resourceProvider.TryOpenBinkVideoStream(command.Name, out Stream binkStream))
+                    {
+                        if (!Owns(playback))
+                        {
+                            binkStream.Dispose();
+                            return;
+                        }
+                        StartBinkPlayback(playback, binkStream);
+                        return;
+                    }
+
+                    throw new FileNotFoundException($"Cannot find video file or .bik entry for: {command.Name}");
+                }
+
                 if (!Owns(playback))
                     return;
                 // Native events carry only a VideoPlayer, not a request ID.
