@@ -29,7 +29,7 @@ namespace Pal3.Game.Dev
         private NativeMenuPage _nativeServicePage = NativeMenuPage.Dialog;
         private int _nativeActor;
 
-        private static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
+        internal static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)

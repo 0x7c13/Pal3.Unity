@@ -197,15 +197,19 @@ namespace Pal3.Game.Dev
                     SetNativeListRowSelected(pair.Value, selectedCandidate.HasValue && pair.Key == selectedCandidate.Value);
                 }
 
-                int compareTargetId = previewUnequip ? 0 : (candidateId ?? selectedCandidate ?? equippedId);
-                bool comparingChange = previewUnequip || (candidateId ?? selectedCandidate).HasValue;
+                int? previewCandidateId = previewUnequip ? null : (candidateId ?? selectedCandidate);
+                bool previewCanEquip = previewCandidateId.HasValue &&
+                    _progress.CanEquip(actorId, activeSlot, previewCandidateId.Value);
+
+                int compareTargetId = previewUnequip ? 0 : (previewCanEquip ? previewCandidateId.Value : equippedId);
+                bool comparingChange = previewUnequip || previewCanEquip;
                 int[] deltas = comparingChange
                     ? ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, compareTargetId)
                     : new int[12];
 
                 UpdateTopAttributeComparison(topStats, baseCurrent, deltas);
 
-                int showItemId = previewUnequip ? equippedId : (candidateId ?? selectedCandidate ?? equippedId);
+                int showItemId = previewUnequip ? equippedId : (previewCandidateId ?? equippedId);
                 if (showItemId != 0 && _inventory.TryGetItemInfo(showItemId, out GameItemInfo item))
                 {
                     if (shownModel != showItemId)
@@ -214,14 +218,17 @@ namespace Pal3.Game.Dev
                         NativeItemIcon(showItemId, new Rect(0, 0, 188, 172), iconHost);
                         shownModel = showItemId;
                     }
+
                     detailName.text = item.Name;
                     if (previewUnequip)
                     {
                         detailBadge.text = $"卸下预览 · {EquipmentLabels[(int)activeSlot]}";
                     }
-                    else if ((candidateId ?? selectedCandidate).HasValue)
+                    else if (previewCandidateId.HasValue)
                     {
-                        detailBadge.text = $"候选装备 · 持有 {_inventory.GetQuantity(showItemId)}";
+                        detailBadge.text = previewCanEquip
+                            ? $"候选装备 · 持有 {_inventory.GetQuantity(showItemId)}"
+                            : $"不可装备 · 持有 {_inventory.GetQuantity(showItemId)}";
                     }
                     else
                     {
@@ -229,9 +236,16 @@ namespace Pal3.Game.Dev
                     }
 
                     detailDesc.text = FormatNativeDescription(item.Description);
-                    int[] displayedBonuses = comparingChange ? deltas
-                        : ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, 0).Select(value => -value).ToArray();
-                    deltaText = BuildNativeEquipmentBonusText(item, displayedBonuses);
+                    if (previewCandidateId.HasValue && !previewCanEquip)
+                    {
+                        deltaText = $"{_progress.GetName(actorId)}不可装备此物品";
+                    }
+                    else
+                    {
+                        int[] displayedBonuses = comparingChange ? deltas
+                            : ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, 0).Select(value => -value).ToArray();
+                        deltaText = BuildNativeEquipmentBonusText(item, displayedBonuses);
+                    }
                 }
                 else
                 {
@@ -241,7 +255,7 @@ namespace Pal3.Game.Dev
                     detailBadge.text = "当前未穿戴装备";
                     detailDesc.text = candidates.Count > 0
                         ? "悬停或点选右侧列表预览属性变化，点击“装备”按钮穿戴。"
-                        : "背包中没有此部位可穿戴的装备。";
+                        : "背包中没有此部位的装备。";
                     deltaText = string.Empty;
                 }
 
@@ -250,7 +264,8 @@ namespace Pal3.Game.Dev
 
                 if (equipActionButton != null)
                 {
-                    bool enabled = selectedCandidate.HasValue;
+                    bool enabled = selectedCandidate.HasValue &&
+                        _progress.CanEquip(actorId, activeSlot, selectedCandidate.Value);
                     if (equipActionButton.interactable != enabled)
                     {
                         equipActionButton.interactable = enabled;
@@ -271,6 +286,14 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
+                if (itemId != 0 && !_progress.CanEquip(actorId, activeSlot, itemId))
+                {
+                    PlayNativeSfx(NativeSfxError);
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(actorId)}不可装备{ItemName(itemId)}"));
+                    ApplyPreview(itemId, lockSelection: true);
+                    return;
+                }
+
                 if (_progress.TryEquip(actorId, activeSlot, itemId))
                 {
                     PlayNativeSfx(NativeSfxEquip);
@@ -288,15 +311,17 @@ namespace Pal3.Game.Dev
             }
 
             float btnHalfW = (innerW - 8f) * 0.5f;
+            bool canEquipInitial = selectedCandidate.HasValue &&
+                _progress.CanEquip(actorId, activeSlot, selectedCandidate.Value);
             equipActionButton = NativeButton("装备",
                 new Rect(innerX, infoRect.yMax - 74f, btnHalfW, 28f),
                 () =>
                 {
-                    if (selectedCandidate.HasValue)
+                    if (selectedCandidate.HasValue && _progress.CanEquip(actorId, activeSlot, selectedCandidate.Value))
                     {
                         PerformEquip(selectedCandidate.Value);
                     }
-                }, enabled: selectedCandidate.HasValue);
+                }, enabled: canEquipInitial);
 
             unequipActionButton = NativeButton("卸下",
                 new Rect(innerX + btnHalfW + 8f, infoRect.yMax - 74f, btnHalfW, 28f),
@@ -394,7 +419,7 @@ namespace Pal3.Game.Dev
             if (candidates.Count == 0)
             {
                 DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, 0);
-                TextMeshProUGUI empty = view.Text("EmptyEquipList", "背包里没有可穿戴的物品",
+                TextMeshProUGUI empty = view.Text("EmptyEquipList", "背包里没有此部位的物品",
                     new Rect(12f, 24f, listLayout.RowWidth - 24f, 28f), 15, NativeMutedInk, scroll.content);
                 empty.alignment = TextAlignmentOptions.Center;
                 empty.raycastTarget = false;
@@ -405,9 +430,10 @@ namespace Pal3.Game.Dev
                 {
                     int itemId = candidates[i].Key;
                     int count = candidates[i].Value;
+                    bool canEquip = _progress.CanEquip(actorId, activeSlot, itemId);
                     float rowY = i * listLayout.RowStride;
 
-                    // Click/Tap/Gamepad-A selects and updates comparison; explicit Equip button or mouse double-click equips.
+                    // Click/Tap/Gamepad-A selects and updates comparison; explicit Equip button or mouse double-click equips when eligible.
                     Button row = CreateNativeListRow(
                         view,
                         scroll.content,
@@ -423,7 +449,8 @@ namespace Pal3.Game.Dev
                             PlayNativeSfx(NativeSfxSelect);
                             ApplyPreview(itemId, lockSelection: true);
                         },
-                        out Image highlight);
+                        out Image highlight,
+                        dimmed: !canEquip);
                     rowHighlights[itemId] = highlight;
 
                     AttachNativeRowHook(row.gameObject,
@@ -524,10 +551,20 @@ namespace Pal3.Game.Dev
             }
         }
 
+        internal static bool MatchesNativeEquipmentSlot(EquipmentSlot slot, GameItemInfo item)
+        {
+            ItemType slotType = slot.ItemTypeForSlot();
+            return slotType != ItemType.None && item.Type == slotType;
+        }
+
         private List<KeyValuePair<int, int>> CollectNativeEquipmentCandidates(int actorId, EquipmentSlot slot)
         {
+            // Original PAL3 MainEquipUI::FillEquipList (mainequipui.cpp:1716-1959) builds the full
+            // TypeArrayBuild list for the active slot category and greys out items where user[Role] is false.
             var list = _inventory.GetAllItems()
-                .Where(pair => pair.Value > 0 && _progress.CanEquip(actorId, slot, pair.Key))
+                .Where(pair => pair.Value > 0 &&
+                    _inventory.TryGetItemInfo(pair.Key, out GameItemInfo item) &&
+                    MatchesNativeEquipmentSlot(slot, item))
                 .ToList();
 
             return _nativeEquipSort switch
@@ -537,7 +574,8 @@ namespace Pal3.Game.Dev
                     .ThenBy(pair => pair.Key)
                     .ToList(),
                 NativeInventorySortMode.Function => list
-                    .OrderByDescending(pair => ScoreNativeEquipment(actorId, slot, pair.Key))
+                    .OrderByDescending(pair => _progress.CanEquip(actorId, slot, pair.Key) ? 1 : 0)
+                    .ThenByDescending(pair => ScoreNativeEquipment(actorId, slot, pair.Key))
                     .ThenBy(pair => pair.Key)
                     .ToList(),
                 _ => list,
@@ -546,9 +584,26 @@ namespace Pal3.Game.Dev
 
         private int ScoreNativeEquipment(int actorId, EquipmentSlot slot, int itemId)
         {
-            int[] contribution = _progress.PreviewEquipmentAttributes(actorId, slot, itemId);
-            return contribution[3] * 3 + contribution[4] * 3 + contribution[5] * 2 + contribution[6] * 2 +
-                contribution[7] + contribution[8] + contribution[9] + contribution[10] + contribution[11];
+            if (_progress.CanEquip(actorId, slot, itemId))
+            {
+                int[] contribution = _progress.PreviewEquipmentAttributes(actorId, slot, itemId);
+                return contribution[3] * 3 + contribution[4] * 3 + contribution[5] * 2 + contribution[6] * 2 +
+                    contribution[7] + contribution[8] + contribution[9] + contribution[10] + contribution[11];
+            }
+
+            if (!_inventory.TryGetItemInfo(itemId, out GameItemInfo item) || item.AttributeImpacts == null)
+            {
+                return 0;
+            }
+
+            int GetImpact(ActorAttributeType type) =>
+                item.AttributeImpacts.TryGetValue(type, out AttributeImpact impact) ? impact.Value : 0;
+
+            return GetImpact(ActorAttributeType.Attack) * 3 + GetImpact(ActorAttributeType.Defense) * 3 +
+                GetImpact(ActorAttributeType.Speed) * 2 + GetImpact(ActorAttributeType.Luck) * 2 +
+                GetImpact(ActorAttributeType.Water) + GetImpact(ActorAttributeType.Fire) +
+                GetImpact(ActorAttributeType.Wind) + GetImpact(ActorAttributeType.Thunder) +
+                GetImpact(ActorAttributeType.Earth);
         }
 
         private int[] ComputeNativeEquipmentDeltas(int actorId, EquipmentSlot slot, int currentItemId, int candidateItemId)

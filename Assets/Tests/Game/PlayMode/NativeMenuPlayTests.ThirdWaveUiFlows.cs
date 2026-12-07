@@ -44,9 +44,7 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
-#if PAL3
     using UnityEngine.InputSystem.LowLevel;
-#endif
     using UnityEngine.InputSystem.UI;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
@@ -272,6 +270,11 @@ namespace Pal3.Game.Tests
                 mouse = InputSystem.AddDevice<Mouse>();
                 yield return null;
             }
+
+            // Park the virtual mouse outside the menu so a preceding test's pointer position
+            // (e.g. over the Unequip button) does not trigger a spurious hover preview on open.
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100f, -100f) });
+            yield return null;
 
             var mainMenuCanvasGroup = (CanvasGroup)Field(menu, "_mainMenuCanvasGroup");
             CanvasGroup intermediateGroup = null;

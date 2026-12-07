@@ -37,6 +37,10 @@ namespace Pal3.Game.Dev
         private static readonly Color NativeStatUp = new Color32(220, 48, 125, 255);
         private static readonly Color NativeStatDown = new Color32(50, 0, 75, 255);
         private static readonly Color NativeMutedInk = new Color32(64, 84, 70, 255);
+        // Original PAL3 MainEquipUI::FillEquipList (mainequipui.cpp:1956) uses gbColorQuad(127, 127, 127, 255)
+        // for rows that the current actor cannot equip.
+        internal static readonly Color NativeDisabledRowInk = new Color32(127, 127, 127, 255);
+        private static readonly Color NativeDisabledRowIconTint = new(0.6f, 0.6f, 0.6f, 0.65f);
         private static readonly Color NativeGoldBorder = new Color32(245, 206, 108, 220);
         private static readonly Color NativeRowHighlight = new Color32(255, 236, 168, 130);
         private static readonly Color NativeDarkCard = new Color32(18, 28, 34, 175);
@@ -771,7 +775,8 @@ namespace Pal3.Game.Dev
             float rowY,
             bool isSelected,
             Action onClick,
-            out Image highlight)
+            out Image highlight,
+            bool dimmed = false)
         {
             Button row = NativeButton(
                 string.Empty,
@@ -812,9 +817,14 @@ namespace Pal3.Game.Dev
             }
 
             NativeItemIcon(itemId, layout.IconRect, row.transform);
+            if (dimmed && row.transform.Find("Item " + itemId)?.GetComponent<RawImage>() is RawImage icon)
+            {
+                icon.color = NativeDisabledRowIconTint;
+            }
 
+            Color textColor = dimmed ? NativeDisabledRowInk : NativeInk;
             TextMeshProUGUI nameTxt = view.Text("Name", ItemName(itemId),
-                layout.NameRect, 16, NativeInk, row.transform);
+                layout.NameRect, 16, textColor, row.transform);
             nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
             nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
             nameTxt.overflowMode = TextOverflowModes.Ellipsis;
@@ -822,7 +832,7 @@ namespace Pal3.Game.Dev
             nameTxt.raycastTarget = false;
 
             TextMeshProUGUI countTxt = view.Text("Qty", count.ToString(),
-                layout.QuantityRect, 16, NativeInk, row.transform);
+                layout.QuantityRect, 16, textColor, row.transform);
             countTxt.alignment = TextAlignmentOptions.Midline;
             countTxt.enableAutoSizing = false;
             countTxt.textWrappingMode = TextWrappingModes.NoWrap;

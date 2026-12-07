@@ -463,7 +463,7 @@ namespace Pal3.Game.Dev
             };
         }
 
-        private static bool MatchesNativeInventoryCategory(GameItemInfo item, int category)
+        internal static bool MatchesNativeInventoryCategory(GameItemInfo item, int category)
         {
             if (item.Type is ItemType.Weapon or ItemType.Hat or ItemType.Cloth or ItemType.Shoes or ItemType.Wearable)
             {
