@@ -34,11 +34,54 @@ namespace Pal3.Core.DataReader.Bink
         public double ElapsedSeconds => _elapsedSeconds;
         public bool IsWallClockFallbackActive => _audioFallbackToWallClock;
         public int SampleRate => _sampleRate;
+        public long LastObservedRealFrames => _lastObservedRealFrames;
 
         public BinkPlaybackClock(bool hasAudio, int sampleRate)
         {
             _hasAudio = hasAudio;
             _sampleRate = sampleRate;
+        }
+
+        public double GetAudioClockSeconds(long realAudioFramesConsumed, long droppedAudioFrames)
+        {
+            if (_sampleRate <= 0)
+            {
+                return _audioClockBaseSeconds;
+            }
+
+            return _audioClockBaseSeconds +
+                (double)(realAudioFramesConsumed + droppedAudioFrames) / _sampleRate;
+        }
+
+        public void OnAudioResynchronized(
+            long realAudioFramesBeforeResync,
+            long droppedAudioFramesBeforeResync,
+            double discardedBufferedSeconds,
+            bool exitWallClockFallback)
+        {
+            if (_sampleRate > 0)
+            {
+                _audioClockBaseSeconds += (double)(realAudioFramesBeforeResync + droppedAudioFramesBeforeResync) / _sampleRate;
+            }
+
+            if (discardedBufferedSeconds > 0.0)
+            {
+                _audioClockBaseSeconds += discardedBufferedSeconds;
+            }
+
+            if (exitWallClockFallback)
+            {
+                if (_audioClockBaseSeconds < _elapsedSeconds)
+                {
+                    _audioClockBaseSeconds = _elapsedSeconds;
+                }
+
+                _consecutiveAudioStallSeconds = 0.0;
+                _audioFallbackToWallClock = false;
+            }
+
+            _lastObservedRealFrames = 0;
+            _lastObservedUnderrunFrames = 0;
         }
 
         public void OnSampleRateChanged(
@@ -55,6 +98,11 @@ namespace Pal3.Core.DataReader.Bink
             if (discardedBufferedSeconds > 0.0)
             {
                 _audioClockBaseSeconds += discardedBufferedSeconds;
+            }
+
+            if (_audioFallbackToWallClock && _audioClockBaseSeconds < _elapsedSeconds)
+            {
+                _audioClockBaseSeconds = _elapsedSeconds;
             }
 
             _sampleRate = newSampleRate;
@@ -85,10 +133,19 @@ namespace Pal3.Core.DataReader.Bink
             _lastObservedRealFrames = realAudioFramesConsumed;
             _lastObservedUnderrunFrames = underrunFrames;
 
+            bool wasInWallClockFallback = _audioFallbackToWallClock;
             if (realAudioAdvanced)
             {
                 _consecutiveAudioStallSeconds = 0.0;
                 _audioFallbackToWallClock = false;
+                if (wasInWallClockFallback)
+                {
+                    double currentAudioClock = GetAudioClockSeconds(realAudioFramesConsumed, droppedAudioFrames);
+                    if (currentAudioClock < _elapsedSeconds)
+                    {
+                        _audioClockBaseSeconds += _elapsedSeconds - currentAudioClock;
+                    }
+                }
             }
             else
             {
@@ -114,21 +171,23 @@ namespace Pal3.Core.DataReader.Bink
                 return _elapsedSeconds;
             }
 
+            double prevElapsed = _elapsedSeconds;
             _elapsedSeconds += dt;
-            double audioClock = _audioClockBaseSeconds +
-                (double)(realAudioFramesConsumed + droppedAudioFrames) / _sampleRate;
+            double audioClock = GetAudioClockSeconds(realAudioFramesConsumed, droppedAudioFrames);
 
             double diff = audioClock - _elapsedSeconds;
             bool shouldHardSyncOnUnderrun = underrunOccurred &&
                 (realAudioAdvanced || dt > HardSyncThresholdSeconds);
+            bool shouldHardSyncOnLiveAudio = realAudioAdvanced &&
+                Math.Abs(diff) > HardSyncThresholdSeconds;
 
-            if (shouldHardSyncOnUnderrun || Math.Abs(diff) > HardSyncThresholdSeconds)
+            if (shouldHardSyncOnUnderrun || shouldHardSyncOnLiveAudio)
             {
-                _elapsedSeconds = audioClock;
+                _elapsedSeconds = Math.Max(prevElapsed, audioClock);
             }
             else if (realAudioAdvanced && Math.Abs(diff) > SoftSyncThresholdSeconds)
             {
-                _elapsedSeconds += diff * 0.25;
+                _elapsedSeconds = Math.Max(prevElapsed, _elapsedSeconds + diff * 0.25);
             }
 
             return _elapsedSeconds;

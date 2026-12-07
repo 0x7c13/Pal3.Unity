@@ -121,6 +121,31 @@ namespace Pal3.Core.DataReader.Bink
         }
 
         /// <summary>
+        /// Discards up to <paramref name="maxFramesToDiscard"/> oldest stereo frames from the
+        /// audio ring buffer (e.g. when resynchronizing after wall-clock fallback).
+        /// Must be called on the main thread while no audio thread is reading from this player.
+        /// Returns the duration in seconds of discarded audio.
+        /// </summary>
+        public double DiscardBufferedAudioFrames(int maxFramesToDiscard)
+        {
+            EnsureNotDisposed();
+            if (_audioRingBuffer == null || _outputSampleRate <= 0 || maxFramesToDiscard <= 0)
+            {
+                return 0.0;
+            }
+
+            long maxSamplesLong = (long)maxFramesToDiscard * 2L;
+            int maxSamples = maxSamplesLong >= int.MaxValue ? (int.MaxValue & ~1) : (int)maxSamplesLong;
+            int skippedSamples = _audioRingBuffer.Skip(maxSamples);
+            return (double)(skippedSamples >> 1) / _outputSampleRate;
+        }
+
+        public long ConsumeDroppedAudioFrames()
+        {
+            return Interlocked.Exchange(ref _droppedAudioFrames, 0);
+        }
+
+        /// <summary>
         /// Updates the target stereo output sample rate (e.g. after an OS audio device switch).
         /// Must be called on the main thread while no audio thread is reading from this player.
         /// Returns the duration in seconds of buffered audio discarded at the previous sample rate.

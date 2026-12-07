@@ -399,6 +399,200 @@ namespace Pal3.Bink.Tests
                 "Video frames should continue advancing cleanly after sample rate switch.");
         }
 
+        [Test]
+        public void LogoBikRecoversSmoothlyWithoutClockRollbackAfterTwoSecondAudioOutage()
+        {
+            string root = GetPal3RootOrIgnore();
+            CpkFileSystem fs = MountMovieFileSystem(root);
+
+            const int sampleRate = 48000;
+            const double mainStep = 1.0 / 60.0;
+            const int dspFrames = 1024;
+
+            using Stream stream = fs.OpenRead(@"movie_end.cpk\movie\LOGO.bik");
+            using var player = new BinkMediaPlayer(stream, outputSampleRate: sampleRate, leaveOpen: true);
+            var bridge = new BinkAudioOutputBridge();
+            var clock = new BinkPlaybackClock(player.HasAudio, sampleRate);
+            bridge.Bind(player);
+
+            Assert.That(player.DecodeNextFrame(), Is.True);
+            int presentedFrame = 0;
+            float[] dspBuffer = new float[dspFrames * 2];
+            double audioRemainder = 0.0;
+            double maxElapsedObserved = 0.0;
+
+            void PullAudio(double seconds)
+            {
+                audioRemainder += seconds * sampleRate;
+                while (audioRemainder >= dspFrames)
+                {
+                    bridge.FillAudioBuffer(dspBuffer, channels: 2);
+                    audioRemainder -= dspFrames;
+                }
+            }
+
+            void ResyncAudioBuffer(bool exitFallback)
+            {
+                bridge.Unbind();
+                long realBefore = bridge.RealFramesConsumed;
+                long droppedBefore = player.ConsumeDroppedAudioFrames();
+                double audioClockBefore = clock.GetAudioClockSeconds(realBefore, droppedBefore);
+                double lagSeconds = clock.ElapsedSeconds - audioClockBefore;
+                double discardedSeconds = lagSeconds > 0.0
+                    ? player.DiscardBufferedAudioFrames((int)Math.Round(lagSeconds * sampleRate))
+                    : 0.0;
+                clock.OnAudioResynchronized(realBefore, droppedBefore, discardedSeconds, exitFallback);
+                bridge.Bind(player);
+            }
+
+            double StepMain(double dt)
+            {
+                if (clock.IsWallClockFallbackActive)
+                {
+                    if (bridge.RealFramesConsumed > clock.LastObservedRealFrames)
+                    {
+                        ResyncAudioBuffer(exitFallback: true);
+                    }
+                    else if (player.BufferedAudioSamples > sampleRate * 2 * 2)
+                    {
+                        ResyncAudioBuffer(exitFallback: false);
+                    }
+                }
+
+                double elapsed = clock.Advance(
+                    dt,
+                    bridge.RealFramesConsumed,
+                    bridge.UnderrunFrames,
+                    player.DroppedAudioFrames,
+                    player.BufferedAudioSamples > 0,
+                    player.IsEndOfStream);
+
+                Assert.That(elapsed + 1e-9, Is.GreaterThanOrEqualTo(maxElapsedObserved),
+                    $"Playback clock rolled backwards from {maxElapsedObserved:F3}s to {elapsed:F3}s.");
+                maxElapsedObserved = Math.Max(maxElapsedObserved, elapsed);
+
+                int targetFrame = Math.Min(player.Info.FrameCount - 1, (int)Math.Floor(elapsed / player.FrameDurationSeconds));
+                while (presentedFrame < targetFrame && !player.IsEndOfStream)
+                {
+                    if (player.DecodeNextFrame())
+                    {
+                        presentedFrame++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                return elapsed;
+            }
+
+            // 1. Normal playback for 0.75s
+            for (int i = 0; i < 45; i++)
+            {
+                PullAudio(mainStep);
+                StepMain(mainStep);
+            }
+
+            // 2. Audio callback stops completely for 2.0s (enters wall-clock fallback)
+            for (int i = 0; i < 120; i++)
+            {
+                StepMain(mainStep);
+            }
+
+            Assert.That(clock.IsWallClockFallbackActive, Is.True);
+            int frameAtRecovery = presentedFrame;
+            double elapsedAtRecovery = clock.ElapsedSeconds;
+            Assert.That(elapsedAtRecovery, Is.GreaterThan(2.5));
+
+            // 3. Audio callback resumes at the SAME sample rate for 1.0s
+            for (int i = 0; i < 60; i++)
+            {
+                PullAudio(mainStep);
+                StepMain(mainStep);
+            }
+
+            double finalElapsed = clock.ElapsedSeconds;
+            double finalAudioClock = clock.GetAudioClockSeconds(bridge.RealFramesConsumed, player.DroppedAudioFrames);
+
+            TestContext.Out.WriteLine(
+                $"LOGO.bik 2s audio outage recovery: atRecovery={elapsedAtRecovery:F3}s(frame {frameAtRecovery}) " +
+                $"after1s={finalElapsed:F3}s(frame {presentedFrame}) audioClock={finalAudioClock:F3}s");
+
+            Assert.That(clock.IsWallClockFallbackActive, Is.False);
+            Assert.That(presentedFrame, Is.GreaterThanOrEqualTo(frameAtRecovery + 25),
+                "Video frames must continue advancing immediately after same-sample-rate audio recovery without freezing.");
+            Assert.That(Math.Abs(finalElapsed - finalAudioClock), Is.LessThan(0.05),
+                "Audio and video clocks must remain aligned after recovery.");
+        }
+
+        [Test]
+        public void OfflineDecoderProducesValidBattleMovieRgbaAndWavForOriginalBik()
+        {
+            string root = GetPal3RootOrIgnore();
+            CpkFileSystem fs = MountMovieFileSystem(root);
+
+            const string battleBikPath = @"movie.cpk\2DEFFECT\t102.BIK";
+            byte[] bikBytes;
+            using (Stream s = fs.OpenRead(battleBikPath))
+            using (var ms = new MemoryStream())
+            {
+                s.CopyTo(ms);
+                bikBytes = ms.ToArray();
+            }
+
+            Assert.That(BinkOfflineDecoder.CanDecode(bikBytes), Is.True);
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "pal3-bink-offline-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string rgbaPath = Path.Combine(tempDir, "video.rgba");
+                string wavPath = Path.Combine(tempDir, "audio.wav");
+
+                BinkOfflineDecoder.DecodeToRgbaAndWav(bikBytes, rgbaPath, wavPath, decodeAudio: true, outputSampleRate: 48000);
+
+                using var infoMs = new MemoryStream(bikBytes, writable: false);
+                using var demuxer = new BinkDemuxer(infoMs, leaveOpen: false);
+                BinkVideoInfo info = demuxer.Info;
+
+                long expectedRgbaBytes = (long)info.Width * info.Height * 4 * info.FrameCount;
+                Assert.That(new FileInfo(rgbaPath).Length, Is.EqualTo(expectedRgbaBytes));
+
+                // Verify WAV RIFF/WAVE PCM 16-bit 48kHz stereo structure
+                byte[] wavHeader = new byte[44];
+                using (var wavFs = File.OpenRead(wavPath))
+                {
+                    Assert.That(wavFs.Read(wavHeader, 0, 44), Is.EqualTo(44));
+                    Assert.That(Encoding.ASCII.GetString(wavHeader, 0, 4), Is.EqualTo("RIFF"));
+                    Assert.That(Encoding.ASCII.GetString(wavHeader, 8, 4), Is.EqualTo("WAVE"));
+                    Assert.That(Encoding.ASCII.GetString(wavHeader, 12, 4), Is.EqualTo("fmt "));
+                    Assert.That(BitConverter.ToUInt16(wavHeader, 20), Is.EqualTo(1));
+                    Assert.That(BitConverter.ToUInt16(wavHeader, 22), Is.EqualTo(2));
+                    Assert.That(BitConverter.ToInt32(wavHeader, 24), Is.EqualTo(48000));
+                    Assert.That(BitConverter.ToUInt16(wavHeader, 34), Is.EqualTo(16));
+                    Assert.That(Encoding.ASCII.GetString(wavHeader, 36, 4), Is.EqualTo("data"));
+                    uint dataBytes = BitConverter.ToUInt32(wavHeader, 40);
+                    Assert.That(dataBytes, Is.GreaterThan(0u));
+                    Assert.That(dataBytes % 4u, Is.EqualTo(0u));
+                    Assert.That(wavFs.Length, Is.EqualTo(44L + dataBytes));
+                }
+
+                // Verify cancellation works promptly
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                Assert.Throws<OperationCanceledException>(() =>
+                    BinkOfflineDecoder.DecodeToRgbaAndWav(bikBytes, rgbaPath, wavPath, decodeAudio: true, 48000, cts.Token));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
         private static string FindFirstMatching(CpkFileSystem fs, IList<string> paths, Func<BinkVideoInfo, bool> predicate)
         {
             foreach (string p in paths)

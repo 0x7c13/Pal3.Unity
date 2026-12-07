@@ -94,14 +94,51 @@ namespace Pal3.Bink.Tests
             }
 
             Assert.That(clock.IsWallClockFallbackActive, Is.True);
-            Assert.That(clock.ElapsedSeconds, Is.GreaterThan(2.0),
+            double elapsedBeforeResume = clock.ElapsedSeconds;
+            Assert.That(elapsedBeforeResume, Is.GreaterThan(2.0),
                 "Video clock must continue advancing instead of freezing at 0.5s when audio stops.");
 
-            // If audio resumes later, clock smoothly exits fallback
+            // If audio resumes later at the same sample rate, clock exits fallback WITHOUT rolling backwards
             realFrames += sampleRate / 60;
-            clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
+            double elapsedAfterResume = clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
                 hasBufferedAudio: true, isEndOfStream: false);
             Assert.That(clock.IsWallClockFallbackActive, Is.False);
+            Assert.That(elapsedAfterResume, Is.GreaterThanOrEqualTo(elapsedBeforeResume),
+                "Exiting wall-clock fallback must never roll video time backwards.");
+        }
+
+        [Test]
+        public void PcmRingBufferSkipDiscardsOldestSamplesCorrectly()
+        {
+            var ring = new PcmRingBuffer(8);
+            Assert.That(ring.Write(new[] { 1f, 2f, 3f, 4f, 5f, 6f }), Is.EqualTo(6));
+            Assert.That(ring.Skip(4), Is.EqualTo(4));
+            Assert.That(ring.AvailableRead, Is.EqualTo(2));
+
+            float[] remaining = new float[4];
+            Assert.That(ring.Read(remaining), Is.EqualTo(2));
+            Assert.That(remaining[0], Is.EqualTo(5f));
+            Assert.That(remaining[1], Is.EqualTo(6f));
+        }
+
+        [Test]
+        public void OfflineDecoderCanDecodeChecksSupportedBink1Signatures()
+        {
+            byte[] valid = new byte[44];
+            valid[0] = (byte)'B';
+            valid[1] = (byte)'I';
+            valid[2] = (byte)'K';
+            valid[3] = (byte)'i';
+            Assert.That(BinkOfflineDecoder.CanDecode(valid), Is.True);
+
+            byte[] syntheticUnknown = new byte[44];
+            syntheticUnknown[0] = (byte)'B';
+            syntheticUnknown[1] = (byte)'I';
+            syntheticUnknown[2] = (byte)'K';
+            syntheticUnknown[3] = 0;
+            Assert.That(BinkOfflineDecoder.CanDecode(syntheticUnknown), Is.False);
+
+            Assert.That(BinkOfflineDecoder.CanDecode(new byte[10]), Is.False);
         }
 
         [Test]

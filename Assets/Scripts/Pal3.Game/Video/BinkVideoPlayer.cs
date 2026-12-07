@@ -159,6 +159,20 @@ namespace Pal3.Game.Video
                     RecoverAudioAfterConfigurationChange();
                 }
 
+                if (_player.HasAudio && _audioFilter != null && _clock.IsWallClockFallbackActive)
+                {
+                    if (_audioFilter.RealFramesConsumed > _clock.LastObservedRealFrames)
+                    {
+                        ResyncAudioBufferToClock(exitWallClockFallback: true);
+                    }
+                    else if (_outputSampleRate > 0 && _player.BufferedAudioSamples > _outputSampleRate * 2 * 2)
+                    {
+                        // Keep ring buffer trimmed to current video time during extended audio outages
+                        // so newly decoded audio is not tail-dropped before the audio device recovers.
+                        ResyncAudioBufferToClock(exitWallClockFallback: false);
+                    }
+                }
+
                 double elapsedSeconds = _clock.Advance(
                     Time.unscaledDeltaTime,
                     _audioFilter != null ? _audioFilter.RealFramesConsumed : 0,
@@ -333,11 +347,15 @@ namespace Pal3.Game.Video
             {
                 _audioFilter.Unbind();
                 long realBefore = _audioFilter.RealFramesConsumed;
-                long droppedBefore = _player.DroppedAudioFrames;
+                long droppedBefore = _player.ConsumeDroppedAudioFrames();
                 double discardedSeconds = _player.SetOutputSampleRate(newSampleRate);
                 _clock.OnSampleRateChanged(newSampleRate, realBefore, droppedBefore, discardedSeconds);
                 _outputSampleRate = newSampleRate;
                 _audioFilter.Bind(_player);
+            }
+            else if (_clock.IsWallClockFallbackActive)
+            {
+                ResyncAudioBufferToClock(exitWallClockFallback: true);
             }
 
             RebuildSilentClip(_outputSampleRate);
@@ -345,6 +363,32 @@ namespace Pal3.Game.Video
             _audioSource.loop = true;
             _audioSource.volume = _volume;
             _audioSource.Play();
+        }
+
+        private void ResyncAudioBufferToClock(bool exitWallClockFallback)
+        {
+            if (_player == null || !_player.HasAudio || _audioFilter == null || _clock == null)
+            {
+                return;
+            }
+
+            _audioFilter.Unbind();
+            long realBefore = _audioFilter.RealFramesConsumed;
+            long droppedBefore = _player.ConsumeDroppedAudioFrames();
+            double audioClockBefore = _clock.GetAudioClockSeconds(realBefore, droppedBefore);
+            double lagSeconds = _clock.ElapsedSeconds - audioClockBefore;
+            double discardedSeconds = 0.0;
+            if (lagSeconds > 0.0 && _outputSampleRate > 0)
+            {
+                long framesToDiscardLong = (long)Math.Round(lagSeconds * _outputSampleRate);
+                int framesToDiscard = framesToDiscardLong >= int.MaxValue / 2
+                    ? int.MaxValue / 2
+                    : (int)framesToDiscardLong;
+                discardedSeconds = _player.DiscardBufferedAudioFrames(framesToDiscard);
+            }
+
+            _clock.OnAudioResynchronized(realBefore, droppedBefore, discardedSeconds, exitWallClockFallback);
+            _audioFilter.Bind(_player);
         }
 
         private void UploadAndBlitCurrentFrame()

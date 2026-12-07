@@ -47,6 +47,26 @@ namespace Pal3.Core.DataReader.Bink
             Volatile.Write(ref _readPos, Volatile.Read(ref _writePos));
         }
 
+        public int Skip(int maxSamples)
+        {
+            if (maxSamples <= 0)
+            {
+                return 0;
+            }
+
+            long write = Volatile.Read(ref _writePos);
+            long read = Volatile.Read(ref _readPos);
+            int available = (int)Math.Max(0, write - read);
+            int toSkip = Math.Min(maxSamples, available);
+            if (toSkip <= 0)
+            {
+                return 0;
+            }
+
+            Volatile.Write(ref _readPos, read + toSkip);
+            return toSkip;
+        }
+
         public int Write(ReadOnlySpan<float> samples)
         {
             long write = Volatile.Read(ref _writePos);
