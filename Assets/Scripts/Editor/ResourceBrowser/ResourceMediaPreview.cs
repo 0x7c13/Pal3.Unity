@@ -33,6 +33,7 @@ namespace Pal3.ResourceBrowser
         private bool _wasUpdating = true;
         private double _seekTime, _seekStarted;
         private double? _queuedSeek;
+        private ResourceBinkPreview _bink;
 
         public AudioClip Audio
         {
@@ -49,7 +50,7 @@ namespace Pal3.ResourceBrowser
             get; private set;
         }
 
-        public bool Ready => Audio != null || Video != null && Video.isPrepared;
+        public bool Ready => Audio != null || Video != null && Video.isPrepared || _bink is { Ready: true };
         public bool Loading => Error == null && !Ready;
         public string TemporaryDirectory => _temporaryDirectory;
 
@@ -61,7 +62,9 @@ namespace Pal3.ResourceBrowser
             _started = EditorApplication.timeSinceStartup;
             if (entry.Extension == ".bik")
             {
-                Error = "BIK is not decoded by Unity. Export the original, or select a converted WebM file.";
+                _bink = new ResourceBinkPreview(() => entry.IsArchived
+                    ? catalog.FileSystem.OpenRead(entry.Path)
+                    : File.OpenRead(entry.PhysicalPath));
                 return;
             }
             var sizes = catalog.GetSizes(entry);
@@ -89,9 +92,11 @@ namespace Pal3.ResourceBrowser
             if (_disposed)
                 return false;
             bool repaint = _wasUpdating;
+            string previousError = Error;
+            bool previouslyReady = Ready;
             UpdateMedia();
-            _wasUpdating = Error == null && (Loading || Video != null && (Video.isPlaying || _seeking || _queuedSeek.HasValue));
-            return repaint || _wasUpdating;
+            _wasUpdating = Error == null && (Loading || _bink is { IsPlaying: true } || Video != null && (Video.isPlaying || _seeking || _queuedSeek.HasValue));
+            return repaint || _wasUpdating || Error != previousError || Ready != previouslyReady;
         }
 
         private void UpdateMedia()
@@ -100,6 +105,13 @@ namespace Pal3.ResourceBrowser
                 return;
             try
             {
+                if (_bink != null)
+                {
+                    _bink.Tick();
+                    if (_bink.Error != null)
+                        throw new InvalidDataException(_bink.Error);
+                    return;
+                }
                 if (_file is { IsCompleted: true })
                 {
                     string path = _file.GetAwaiter().GetResult();
@@ -237,6 +249,11 @@ namespace Pal3.ResourceBrowser
                 EditorGUILayout.HelpBox("Preparing media…", MessageType.Info);
                 return;
             }
+            if (_bink != null)
+            {
+                _bink.Draw();
+                return;
+            }
             if (Audio != null)
             {
                 GUILayout.Label($"{Audio.length:F2} s · {Audio.frequency:N0} Hz · {Audio.channels} channels");
@@ -298,6 +315,7 @@ namespace Pal3.ResourceBrowser
             _request = null;
             if (Video != null)
                 Video.Stop();
+            _bink?.SetPlaying(false);
         }
 
         private static void RemoveTemporaryFiles(string directory)
@@ -351,6 +369,8 @@ namespace Pal3.ResourceBrowser
                 return;
             _disposed = true;
             StopLoading();
+            _bink?.Dispose();
+            _bink = null;
             if (_audioEditor != null)
                 UnityEngine.Object.DestroyImmediate(_audioEditor);
             if (Audio != null)

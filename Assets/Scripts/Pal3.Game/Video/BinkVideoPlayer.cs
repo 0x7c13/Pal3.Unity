@@ -47,6 +47,7 @@ namespace Pal3.Game.Video
         private static readonly int UvClampId = Shader.PropertyToID("_UvClamp");
         private static readonly int ContentRectId = Shader.PropertyToID("_ContentRect");
         private static readonly int ColorRangeId = Shader.PropertyToID("_ColorRange");
+        private static readonly int CropRectId = Shader.PropertyToID("_CropRect");
 
         private BinkMediaPlayer _player;
         private RenderTexture _targetTexture;
@@ -69,8 +70,27 @@ namespace Pal3.Game.Video
         private Action<Exception> _onError;
         private int _presentedFrameIndex = -1;
         private bool _isPlaying;
+        private bool _isPaused;
+        private bool _audioOutputEnabled;
+        private BinkContentBounds _contentBounds;
+        private Action<int, int> _onVideoSize;
 
         public bool IsPlaying => _isPlaying;
+
+        public bool IsPaused => _isPaused;
+
+        public bool ManualUpdate
+        {
+            get; set;
+        }
+
+        public double TimeSeconds => _clock?.ElapsedSeconds ?? 0;
+
+        public double DurationSeconds => _player == null ? 0 : _player.Info.FrameCount * _player.FrameDurationSeconds;
+
+        public int VideoWidth => _player == null ? 0 : _contentBounds.Width;
+
+        public int VideoHeight => _player == null ? 0 : _contentBounds.Height;
 
         private void OnEnable()
         {
@@ -93,7 +113,10 @@ namespace Pal3.Game.Video
             RenderTexture targetTexture,
             float volume,
             Action onCompleted,
-            Action<Exception> onError)
+            Action<Exception> onError,
+            bool playOnStart = true,
+            Action<int, int> onVideoSize = null,
+            bool audioEnabled = true)
         {
             if (binkStream == null)
                 throw new ArgumentNullException(nameof(binkStream));
@@ -107,16 +130,21 @@ namespace Pal3.Game.Video
             _onError = onError;
             _volume = Mathf.Clamp01(volume);
             _audioConfigResetPending = false;
+            _audioOutputEnabled = audioEnabled;
+            _onVideoSize = onVideoSize;
 
             try
             {
-                _outputSampleRate = Math.Max(8000, AudioSettings.outputSampleRate);
+                _outputSampleRate = audioEnabled ? Math.Max(8000, AudioSettings.outputSampleRate) : 48000;
+                _contentBounds = BinkVideoLayout.DetectContentBounds(binkStream);
                 _player = new BinkMediaPlayer(binkStream, _outputSampleRate, leaveOpen: false);
-                _clock = new BinkPlaybackClock(_player.HasAudio, _outputSampleRate);
+                _clock = new BinkPlaybackClock(_player.HasAudio && audioEnabled, _outputSampleRate);
+                _onVideoSize?.Invoke(_contentBounds.Width, _contentBounds.Height);
 
                 EnsureMaterial();
                 AllocatePlaneTextures(_player.Video);
-                SetupAudio(_player, _volume);
+                if (audioEnabled)
+                    SetupAudio(_player, _volume);
 
                 // Decode frame 0 immediately so the first frame is ready on start
                 if (_player.DecodeNextFrame())
@@ -126,7 +154,8 @@ namespace Pal3.Game.Video
                 }
 
                 _isPlaying = true;
-                if (_audioSource != null && _player.HasAudio)
+                _isPaused = !playOnStart;
+                if (playOnStart && audioEnabled && _audioSource != null && _player.HasAudio)
                 {
                     _audioSource.Play();
                 }
@@ -134,6 +163,8 @@ namespace Pal3.Game.Video
             catch (Exception ex)
             {
                 Action<Exception> errorHandler = _onError;
+                if (_player == null)
+                    binkStream.Dispose();
                 CleanupPlayback();
                 errorHandler?.Invoke(ex);
             }
@@ -144,9 +175,30 @@ namespace Pal3.Game.Video
             CleanupPlayback();
         }
 
+        public void SetPaused(bool paused)
+        {
+            if (!_isPlaying || _isPaused == paused)
+                return;
+            _isPaused = paused;
+            if (_audioSource == null || !_audioOutputEnabled)
+                return;
+            if (paused)
+                _audioSource.Pause();
+            else if (_audioSource.timeSamples == 0 && !_audioSource.isPlaying)
+                _audioSource.Play();
+            else
+                _audioSource.UnPause();
+        }
+
         private void Update()
         {
-            if (!_isPlaying || _player == null || _clock == null)
+            if (!ManualUpdate)
+                Advance(Time.unscaledDeltaTime);
+        }
+
+        public void Advance(double deltaSeconds)
+        {
+            if (!_isPlaying || _isPaused || _player == null || _clock == null)
             {
                 return;
             }
@@ -156,7 +208,8 @@ namespace Pal3.Game.Video
                 if (_audioConfigResetPending)
                 {
                     _audioConfigResetPending = false;
-                    RecoverAudioAfterConfigurationChange();
+                    if (_audioOutputEnabled)
+                        RecoverAudioAfterConfigurationChange();
                 }
 
                 // Use the same counter snapshot for recovery detection and clock advancement.
@@ -188,7 +241,7 @@ namespace Pal3.Game.Video
                 }
 
                 double elapsedSeconds = _clock.Advance(
-                    Time.unscaledDeltaTime,
+                    deltaSeconds,
                     realFramesConsumed,
                     underrunFrames,
                     _player.DroppedAudioFrames,
@@ -242,21 +295,29 @@ namespace Pal3.Game.Video
 
             if (_material != null)
             {
-                Destroy(_material);
+                DestroyPlaybackObject(_material);
                 _material = null;
             }
 
             if (_silentClip != null)
             {
-                Destroy(_silentClip);
+                DestroyPlaybackObject(_silentClip);
                 _silentClip = null;
             }
 
             if (_audioHost != null)
             {
-                Destroy(_audioHost);
+                DestroyPlaybackObject(_audioHost);
                 _audioHost = null;
             }
+        }
+
+        private static void DestroyPlaybackObject(UnityEngine.Object value)
+        {
+            if (Application.isPlaying)
+                Destroy(value);
+            else
+                DestroyImmediate(value);
         }
 
         private void EnsureMaterial()
@@ -322,6 +383,9 @@ namespace Pal3.Game.Video
                 _audioSource.loop = true;
                 _audioSource.spatialBlend = 0f;
                 _audioFilter = _audioHost.AddComponent<BinkAudioFilterOutput>();
+#if UNITY_EDITOR
+                _audioFilter.runInEditMode = !Application.isPlaying;
+#endif
             }
 
             if (_silentClip == null || _silentClip.frequency != _outputSampleRate || _silentClipNeedsRebuild)
@@ -339,7 +403,7 @@ namespace Pal3.Game.Video
         {
             if (_silentClip != null)
             {
-                Destroy(_silentClip);
+                DestroyPlaybackObject(_silentClip);
                 _silentClip = null;
             }
 
@@ -408,6 +472,11 @@ namespace Pal3.Game.Video
         private void UploadAndBlitCurrentFrame()
         {
             BinkVideoDecoder video = _player.Video;
+            if (BinkVideoLayout.HasVisiblePixelsOutside(video, _contentBounds, _player.Info.Version == 'k'))
+            {
+                _contentBounds = new BinkContentBounds(0, 0, video.Width, video.Height);
+                _onVideoSize?.Invoke(video.Width, video.Height);
+            }
 
             _yTex.LoadRawTextureData(video.YPlane);
             _yTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
@@ -435,10 +504,21 @@ namespace Pal3.Game.Video
                 Mathf.Max(0f, (uvWidth - 0.5f) / video.UvStride),
                 Mathf.Max(0f, (uvHeight - 0.5f) / video.UvPaddedHeight)));
             _material.SetVector(ContentRectId, ComputeFitInsideRect(
-                video.Width, video.Height, _targetTexture.width, _targetTexture.height));
+                _contentBounds.Width, _contentBounds.Height, _targetTexture.width, _targetTexture.height));
+            _material.SetVector(CropRectId, new Vector4(
+                (float)_contentBounds.X / video.Width, (float)_contentBounds.Y / video.Height,
+                (float)_contentBounds.Width / video.Width, (float)_contentBounds.Height / video.Height));
             _material.SetFloat(ColorRangeId, _player.Info.Version == 'k' ? 1f : 0f);
 
-            Graphics.Blit(null, _targetTexture, _material);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                Graphics.Blit(null, _targetTexture, _material);
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+            }
         }
 
         private static Vector4 ComputeFitInsideRect(int srcWidth, int srcHeight, int dstWidth, int dstHeight)
@@ -473,9 +553,11 @@ namespace Pal3.Game.Video
         private void CleanupPlayback()
         {
             _isPlaying = false;
+            _isPaused = false;
             _presentedFrameIndex = -1;
             _onCompleted = null;
             _onError = null;
+            _onVideoSize = null;
             _audioConfigResetPending = false;
             _clock = null;
 
@@ -503,17 +585,17 @@ namespace Pal3.Game.Video
         {
             if (_yTex != null)
             {
-                Destroy(_yTex);
+                DestroyPlaybackObject(_yTex);
                 _yTex = null;
             }
             if (_uTex != null)
             {
-                Destroy(_uTex);
+                DestroyPlaybackObject(_uTex);
                 _uTex = null;
             }
             if (_vTex != null)
             {
-                Destroy(_vTex);
+                DestroyPlaybackObject(_vTex);
                 _vTex = null;
             }
         }
