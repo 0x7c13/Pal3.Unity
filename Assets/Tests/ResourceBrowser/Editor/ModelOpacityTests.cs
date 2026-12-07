@@ -14,6 +14,7 @@ namespace Pal3.ResourceBrowser.Tests
     using Core.Primitives;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Game.Rendering;
     using Game.Rendering.Material;
     using Game.Rendering.Renderer;
     using NUnit.Framework;
@@ -47,12 +48,12 @@ namespace Pal3.ResourceBrowser.Tests
         {
             private readonly UnityTexture2D _texture;
 
-            public Textures()
+            public Textures(bool fullyOpaque = false)
             {
                 var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false);
                 texture.SetPixel(0, 0, UnityEngine.Color.white);
                 texture.Apply();
-                _texture = new UnityTexture2D(texture);
+                _texture = new UnityTexture2D(texture, isFullyOpaque: fullyOpaque);
             }
 
             public string GetTexturePath(string name) => "opacity/" + name;
@@ -100,6 +101,67 @@ namespace Pal3.ResourceBrowser.Tests
                     Textures = new[] { new PolTexture { BlendFlag = blend, Material = new GameBoxMaterial { TextureFileNames = new[] { texture } }, GameBoxTriangles = new[] { 0, 1, 2 } } }
                 }
             }, Array.Empty<TagNode>());
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FullyOpaqueAlphaPolKeepsCutoutOrderingAndRestoresBlendForFades(bool toon)
+        {
+            var factory = new CountingFactory();
+            using var manager = new GameMaterialManager(factory, toon);
+            using var textures = new Textures(fullyOpaque: true);
+            var root = new GameObject("Opaque alpha POL");
+            try
+            {
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(Weapon(GameBoxBlendFlag.AlphaBlend), textures, manager, false,
+                    textureFactory: new UnityTextureFactory(), animateWater: false);
+                var renderer = root.GetComponentInChildren<MeshRenderer>();
+                Material cutout = renderer.sharedMaterials[0];
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(toon ? 1 : 2));
+                Assert.That(cutout.renderQueue, Is.EqualTo(2000));
+                int allocated = factory.Materials.Count;
+                model.SetOpacity(.4f);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(2));
+                Assert.That(renderer.sharedMaterials.All(material => material.GetFloat("_Threshold") == 2), Is.True);
+                model.SetOpacity(1);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(toon ? 1 : 2));
+                Assert.That(renderer.sharedMaterials[0], Is.SameAs(cutout));
+                Assert.That(factory.Materials.Count, Is.EqualTo(allocated));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void OpaqueAlphaOptimizationReevaluatesTextureChangesAndRetainsUnknownCoverage()
+        {
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), true);
+            using var textures = new Textures(fullyOpaque: true);
+            var unknown = new UnityTexture2D(new Texture2D(1, 1));
+            try
+            {
+                ITexture2D opaque = textures.GetTexture("opaque");
+                using var model = new RenderModelOpacity(manager, RendererType.Pol, ("opaque", opaque), default,
+                    Color.White, GameBoxBlendFlag.AlphaBlend, allowOpaqueAlphaOptimization: true);
+                model.SetOpacity(1);
+                Assert.That(model.Materials.Length, Is.EqualTo(1));
+                model.ChangeTexture("missing", null);
+                Assert.That(model.Materials.Length, Is.EqualTo(2));
+                model.ChangeTexture("unknown", unknown);
+                Assert.That(model.Materials.Length, Is.EqualTo(2));
+                model.SetOpacity(.5f);
+                model.ChangeTexture("opaque", opaque);
+                Assert.That(model.Materials.Length, Is.EqualTo(2));
+                model.SetOpacity(1);
+                Assert.That(model.Materials.Length, Is.EqualTo(1));
+            }
+            finally
+            {
+                unknown.Destroy();
+            }
+        }
 
         [TestCase(false)]
         [TestCase(true)]

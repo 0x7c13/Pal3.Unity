@@ -38,6 +38,9 @@ namespace Pal3.Game.Rendering.Renderer
         private (string name, ITexture2D texture) _texture;
         private IMaterial[] _normal;
         private IMaterial[] _faded;
+        private IMaterial[] _opaqueOnly;
+        private bool _allowOpaqueAlphaOptimization;
+        private float _opacity = 1f;
 
         public IMaterial[] Materials
         {
@@ -48,10 +51,11 @@ namespace Pal3.Game.Rendering.Renderer
             (string name, ITexture2D texture) texture, (string name, ITexture2D texture) lightmap,
             Color tint, GameBoxBlendFlag blend, float? waterAlpha = null,
             Action<IMaterial[], string> configure = null, Action<IMaterial[]> returnMaterials = null,
-            GameBoxMaterial? sourceMaterial = null)
+            GameBoxMaterial? sourceMaterial = null, bool allowOpaqueAlphaOptimization = false)
         {
             _manager = manager;
             _sourceMaterial = sourceMaterial;
+            _allowOpaqueAlphaOptimization = allowOpaqueAlphaOptimization;
             _rendererType = rendererType;
             _texture = texture;
             _lightmap = lightmap;
@@ -64,6 +68,8 @@ namespace Pal3.Game.Rendering.Renderer
                 ? new[] { manager.CreateWaterMaterial(texture, lightmap, waterAlpha.Value) }
                 : manager.CreateStandardMaterials(rendererType, texture, lightmap, tint, blend, sourceMaterial);
             Materials = _normal;
+            if (allowOpaqueAlphaOptimization && blend == GameBoxBlendFlag.AlphaBlend && _normal.Length == 2)
+                _opaqueOnly = new[] { _normal[0] };
             _configure?.Invoke(_normal, texture.name);
             if (!waterAlpha.HasValue && blend != GameBoxBlendFlag.Opaque)
             {
@@ -102,6 +108,7 @@ namespace Pal3.Game.Rendering.Renderer
         public void SetOpacity(float opacity)
         {
             IMaterial[] previous = Materials;
+            _opacity = opacity;
             if (!_waterAlpha.HasValue && _blend == GameBoxBlendFlag.Opaque && opacity < 1f)
             {
                 if (_faded == null)
@@ -113,6 +120,9 @@ namespace Pal3.Game.Rendering.Renderer
             }
             else
                 Materials = _normal;
+
+            if (_allowOpaqueAlphaOptimization && _opaqueOnly != null && opacity == 1f && _texture.texture?.IsFullyOpaque == true)
+                Materials = _opaqueOnly;
 
             if (_waterAlpha.HasValue)
                 Materials[0].SetFloat(WaterAlphaId, _waterAlpha.Value * opacity);
@@ -152,6 +162,8 @@ namespace Pal3.Game.Rendering.Renderer
             UpdateTexture(_normal);
             if (_faded != null)
                 UpdateTexture(_faded);
+            if (_opaqueOnly != null)
+                SetOpacity(_opacity);
         }
 
         private void UpdateTexture(IMaterial[] materials)
@@ -171,7 +183,7 @@ namespace Pal3.Game.Rendering.Renderer
                 _returnMaterials(_normal);
             if (_faded != null)
                 _returnMaterials(_faded);
-            _normal = _faded = Materials = null;
+            _normal = _faded = _opaqueOnly = Materials = null;
         }
     }
 }

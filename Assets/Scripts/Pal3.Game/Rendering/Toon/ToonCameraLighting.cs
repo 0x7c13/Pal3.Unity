@@ -29,7 +29,8 @@ namespace Pal3.Game.Rendering.Toon
         private bool _indoors;
         private ToonLightingProfile? _preview;
 
-        internal bool ContactShadowsEnabled => _preview.HasValue ? _preview.Value.ContactStrength > 0 :
+        internal bool ContactShadowsEnabled => _preview.HasValue ? _preview.Value.ContactStrength > 0 &&
+            (_settings == null || _settings.ToonContactShadows && _settings.ToonContactShadowStrength > 0f) :
             _settings?.ToonContactShadows == true && _settings.ToonContactShadowStrength > 0f;
 
         public static ToonCameraLighting Attach(Camera camera, GameSettings settings)
@@ -47,12 +48,12 @@ namespace Pal3.Game.Rendering.Toon
 
         public static ToonCameraLighting AttachPreview(Camera camera) => AttachPreview(camera, ToonLightingProfile.Default);
 
-        public static ToonCameraLighting AttachPreview(Camera camera, ToonLightingProfile profile)
+        public static ToonCameraLighting AttachPreview(Camera camera, ToonLightingProfile profile, GameSettings settings = null)
         {
             profile.Validate();
             // An editor preview owns its lighting independently of saved game
             // preferences and of other cameras rendered by the Editor.
-            ToonCameraLighting lighting = Attach(camera, null);
+            ToonCameraLighting lighting = Attach(camera, settings);
             lighting._preview = profile;
             lighting.SetScene(camera, profile.Night, profile.Indoors);
             return lighting;
@@ -100,14 +101,22 @@ namespace Pal3.Game.Rendering.Toon
             Shader.SetGlobalVector(EffectStrengthsId, Vector4.zero);
         }
 
+        private static float? PreviewStrength(float? authored, bool? enabled, float? strength, float baseline, float maximum)
+        {
+            if (!authored.HasValue || !enabled.HasValue)
+                return authored;
+            // Retain scene calibration at default preferences, while honoring runtime controls.
+            return enabled.Value ? Mathf.Clamp(authored.Value * strength.Value / baseline, 0f, maximum) : 0f;
+        }
+
         private void ApplyLightingSettings(ScriptableRenderContext context, Camera camera)
         {
             if (camera == _camera)
             {
-                float character = _preview?.CharacterFill ?? (_settings?.ToonCharacterLighting == true ? _settings.ToonCharacterLightingStrength : 0f);
-                float contrast = _preview?.Contrast ?? (_settings?.ToonEnvironmentContrast == true ? _settings.ToonEnvironmentContrastStrength : 0f);
-                float contact = _preview?.ContactStrength ?? (ContactShadowsEnabled ? _settings.ToonContactShadowStrength : 0f);
-                float baked = _preview?.BakedStrength ?? (_settings?.ToonBakedShadows == true ? _settings.ToonBakedShadowStrength : 0f);
+                float character = PreviewStrength(_preview?.CharacterFill, _settings?.ToonCharacterLighting, _settings?.ToonCharacterLightingStrength, .9f, 1f) ?? (_settings?.ToonCharacterLighting == true ? _settings.ToonCharacterLightingStrength : 0f);
+                float contrast = PreviewStrength(_preview?.Contrast, _settings?.ToonEnvironmentContrast, _settings?.ToonEnvironmentContrastStrength, 1f, 1f) ?? (_settings?.ToonEnvironmentContrast == true ? _settings.ToonEnvironmentContrastStrength : 0f);
+                float contact = PreviewStrength(_preview?.ContactStrength, _settings?.ToonContactShadows, _settings?.ToonContactShadowStrength, 1.25f, 2f) ?? (ContactShadowsEnabled ? _settings.ToonContactShadowStrength : 0f);
+                float baked = PreviewStrength(_preview?.BakedStrength, _settings?.ToonBakedShadows, _settings?.ToonBakedShadowStrength, .65f, 1f) ?? (_settings?.ToonBakedShadows == true ? _settings.ToonBakedShadowStrength : 0f);
                 Shader.SetGlobalFloat(CharacterLightingId, character);
                 Shader.SetGlobalFloat(NightFireBoostId,
                     _scene != null && _night && _settings?.ToonNightFireBoost == true ? 1f : 0f);

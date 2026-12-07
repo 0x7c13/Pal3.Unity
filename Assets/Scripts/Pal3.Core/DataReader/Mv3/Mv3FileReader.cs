@@ -24,7 +24,9 @@ namespace Pal3.Core.DataReader.Mv3
             _includeNativeNormals = includeNativeNormals;
         }
 
-        public Mv3File Read(IBinaryReader reader, int codepage)
+        public Mv3File Read(IBinaryReader reader, int codepage) => Read(reader, codepage, metadataOnly: false);
+
+        internal Mv3File Read(IBinaryReader reader, int codepage, bool metadataOnly)
         {
             char[] header = reader.ReadChars(4);
             string headerStr = new string(header[..^1]);
@@ -76,7 +78,7 @@ namespace Pal3.Core.DataReader.Mv3
             var meshes = new List<Mv3Mesh>();
             for (int i = 0; i < numberOfMeshes; i++)
             {
-                meshes.AddRange(ReadMesh(reader, codepage));
+                meshes.AddRange(ReadMesh(reader, codepage, metadataOnly));
             }
 
             return new Mv3File(duration,
@@ -86,7 +88,7 @@ namespace Pal3.Core.DataReader.Mv3
                 materials);
         }
 
-        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage)
+        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage, bool metadataOnly)
         {
             string name = reader.ReadString(64, codepage);
             int numberOfVertices = reader.ReadInt32();
@@ -97,8 +99,10 @@ namespace Pal3.Core.DataReader.Mv3
 
             int numberOfFrames = reader.ReadInt32();
             ValidateCount(reader, numberOfFrames, 4 + 8L * numberOfVertices, "vertex frame");
-            Mv3VertFrame[] frames = new Mv3VertFrame[numberOfFrames];
-            for (int i = 0; i < numberOfFrames; i++)
+            Mv3VertFrame[] frames = metadataOnly ? Array.Empty<Mv3VertFrame>() : new Mv3VertFrame[numberOfFrames];
+            if (metadataOnly)
+                reader.Seek(numberOfFrames * (4 + 8L * numberOfVertices), SeekOrigin.Current);
+            for (int i = 0; i < frames.Length; i++)
             {
                 uint gameBoxTick = reader.ReadUInt32();
                 Mv3Vert[] vertices = new Mv3Vert[numberOfVertices];
@@ -136,12 +140,13 @@ namespace Pal3.Core.DataReader.Mv3
                 int numberOfTriangles = reader.ReadInt32();
 
                 ValidateCount(reader, numberOfTriangles, 12, "triangle");
-                Mv3IndexBuffer[] triangles = new Mv3IndexBuffer[numberOfTriangles];
+                Mv3IndexBuffer[] triangles = metadataOnly ? Array.Empty<Mv3IndexBuffer>() : new Mv3IndexBuffer[numberOfTriangles];
                 for (int j = 0; j < numberOfTriangles; j++)
                 {
-                    ushort[] positions = ReadTriangleIndices(reader, numberOfVertices, "vertex");
-                    ushort[] coordinates = ReadTriangleIndices(reader, texCoords.Length, "texture coordinate");
-                    triangles[j] = new Mv3IndexBuffer { TriangleIndex = positions, TexCoordIndex = coordinates };
+                    ushort[] positions = ReadTriangleIndices(reader, numberOfVertices, "vertex", retain: !metadataOnly);
+                    ushort[] coordinates = ReadTriangleIndices(reader, texCoords.Length, "texture coordinate", retain: !metadataOnly);
+                    if (!metadataOnly)
+                        triangles[j] = new Mv3IndexBuffer { TriangleIndex = positions, TexCoordIndex = coordinates };
                 }
 
                 int numberOfCommands = reader.ReadInt32();
@@ -160,6 +165,15 @@ namespace Pal3.Core.DataReader.Mv3
                 };
             }
 
+            if (metadataOnly)
+            {
+                // Preserve one bound per emitted material group, without expanding
+                // keyframes, merging vertices or regenerating render normals.
+                for (int i = 0; i < attributes.Length; i++)
+                    yield return new Mv3Mesh { Name = name, GameBoxBoundsMin = gameBoxBoundsMin, GameBoxBoundsMax = gameBoxBoundsMax };
+                yield break;
+            }
+
             ushort[][] nativeNormals = _includeNativeNormals ? Mv3NativeNormals.Calculate(frames, attributes) : null;
             for (int i = 0; i < attributes.Length; i++)
             {
@@ -174,15 +188,16 @@ namespace Pal3.Core.DataReader.Mv3
                 throw new InvalidDataException($"Invalid MV3 {field} count {count} for the remaining file data.");
         }
 
-        private static ushort[] ReadTriangleIndices(IBinaryReader reader, int count, string field)
+        private static ushort[] ReadTriangleIndices(IBinaryReader reader, int count, string field, bool retain)
         {
-            var indices = new ushort[3];
-            for (int corner = 0; corner < indices.Length; corner++)
+            ushort[] indices = retain ? new ushort[3] : null;
+            for (int corner = 0; corner < 3; corner++)
             {
                 ushort index = reader.ReadUInt16();
                 if (index >= count)
                     throw new InvalidDataException($"Invalid MV3 triangle {field} index {index} with {count} entries.");
-                indices[corner] = index;
+                if (retain)
+                    indices[corner] = index;
             }
             return indices;
         }

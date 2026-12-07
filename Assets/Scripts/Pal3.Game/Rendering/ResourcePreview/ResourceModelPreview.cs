@@ -51,6 +51,19 @@ namespace Pal3.ResourceBrowser
             get; set;
         }
 
+        private Pal3.Game.Rendering.Toon.ToonLightingProfile _toonLightingProfile = Pal3.Game.Rendering.Toon.ToonLightingProfile.Default;
+        private Pal3.Game.Settings.GameSettings _runtimeSettings;
+
+        public void ApplyRuntimeSettings(Pal3.Game.Settings.GameSettings settings)
+        {
+            _runtimeSettings = settings;
+            if (_toonKey == null)
+                return;
+            Pal3.Game.Rendering.Toon.ToonCameraLighting.AttachPreview(_camera, _toonLightingProfile, settings);
+            _toonKey.shadowStrength = Mathf.Clamp01(_toonLightingProfile.ShadowStrength * settings.ToonShadowStrength / .95f);
+            _toonKey.shadows = settings.ToonRealtimeShadows && _toonKey.shadowStrength > 0f ? LightShadows.Soft : LightShadows.None;
+        }
+
         private Vector2 _orbit = new(145, 20);
         private Vector3 _center;
         private Quaternion? _cameraOrientation;
@@ -135,6 +148,7 @@ namespace Pal3.ResourceBrowser
         public void ConfigureToonLighting(Pal3.Game.Rendering.Toon.ToonLightingProfile profile)
         {
             profile.Validate();
+            _toonLightingProfile = profile;
             if (_toonKey == null)
                 throw new InvalidOperationException("This preview does not own a Toon key light.");
             _toonKey.transform.rotation = profile.Rotation;
@@ -143,6 +157,8 @@ namespace Pal3.ResourceBrowser
             _toonKey.shadowStrength = profile.ShadowStrength;
             _toonKey.shadows = profile.ShadowStrength > 0 ? LightShadows.Soft : LightShadows.None;
             Pal3.Game.Rendering.Toon.ToonCameraLighting.AttachPreview(_camera, profile);
+            if (_runtimeSettings != null)
+                ApplyRuntimeSettings(_runtimeSettings);
         }
 
         private GameObject NewObject(string name, Transform parent = null)
@@ -976,14 +992,17 @@ namespace Pal3.ResourceBrowser
 
         private void EnsureTarget(int width, int height)
         {
-            if (_target != null && _target.width == width && _target.height == height)
+            int samples = _runtimeSettings?.AntiAliasing is 2 or 4 or 8 ? _runtimeSettings.AntiAliasing : 1;
+            var descriptor = new RenderTextureDescriptor(width, height, RenderTextureFormat.Default, 24) { msaaSamples = samples };
+            samples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
+            if (_target != null && _target.width == width && _target.height == height && _target.antiAliasing == samples)
                 return;
             if (_target != null)
             {
                 _target.Release();
                 Object.DestroyImmediate(_target);
             }
-            _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave };
+            _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave, antiAliasing = samples };
             _target.Create();
         }
 

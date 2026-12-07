@@ -17,6 +17,12 @@ namespace Pal3.Core.DataReader.Dxt
         public int MipCount { get; }
         public bool HasAlphaChannel { get; }
         public bool HasTransparency { get; }
+
+        public bool IsFullyOpaque
+        {
+            get;
+        }
+
         private readonly int[] _offsets;
 
         public DxtImage(byte[] data)
@@ -54,6 +60,7 @@ namespace Pal3.Core.DataReader.Dxt
             // DXT1 also has a one-bit transparent palette entry. Preserve its coverage even
             // though the loader's legacy hasAlphaChannel flag only identifies DXT3 textures.
             HasTransparency = HasAlphaChannel || HasTransparentDxt1Block();
+            IsFullyOpaque = HasOpaqueMipChain();
         }
 
         private bool HasTransparentDxt1Block()
@@ -67,6 +74,34 @@ namespace Pal3.Core.DataReader.Dxt
                 if ((indices & (indices >> 1) & 0x55555555u) != 0) return true;
             }
             return false;
+        }
+
+        private bool HasOpaqueMipChain()
+        {
+            if (!HasAlphaChannel && HasTransparency)
+                return false;
+            // DXT1's base level was checked above. DXT3 keeps its legacy alpha/mip policy.
+            for (int mip = HasAlphaChannel ? 0 : 1; mip < MipCount; mip++)
+            {
+                int blocks = checked(((GetWidth(mip) + 3) / 4) * ((GetHeight(mip) + 3) / 4));
+                for (int block = 0; block < blocks; block++)
+                {
+                    int offset = _offsets[mip] + block * (HasAlphaChannel ? 16 : 8);
+                    if (HasAlphaChannel)
+                    {
+                        // Padding texels are included: uncertain partial blocks remain conservative.
+                        if (BitConverter.ToUInt64(Data, offset) != ulong.MaxValue)
+                            return false;
+                    }
+                    else if (BitConverter.ToUInt16(Data, offset) <= BitConverter.ToUInt16(Data, offset + 2))
+                    {
+                        uint indices = BitConverter.ToUInt32(Data, offset + 4);
+                        if ((indices & (indices >> 1) & 0x55555555u) != 0)
+                            return false;
+                    }
+                }
+            }
+            return true;
         }
 
         public int GetWidth(int mip) => Math.Max(1, Width >> mip);

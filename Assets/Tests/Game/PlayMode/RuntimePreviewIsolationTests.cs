@@ -23,6 +23,54 @@ namespace Pal3.Game.Tests
         private const int PreviewIsolationLayer = 31;
 
         [UnityTest]
+        public IEnumerator RuntimeBattlePreviewHonorsShadowAndLightingControls()
+        {
+            using var settings = new Settings.GameSettings(new Core.Utilities.InMemoryKeyValueStore());
+            using var preview = new global::Pal3.ResourceBrowser.ResourceModelPreview(null, true);
+            Light key = preview.Root.GetComponentInChildren<Light>(true);
+            Vector4 observed = Vector4.one;
+            float character = -1f;
+            void Observe(ScriptableRenderContext context, Camera camera)
+            {
+                if (camera.gameObject.scene != preview.Root.scene)
+                    return;
+                observed = Shader.GetGlobalVector("_Pal3ToonEffectStrengths");
+                character = Shader.GetGlobalFloat("_Pal3ToonCharacterLighting");
+            }
+            RenderPipelineManager.beginCameraRendering += Observe;
+            try
+            {
+                settings.ToonRealtimeShadows = false;
+                settings.ToonContactShadows = false;
+                settings.ToonBakedShadows = false;
+                settings.ToonCharacterLighting = false;
+                settings.AntiAliasing = 0;
+                preview.ApplyRuntimeSettings(settings);
+                Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(1));
+                Assert.That(key.shadows, Is.EqualTo(LightShadows.None));
+                Assert.That(observed.x, Is.Zero);
+                Assert.That(observed.y, Is.Zero);
+                Assert.That(character, Is.Zero);
+                settings.ToonRealtimeShadows = true;
+                settings.ToonContactShadows = true;
+                settings.ToonBakedShadows = true;
+                settings.ToonCharacterLighting = true;
+                settings.AntiAliasing = 4;
+                preview.ApplyRuntimeSettings(settings);
+                Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(4));
+                Assert.That(key.shadows, Is.EqualTo(LightShadows.Soft));
+                Assert.That(observed.x, Is.GreaterThan(0f));
+                Assert.That(observed.y, Is.GreaterThan(0f));
+                Assert.That(character, Is.GreaterThan(0f));
+            }
+            finally
+            {
+                RenderPipelineManager.beginCameraRendering -= Observe;
+            }
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator PreparedClassicPreviewRejectsExternalWorldRenderers() => RejectExternalWorldRenderers(false);
 
         [UnityTest]

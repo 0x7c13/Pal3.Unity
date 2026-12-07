@@ -64,6 +64,33 @@ namespace Pal3.Core.Tests
             Assert.That(image.GetPixel(0, 0).a, Is.EqualTo(255));
         }
 
+        [Test]
+        public void OpaqueDxt3GuaranteeChecksAllMipsWithoutChangingLegacyAlphaPolicy()
+        {
+            byte[] data = CreateDds(2);
+            for (int mip = 0; mip < 2; mip++)
+                for (int index = 0; index < 8; index++)
+                    data[128 + mip * 16 + index] = 255;
+            var opaque = new DxtImage(data);
+            Assert.That(opaque.IsFullyOpaque, Is.True);
+            Assert.That(opaque.HasTransparency, Is.True, "Keep the existing mip/upload policy for DXT3.");
+            data[144] = 254;
+            Assert.That(new DxtImage(data).IsFullyOpaque, Is.False, "A later mip's alpha must retain the blend draw.");
+        }
+
+        [Test]
+        public void Dxt1LaterMipTransparencyCannotBeClassifiedAsFullyOpaque()
+        {
+            byte[] data = CreateDds(2);
+            WriteInt(data, 84, 0x31545844);
+            var opaque = new DxtImage(data);
+            Assert.That(opaque.IsFullyOpaque, Is.True);
+            data[140] = 3;
+            var transparentMip = new DxtImage(data);
+            Assert.That(transparentMip.HasTransparency, Is.False, "Legacy base-level coverage remains unchanged.");
+            Assert.That(transparentMip.IsFullyOpaque, Is.False);
+        }
+
         private static byte[] CreateDds(int mips)
         {
             byte[] data = new byte[128 + mips * 16];

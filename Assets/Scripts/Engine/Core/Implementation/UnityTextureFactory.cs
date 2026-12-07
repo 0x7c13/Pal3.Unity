@@ -81,7 +81,7 @@ namespace Engine.Core.Implementation
                     finally { if (rgba != null) ArrayPool<byte>.Shared.Return(rgba); }
                 }
                 if (texture.mipmapCount > 1) texture.filterMode = FilterMode.Trilinear;
-                return new UnityTexture2D(texture, options.KeepCpuReadable ? null : source.CreatePixelReader());
+                return new UnityTexture2D(texture, options.KeepCpuReadable ? null : source.CreatePixelReader(), source.IsFullyOpaque);
             }
             catch
             {
@@ -91,6 +91,6 @@ namespace Engine.Core.Implementation
             }
         }
 
-        public ITexture2D CreateWhiteTexture() => new UnityTexture2D(Texture2D.whiteTexture);
+        public ITexture2D CreateWhiteTexture() => new UnityTexture2D(Texture2D.whiteTexture, isFullyOpaque: true);
     }
 }

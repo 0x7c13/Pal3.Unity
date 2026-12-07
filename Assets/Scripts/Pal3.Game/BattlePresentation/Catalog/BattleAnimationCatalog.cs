@@ -44,7 +44,7 @@ namespace Pal3.BattleEditor
         public List<string> Diagnostics { get; } = new();
 
         public BattleAnimationCatalog(BattleData data, BattleSetup setup, BattleDefinitions definitions = null)
-            : this(data, setup, definitions, data.Read("basedata.cpk\\cbdata\\efflinker.dat", new EffectLinkerFileReader()))
+            : this(data, setup, definitions, data.EffectLinkers)
         {
         }
 

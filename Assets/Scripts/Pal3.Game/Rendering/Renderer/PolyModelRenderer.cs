@@ -224,7 +224,9 @@ namespace Pal3.Game.Rendering.Renderer
                     if (!_meshMaterials.TryGetValue(key, out materials))
                     {
                         materials = new RenderModelOpacity(_materialManager, RendererType.Pol, mainTexture, bakedLightmap, _tintColor, blendFlag,
-                            sourceMaterial: mesh.Textures[i].Material);
+                            sourceMaterial: mesh.Textures[i].Material,
+                            allowOpaqueAlphaOptimization: _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
+                                _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
                         materials.SetOpacity(_opacity);
                         _meshMaterials.Add(key, materials);
                     }
