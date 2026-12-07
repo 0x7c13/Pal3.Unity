@@ -54,7 +54,13 @@ namespace Pal3.Game.GameSystems.Special
         private readonly Color _hudColor;
         private int _hudKind, _hudSeconds = -1;
         private readonly GlobalProgress _progress;
+        private readonly StealthGuardViewOverlay _stealthViews = new();
         private Action _replayCompleted;
+
+        internal StealthGuardViewOverlay StealthViews => _stealthViews;
+
+        internal static bool ShouldDisplayStealthViews(int challengeKind, GameState gameState) =>
+            challengeKind == 1 && gameState == GameState.Gameplay;
 
         internal SceneChallengeManager(SceneManager scenes, ScriptManager scripts, GameStateManager states,
             PlayerActorManager player, InventoryManager inventory, TextMeshProUGUI hud = null, GlobalProgress progress = null)
@@ -78,6 +84,7 @@ namespace Pal3.Game.GameSystems.Special
         public void Dispose()
         {
             ClearCallback();
+            _stealthViews.Dispose();
             if (_hud != null)
             {
                 _hud.text = string.Empty;
@@ -93,7 +100,9 @@ namespace Pal3.Game.GameSystems.Special
         {
             _state = state?.Copy() ?? new SceneChallengeState();
             _wolfRunners.Clear();
+            _stealthViews.Release();
             RefreshHud();
+            RefreshStealthViews();
         }
 
         public void Execute(ResetGameStateCommand command)
@@ -107,6 +116,7 @@ namespace Pal3.Game.GameSystems.Special
         {
             ClearCallback();
             _wolfRunners.Clear();
+            _stealthViews.Release();
         }
 
         private void ClearCallback()
@@ -120,6 +130,7 @@ namespace Pal3.Game.GameSystems.Special
             _state.Kind = 1;
             _state.Elapsed = 0;
             RefreshHud();
+            RefreshStealthViews();
             Pal3.Instance.Execute(new UIDisplayNoteCommand("夜间潜行：在天亮前完成目标，避开守卫视线。"));
         }
 
@@ -130,6 +141,7 @@ namespace Pal3.Game.GameSystems.Special
             _state.Kind = 2;
             _state.Elapsed = 0;
             _wolfRunners.Clear();
+            _stealthViews.Release();
             RefreshHud();
             _scripts.AddScript(99);
             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
@@ -162,6 +174,7 @@ namespace Pal3.Game.GameSystems.Special
                 {
                     Action completed = _replayCompleted;
                     _replayCompleted = null;
+                    HideOrReleaseStealthViews();
                     completed();
                     return;
                 }
@@ -169,17 +182,64 @@ namespace Pal3.Game.GameSystems.Special
                     _states.TryGoToState(GameState.Gameplay);
             }
             if (_state.Kind == 0 || _states.GetCurrentState() != GameState.Gameplay)
+            {
+                HideOrReleaseStealthViews();
                 return;
+            }
             GameScene scene = _scenes.GetCurrentScene();
             IGameEntity player = scene?.GetActorGameEntity(_player.GetPlayerActorId());
             if (player.IsNullOrDisposed())
+            {
+                HideOrReleaseStealthViews();
                 return;
+            }
             _state.Elapsed += Math.Max(0, deltaTime);
             if (_state.Kind == 1)
                 UpdateStealth(scene, player);
             else
                 UpdateWolf(scene, player, deltaTime);
             RefreshHud();
+        }
+
+        internal void LateUpdate()
+        {
+            RefreshStealthViews();
+        }
+
+        private void HideOrReleaseStealthViews()
+        {
+            if (_state.Kind != 1)
+            {
+                _stealthViews.Release();
+            }
+            else
+            {
+                _stealthViews.Hide();
+            }
+        }
+
+        private void RefreshStealthViews()
+        {
+            if (_state.Kind != 1)
+            {
+                _stealthViews.Release();
+                return;
+            }
+
+            if (!ShouldDisplayStealthViews(_state.Kind, _states.GetCurrentState()))
+            {
+                _stealthViews.Hide();
+                return;
+            }
+
+            GameScene scene = _scenes.GetCurrentScene();
+            if (scene == null)
+            {
+                _stealthViews.Hide();
+                return;
+            }
+
+            _stealthViews.Render(scene);
         }
 
         private void UpdateStealth(GameScene scene, IGameEntity player)
@@ -340,6 +400,7 @@ namespace Pal3.Game.GameSystems.Special
             _state.Kind = 0;
             _state.Elapsed = 0;
             _wolfRunners.Clear();
+            _stealthViews.Release();
             RefreshHud();
             GameScene scene = _scenes.GetCurrentScene();
             foreach (var pair in scene.GetAllActorGameEntities())

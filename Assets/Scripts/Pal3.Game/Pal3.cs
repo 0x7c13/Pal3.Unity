@@ -804,6 +804,9 @@ namespace Pal3.Game
         private void LateUpdate()
         {
             _minimapManager?.RefreshObjectOwnership();
+#if PAL3
+            _sceneChallenges?.LateUpdate();
+#endif
             if (_gameTimeProvider.IsPaused)
                 return;
             float deltaTime = _gameTimeProvider.DeltaTime;
