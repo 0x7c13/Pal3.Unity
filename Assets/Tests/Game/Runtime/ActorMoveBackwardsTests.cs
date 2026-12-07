@@ -9,6 +9,7 @@ namespace Pal3.Game.PlayMode.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.IO;
     using System.Linq;
     using System.Reflection;
     using System.Runtime.ExceptionServices;
@@ -1012,6 +1013,8 @@ namespace Pal3.Game.PlayMode.Tests
             }
 
             public byte[] ReadAllBytes(string fileVirtualPath) => _files[fileVirtualPath];
+
+            public Stream OpenRead(string fileVirtualPath) => new MemoryStream(_files[fileVirtualPath], writable: false);
 
             public void LoadArchiveIntoMemory(string cpkFileName)
             {
