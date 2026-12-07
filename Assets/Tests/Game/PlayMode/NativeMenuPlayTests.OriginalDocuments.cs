@@ -256,17 +256,111 @@ namespace Pal3.Game.Tests
             string[] arcOnly = fixture.Stage(OriginalDocumentsArc);
             string matched = Path.Combine(Path.GetDirectoryName(arcOnly[0]), Path.GetFileName(pair[1]));
             string largeImage = fixture.Sized(Path.GetFileName(pair[1]), SaveScreenshot.MaximumBytes + 1);
-            int expected = 0;
             foreach (string[] paths in new[] { arcOnly, new[] { arcOnly[0], matched }, new[] { arcOnly[0], largeImage } })
             {
                 var request = fixture.Queue(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsPressFiles(fixture);
                 request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, paths);
-                yield return OriginalDocumentsImported(fixture, request, ++expected, null);
+                yield return OriginalDocumentsImported(fixture, request, 1, null);
             }
             AssertQaAudioMuted();
         }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsFolderImportsActualArchiveAndRenamedCopiesOnlyOnceWithoutChangingWorld()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string[] pair = fixture.Stage(OriginalDocumentsArc, OriginalDocumentsImage);
+            string folder = Path.GetDirectoryName(pair[0]);
+            Directory.CreateDirectory(Path.Combine(folder, "nested"));
+            File.Copy(pair[0], Path.Combine(folder, "nested", "renamed.ARC"));
+            int moneyBefore = Get<InventoryManager>().GetTotalMoney();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var request = fixture.Queue(OriginalDocumentKind.Save);
+                yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+                yield return OriginalDocumentsPressFiles(fixture);
+                request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { folder });
+                yield return OriginalDocumentsReleased(request);
+                Assert.That(View().Title, Is.EqualTo("导入存档"));
+                Assert.That(fixture.ManualSlots().Length, Is.EqualTo(1));
+                Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(moneyBefore));
+            }
+            var saves = Get<SaveManager>();
+            var stored = ((SaveSlotStore)Field(saves, "_slots")).Read(1,
+                value => (bool)Call(saves, "ValidateSnapshot", value)).Snapshot;
+            Assert.That(stored.Money, Is.EqualTo(OriginalDocumentsMoney));
+            Assert.That(stored.Screenshot, Is.EqualTo(File.ReadAllBytes(pair[1])));
+            Assert.That(stored.OriginalArchiveSha256, Is.EqualTo(OriginalSaveFolder.Hash(File.ReadAllBytes(pair[0]))));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSandboxDuplicateAndFolderKeepTheMenuResponsive()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string[] paths = fixture.Stage(OriginalDocumentsArc);
+            var request = fixture.Queue(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsPressFiles(fixture);
+            request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, paths);
+            yield return OriginalDocumentsImported(fixture, request, 1, null);
+            var menu = Get<MainMenu>();
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+            yield return Activate(ButtonFor("游戏目录"), "mouse");
+            Assert.That(FileBrowser.IsOpen, Is.True);
+            yield return OriginalDocumentsChooseSandbox(paths[0]);
+            Assert.That(FileBrowser.IsOpen, Is.False);
+            Assert.That(OriginalDocumentsCanvas().interactable, Is.True);
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(1));
+            Call(menu, "ShowOriginalSaveSandboxPicker");
+            yield return OriginalDocumentsChooseSandbox(Path.GetDirectoryName(paths[0]));
+            yield return Wait(() => Field(menu, "_releaseOriginalSaveReadMenu") == null && View().Title == "导入存档",
+                "sandbox folder result restores menu controls");
+            Assert.That(OriginalDocumentsCanvas().interactable, Is.True);
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(1));
+            Assert.That(ButtonFor("确定").IsInteractable(), Is.True);
+            AssertQaAudioMuted();
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsFolderIncludesNativeCompletionWithoutChangingWorldOrOverwriting98()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string[] files = fixture.Stage(OriginalDocumentsArc, "others/游戏存档/PAL3A/save/pal3a98.arc");
+            var saves = Get<SaveManager>();
+            int money = Get<InventoryManager>().GetTotalMoney();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var request = fixture.Queue(OriginalDocumentKind.Save);
+                yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+                yield return OriginalDocumentsPressFiles(fixture);
+                request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { Path.GetDirectoryName(files[0]) });
+                yield return OriginalDocumentsReleased(request);
+                Assert.That(View().Title, Is.EqualTo("导入存档"));
+                Assert.That(fixture.ManualSlots().Length, Is.EqualTo(1));
+                Assert.That(saves.SaveSlotExists(98), Is.True);
+                Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
+                Assert.That(Get<GameSettings>().Progress.HasFinished, Is.True);
+            }
+            AssertQaAudioMuted();
+        }
+#endif
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsUnlockFilesAppMergesActualRecordsWithoutRestoringWorldOrStartingMovies()

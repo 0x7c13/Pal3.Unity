@@ -406,12 +406,6 @@ namespace Pal3.Game.Dev
             if (FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null)
                 return;
 
-            if (!_saveManager.HasFreeManualSlot())
-            {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("导入原版存档需要空闲手动存档位"));
-                return;
-            }
-
             _mainMenuCanvasGroup.interactable = false;
             _eventSystem.SetSelectedGameObject(null);
 #if !UNITY_EDITOR && UNITY_ANDROID
@@ -421,11 +415,18 @@ namespace Pal3.Game.Dev
             if (FileBrowser.ShowLoadDialog(paths =>
                 {
                     _releaseOriginalSaveReadMenu = null;
+                    if (paths is { Length: 1 } && Directory.Exists(paths[0]))
+                    {
+                        Pal3.Instance.StartCoroutine(ReadOriginalSandboxFolder(paths[0], RestoreMenuFocus));
+                        return;
+                    }
                     if (!SaveScreenshot.SelectOriginalDocuments(paths, Path.GetFileName, out string archive, out string picture) ||
                         !_saveManager.TryImportOriginalSave(archive, HideMenu, picture))
                         ReportImportFailure();
-                }, RestoreMenuFocus, FileBrowser.PickMode.Files, allowMultiSelection: true,
-                title: "选择原版 .arc（可同时选择配套 JPG）", loadButtonText: "导入"))
+                    else if (!_saveManager.IsRestoring)
+                        RestoreMenuFocus();
+                }, RestoreMenuFocus, FileBrowser.PickMode.FilesAndFolders, allowMultiSelection: true,
+                title: "选择原版 .arc 或存档文件夹", loadButtonText: "导入"))
             {
                 _releaseOriginalSaveReadMenu = fromBack =>
                 {

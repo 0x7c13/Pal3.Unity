@@ -35,6 +35,7 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Items = new();
         [JsonProperty(Required = Required.Always)] public int Money;
         public double PlayTimeSeconds;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string OriginalArchiveSha256;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] Screenshot;
         public SavedBattleProgress Battle;
         public GameSystems.Special.SpecialGameplayState Special;

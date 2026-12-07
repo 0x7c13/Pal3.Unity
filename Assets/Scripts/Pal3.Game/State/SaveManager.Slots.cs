@@ -457,7 +457,7 @@ namespace Pal3.Game.State
 
         private bool TryRestoreOriginalSave(Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot = null)
         {
-            if (_isRestoring || !HasFreeManualSlot() || !CanLoadFromCurrentLocation)
+            if (_isRestoring || !CanLoadFromCurrentLocation)
                 return false;
 
             GameSaveSnapshot snapshot;
@@ -474,6 +474,16 @@ namespace Pal3.Game.State
                 return false;
             }
 
+            if (_slots.ContainsOriginal(snapshot, ValidateSnapshot))
+            {
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("此存档已导入，已跳过重复存档。"));
+                return true;
+            }
+            if (!HasFreeManualSlot())
+            {
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("存档槽不足：需要 1 个空闲槽位，当前只有 0 个。"));
+                return true;
+            }
             RestoreWithRecovery(snapshot, onValidated, () => PublishOriginalImport(snapshot), recoverOnRedirect: true);
             return true;
         }
@@ -481,7 +491,7 @@ namespace Pal3.Game.State
 #if !UNITY_EDITOR && UNITY_ANDROID
         internal IEnumerator ImportOriginalSafSave(string[] paths, Func<bool> ownsMenu, Action onValidated, Action onRejected)
         {
-            if (_isRestoring || !HasFreeManualSlot() || !CanLoadFromCurrentLocation)
+            if (_isRestoring || !CanLoadFromCurrentLocation)
             {
                 onRejected();
                 yield break;

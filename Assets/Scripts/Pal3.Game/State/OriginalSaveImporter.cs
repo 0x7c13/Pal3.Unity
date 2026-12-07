@@ -119,6 +119,7 @@ namespace Pal3.Game.State
 
             var save = new GameSaveSnapshot
             {
+                OriginalArchiveSha256 = OriginalSaveFolder.Hash(bytes),
                 City = city,
                 Scene = room,
                 KeepSceneEntryObjectChanges = true,
