@@ -536,6 +536,90 @@ namespace Pal3.Game.Data
             return TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out videoFilePath);
         }
 
+        public bool HasVideo(string videoName)
+        {
+            if (string.IsNullOrEmpty(videoName))
+            {
+                return false;
+            }
+
+            if (TryGetVideoFilePath(videoName, out string videoFilePath) &&
+                !string.IsNullOrEmpty(videoFilePath) &&
+                File.Exists(videoFilePath))
+            {
+                return true;
+            }
+
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            return TryFindLooseBinkVideo(videoFolder, videoName, out _) ||
+                TryFindBinkVideoInArchives(videoName, out _);
+        }
+
+        public HashSet<string> GetAvailableVideoNames()
+        {
+            HashSet<string> videos = new(StringComparer.OrdinalIgnoreCase);
+
+            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            if (Directory.Exists(videoFolder))
+            {
+                HashSet<string> supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
+                foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
+                {
+                    string ext = Path.GetExtension(file.Name).ToLowerInvariant();
+                    if (!supported.Contains(ext) && !ext.Equals(".bik", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string stem = Path.GetFileNameWithoutExtension(file.Name);
+                    if (!string.IsNullOrEmpty(stem))
+                    {
+                        videos.Add(stem);
+                    }
+                }
+            }
+
+            foreach (string virtualPath in _fileSystem.Search(".bik"))
+            {
+                if (string.IsNullOrEmpty(virtualPath) ||
+                    !virtualPath.EndsWith(".bik", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                int sepIndex = virtualPath.IndexOf(DIR_SEPARATOR);
+                if (sepIndex <= 0)
+                {
+                    continue;
+                }
+
+                string archiveName = virtualPath.Substring(0, sepIndex);
+                bool isMovieArchive = false;
+                foreach (string movieCpkName in FileConstants.MovieCpkFileNames)
+                {
+                    if (archiveName.Equals(movieCpkName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        isMovieArchive = true;
+                        break;
+                    }
+                }
+
+                if (!isMovieArchive)
+                {
+                    continue;
+                }
+
+                string fileName = CoreUtility.GetFileName(virtualPath, DIR_SEPARATOR);
+                string stem = Path.GetFileNameWithoutExtension(fileName);
+                if (!string.IsNullOrEmpty(stem) && TryFindBinkVideoInArchives(stem, out _))
+                {
+                    videos.Add(stem);
+                }
+            }
+
+            return videos;
+        }
+
         public bool TryOpenBinkVideoStream(string videoName, out Stream binkStream)
         {
             if (string.IsNullOrEmpty(videoName))
@@ -546,6 +630,25 @@ namespace Pal3.Game.Data
 
             // 1. Check loose .bik files under the movie directory first
             string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
+            if (TryFindLooseBinkVideo(videoFolder, videoName, out string looseFilePath))
+            {
+                binkStream = File.OpenRead(looseFilePath);
+                return true;
+            }
+
+            // 2. Fall back to mounted movie.cpk / movie_end.cpk archives
+            if (TryFindBinkVideoInArchives(videoName, out string virtualPath))
+            {
+                binkStream = _fileSystem.OpenRead(virtualPath);
+                return true;
+            }
+
+            binkStream = null;
+            return false;
+        }
+
+        private static bool TryFindLooseBinkVideo(string videoFolder, string videoName, out string filePath)
+        {
             if (Directory.Exists(videoFolder))
             {
                 foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
@@ -553,13 +656,18 @@ namespace Pal3.Game.Data
                     if (Path.GetExtension(file.Name).Equals(".bik", StringComparison.OrdinalIgnoreCase) &&
                         Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase))
                     {
-                        binkStream = File.OpenRead(file.FullName);
+                        filePath = file.FullName;
                         return true;
                     }
                 }
             }
 
-            // 2. Fall back to mounted movie.cpk / movie_end.cpk archives
+            filePath = null;
+            return false;
+        }
+
+        private bool TryFindBinkVideoInArchives(string videoName, out string matchedVirtualPath)
+        {
             foreach (string movieCpkName in FileConstants.MovieCpkFileNames)
             {
                 string[] candidatePaths =
@@ -573,13 +681,13 @@ namespace Pal3.Game.Data
                 {
                     if (_fileSystem.FileExists(virtualPath))
                     {
-                        binkStream = _fileSystem.OpenRead(virtualPath);
+                        matchedVirtualPath = virtualPath;
                         return true;
                     }
                 }
             }
 
-            binkStream = null;
+            matchedVirtualPath = null;
             return false;
         }
 

@@ -7,7 +7,6 @@ namespace Pal3.Game.Video
 {
     using System;
     using System.IO;
-    using System.Threading;
     using Core.DataReader.Bink;
     using Engine.Logging;
     using UnityEngine;
@@ -20,83 +19,24 @@ namespace Pal3.Game.Video
     {
         private sealed class BinkAudioFilterOutput : MonoBehaviour
         {
-            private BinkMediaPlayer _player;
-            private long _framesConsumed;
-            private float[] _stereoScratch = new float[4096];
-            private volatile bool _active;
+            private readonly BinkAudioOutputBridge _bridge = new();
 
-            public long FramesConsumed => Interlocked.Read(ref _framesConsumed);
+            public long RealFramesConsumed => _bridge.RealFramesConsumed;
+            public long UnderrunFrames => _bridge.UnderrunFrames;
 
             public void Bind(BinkMediaPlayer player)
             {
-                _player = player;
-                Interlocked.Exchange(ref _framesConsumed, 0);
-                _active = player != null && player.HasAudio;
+                _bridge.Bind(player);
             }
 
             public void Unbind()
             {
-                _active = false;
-                _player = null;
+                _bridge.Unbind();
             }
 
             private void OnAudioFilterRead(float[] data, int channels)
             {
-                if (!_active || _player == null || channels <= 0)
-                {
-                    Array.Clear(data, 0, data.Length);
-                    return;
-                }
-
-                int frames = data.Length / channels;
-                if (frames <= 0)
-                {
-                    return;
-                }
-
-                if (channels == 2)
-                {
-                    int read = _player.ReadAudioSamples(data.AsSpan());
-                    if (read < data.Length)
-                    {
-                        Array.Clear(data, read, data.Length - read);
-                    }
-                }
-                else
-                {
-                    int needed = frames * 2;
-                    if (_stereoScratch.Length < needed)
-                    {
-                        _stereoScratch = new float[needed];
-                    }
-
-                    Span<float> scratch = _stereoScratch.AsSpan(0, needed);
-                    int read = _player.ReadAudioSamples(scratch);
-                    if (read < needed)
-                    {
-                        scratch.Slice(read).Clear();
-                    }
-
-                    if (channels == 1)
-                    {
-                        for (int i = 0; i < frames; i++)
-                        {
-                            data[i] = 0.5f * (scratch[i * 2] + scratch[i * 2 + 1]);
-                        }
-                    }
-                    else
-                    {
-                        Array.Clear(data, 0, data.Length);
-                        for (int i = 0; i < frames; i++)
-                        {
-                            int dst = i * channels;
-                            data[dst] = scratch[i * 2];
-                            data[dst + 1] = scratch[i * 2 + 1];
-                        }
-                    }
-                }
-
-                Interlocked.Add(ref _framesConsumed, frames);
+                _bridge.FillAudioBuffer(data, channels);
             }
         }
 
@@ -119,15 +59,34 @@ namespace Pal3.Game.Video
         private AudioSource _audioSource;
         private AudioClip _silentClip;
         private BinkAudioFilterOutput _audioFilter;
+        private BinkPlaybackClock _clock;
         private int _outputSampleRate;
+        private float _volume = 1f;
+        private volatile bool _audioConfigResetPending;
+        private volatile bool _silentClipNeedsRebuild;
 
         private Action _onCompleted;
         private Action<Exception> _onError;
-        private double _elapsedSeconds;
         private int _presentedFrameIndex = -1;
         private bool _isPlaying;
 
         public bool IsPlaying => _isPlaying;
+
+        private void OnEnable()
+        {
+            AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
+        }
+
+        private void OnDisable()
+        {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+        }
+
+        private void OnAudioConfigurationChanged(bool deviceWasChanged)
+        {
+            _silentClipNeedsRebuild = true;
+            _audioConfigResetPending = true;
+        }
 
         public void Play(
             Stream binkStream,
@@ -146,15 +105,18 @@ namespace Pal3.Game.Video
             _targetTexture = targetTexture;
             _onCompleted = onCompleted;
             _onError = onError;
+            _volume = Mathf.Clamp01(volume);
+            _audioConfigResetPending = false;
 
             try
             {
                 _outputSampleRate = Math.Max(8000, AudioSettings.outputSampleRate);
                 _player = new BinkMediaPlayer(binkStream, _outputSampleRate, leaveOpen: false);
+                _clock = new BinkPlaybackClock(_player.HasAudio, _outputSampleRate);
 
                 EnsureMaterial();
                 AllocatePlaneTextures(_player.Video);
-                SetupAudio(_player, volume);
+                SetupAudio(_player, _volume);
 
                 // Decode frame 0 immediately so the first frame is ready on start
                 if (_player.DecodeNextFrame())
@@ -163,7 +125,6 @@ namespace Pal3.Game.Video
                     UploadAndBlitCurrentFrame();
                 }
 
-                _elapsedSeconds = 0.0;
                 _isPlaying = true;
                 if (_audioSource != null && _player.HasAudio)
                 {
@@ -185,30 +146,29 @@ namespace Pal3.Game.Video
 
         private void Update()
         {
-            if (!_isPlaying || _player == null)
+            if (!_isPlaying || _player == null || _clock == null)
             {
                 return;
             }
 
             try
             {
-                _elapsedSeconds += Time.unscaledDeltaTime;
-
-                if (_player.HasAudio && _audioFilter != null)
+                if (_audioConfigResetPending)
                 {
-                    long consumed = _audioFilter.FramesConsumed;
-                    if (consumed > 0)
-                    {
-                        double audioClock = (double)consumed / _outputSampleRate;
-                        if (Math.Abs(_elapsedSeconds - audioClock) > 0.08)
-                        {
-                            _elapsedSeconds = audioClock;
-                        }
-                    }
+                    _audioConfigResetPending = false;
+                    RecoverAudioAfterConfigurationChange();
                 }
 
+                double elapsedSeconds = _clock.Advance(
+                    Time.unscaledDeltaTime,
+                    _audioFilter != null ? _audioFilter.RealFramesConsumed : 0,
+                    _audioFilter != null ? _audioFilter.UnderrunFrames : 0,
+                    _player.DroppedAudioFrames,
+                    _player.BufferedAudioSamples > 0,
+                    _player.IsEndOfStream);
+
                 double frameDuration = _player.FrameDurationSeconds;
-                int targetFrame = Math.Min(_player.Info.FrameCount - 1, (int)Math.Floor(_elapsedSeconds / frameDuration));
+                int targetFrame = Math.Min(_player.Info.FrameCount - 1, (int)Math.Floor(elapsedSeconds / frameDuration));
 
                 bool decodedNewFrame = false;
                 while (_presentedFrameIndex < targetFrame && !_player.IsEndOfStream)
@@ -230,7 +190,7 @@ namespace Pal3.Game.Video
                 }
 
                 double totalDuration = _player.Info.FrameCount * frameDuration;
-                if (_elapsedSeconds >= totalDuration ||
+                if (elapsedSeconds >= totalDuration ||
                     (_player.IsEndOfStream && _presentedFrameIndex >= _player.Info.FrameCount - 1))
                 {
                     Action completed = _onCompleted;
@@ -249,6 +209,7 @@ namespace Pal3.Game.Video
 
         private void OnDestroy()
         {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
             CleanupPlayback();
 
             if (_material != null)
@@ -335,21 +296,55 @@ namespace Pal3.Game.Video
                 _audioFilter = _audioHost.AddComponent<BinkAudioFilterOutput>();
             }
 
-            if (_silentClip == null || _silentClip.frequency != _outputSampleRate)
+            if (_silentClip == null || _silentClip.frequency != _outputSampleRate || _silentClipNeedsRebuild)
             {
-                if (_silentClip != null)
-                {
-                    Destroy(_silentClip);
-                }
-
-                int clipSamples = Math.Max(4096, _outputSampleRate / 10);
-                _silentClip = AudioClip.Create("BinkSilence", clipSamples, 2, _outputSampleRate, stream: false);
-                _silentClip.SetData(new float[clipSamples * 2], 0);
+                RebuildSilentClip(_outputSampleRate);
             }
 
             _audioSource.clip = _silentClip;
+            _audioSource.loop = true;
             _audioSource.volume = Mathf.Clamp01(volume);
             _audioFilter.Bind(player);
+        }
+
+        private void RebuildSilentClip(int sampleRate)
+        {
+            if (_silentClip != null)
+            {
+                Destroy(_silentClip);
+                _silentClip = null;
+            }
+
+            int clipSamples = Math.Max(4096, sampleRate / 10);
+            _silentClip = AudioClip.Create("BinkSilence", clipSamples, 2, sampleRate, stream: false);
+            _silentClip.SetData(new float[clipSamples * 2], 0);
+            _silentClipNeedsRebuild = false;
+        }
+
+        private void RecoverAudioAfterConfigurationChange()
+        {
+            if (_player == null || !_player.HasAudio || _audioSource == null || _audioFilter == null || _clock == null)
+            {
+                return;
+            }
+
+            int newSampleRate = Math.Max(8000, AudioSettings.outputSampleRate);
+            if (newSampleRate != _outputSampleRate)
+            {
+                _audioFilter.Unbind();
+                long realBefore = _audioFilter.RealFramesConsumed;
+                long droppedBefore = _player.DroppedAudioFrames;
+                double discardedSeconds = _player.SetOutputSampleRate(newSampleRate);
+                _clock.OnSampleRateChanged(newSampleRate, realBefore, droppedBefore, discardedSeconds);
+                _outputSampleRate = newSampleRate;
+                _audioFilter.Bind(_player);
+            }
+
+            RebuildSilentClip(_outputSampleRate);
+            _audioSource.clip = _silentClip;
+            _audioSource.loop = true;
+            _audioSource.volume = _volume;
+            _audioSource.Play();
         }
 
         private void UploadAndBlitCurrentFrame()
@@ -423,6 +418,8 @@ namespace Pal3.Game.Video
             _presentedFrameIndex = -1;
             _onCompleted = null;
             _onError = null;
+            _audioConfigResetPending = false;
+            _clock = null;
 
             if (_audioFilter != null)
             {

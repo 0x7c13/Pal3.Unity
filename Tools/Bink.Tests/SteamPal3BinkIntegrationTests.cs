@@ -11,6 +11,7 @@ namespace Pal3.Bink.Tests
     using System.IO;
     using System.Linq;
     using System.Text;
+    using System.Threading;
     using Core.DataReader.Bink;
     using Core.DataReader.Cpk;
     using Core.FileSystem;
@@ -163,6 +164,239 @@ namespace Pal3.Bink.Tests
             {
                 VerifySingleVideoAndAudioAgainstFfmpeg(fs, ffmpegPath, virtualPath, maxFramesToCompare: 90);
             }
+        }
+
+        [Test]
+        public void LogoBikRecoversAvSyncAfterOneSecondMainThreadStall()
+        {
+            string root = GetPal3RootOrIgnore();
+            CpkFileSystem fs = MountMovieFileSystem(root);
+
+            const int sampleRate = 48000;
+            const double mainStep = 1.0 / 60.0;
+            const int dspFrames = 1024;
+
+            using Stream stream = fs.OpenRead(@"movie_end.cpk\movie\LOGO.bik");
+            using var player = new BinkMediaPlayer(stream, outputSampleRate: sampleRate, leaveOpen: true);
+            var bridge = new BinkAudioOutputBridge();
+            var clock = new BinkPlaybackClock(player.HasAudio, sampleRate);
+            bridge.Bind(player);
+
+            Assert.That(player.DecodeNextFrame(), Is.True);
+            int presentedFrame = 0;
+
+            float[] dspBuffer = new float[dspFrames * 2];
+            double audioRemainder = 0.0;
+
+            void PullAudioForDuration(double seconds)
+            {
+                audioRemainder += seconds * sampleRate;
+                while (audioRemainder >= dspFrames)
+                {
+                    bridge.FillAudioBuffer(dspBuffer, channels: 2);
+                    audioRemainder -= dspFrames;
+                }
+            }
+
+            void StepMainThread(double dt)
+            {
+                double elapsed = clock.Advance(
+                    dt,
+                    bridge.RealFramesConsumed,
+                    bridge.UnderrunFrames,
+                    player.DroppedAudioFrames,
+                    player.BufferedAudioSamples > 0,
+                    player.IsEndOfStream);
+
+                int targetFrame = Math.Min(player.Info.FrameCount - 1, (int)Math.Floor(elapsed / player.FrameDurationSeconds));
+                while (presentedFrame < targetFrame && !player.IsEndOfStream)
+                {
+                    if (player.DecodeNextFrame())
+                    {
+                        presentedFrame++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+
+            // 1. Play smoothly for 0.3s
+            for (int i = 0; i < 18; i++)
+            {
+                PullAudioForDuration(mainStep);
+                StepMainThread(mainStep);
+            }
+
+            // 2. Simulate a 1.0s main-thread stall while audio thread keeps pulling
+            PullAudioForDuration(1.0);
+            Assert.That(bridge.UnderrunFrames, Is.GreaterThan(0),
+                "Expected ring buffer underrun during 1.0s main-thread stall on LOGO.bik.");
+
+            // 3. Main thread wakes up with dt = 1.0s, then continues smoothly for 2.0s
+            StepMainThread(1.0);
+            for (int i = 0; i < 120; i++)
+            {
+                PullAudioForDuration(mainStep);
+                StepMainThread(mainStep);
+            }
+
+            double videoTime = presentedFrame * player.FrameDurationSeconds;
+            double realAudioTime = (double)(bridge.RealFramesConsumed + player.DroppedAudioFrames) / sampleRate;
+            double avOffsetSeconds = Math.Abs(videoTime - realAudioTime);
+
+            TestContext.Out.WriteLine(
+                $"LOGO.bik post-stall A/V sync: video={videoTime:F3}s audio={realAudioTime:F3}s " +
+                $"offset={avOffsetSeconds * 1000.0:F1}ms underrun={(double)bridge.UnderrunFrames / sampleRate * 1000.0:F1}ms");
+
+            Assert.That(avOffsetSeconds, Is.LessThanOrEqualTo(player.FrameDurationSeconds + 0.015),
+                $"Expected A/V sync recovery within ~1 frame after 1s stall, got {avOffsetSeconds * 1000.0:F1}ms.");
+        }
+
+        [Test]
+        public void AudioOutputBridgeUnbindAndDisposeIsRaceFreeUnderConcurrentAudioPulls()
+        {
+            string root = GetPal3RootOrIgnore();
+            CpkFileSystem fs = MountMovieFileSystem(root);
+
+            byte[] logoBytes;
+            using (Stream s = fs.OpenRead(@"movie_end.cpk\movie\LOGO.bik"))
+            using (var ms = new MemoryStream())
+            {
+                s.CopyTo(ms);
+                logoBytes = ms.ToArray();
+            }
+
+            var bridge = new BinkAudioOutputBridge();
+            Exception audioThreadException = null;
+            using var stopSignal = new ManualResetEventSlim(false);
+
+            var audioThread = new Thread(() =>
+            {
+                float[] mono = new float[512];
+                float[] stereo = new float[1024];
+                float[] surround = new float[512 * 6];
+                int iter = 0;
+                try
+                {
+                    while (!stopSignal.IsSet)
+                    {
+                        switch (iter++ % 3)
+                        {
+                            case 0:
+                                bridge.FillAudioBuffer(stereo, channels: 2);
+                                break;
+                            case 1:
+                                bridge.FillAudioBuffer(mono, channels: 1);
+                                break;
+                            default:
+                                bridge.FillAudioBuffer(surround, channels: 6);
+                                break;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    audioThreadException = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            audioThread.Start();
+            try
+            {
+                for (int round = 0; round < 150; round++)
+                {
+                    var ms = new MemoryStream(logoBytes, writable: false);
+                    var player = new BinkMediaPlayer(ms, outputSampleRate: 48000, leaveOpen: false);
+                    bridge.Bind(player);
+                    player.DecodeNextFrame();
+                    if ((round & 1) == 0)
+                    {
+                        player.DecodeNextFrame();
+                    }
+                    bridge.Unbind();
+                    player.Dispose();
+                }
+            }
+            finally
+            {
+                stopSignal.Set();
+                audioThread.Join(TimeSpan.FromSeconds(5));
+            }
+
+            Assert.That(audioThreadException, Is.Null, $"Audio thread threw during Unbind/Dispose race: {audioThreadException}");
+        }
+
+        [Test]
+        public void LogoBikMaintainsSyncAcrossSampleRateSwitch()
+        {
+            string root = GetPal3RootOrIgnore();
+            CpkFileSystem fs = MountMovieFileSystem(root);
+
+            using Stream stream = fs.OpenRead(@"movie_end.cpk\movie\LOGO.bik");
+            using var player = new BinkMediaPlayer(stream, outputSampleRate: 48000, leaveOpen: true);
+            var bridge = new BinkAudioOutputBridge();
+            var clock = new BinkPlaybackClock(player.HasAudio, sampleRate: 48000);
+            bridge.Bind(player);
+
+            Assert.That(player.DecodeNextFrame(), Is.True);
+            int presentedFrame = 0;
+            float[] dspBuf = new float[1024 * 2];
+
+            // Play ~0.5s at 48kHz
+            for (int i = 0; i < 30; i++)
+            {
+                if (i % 2 == 0)
+                {
+                    bridge.FillAudioBuffer(dspBuf, 2);
+                }
+
+                double t = clock.Advance(1.0 / 60.0, bridge.RealFramesConsumed, bridge.UnderrunFrames,
+                    player.DroppedAudioFrames, player.BufferedAudioSamples > 0, player.IsEndOfStream);
+                int target = Math.Min(player.Info.FrameCount - 1, (int)Math.Floor(t / player.FrameDurationSeconds));
+                while (presentedFrame < target && player.DecodeNextFrame())
+                {
+                    presentedFrame++;
+                }
+            }
+
+            // Simulate audio device switch: 48000Hz -> 44100Hz
+            bridge.Unbind();
+            long realBefore = bridge.RealFramesConsumed;
+            long droppedBefore = player.DroppedAudioFrames;
+            double discardedSeconds = player.SetOutputSampleRate(44100);
+            clock.OnSampleRateChanged(44100, realBefore, droppedBefore, discardedSeconds);
+            bridge.Bind(player);
+
+            // Continue playing ~1.5s at 44.1kHz
+            double rem = 0.0;
+            for (int i = 0; i < 90; i++)
+            {
+                rem += (1.0 / 60.0) * 44100.0;
+                while (rem >= 1024)
+                {
+                    bridge.FillAudioBuffer(dspBuf, 2);
+                    rem -= 1024;
+                }
+
+                double t = clock.Advance(1.0 / 60.0, bridge.RealFramesConsumed, bridge.UnderrunFrames,
+                    player.DroppedAudioFrames, player.BufferedAudioSamples > 0, player.IsEndOfStream);
+                int target = Math.Min(player.Info.FrameCount - 1, (int)Math.Floor(t / player.FrameDurationSeconds));
+                while (presentedFrame < target && player.DecodeNextFrame())
+                {
+                    presentedFrame++;
+                }
+            }
+
+            Assert.That(clock.IsWallClockFallbackActive, Is.False);
+            Assert.That(bridge.RealFramesConsumed, Is.GreaterThan(44100),
+                "Audio playback should resume pulling real PCM frames after sample rate switch.");
+            Assert.That(presentedFrame, Is.GreaterThan(45),
+                "Video frames should continue advancing cleanly after sample rate switch.");
         }
 
         private static string FindFirstMatching(CpkFileSystem fs, IList<string> paths, Func<BinkVideoInfo, bool> predicate)

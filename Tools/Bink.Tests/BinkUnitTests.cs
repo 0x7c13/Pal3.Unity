@@ -67,5 +67,89 @@ namespace Pal3.Bink.Tests
             Assert.That(out2, Is.EqualTo(new[] { 3f, 4f, 5f, 6f, 7f, 8f }));
             Assert.That(ring.AvailableRead, Is.EqualTo(0));
         }
+
+        [Test]
+        public void PlaybackClockFallsBackToWallClockWhenAudioStopsProgressing()
+        {
+            const int sampleRate = 48000;
+            var clock = new BinkPlaybackClock(hasAudio: true, sampleRate: sampleRate);
+
+            // Advance normally for 0.5s with live audio
+            long realFrames = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                realFrames += sampleRate / 60;
+                clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
+                    hasBufferedAudio: true, isEndOfStream: false);
+            }
+
+            Assert.That(clock.IsWallClockFallbackActive, Is.False);
+            Assert.That(clock.ElapsedSeconds, Is.EqualTo(0.5).Within(0.02));
+
+            // Audio callback stops completely (e.g. device switch / reset failure) for 2 seconds
+            for (int i = 0; i < 120; i++)
+            {
+                clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
+                    hasBufferedAudio: true, isEndOfStream: false);
+            }
+
+            Assert.That(clock.IsWallClockFallbackActive, Is.True);
+            Assert.That(clock.ElapsedSeconds, Is.GreaterThan(2.0),
+                "Video clock must continue advancing instead of freezing at 0.5s when audio stops.");
+
+            // If audio resumes later, clock smoothly exits fallback
+            realFrames += sampleRate / 60;
+            clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
+                hasBufferedAudio: true, isEndOfStream: false);
+            Assert.That(clock.IsWallClockFallbackActive, Is.False);
+        }
+
+        [Test]
+        public void PlaybackClockExcludesUnderrunSilenceAndRecoversSyncAfterMainThreadStall()
+        {
+            const int sampleRate = 48000;
+            var clock = new BinkPlaybackClock(hasAudio: true, sampleRate: sampleRate);
+
+            // Play 0.3s normally
+            long realFrames = 0;
+            for (int i = 0; i < 18; i++)
+            {
+                realFrames += sampleRate / 60;
+                clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
+                    hasBufferedAudio: true, isEndOfStream: false);
+            }
+
+            // Simulate a 1.0s main-thread stall: audio drains 0.784s real audio, then outputs 0.216s silence
+            realFrames += (long)(0.784 * sampleRate);
+            long underrunFrames = (long)(0.216 * sampleRate);
+
+            double tAfterWake = clock.Advance(1.0, realFrames, underrunFrames, droppedAudioFrames: 0,
+                hasBufferedAudio: false, isEndOfStream: false);
+
+            double expectedRealAudioTime = (double)realFrames / sampleRate;
+            Assert.That(clock.IsWallClockFallbackActive, Is.False);
+            Assert.That(Math.Abs(tAfterWake - expectedRealAudioTime), Is.LessThan(0.005),
+                "Clock must snap to real audio time rather than counting 216ms of silence padding.");
+        }
+
+        [Test]
+        public void PlaybackClockPreservesContinuityAcrossSampleRateChange()
+        {
+            var clock = new BinkPlaybackClock(hasAudio: true, sampleRate: 48000);
+
+            // Advance 1.0s at 48kHz
+            clock.Advance(1.0, realAudioFramesConsumed: 48000, underrunFrames: 0, droppedAudioFrames: 0,
+                hasBufferedAudio: true, isEndOfStream: false);
+            Assert.That(clock.ElapsedSeconds, Is.EqualTo(1.0).Within(0.001));
+
+            // Switch to 44.1kHz with 0.25s of discarded old-rate buffered audio
+            clock.OnSampleRateChanged(newSampleRate: 44100, realAudioFramesBeforeSwitch: 48000,
+                droppedAudioFramesBeforeSwitch: 0, discardedBufferedSeconds: 0.25);
+
+            // Advance 0.5s at 44.1kHz -> timeline should be at 1.0 + 0.25 + 0.5 = 1.75s
+            double t = clock.Advance(0.5, realAudioFramesConsumed: 22050, underrunFrames: 0, droppedAudioFrames: 0,
+                hasBufferedAudio: true, isEndOfStream: false);
+            Assert.That(t, Is.EqualTo(1.75).Within(0.005));
+        }
     }
 }
