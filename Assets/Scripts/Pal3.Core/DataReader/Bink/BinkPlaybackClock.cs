@@ -133,19 +133,11 @@ namespace Pal3.Core.DataReader.Bink
             _lastObservedRealFrames = realAudioFramesConsumed;
             _lastObservedUnderrunFrames = underrunFrames;
 
-            bool wasInWallClockFallback = _audioFallbackToWallClock;
             if (realAudioAdvanced)
             {
                 _consecutiveAudioStallSeconds = 0.0;
-                _audioFallbackToWallClock = false;
-                if (wasInWallClockFallback)
-                {
-                    double currentAudioClock = GetAudioClockSeconds(realAudioFramesConsumed, droppedAudioFrames);
-                    if (currentAudioClock < _elapsedSeconds)
-                    {
-                        _audioClockBaseSeconds += _elapsedSeconds - currentAudioClock;
-                    }
-                }
+                // The owner must discard stale PCM and call OnAudioResynchronized before
+                // leaving fallback. A new callback alone cannot align the media timeline.
             }
             else
             {
@@ -172,8 +164,13 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             double prevElapsed = _elapsedSeconds;
-            _elapsedSeconds += dt;
             double audioClock = GetAudioClockSeconds(realAudioFramesConsumed, droppedAudioFrames);
+            // Between callbacks, extrapolate only a small distance beyond actual PCM.
+            // In particular, a joint main/audio pause must not skip video by the full dt.
+            double advance = realAudioAdvanced
+                ? dt
+                : Math.Min(dt, Math.Max(0.0, audioClock + HardSyncThresholdSeconds - _elapsedSeconds));
+            _elapsedSeconds += advance;
 
             double diff = audioClock - _elapsedSeconds;
             bool shouldHardSyncOnUnderrun = underrunOccurred &&

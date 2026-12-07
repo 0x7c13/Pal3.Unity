@@ -98,10 +98,14 @@ namespace Pal3.Bink.Tests
             Assert.That(elapsedBeforeResume, Is.GreaterThan(2.0),
                 "Video clock must continue advancing instead of freezing at 0.5s when audio stops.");
 
-            // If audio resumes later at the same sample rate, clock exits fallback WITHOUT rolling backwards
+            // A resumed callback cannot leave fallback before the owner discards stale PCM.
             realFrames += sampleRate / 60;
             double elapsedAfterResume = clock.Advance(1.0 / 60.0, realFrames, underrunFrames: 0, droppedAudioFrames: 0,
                 hasBufferedAudio: true, isEndOfStream: false);
+            Assert.That(clock.IsWallClockFallbackActive, Is.True);
+            double discardedSeconds = elapsedAfterResume - (double)realFrames / sampleRate;
+            clock.OnAudioResynchronized(realFrames, 0, discardedSeconds, exitWallClockFallback: true);
+            elapsedAfterResume = clock.Advance(1.0 / 60.0, 0, 0, 0, true, false);
             Assert.That(clock.IsWallClockFallbackActive, Is.False);
             Assert.That(elapsedAfterResume, Is.GreaterThanOrEqualTo(elapsedBeforeResume),
                 "Exiting wall-clock fallback must never roll video time backwards.");

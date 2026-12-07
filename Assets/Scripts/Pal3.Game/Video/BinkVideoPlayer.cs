@@ -159,24 +159,38 @@ namespace Pal3.Game.Video
                     RecoverAudioAfterConfigurationChange();
                 }
 
+                // Use the same counter snapshot for recovery detection and clock advancement.
+                // A callback arriving later will be handled by the next Update.
+                long realFramesConsumed = _audioFilter != null ? _audioFilter.RealFramesConsumed : 0;
+                long underrunFrames = _audioFilter != null ? _audioFilter.UnderrunFrames : 0;
                 if (_player.HasAudio && _audioFilter != null && _clock.IsWallClockFallbackActive)
                 {
-                    if (_audioFilter.RealFramesConsumed > _clock.LastObservedRealFrames)
+                    bool resynchronized = false;
+                    if (realFramesConsumed > _clock.LastObservedRealFrames)
                     {
                         ResyncAudioBufferToClock(exitWallClockFallback: true);
+                        resynchronized = true;
                     }
                     else if (_outputSampleRate > 0 && _player.BufferedAudioSamples > _outputSampleRate * 2 * 2)
                     {
                         // Keep ring buffer trimmed to current video time during extended audio outages
                         // so newly decoded audio is not tail-dropped before the audio device recovers.
                         ResyncAudioBufferToClock(exitWallClockFallback: false);
+                        resynchronized = true;
+                    }
+
+                    if (resynchronized)
+                    {
+                        // Resynchronization rebinds the bridge and resets its counters.
+                        realFramesConsumed = _audioFilter.RealFramesConsumed;
+                        underrunFrames = _audioFilter.UnderrunFrames;
                     }
                 }
 
                 double elapsedSeconds = _clock.Advance(
                     Time.unscaledDeltaTime,
-                    _audioFilter != null ? _audioFilter.RealFramesConsumed : 0,
-                    _audioFilter != null ? _audioFilter.UnderrunFrames : 0,
+                    realFramesConsumed,
+                    underrunFrames,
                     _player.DroppedAudioFrames,
                     _player.BufferedAudioSamples > 0,
                     _player.IsEndOfStream);
