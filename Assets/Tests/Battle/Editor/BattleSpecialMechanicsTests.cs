@@ -8,6 +8,7 @@ namespace Pal3.BattleEditor.Tests
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Reflection;
     using Battle;
     using NUnit.Framework;
 
@@ -464,5 +465,386 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Events.Last().RandomState, Is.EqualTo(seedAfter));
             Assert.That(Actor(session, "A").States, Is.Empty);
         }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void StealDualRewardShowsActualMoneyAndItemNameWithoutDuplicateGrantOrRngChange(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            BattleAbilityData ability = Technique(variant, BattleSpecialHandler.Steal, value: 0);
+            var item = new BattleAbilityData { Id = 6201, Name = "止血草", IsItem = true, ItemType = 1 };
+            Learn(scenario.Participants[0], ability.Id);
+            BattleDefinitions definitions = Definitions(scenario, new[] { ability, item },
+                new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 });
+            var setup = new BattleSetup(scenario);
+            var session = new BattleSession(setup, new Catalog(), new ReadyRules(), definitions);
+            session.SetAutomatic(BattleSide.Enemy, false);
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            Steps(session);
+
+            Assert.That(session.Money, Is.EqualTo(42));
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(2));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ResourceChanged && entry.Resource == 10), Is.EqualTo(1));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ItemChanged && entry.AbilityId == 6201), Is.EqualTo(1));
+            Assert.That(session.Events.Last().RandomState, Is.EqualTo(3357800067u));
+            Assert.That(session.StageTasks.All(task => task.Kind == "ability"), Is.True);
+
+            BattleStageMessageSnapshot message = session.StageMessages.Single();
+            Assert.That(message.Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(message.AllowTrail, Is.True);
+            Assert.That(message.Text, Is.EqualTo("得到 42 文钱\n得到 止血草 2"));
+
+            // Replay at the same tick produces the exact same message, pool, and rewards.
+            BattleSession replay = BattleReplay.Play(setup, new Catalog(), session.Inputs, session.Tick, new ReadyRules(), definitions);
+            Assert.That(replay.StageMessages.Single().Text, Is.EqualTo(message.Text));
+            Assert.That(replay.Money, Is.EqualTo(42));
+            Assert.That(replay.Inventory.Single().Count, Is.EqualTo(2));
+
+            // After the ability task completes, the stage queue empties while steal feedback stays visible for 3.0s without re-granting.
+            for (int index = 0; index < 10; index++)
+                session.Step();
+            Assert.That(session.StageTasks, Is.Empty);
+            Assert.That(session.StageMessages.Single().Text, Is.EqualTo("得到 42 文钱\n得到 止血草 2"));
+
+            for (int index = 10; index < 150; index++)
+                session.Step();
+            Assert.That(session.StageMessages.Single().Text, Is.EqualTo("得到 42 文钱\n得到 止血草 2"));
+            Assert.That(session.Money, Is.EqualTo(42));
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(2));
+
+            session.Step();
+            Assert.That(session.StageMessages, Is.Empty);
+            Assert.That(session.StageMessageReferences, Is.Empty);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void AttackStealPassiveShowsResultMessageWithoutChangingRngOrGrantingTwice(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Seed = 494;
+            var glove = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 8130, Slot = 4, AttackStealPercent = 5 });
+            var item = new BattleAbilityData { Id = 6201, Name = "天仙玉露", IsItem = true, ItemType = 1 };
+            BattleSession session = Session(scenario, new[] { item },
+                new BattleActorData { InstanceId = "A", Identity = 0, Equipment = new[] { glove } },
+                new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 });
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Attack, "E")), Is.True);
+            Steps(session);
+
+            Assert.That(session.Money, Is.EqualTo(16));
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(6));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ResourceChanged && entry.Resource == 10), Is.EqualTo(1));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ItemChanged && entry.AbilityId == 6201), Is.EqualTo(1));
+            Assert.That(session.Events.Last().RandomState, Is.EqualTo(3346129948u));
+
+            BattleStageMessageSnapshot message = session.StageMessages.Single();
+            Assert.That(message.Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(message.Text, Is.EqualTo("得到 16 文钱\n得到 天仙玉露 6"));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void EmptyStealPoolShowsClearFailureMessageForSkillAndAttackPassive(string variant)
+        {
+            BattleScenario skillScenario = Scenario(variant);
+            BattleAbilityData ability = Technique(variant, BattleSpecialHandler.Steal, value: 0);
+            Learn(skillScenario.Participants[0], ability.Id);
+            BattleSession skillSession = Session(skillScenario, new[] { ability },
+                new BattleActorData { InstanceId = "E", StealableMoney = 0, StealableItemId = 0, StealableItemCount = 0 });
+
+            Assert.That(skillSession.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            Steps(skillSession);
+            Assert.That(skillSession.Events.Any(entry => entry.Kind == BattleEventKind.Miss), Is.True);
+            Assert.That(skillSession.StageMessages.Single().Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(skillSession.StageMessages.Single().Text, Is.EqualTo("未偷到任何物品"));
+            Assert.That(skillSession.Money, Is.Zero);
+            Assert.That(skillSession.Inventory, Is.Empty);
+
+            BattleScenario passiveScenario = Scenario(variant);
+            passiveScenario.Seed = 494;
+            var glove = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 8130, Slot = 4, AttackStealPercent = 5 });
+            BattleSession passiveSession = Session(passiveScenario, Array.Empty<BattleAbilityData>(),
+                new BattleActorData { InstanceId = "A", Identity = 0, Equipment = new[] { glove } },
+                new BattleActorData { InstanceId = "E", StealableMoney = 0, StealableItemId = 0, StealableItemCount = 0 });
+
+            Assert.That(passiveSession.Submit(new BattleCommand("A", BattleAction.Attack, "E")), Is.True);
+            Steps(passiveSession);
+            Assert.That(passiveSession.Events.Any(entry => entry.Kind == BattleEventKind.Miss), Is.True);
+            Assert.That(passiveSession.StageMessages.Single().Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(passiveSession.StageMessages.Single().Text, Is.EqualTo("未偷到任何物品"));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void StealFeedbackReportsActualIncreaseUnderInventoryAndMoneyCaps(string variant)
+        {
+            BattleAbilityData ability = Technique(variant, BattleSpecialHandler.Steal, value: 0);
+            var item = new BattleAbilityData { Id = 6201, Name = "止血草", IsItem = true, ItemType = 1 };
+
+            BattleSession RunSteal(int initialMoney, int initialItemCount, int stealMoney, int stealItemCount)
+            {
+                BattleScenario scenario = Scenario(variant);
+                scenario.Money = initialMoney;
+                if (initialItemCount > 0)
+                    scenario.Items.Add(new BattleItem { Id = 6201, Count = initialItemCount });
+                Learn(scenario.Participants[0], ability.Id);
+                BattleSession session = Session(scenario, new[] { ability, item },
+                    new BattleActorData
+                    {
+                        InstanceId = "E",
+                        StealableMoney = stealMoney,
+                        StealableItemId = stealItemCount > 0 ? 6201 : 0,
+                        StealableItemCount = stealItemCount
+                    });
+                Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+                Steps(session);
+                return session;
+            }
+
+            // Item already at 99 cap: actual increase is 0, must never falsely report obtaining it.
+            BattleSession fullItem = RunSteal(0, 99, 0, 7);
+            Assert.That(fullItem.Inventory.Single().Count, Is.EqualTo(99));
+            Assert.That(fullItem.StageMessages.Single().Text, Is.EqualTo("止血草已达上限，未获得"));
+            Assert.That(fullItem.StageMessages.Single().Text, Does.Not.Contain("得到"));
+
+            // Item at 98: requested 7, actual increase is 1.
+            BattleSession partialItem = RunSteal(0, 98, 0, 7);
+            Assert.That(partialItem.Inventory.Single().Count, Is.EqualTo(99));
+            Assert.That(partialItem.StageMessages.Single().Text, Is.EqualTo("得到 止血草 1（已达上限）"));
+
+            // Money already at int.MaxValue cap: actual increase is 0.
+            BattleSession fullMoney = RunSteal(int.MaxValue, 0, 100, 0);
+            Assert.That(fullMoney.Money, Is.EqualTo(int.MaxValue));
+            Assert.That(fullMoney.StageMessages.Single().Text, Is.EqualTo("金钱已达上限，未获得"));
+            Assert.That(fullMoney.StageMessages.Single().Text, Does.Not.Contain("得到"));
+
+            // Money at int.MaxValue - 5: requested 42, actual increase is 5.
+            BattleSession partialMoney = RunSteal(int.MaxValue - 5, 0, 100, 0);
+            Assert.That(partialMoney.Money, Is.EqualTo(int.MaxValue));
+            Assert.That(partialMoney.StageMessages.Single().Text, Is.EqualTo("得到 5 文钱（已达上限）"));
+
+            // Dual steal: money succeeds normally (42), item capped at 99 (0).
+            BattleSession moneyOkItemFull = RunSteal(0, 99, 100, 7);
+            Assert.That(moneyOkItemFull.Money, Is.EqualTo(42));
+            Assert.That(moneyOkItemFull.Inventory.Single().Count, Is.EqualTo(99));
+            Assert.That(moneyOkItemFull.StageMessages.Single().Text, Is.EqualTo("得到 42 文钱\n止血草已达上限，未获得"));
+
+            // Dual steal: both money and item capped at 0 actual gain.
+            BattleSession bothFull = RunSteal(int.MaxValue, 99, 100, 7);
+            Assert.That(bothFull.Money, Is.EqualTo(int.MaxValue));
+            Assert.That(bothFull.Inventory.Single().Count, Is.EqualTo(99));
+            Assert.That(bothFull.StageMessages.Single().Text, Is.EqualTo("金钱已达上限，未获得\n止血草已达上限，未获得"));
+            Assert.That(bothFull.StageMessages.Single().Text, Does.Not.Contain("得到"));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void StealFeedbackClearsImmediatelyOnSettlementAndAbortWithoutResidue(string variant)
+        {
+            BattleScenario lethalScenario = Scenario(variant);
+            lethalScenario.Participants[1].Vitals[0] = 10;
+            BattleAbilityData lethalSteal = Technique(variant, BattleSpecialHandler.Steal, value: -50);
+            var item = new BattleAbilityData { Id = 6201, Name = "止血草", IsItem = true, ItemType = 1 };
+            Learn(lethalScenario.Participants[0], lethalSteal.Id);
+            BattleSession lethalSession = Session(lethalScenario, new[] { lethalSteal, item },
+                new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 });
+
+            Assert.That(lethalSession.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            for (int index = 0; index < 200 && lethalSession.Status == BattleSessionStatus.Running; index++)
+                lethalSession.Step();
+            Assert.That(lethalSession.Status, Is.EqualTo(BattleSessionStatus.Completed));
+            Assert.That(lethalSession.StageMessages, Is.Empty);
+            Assert.That(lethalSession.StageMessageReferences, Is.Empty);
+
+            BattleScenario abortScenario = Scenario(variant);
+            BattleAbilityData steal = Technique(variant, BattleSpecialHandler.Steal, value: 0);
+            Learn(abortScenario.Participants[0], steal.Id);
+            BattleSession abortSession = Session(abortScenario, new[] { steal, item },
+                new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 });
+
+            Assert.That(abortSession.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            Steps(abortSession);
+            Assert.That(abortSession.StageMessages.Count, Is.EqualTo(1));
+            abortSession.Abort();
+            Assert.That(abortSession.StageMessages, Is.Empty);
+            Assert.That(abortSession.StageMessageReferences, Is.Empty);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void SameTickAoeAttackStealQueuesSuccessBeforeEmptyPoolWithoutDuplicateGrantOrRngChange(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            var glove = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 8130, Slot = 4, AttackStealPercent = 100 });
+            var item = new BattleAbilityData { Id = 6201, Name = "天仙玉露", IsItem = true, ItemType = 1 };
+            BattleDefinitions definitions = Definitions(scenario, new[] { item },
+                new BattleActorData { InstanceId = "A", Identity = 0, NormalAttackRange = BattleTargetRange.OpponentAll, Equipment = new[] { glove } },
+                new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 },
+                new BattleActorData { InstanceId = "E2", StealableMoney = 0, StealableItemId = 0, StealableItemCount = 0 });
+            var setup = new BattleSetup(scenario);
+            var session = new BattleSession(setup, new Catalog(), new ReadyRules(), definitions);
+            session.SetAutomatic(BattleSide.Ally, false);
+            session.SetAutomatic(BattleSide.Enemy, false);
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Attack, "E")), Is.True);
+            Steps(session);
+
+            // Both targets resolved steal on the exact same tick: E succeeded, E2 missed on an empty pool.
+            BattleEvent[] poolChanges = session.Events.Where(entry => entry.Kind == BattleEventKind.StealPoolChanged && entry.Target == "E").ToArray();
+            BattleEvent emptyMiss = session.Events.Single(entry => entry.Kind == BattleEventKind.Miss && entry.Target == "E2" &&
+                entry.Detail == "nothing remains in the independent stealable pool");
+            Assert.That(poolChanges, Is.Not.Empty);
+            Assert.That(poolChanges.All(entry => entry.Tick == emptyMiss.Tick), Is.True);
+
+            int stolenMoney = session.Money;
+            int stolenItemCount = session.Inventory.SingleOrDefault(entry => entry.Id == 6201)?.Count ?? 0;
+            Assert.That(stolenMoney > 0 || stolenItemCount > 0, Is.True);
+            string expectedSuccessText = string.Join("\n", new[]
+            {
+                stolenMoney > 0 ? $"得到 {stolenMoney} 文钱" : null,
+                stolenItemCount > 0 ? stolenItemCount == 1 ? "得到 天仙玉露" : $"得到 天仙玉露 {stolenItemCount}" : null
+            }.Where(line => line != null));
+
+            long stealTick = session.SimulationTick;
+            var random = (BattleRandom)typeof(BattleSession).GetField("_random", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            uint randomAfterSteal = random.State;
+            Assert.That(randomAfterSteal, Is.EqualTo(variant == "PAL3" ? 3750785579u : 1924036713u));
+            int moneyEventCount = session.Events.Count(entry => entry.Kind == BattleEventKind.ResourceChanged && entry.Resource == 10);
+            int itemEventCount = session.Events.Count(entry => entry.Kind == BattleEventKind.ItemChanged && entry.AbilityId == 6201);
+            int expectedPoolMoney = session.StealPools.Single(pool => pool.Actor == "E").Money;
+            int expectedPoolItems = session.StealPools.Single(pool => pool.Actor == "E").ItemCount;
+
+            // Target 1's reward must be displayed first (never overwritten by Target 2's empty-pool miss).
+            BattleStageMessageSnapshot firstMessage = session.StageMessages.Single();
+            Assert.That(firstMessage.Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(firstMessage.AllowTrail, Is.True);
+            Assert.That(firstMessage.Text, Is.EqualTo(expectedSuccessText));
+            long firstRefId = firstMessage.ReferenceId;
+            Assert.That(PendingResultStageMessageCount(session), Is.EqualTo(1));
+
+            // The two physical hit damage numbers activate on the next tick and consume their display offsets;
+            // capture the RNG baseline right after so we prove message expiry/queue promotion never consumes RNG.
+            session.Step();
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.NumberShown), Is.EqualTo(2));
+            uint randomAfterNumbers = random.State;
+
+            // First message stays visible across its full 3.0s window (150 simulation ticks).
+            for (int index = 1; index < 150; index++)
+                session.Step();
+            Assert.That(session.SimulationTick, Is.EqualTo(stealTick + 150));
+            Assert.That(session.StageMessages.Single().ReferenceId, Is.EqualTo(firstRefId));
+            Assert.That(session.StageMessages.Single().Text, Is.EqualTo(expectedSuccessText));
+            Assert.That(PendingResultStageMessageCount(session), Is.EqualTo(1));
+            Assert.That(random.State, Is.EqualTo(randomAfterNumbers));
+
+            // On the next tick (3.02s), the first expires and Target 2's empty-pool message starts its own 3.0s window.
+            session.Step();
+            Assert.That(session.SimulationTick, Is.EqualTo(stealTick + 151));
+            BattleStageMessageSnapshot secondMessage = session.StageMessages.Single();
+            Assert.That(secondMessage.Kind, Is.EqualTo(BattleStageMessageKind.ResultGetItem));
+            Assert.That(secondMessage.ReferenceId, Is.GreaterThan(firstRefId));
+            Assert.That(secondMessage.Text, Is.EqualTo("未偷到任何物品"));
+            Assert.That(PendingResultStageMessageCount(session), Is.Zero);
+            Assert.That(random.State, Is.EqualTo(randomAfterNumbers));
+            long secondRefId = secondMessage.ReferenceId;
+
+            for (int index = 0; index < 150; index++)
+                session.Step();
+            Assert.That(session.SimulationTick, Is.EqualTo(stealTick + 301));
+            Assert.That(session.StageMessages.Single().ReferenceId, Is.EqualTo(secondRefId));
+            Assert.That(session.StageMessages.Single().Text, Is.EqualTo("未偷到任何物品"));
+            Assert.That(random.State, Is.EqualTo(randomAfterNumbers));
+
+            // After Target 2's 3.0s window ends, both active and queued state are completely empty.
+            session.Step();
+            Assert.That(session.SimulationTick, Is.EqualTo(stealTick + 302));
+            Assert.That(session.StageMessages, Is.Empty);
+            Assert.That(session.StageMessageReferences, Is.Empty);
+            Assert.That(PendingResultStageMessageCount(session), Is.Zero);
+            Assert.That(ActiveStealStageMessageOwner(session), Is.Null);
+
+            // No duplicate reward grants, no pool drift, and zero RNG changes across queued playback.
+            Assert.That(session.Money, Is.EqualTo(stolenMoney));
+            Assert.That(session.Inventory.SingleOrDefault(entry => entry.Id == 6201)?.Count ?? 0, Is.EqualTo(stolenItemCount));
+            Assert.That(session.StealPools.Single(pool => pool.Actor == "E").Money, Is.EqualTo(expectedPoolMoney));
+            Assert.That(session.StealPools.Single(pool => pool.Actor == "E").ItemCount, Is.EqualTo(expectedPoolItems));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ResourceChanged && entry.Resource == 10), Is.EqualTo(moneyEventCount));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ItemChanged && entry.AbilityId == 6201), Is.EqualTo(itemEventCount));
+            Assert.That(random.State, Is.EqualTo(randomAfterNumbers));
+
+            // Replay reproduces the exact queued messages at each boundary tick.
+            BattleSession replayFirst = BattleReplay.Play(setup, new Catalog(), session.Inputs, stealTick, new ReadyRules(), definitions);
+            Assert.That(replayFirst.StageMessages.Single().Text, Is.EqualTo(expectedSuccessText));
+            BattleSession replaySecond = BattleReplay.Play(setup, new Catalog(), session.Inputs, stealTick + 151, new ReadyRules(), definitions);
+            Assert.That(replaySecond.StageMessages.Single().Text, Is.EqualTo("未偷到任何物品"));
+            BattleSession replayEnd = BattleReplay.Play(setup, new Catalog(), session.Inputs, stealTick + 302, new ReadyRules(), definitions);
+            Assert.That(replayEnd.StageMessages, Is.Empty);
+            Assert.That(replayEnd.Money, Is.EqualTo(stolenMoney));
+            Assert.That(replayEnd.Inventory.SingleOrDefault(entry => entry.Id == 6201)?.Count ?? 0, Is.EqualTo(stolenItemCount));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void SameTickAoeAttackStealClearsQueuedMessagesOnLethalSettlementAndAbort(string variant)
+        {
+            var glove = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 8130, Slot = 4, AttackStealPercent = 100 });
+            var item = new BattleAbilityData { Id = 6201, Name = "天仙玉露", IsItem = true, ItemType = 1 };
+
+            BattleSession CreateAoeSession(int enemyHp)
+            {
+                BattleScenario scenario = Scenario(variant);
+                scenario.Participants[1].Vitals[0] = enemyHp;
+                scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire, enemyHp));
+                BattleSession created = Session(scenario, new[] { item },
+                    new BattleActorData { InstanceId = "A", Identity = 0, NormalAttackRange = BattleTargetRange.OpponentAll, Equipment = new[] { glove } },
+                    new BattleActorData { InstanceId = "E", StealableMoney = 100, StealableItemId = 6201, StealableItemCount = 7 },
+                    new BattleActorData { InstanceId = "E2", StealableMoney = 0, StealableItemId = 0, StealableItemCount = 0 });
+                created.SetAutomatic(BattleSide.Ally, false);
+                created.SetAutomatic(BattleSide.Enemy, false);
+                return created;
+            }
+
+            // Lethal AoE attack queues 2 steal messages and immediately clears active + pending on settlement.
+            BattleSession lethalSession = CreateAoeSession(1);
+            Assert.That(lethalSession.Submit(new BattleCommand("A", BattleAction.Attack, "E")), Is.True);
+            Steps(lethalSession);
+            Assert.That(lethalSession.StageMessages.Count, Is.EqualTo(1));
+            Assert.That(PendingResultStageMessageCount(lethalSession), Is.EqualTo(1));
+            for (int index = 0; index < 200 && lethalSession.Status == BattleSessionStatus.Running; index++)
+                lethalSession.Step();
+            Assert.That(lethalSession.Status, Is.EqualTo(BattleSessionStatus.Completed));
+            Assert.That(lethalSession.StageMessages, Is.Empty);
+            Assert.That(lethalSession.StageMessageReferences, Is.Empty);
+            Assert.That(PendingResultStageMessageCount(lethalSession), Is.Zero);
+            Assert.That(ActiveStealStageMessageOwner(lethalSession), Is.Null);
+
+            // Abort while a second steal message is pending clears both active and queued entries immediately.
+            BattleSession abortSession = CreateAoeSession(500);
+            Assert.That(abortSession.Submit(new BattleCommand("A", BattleAction.Attack, "E")), Is.True);
+            Steps(abortSession);
+            Assert.That(abortSession.StageMessages.Count, Is.EqualTo(1));
+            Assert.That(PendingResultStageMessageCount(abortSession), Is.EqualTo(1));
+            abortSession.Abort();
+            Assert.That(abortSession.StageMessages, Is.Empty);
+            Assert.That(abortSession.StageMessageReferences, Is.Empty);
+            Assert.That(PendingResultStageMessageCount(abortSession), Is.Zero);
+            Assert.That(ActiveStealStageMessageOwner(abortSession), Is.Null);
+        }
+
+        private static int PendingResultStageMessageCount(BattleSession session)
+        {
+            var queue = (Queue<(BattleSide Side, string Text)>)typeof(BattleSession)
+                .GetField("_pendingResultStageMessages", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(session);
+            return queue.Count;
+        }
+
+        private static object ActiveStealStageMessageOwner(BattleSession session) =>
+            typeof(BattleSession)
+                .GetField("_stealStageMessageOwner", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(session);
     }
 }

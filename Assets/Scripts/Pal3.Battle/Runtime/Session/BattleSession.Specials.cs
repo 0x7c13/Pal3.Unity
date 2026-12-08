@@ -174,23 +174,26 @@ namespace Pal3.Battle
         {
             StealPool pool = _stealPools[target.Initial.InstanceId];
             int money = BattleSpecialRules.StealAmount(pool.Money, _random);
+            int actualMoney = 0;
             if (money > 0)
             {
                 ChangeStealPool(source, target, actionId, pool, true, money);
-                ChangeResource(source, 10, money, source, actionId, "stolen money");
+                actualMoney = ChangeResource(source, 10, money, source, actionId, "stolen money");
             }
             // Original dispatch draws money first, then independently draws an item quantity.
             int count = pool.ItemId > 0 ? BattleSpecialRules.StealAmount(pool.ItemCount, _random) : 0;
+            int actualCount = 0;
             if (count > 0)
             {
                 ChangeStealPool(source, target, actionId, pool, false, count);
                 PlaySound("wa006");
-                ChangeItem(pool.ItemId, count, source.Initial.InstanceId, "stolen item");
+                actualCount = ChangeItem(pool.ItemId, count, source.Initial.InstanceId, "stolen item");
             }
             if (money == 0 && count == 0)
                 Add(BattleEventKind.Miss, source.Initial.InstanceId, target.Initial.InstanceId, actionId, "nothing remains in the independent stealable pool");
             if (abilityId == 4101)
                 IncrementProgress(money > 0 || count > 0 ? 4 : 5);
+            ShowStealStageMessage(source.Initial.Side, money, actualMoney, pool.ItemId, count, actualCount);
         }
 
         private void ChangeStealPool(Actor source, Actor target, long actionId, StealPool pool, bool money, int amount)

@@ -108,65 +108,198 @@ namespace Pal3.Battle
         }
     }
 
+    public enum BattleStageMessageKind
+    {
+        TrickName,
+        ResultGetItem
+    }
+
     public sealed partial class BattleSession
     {
+        internal const float StealStageMessageDurationSeconds = 3f;
+
         private sealed class StageMessage
         {
             public BattleSide Side;
+            public BattleStageMessageKind Kind;
             public string Text, LanguageKey;
             public bool AllowTrail;
             public BattleStageHandle? Handle;
+            public long StartedTick;
+            public float? DurationSeconds;
             public long ReferenceId;
         }
 
         private readonly Dictionary<object, StageMessage> _stageMessageOwners = new();
         private readonly StageMessage[] _stageMessages = new StageMessage[2];
+        private readonly Queue<(BattleSide Side, string Text)> _pendingResultStageMessages = new();
+        private StageMessage _resultStageMessage;
         private readonly object _encounterStageMessage = new();
+        private object _stealStageMessageOwner;
         private bool _encounterStageMessageStarted, _encounterStageMessageFinished;
         private long _nextStageMessage;
 
         public IReadOnlyList<BattleStageMessageSnapshot> StageMessageReferences => Status == BattleSessionStatus.Running
-            ? Array.AsReadOnly(_stageMessageOwners.Values.Where(message => !message.Handle.HasValue || _stage.IsActive(message.Handle.Value))
+            ? Array.AsReadOnly(_stageMessageOwners.Values.Where(IsStageMessageActive)
                 .OrderBy(message => message.ReferenceId)
                 .Select(message => new BattleStageMessageSnapshot(message.Side, message.Text, message.LanguageKey,
-                    message.AllowTrail, 1, message.ReferenceId)).ToArray())
+                    message.AllowTrail, 1, message.ReferenceId, message.Kind)).ToArray())
             : Array.Empty<BattleStageMessageSnapshot>();
 
         // UIStaticCB keeps the last SetText even when that particular caller
         // hides: its window remains visible until all ShowWindow references end.
-        public IReadOnlyList<BattleStageMessageSnapshot> StageMessages => Status == BattleSessionStatus.Running
-            ? Array.AsReadOnly(_stageMessages.Where(message => message != null)
-                .Select(message => new BattleStageMessageSnapshot(message.Side, message.Text, message.LanguageKey,
-                    message.AllowTrail, _stageMessageOwners.Values.Count(owner => owner.Side == message.Side &&
-                        (!owner.Handle.HasValue || _stage.IsActive(owner.Handle.Value)))))
-                .Where(message => message.ReferenceCount > 0).ToArray())
-            : Array.Empty<BattleStageMessageSnapshot>();
+        // ResultGetItem owns an independent channel mirroring native m_pResultGetItem.
+        public IReadOnlyList<BattleStageMessageSnapshot> StageMessages
+        {
+            get
+            {
+                if (Status != BattleSessionStatus.Running)
+                    return Array.Empty<BattleStageMessageSnapshot>();
+                var list = new List<BattleStageMessageSnapshot>(3);
+                foreach (StageMessage message in _stageMessages)
+                {
+                    if (message == null)
+                        continue;
+                    int references = _stageMessageOwners.Values.Count(owner =>
+                        owner.Kind == BattleStageMessageKind.TrickName &&
+                        owner.Side == message.Side &&
+                        IsStageMessageActive(owner));
+                    if (references > 0)
+                        list.Add(new BattleStageMessageSnapshot(message.Side, message.Text, message.LanguageKey,
+                            message.AllowTrail, references, message.ReferenceId, message.Kind));
+                }
+                if (_resultStageMessage != null)
+                {
+                    int references = _stageMessageOwners.Values.Count(owner =>
+                        owner.Kind == BattleStageMessageKind.ResultGetItem &&
+                        IsStageMessageActive(owner));
+                    if (references > 0)
+                        list.Add(new BattleStageMessageSnapshot(_resultStageMessage.Side, _resultStageMessage.Text,
+                            _resultStageMessage.LanguageKey, _resultStageMessage.AllowTrail, references,
+                            _resultStageMessage.ReferenceId, _resultStageMessage.Kind));
+                }
+                return Array.AsReadOnly(list.ToArray());
+            }
+        }
+
+        private bool IsStageMessageActive(StageMessage message) =>
+            (!message.Handle.HasValue || _stage.IsActive(message.Handle.Value)) &&
+            (!message.DurationSeconds.HasValue ||
+                (SimulationTick - message.StartedTick) * BattleStageScheduler.StepSeconds <= message.DurationSeconds.Value);
 
         private void ShowStageMessage(object owner, BattleSide side, string text = null, string languageKey = null,
-            bool allowTrail = false, BattleStageHandle? handle = null)
+            bool allowTrail = false, BattleStageHandle? handle = null,
+            BattleStageMessageKind kind = BattleStageMessageKind.TrickName, float? durationSeconds = null)
         {
             if (_stageMessageOwners.ContainsKey(owner))
                 return;
             var message = new StageMessage
             {
                 Side = side,
+                Kind = kind,
                 Text = text,
                 LanguageKey = languageKey,
                 AllowTrail = allowTrail,
                 Handle = handle,
+                StartedTick = SimulationTick,
+                DurationSeconds = durationSeconds,
                 ReferenceId = checked(++_nextStageMessage)
             };
             _stageMessageOwners.Add(owner, message);
-            _stageMessages[(int)side] = message;
+            if (kind == BattleStageMessageKind.ResultGetItem)
+                _resultStageMessage = message;
+            else
+                _stageMessages[(int)side] = message;
         }
 
-        private void HideStageMessage(object owner) => _stageMessageOwners.Remove(owner);
+        private void HideStageMessage(object owner)
+        {
+            if (owner == null || !_stageMessageOwners.Remove(owner, out StageMessage removed))
+                return;
+            if (ReferenceEquals(owner, _stealStageMessageOwner))
+                _stealStageMessageOwner = null;
+            if (removed.Kind == BattleStageMessageKind.ResultGetItem && ReferenceEquals(_resultStageMessage, removed))
+                _resultStageMessage = _stageMessageOwners.Values
+                    .Where(message => message.Kind == BattleStageMessageKind.ResultGetItem && IsStageMessageActive(message))
+                    .OrderBy(message => message.ReferenceId)
+                    .LastOrDefault();
+        }
+
+        private void ShowStealStageMessage(BattleSide side, int stolenMoney, int actualMoney, int itemId, int stolenCount, int actualCount)
+        {
+            if (Status != BattleSessionStatus.Running || _ending)
+                return;
+
+            string itemName = null;
+            if (stolenCount > 0)
+            {
+                itemName = itemId > 0 && Definitions?.Items.TryGetValue(itemId, out BattleAbilityDefinition item) == true &&
+                    !string.IsNullOrWhiteSpace(item.Name)
+                    ? item.Name
+                    : $"物品 {itemId}";
+            }
+
+            string text = FormatStealStageMessage(stolenMoney, actualMoney, itemName, stolenCount, actualCount);
+            _pendingResultStageMessages.Enqueue((side, text));
+            AdvanceResultStageMessageQueue();
+        }
+
+        private void AdvanceResultStageMessageQueue()
+        {
+            if (Status != BattleSessionStatus.Running || _ending)
+                return;
+            if (_stealStageMessageOwner != null)
+            {
+                if (_stageMessageOwners.TryGetValue(_stealStageMessageOwner, out StageMessage active) &&
+                    IsStageMessageActive(active))
+                    return;
+                HideStageMessage(_stealStageMessageOwner);
+                _stealStageMessageOwner = null;
+            }
+            if (_pendingResultStageMessages.Count == 0)
+                return;
+            (BattleSide side, string text) = _pendingResultStageMessages.Dequeue();
+            _stealStageMessageOwner = new object();
+            ShowStageMessage(_stealStageMessageOwner, side, text, allowTrail: true,
+                kind: BattleStageMessageKind.ResultGetItem, durationSeconds: StealStageMessageDurationSeconds);
+        }
+
+        internal static string FormatStealStageMessage(int stolenMoney, int actualMoney, string itemName, int stolenCount, int actualCount)
+        {
+            string moneyLine = null;
+            if (stolenMoney > 0)
+            {
+                moneyLine = actualMoney <= 0
+                    ? "金钱已达上限，未获得"
+                    : actualMoney < stolenMoney
+                        ? $"得到 {actualMoney} 文钱（已达上限）"
+                        : $"得到 {actualMoney} 文钱";
+            }
+
+            string itemLine = null;
+            if (stolenCount > 0)
+            {
+                string displayName = string.IsNullOrWhiteSpace(itemName) ? "物品" : itemName;
+                itemLine = actualCount <= 0
+                    ? $"{displayName}已达上限，未获得"
+                    : actualCount < stolenCount
+                        ? $"得到 {displayName} {actualCount}（已达上限）"
+                        : actualCount == 1
+                            ? $"得到 {displayName}"
+                            : $"得到 {displayName} {actualCount}";
+            }
+
+            if (moneyLine != null && itemLine != null)
+                return moneyLine + "\n" + itemLine;
+            return moneyLine ?? itemLine ?? "未偷到任何物品";
+        }
 
         private void UpdateEncounterStageFeedback()
         {
-            foreach (object owner in _stageMessageOwners.Where(pair => pair.Value.Handle.HasValue &&
-                !_stage.IsActive(pair.Value.Handle.Value)).Select(pair => pair.Key).ToArray())
+            foreach (object owner in _stageMessageOwners.Where(pair => !IsStageMessageActive(pair.Value))
+                .Select(pair => pair.Key).ToArray())
                 HideStageMessage(owner);
+            AdvanceResultStageMessageQueue();
             if (_encounterStageMessageFinished || _scenario.Encounter == BattleEncounter.Normal)
                 return;
             if (!_encounterStageMessageStarted)
@@ -187,6 +320,9 @@ namespace Pal3.Battle
         {
             _stageMessageOwners.Clear();
             Array.Clear(_stageMessages, 0, _stageMessages.Length);
+            _pendingResultStageMessages.Clear();
+            _resultStageMessage = null;
+            _stealStageMessageOwner = null;
         }
 
         // These are captured views of already-advanced tasks. Inspection never
@@ -262,7 +398,13 @@ namespace Pal3.Battle
             get;
         }
 
-        internal BattleStageMessageSnapshot(BattleSide side, string text, string languageKey, bool allowTrail, int references, long referenceId = 0)
+        public BattleStageMessageKind Kind
+        {
+            get;
+        }
+
+        internal BattleStageMessageSnapshot(BattleSide side, string text, string languageKey, bool allowTrail, int references,
+            long referenceId = 0, BattleStageMessageKind kind = BattleStageMessageKind.TrickName)
         {
             Side = side;
             Text = text;
@@ -270,6 +412,7 @@ namespace Pal3.Battle
             AllowTrail = allowTrail;
             ReferenceCount = references;
             ReferenceId = referenceId;
+            Kind = kind;
         }
     }
 }
