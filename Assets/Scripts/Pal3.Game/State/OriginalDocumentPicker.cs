@@ -20,6 +20,7 @@ namespace Pal3.Game.State
         Unlocks = 1,
         Completion = 2,
         SaveFolder = 3,
+        GameDataFolder = 4,
     }
 
     internal enum OriginalDocumentStatus
@@ -296,6 +297,135 @@ namespace Pal3.Game.State
             }
             _ = read.ContinueWith(_ => _request.Dispose(), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    internal sealed class GameDataFolderImportOutcome
+    {
+        internal string InstalledPath
+        {
+            get;
+        }
+
+        internal Exception Error
+        {
+            get;
+        }
+
+        internal GameDataFolderImportOutcome(string installedPath, Exception error = null)
+        {
+            InstalledPath = installedPath;
+            Error = error;
+        }
+    }
+
+    // Holds the native staging lease until the off-main-thread import/validation worker stops.
+    // Disposing cancels cooperative copy work immediately without deleting staged files under an active reader.
+    internal sealed class GameDataFolderSession : IDisposable
+    {
+        private readonly IOriginalDocumentRequest _request;
+        private readonly Func<string, CancellationToken, string> _importer;
+        private readonly CancellationTokenSource _cancellation = new();
+        private OriginalDocumentSelection _selection;
+        private Task<GameDataFolderImportOutcome> _importTask;
+        private int _disposed;
+
+        internal GameDataFolderSession(
+            IOriginalDocumentRequest request,
+            Func<string, CancellationToken, string> importer)
+        {
+            _request = request ?? throw new ArgumentNullException(nameof(request));
+            _importer = importer ?? throw new ArgumentNullException(nameof(importer));
+        }
+
+        internal OriginalDocumentSelection Poll()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return new OriginalDocumentSelection(OriginalDocumentStatus.Cancelled);
+            }
+
+            if (_selection != null)
+            {
+                return _selection;
+            }
+
+            OriginalDocumentSelection result = _request.Poll();
+            if (result == null || !Enum.IsDefined(typeof(OriginalDocumentStatus), result.Status))
+            {
+                result = new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Invalid document-picker response.");
+            }
+
+            if (result.Status != OriginalDocumentStatus.Pending)
+            {
+                _selection = new OriginalDocumentSelection(result.Status, result.Paths, result.Error);
+            }
+
+            return _selection ?? result;
+        }
+
+        internal Task<GameDataFolderImportOutcome> StartImport()
+        {
+            if (Volatile.Read(ref _disposed) != 0 ||
+                _selection?.Status != OriginalDocumentStatus.Selected ||
+                _importTask != null)
+            {
+                throw new InvalidOperationException("A game data folder selection may be imported only once by its live owner.");
+            }
+
+            string[] paths = _selection.Paths;
+            if (paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]))
+            {
+                throw new InvalidDataException("请选择原始游戏数据文件夹根目录。");
+            }
+
+            string stagedPath = paths[0];
+            CancellationToken token = _cancellation.Token;
+            _importTask = Task.Run(() =>
+            {
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    string installedPath = _importer(stagedPath, token);
+                    return new GameDataFolderImportOutcome(installedPath);
+                }
+                catch (Exception exception)
+                {
+                    return new GameDataFolderImportOutcome(null, exception);
+                }
+            });
+            return _importTask;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                _cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore concurrent disposal.
+            }
+
+            Task<GameDataFolderImportOutcome> task = _importTask;
+            if (task == null || task.IsCompleted)
+            {
+                _request.Dispose();
+                _cancellation.Dispose();
+                return;
+            }
+
+            _ = task.ContinueWith(_ =>
+            {
+                _request.Dispose();
+                _cancellation.Dispose();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 }

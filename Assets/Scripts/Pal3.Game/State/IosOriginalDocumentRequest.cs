@@ -24,6 +24,15 @@ namespace Pal3.Game.State
             return null;
 #endif
         }
+
+        internal static Func<OriginalDocumentKind, IOriginalDocumentRequest> CreateGameDataFolderFactory()
+        {
+#if !UNITY_EDITOR && UNITY_IOS
+            return IosOriginalDocumentRequest.Open;
+#else
+            return null;
+#endif
+        }
     }
 
 #if !UNITY_EDITOR && UNITY_IOS

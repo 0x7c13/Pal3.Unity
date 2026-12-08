@@ -12,6 +12,7 @@ namespace Pal3.Game.Settings
     using System.Reflection;
     using System.Text;
     using Constants;
+    using Core.Contract.Constants;
     using Core.Utilities;
     using Engine.Logging;
     using Engine.Utilities;
@@ -20,18 +21,72 @@ namespace Pal3.Game.Settings
 
     public sealed class GameSettings : SettingsBase, IDisposable
     {
+        internal const string PersistentPathPrefix = "persistent://";
+
         public event Action<string> OnGameSettingsChanged;
+
+        private readonly string _streamingAssetsPath;
+        private readonly string _persistentDataPath;
+        private readonly RuntimePlatform _platform;
+        private readonly string _executableDirectory;
 
         internal State.GlobalProgress Progress
         {
             get;
         }
 
-        public GameSettings(ITransactionalKeyValueStore settingsStore) : base(settingsStore)
+        public string EffectiveGameDataFolderPath
         {
-            Progress = new State.GlobalProgress(settingsStore);
-            InitDefaultSettings();
+            get;
+            private set;
+        } = string.Empty;
 
+        internal string StreamingAssetsGameDataFolderPath => CombineGameVariantPath(_streamingAssetsPath);
+
+        internal string PersistentGameDataFolderPath => CombineGameVariantPath(_persistentDataPath);
+
+        internal string PersistentDataRoot => _persistentDataPath;
+
+        public GameSettings(ITransactionalKeyValueStore settingsStore)
+            : this(
+                settingsStore,
+                Application.streamingAssetsPath,
+                Application.persistentDataPath,
+                Application.platform,
+                ResolveExecutableDirectory(Application.platform, Application.dataPath),
+                registerDebugCommands: true)
+        {
+        }
+
+        internal GameSettings(
+            ITransactionalKeyValueStore settingsStore,
+            string streamingAssetsPath,
+            string persistentDataPath,
+            RuntimePlatform platform,
+            string executableDirectory = null,
+            bool registerDebugCommands = false) : base(settingsStore)
+        {
+            _streamingAssetsPath = streamingAssetsPath ?? string.Empty;
+            _persistentDataPath = persistentDataPath ?? string.Empty;
+            _platform = platform;
+            _executableDirectory = executableDirectory ?? string.Empty;
+
+            Progress = new State.GlobalProgress(settingsStore);
+            if (registerDebugCommands)
+            {
+                InitDefaultSettings();
+            }
+
+            if (registerDebugCommands)
+            {
+                RegisterDebugCommands();
+            }
+
+            PropertyChanged += OnPropertyChanged;
+        }
+
+        private void RegisterDebugCommands()
+        {
             DebugLogConsole.AddCommand<int>("Settings.VSyncCount",
                 "设置垂直同步设定（0：关闭，1：开启，2: 开启（每2帧刷新）)", _ => VSyncCount = _);
             DebugLogConsole.AddCommand<int>("Settings.AntiAliasing",
@@ -51,7 +106,18 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<bool>("Settings.IsTurnBasedCombatEnabled",
                 "设置回合制战斗开启关闭设定（true：开启，false：关闭）", _ => IsTurnBasedCombatEnabled = _);
             DebugLogConsole.AddCommand<string>("Settings.GameDataFolderPath",
-                "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = _);
+                "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = NormalizeDirectoryPath(_));
+            DebugLogConsole.AddCommand<string>("Settings.PreferredGameDataFolderPath",
+                "设置下次启动优先使用的游戏数据文件夹路径", path =>
+                {
+                    bool saved = string.IsNullOrWhiteSpace(path)
+                        ? TryClearAndSavePreferredGameDataFolderPath(out Exception error)
+                        : TrySetAndSavePreferredGameDataFolderPath(path, out error);
+                    if (!saved)
+                    {
+                        EngineLogger.LogWarning($"Settings.PreferredGameDataFolderPath 保存失败：{error?.GetBaseException().Message}");
+                    }
+                });
 
             DebugLogConsole.AddCommand<bool>("Settings.ToonRendering",
                 "设置卡通画风与实时光影，重启后生效", enabled =>
@@ -94,8 +160,6 @@ namespace Pal3.Game.Settings
                 "重置所有设置", ResetSettings);
             DebugLogConsole.AddCommand("Settings.Print",
                 "打印所有设置", PrintCurrentSettings);
-
-            PropertyChanged += OnPropertyChanged;
         }
 
         private void RegisterVisualOption(string name, string label, Action<bool> apply)
@@ -255,7 +319,20 @@ namespace Pal3.Game.Settings
 
             if (SettingsStore.TryGet(nameof(GameDataFolderPath), out string gameDataFolderPath))
             {
-                GameDataFolderPath = gameDataFolderPath;
+                GameDataFolderPath = DecodeGameDataFolderPath(gameDataFolderPath);
+            }
+            else
+            {
+                GameDataFolderPath = string.Empty;
+            }
+
+            if (SettingsStore.TryGet(PreferredGameDataFolderPathKey, out string preferredGameDataFolderPath))
+            {
+                PreferredGameDataFolderPath = DecodeGameDataFolderPath(preferredGameDataFolderPath);
+            }
+            else
+            {
+                PreferredGameDataFolderPath = string.Empty;
             }
 
             EngineLogger.Log($"Settings initialized");
@@ -264,36 +341,439 @@ namespace Pal3.Game.Settings
 
         public IEnumerable<string> GetGameDataFolderSearchLocations()
         {
-            // Use game data folder path if it is not empty
-            // GameDataFolderPath is either set by the user or the last
-            // successfully loaded game data folder path
-            if (!string.IsNullOrEmpty(GameDataFolderPath))
-            {
-                yield return GameDataFolderPath;
-            }
+            var seen = new HashSet<string>(PathComparer);
 
-            // Try current executable directory on Windows and Linux
-            if (Application.platform == RuntimePlatform.WindowsPlayer ||
-                Application.platform == RuntimePlatform.LinuxPlayer)
+            // Explicit user override always takes precedence over last-known and embedded data
+            // on all platforms (including iOS overriding StreamingAssets).
+            if (!string.IsNullOrEmpty(PreferredGameDataFolderPath))
             {
-                DirectoryInfo directoryInfo = new DirectoryInfo(Application.dataPath).Parent;
-                if (directoryInfo != null)
+                string preferred = NormalizeDirectoryPath(PreferredGameDataFolderPath);
+                if (!string.IsNullOrEmpty(preferred) && seen.Add(TrimDirectorySeparators(preferred)))
                 {
-                    yield return directoryInfo.FullName + Path.DirectorySeparatorChar;
+                    yield return preferred;
                 }
             }
 
-            // Streaming assets path
-            yield return Application.streamingAssetsPath +
-                         Path.DirectorySeparatorChar +
-                         GameConstants.AppName +
-                         Path.DirectorySeparatorChar;
+            // Last explicit/compatible root (e.g. initial desktop pick, legacy 0.82 setting,
+            // console override, or test PlayerPrefs override).
+            if (!string.IsNullOrEmpty(GameDataFolderPath))
+            {
+                string saved = NormalizeDirectoryPath(GameDataFolderPath);
+                if (!string.IsNullOrEmpty(saved) && seen.Add(TrimDirectorySeparators(saved)))
+                {
+                    yield return saved;
+                }
+            }
 
-            // Persistent data path
-            yield return Application.persistentDataPath +
-                         Path.DirectorySeparatorChar +
-                         GameConstants.AppName +
-                         Path.DirectorySeparatorChar;
+            foreach (string location in GetAutomaticGameDataFolderSearchLocations())
+            {
+                if (seen.Add(TrimDirectorySeparators(location)))
+                {
+                    yield return location;
+                }
+            }
+        }
+
+        internal IEnumerable<string> GetAutomaticGameDataFolderSearchLocations()
+        {
+            var seen = new HashSet<string>(PathComparer);
+
+            // Try current executable directory on Windows and Linux
+            if ((_platform == RuntimePlatform.WindowsPlayer ||
+                 _platform == RuntimePlatform.LinuxPlayer) &&
+                !string.IsNullOrEmpty(_executableDirectory))
+            {
+                string executablePath = NormalizeDirectoryPath(_executableDirectory);
+                if (!string.IsNullOrEmpty(executablePath) && seen.Add(TrimDirectorySeparators(executablePath)))
+                {
+                    yield return executablePath;
+                }
+            }
+
+            // Streaming assets path (embedded game data)
+            string streamingPath = StreamingAssetsGameDataFolderPath;
+            if (!string.IsNullOrEmpty(streamingPath) && seen.Add(TrimDirectorySeparators(streamingPath)))
+            {
+                yield return streamingPath;
+            }
+
+            // Persistent data path (default local copy)
+            string persistentPath = PersistentGameDataFolderPath;
+            if (!string.IsNullOrEmpty(persistentPath) && seen.Add(TrimDirectorySeparators(persistentPath)))
+            {
+                yield return persistentPath;
+            }
+        }
+
+        internal void SetPreferredGameDataFolderPath(string path)
+        {
+            PreferredGameDataFolderPath = NormalizeDirectoryPath(path);
+        }
+
+        internal void ClearPreferredGameDataFolderPath()
+        {
+            PreferredGameDataFolderPath = string.Empty;
+            GameDataFolderPath = string.Empty;
+        }
+
+        internal bool TrySetAndSavePreferredGameDataFolderPath(string path, out Exception error)
+        {
+            error = null;
+            string normalized = NormalizeDirectoryPath(path);
+            string previousPreferred = PreferredGameDataFolderPath;
+            string previousSaved = GameDataFolderPath;
+            bool snapshotCaptured = false;
+            bool hadRawPreferred = false;
+            string previousRawPreferred = null;
+
+            try
+            {
+                hadRawPreferred = SettingsStore.TryGet(PreferredGameDataFolderPathKey, out previousRawPreferred);
+                snapshotCaptured = true;
+
+                if (string.IsNullOrEmpty(normalized))
+                {
+                    SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
+                }
+                else
+                {
+                    SettingsStore.Set(PreferredGameDataFolderPathKey, EncodeGameDataFolderPath(normalized));
+                }
+
+                SaveSettings();
+                RestoreGameDataFolderPathFields(normalized, previousSaved);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+                if (snapshotCaptured)
+                {
+                    TryRestoreRawStoreKey(PreferredGameDataFolderPathKey, hadRawPreferred, previousRawPreferred);
+                }
+
+                RestoreGameDataFolderPathFields(previousPreferred, previousSaved);
+                return false;
+            }
+        }
+
+        internal bool TryClearAndSavePreferredGameDataFolderPath(out Exception error)
+        {
+            error = null;
+            string previousPreferred = PreferredGameDataFolderPath;
+            string previousSaved = GameDataFolderPath;
+            bool snapshotCaptured = false;
+            bool hadRawPreferred = false;
+            string previousRawPreferred = null;
+            bool hadRawSaved = false;
+            string previousRawSaved = null;
+
+            try
+            {
+                hadRawPreferred = SettingsStore.TryGet(PreferredGameDataFolderPathKey, out previousRawPreferred);
+                hadRawSaved = SettingsStore.TryGet(nameof(GameDataFolderPath), out previousRawSaved);
+                snapshotCaptured = true;
+
+                SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
+                SettingsStore.DeleteKey(nameof(GameDataFolderPath));
+                SaveSettings();
+                RestoreGameDataFolderPathFields(string.Empty, string.Empty);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+                if (snapshotCaptured)
+                {
+                    TryRestoreRawStoreKey(PreferredGameDataFolderPathKey, hadRawPreferred, previousRawPreferred);
+                    TryRestoreRawStoreKey(nameof(GameDataFolderPath), hadRawSaved, previousRawSaved);
+                }
+
+                RestoreGameDataFolderPathFields(previousPreferred, previousSaved);
+                return false;
+            }
+        }
+
+        private void TryRestoreRawStoreKey(string key, bool hadValue, string previousValue)
+        {
+            try
+            {
+                if (hadValue)
+                {
+                    SettingsStore.Set(key, previousValue);
+                }
+                else
+                {
+                    SettingsStore.DeleteKey(key);
+                }
+            }
+            catch (Exception rollbackError)
+            {
+                EngineLogger.LogWarning($"Unable to roll back settings key '{key}': {rollbackError.Message}");
+            }
+        }
+
+        internal void RecordLoadedGameDataFolderPath(string loadedPath, bool fromExplicitUserSelection = false)
+        {
+            string normalized = NormalizeDirectoryPath(loadedPath);
+            EffectiveGameDataFolderPath = normalized;
+
+            // Never overwrite PreferredGameDataFolderPath during startup or fallback.
+            // Only persist GameDataFolderPath for non-automatic roots (initial user pick,
+            // legacy custom root, or a successfully loaded preferred override).
+            if (string.IsNullOrEmpty(normalized) || IsAutomaticSearchLocation(normalized))
+            {
+                return;
+            }
+
+            if (fromExplicitUserSelection ||
+                string.IsNullOrEmpty(PreferredGameDataFolderPath) ||
+                AreSameDirectoryPath(normalized, PreferredGameDataFolderPath))
+            {
+                GameDataFolderPath = normalized;
+            }
+        }
+
+        internal bool IsAutomaticSearchLocation(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            foreach (string location in GetAutomaticGameDataFolderSearchLocations())
+            {
+                if (AreSameDirectoryPath(path, location))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal bool IsEmbeddedGameDataLocation(string path)
+        {
+            return !string.IsNullOrWhiteSpace(path) &&
+                   !string.IsNullOrEmpty(StreamingAssetsGameDataFolderPath) &&
+                   AreSameDirectoryPath(path, StreamingAssetsGameDataFolderPath);
+        }
+
+        internal bool HasEmbeddedGameData()
+        {
+            string embedded = StreamingAssetsGameDataFolderPath;
+            return !string.IsNullOrEmpty(embedded) &&
+                   File.Exists(Path.Combine(embedded, FileConstants.BaseDataCpkFileRelativePath));
+        }
+
+        internal string GetExpectedAutomaticGameDataFolderPath()
+        {
+            foreach (string location in GetAutomaticGameDataFolderSearchLocations())
+            {
+                if (File.Exists(Path.Combine(location, FileConstants.BaseDataCpkFileRelativePath)))
+                {
+                    return location;
+                }
+            }
+
+            return string.Empty;
+        }
+
+        internal bool HasAutomaticGameDataCandidate()
+        {
+            return !string.IsNullOrEmpty(GetExpectedAutomaticGameDataFolderPath());
+        }
+
+        internal bool HasPendingGameDataFolderChange()
+        {
+            if (string.IsNullOrEmpty(EffectiveGameDataFolderPath))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(PreferredGameDataFolderPath))
+            {
+                return !AreSameDirectoryPath(PreferredGameDataFolderPath, EffectiveGameDataFolderPath);
+            }
+
+            if (!string.IsNullOrEmpty(GameDataFolderPath))
+            {
+                return !AreSameDirectoryPath(GameDataFolderPath, EffectiveGameDataFolderPath);
+            }
+
+            string expectedAutomatic = GetExpectedAutomaticGameDataFolderPath();
+            if (!string.IsNullOrEmpty(expectedAutomatic))
+            {
+                return !AreSameDirectoryPath(expectedAutomatic, EffectiveGameDataFolderPath);
+            }
+
+            return !IsAutomaticSearchLocation(EffectiveGameDataFolderPath);
+        }
+
+        internal bool CanResetGameDataFolderToAutomatic()
+        {
+            return !string.IsNullOrEmpty(PreferredGameDataFolderPath) ||
+                   (!string.IsNullOrEmpty(GameDataFolderPath) && HasAutomaticGameDataCandidate());
+        }
+
+        internal bool AreSameDirectoryPath(string left, string right)
+        {
+            if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+            {
+                return false;
+            }
+
+            string normalizedLeft = TrimDirectorySeparators(NormalizeDirectoryPath(left));
+            string normalizedRight = TrimDirectorySeparators(NormalizeDirectoryPath(right));
+            return string.Equals(normalizedLeft, normalizedRight, PathComparison);
+        }
+
+        internal override string EncodeGameDataFolderPath(string path)
+        {
+            string normalized = NormalizeDirectoryPath(path);
+            if (string.IsNullOrEmpty(normalized))
+            {
+                return string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(_persistentDataPath))
+            {
+                return normalized;
+            }
+
+            string persistentPrefix = NormalizeDirectoryPath(_persistentDataPath);
+            string trimmedPath = TrimDirectorySeparators(normalized);
+            string trimmedPersistent = TrimDirectorySeparators(persistentPrefix);
+            if (trimmedPath.Length > trimmedPersistent.Length &&
+                trimmedPath.StartsWith(persistentPrefix, PathComparison))
+            {
+                string relative = trimmedPath.Substring(persistentPrefix.Length)
+                    .Replace(Path.DirectorySeparatorChar, '/')
+                    .Replace(Path.AltDirectorySeparatorChar, '/')
+                    .Trim('/');
+                if (!string.IsNullOrEmpty(relative))
+                {
+                    return PersistentPathPrefix + relative;
+                }
+            }
+
+            return normalized;
+        }
+
+        internal string DecodeGameDataFolderPath(string storedPath)
+        {
+            if (string.IsNullOrWhiteSpace(storedPath))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = storedPath.Trim();
+            if (!trimmed.StartsWith(PersistentPathPrefix, StringComparison.Ordinal))
+            {
+                return NormalizeDirectoryPath(trimmed);
+            }
+
+            if (string.IsNullOrWhiteSpace(_persistentDataPath))
+            {
+                return string.Empty;
+            }
+
+            string relative = trimmed.Substring(PersistentPathPrefix.Length).Trim('/');
+            if (string.IsNullOrEmpty(relative) || relative.Contains('\\') || relative.Contains(':'))
+            {
+                return string.Empty;
+            }
+
+            string[] segments = relative.Split('/');
+            foreach (string segment in segments)
+            {
+                if (string.IsNullOrEmpty(segment) || segment == "." || segment == "..")
+                {
+                    return string.Empty;
+                }
+            }
+
+            try
+            {
+                string persistentPrefix = NormalizeDirectoryPath(_persistentDataPath);
+                string combined = Path.GetFullPath(Path.Combine(persistentPrefix, Path.Combine(segments)));
+                string normalizedCombined = NormalizeDirectoryPath(combined);
+                if (!TrimDirectorySeparators(normalizedCombined).StartsWith(persistentPrefix, PathComparison))
+                {
+                    return string.Empty;
+                }
+
+                return normalizedCombined;
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return string.Empty;
+            }
+        }
+
+        internal static string NormalizeDirectoryPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = path.Trim();
+            try
+            {
+                trimmed = Path.GetFullPath(trimmed);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Preserve original string if it cannot be canonicalized.
+            }
+
+            return trimmed.EndsWith(Path.DirectorySeparatorChar)
+                ? trimmed
+                : trimmed + Path.DirectorySeparatorChar;
+        }
+
+        internal static string TrimDirectorySeparators(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.IsNullOrEmpty(trimmed) ? path : trimmed;
+        }
+
+        private StringComparison PathComparison =>
+            _platform is RuntimePlatform.WindowsPlayer or RuntimePlatform.WindowsEditor or RuntimePlatform.OSXPlayer or RuntimePlatform.OSXEditor
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+        private StringComparer PathComparer =>
+            PathComparison == StringComparison.OrdinalIgnoreCase
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+
+        private string CombineGameVariantPath(string root)
+        {
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return string.Empty;
+            }
+
+            return NormalizeDirectoryPath(Path.Combine(root, GameConstants.AppName));
+        }
+
+        private static string ResolveExecutableDirectory(RuntimePlatform platform, string dataPath)
+        {
+            if ((platform != RuntimePlatform.WindowsPlayer && platform != RuntimePlatform.LinuxPlayer) ||
+                string.IsNullOrWhiteSpace(dataPath))
+            {
+                return string.Empty;
+            }
+
+            DirectoryInfo directoryInfo = new DirectoryInfo(dataPath).Parent;
+            return directoryInfo != null ? directoryInfo.FullName : string.Empty;
         }
 
         public void SaveSettings()
@@ -312,6 +792,7 @@ namespace Pal3.Game.Settings
             SettingsStore.DeleteKey(NightFireBoostSettingsKey);
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
+            SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
 
             // Re-initialize settings
             InitOrLoadSettings();

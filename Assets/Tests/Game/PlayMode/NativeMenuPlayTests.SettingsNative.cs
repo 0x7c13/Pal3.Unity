@@ -366,6 +366,12 @@ namespace Pal3.Game.Tests
 
         private static IEnumerator CaptureSettingsNativeFrame(Vector2Int size, string name)
         {
+            if (Application.isBatchMode)
+            {
+                Capture(View(), name);
+                yield break;
+            }
+
 #if UNITY_EDITOR
             while (UnityEditor.ShaderUtil.anythingCompiling)
                 yield return null;

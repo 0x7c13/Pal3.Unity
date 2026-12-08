@@ -46,6 +46,7 @@ namespace Pal3.Game.Dev
             _cancelOriginalDocuments?.Invoke();
             _originalDocumentCancelButton = null;
             _originalImportSourcePage = null;
+            _gameDataLocationPage = null;
 #if PAL3A
             CancelInheritancePrompt();
 #endif

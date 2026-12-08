@@ -362,18 +362,74 @@ namespace Pal3.Game.Settings
             }
         }
 
+        internal virtual string EncodeGameDataFolderPath(string path) => path ?? string.Empty;
+
         private string _gameDataFolderPath = string.Empty;
         public string GameDataFolderPath
         {
             get => _gameDataFolderPath;
             internal set
             {
-                if (_gameDataFolderPath != value)
+                string normalized = value ?? string.Empty;
+                if (_gameDataFolderPath != normalized)
                 {
-                    _gameDataFolderPath = value;
-                    SettingsStore.Set(nameof(GameDataFolderPath), value);
+                    if (string.IsNullOrEmpty(normalized))
+                    {
+                        SettingsStore.DeleteKey(nameof(GameDataFolderPath));
+                    }
+                    else
+                    {
+                        SettingsStore.Set(nameof(GameDataFolderPath), EncodeGameDataFolderPath(normalized));
+                    }
+
+                    _gameDataFolderPath = normalized;
                     NotifyPropertyChanged();
                 }
+            }
+        }
+
+        internal const string PreferredGameDataFolderPathKey = nameof(PreferredGameDataFolderPath);
+
+        private string _preferredGameDataFolderPath = string.Empty;
+
+        public string PreferredGameDataFolderPath
+        {
+            get => _preferredGameDataFolderPath;
+            internal set
+            {
+                string normalized = value ?? string.Empty;
+                if (_preferredGameDataFolderPath != normalized)
+                {
+                    if (string.IsNullOrEmpty(normalized))
+                    {
+                        SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
+                    }
+                    else
+                    {
+                        SettingsStore.Set(PreferredGameDataFolderPathKey, EncodeGameDataFolderPath(normalized));
+                    }
+
+                    _preferredGameDataFolderPath = normalized;
+                    NotifyPropertyChanged();
+                }
+            }
+        }
+
+        internal void RestoreGameDataFolderPathFields(string preferredGameDataFolderPath, string gameDataFolderPath)
+        {
+            string normalizedPreferred = preferredGameDataFolderPath ?? string.Empty;
+            string normalizedSaved = gameDataFolderPath ?? string.Empty;
+
+            if (_preferredGameDataFolderPath != normalizedPreferred)
+            {
+                _preferredGameDataFolderPath = normalizedPreferred;
+                NotifyPropertyChanged(nameof(PreferredGameDataFolderPath));
+            }
+
+            if (_gameDataFolderPath != normalizedSaved)
+            {
+                _gameDataFolderPath = normalizedSaved;
+                NotifyPropertyChanged(nameof(GameDataFolderPath));
             }
         }
 

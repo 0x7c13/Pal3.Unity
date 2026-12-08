@@ -153,25 +153,25 @@ namespace Pal3.Game.Dev
                 destination();
             };
             NativeBegin(NativeMenuPage.Settings, "游戏设置", back, navigation: !_isInInitView && HasNativeToolbarSession);
-            NativePanel(new Rect(110, 44, 580, 484));
-            _nativeView.Text("Settings title", "游戏设置", new Rect(140, 60, 520, 38), 25, NativeLight);
-            _nativeView.Text("Music label", "音乐", new Rect(145, 106, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音乐音量", new Rect(260, 103, 340, 34), _gameSettings.MusicVolume,
+            NativePanel(new Rect(110, 38, 580, 492));
+            _nativeView.Text("Settings title", "游戏设置", new Rect(140, 52, 520, 34), 25, NativeLight);
+            _nativeView.Text("Music label", "音乐", new Rect(145, 92, 90, 28), 20, NativeLight);
+            _nativeView.Slider("音乐音量", new Rect(260, 89, 340, 32), _gameSettings.MusicVolume,
                 value => _gameSettings.MusicVolume = value);
-            _nativeView.Text("Sound label", "音效", new Rect(145, 151, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音效音量", new Rect(260, 148, 340, 34), _gameSettings.SfxVolume,
+            _nativeView.Text("Sound label", "音效", new Rect(145, 130, 90, 28), 20, NativeLight);
+            _nativeView.Slider("音效音量", new Rect(260, 127, 340, 32), _gameSettings.SfxVolume,
                 value => _gameSettings.SfxVolume = value);
-            _nativeView.Text("Camera speed label", "视角速度", new Rect(145, 196, 110, 30), 20, NativeLight);
+            _nativeView.Text("Camera speed label", "视角速度", new Rect(145, 168, 110, 28), 20, NativeLight);
             var cameraSpeed = _nativeView.Text("Camera speed value", $"{_gameSettings.CameraRotationSpeed:0.00}×",
-                new Rect(603, 196, 60, 30), 16, NativeLight);
-            _nativeView.Slider("视角转动速度", new Rect(260, 193, 330, 34), _gameSettings.CameraRotationSpeed, value =>
+                new Rect(603, 168, 60, 28), 16, NativeLight);
+            _nativeView.Slider("视角转动速度", new Rect(260, 165, 330, 32), _gameSettings.CameraRotationSpeed, value =>
             {
                 _gameSettings.CameraRotationSpeed = value;
                 cameraSpeed.text = $"{value:0.00}×";
             }, minimum: .5f, maximum: 2f);
             string DebugLabel() => "调试信息：" + (!_gameSettings.IsDebugInfoEnabled ? "关闭" : _gameSettings.IsDebugInfoDetailed ? "详细" : "精简");
             Button debugButton = null;
-            debugButton = NativeButton(DebugLabel(), new Rect(145, 240, 510, 40), () =>
+            debugButton = NativeButton(DebugLabel(), new Rect(145, 206, 510, 36), () =>
             {
                 if (!_gameSettings.IsDebugInfoEnabled)
                 {
@@ -185,21 +185,23 @@ namespace Pal3.Game.Dev
                 _gameSettings.SaveSettings();
                 UpdateNativeButtonLabel(debugButton, DebugLabel());
             });
-            NativeToggle("回合制战斗", 285, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value);
+            NativeToggle("回合制战斗", 246, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value, height: 36f);
             var battles = ServiceLocator.Instance.Get<BattleManager>();
-            NativeToggle("自动战斗", 330, () => battles.AutomaticBattleEnabled, value => battles.SetAutomaticBattle(value));
-            NativeButton("画面与特效", new Rect(145, 375, 510, 40), ShowNativeDisplaySettings);
-#if !UNITY_IOS
+            NativeToggle("自动战斗", 286, () => battles.AutomaticBattleEnabled, value => battles.SetAutomaticBattle(value), height: 36f);
+            NativeButton("画面与特效", new Rect(145, 326, 510, 36), ShowNativeDisplaySettings);
+            string gameDataLabel = _gameSettings.HasPendingGameDataFolderChange()
+                ? "游戏数据目录（重启生效）"
+                : "游戏数据目录";
+            NativeButton(gameDataLabel, new Rect(145, 366, 510, 36), ShowNativeGameDataSettings);
             NativeButton("数据版本：" + (_gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文"),
-                new Rect(145, 420, 510, 40), () =>
+                new Rect(145, 406, 510, 36), () =>
                 {
                     _gameSettings.Language = _gameSettings.Language == Language.SimplifiedChinese
                         ? Language.TraditionalChinese : Language.SimplifiedChinese;
                     _gameSettings.SaveSettings();
                     NativeMessage("数据版本", "数据版本需要与游戏文件一致，重启游戏后生效。", ShowNativeSettings);
                 });
-#endif
-            NativeButton("返回", new Rect(310, 480, 180, 40), () =>
+            NativeButton("返回", new Rect(310, 462, 180, 38), () =>
             {
                 _gameSettings.SaveSettings();
                 back();
@@ -207,10 +209,10 @@ namespace Pal3.Game.Dev
             NativeComplete();
         }
 
-        private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set)
+        private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set, float height = 40f)
         {
             Button button = null;
-            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, 40), () =>
+            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, height), () =>
             {
                 set(!get());
                 _gameSettings.SaveSettings();
