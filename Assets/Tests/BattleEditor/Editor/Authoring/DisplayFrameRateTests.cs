@@ -10,24 +10,6 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed class DisplayFrameRateTests
     {
-        [TestCase(-1, 120, 120)]
-        [TestCase(240, 60, 60)]
-        [TestCase(30, 120, 30)]
-        [TestCase(-1, 59.94, 59)]
-        [TestCase(-1, 0, 60)]
-        [TestCase(-1, double.NaN, 60)]
-        public void DisplayCapsExplicitAndAutomaticLimits(int requested, double refresh, int expected) =>
-            Assert.That(DisplayFrameRate.Limit(requested, refresh), Is.EqualTo(expected));
-
-        [TestCase(1, 30, 120, 0)]
-        [TestCase(1, 59, 59.94, 0)]
-        [TestCase(1, 60, 59.94, 1)]
-        [TestCase(1, -1, 120, 1)]
-        [TestCase(2, 60, 120, 2)]
-        [TestCase(0, 30, 120, 0)]
-        public void OnlyAnIncompatibleExplicitCapOverridesConfiguredVSync(int configured, int limit, double refresh, int expected) =>
-            Assert.That(DisplayFrameRate.VSyncForLimit(configured, limit, refresh), Is.EqualTo(expected));
-
         [TestCase(60)]
         [TestCase(120)]
         public void CallbacksOnTheRefreshPeriodAllProduceFrames(int refreshRate)

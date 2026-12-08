@@ -42,3 +42,38 @@ jobs:
           global-json-file: global.json
       - name: Run engine-independent battle tests
         run: dotnet test Tools/Battle.Tests
+
+  display-rules:
+    name: Display policy and Android receipt protocol
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v5.3.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run display policy and production Android adapter tests
+        run: dotnet test Tools/Display.Tests/Pal3.Display.Portable.Tests.csproj
+      - name: Run Android receipt state tests
+        shell: bash
+        run: |
+          receipt_classes="$RUNNER_TEMP/display-receipts"
+          mkdir -p "$receipt_classes"
+          javac --release 8 -Xlint:all -Werror -d "$receipt_classes" \
+            Assets/Plugins/Android/DisplayRequestState.java \
+            Tools/Display.Tests/DisplayRequestStateTest.java
+          java -cp "$receipt_classes" DisplayRequestStateTest
+
+  bink-rules:
+    name: Bink decoder unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v5.3.0
+        with:
+          global-json-file: global.json
+      - name: Run Bink tests without original game assets
+        run: dotnet test Tools/Bink.Tests/Pal3.Bink.Portable.Tests.csproj --filter 'FullyQualifiedName!~SteamPal3BinkIntegrationTests&FullyQualifiedName!~OriginalMovie'

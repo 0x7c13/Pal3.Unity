@@ -78,23 +78,26 @@ namespace Pal3.Game.Tests
                         yield return CaptureSettingsNativeFrame(size, $"SettingsNative-{size.x}x{size.y}");
                         yield return Activate(ButtonFor("画面与特效"), "mouse");
                         AssertVisibleControlsFit(View(), "Display settings");
-                        int[] allowed = DisplayFrameRate.AvailableLimits();
-                        Assert.That(allowed, Is.EqualTo(new[] { 30, 60, 90, 120 }));
-                        settings.TargetFrameRate = 30;
+                        var display = Get<RenderingSettingsManager>().DisplaySettings;
+                        int[] allowed = display.AvailableRates.ToArray();
+                        Assert.That(allowed[0], Is.EqualTo(-1));
+                        Assert.That(allowed, Has.Member(30));
+                        Assert.That(allowed, Has.Member(60));
+                        settings.TargetFrameRate = -1;
                         Call(menu, "ShowNativeDisplaySettings");
-                        Button rate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("刷新率上限：", StringComparison.Ordinal));
+                        Button rate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("帧率上限：", StringComparison.Ordinal));
                         for (int i = 0; i < allowed.Length; i++)
                         {
                             yield return Activate(rate, "pad");
                             Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(rate.gameObject),
                                 "Cycling FPS limit must update the button in-place without resetting focus.");
                             Assert.That(settings.TargetFrameRate, Is.EqualTo(allowed[(i + 1) % allowed.Length]));
-                            Assert.That(Application.targetFrameRate, Is.EqualTo(settings.TargetFrameRate),
-                                "The selected cap must reach Unity without being clamped to the current display mode.");
-                            int effective = DisplayFrameRate.SettingsLimit(settings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
-                            Assert.That(rate.name, Is.EqualTo($"刷新率上限：{effective} Hz"));
+                            Assert.That(Application.targetFrameRate, Is.EqualTo(display.Plan.FrameRate));
+                            Assert.That(QualitySettings.vSyncCount, Is.EqualTo(display.Plan.VSyncCount));
                             Assert.That(rate.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo(rate.name));
                         }
+                        Assert.That(settings.TargetFrameRate, Is.EqualTo(-1), "The menu must allow returning to follow-display mode.");
+                        Assert.That(rate.name, Does.Contain("跟随屏幕"));
 
                         yield return CaptureSettingsNativeFrame(size, $"DisplayNative-{size.x}x{size.y}");
                         Button resolution = ButtonFor("渲染分辨率：" + settings.ResolutionScale.ToString("P0"));
