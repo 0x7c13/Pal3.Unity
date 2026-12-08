@@ -180,7 +180,7 @@ namespace Pal3.Game.GameSystems.Special
             void Choose()
             {
                 var members = new List<MainMenu.NativeLearnComposeMember>();
-                foreach (var member in _team.GetActorsInTeam())
+                foreach (var member in _team.GetActorsInMenuOrder())
                 {
                     int actor = (int)member;
                     bool hasDict = _state.Compose.TryGetValue(actor, out var learned);

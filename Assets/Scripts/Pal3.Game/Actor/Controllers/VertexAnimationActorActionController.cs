@@ -129,6 +129,7 @@ namespace Pal3.Game.Actor.Controllers
             // Skip if the action is the same as current and not overwrite or hold animation.
             if (isNewActionSameAsCurrent && !overwrite && !shouldPlayHoldAnimation)
             {
+                ApplyPendingActionTimeScale();
                 return;
             }
 
@@ -210,6 +211,8 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         protected override void ApplyModelOpacity(float opacity) => _mv3ModelRenderer?.SetOpacity(opacity);
+
+        protected override void ApplyAnimationTimeScale(float timeScale) => _mv3ModelRenderer?.SetAnimationTimeScale(timeScale);
 
         public override void PauseAnimation()
         {

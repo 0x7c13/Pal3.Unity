@@ -507,6 +507,8 @@ namespace Pal3.Battle
             if (state is BattleState.SpeedIncrease or BattleState.SpeedDecrease && target.Run?.Casting == true)
                 target.CastSpeed = _rules.GaugePerStep(RuleParticipant(target));
             bool losesControl = !remove && state is BattleState.Paralysis or BattleState.Sleep or BattleState.Chaos or BattleState.Madness;
+            if (losesControl)
+                ReleaseManualControlIfInvalid();
             if (losesControl && (IsFleeWaiting(target) || IsFleeStageRun(target.Run)))
             {
                 if (!_fleeAlwaysSucceeds)

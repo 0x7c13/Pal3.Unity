@@ -90,8 +90,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
             }
 
-            PlaySfx("wa006");
-
             for (int i = 0; i < 6; i++)
             {
                 if (ObjectInfo.Parameters[i] != 0)

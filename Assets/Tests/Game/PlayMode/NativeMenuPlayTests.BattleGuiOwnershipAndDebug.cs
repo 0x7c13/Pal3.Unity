@@ -81,6 +81,8 @@ namespace Pal3.Game.Tests
 
             public int HotControl => _hotControl;
 
+            public RenderTexture RenderTarget => _renderTarget;
+
             public RuntimePersistentGuiHarness(Action draw)
             {
                 _owner = ScriptableObject.CreateInstance<Owner>();

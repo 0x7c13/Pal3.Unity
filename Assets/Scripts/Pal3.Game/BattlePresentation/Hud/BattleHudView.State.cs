@@ -22,6 +22,7 @@ namespace Pal3.BattleEditor
         private static readonly Rect Pal3SwordStateNameCavity = new(39f, 37f, 18f, 37f);
         private static readonly Rect Pal3AStateNameCavity = new(23f, 35f, 19f, 50f);
         private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds> StateNameBoundsCache = new();
+        private readonly List<BattleHudLayout.SelectedStatusIcon> _selectedEnemyStatusIcons = new(19);
 
         private void DrawStateCards(IReadOnlyList<BattleActorSnapshot> actors)
         {
@@ -85,16 +86,19 @@ namespace Pal3.BattleEditor
                 if (fill.height > 0)
                     Sprite("state/sword", fill, scale);
             }
-            foreach (BattleStatusSnapshot state in actor.States.Where(state => state.LatentRounds == 0))
+            for (int i = 0; i < actor.States.Count; i++)
             {
-                string resource = StateResource(state.State);
-                if (resource == null || BattleHudLayout.StatusRect(state.State) is not { } icon)
+                BattleStatusSnapshot state = actor.States[i];
+                if (!BattleHudLayout.IsVisibleStatus(state))
+                    continue;
+                string spritePath = StateSpritePath(state.State);
+                if (spritePath == null || BattleHudLayout.StatusRect(state.State) is not { } icon)
                     continue;
                 icon.position += position;
                 Color previous = GUI.color;
                 float luminance = BattleHudLayout.StatusLuminance(_battle.SimulationTick * BattleSession.StepSeconds);
                 GUI.color *= new Color(luminance, luminance, luminance, 1);
-                Sprite("state/specstate/" + resource, icon, scale);
+                Sprite(spritePath, icon, scale);
                 GUI.color = previous;
                 GUI.Label(BattleHudCanvas.ScaleRect(icon, scale),
                     new GUIContent("", state.State + (state.Permanent ? "" : $" · {state.RemainingRounds}回合")));
@@ -206,7 +210,7 @@ namespace Pal3.BattleEditor
             {
                 if (!actor.Alive || actor.Escaped)
                     continue;
-                Vector2 point = _layout.AttackPortrait(actor.Gauge, actor.CastGauge, actor.Pose is BattlePose.Casting or BattlePose.Fleeing);
+                Vector2 point = _layout.AttackPortrait(actor);
                 point.x += extraWidth;
                 Rect rect = new(point.x, point.y, 64, 64);
                 string model = _preview.ActorModel(actor.Id);
@@ -237,43 +241,72 @@ namespace Pal3.BattleEditor
 
         private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors)
         {
-            foreach (string id in VisiblePointerActors(_battle))
+            if (_preview == null || Event.current != null && Event.current.type != EventType.Repaint)
+                return;
+
+            IReadOnlyList<string> selectedIds = VisiblePointerActors(_battle);
+            if (selectedIds.Count == 0)
+                return;
+
+            GUIStyle style = BattleHudCanvas.LabelStyle(16, Color.white, alignment: TextAnchor.MiddleCenter);
+            for (int i = 0; i < selectedIds.Count; i++)
             {
-                BattleActorSnapshot actor = actors.FirstOrDefault(actor => actor.Id == id);
+                string id = selectedIds[i];
+                BattleActorSnapshot actor = FindActor(actors, id);
                 if (actor == null || !_preview.TryActorSelectionPoint(id, _viewport.Viewport, out Vector2 screen))
                     continue;
                 bool boss = _battle.Definitions?.Actors.TryGetValue(id, out var definition) == true && definition.Boss;
                 string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
                 Vector2 point = _viewport.ToCanvas(screen);
-                float width = Math.Max(70, text.Length * 10);
-                Rect bounds = new(Mathf.Clamp(point.x - width / 2, 0, Math.Max(0, _viewport.CanvasSize.x - width)), Math.Max(20, point.y - 30), width, 24);
-                var style = BattleHudCanvas.LabelStyle(16, Color.white, alignment: TextAnchor.MiddleCenter);
-                BattleGui.Fill(bounds, new Color(0, 0, 0, .65f));
-                GUI.Label(bounds, text, style);
+                BattleHudLayout.SelectedTargetLayout layout = BattleHudLayout.LayoutSelectedTarget(
+                    point, _viewport.CanvasSize, text, actor, _selectedEnemyStatusIcons);
+                BattleGui.Fill(layout.HealthBounds, new Color(0, 0, 0, .65f));
+                GUI.Label(layout.HealthBounds, text, style);
+                for (int iconIndex = 0; iconIndex < _selectedEnemyStatusIcons.Count; iconIndex++)
+                {
+                    BattleHudLayout.SelectedStatusIcon icon = _selectedEnemyStatusIcons[iconIndex];
+                    string spritePath = StateSpritePath(icon.State);
+                    if (spritePath != null)
+                        Sprite(spritePath, icon.Rect);
+                }
             }
+
+            _selectedEnemyStatusIcons.Clear();
         }
 
-        private static string StateResource(BattleState state) => state switch
+        private static BattleActorSnapshot FindActor(IReadOnlyList<BattleActorSnapshot> actors, string id)
         {
-            BattleState.AttackIncrease => "attackinc",
-            BattleState.AttackDecrease => "attackdec",
-            BattleState.DefenseIncrease => "defenceinc",
-            BattleState.DefenseDecrease => "defencedec",
-            BattleState.SpeedIncrease => "speedinc",
-            BattleState.SpeedDecrease => "speeddec",
-            BattleState.LuckIncrease => "luckinc",
-            BattleState.LuckDecrease => "luckdec",
-            BattleState.Paralysis => "stable",
-            BattleState.Seal => "blank",
-            BattleState.Forbidden => "forbid",
-            BattleState.Sleep => "sleep",
-            BattleState.Chaos => "chaos",
-            BattleState.Madness => "mad",
-            BattleState.Reflection => "mirror",
-            BattleState.Evade => "wall",
-            BattleState.Barrier => "bound",
-            BattleState.Invisible => "hermit",
-            BattleState.PoisonResist => "immunity",
+            for (int i = 0; i < actors.Count; i++)
+            {
+                BattleActorSnapshot actor = actors[i];
+                if (actor.Id == id)
+                    return actor;
+            }
+
+            return null;
+        }
+
+        internal static string StateSpritePath(BattleState state) => state switch
+        {
+            BattleState.AttackIncrease => "state/specstate/attackinc",
+            BattleState.AttackDecrease => "state/specstate/attackdec",
+            BattleState.DefenseIncrease => "state/specstate/defenceinc",
+            BattleState.DefenseDecrease => "state/specstate/defencedec",
+            BattleState.SpeedIncrease => "state/specstate/speedinc",
+            BattleState.SpeedDecrease => "state/specstate/speeddec",
+            BattleState.LuckIncrease => "state/specstate/luckinc",
+            BattleState.LuckDecrease => "state/specstate/luckdec",
+            BattleState.Paralysis => "state/specstate/stable",
+            BattleState.Seal => "state/specstate/blank",
+            BattleState.Forbidden => "state/specstate/forbid",
+            BattleState.Sleep => "state/specstate/sleep",
+            BattleState.Chaos => "state/specstate/chaos",
+            BattleState.Madness => "state/specstate/mad",
+            BattleState.Reflection => "state/specstate/mirror",
+            BattleState.Evade => "state/specstate/wall",
+            BattleState.Barrier => "state/specstate/bound",
+            BattleState.Invisible => "state/specstate/hermit",
+            BattleState.PoisonResist => "state/specstate/immunity",
             _ => null
         };
 

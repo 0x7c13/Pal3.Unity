@@ -26,7 +26,8 @@ namespace Pal3.Battle
             public BattleMovementPoint Position;
             public float FacingDegrees;
             public BattleMovement Movement;
-            public readonly Queue<BattleMovementPlan> MovementQueue = new();
+            public bool MovementRestoresFacing;
+            public readonly Queue<(BattleMovementPlan Plan, bool RestoreFacing)> MovementQueue = new();
             public int Hp, Sp, Mp, Gauge, CastGauge, CastSpeed, Rounds, ProcessedRounds, HurtUntil, PoseStarted;
             public int Level, Experience, Love;
             public long PresentationTick;
@@ -91,6 +92,7 @@ namespace Pal3.Battle
 
         private readonly IBattleEffectDirector _effects;
         private string _absoluteTimeActor;
+        private string _manualController;
         private bool _pendingEffectFrame, _pendingEffectFrameFrozen;
         private double _pendingTimeScale, _simulationStepCredit;
 
@@ -122,18 +124,86 @@ namespace Pal3.Battle
 
         public IReadOnlyList<BattleActorSnapshot> Actors => Array.AsReadOnly(_actors.OrderBy(NativeActorIndex).Select(Snapshot).ToArray());
 
-        public string WaitingActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome || IsBattleInputSuspended ? null : _formationController ?? _actors.FirstOrDefault(actor => actor.Ready && actor.Alive && !actor.Escaped && (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null && ActionBodyIdle(actor) && !IsUncontrollable(actor) && !IsAiEnabled(actor))?.Initial.InstanceId;
+        public string WaitingActor
+        {
+            get
+            {
+                if (Status != BattleSessionStatus.Running || _ending || _resolvingOutcome || IsBattleInputSuspended)
+                    return null;
+                if (_formationController != null)
+                    return _formationController;
+                if (ActiveManualController() is { } active)
+                    return ActionBodyIdle(active) ? active.Initial.InstanceId : null;
+                return _actors.FirstOrDefault(actor => IsPendingInputActor(actor) && ActionBodyIdle(actor))?.Initial.InstanceId;
+            }
+        }
 
         // Display ownership survives a modal movie; WaitingActor still gates actual input.
-        public string PendingInputActor => Status != BattleSessionStatus.Running || _ending || _resolvingOutcome ? null : _formationController ?? _actors.FirstOrDefault(IsPendingInputActor)?.Initial.InstanceId;
+        public string PendingInputActor
+        {
+            get
+            {
+                if (Status != BattleSessionStatus.Running || _ending || _resolvingOutcome)
+                    return null;
+                if (_formationController != null)
+                    return _formationController;
+                if (ActiveManualController() is { } active)
+                    return active.Initial.InstanceId;
+                return _actors.FirstOrDefault(IsPendingInputActor)?.Initial.InstanceId;
+            }
+        }
 
         public bool IsInputPending(string actorId) => Status == BattleSessionStatus.Running && !_ending && !_resolvingOutcome &&
-            (_formationController != null ? _formationController == actorId :
-                actorId != null && _byId.TryGetValue(actorId, out Actor actor) && IsPendingInputActor(actor));
+            (ActiveManualController() is { } active
+                ? active.Initial.InstanceId == actorId
+                : actorId != null && _byId.TryGetValue(actorId, out Actor actor) && IsPendingInputActor(actor));
 
         private bool IsPendingInputActor(Actor actor) => actor.Ready && actor.Alive && !actor.Escaped &&
             (Definitions == null || actor.ProcessedRounds >= actor.Rounds) && actor.Run == null &&
             !IsUncontrollable(actor) && !IsAiEnabled(actor);
+
+        private bool IsManualControlCandidate(Actor actor) =>
+            actor.Initial.Side == BattleSide.Ally && IsPendingInputActor(actor);
+
+        private Actor ActiveManualController()
+        {
+            if (Status != BattleSessionStatus.Running || _ending || _resolvingOutcome)
+                return null;
+            if (_formationController != null && _byId.TryGetValue(_formationController, out Actor formation))
+                return formation;
+            if (_manualController != null && _byId.TryGetValue(_manualController, out Actor active) && IsManualControlCandidate(active))
+                return active;
+            return null;
+        }
+
+        private bool HasManualGaugePause() =>
+            ActiveManualController() != null ||
+            Status == BattleSessionStatus.Running && !_ending && !_resolvingOutcome &&
+            _actors.Any(actor => IsPendingInputActor(actor) && ActionBodyIdle(actor));
+
+        private void ReleaseManualControlIfInvalid()
+        {
+            if (Status != BattleSessionStatus.Running || _ending || _resolvingOutcome)
+            {
+                _manualController = null;
+                return;
+            }
+            if (_formationController != null)
+            {
+                _manualController = _formationController;
+                return;
+            }
+            if (_manualController != null && (!_byId.TryGetValue(_manualController, out Actor active) || !IsManualControlCandidate(active)))
+                _manualController = null;
+        }
+
+        private void UpdateManualControl()
+        {
+            ReleaseManualControlIfInvalid();
+            if (Status != BattleSessionStatus.Running || _ending || _resolvingOutcome || _manualController != null)
+                return;
+            _manualController = _actors.FirstOrDefault(actor => IsManualControlCandidate(actor) && ActionBodyIdle(actor))?.Initial.InstanceId;
+        }
 
         public BattleSession(BattleSetup setup, IBattleCatalog catalog, IBattleRules rules = null, BattleDefinitions definitions = null, IBattleEffectDirector effects = null,
             Action<BattleSession, BattleProgressSignal> progress = null)
@@ -198,6 +268,7 @@ namespace Pal3.Battle
                 return;
             _automatic[(int)side] = enabled;
             SetOriginalAutomatic(side, enabled);
+            ReleaseManualControlIfInvalid();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.ControlChange, Side = side, Automatic = enabled });
             Add(BattleEventKind.ControlChanged, detail: side + ": " + (enabled ? Definitions == null ? "basic test AI" : "original AI" : "manual"));
         }
@@ -279,7 +350,8 @@ namespace Pal3.Battle
                     PrepareStageActions();
                     if (Status != BattleSessionStatus.Running)
                         return;
-                    if (!frozen && !_resolvingOutcome && WaitingActor == null)
+                    ReleaseManualControlIfInvalid();
+                    if (!frozen && !_resolvingOutcome && !HasManualGaugePause())
                         AdvanceGauges();
                     FixNativeState();
                     CheckResult();
@@ -290,6 +362,7 @@ namespace Pal3.Battle
                         return;
                     if (!frozen && !_resolvingOutcome)
                         RunTestAi();
+                    UpdateManualControl();
                     _stage.Advance(SimulationTick);
                     if (Status != BattleSessionStatus.Running)
                         return;
@@ -318,8 +391,10 @@ namespace Pal3.Battle
                     (_effects as IBattleStagePresentation)?.AdvanceStage(scaledSeconds, StepSeconds);
                     ReleaseUnavailableFormationController();
                     CheckResult();
+                    ReleaseManualControlIfInvalid();
                     return;
                 }
+                ReleaseManualControlIfInvalid();
                 AdvanceFormationMovements();
                 foreach (Actor actor in _actors)
                 {
@@ -332,13 +407,15 @@ namespace Pal3.Battle
                 if (Status != BattleSessionStatus.Running)
                     return;
                 RunTestAi();
-                if (WaitingActor != null)
+                UpdateManualControl();
+                if (HasManualGaugePause())
                     return; // Input pauses gauges, not already-running animations/hits.
                 AdvanceGauges();
                 ProcessRounds();
                 if (Status != BattleSessionStatus.Running)
                     return;
                 RunTestAi();
+                UpdateManualControl();
             }
             catch (Exception exception)
             {
@@ -493,6 +570,7 @@ namespace Pal3.Battle
                 Cancel(target, "death");
                 target.Gauge = 0;
                 target.Ready = target.Guard = false;
+                ReleaseManualControlIfInvalid();
                 target.PoseStarted = (int)SimulationTick;
                 Add(BattleEventKind.Death, source.Initial.InstanceId, target.Initial.InstanceId, run.Id);
             }
@@ -658,6 +736,7 @@ namespace Pal3.Battle
         private void End(BattleSessionStatus status, BattleSide? winner, string reason)
         {
             _ending = true;
+            _manualController = null;
             try
             {
                 StopFormationMovements();
@@ -687,6 +766,26 @@ namespace Pal3.Battle
                 Result = BuildResult(BattleSessionStatus.Faulted, null, fault);
             }
             Add(BattleEventKind.Ended, detail: Result.Status + ": " + Result.Winner + " " + Result.Reason);
+        }
+
+        private bool IsCastSlotActive(Actor actor)
+        {
+            if (!actor.Alive || actor.Escaped || actor.Hp <= 0)
+                return false;
+
+            ActionRun run = actor.Run;
+            if (run != null && !run.EndRequested)
+            {
+                if (run.Casting)
+                    return true;
+
+                if (actor.CastGauge >= FullCastGauge && run is
+                    { Kind: BattleAction.Skill, StageHandle: null, Ability: { IsMagic: true }, ElementWheel: false })
+                    return true;
+            }
+
+            return actor.CastGauge >= FullCastGauge &&
+                _fleeStages.Values.Any(stage => stage.Actor == actor && !stage.Interrupted);
         }
 
         private BattleActorSnapshot Snapshot(Actor actor)
@@ -778,6 +877,7 @@ namespace Pal3.Battle
                 ModelAliveFlag = actor.ModelAlive,
                 Gauge = actor.Gauge,
                 CastGauge = actor.CastGauge,
+                CastSlotActive = IsCastSlotActive(actor),
                 Rounds = actor.Rounds,
                 Ready = actor.Ready,
                 Guarding = actor.Guard,

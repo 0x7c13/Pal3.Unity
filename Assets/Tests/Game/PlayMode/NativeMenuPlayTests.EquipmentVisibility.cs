@@ -1,0 +1,519 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+    using Data;
+    using Dev;
+    using GameSystems.Battle;
+    using GameSystems.Inventory;
+    using GameSystems.Team;
+    using NUnit.Framework;
+    using State;
+    using TMPro;
+    using UI.NativeMenus;
+    using UnityEngine;
+    using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.UI;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator UnwearableEquipmentIsVisibleGreyedOutAndBlockedAcrossInputs()
+        {
+            yield return BootAndEnter();
+            MainMenu menu = Get<MainMenu>();
+            PlayerProgressManager progress = Get<PlayerProgressManager>();
+            InventoryManager inventory = Get<InventoryManager>();
+            TeamManager teamManager = Get<TeamManager>();
+            IDictionary<int, GameItemInfo> itemInfos = Get<GameResourceProvider>().GetGameItemInfos();
+
+#if PAL3
+            const PlayerActorId primaryActor = PlayerActorId.JingTian;
+            const int unwearableAccessoryId = 8102; // 香袋 (Wearable: 雪见/龙葵/紫萱)
+            const int unwearableShoesId = 83102; // 鹿皮短靴 (Shoes: 雪见)
+            const int inventoryCategoryCount = 6;
+#elif PAL3A
+            const PlayerActorId primaryActor = PlayerActorId.NanGongHuang;
+            const int unwearableAccessoryId = 8102; // 香袋 (Wearable: 温慧/王蓬絮)
+            int unwearableShoesId = itemInfos.Values
+                .Where(info => info.Type == ItemType.Shoes &&
+                    !progress.CanEquip((int)primaryActor, EquipmentSlot.Shoes, (int)info.Id))
+                .Select(info => (int)info.Id)
+                .OrderBy(id => id)
+                .First();
+            const int inventoryCategoryCount = 5;
+#endif
+            int primaryActorId = (int)primaryActor;
+            int wearableShoesId = itemInfos.Values
+                .Where(info => info.Type == ItemType.Shoes &&
+                    progress.CanEquip(primaryActorId, EquipmentSlot.Shoes, (int)info.Id))
+                .Select(info => (int)info.Id)
+                .OrderBy(id => id)
+                .First();
+
+            Assert.That(progress.CanEquip(primaryActorId, EquipmentSlot.Accessory1, unwearableAccessoryId), Is.False);
+            Assert.That(progress.CanEquip(primaryActorId, EquipmentSlot.Shoes, unwearableShoesId), Is.False);
+            Assert.That(progress.CanEquip(primaryActorId, EquipmentSlot.Shoes, wearableShoesId), Is.True);
+
+            IReadOnlyList<PlayerActorId> initialTeam = teamManager.GetActorsInTeam().ToList();
+            var savedPositions = initialTeam.ToDictionary(actor => actor, actor => teamManager.GetFormationPosition(actor));
+            int originalAccessory1 = progress.GetEquipment(primaryActorId, EquipmentSlot.Accessory1);
+            int originalAccessory2 = progress.GetEquipment(primaryActorId, EquipmentSlot.Accessory2);
+            int originalShoes = progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes);
+            int beforeAccessoryQty = inventory.GetQuantity(unwearableAccessoryId);
+            int beforeUnwearableShoesQty = inventory.GetQuantity(unwearableShoesId);
+            int beforeWearableShoesQty = inventory.GetQuantity(wearableShoesId);
+
+            try
+            {
+                // Make primary actor solo to reproduce the PAL3 JingTian solo scenario (and PAL3A actor 0 solo).
+                if (!teamManager.IsActorInTeam(primaryActor))
+                {
+                    teamManager.AddActor(primaryActor);
+                }
+
+                foreach (PlayerActorId member in teamManager.GetActorsInTeam().ToList())
+                {
+                    if (member != primaryActor)
+                    {
+                        teamManager.RemoveActor(member);
+                    }
+                }
+
+                Assert.That(teamManager.GetActorsInTeam(), Is.EqualTo(new[] { primaryActor }));
+                Assert.That(progress.TryEquip(primaryActorId, EquipmentSlot.Accessory1, 0), Is.True);
+                Assert.That(progress.TryEquip(primaryActorId, EquipmentSlot.Accessory2, 0), Is.True);
+                Assert.That(progress.TryEquip(primaryActorId, EquipmentSlot.Shoes, 0), Is.True);
+
+                Assert.That(inventory.TryAdd(unwearableAccessoryId, 1), Is.True);
+                Assert.That(inventory.TryAdd(unwearableShoesId, 1), Is.True);
+                Assert.That(inventory.TryAdd(wearableShoesId, 1), Is.True);
+
+                int expectedAccessoryQty = inventory.GetQuantity(unwearableAccessoryId);
+                int expectedUnwearableShoesQty = inventory.GetQuantity(unwearableShoesId);
+                int expectedWearableShoesQty = inventory.GetQuantity(wearableShoesId);
+
+                menu.ShowMenu();
+
+                // 1. Regular inventory keeps original classification and excludes equipment categories.
+                for (int category = 0; category < inventoryCategoryCount; category++)
+                {
+                    menu.ShowNativeInventory(category);
+                    yield return null;
+                    string[] rowNames = View().Content.GetComponentsInChildren<Button>(true)
+                        .Select(button => button.name)
+                        .ToArray();
+                    Assert.That(rowNames, Does.Not.Contain("ItemRow " + unwearableAccessoryId),
+                        $"Equipment {unwearableAccessoryId} must stay out of regular inventory tab {category}.");
+                    Assert.That(rowNames, Does.Not.Contain("ItemRow " + unwearableShoesId),
+                        $"Equipment {unwearableShoesId} must stay out of regular inventory tab {category}.");
+                }
+
+                // 2. Accessory1 (佩戴): 香袋 is visible, greyed out, inspectable, non-discardable, and non-equippable.
+                menu.ShowNativeEquipment(primaryActor, EquipmentSlot.Accessory1, selected: unwearableAccessoryId);
+                yield return null;
+
+                Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>(true)
+                    .Any(label => label.text.Contains("丢弃", StringComparison.Ordinal)), Is.False,
+                    "Equipment candidate list must not expose direct discard.");
+
+                Button accessoryRow = NamedRow("EquipRow " + unwearableAccessoryId);
+                Assert.That(accessoryRow.interactable, Is.True, "Greyed-out row must remain focusable/inspectable.");
+                TextMeshProUGUI accessoryName = accessoryRow.transform.Find("Name").GetComponent<TextMeshProUGUI>();
+                TextMeshProUGUI accessoryQty = accessoryRow.transform.Find("Qty").GetComponent<TextMeshProUGUI>();
+                Assert.That(accessoryName.text, Is.EqualTo(itemInfos[unwearableAccessoryId].Name));
+                Assert.That(accessoryQty.text, Is.EqualTo(expectedAccessoryQty.ToString()));
+                Assert.That((Color32)accessoryName.color, Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                Assert.That((Color32)accessoryQty.color, Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[unwearableAccessoryId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("不可装备"));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain(expectedAccessoryQty.ToString()));
+                Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain("不可装备此物品"));
+                AssertTopAttributesShowRawBaseColor();
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+                Assert.That(EquipmentActionButton("卸下").interactable, Is.False);
+
+                Capture(View(), "C02-equip-unwearable-accessory");
+
+                // Switching to Accessory2 via top slot button keeps 香袋 visible and greyed out.
+                yield return Activate(NamedRow("EquipSlot 饰品二"), "mouse");
+                Button accessory2Row = NamedRow("EquipRow " + unwearableAccessoryId);
+                Assert.That((Color32)accessory2Row.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                yield return Activate(accessory2Row, "mouse");
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[unwearableAccessoryId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("不可装备"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+
+                // 3. Shoes (足履): switch via tab and select 鹿皮短靴 so the mouse pointer is on the target row
+                //    rather than left parked over Row 0 (e.g. 草鞋) from the preceding Accessory2 row click.
+                yield return Activate(NamedRow("EquipTab 足履"), "mouse");
+                Button unwearableShoeRow = NamedRow("EquipRow " + unwearableShoesId);
+                Button wearableShoeRow = NamedRow("EquipRow " + wearableShoesId);
+                yield return Activate(unwearableShoeRow, "mouse");
+                Assert.That((Color32)unwearableShoeRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                Assert.That((Color32)unwearableShoeRow.transform.Find("Qty").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                Assert.That((Color32)wearableShoeRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeInk));
+                Assert.That((Color32)wearableShoeRow.transform.Find("Qty").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeInk));
+                Assert.That(unwearableShoeRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().text,
+                    Is.EqualTo(itemInfos[unwearableShoesId].Name));
+                Assert.That(unwearableShoeRow.transform.Find("Qty").GetComponent<TextMeshProUGUI>().text,
+                    Is.EqualTo(expectedUnwearableShoesQty.ToString()));
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[unwearableShoesId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("不可装备"));
+                Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain("不可装备此物品"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+
+                Capture(View(), "C02-equip-mixed-shoes-unwearable-selected");
+
+                // 4. Verify mouse, touch, gamepad, double-click, and forced submit cannot bypass eligibility.
+                foreach (string input in new[] { "mouse", "touch", "pad" })
+                {
+                    yield return Activate(NamedRow("EquipRow " + unwearableShoesId), input);
+                    Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.Zero,
+                        $"Selecting unwearable row via {input} must not equip.");
+                    Assert.That(inventory.GetQuantity(unwearableShoesId), Is.EqualTo(expectedUnwearableShoesQty));
+                    Assert.That(EquipmentActionButton("装备").interactable, Is.False,
+                        $"Equip button must stay disabled after {input} selection of unwearable row.");
+                }
+
+                Mouse mouse = Mouse.current ?? InputSystem.AddDevice<Mouse>();
+                Touchscreen touch = Touchscreen.current ?? InputSystem.AddDevice<Touchscreen>();
+                Button blockedRow = NamedRow("EquipRow " + unwearableShoesId);
+
+                ExecuteEvents.Execute(blockedRow.gameObject, new ExtendedPointerEventData(EventSystem.current)
+                {
+                    device = mouse,
+                    pointerId = mouse.deviceId,
+                    button = PointerEventData.InputButton.Left,
+                    clickCount = 2,
+                }, ExecuteEvents.pointerClickHandler);
+                Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.Zero,
+                    "Mouse double-click on unwearable equipment must not bypass CanEquip.");
+                Assert.That(inventory.GetQuantity(unwearableShoesId), Is.EqualTo(expectedUnwearableShoesQty));
+
+                ExecuteEvents.Execute(blockedRow.gameObject, new ExtendedPointerEventData(EventSystem.current)
+                {
+                    device = touch,
+                    pointerId = touch.deviceId,
+                    button = PointerEventData.InputButton.Left,
+                    clickCount = 2,
+                }, ExecuteEvents.pointerClickHandler);
+                Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.Zero,
+                    "Touch double-tap on unwearable equipment must not bypass CanEquip.");
+                Assert.That(inventory.GetQuantity(unwearableShoesId), Is.EqualTo(expectedUnwearableShoesQty));
+
+                Button disabledEquipButton = EquipmentActionButton("装备");
+                Assert.That(disabledEquipButton.interactable, Is.False);
+                ExecuteEvents.Execute(disabledEquipButton.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+                disabledEquipButton.onClick.Invoke();
+                Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.Zero,
+                    "Forced submit or click on disabled Equip button must not bypass CanEquip.");
+                Assert.That(inventory.GetQuantity(unwearableShoesId), Is.EqualTo(expectedUnwearableShoesQty));
+
+                // 5. Hovering wearable previews wearable stats; leaving restores unwearable preview and disabled Equip.
+                PreviewEntry(NamedRow("EquipRow " + wearableShoesId), pointer: true);
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[wearableShoesId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("候选装备"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False,
+                    "Hovering wearable without locking selection must keep Equip disabled for locked unwearable row.");
+                EndRowHover(NamedRow("EquipRow " + wearableShoesId));
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[unwearableShoesId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("不可装备"));
+
+                // 6. Selecting wearable enables Equip; equipped item can still be unequipped while unwearable row is selected.
+                yield return Activate(NamedRow("EquipRow " + wearableShoesId), "mouse");
+                Assert.That(EquipmentActionButton("装备").interactable, Is.True);
+                yield return Activate(EquipmentActionButton("装备"), "mouse");
+                Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.EqualTo(wearableShoesId));
+                Assert.That(inventory.GetQuantity(wearableShoesId), Is.EqualTo(expectedWearableShoesQty - 1));
+
+                yield return Activate(NamedRow("EquipRow " + unwearableShoesId), "mouse");
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+                Assert.That(EquipmentActionButton("卸下").interactable, Is.True,
+                    "Unequip must stay enabled for currently equipped item even when an unwearable candidate is selected.");
+
+                yield return Activate(EquipmentActionButton("卸下"), "mouse");
+                Assert.That(progress.GetEquipment(primaryActorId, EquipmentSlot.Shoes), Is.Zero);
+                Assert.That(inventory.GetQuantity(wearableShoesId), Is.EqualTo(expectedWearableShoesQty));
+                Assert.That(EquipmentActionButton("卸下").interactable, Is.False);
+                Assert.That(NamedRow("EquipRow " + wearableShoesId), Is.Not.Null);
+                Assert.That(NamedRow("EquipRow " + unwearableShoesId), Is.Not.Null);
+
+                // 7. Attribute sort ranks wearable items above unwearable items without dropping unwearable rows.
+                yield return Activate(NamedRow("EquipSort 属性排序"), "mouse");
+                string[] sortedRowNames = View().Content.GetComponentsInChildren<Button>(true)
+                    .Where(button => button.name.StartsWith("EquipRow ", StringComparison.Ordinal))
+                    .Select(button => button.name)
+                    .ToArray();
+                int wearableIndex = Array.IndexOf(sortedRowNames, "EquipRow " + wearableShoesId);
+                int unwearableIndex = Array.IndexOf(sortedRowNames, "EquipRow " + unwearableShoesId);
+                Assert.That(wearableIndex, Is.GreaterThanOrEqualTo(0));
+                Assert.That(unwearableIndex, Is.GreaterThan(wearableIndex),
+                    "Attribute sort must place wearable equipment ahead of unwearable equipment.");
+                yield return Activate(NamedRow("EquipSort 默认排序"), "mouse");
+
+                // 8. Empty slot with no matching category equipment preserves empty-slot UI semantics.
+                if (progress.GetEquipment(primaryActorId, EquipmentSlot.Clothing) == 0 &&
+                    !inventory.GetAllItems().Any(pair => pair.Value > 0 &&
+                        itemInfos.TryGetValue(pair.Key, out GameItemInfo clothInfo) &&
+                        clothInfo.Type == ItemType.Cloth))
+                {
+                    menu.ShowNativeEquipment(primaryActor, EquipmentSlot.Clothing);
+                    yield return null;
+                    Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo("衣服：空"));
+                    Assert.That(NativeLabel("EquipDetailBadge"), Is.EqualTo("当前未穿戴装备"));
+                    Assert.That(NativeLabel("EmptyEquipList"), Is.EqualTo("背包里没有此部位的物品"));
+                    Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+                    Assert.That(EquipmentActionButton("卸下").interactable, Is.False);
+                }
+            }
+            finally
+            {
+                RestoreEquipmentQuantity(progress, inventory, primaryActorId, EquipmentSlot.Accessory1, originalAccessory1, unwearableAccessoryId, beforeAccessoryQty);
+                RestoreEquipmentQuantity(progress, inventory, primaryActorId, EquipmentSlot.Accessory2, originalAccessory2, unwearableAccessoryId, beforeAccessoryQty);
+                RestoreEquipmentQuantity(progress, inventory, primaryActorId, EquipmentSlot.Shoes, originalShoes, unwearableShoesId, beforeUnwearableShoesQty);
+                RestoreInventoryQuantity(inventory, wearableShoesId, beforeWearableShoesQty);
+                RestoreTeamState(teamManager, initialTeam, savedPositions);
+                menu.HideMenu();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentEligibilityRefreshesWhenSwitchingCharactersAndSlots()
+        {
+            yield return BootAndEnter();
+            MainMenu menu = Get<MainMenu>();
+            PlayerProgressManager progress = Get<PlayerProgressManager>();
+            InventoryManager inventory = Get<InventoryManager>();
+            TeamManager teamManager = Get<TeamManager>();
+            IDictionary<int, GameItemInfo> itemInfos = Get<GameResourceProvider>().GetGameItemInfos();
+
+#if PAL3
+            const PlayerActorId actorA = PlayerActorId.JingTian;
+            const PlayerActorId actorB = PlayerActorId.XueJian;
+            const int sharedAccessoryId = 8102; // 香袋 (Wearable: 雪见可装备，景天不可装备)
+            const EquipmentSlot secondSlot = EquipmentSlot.Shoes;
+            const int secondSlotItemId = 83102; // 鹿皮短靴 (Shoes: 雪见可装备，景天不可装备)
+            const string secondSlotTabName = "EquipTab 足履";
+#elif PAL3A
+            const PlayerActorId actorA = PlayerActorId.NanGongHuang;
+            const PlayerActorId actorB = PlayerActorId.WenHui;
+            const int sharedAccessoryId = 8102; // 香袋 (Wearable: 温慧可装备，南宫煌不可装备)
+            const EquipmentSlot secondSlot = EquipmentSlot.Clothing;
+            int secondSlotItemId = itemInfos.Values
+                .Where(info => info.Type == ItemType.Cloth &&
+                    !progress.CanEquip((int)actorA, EquipmentSlot.Clothing, (int)info.Id) &&
+                    progress.CanEquip((int)actorB, EquipmentSlot.Clothing, (int)info.Id))
+                .Select(info => (int)info.Id)
+                .OrderBy(id => id)
+                .First();
+            const string secondSlotTabName = "EquipTab 防具";
+#endif
+            int actorAId = (int)actorA;
+            int actorBId = (int)actorB;
+
+            Assert.That(progress.CanEquip(actorAId, EquipmentSlot.Accessory1, sharedAccessoryId), Is.False);
+            Assert.That(progress.CanEquip(actorBId, EquipmentSlot.Accessory1, sharedAccessoryId), Is.True);
+            Assert.That(progress.CanEquip(actorAId, secondSlot, secondSlotItemId), Is.False);
+            Assert.That(progress.CanEquip(actorBId, secondSlot, secondSlotItemId), Is.True);
+
+            IReadOnlyList<PlayerActorId> initialTeam = teamManager.GetActorsInTeam().ToList();
+            var savedPositions = initialTeam.ToDictionary(actor => actor, actor => teamManager.GetFormationPosition(actor));
+            int originalActorBAccessory = progress.GetEquipment(actorBId, EquipmentSlot.Accessory1);
+            int originalActorBSecond = progress.GetEquipment(actorBId, secondSlot);
+            int beforeAccessoryQty = inventory.GetQuantity(sharedAccessoryId);
+            int beforeSecondQty = inventory.GetQuantity(secondSlotItemId);
+
+            try
+            {
+                if (!teamManager.IsActorInTeam(actorA))
+                {
+                    teamManager.AddActor(actorA);
+                }
+
+                if (!teamManager.IsActorInTeam(actorB))
+                {
+                    teamManager.AddActor(actorB);
+                }
+
+                Assert.That(progress.TryEquip(actorBId, EquipmentSlot.Accessory1, 0), Is.True);
+                Assert.That(progress.TryEquip(actorBId, secondSlot, 0), Is.True);
+                Assert.That(inventory.TryAdd(sharedAccessoryId, 1), Is.True);
+                Assert.That(inventory.TryAdd(secondSlotItemId, 1), Is.True);
+
+                int accessoryQty = inventory.GetQuantity(sharedAccessoryId);
+                int secondQty = inventory.GetQuantity(secondSlotItemId);
+
+                menu.ShowMenu();
+                menu.ShowNativeEquipment(actorA, EquipmentSlot.Accessory1, selected: sharedAccessoryId);
+                yield return null;
+
+                // On Actor A: 香袋 is greyed out and Equip is disabled.
+                Assert.That((Color32)NamedRow("EquipRow " + sharedAccessoryId).transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+
+                // Switch to Actor B via party sidebar: same Accessory1 slot refreshes and 香袋 becomes wearable.
+                yield return Activate(NamedRow("SidebarRole " + actorBId), "mouse");
+                Button actorBAccessoryRow = NamedRow("EquipRow " + sharedAccessoryId);
+                Assert.That((Color32)actorBAccessoryRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeInk));
+                yield return Activate(actorBAccessoryRow, "mouse");
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("候选装备"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.True);
+
+                Capture(View(), "C02-equip-actor-switch-eligible");
+
+                // Equip 香袋 on Actor B and confirm inventory decrements.
+                yield return Activate(EquipmentActionButton("装备"), "mouse");
+                Assert.That(progress.GetEquipment(actorBId, EquipmentSlot.Accessory1), Is.EqualTo(sharedAccessoryId));
+                Assert.That(inventory.GetQuantity(sharedAccessoryId), Is.EqualTo(accessoryQty - 1));
+
+                // Switch to second slot tab: Actor B can wear secondSlotItemId (normal ink, Equip enabled).
+                yield return Activate(NamedRow(secondSlotTabName), "mouse");
+                Button actorBSecondRow = NamedRow("EquipRow " + secondSlotItemId);
+                Assert.That((Color32)actorBSecondRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeInk));
+                yield return Activate(actorBSecondRow, "mouse");
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("候选装备"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.True);
+
+                // Switch back to Actor A on the same slot: refreshes back to greyed-out and Equip disabled.
+                yield return Activate(NamedRow("SidebarRole " + actorAId), "mouse");
+                Button actorASecondRow = NamedRow("EquipRow " + secondSlotItemId);
+                Assert.That((Color32)actorASecondRow.transform.Find("Name").GetComponent<TextMeshProUGUI>().color,
+                    Is.EqualTo((Color32)MainMenu.NativeDisabledRowInk));
+                yield return Activate(actorASecondRow, "mouse");
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[secondSlotItemId].Name));
+                Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("不可装备"));
+                Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+                Assert.That(inventory.GetQuantity(secondSlotItemId), Is.EqualTo(secondQty));
+            }
+            finally
+            {
+                RestoreEquipmentQuantity(progress, inventory, actorBId, EquipmentSlot.Accessory1, originalActorBAccessory, sharedAccessoryId, beforeAccessoryQty);
+                RestoreEquipmentQuantity(progress, inventory, actorBId, secondSlot, originalActorBSecond, secondSlotItemId, beforeSecondQty);
+                RestoreTeamState(teamManager, initialTeam, savedPositions);
+                menu.HideMenu();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        private static Button EquipmentActionButton(string label)
+        {
+            // Distinguish left detail-panel action buttons ("装备" / "卸下") from the bottom navigation
+            // toolbar tab that also carries NativeMenuControl.Label == "装备" (bottom toolbar sits at
+            // y >= 546 and uses explicit art without a "Label" text child).
+            Button[] matches = View().Content.GetComponentsInChildren<NativeMenuControl>(true)
+                .Where(control => control.Label == label)
+                .Select(control => control.GetComponent<Button>())
+                .Where(button => button != null &&
+                    button.transform is RectTransform rect &&
+                    -rect.anchoredPosition.y < 530f &&
+                    button.transform.Find("Label")?.GetComponent<TextMeshProUGUI>()?.text == label)
+                .ToArray();
+            Assert.That(matches, Has.Length.EqualTo(1),
+                $"Expected exactly one equipment detail-panel action button labeled '{label}'.");
+            return matches[0];
+        }
+
+        private static void AssertTopAttributesShowRawBaseColor()
+        {
+            string[] statKeys = { "TopWu", "TopFang", "TopSu", "TopYun", "TopShui", "TopHuo", "TopLei", "TopFeng", "TopTu" };
+            foreach (string key in statKeys)
+            {
+                TextMeshProUGUI label = View().Content.GetComponentsInChildren<TextMeshProUGUI>(true)
+                    .Single(candidate => candidate.name == key);
+                Assert.That((Color32)label.color, Is.EqualTo((Color32)MainMenu.NativeInk),
+                    $"Top stat '{key}' must display raw base color when previewing an unwearable item.");
+                Assert.That(label.text, Does.Not.Contain("("),
+                    $"Top stat '{key}' must not display a live delta when previewing an unwearable item.");
+            }
+        }
+
+        private static void RestoreEquipmentQuantity(
+            PlayerProgressManager progress,
+            InventoryManager inventory,
+            int actorId,
+            EquipmentSlot slot,
+            int originalEquippedId,
+            int trackedItemId,
+            int targetInventoryQty)
+        {
+            if (progress.GetEquipment(actorId, slot) != originalEquippedId)
+            {
+                progress.TryEquip(actorId, slot, 0);
+                if (originalEquippedId != 0)
+                {
+                    if (inventory.GetQuantity(originalEquippedId) == 0)
+                    {
+                        inventory.TryAdd(originalEquippedId, 1);
+                    }
+
+                    progress.TryEquip(actorId, slot, originalEquippedId);
+                }
+            }
+
+            RestoreInventoryQuantity(inventory, trackedItemId, targetInventoryQty);
+        }
+
+        private static void RestoreInventoryQuantity(InventoryManager inventory, int itemId, int targetQuantity)
+        {
+            int current = inventory.GetQuantity(itemId);
+            if (current > targetQuantity)
+            {
+                inventory.TryTake(itemId, current - targetQuantity);
+            }
+            else if (current < targetQuantity)
+            {
+                inventory.TryAdd(itemId, targetQuantity - current);
+            }
+        }
+
+        private static void RestoreTeamState(
+            TeamManager teamManager,
+            IReadOnlyList<PlayerActorId> initialTeam,
+            Dictionary<PlayerActorId, ElementPosition> savedPositions)
+        {
+            foreach (PlayerActorId actor in initialTeam)
+            {
+                if (!teamManager.IsActorInTeam(actor))
+                {
+                    teamManager.AddActor(actor);
+                }
+            }
+
+            foreach (PlayerActorId current in teamManager.GetActorsInTeam().ToList())
+            {
+                if (!initialTeam.Contains(current))
+                {
+                    teamManager.RemoveActor(current);
+                }
+            }
+
+            foreach (KeyValuePair<PlayerActorId, ElementPosition> pair in savedPositions)
+            {
+                teamManager.TrySetFormationPosition(pair.Key, pair.Value);
+            }
+        }
+    }
+}

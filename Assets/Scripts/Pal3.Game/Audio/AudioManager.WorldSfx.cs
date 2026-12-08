@@ -347,6 +347,10 @@ namespace Pal3.Game.Audio
         {
             _worldSfx.SetReason(reason, active);
             SyncVariantWorldSfxState();
+            if (reason == WorldSfxMuteReasons.User)
+            {
+                ChangeUiFeedbackMute();
+            }
         }
 
         private void UpdateWorldSfxStateReasons(bool video, bool combatState)

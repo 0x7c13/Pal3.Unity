@@ -43,7 +43,7 @@ namespace Pal3.Battle
             }
 
             public bool Advance(BattleStageContext context) =>
-                !HasFormationMovement(_actor) && context.Tick >= _actor.HurtUntil;
+                !HasFormationMovement(_actor) && !_session.PhysicalBodyBusy(_actor) && context.Tick >= _actor.HurtUntil;
         }
 
         private void ResumeOriginalAtb() => _coAttackAtbPaused = false;
@@ -224,6 +224,7 @@ namespace Pal3.Battle
             actor.States.Clear();
             actor.Guard = actor.Ready = false;
             actor.Gauge = actor.CastGauge = 0;
+            ReleaseManualControlIfInvalid();
         }
 
         private bool QueueReturnHomeStage(Actor actor)

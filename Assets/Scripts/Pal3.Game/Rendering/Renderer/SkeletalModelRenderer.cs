@@ -98,8 +98,16 @@ namespace Pal3.Game.Rendering.Renderer
 
         private CancellationTokenSource _animationCts;
         private float? _heldAt;
+        private float _animationTimeScale = 1f;
 
         public bool IsActionInHoldState => _heldAt.HasValue;
+
+        public float AnimationTimeScale => _animationTimeScale;
+
+        public void SetAnimationTimeScale(float timeScale)
+        {
+            _animationTimeScale = float.IsFinite(timeScale) && timeScale >= 0f ? timeScale : 1f;
+        }
 
         private int[][] _indexBuffer;
         private Vector3[][] _allVerticesBuffer;
@@ -280,17 +288,27 @@ namespace Pal3.Game.Rendering.Renderer
 
         private IEnumerator PlayOneTimeAnimationInternalAsync(float from, float to, CancellationToken cancellationToken)
         {
-            double startTime = GameTimeProvider.Instance.TimeSinceStartup;
+            double lastTime = GameTimeProvider.Instance.TimeSinceStartup;
+            double scaledElapsed = 0d;
 
             while (!cancellationToken.IsCancellationRequested)
             {
                 if (GameTimeProvider.Instance.IsPaused)
                 {
+                    lastTime = GameTimeProvider.Instance.TimeSinceStartup;
                     yield return null;
                     continue;
                 }
 
-                float seconds = from + (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
+                double currentTime = GameTimeProvider.Instance.TimeSinceStartup;
+                double delta = currentTime - lastTime;
+                lastTime = currentTime;
+                if (delta > 0d)
+                {
+                    scaledElapsed += delta * _animationTimeScale;
+                }
+
+                float seconds = from + (float)scaledElapsed;
 
                 bool finished = seconds >= to;
                 if (finished || IsVisibleToCamera())
@@ -617,6 +635,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             IsInitialized = false;
             _heldAt = null;
+            _animationTimeScale = 1f;
 
             PauseAnimation();
             _animationCts?.Dispose();

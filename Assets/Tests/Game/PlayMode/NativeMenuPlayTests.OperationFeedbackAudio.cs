@@ -1,0 +1,910 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.IO;
+    using System.Linq;
+    using System.Reflection;
+    using System.Text;
+    using System.Threading;
+    using Audio;
+    using Command;
+    using Command.Extensions;
+    using Core.Command;
+    using Core.Command.SceCommands;
+    using Core.Contract.Enums;
+#if PAL3
+    using Core.DataReader.Gdb;
+#endif
+    using Data;
+    using Dev;
+    using GameSystems.Inventory;
+#if PAL3
+    using GameSystems.Special;
+#endif
+    using GameSystems.Trading;
+    using global::Pal3.ResourceBrowser;
+    using NUnit.Framework;
+    using Script;
+    using Script.Waiter;
+    using Settings;
+    using State;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        private sealed class OperationFeedbackSoundProbe : IDisposable, ICommandExecutor<PlaySfxCommand>
+        {
+            private readonly ICommandExecutorRegistry<ICommand> _registry = CommandExecutorRegistry<ICommand>.Instance;
+            private readonly ICommandExecutor<PlaySfxCommand>[] _original;
+            internal readonly List<PlaySfxCommand> Commands = new();
+
+            internal OperationFeedbackSoundProbe()
+            {
+                _original = _registry.GetRegisteredExecutors<PlaySfxCommand>().ToArray();
+                Assert.That(_original, Is.Not.Empty,
+                    "Boot must register the real PlaySfxCommand executor before the dispatch-only spy replaces it.");
+                try
+                {
+                    foreach (ICommandExecutor<PlaySfxCommand> handler in _original)
+                    {
+                        _registry.UnRegister<PlaySfxCommand>(handler);
+                    }
+
+                    _registry.Register<PlaySfxCommand>(this);
+                    Assert.That(_registry.GetRegisteredExecutors<PlaySfxCommand>().Single(), Is.SameAs(this));
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            public void Execute(PlaySfxCommand command)
+            {
+                // Observe synchronous command dispatch only. Never forward to AudioManager or an AudioSource.
+                Commands.Add(command);
+            }
+
+            internal string[] Names() => Commands.Select(command => command.SfxName).ToArray();
+
+            public void Dispose()
+            {
+                _registry.UnRegister<PlaySfxCommand>(this);
+                foreach (ICommandExecutor<PlaySfxCommand> handler in _original)
+                {
+                    _registry.Register<PlaySfxCommand>(handler);
+                }
+
+                CollectionAssert.AreEquivalent(_original, _registry.GetRegisteredExecutors<PlaySfxCommand>().ToArray());
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OperationFeedbackAudioRealSfxPathsResolveExistingWavFiles()
+        {
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            var resources = Get<GameResourceProvider>();
+            string[] ids =
+            {
+                MainMenu.NativeSfxSave,
+                TradingManager.NativeTradeSuccessSfxName,
+                InventoryManager.NativeItemObtainSfxName,
+            };
+
+            foreach (string id in ids)
+            {
+                string path = resources.GetSfxFilePath(id);
+                Assert.That(File.Exists(path), Is.True, $"Resolved SFX file must exist on disk: {path}");
+                byte[] header = File.ReadAllBytes(path);
+                Assert.That(header.Length, Is.GreaterThanOrEqualTo(44), path);
+                Assert.That(Encoding.ASCII.GetString(header, 0, 4), Is.EqualTo("RIFF"), path);
+                Assert.That(Encoding.ASCII.GetString(header, 8, 4), Is.EqualTo("WAVE"), path);
+            }
+
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OperationFeedbackAudioSavePlaysWa029OnlyOnConfirmedSuccessfulSaveNotCancelFailureOrAutoSave()
+        {
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            using var slots = new SceneStorageSlotScope();
+            using var sounds = new OperationFeedbackSoundProbe();
+            var menu = Get<MainMenu>();
+            var saves = Get<SaveManager>();
+
+            try
+            {
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 0);
+                menu.ShowMenu();
+                yield return null;
+                yield return Activate(ButtonFor("系统"), "mouse");
+                yield return Activate(ButtonFor("存档 01–09"), "pad");
+                yield return Activate(ButtonFor("90–99"), "touch");
+                sounds.Commands.Clear();
+
+                // Empty manual slot save plays wa029 once after I/O succeeds.
+                Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                yield return Activate(slot99, "pad");
+                Assert.That(saves.SaveSlotExists(99), Is.True);
+                CollectionAssert.AreEqual(new[] { MainMenu.NativeSfxSave }, sounds.Names());
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
+
+                // Clicking an occupied slot and cancelling overwrite plays nothing.
+                sounds.Commands.Clear();
+                slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                yield return Activate(slot99, "pad");
+                Assert.That(View().Title, Is.EqualTo("覆盖存档"));
+                yield return Activate(ButtonFor("取消"), "touch");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Confirming overwrite plays wa029 once after I/O succeeds.
+                slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                yield return Activate(slot99, "pad");
+                Assert.That(View().Title, Is.EqualTo("覆盖存档"));
+                yield return Activate(ButtonFor("覆盖存档"), "touch");
+                CollectionAssert.AreEqual(new[] { MainMenu.NativeSfxSave }, sounds.Names());
+
+                // Failed save (saving disallowed) plays nothing.
+                sounds.Commands.Clear();
+                SaveManager.SaveSlotCardData card = saves.GetSlotCardData(99);
+                saves.IsTitleReplayActive = true;
+                try
+                {
+                    Call(menu, "SaveSlot", 99, card.Revision);
+                }
+                finally
+                {
+                    saves.IsTitleReplayActive = false;
+                }
+
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Low-level SaveGameStateToSlot and TryAutoSave outside user save UI stay silent.
+                Call(menu, "ToggleMainMenu");
+                yield return null;
+                Assert.That(menu.IsOpen, Is.False);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                sounds.Commands.Clear();
+                Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+                Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+                Assert.That(sounds.Commands, Is.Empty);
+#if PAL3A
+                using (var completion = new CompletionSaveScope())
+                {
+                    // Cancelling the initial completion prompt stays silent.
+                    Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                    Pal3.Instance.Execute(new GameCompleteCommand());
+                    yield return null;
+                    sounds.Commands.Clear();
+                    yield return Activate(ButtonFor("取消"), "mouse");
+                    Assert.That(sounds.Commands, Is.Empty);
+
+                    // Opening slot 98 and cancelling confirmation stays silent.
+                    Pal3.Instance.Execute(new GameCompleteCommand());
+                    yield return null;
+                    yield return Activate(ButtonFor("保存通关进度"), "pad");
+                    sounds.Commands.Clear();
+
+                    Button slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+                    yield return Activate(ButtonFor("取消"), "touch");
+                    Assert.That(sounds.Commands, Is.Empty);
+
+                    // Real I/O lock failure during completion save keeps menu open and stays silent.
+                    slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+                    using (var locked = new FileStream(completion.Path98 + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        yield return Activate(ButtonFor("保存通关档"), "mouse");
+                    }
+
+                    Assert.That(menu.IsServiceMenuOpen, Is.True);
+                    Assert.That(File.Exists(completion.Path98), Is.False);
+                    Assert.That(sounds.Commands, Is.Empty);
+
+                    // Stale slot revision during completion save keeps menu open and stays silent.
+                    slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+                    File.WriteAllText(completion.Path98, "stale");
+                    try
+                    {
+                        yield return Activate(ButtonFor("保存通关档"), "mouse");
+                        Assert.That(menu.IsServiceMenuOpen, Is.True);
+                        Assert.That(sounds.Commands, Is.Empty);
+                    }
+                    finally
+                    {
+                        if (File.Exists(completion.Path98))
+                        {
+                            File.Delete(completion.Path98);
+                        }
+                    }
+
+                    // Clean retry succeeds and dispatches exactly one wa029.
+                    Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Completion);
+                    yield return null;
+                    slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+                    yield return Activate(ButtonFor("保存通关档"), "touch");
+                    CollectionAssert.AreEqual(new[] { MainMenu.NativeSfxSave }, sounds.Names());
+                }
+#endif
+            }
+            finally
+            {
+                saves.IsTitleReplayActive = false;
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 0);
+                if (menu.IsServiceMenuOpen)
+                {
+                    menu.CloseServiceMenu();
+                }
+
+                if (menu.IsOpen)
+                {
+                    Call(menu, "ToggleMainMenu");
+                }
+
+                if (Get<GameStateManager>().GetCurrentState() != GameState.Gameplay)
+                {
+                    Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                }
+            }
+
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp()
+        {
+            if (!UsesMutedMusicBindingProfile())
+            {
+                Assert.Ignore($"Requires the dedicated {MutedMusicProfile} silent native-audio binding profile.");
+            }
+
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            var audio = Get<AudioManager>();
+            var resources = Get<GameResourceProvider>();
+            var settings = Get<GameSettings>();
+            var menu = Get<MainMenu>();
+            var clipCache = (Dictionary<string, AudioClip>)Field(resources, "_audioClipCache");
+            string saveClipCacheKey = resources.GetSfxFilePath(MainMenu.NativeSfxSave).ToLower();
+
+            try
+            {
+                // Phase 1: Cold clip load across immediate GameSwitchToMainMenuCommand / ResetGameStateCommand.
+                clipCache.Remove(saveClipCacheKey);
+                Pal3.Instance.Execute(new PlaySfxCommand("wa002", 0));
+                yield return Wait(() => FindActive2DLoopAudioSource(audio, "wa002") != null,
+                    "regular world 2D loop starts before title reset");
+
+                AudioManager.UiFeedbackPlayback coldPlayback;
+#if PAL3A
+                using (new CompletionSaveScope())
+                {
+                    Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                    Pal3.Instance.Execute(new GameCompleteCommand());
+                    yield return null;
+                    var waiter = (WaitUntilCanceled)Field(menu, "_serviceWaiter");
+                    Assert.That(waiter.ShouldWait(), Is.True);
+                    yield return Activate(ButtonFor("保存通关进度"), "pad");
+                    Button slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+
+                    // Confirm completion save and execute script 147 (GameSwitchToMainMenuCommand) on the same frame.
+                    ButtonFor("保存通关档").onClick.Invoke();
+                    Assert.That(menu.IsServiceMenuOpen, Is.False, "Completion menu must close immediately.");
+                    Assert.That(waiter.ShouldWait(), Is.False, "Completion waiter must release immediately for script 147.");
+                    Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
+                    coldPlayback = audio.ActiveUiFeedbackPlaybacks[0];
+                    Assert.That(coldPlayback.SfxName, Is.EqualTo(MainMenu.NativeSfxSave).IgnoreCase);
+
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                }
+#elif PAL3
+                using (new SceneStorageSlotScope())
+                {
+                    menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 0);
+                    menu.ShowMenu();
+                    yield return null;
+                    yield return Activate(ButtonFor("系统"), "mouse");
+                    yield return Activate(ButtonFor("存档 01–09"), "pad");
+                    yield return Activate(ButtonFor("90–99"), "touch");
+
+                    Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                    slot99.onClick.Invoke();
+                    Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
+                    coldPlayback = audio.ActiveUiFeedbackPlaybacks[0];
+                    Assert.That(coldPlayback.SfxName, Is.EqualTo(MainMenu.NativeSfxSave).IgnoreCase);
+
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                }
+#endif
+                // World SFX must be destroyed by ResetGameStateCommand, while UI feedback survives.
+                Assert.That(coldPlayback.IsCompleted, Is.False,
+                    "Cold wa029 UI feedback must survive immediate GameSwitchToMainMenuCommand / ResetGameStateCommand.");
+
+                yield return Wait(() => coldPlayback.IsPlaying || coldPlayback.IsCompleted,
+                    "cold wa029 finishes decoding and binds its AudioSource after title reset");
+                yield return null;
+                Assert.That(FindActive2DLoopAudioSource(audio, "wa002"), Is.Null,
+                    "World SFX must not persist across GameSwitchToMainMenuCommand.");
+                Assert.That(coldPlayback.IsPlaying, Is.True);
+                Assert.That(coldPlayback.Source, Is.Not.Null);
+                Assert.That(coldPlayback.Source.clip, Is.Not.Null);
+                Assert.That(coldPlayback.Duration, Is.GreaterThan(1f), "WA029/wa029 is ~1.533s.");
+                Assert.That(coldPlayback.Source.spatialBlend, Is.EqualTo(0f));
+                Assert.That(coldPlayback.Source.ignoreListenerPause, Is.False);
+                Assert.That(coldPlayback.Source.ignoreListenerVolume, Is.False);
+
+                // Verify live SfxVolume and user mute propagation on the real AudioSource while QA stays muted.
+                try
+                {
+                    settings.SfxVolume = 0.4f;
+                    Pal3.Instance.Execute(new SettingChangedNotification(nameof(GameSettings.SfxVolume)));
+                    Assert.That(coldPlayback.Source.volume, Is.EqualTo(0.4f).Within(0.001f));
+                }
+                finally
+                {
+                    settings.SfxVolume = 0f;
+                    Pal3.Instance.Execute(new SettingChangedNotification(nameof(GameSettings.SfxVolume)));
+                }
+
+                Assert.That(coldPlayback.Source.volume, Is.Zero);
+                audio.SetWorldSfxUserMuted(true);
+                Assert.That(coldPlayback.Source.mute, Is.True);
+                audio.SetWorldSfxUserMuted(false);
+                Assert.That(coldPlayback.Source.mute, Is.False);
+
+                // Wait for full intended clip lifetime and verify cleanup.
+                yield return Wait(() => coldPlayback.IsCompleted,
+                    "cold wa029 finishes full clip lifetime and cleans up");
+                Assert.That(coldPlayback.Source, Is.Null);
+                Assert.That(coldPlayback.Entity, Is.Null);
+                Assert.That(audio.ActiveUiFeedbackPlaybacks, Is.Empty);
+
+                // Phase 2: Warm (already-cached) source across immediate GameSwitchToMainMenuCommand / ResetGameStateCommand.
+                yield return BootAndEnter();
+                Assert.That(clipCache.ContainsKey(saveClipCacheKey), Is.True, "Phase 1 must have cached wa029.");
+                Pal3.Instance.Execute(new PlaySfxCommand("wa002", 0));
+                yield return Wait(() => FindActive2DLoopAudioSource(audio, "wa002") != null,
+                    "regular world 2D loop starts before warm title reset");
+
+                AudioManager.UiFeedbackPlayback warmPlayback;
+                double afterHitchBeforePlay;
+#if PAL3A
+                using (new CompletionSaveScope())
+                {
+                    Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                    Pal3.Instance.Execute(new GameCompleteCommand());
+                    yield return null;
+                    yield return Activate(ButtonFor("保存通关进度"), "pad");
+                    Button slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Activate(slot98, "pad");
+
+                    // Simulate a ~1.65s synchronous pre-play hitch in the same frame before clicking confirm.
+                    // The next frame's Time.unscaledDeltaTime includes this pre-play hitch (> wa029's ~1.533s).
+                    BlockCurrentFrameForSeconds(1.65d);
+                    afterHitchBeforePlay = Time.realtimeSinceStartupAsDouble;
+                    ButtonFor("保存通关档").onClick.Invoke();
+                    Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
+                    warmPlayback = audio.ActiveUiFeedbackPlaybacks[0];
+                    Assert.That(warmPlayback.IsPlaying, Is.True, "Cached clip must bind synchronously.");
+                    Assert.That(warmPlayback.Source, Is.Not.Null);
+                    Assert.That(warmPlayback.Source.clip, Is.Not.Null);
+                    Assert.That(warmPlayback.StartedAt, Is.GreaterThanOrEqualTo(afterHitchBeforePlay),
+                        "Warm UI feedback lifetime must anchor to monotonic playback start, not a frame-cached timestamp.");
+
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                }
+#elif PAL3
+                using (new SceneStorageSlotScope())
+                {
+                    menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 0);
+                    menu.ShowMenu();
+                    yield return null;
+                    yield return Activate(ButtonFor("系统"), "mouse");
+                    yield return Activate(ButtonFor("存档 01–09"), "pad");
+                    yield return Activate(ButtonFor("90–99"), "touch");
+
+                    Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                    // Simulate a ~1.65s synchronous pre-play hitch in the same frame before clicking save.
+                    // The next frame's Time.unscaledDeltaTime includes this pre-play hitch (> wa029's ~1.533s).
+                    BlockCurrentFrameForSeconds(1.65d);
+                    afterHitchBeforePlay = Time.realtimeSinceStartupAsDouble;
+                    slot99.onClick.Invoke();
+                    Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
+                    warmPlayback = audio.ActiveUiFeedbackPlaybacks[0];
+                    Assert.That(warmPlayback.IsPlaying, Is.True, "Cached clip must bind synchronously.");
+                    Assert.That(warmPlayback.Source, Is.Not.Null);
+                    Assert.That(warmPlayback.Source.clip, Is.Not.Null);
+                    Assert.That(warmPlayback.StartedAt, Is.GreaterThanOrEqualTo(afterHitchBeforePlay),
+                        "Warm UI feedback lifetime must anchor to monotonic playback start, not a frame-cached timestamp.");
+
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                }
+#endif
+                Assert.That(warmPlayback.IsPlaying, Is.True);
+                Assert.That(warmPlayback.Source, Is.Not.Null);
+                Assert.That(warmPlayback.Source.clip, Is.Not.Null);
+                yield return null;
+                Assert.That(Time.unscaledDeltaTime, Is.GreaterThan(warmPlayback.Duration),
+                    "The same-frame pre-play hitch must produce a frame delta exceeding wa029 duration.");
+                Assert.That(FindActive2DLoopAudioSource(audio, "wa002"), Is.Null,
+                    "World SFX must still be destroyed by ResetGameStateCommand.");
+                Assert.That(warmPlayback.IsPlaying, Is.True,
+                    "Pre-play hitch in the starting frame must not prematurely destroy warm wa029.");
+                Assert.That(warmPlayback.Source, Is.Not.Null);
+                Assert.That(warmPlayback.Source.clip, Is.Not.Null);
+
+                yield return Wait(() => warmPlayback.IsCompleted,
+                    "warm wa029 finishes full clip lifetime and cleans up");
+                double warmElapsed = Time.realtimeSinceStartupAsDouble - warmPlayback.StartedAt;
+                Assert.That(warmElapsed, Is.GreaterThanOrEqualTo(warmPlayback.Duration - 0.05d),
+                    "Warm wa029 must play for its full clip duration after source.Play() despite a pre-play hitch.");
+                Assert.That(warmElapsed, Is.LessThan(warmPlayback.Duration + 3.0d),
+                    "Warm wa029 must clean up within reasonable frame tolerance after its clip duration.");
+                Assert.That(warmPlayback.Source, Is.Null);
+                Assert.That(warmPlayback.Entity, Is.Null);
+                Assert.That(audio.ActiveUiFeedbackPlaybacks, Is.Empty);
+            }
+            finally
+            {
+                audio.SetWorldSfxUserMuted(false);
+                settings.SfxVolume = 0f;
+                Pal3.Instance.Execute(new SettingChangedNotification(nameof(GameSettings.SfxVolume)));
+                Pal3.Instance.Execute(new PlaySfxCommand("wa002", -1));
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 0);
+            }
+
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OperationFeedbackAudioTradePlaysWa001OnlyOnCommittedPurchaseAndSale()
+        {
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            var resources = Get<GameResourceProvider>();
+            var inventory = Get<InventoryManager>();
+            var menu = Get<MainMenu>();
+            Dictionary<int, int> savedItems = inventory.GetAllItems().ToDictionary(item => item.Key, item => item.Value);
+            int savedMoney = inventory.GetTotalMoney();
+
+            using var catalog = ResourceCatalog.OpenBattleRuntimeData(resources.DataRoot, resources.Codepage);
+            var shops = catalog.Entries
+                .Where(entry => entry.Path.Contains("\\DealScript\\", StringComparison.OrdinalIgnoreCase) && entry.Extension == ".txt")
+                .Select(entry => (Path: entry.Path[(entry.Path.IndexOf('\\') + 1)..],
+                    Script: ServiceScript.Read(resources, entry.Path[(entry.Path.IndexOf('\\') + 1)..])))
+                .Where(entry => entry.Script != null)
+                .ToArray();
+
+            var propShop = shops.First(entry => entry.Script.Stock.Any(id =>
+                inventory.TryGetItemInfo(id, out var info) && info.Type == ItemType.Healing && info.Price > 0));
+            int itemId = propShop.Script.Stock.First(id =>
+                inventory.TryGetItemInfo(id, out var info) && info.Type == ItemType.Healing && info.Price > 0);
+            inventory.TryGetItemInfo(itemId, out var itemInfo);
+
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                inventory.RestoreInventory(100000, new Dictionary<int, int>());
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(propShop.Path));
+                yield return null;
+                yield return null;
+                Assert.That(menu.IsServiceMenuOpen, Is.True);
+                sounds.Commands.Clear();
+
+                // Opening Buy and selecting an item does not play transaction SFX.
+                yield return Activate(ButtonFor("购买"), "touch");
+                yield return Activate(ButtonFor(itemInfo.Name), "touch");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Successful single purchase dispatches exactly one wa001 and no wa006.
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(100000 - itemInfo.Price));
+                CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
+
+                // Failed purchase (insufficient funds when committing) stays silent.
+                sounds.Commands.Clear();
+                inventory.RestoreInventory(0, new Dictionary<int, int> { [itemId] = 1 });
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(1));
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Returning and entering Sell without committing stays silent.
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return Activate(ButtonFor("出售"), "pad");
+                yield return Activate(ButtonFor(itemInfo.Name), "pad");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Successful single sale dispatches exactly one wa001.
+                yield return Activate(ButtonFor("确认出售"), "pad");
+                Assert.That(inventory.GetQuantity(itemId), Is.Zero);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(itemInfo.Price / 2));
+                CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
+
+                // Empty sale confirmation and leaving stay silent.
+                sounds.Commands.Clear();
+                yield return Activate(ButtonFor("确定"), "touch");
+                yield return Activate(ButtonFor("离开"), "pad");
+                Assert.That(menu.IsServiceMenuOpen, Is.False);
+                Assert.That(sounds.Commands, Is.Empty);
+
+#if PAL3
+                var equipShop = shops.First(entry => entry.Script.AllowsBargaining &&
+                    entry.Script.Stock.Any(id => entry.Script.SellsEquipment(id) &&
+                        inventory.TryGetItemInfo(id, out var info) && info.Price > 0));
+                int equipId = equipShop.Script.Stock.First(id => equipShop.Script.SellsEquipment(id) &&
+                    inventory.TryGetItemInfo(id, out var info) && info.Price > 0);
+                inventory.TryGetItemInfo(equipId, out var equipInfo);
+
+                inventory.RestoreInventory(100000, new Dictionary<int, int>());
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(equipShop.Path));
+                yield return null;
+                yield return null;
+                sounds.Commands.Clear();
+
+                yield return Activate(ButtonFor("购买"), "touch");
+                yield return Activate(ButtonFor(equipInfo.Name), "touch");
+                yield return Activate(ButtonFor("加入待购"), "touch");
+                Button checkoutBtn = View().Selectables.OfType<Button>()
+                    .Single(button => button.name.StartsWith("结算待购", StringComparison.Ordinal));
+                yield return Activate(checkoutBtn, "touch");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                Button fullPriceBtn = View().Selectables.OfType<Button>()
+                    .Single(button => button.name.StartsWith("按原价购买", StringComparison.Ordinal));
+                yield return Activate(fullPriceBtn, "touch");
+                Assert.That(inventory.GetQuantity(equipId), Is.EqualTo(1));
+                CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
+
+                sounds.Commands.Clear();
+                yield return Activate(ButtonFor("离开"), "touch");
+                Assert.That(menu.IsServiceMenuOpen, Is.False);
+                Assert.That(sounds.Commands, Is.Empty);
+#endif
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                inventory.RestoreInventory(savedMoney, savedItems);
+            }
+
+            AssertQaAudioMuted();
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OperationFeedbackAudioPawnshopPlaysWa001OnlyOnCommittedPurchaseAndSale()
+        {
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            var resources = Get<GameResourceProvider>();
+            var inventory = Get<InventoryManager>();
+            var pawnshop = Get<PawnshopManager>();
+            var menu = Get<MainMenu>();
+            Dictionary<int, int> savedItems = inventory.GetAllItems().ToDictionary(item => item.Key, item => item.Value);
+            int savedMoney = inventory.GetTotalMoney();
+            PawnshopState savedPawnshop = pawnshop.Capture();
+
+            var rules = (PawnshopRules)Field(pawnshop, "_rules");
+            double buyDiscount = rules.Get(4, "BuyDiscount");
+            GameItemInfo[] candidates = resources.GetGameItemInfos().Values
+                .Where(item => item.Id > 0 &&
+                    !string.IsNullOrWhiteSpace(item.Name) &&
+                    item.Type == ItemType.Healing &&
+                    item.Price >= 100 &&
+                    PawnshopManager.IsAllowedStock((int)item.Id) &&
+                    PawnshopManager.CanSellItem((int)item.Id, item) &&
+                    (int)(item.Price * buyDiscount) > 0 &&
+                    item.Price / 2 > 0)
+                .GroupBy(item => item.Name)
+                .Select(group => group.OrderBy(item => item.Id).First())
+                .Take(2)
+                .ToArray();
+            Assert.That(candidates.Length, Is.EqualTo(2));
+
+            GameItemInfo buyItem1 = candidates[0];
+            GameItemInfo buyItem2 = candidates[1];
+            int expectedBuyPrice1 = Math.Max(0, (int)(buyItem1.Price * buyDiscount));
+            int expectedBuyPrice2 = Math.Max(0, (int)(buyItem2.Price * buyDiscount));
+            int startingMoney = Math.Max(200000, expectedBuyPrice1 + expectedBuyPrice2 + 1000);
+
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                pawnshop.Restore(new PawnshopState
+                {
+                    Investment = 500000,
+                    Manage = 0,
+                    Stock = new Dictionary<int, List<int>>
+                    {
+                        [0] = new() { (int)buyItem1.Id, (int)buyItem2.Id },
+                    },
+                    Purchased = new Dictionary<int, HashSet<int>>
+                    {
+                        [0] = new(),
+                    },
+                });
+                inventory.RestoreInventory(startingMoney, new Dictionary<int, int>());
+
+                Pal3.Instance.Execute(new MiniGameStartPawnshopCommand(0));
+                yield return null;
+                yield return null;
+                Assert.That(menu.IsServiceMenuOpen, Is.True);
+                sounds.Commands.Clear();
+
+                // Opening dead-pawn stock, selecting an item, and returning stays silent.
+                yield return Activate(ButtonFor("收购死当物"), "touch");
+                yield return Activate(ButtonFor(buyItem1.Name), "touch");
+                yield return Activate(ButtonFor("返回"), "pad");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Committed pawnshop purchase dispatches exactly one wa001 and no wa006.
+                yield return Activate(ButtonFor("收购死当物"), "touch");
+                yield return Activate(ButtonFor(buyItem1.Name), "touch");
+                Assert.That(sounds.Commands, Is.Empty);
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity((int)buyItem1.Id), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(startingMoney - expectedBuyPrice1));
+                CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
+
+                // Failed pawnshop purchase (insufficient money at commit time) stays silent.
+                sounds.Commands.Clear();
+                yield return Activate(ButtonFor(buyItem2.Name), "touch");
+                inventory.RestoreInventory(0, new Dictionary<int, int> { [(int)buyItem1.Id] = 1 });
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity((int)buyItem2.Id), Is.Zero);
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Failed pawnshop purchase (stack capacity reached at commit time) stays silent.
+                yield return Activate(ButtonFor("返回"), "pad");
+                inventory.RestoreInventory(startingMoney, new Dictionary<int, int>());
+                yield return Activate(ButtonFor("收购死当物"), "touch");
+                yield return Activate(ButtonFor(buyItem2.Name), "touch");
+                sounds.Commands.Clear();
+                inventory.RestoreInventory(startingMoney, new Dictionary<int, int> { [(int)buyItem2.Id] = 99 });
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity((int)buyItem2.Id), Is.EqualTo(99));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(startingMoney));
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Returning to home, browsing sell categories, cancelling quantity picker, and cancelling back stay silent.
+                yield return Activate(ButtonFor("返回"), "pad");
+                inventory.RestoreInventory(0, new Dictionary<int, int> { [(int)buyItem1.Id] = 2 });
+                sounds.Commands.Clear();
+                yield return Activate(ButtonFor("出售物品"), "pad");
+                yield return Activate(ButtonFor("恢复"), "pad");
+                yield return Activate(ButtonFor("全部"), "pad");
+                yield return Activate(ButtonFor(buyItem1.Name), "pad");
+                yield return Activate(ButtonFor("数量 1/2"), "touch");
+                yield return Activate(ButtonFor("取消"), "touch");
+                yield return Activate(ButtonFor("返回"), "pad");
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Committed pawnshop sale dispatches exactly one wa001 and no wa006.
+                yield return Activate(ButtonFor("出售物品"), "pad");
+                yield return Activate(ButtonFor(buyItem1.Name), "pad");
+                Assert.That(sounds.Commands, Is.Empty);
+                yield return Activate(ButtonFor("确认出售"), "pad");
+                Assert.That(inventory.GetQuantity((int)buyItem1.Id), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(buyItem1.Price / 2));
+                CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
+
+                // Zero-commit sale (item removed before commit so maxQty == 0) stays silent.
+                sounds.Commands.Clear();
+                inventory.RestoreInventory(buyItem1.Price / 2, new Dictionary<int, int>());
+                yield return Activate(ButtonFor("确认出售"), "pad");
+                Assert.That(inventory.GetQuantity((int)buyItem1.Id), Is.Zero);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(buyItem1.Price / 2));
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Zero-commit sale (money at int.MaxValue overflow boundary) stays silent.
+                yield return Activate(ButtonFor("返回"), "pad");
+                inventory.RestoreInventory(0, new Dictionary<int, int> { [(int)buyItem1.Id] = 1 });
+                yield return Activate(ButtonFor("出售物品"), "pad");
+                yield return Activate(ButtonFor(buyItem1.Name), "pad");
+                sounds.Commands.Clear();
+                inventory.RestoreInventory(int.MaxValue, new Dictionary<int, int> { [(int)buyItem1.Id] = 1 });
+                yield return Activate(ButtonFor("确认出售"), "pad");
+                Assert.That(inventory.GetQuantity((int)buyItem1.Id), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(int.MaxValue));
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Returning and leaving pawnshop stay silent.
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return Activate(ButtonFor("离开"), "pad");
+                Assert.That(menu.IsServiceMenuOpen, Is.False);
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Low-level InventoryManager.TryTrade outside UI stays silent.
+                inventory.RestoreInventory(startingMoney, new Dictionary<int, int>());
+                Assert.That(inventory.TryTrade((int)buyItem1.Id, 1, expectedBuyPrice1, purchase: true), Is.True);
+                Assert.That(inventory.TryTrade((int)buyItem1.Id, 1, buyItem1.Price / 2, purchase: false), Is.True);
+                Assert.That(sounds.Commands, Is.Empty);
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                pawnshop.Restore(savedPawnshop);
+                inventory.RestoreInventory(savedMoney, savedItems);
+            }
+
+            AssertQaAudioMuted();
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OperationFeedbackAudioKeyItemObtainPlaysWa006OnceAtVisibleBoundaryWithoutLayering()
+        {
+            yield return BootAndEnter();
+            AssertQaAudioMuted();
+
+            var resources = Get<GameResourceProvider>();
+            var inventory = Get<InventoryManager>();
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            Dictionary<int, int> savedItems = inventory.GetAllItems().ToDictionary(item => item.Key, item => item.Value);
+            int savedMoney = inventory.GetTotalMoney();
+
+            int[] sampleIds = resources.GetGameItemInfos().Values
+                .Where(item => item.Id > 0 && !string.IsNullOrWhiteSpace(item.Name) &&
+                    InventoryManager.GetScriptRewardCompanions((int)item.Id).Length == 0)
+                .OrderByDescending(item => item.Type == ItemType.Plot)
+                .ThenBy(item => item.Id)
+                .Select(item => (int)item.Id)
+                .Take(2)
+                .ToArray();
+            Assert.That(sampleIds.Length, Is.EqualTo(2));
+
+            MethodInfo executeScriptCommand = typeof(ScriptManager)
+                .GetMethod("ExecuteScriptCommand", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(executeScriptCommand, Is.Not.Null);
+
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                // Single visible key-item grant dispatches wa006 once.
+                yield return null;
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new InventoryAddItemCommand(sampleIds[0], 1));
+                CollectionAssert.AreEqual(new[] { InventoryManager.NativeItemObtainSfxName }, sounds.Names());
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
+
+                // Same-frame multi-item + money batch deduplicates to one wa006.
+                yield return null;
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new InventoryAddItemCommand(sampleIds[0], 1));
+                Pal3.Instance.Execute(new InventoryAddItemCommand(sampleIds[1], 1));
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(50));
+                CollectionAssert.AreEqual(new[] { InventoryManager.NativeItemObtainSfxName }, sounds.Names());
+
+                // Next frame positive money grant dispatches wa006 once.
+                yield return null;
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(25));
+                CollectionAssert.AreEqual(new[] { InventoryManager.NativeItemObtainSfxName }, sounds.Names());
+
+                // Negative money command stays silent.
+                yield return null;
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(-10));
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Low-level TryAdd and RestoreInventory stay silent.
+                yield return null;
+                sounds.Commands.Clear();
+                Assert.That(inventory.TryAdd(sampleIds[0], 1), Is.True);
+                inventory.RestoreInventory(savedMoney, savedItems);
+                Assert.That(sounds.Commands, Is.Empty);
+
+                // Faded-out screen suppresses wa006; fade-in restores it.
+                yield return null;
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new CameraFadeOutCommand());
+                Assert.That(camera.IsScreenFadedOut, Is.True);
+                Pal3.Instance.Execute(new InventoryAddItemCommand(sampleIds[0], 1));
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(10));
+                Assert.That(sounds.Commands, Is.Empty);
+                yield return camera.FadeForRest(fadeIn: true, out _);
+                Assert.That(camera.IsScreenFadedOut, Is.False);
+
+                // Explicit script PlaySfxCommand("wa006", 1) + InventoryAddItemCommand never double-layers in either order.
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 1) });
+                executeScriptCommand.Invoke(null, new object[] { new InventoryAddItemCommand(sampleIds[0], 1) });
+                CollectionAssert.AreEqual(new[] { InventoryManager.NativeItemObtainSfxName }, sounds.Names());
+
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new InventoryAddItemCommand(sampleIds[1], 1) });
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 1) });
+                CollectionAssert.AreEqual(new[] { InventoryManager.NativeItemObtainSfxName }, sounds.Names());
+
+                // Pure script-owned PlaySfxCommand calls without an inventory grant are not suppressed.
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 1) });
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 1) });
+                CollectionAssert.AreEqual(
+                    new[] { InventoryManager.NativeItemObtainSfxName, InventoryManager.NativeItemObtainSfxName },
+                    sounds.Names());
+
+                // Script LoopCount == 0 (start loop) passes through and prevents same-frame inventory wa006 layering.
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 0) });
+                executeScriptCommand.Invoke(null, new object[] { new InventoryAddItemCommand(sampleIds[0], 1) });
+                Assert.That(sounds.Commands.Count, Is.EqualTo(1));
+                Assert.That(sounds.Commands[0].SfxName, Is.EqualTo(InventoryManager.NativeItemObtainSfxName));
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(0));
+
+                // Script LoopCount == -1 (stop loop) passes through and does NOT suppress subsequent same-frame inventory wa006.
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, -1) });
+                executeScriptCommand.Invoke(null, new object[] { new InventoryAddItemCommand(sampleIds[1], 1) });
+                Assert.That(sounds.Commands.Count, Is.EqualTo(2));
+                Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(-1));
+                Assert.That(sounds.Commands[1].LoopCount, Is.EqualTo(1));
+
+                // Inventory one-shot does NOT swallow subsequent script loop-start (0) or stop (-1) in the same frame.
+                yield return null;
+                sounds.Commands.Clear();
+                executeScriptCommand.Invoke(null, new object[] { new InventoryAddItemCommand(sampleIds[0], 1) });
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, 0) });
+                executeScriptCommand.Invoke(null, new object[] { new PlaySfxCommand(InventoryManager.NativeItemObtainSfxName, -1) });
+                Assert.That(sounds.Commands.Select(command => command.LoopCount).ToArray(), Is.EqualTo(new[] { 1, 0, -1 }));
+            }
+            finally
+            {
+                if (camera.IsScreenFadedOut)
+                {
+                    camera.CancelRestFade();
+                    Pal3.Instance.Execute(new CameraFadeInCommand());
+                }
+
+                inventory.RestoreInventory(savedMoney, savedItems);
+            }
+
+            AssertQaAudioMuted();
+        }
+
+        private static void BlockCurrentFrameForSeconds(double seconds)
+        {
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            while (stopwatch.Elapsed.TotalSeconds < seconds)
+            {
+                int remainingMs = (int)Math.Ceiling((seconds - stopwatch.Elapsed.TotalSeconds) * 1000d);
+                if (remainingMs > 1)
+                {
+                    Thread.Sleep(Math.Min(remainingMs, 10));
+                }
+            }
+        }
+    }
+}

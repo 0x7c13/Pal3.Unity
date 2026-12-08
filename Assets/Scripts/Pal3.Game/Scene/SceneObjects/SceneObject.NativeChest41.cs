@@ -110,7 +110,6 @@ namespace Pal3.Game.Scene.SceneObjects
                         Pal3.Instance.Execute(new InventoryAddItemCommand((int)ObjectInfo.GetParameterValue(index), 1));
                 if (ObjectInfo.GetParameterValue(5) > 0f)
                     Pal3.Instance.Execute(new InventoryAddMoneyCommand((int)ObjectInfo.GetParameterValue(5)));
-                PlaySfx("wa006");
                 PersistNativeChestState();
             }
             finally

@@ -102,6 +102,7 @@ namespace Pal3.Game.Audio
 #if PAL3
             DisposeNative2DSounds();
 #endif
+            DisposeUiFeedbackSounds();
             _videoMusicRestore = null;
             _retainedBattleMusic = null;
             _sceneAudioCts.Cancel();
@@ -124,6 +125,7 @@ namespace Pal3.Game.Audio
 #if PAL3
                 ChangeNative2DSoundVolume();
 #endif
+                ChangeUiFeedbackVolume();
             }
         }
 
@@ -428,6 +430,12 @@ namespace Pal3.Game.Audio
 
         public void Execute(PlaySfxCommand command)
         {
+            if (_uiFeedbackDispatchDepth > 0 && command.LoopCount == 1)
+            {
+                PlayUiFeedbackSfx(command.SfxName);
+                return;
+            }
+
 #if PAL3
             RequestNative2DSound(command.SfxName, command.LoopCount);
 #elif PAL3A

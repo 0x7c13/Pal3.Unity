@@ -884,7 +884,7 @@ namespace Pal3.Game.Dev
             Color equipableText = hasFrame ? NativeInkGood : NativeAccentCyan;
             Color disabledText = hasFrame ? NativeInkMuted : NativeDisabledLight;
 
-            PlayerActorId[] team = _teamManager.GetActorsInTeam().ToArray();
+            PlayerActorId[] team = _teamManager.GetActorsInMenuOrder().ToArray();
             GameItemInfo item = default;
             bool hasItem = selectedItemId > 0 && _inventory.TryGetItemInfo(selectedItemId, out item);
             EquipmentSlot? slot = hasItem ? ResolveEquipmentSlot(item.Type) : null;

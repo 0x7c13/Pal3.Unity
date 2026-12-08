@@ -19,6 +19,7 @@ namespace Pal3.Game.GameSystems.Special
     using Dev;
     using Inventory;
     using Script;
+    using Trading;
     using UI.NativeMenus;
 
     internal sealed class PawnshopManager : IDisposable,
@@ -269,7 +270,11 @@ namespace Pal3.Game.GameSystems.Special
                     {
                         int price = Math.Max(0, (int)(_items[id].Price * _rules.Get(_state.Level, "BuyDiscount")));
                         if (IsAllowedStock(id) && !purchased.Contains(id) && _inventory.TryTrade(id, 1, price, purchase: true))
+                        {
                             purchased.Add(id);
+                            TradingManager.DispatchTradeSuccessSfx();
+                        }
+
                         Stock(id);
                     },
                     Back = Home,
@@ -348,8 +353,10 @@ namespace Pal3.Game.GameSystems.Special
                             if (price > 0)
                                 maxQty = Math.Min(maxQty, (int.MaxValue - currentMoney) / price);
                             int clamped = Math.Clamp(qty, 1, Math.Max(1, maxQty));
-                            if (maxQty > 0)
-                                _inventory.TryTrade(id, clamped, price, purchase: false);
+                            if (maxQty > 0 && _inventory.TryTrade(id, clamped, price, purchase: false))
+                            {
+                                TradingManager.DispatchTradeSuccessSfx();
+                            }
                         }
 
                         Sell(category, id, quantity: 1);

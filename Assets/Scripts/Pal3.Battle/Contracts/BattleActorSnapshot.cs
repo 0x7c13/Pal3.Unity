@@ -126,6 +126,11 @@ namespace Pal3.Battle
             get; internal set;
         }
 
+        public bool CastSlotActive
+        {
+            get; internal set;
+        }
+
         public int MaxSp
         {
             get; internal set;

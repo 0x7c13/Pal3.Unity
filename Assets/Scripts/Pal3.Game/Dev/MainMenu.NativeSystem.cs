@@ -24,6 +24,18 @@ namespace Pal3.Game.Dev
 
         private const string SystemArt = @"ui\gamemainui\system\";
 
+#if PAL3
+        // Original SystemUI.cpp:175-198: m_MusicBar keeps default DRAG_LEFT (top=0/thin, bottom=max/thick);
+        // m_MusicEffectBar calls SetDir(DRAG_RIGHT) (bottom=0/thin, top=max/thick).
+        internal const Slider.Direction NativeMusicVolumeSliderDirection = Slider.Direction.TopToBottom;
+        internal const Slider.Direction NativeSfxVolumeSliderDirection = Slider.Direction.BottomToTop;
+#elif PAL3A
+        // Original PAL3A SystemUI::Create sets DRAG_LEFT on musicbar.tga (top=0/thin, bottom=max/thick)
+        // and DRAG_RIGHT on musiceffect.tga (bottom=0/thin, top=max/thick).
+        internal const Slider.Direction NativeMusicVolumeSliderDirection = Slider.Direction.TopToBottom;
+        internal const Slider.Direction NativeSfxVolumeSliderDirection = Slider.Direction.BottomToTop;
+#endif
+
         private Action NativeSystemBack => _isInInitView ? ShowNativeTitle : HasNativeToolbarSession
             ? () => ShowNativeParty(_nativeActor) : () => CloseServiceMenu();
 
@@ -37,24 +49,28 @@ namespace Pal3.Game.Dev
 #if PAL3
             _nativeView.Picture(SystemArt + "Frame.tga", new Rect(670, 38, 114, 505));
             NativeVolumeSlider("音乐", new Rect(691, 56, 34, 308), _gameSettings.MusicVolume,
-                value => _gameSettings.MusicVolume = value, "MusicBar.tga");
+                value => _gameSettings.MusicVolume = value, "MusicBar.tga", NativeMusicVolumeSliderDirection);
             NativeVolumeSlider("音效", new Rect(737, 136, 34, 308), _gameSettings.SfxVolume,
-                value => _gameSettings.SfxVolume = value, "MusicEffect.tga");
+                value => _gameSettings.SfxVolume = value, "MusicEffect.tga", NativeSfxVolumeSliderDirection);
             _nativeView.Picture(SystemArt + "MusicText.tga", new Rect(684, 368, 56, 24));
             _nativeView.Picture(SystemArt + "MusicEffectText.tga", new Rect(726, 105, 56, 24));
             var exitRect = new Rect(696, 456, 73, 75);
 #elif PAL3A
             _nativeView.Picture(@"ui\gamemainui\communal\frame1.tga", new Rect(638, 41, 162, 501));
             NativeVolumeSlider("音乐", new Rect(719, 105, 32, 307), _gameSettings.MusicVolume,
-                value => _gameSettings.MusicVolume = value, "musicbar.tga");
+                value => _gameSettings.MusicVolume = value, "musicbar.tga", NativeMusicVolumeSliderDirection);
             NativeVolumeSlider("音效", new Rect(666, 72, 32, 307), _gameSettings.SfxVolume,
-                value => _gameSettings.SfxVolume = value, "musiceffect.tga");
+                value => _gameSettings.SfxVolume = value, "musiceffect.tga", NativeSfxVolumeSliderDirection);
             _nativeView.Picture(SystemArt + "musictext1.tga", new Rect(707, 417, 56, 24));
             _nativeView.Picture(SystemArt + "musiceffecttext.tga", new Rect(654, 388, 56, 24));
             var exitRect = new Rect(681, 460, 69, 71);
 #endif
             NativeButton("离开游戏", exitRect, exit ?? (() => NativeConfirm("返回标题界面？", "离开游戏", returnToPage,
-                () => Pal3.Instance.Execute(new GameSwitchToMainMenuCommand()))), SystemArt + "ExitGame");
+                () =>
+                {
+                    _gameSettings.SaveSettings();
+                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                })), SystemArt + "ExitGame");
             NativeButton("设置", NativeSaveSettingsRect, () =>
             {
                 _nativeSettingsReturn = returnToPage;
@@ -62,14 +78,41 @@ namespace Pal3.Game.Dev
             });
         }
 
-        private void NativeVolumeSlider(string label, Rect bounds, float value, Action<float> changed, string art)
+        private void NativeVolumeSlider(
+            string label,
+            Rect bounds,
+            float value,
+            Action<float> changed,
+            string art,
+            Slider.Direction direction)
         {
             _nativeView.Picture(SystemArt + art, new Rect(bounds.x + 7, bounds.y, bounds.width - 14, bounds.height));
             Slider slider = _nativeView.Slider(label, bounds, value, changed);
-            slider.direction = Slider.Direction.BottomToTop;
-            slider.transform.Find("Track").gameObject.SetActive(false);
+            ConfigureNativeVolumeSlider(
+                slider,
+                direction,
+                _nativeView.Art?.Get(@"ui\gamemainui\communal\scroll\scrollbar0.tga"));
+        }
+
+        internal static void ConfigureNativeVolumeSlider(Slider slider, Slider.Direction direction, Sprite handleSprite)
+        {
+            if (slider == null)
+            {
+                return;
+            }
+
+            slider.direction = direction;
+            Transform track = slider.transform.Find("Track");
+            if (track != null)
+            {
+                track.gameObject.SetActive(false);
+            }
+
             if (slider.fillRect != null)
+            {
                 slider.fillRect.gameObject.SetActive(false);
+            }
+
             if (slider.handleRect != null)
             {
                 var area = (RectTransform)slider.handleRect.parent;
@@ -79,8 +122,10 @@ namespace Pal3.Game.Dev
                 area.offsetMax = new Vector2(0, -15);
                 slider.handleRect.sizeDelta = new Vector2(0, 30);
                 var image = slider.handleRect.GetComponent<Image>();
-                if (image != null)
-                    image.sprite = _nativeView.Art.Get(@"ui\gamemainui\communal\scroll\scrollbar0.tga");
+                if (image != null && handleSprite != null)
+                {
+                    image.sprite = handleSprite;
+                }
             }
         }
 

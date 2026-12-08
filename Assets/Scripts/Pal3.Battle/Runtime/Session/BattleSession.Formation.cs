@@ -38,6 +38,7 @@ namespace Pal3.Battle
             if (CanBeginFormation(controller) != null)
                 return false;
             _formationController = controller;
+            _manualController = controller;
             _formationInitialSlots = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally)
                 .ToDictionary(actor => actor.Initial.InstanceId, actor => actor.Slot, StringComparer.Ordinal);
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.BeginFormation, Actor = controller });
@@ -84,12 +85,12 @@ namespace Pal3.Battle
             BattleSlot previous = actor.Slot;
             actor.Slot = destination;
             actor.Home = destinationHome;
-            QueueFormationMoves(actor, first);
+            QueueFormationMoves(actor, first, restoreFacing: true);
             if (other != null)
             {
                 other.Slot = previous;
                 other.Home = sourceHome;
-                QueueFormationMoves(other, second);
+                QueueFormationMoves(other, second, restoreFacing: true);
             }
             _inputs.Add(new BattleInput
             {
@@ -122,6 +123,7 @@ namespace Pal3.Battle
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.EndFormation, Actor = controller });
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, controller,
                 detail: changed ? "changed lineup: controller gauges cleared" : "original lineup restored: no gauge cost");
             return true;
@@ -162,24 +164,53 @@ namespace Pal3.Battle
 
         private static bool HasFormationMovement(Actor actor) => actor.Movement?.Finished == false || actor.MovementQueue.Count > 0;
 
-        private void QueueFormationMoves(Actor actor, IEnumerable<BattleMovementPlan> plans)
+        private void QueueFormationMoves(Actor actor, IEnumerable<BattleMovementPlan> plans, bool restoreFacing = false)
         {
             foreach (BattleMovementPlan plan in plans)
-                actor.MovementQueue.Enqueue(plan);
+                actor.MovementQueue.Enqueue((plan, restoreFacing));
             if (actor.Movement == null || actor.Movement.Finished)
                 StartNextFormationMovement(actor);
         }
 
         private void StartNextFormationMovement(Actor actor)
         {
-            BattleMovementPlan queued = actor.MovementQueue.Dequeue();
+            (BattleMovementPlan queued, bool restoreFacing) = actor.MovementQueue.Dequeue();
             float opacity = Has(actor, BattleState.Invisible) ? 0.44f : 1f;
             var plan = new BattleMovementPlan(queued.Kind, queued.From, queued.To,
                 queued.FlyUpTick, queued.FlyDownTick, queued.OverTick,
                 targetBlend: opacity, initialBlend: actor.Movement?.Blend ?? opacity);
             actor.Movement = new BattleMovement(_scenario.Variant, plan);
+            actor.MovementRestoresFacing = restoreFacing;
             Add(BattleEventKind.MovementStarted, actor.Initial.InstanceId, detail: actor.Movement.Plan.Kind.ToString());
         }
+
+        private void CompleteFormationMovementSegment(Actor actor)
+        {
+            if (!actor.Alive || actor.Escaped)
+            {
+                actor.Movement = null;
+                actor.MovementRestoresFacing = false;
+                actor.MovementQueue.Clear();
+                return;
+            }
+
+            if (actor.MovementQueue.Count > 0)
+            {
+                StartNextFormationMovement(actor);
+                return;
+            }
+
+            bool restoreFacing = actor.MovementRestoresFacing;
+            actor.Movement = null;
+            actor.MovementRestoresFacing = false;
+            if (restoreFacing)
+                ResetActorFacing(actor);
+        }
+
+        private bool HasPendingFormationFacingRestore(Actor actor) =>
+            actor.MovementRestoresFacing ||
+            actor.MovementQueue.Any(entry => entry.RestoreFacing) ||
+            _physicalBodies.TryGetValue(actor.Initial.InstanceId, out PhysicalBodyState body) && body.PausedMovementRestoresFacing;
 
         private void AdvanceFormationMovements()
         {
@@ -207,10 +238,7 @@ namespace Pal3.Battle
                 Add(BattleEventKind.MovementEnded, actor.Initial.InstanceId);
             if (!actor.Movement.Finished)
                 return;
-            if (actor.MovementQueue.Count > 0)
-                StartNextFormationMovement(actor);
-            else
-                actor.Movement = null;
+            CompleteFormationMovementSegment(actor);
         }
 
         private static bool SamePoint(BattleMovementPoint first, BattleMovementPoint second) =>
@@ -227,6 +255,7 @@ namespace Pal3.Battle
             ReleaseFormationBodies();
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, owner, detail: "controller unavailable; existing lineup changes retained");
         }
 
@@ -247,13 +276,17 @@ namespace Pal3.Battle
                 .ToArray();
             foreach (var (actor, moves) in returns)
             {
+                bool hadFormationMovement = HasPendingFormationFacingRestore(actor);
                 ClearPhysicalBody(actor);
                 actor.Movement?.Stop();
                 actor.Movement = null;
+                actor.MovementRestoresFacing = false;
                 actor.MovementQueue.Clear();
                 actor.HurtUntil = (int)SimulationTick;
                 if (moves != null && QueueReturnHomeStage(actor))
-                    QueueFormationMoves(actor, moves);
+                    QueueFormationMoves(actor, moves, restoreFacing: true);
+                else if (moves == null && hadFormationMovement && actor.Alive && !actor.Escaped)
+                    ResetActorFacing(actor);
             }
         }
 
@@ -299,9 +332,11 @@ namespace Pal3.Battle
         {
             _formationController = null;
             _formationInitialSlots = null;
+            ReleaseManualControlIfInvalid();
             foreach (Actor actor in _actors)
             {
                 actor.MovementQueue.Clear();
+                actor.MovementRestoresFacing = false;
                 // Preserve the final visual position; no queued task runs after termination.
                 actor.Movement?.Stop();
             }

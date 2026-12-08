@@ -76,7 +76,7 @@ namespace Pal3.Game.Dev
 
             int actorId = (int)actor;
             _nativeActor = actorId;
-            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInTeam();
+            IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
             PlayerActorManager playerActorManager = TryGetNativeService<PlayerActorManager>();
             int leaderActorId = playerActorManager != null ? playerActorManager.GetPlayerActorId() : (int)team[0];
 

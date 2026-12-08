@@ -61,6 +61,8 @@ namespace Pal3.Game.Actor.Controllers
         private SpriteRenderer _shadowSpriteRenderer;
 
         private string _currentAction = string.Empty;
+        private float _actionTimeScale = 1f;
+        private float? _pendingActionTimeScale;
         private bool _fieldMonsterOwnsWalk;
         private bool _isFieldMonsterWalkPaused;
         private bool _isScriptOwnedAction;
@@ -71,6 +73,8 @@ namespace Pal3.Game.Actor.Controllers
         {
             get; private set;
         }
+
+        public float CurrentActionTimeScale => _actionTimeScale;
 
 #if PAL3A
         internal bool NativeActionIsWaiting => _currentActionWaiter?.ShouldWait() == true;
@@ -193,6 +197,30 @@ namespace Pal3.Game.Actor.Controllers
 
         protected abstract void ApplyModelTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel);
 
+        protected virtual void ApplyAnimationTimeScale(float timeScale)
+        {
+        }
+
+        protected void ApplyPendingActionTimeScale()
+        {
+            float timeScale = _pendingActionTimeScale ?? 1f;
+            _actionTimeScale = float.IsFinite(timeScale) && timeScale >= 0f ? timeScale : 1f;
+            ApplyAnimationTimeScale(_actionTimeScale);
+        }
+
+        internal void PerformActionWithTimeScale(string actionName, float timeScale, bool overwrite = false)
+        {
+            _pendingActionTimeScale = timeScale;
+            try
+            {
+                PerformAction(actionName, overwrite);
+            }
+            finally
+            {
+                _pendingActionTimeScale = null;
+            }
+        }
+
         protected void ApplyTextureOverride()
         {
             if (_textureOverride.Texture != null)
@@ -312,6 +340,7 @@ namespace Pal3.Game.Actor.Controllers
                 !string.Equals(actionName, _actor.GetIdleAction(), StringComparison.OrdinalIgnoreCase);
             _currentActionWaiter = waiter;
             _currentAction = actionName.ToLower();
+            ApplyPendingActionTimeScale();
             Scene.ScenePlaneFog.ApplyActor(GameEntity);
             CurrentActionLoopCount = loopCount;
 
@@ -363,6 +392,7 @@ namespace Pal3.Game.Actor.Controllers
                 !_isFieldMonsterWalkPaused)
             {
                 _fieldMonsterOwnsWalk = true;
+                ApplyPendingActionTimeScale();
                 return;
             }
 
@@ -397,7 +427,7 @@ namespace Pal3.Game.Actor.Controllers
 
             // A pending script can finish pathfinding during battle and request the same paused walk.
             if (hasScriptedPath)
-                PerformAction(_currentAction, overwrite: true);
+                PerformActionWithTimeScale(_currentAction, _actionTimeScale, overwrite: true);
             else
                 StopFieldMonsterWalk();
         }
@@ -427,6 +457,7 @@ namespace Pal3.Game.Actor.Controllers
             _isScriptOwnedAction = false;
             _currentActionWaiter = null;
             _currentAction = string.Empty;
+            _actionTimeScale = 1f;
             CurrentActionLoopCount = 0;
         }
 

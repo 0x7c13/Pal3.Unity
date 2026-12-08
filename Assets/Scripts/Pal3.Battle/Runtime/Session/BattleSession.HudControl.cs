@@ -31,6 +31,7 @@ namespace Pal3.Battle
                 actor.Gauge = actor.CastGauge = 0;
                 actor.Ready = false;
             }
+            ReleaseManualControlIfInvalid();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.AiControl, Actor = controller, AiFlags = flags });
             Add(BattleEventKind.ControlChanged, controller, detail: "original AI control flags " + flags +
                 (consumes ? "; controller gauges cleared" : "; gauges retained"));

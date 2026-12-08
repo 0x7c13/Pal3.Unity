@@ -108,7 +108,7 @@ namespace Pal3.Game.Dev
             NativePanel(new Rect(60, 120, 680, 370));
             _nativeView.Text("Target title", title + " · 选择使用目标", new Rect(95, 142, 610, 38), 24, NativeLight);
             Button preferred = null;
-            var team = _teamManager.GetActorsInTeam();
+            var team = _teamManager.GetActorsInMenuOrder();
             float step = 600f / Math.Max(1, team.Count);
             for (int i = 0; i < team.Count; i++)
             {

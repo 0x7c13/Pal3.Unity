@@ -180,5 +180,49 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(JToken.DeepEquals(skill, JObject.Parse("{\"Id\":301,\"Level\":2,\"Uses\":7,\"Mastered\":true,\"NativeMagicGroup\":1,\"NativeMagicSlot\":3}")), Is.True);
             Assert.That(session.Actors.Single(actor => actor.Id == "Ally").Skills.Single().Uses, Is.EqualTo(7));
         }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ActorSnapshotCastSlotActiveTracksLogicalSlotAndSurvivesJsonExport(string variant)
+        {
+            BattleScenario scenario = Scenario(variant, completed: false);
+            scenario.Participants[0].Skills[0].Level = 1;
+            BattleSession session = Session(scenario);
+
+            BattleActorSnapshot ready = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That(ready.CastSlotActive, Is.False);
+            Assert.That((bool)JObject.Parse(JsonConvert.SerializeObject(ready))["CastSlotActive"], Is.False);
+
+            Assert.That(session.Submit(new BattleCommand("Ally", BattleAction.Skill, "Enemy", 301)), Is.True);
+            BattleActorSnapshot startCast = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That((startCast.Gauge, startCast.CastGauge, startCast.CastSlotActive),
+                Is.EqualTo((BattleSession.FullGauge, 0, true)));
+            Assert.That((bool)JObject.Parse(JsonConvert.SerializeObject(startCast))["CastSlotActive"], Is.True);
+
+            session.Step();
+            BattleActorSnapshot midCast = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That(midCast.CastSlotActive, Is.True);
+            Assert.That(midCast.CastGauge, Is.GreaterThan(0).And.LessThan(BattleSession.FullCastGauge));
+
+            for (int tick = 0; tick < 300 && session.Actors.Single(actor => actor.Id == "Ally").CastGauge < BattleSession.FullCastGauge; tick++)
+            {
+                session.Step();
+            }
+
+            BattleActorSnapshot fullCast = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That((fullCast.Gauge, fullCast.CastGauge, fullCast.CastSlotActive),
+                Is.EqualTo((0, BattleSession.FullCastGauge, true)));
+            Assert.That((bool)JObject.Parse(JsonConvert.SerializeObject(fullCast))["CastSlotActive"], Is.True);
+
+            session.Step();
+            BattleActorSnapshot releasing = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That((releasing.Gauge, releasing.CastSlotActive), Is.EqualTo((0, false)));
+            Assert.That((bool)JObject.Parse(JsonConvert.SerializeObject(releasing))["CastSlotActive"], Is.False);
+
+            // Previously captured snapshots remain independent of later session state.
+            Assert.That(startCast.CastSlotActive, Is.True);
+            Assert.That(midCast.CastSlotActive, Is.True);
+            Assert.That(fullCast.CastSlotActive, Is.True);
+        }
     }
 }

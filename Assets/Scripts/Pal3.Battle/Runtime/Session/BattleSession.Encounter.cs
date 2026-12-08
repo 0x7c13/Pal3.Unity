@@ -151,6 +151,7 @@ namespace Pal3.Battle
             actor.Position = actor.Home;
             actor.FacingDegrees = BattleFacingRules.Starting(BattleSide.Enemy, _scenario.Encounter);
             actor.Movement = null;
+            actor.MovementRestoresFacing = false;
             actor.MovementQueue.Clear();
             actor.Hp = participant.Vitals[0];
             actor.Sp = participant.Vitals[1];

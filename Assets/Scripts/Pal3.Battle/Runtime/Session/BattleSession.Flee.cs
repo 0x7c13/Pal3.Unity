@@ -271,6 +271,7 @@ namespace Pal3.Battle
                         ClearPhysicalBody(ally);
                         ally.Movement?.Stop();
                         ally.Movement = null;
+                        ally.MovementRestoresFacing = false;
                         ally.MovementQueue.Clear();
                         ally.HurtUntil = (int)SimulationTick;
                         ally.Ready = false;
@@ -279,6 +280,7 @@ namespace Pal3.Battle
                             _formationController = null;
                             _formationInitialSlots = null;
                         }
+                        ReleaseManualControlIfInvalid();
                         QueueFleeBody(ally, BattlePhysicalBodyKind.Run, stage.Run);
                     }
                     stage.Running = true;
@@ -459,6 +461,7 @@ namespace Pal3.Battle
                 ReleaseStageBody(actor, stage.Handle);
                 actor.Movement?.Stop();
                 actor.Movement = null;
+                actor.MovementRestoresFacing = false;
                 actor.MovementQueue.Clear();
             }
             _fleeAtbPaused = _fleeStages.Values.Any(other => other.Running && _stage.IsActive(other.Handle));

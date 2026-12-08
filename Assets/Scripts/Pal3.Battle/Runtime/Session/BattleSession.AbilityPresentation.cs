@@ -332,7 +332,7 @@ namespace Pal3.Battle
             IReadOnlyList<BattleMovementPlan> plans = catalog.AbilityMovement(Snapshot(actor), target == null ? null : Snapshot(target), run.Ability, Definitions, returning);
             if (plans == null || plans.Count == 0 || plans.Any(plan => plan == null))
                 throw new InvalidOperationException("An original ability movement requires a complete captured plan.");
-            QueueFormationMoves(actor, plans);
+            QueueFormationMoves(actor, plans, restoreFacing: false);
             if (_catalog is IBattleAbilityBodyAnimations bodies)
                 _pendingAbilityMovementBodies[actor.Initial.InstanceId] = (bodies.AbilityMovementBody(actor.Initial.InstanceId, run.Ability, plans[0].Kind, returning),
                     plans[0].Kind != BattleMovementKind.Fly, plans[0].Kind == BattleMovementKind.Teleport ? BattlePose.Idle : BattlePose.Moving);
@@ -376,6 +376,7 @@ namespace Pal3.Battle
             {
                 stage.Owner.Movement?.Stop();
                 stage.Owner.Movement = null;
+                stage.Owner.MovementRestoresFacing = false;
                 stage.Owner.MovementQueue.Clear();
             }
             if (stage.FirstHandle != 0)

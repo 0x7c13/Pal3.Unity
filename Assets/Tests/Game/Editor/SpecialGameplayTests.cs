@@ -181,6 +181,189 @@ namespace Pal3.Game.Tests
                 new UnityEngine.Vector2Int(x, y), point => point != blocked), Is.False);
         }
 
+        [Test]
+        public void StealthGuardViewTriangleMatchesNativeDimensionsFacingAndTileHeights()
+        {
+            const int size = 100;
+            var tiles = new Core.DataReader.Nav.NavTile[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    tiles[x + y * size] = new Core.DataReader.Nav.NavTile
+                    {
+                        GameBoxYPosition = x >= size / 2 ? 40f : -20f,
+                        DistanceToNearestObstacle = 2
+                    };
+                }
+            }
+
+            var navFile = new Core.DataReader.Nav.NavFile(
+                new[]
+                {
+                    new Core.DataReader.Nav.NavLayer
+                    {
+                        Portals = Array.Empty<Core.Primitives.GameBoxRect>(),
+                        GameBoxMinWorldPosition = new Core.Primitives.GameBoxVector3(-600f, 0f, -600f),
+                        GameBoxMaxWorldPosition = new Core.Primitives.GameBoxVector3(600f, 0f, 600f),
+                        Width = size,
+                        Height = size,
+                        Tiles = tiles
+                    }
+                },
+                new[] { default(Core.DataReader.Nav.NavMeshData) });
+            var tilemap = new Scene.Tilemap(navFile);
+
+            var origin = new UnityEngine.Vector3(0f, 1.5f, 0f);
+            GuardViewTriangle triangle = StealthGuardViewOverlay.BuildTriangle(
+                origin, UnityEngine.Vector3.forward, tilemap, 0);
+
+            float expectedCos = 0.87f / UnityEngine.Mathf.Sqrt(0.5f * 0.5f + 0.87f * 0.87f);
+            float expectedSin = 0.5f / UnityEngine.Mathf.Sqrt(0.5f * 0.5f + 0.87f * 0.87f);
+
+            Assert.That(triangle.Apex.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(triangle.Apex.y, Is.EqualTo(1.6f).Within(1e-4f));
+            Assert.That(triangle.Apex.z, Is.EqualTo(0f).Within(1e-4f));
+
+            UnityEngine.Vector3 leftPlanar = new(triangle.Left.x - origin.x, 0f, triangle.Left.z - origin.z);
+            UnityEngine.Vector3 rightPlanar = new(triangle.Right.x - origin.x, 0f, triangle.Right.z - origin.z);
+            Assert.That(leftPlanar.magnitude, Is.EqualTo(25f).Within(1e-3f));
+            Assert.That(rightPlanar.magnitude, Is.EqualTo(25f).Within(1e-3f));
+            Assert.That(UnityEngine.Vector3.Dot(leftPlanar.normalized, UnityEngine.Vector3.forward),
+                Is.EqualTo(expectedCos).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Dot(rightPlanar.normalized, UnityEngine.Vector3.forward),
+                Is.EqualTo(expectedCos).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Dot(leftPlanar.normalized, UnityEngine.Vector3.right),
+                Is.EqualTo(-expectedSin).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Dot(rightPlanar.normalized, UnityEngine.Vector3.right),
+                Is.EqualTo(expectedSin).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Cross(triangle.Left - triangle.Apex, triangle.Right - triangle.Apex).y,
+                Is.GreaterThan(0f));
+
+            // Left corner lands on Unity x < 0 (GameBox x > 0, tile height 40 -> 2.0 + 0.1).
+            // Right corner lands on Unity x > 0 (GameBox x < 0, tile height -20 -> -1.0 + 0.1).
+            Assert.That(triangle.Left.y, Is.EqualTo(2.1f).Within(1e-4f));
+            Assert.That(triangle.Right.y, Is.EqualTo(-0.9f).Within(1e-4f));
+
+            // Rotated facing follows horizontal yaw and ignores vertical forward pitch.
+            UnityEngine.Vector3 diagonalFacing = new UnityEngine.Vector3(1f, 3f, 1f);
+            UnityEngine.Vector3 expectedForward = new UnityEngine.Vector3(1f, 0f, 1f).normalized;
+            GuardViewTriangle rotated = StealthGuardViewOverlay.BuildTriangle(origin, diagonalFacing, tilemap, 0);
+            UnityEngine.Vector3 rotLeft = new(rotated.Left.x - origin.x, 0f, rotated.Left.z - origin.z);
+            UnityEngine.Vector3 rotRight = new(rotated.Right.x - origin.x, 0f, rotated.Right.z - origin.z);
+            Assert.That(UnityEngine.Vector3.Dot(rotLeft.normalized, expectedForward),
+                Is.EqualTo(expectedCos).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Dot(rotRight.normalized, expectedForward),
+                Is.EqualTo(expectedCos).Within(1e-4f));
+
+            // Corners outside tilemap bounds or on an invalid layer stay on the guard's ground height.
+            var outsideOrigin = new UnityEngine.Vector3(0f, 3f, 25f);
+            GuardViewTriangle outside = StealthGuardViewOverlay.BuildTriangle(
+                outsideOrigin, UnityEngine.Vector3.forward, tilemap, 0);
+            Assert.That(outside.Left.y, Is.EqualTo(3.1f).Within(1e-4f));
+            Assert.That(outside.Right.y, Is.EqualTo(3.1f).Within(1e-4f));
+
+            GuardViewTriangle invalidLayer = StealthGuardViewOverlay.BuildTriangle(
+                origin, UnityEngine.Vector3.forward, tilemap, 4);
+            Assert.That(invalidLayer.Left.y, Is.EqualTo(1.6f).Within(1e-4f));
+            Assert.That(invalidLayer.Right.y, Is.EqualTo(1.6f).Within(1e-4f));
+
+            // Degenerate zero horizontal forward falls back to +Z without NaN.
+            GuardViewTriangle fallback = StealthGuardViewOverlay.BuildTriangle(
+                origin, UnityEngine.Vector3.up, tilemap, 0);
+            Assert.That(float.IsFinite(fallback.Left.x) && float.IsFinite(fallback.Right.z), Is.True);
+            Assert.That(fallback.Left.z, Is.GreaterThan(origin.z));
+        }
+
+        [Test]
+        public void StealthGuardViewOverlayManagesRenderingResourcesWithoutInputInterception()
+        {
+            using var overlay = new StealthGuardViewOverlay();
+            Assert.That(overlay.HasResources, Is.False);
+            Assert.That(overlay.IsVisible, Is.False);
+
+            GuardViewTriangle first = StealthGuardViewOverlay.BuildTriangle(
+                UnityEngine.Vector3.zero, UnityEngine.Vector3.forward, _ => 0f);
+            GuardViewTriangle second = StealthGuardViewOverlay.BuildTriangle(
+                new UnityEngine.Vector3(5f, 0f, 0f), UnityEngine.Vector3.right, _ => 0f);
+
+            overlay.RenderTriangles(new[] { first, second });
+            Assert.That(overlay.HasResources, Is.True);
+            Assert.That(overlay.IsVisible, Is.True);
+            Assert.That(overlay.SharedMesh.vertexCount, Is.EqualTo(6));
+            Assert.That(overlay.SharedMesh.triangles.Length, Is.EqualTo(6));
+            Assert.That(overlay.SharedMesh.colors32, Has.All.EqualTo(new UnityEngine.Color32(5, 200, 5, 128)));
+
+            Assert.That(overlay.SharedMaterial.shader.name, Is.EqualTo("Pal3/Effect"));
+            Assert.That(overlay.SharedMaterial.mainTexture, Is.EqualTo(UnityEngine.Texture2D.whiteTexture));
+            Assert.That(overlay.SharedMaterial.GetInt("_SrcBlend"),
+                Is.EqualTo((int)UnityEngine.Rendering.BlendMode.SrcAlpha));
+            Assert.That(overlay.SharedMaterial.GetInt("_DstBlend"),
+                Is.EqualTo((int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
+            Assert.That(overlay.SharedMaterial.GetInt("_Cull"),
+                Is.EqualTo((int)UnityEngine.Rendering.CullMode.Off));
+            Assert.That(overlay.SharedMaterial.GetInt("_ZTest"),
+                Is.EqualTo((int)UnityEngine.Rendering.CompareFunction.LessEqual));
+
+            Assert.That(overlay.Renderer.shadowCastingMode, Is.EqualTo(UnityEngine.Rendering.ShadowCastingMode.Off));
+            Assert.That(overlay.Renderer.receiveShadows, Is.False);
+            Assert.That(overlay.RootObject.GetComponentsInChildren<UnityEngine.Collider>(true), Is.Empty);
+            int ignoreRaycast = UnityEngine.LayerMask.NameToLayer("Ignore Raycast");
+            if (ignoreRaycast >= 0)
+            {
+                Assert.That(overlay.RootObject.layer, Is.EqualTo(ignoreRaycast));
+            }
+
+            overlay.RenderTriangles(new[] { first });
+            Assert.That(overlay.IsVisible, Is.True);
+            Assert.That(overlay.SharedMesh.vertexCount, Is.EqualTo(3));
+
+            overlay.RenderTriangles(Array.Empty<GuardViewTriangle>());
+            Assert.That(overlay.IsVisible, Is.False);
+            Assert.That(overlay.SharedMesh.vertexCount, Is.Zero);
+
+            UnityEngine.GameObject releasedRoot = overlay.RootObject;
+            UnityEngine.Mesh releasedMesh = overlay.SharedMesh;
+            UnityEngine.Material releasedMaterial = overlay.SharedMaterial;
+            overlay.Release();
+
+            Assert.That(overlay.HasResources, Is.False);
+            Assert.That(overlay.IsVisible, Is.False);
+            Assert.That(releasedRoot == null, Is.True);
+            Assert.That(releasedMesh == null, Is.True);
+            Assert.That(releasedMaterial == null, Is.True);
+
+            // Re-entry after release recreates clean resources and Dispose destroys them idempotently.
+            overlay.RenderTriangles(new[] { second });
+            Assert.That(overlay.HasResources, Is.True);
+            Assert.That(overlay.IsVisible, Is.True);
+
+            UnityEngine.GameObject disposedRoot = overlay.RootObject;
+            UnityEngine.Mesh disposedMesh = overlay.SharedMesh;
+            UnityEngine.Material disposedMaterial = overlay.SharedMaterial;
+            overlay.Dispose();
+            overlay.Dispose();
+
+            Assert.That(overlay.HasResources, Is.False);
+            Assert.That(disposedRoot == null, Is.True);
+            Assert.That(disposedMesh == null, Is.True);
+            Assert.That(disposedMaterial == null, Is.True);
+        }
+
+        [TestCase(0, State.GameState.Gameplay, false)]
+        [TestCase(1, State.GameState.Gameplay, true)]
+        [TestCase(1, State.GameState.UI, false)]
+        [TestCase(1, State.GameState.Cutscene, false)]
+        [TestCase(1, State.GameState.VideoPlaying, false)]
+        [TestCase(1, State.GameState.Combat, false)]
+        [TestCase(1, State.GameState.Debug, false)]
+        [TestCase(2, State.GameState.Gameplay, false)]
+        public void StealthViewDisplayGateAllowsOnlyActiveStealthDuringGameplay(int kind, State.GameState state,
+            bool expected)
+        {
+            Assert.That(SceneChallengeManager.ShouldDisplayStealthViews(kind, state), Is.EqualTo(expected));
+        }
+
         [TestCase(6408)]
         [TestCase(6413)]
         [TestCase(6001)]

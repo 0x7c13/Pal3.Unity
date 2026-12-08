@@ -43,6 +43,7 @@ namespace Pal3.Battle
             AdvanceFiveSpiritFieldTurn(actor);
             actor.Gauge = actor.CastGauge = 0;
             actor.Ready = false;
+            ReleaseManualControlIfInvalid();
             return true;
         }
 

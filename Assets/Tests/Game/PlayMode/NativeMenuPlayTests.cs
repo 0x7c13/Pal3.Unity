@@ -1366,6 +1366,7 @@ namespace Pal3.Game.Tests
             Assert.That(new[]
             {
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
+                nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
                 nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
                 nameof(VideoMusicNewCueNoneAndResetSupersedeTheOldMovieSnapshot),
@@ -1583,36 +1584,40 @@ namespace Pal3.Game.Tests
         private static IEnumerator NavigateTo(Selectable target, Gamepad pad)
         {
             if (EventSystem.current.currentSelectedGameObject == null)
+            {
                 EventSystem.current.SetSelectedGameObject(EventSystem.current.firstSelectedGameObject);
+            }
+
+            Selectable initialOrigin = EventSystem.current.currentSelectedGameObject?.GetComponent<Selectable>();
+            ScrollRect initialScroll = initialOrigin != null ? initialOrigin.GetComponentInParent<ScrollRect>() : null;
+            ScrollRect targetScroll = target.GetComponentInParent<ScrollRect>();
+            Transform lockedScrollContent = initialScroll != null &&
+                initialScroll.content != null &&
+                targetScroll != initialScroll &&
+                initialOrigin.transform.IsChildOf(initialScroll.content)
+                ? initialScroll.content
+                : null;
+
             for (int step = 0; step < 64 && EventSystem.current.currentSelectedGameObject != target.gameObject; step++)
             {
                 Selectable origin = EventSystem.current.currentSelectedGameObject?.GetComponent<Selectable>();
                 Assert.That(origin, Is.Not.Null, "Gamepad requires an initial menu focus");
-                var previous = new Dictionary<Selectable, (Selectable Node, GamepadButton Key)>();
-                var queue = new Queue<Selectable>();
-                queue.Enqueue(origin);
-                previous[origin] = (null, default);
-                while (queue.Count > 0 && !previous.ContainsKey(target))
+                Dictionary<Selectable, (Selectable Node, GamepadButton Key)> previous = lockedScrollContent != null
+                    ? FindGamepadPath(origin, target, avoidScrollContent: lockedScrollContent)
+                    : null;
+                if (previous == null || !previous.ContainsKey(target))
                 {
-                    Selectable node = queue.Dequeue();
-                    Navigation nav = node.navigation;
-                    foreach (var edge in new[]
-                    {
-                        (Node: nav.selectOnUp, Key: GamepadButton.DpadUp),
-                        (Node: nav.selectOnDown, Key: GamepadButton.DpadDown),
-                        (Node: nav.selectOnLeft, Key: GamepadButton.DpadLeft),
-                        (Node: nav.selectOnRight, Key: GamepadButton.DpadRight),
-                    })
-                        if (edge.Node != null && edge.Node.IsInteractable() && !previous.ContainsKey(edge.Node))
-                        {
-                            previous[edge.Node] = (node, edge.Key);
-                            queue.Enqueue(edge.Node);
-                        }
+                    previous = FindGamepadPath(origin, target, avoidScrollContent: null);
                 }
-                Assert.That(previous.ContainsKey(target), Is.True, "Unreachable gamepad action: " + target.name);
+
+                Assert.That(previous.ContainsKey(target), Is.True,
+                    $"Unreachable gamepad action: {target.name} (step={step}, origin={origin.name}, targetInteractable={target.IsInteractable()}, visited={previous.Count})");
                 Selectable next = target;
                 while (previous[next].Node != origin)
+                {
                     next = previous[next].Node;
+                }
+
                 GamepadButton key = previous[next].Key;
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(key));
                 yield return null;
@@ -1624,7 +1629,49 @@ namespace Pal3.Game.Tests
                 // the next edge from that current graph rather than replaying
                 // an entire route calculated before the first scroll.
             }
+
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(target.gameObject));
+        }
+
+        private static Dictionary<Selectable, (Selectable Node, GamepadButton Key)> FindGamepadPath(
+            Selectable origin,
+            Selectable target,
+            Transform avoidScrollContent)
+        {
+            var previous = new Dictionary<Selectable, (Selectable Node, GamepadButton Key)>();
+            var queue = new Queue<Selectable>();
+            queue.Enqueue(origin);
+            previous[origin] = (null, default);
+            while (queue.Count > 0 && !previous.ContainsKey(target))
+            {
+                Selectable node = queue.Dequeue();
+                Navigation nav = node.navigation;
+                foreach (var edge in new[]
+                {
+                    (Node: nav.selectOnUp, Key: GamepadButton.DpadUp),
+                    (Node: nav.selectOnDown, Key: GamepadButton.DpadDown),
+                    (Node: nav.selectOnLeft, Key: GamepadButton.DpadLeft),
+                    (Node: nav.selectOnRight, Key: GamepadButton.DpadRight),
+                })
+                {
+                    if (edge.Node == null || !edge.Node.IsInteractable() || previous.ContainsKey(edge.Node))
+                    {
+                        continue;
+                    }
+
+                    if (avoidScrollContent != null &&
+                        edge.Node != target &&
+                        edge.Node.transform.IsChildOf(avoidScrollContent))
+                    {
+                        continue;
+                    }
+
+                    previous[edge.Node] = (node, edge.Key);
+                    queue.Enqueue(edge.Node);
+                }
+            }
+
+            return previous;
         }
 
         private static Button ButtonFor(string label) => View().Content.GetComponentsInChildren<NativeMenuControl>()

@@ -86,6 +86,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (!overwrite && string.Equals(GetCurrentAction(), actionName, StringComparison.OrdinalIgnoreCase))
             {
+                ApplyPendingActionTimeScale();
                 return;
             }
 
@@ -149,6 +150,8 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         protected override void ApplyModelOpacity(float opacity) => _skeletalModelRenderer?.SetOpacity(opacity);
+
+        protected override void ApplyAnimationTimeScale(float timeScale) => _skeletalModelRenderer?.SetAnimationTimeScale(timeScale);
 
         public override void PauseAnimation()
         {

@@ -20,6 +20,8 @@ namespace Pal3.BattleEditor.Tests
         {
             private readonly Dictionary<string, BattleParticipant> _actors;
             public bool InvalidMove;
+            public bool SupportMidpoint;
+            public Func<string, BattleSlot, BattleMovementPoint> CustomFormationHome;
 
             public Catalog(BattleScenario scenario) => _actors = scenario.Participants.ToDictionary(actor => actor.InstanceId);
 
@@ -38,16 +40,31 @@ namespace Pal3.BattleEditor.Tests
             public BattleMovementPoint InitialHome(string actor) => FormationHome(actor, _actors[actor].Slot);
 
             public BattleMovementPoint FormationHome(string actor, BattleSlot slot) =>
-                new((_actors[actor].Side == BattleSide.Enemy ? 1000 : 0) + 100 * (int)slot, 0, 0);
+                CustomFormationHome != null
+                    ? CustomFormationHome(actor, slot)
+                    : new((_actors[actor].Side == BattleSide.Enemy ? 1000 : 0) + 100 * (int)slot, 0, 0);
 
             public BattleAttackPlan PlanAttack(string source, string target, BattleMovementPoint sourceHome, BattleMovementPoint targetHome) =>
                 new(Attack(source, target), sourceHome, targetHome, targetHome);
 
             public IReadOnlyList<BattleMovementPlan> PlanFormationMove(string actor, BattleMovementPoint home,
-                BattleMovementPoint destination, bool midpoint) => Array.AsReadOnly(new[]
+                BattleMovementPoint destination, bool midpoint)
+            {
+                if (SupportMidpoint && midpoint)
+                {
+                    var mid = new BattleMovementPoint((home.X + destination.X) / 2f, (home.Y + destination.Y) / 2f, (home.Z + destination.Z) / 2f + 40f);
+                    return Array.AsReadOnly(new[]
+                    {
+                        new BattleMovementPlan(BattleMovementKind.Run, home, mid),
+                        new BattleMovementPlan(BattleMovementKind.Run, mid, destination)
+                    });
+                }
+
+                return Array.AsReadOnly(new[]
                 {
                     new BattleMovementPlan(InvalidMove ? (BattleMovementKind)999 : BattleMovementKind.Run, home, destination)
                 });
+            }
         }
 
         private sealed class Rules : IBattleRules
@@ -321,6 +338,167 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.CanSwapFormation("A", BattleSlot.Fire), Is.Not.Null);
             Assert.That(session.SwapFormation("A", BattleSlot.Fire), Is.False);
             Assert.That(session.Inputs.Count, Is.EqualTo(1));
+        }
+
+        private static BattleMovementPoint GridFormationHome(BattleScenario scenario, string actor, BattleSlot slot)
+        {
+            BattleParticipant participant = scenario.Participants.Single(value => value.InstanceId == actor);
+            if (participant.Side == BattleSide.Enemy)
+                return new(400f + 100f * (int)slot, 0f, 400f);
+            return slot switch
+            {
+                BattleSlot.Water => new(0f, 0f, 0f),
+                BattleSlot.Fire => new(100f, 0f, 0f),
+                BattleSlot.Wind => new(0f, 0f, 100f),
+                BattleSlot.Thunder => new(-100f, 0f, 0f),
+                BattleSlot.Earth => new(0f, 0f, -100f),
+                _ => new(50f, 0f, -50f)
+            };
+        }
+
+        [TestCase("PAL3", BattleSlot.Fire, 90f)]
+        [TestCase("PAL3A", BattleSlot.Fire, 90f)]
+        [TestCase("PAL3", BattleSlot.Thunder, 270f)]
+        [TestCase("PAL3A", BattleSlot.Thunder, 270f)]
+        [TestCase("PAL3", BattleSlot.Wind, 0f)]
+        [TestCase("PAL3A", BattleSlot.Wind, 0f)]
+        [TestCase("PAL3", BattleSlot.Earth, 180f)]
+        [TestCase("PAL3A", BattleSlot.Earth, 180f)]
+        public void SingleFormationMoveFacesTravelDirectionAndRestoresInitialFacingOnArrival(string variant, BattleSlot destination, float expectedTravelHeading)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants[1].Slot = BattleSlot.Center;
+            BattleSession session = Session(scenario, out _, out Catalog catalog);
+            catalog.CustomFormationHome = (id, slot) => GridFormationHome(scenario, id, slot);
+            // Re-seed actor home/position to match custom grid layout.
+            var actors = (IDictionary)typeof(BattleSession).GetField("_byId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            foreach (BattleParticipant participant in scenario.Participants)
+            {
+                object live = actors[participant.InstanceId];
+                BattleMovementPoint home = catalog.InitialHome(participant.InstanceId);
+                live.GetType().GetField("Home").SetValue(live, home);
+                live.GetType().GetField("Position").SetValue(live, home);
+            }
+
+            float initialFacing = BattleFacingRules.Initial(BattleSide.Ally);
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+            Assert.That(session.BeginFormation("A"), Is.True);
+            Assert.That(session.SwapFormation("A", destination), Is.True);
+
+            session.Step();
+            Assert.That(Actor(session, "A").Movement, Is.Not.Null);
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(expectedTravelHeading).Within(0.01f));
+
+            for (int step = 0; step < 30 && Actor(session, "A").Movement != null; step++)
+                session.Step();
+
+            Assert.That(Actor(session, "A").Movement, Is.Null);
+            Assert.That(Actor(session, "A").Slot, Is.EqualTo(destination));
+            Assert.That(BattleMovement.Distance(Actor(session, "A").Position, Actor(session, "A").Home), Is.LessThan(0.001));
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+
+            Assert.That(session.EndFormation("A"), Is.True);
+            for (int step = 0; step < 5; step++)
+                session.Step();
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TwoActorSwapAndCrossingMoveRestoreBothFacingsWithoutBreakingMidpointTravel(string variant)
+        {
+            BattleScenario scenario = Scenario(variant, third: true);
+            BattleSession session = Session(scenario, out _, out Catalog catalog);
+            catalog.SupportMidpoint = true;
+
+            float initialFacing = BattleFacingRules.Initial(BattleSide.Ally);
+            Assert.That(session.BeginFormation("A"), Is.True);
+            Assert.That(session.SwapFormation("A", BattleSlot.Earth), Is.True);
+
+            var observedA = new List<float>();
+            var observedC = new List<float>();
+            for (int step = 0; step < 80 && (Actor(session, "A").Movement != null || Actor(session, "C").Movement != null); step++)
+            {
+                session.Step();
+                if (Actor(session, "A").Movement != null)
+                    observedA.Add(Actor(session, "A").FacingDegrees);
+                if (Actor(session, "C").Movement != null)
+                    observedC.Add(Actor(session, "C").FacingDegrees);
+            }
+
+            Assert.That(observedA, Is.Not.Empty);
+            Assert.That(observedC, Is.Not.Empty);
+            Assert.That(observedA.Any(heading => Math.Abs(heading - initialFacing) > 1f), Is.True);
+            Assert.That(observedC.Any(heading => Math.Abs(heading - initialFacing) > 1f), Is.True);
+            if (variant == "PAL3")
+            {
+                // Crossing A (identity 0) and C (identity 4) executes two distinct movement legs per actor.
+                Assert.That(observedA.Select(heading => (int)Math.Round(heading)).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
+                Assert.That(observedC.Select(heading => (int)Math.Round(heading)).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
+            }
+
+            Assert.That(Actor(session, "A").Movement, Is.Null);
+            Assert.That(Actor(session, "C").Movement, Is.Null);
+            Assert.That((Actor(session, "A").Slot, Actor(session, "C").Slot), Is.EqualTo((BattleSlot.Earth, BattleSlot.Water)));
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+            Assert.That(Actor(session, "C").FacingDegrees, Is.EqualTo(initialFacing));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void QueuedFollowUpFormationMoveKeepsTravelHeadingBetweenLegsAndRestoresFacingAtFinalSlot(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            BattleSession session = Session(scenario, out _, out _);
+
+            float initialFacing = BattleFacingRules.Initial(BattleSide.Ally);
+            Assert.That(session.BeginFormation("A"), Is.True);
+            Assert.That(session.SwapFormation("A", BattleSlot.Fire), Is.True);
+            session.Step();
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(90f).Within(0.01f));
+
+            // Queue a second swap before the first finishes: A goes Water -> Fire -> Earth.
+            Assert.That(session.SwapFormation("A", BattleSlot.Earth), Is.True);
+            for (int step = 0; step < 80 && Actor(session, "A").Movement != null; step++)
+                session.Step();
+
+            Assert.That(Actor(session, "A").Movement, Is.Null);
+            Assert.That(Actor(session, "A").Slot, Is.EqualTo(BattleSlot.Earth));
+            Assert.That(Actor(session, "A").Position.X, Is.EqualTo(400f).Within(0.01f));
+            Assert.That(Actor(session, "A").FacingDegrees, Is.EqualTo(initialFacing));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void EndFormationMidMoveRestoresFacingBothAfterReturnHomeAndWhenCancelledWithinHomeRadius(string variant)
+        {
+            float initialFacing = BattleFacingRules.Initial(BattleSide.Ally);
+
+            // Case 1: Close panel while far (> 13 units) from new home -> ReturnHome queues and restores facing on arrival.
+            BattleSession farSession = Session(Scenario(variant), out _, out _);
+            Assert.That(farSession.BeginFormation("A"), Is.True);
+            Assert.That(farSession.SwapFormation("A", BattleSlot.Earth), Is.True);
+            for (int step = 0; step < 3; step++)
+                farSession.Step();
+            Assert.That(Actor(farSession, "A").FacingDegrees, Is.EqualTo(90f).Within(0.01f));
+            Assert.That(farSession.EndFormation("A"), Is.True);
+            for (int step = 0; step < 80 && Actor(farSession, "A").Movement != null; step++)
+                farSession.Step();
+            Assert.That(Actor(farSession, "A").Movement, Is.Null);
+            Assert.That(Actor(farSession, "A").Position.X, Is.EqualTo(400f).Within(0.01f));
+            Assert.That(Actor(farSession, "A").FacingDegrees, Is.EqualTo(initialFacing));
+
+            // Case 2: Swap out 1 tick (7.6 units <= 13), swap back to Water, then close panel immediately ->
+            // ReleaseFormationBodies cancels without queuing ReturnHome, yet must restore facing to 45 deg.
+            BattleSession nearSession = Session(Scenario(variant), out _, out _);
+            Assert.That(nearSession.BeginFormation("A"), Is.True);
+            Assert.That(nearSession.SwapFormation("A", BattleSlot.Fire), Is.True);
+            nearSession.Step();
+            Assert.That(Actor(nearSession, "A").FacingDegrees, Is.EqualTo(90f).Within(0.01f));
+            Assert.That(nearSession.SwapFormation("A", BattleSlot.Water), Is.True);
+            Assert.That(nearSession.EndFormation("A"), Is.True);
+            Assert.That(Actor(nearSession, "A").Movement, Is.Null);
+            Assert.That(Actor(nearSession, "A").FacingDegrees, Is.EqualTo(initialFacing));
         }
     }
 }
