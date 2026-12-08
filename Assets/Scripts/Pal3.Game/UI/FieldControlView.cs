@@ -63,7 +63,7 @@ namespace Pal3.Game.UI
             zone.raycastTarget = true;
             zone.gameObject.SetActive(false);
             _joystickSkin = new FloatingJoystickSkin(_art);
-            Image surface = CreateImage("Joystick origin", zone.transform, _joystickSkin.Ring, new Vector2(112, 112));
+            Image surface = CreateImage("Joystick origin", zone.transform, _joystickSkin.Ring, new Vector2(140, 140));
             Image trail = CreateImage("Joystick direction", surface.transform, _joystickSkin.Trail, Vector2.zero);
             trail.rectTransform.pivot = new Vector2(.5f, 0);
             Image glow = CreateImage("Joystick glow", surface.transform, _joystickSkin.Glow, new Vector2(68, 68));
