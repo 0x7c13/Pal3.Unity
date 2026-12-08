@@ -233,6 +233,11 @@ namespace Editor
 
             PlayerSettings.SetScriptingBackend(namedBuildTarget, ScriptingImplementation.IL2CPP);
 
+            if (target == Pal3BuildTarget.Android)
+            {
+                AndroidAppIconPipeline.EnsureAndValidateForBuild(GameConstants.AppName);
+            }
+
             BuildReport report = BuildPipeline.BuildPlayer(BuildLevels, outputPath, buildTarget, BuildOptions.CleanBuildCache);
 
             if (deletePdbFiles)
