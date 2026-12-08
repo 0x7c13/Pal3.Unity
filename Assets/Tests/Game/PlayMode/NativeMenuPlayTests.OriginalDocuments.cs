@@ -699,6 +699,7 @@ namespace Pal3.Game.Tests
 
                 yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
                 OriginalDocumentsAssertEnlargedSourceModalLayout(styleName + " Save");
+                Capture(View(), android ? "F10-ARC-Android-selection" : "F10-ARC-iOS-selection");
                 if (!android)
                 {
                     Capture(View(), "F01-iOS-import-source");
@@ -782,13 +783,16 @@ namespace Pal3.Game.Tests
                 Assert.That(indicator.IsShowing, Is.True, styleName + " loading shown in Pending");
                 Assert.That(indicator.gameObject.activeInHierarchy, Is.True, styleName + " loading active in Pending");
                 Assert.That(indicator.StatusLabel.text, Does.Contain("读取").Or.Contain("等待"), styleName + " pending status text");
+                AssertLoadingIndicatorHasNoEnclosingFrame(indicator, styleName + " pending");
                 yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(indicator, styleName + " pending");
                 Capture(View(), android ? "F01-Android-import-loading" : "F01-iOS-import-loading");
+                Capture(View(), android ? "F10-ARC-Android-loading" : "F10-ARC-iOS-loading");
 
                 yield return Activate(ButtonFor("返回"), android ? "touch" : "pad");
                 yield return OriginalDocumentsReleased(pendingRequest);
                 Assert.That(View().Title, Is.EqualTo("读取进度"), styleName + " Back returns to save slots");
                 Assert.That(OriginalDocumentsCanvas().interactable, Is.True, styleName + " canvas restored after Back");
+                Capture(View(), android ? "F10-ARC-Android-cancel" : "F10-ARC-iOS-cancel");
 
                 // 2. Cancelled & Failed from picker hide loading and restore entry button visuals/interactability.
                 foreach (OriginalDocumentStatus outcome in new[] { OriginalDocumentStatus.Cancelled, OriginalDocumentStatus.Failed })
@@ -910,8 +914,22 @@ namespace Pal3.Game.Tests
                     Assert.That(sandboxIndicator, Is.Not.Null);
                     Assert.That(sandboxIndicator.IsShowing, Is.True);
                     Assert.That(sandboxIndicator.StatusLabel.text, Does.Contain("正在读取"));
+                    AssertLoadingIndicatorHasNoEnclosingFrame(sandboxIndicator, "Sandbox folder read");
                     Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+                    RectTransform content = (RectTransform)View().Content;
+                    Button loadingBack = ButtonFor("返回");
+                    AssertFooterBottomPadding(content, loadingPanel, (RectTransform)loadingBack.transform, "Sandbox loading modal Back");
+                    Rect bodyRect = OriginalDocumentsTopDownRect(
+                        content,
+                        (RectTransform)View().Content.GetComponentsInChildren<ScrollRect>(true).Single().transform);
+                    Rect indicatorRect = OriginalDocumentsTopDownRect(content, (RectTransform)sandboxIndicator.transform);
+                    Rect backRect = OriginalDocumentsTopDownRect(content, (RectTransform)loadingBack.transform);
+                    Assert.That(indicatorRect.yMin, Is.GreaterThanOrEqualTo(bodyRect.yMax),
+                        "Sandbox loading indicator must not overlap body text.");
+                    Assert.That(backRect.yMin, Is.GreaterThanOrEqualTo(indicatorRect.yMax),
+                        "Sandbox loading Back button must not overlap loading indicator.");
                     yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(sandboxIndicator, "Sandbox folder read");
+                    Capture(View(), "F10-ARC-loading-dialog");
 
                     yield return Activate(ButtonFor("返回"), "touch");
                     Assert.That(View().Title, Is.EqualTo("读取进度"));
@@ -1035,18 +1053,72 @@ namespace Pal3.Game.Tests
             Assert.That(scrollRect.width, Is.GreaterThanOrEqualTo(500f), context + " body width enlarged");
             Assert.That(scrollRect.height, Is.GreaterThanOrEqualTo(160f), context + " body height enlarged");
 
+            NativeMenuLoadingIndicator loadingIndicator = OriginalDocumentsFindLoadingIndicator();
+            AssertLoadingIndicatorHasNoEnclosingFrame(loadingIndicator, context);
+            Rect loadingRect = OriginalDocumentsTopDownRect(content, (RectTransform)loadingIndicator.transform);
+            Assert.That(loadingRect.yMin, Is.GreaterThanOrEqualTo(scrollRect.yMax),
+                $"{context}: loading indicator must not overlap dialog body");
+
+            Button backButton = ButtonFor("返回");
+            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
+            Rect backRect = OriginalDocumentsTopDownRect(content, (RectTransform)backButton.transform);
+
             foreach (Button button in View().Selectables.OfType<Button>())
             {
                 Rect buttonRect = OriginalDocumentsTopDownRect(content, (RectTransform)button.transform);
                 Assert.That(buttonRect.yMin, Is.GreaterThanOrEqualTo(scrollRect.yMax),
                     $"{context}: button '{button.name}' must not overlap dialog body");
+                Assert.That(buttonRect.yMin, Is.GreaterThanOrEqualTo(loadingRect.yMax),
+                    $"{context}: button '{button.name}' must not overlap loading indicator");
                 Assert.That(buttonRect.xMin, Is.GreaterThanOrEqualTo(panelRect.xMin),
                     $"{context}: button '{button.name}' left inside panel");
                 Assert.That(buttonRect.xMax, Is.LessThanOrEqualTo(panelRect.xMax),
                     $"{context}: button '{button.name}' right inside panel");
                 Assert.That(buttonRect.yMax, Is.LessThanOrEqualTo(panelRect.yMax),
                     $"{context}: button '{button.name}' bottom inside panel");
+                if (button != backButton)
+                {
+                    Assert.That(backRect.yMin, Is.GreaterThanOrEqualTo(buttonRect.yMax),
+                        $"{context}: Back button must not overlap '{button.name}'");
+                }
             }
+        }
+
+        private static void AssertLoadingIndicatorHasNoEnclosingFrame(NativeMenuLoadingIndicator indicator, string context)
+        {
+            Assert.That(indicator, Is.Not.Null, context + " loading indicator exists");
+            Assert.That(indicator.SpinnerPivot, Is.Not.Null, context + " spinner pivot exists");
+            Assert.That(indicator.StatusLabel, Is.Not.Null, context + " status label exists");
+            Assert.That(indicator.GetComponent<Image>(), Is.Null,
+                context + " loading indicator root must not draw a background frame Image.");
+
+            Image[] images = indicator.GetComponentsInChildren<Image>(true);
+            Assert.That(images.Length, Is.GreaterThanOrEqualTo(8), context + " spinner spokes remain present");
+            foreach (Image image in images)
+            {
+                Assert.That(image.transform.IsChildOf(indicator.SpinnerPivot), Is.True,
+                    $"{context}: unexpected non-spinner Image '{image.name}' inside loading indicator.");
+            }
+        }
+
+        private static void AssertFooterBottomPadding(
+            RectTransform content,
+            RectTransform panel,
+            RectTransform footer,
+            string context)
+        {
+            Canvas.ForceUpdateCanvases();
+            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
+            Rect footerRect = OriginalDocumentsTopDownRect(content, footer);
+            float bottomPadding = panelRect.yMax - footerRect.yMax;
+            Assert.That(bottomPadding, Is.InRange(16f, 24f),
+                $"{context}: expected ~16-24 design px bottom padding, actual {bottomPadding:F1}px.");
+            Assert.That(footerRect.xMin, Is.GreaterThanOrEqualTo(panelRect.xMin),
+                $"{context}: footer left must stay inside panel.");
+            Assert.That(footerRect.xMax, Is.LessThanOrEqualTo(panelRect.xMax),
+                $"{context}: footer right must stay inside panel.");
+            Assert.That(footerRect.yMin, Is.GreaterThanOrEqualTo(panelRect.yMin),
+                $"{context}: footer top must stay inside panel.");
         }
 
         private static Rect OriginalDocumentsTopDownRect(RectTransform ancestor, RectTransform target)

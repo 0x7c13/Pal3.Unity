@@ -27,14 +27,14 @@ namespace Pal3.Game.Dev
     public sealed partial class MainMenu
     {
         private static readonly Rect GameDataPanelRect = new(90, 56, 620, 444);
-        private static readonly Rect GameDataTitleRect = new(126, 74, 548, 34);
-        private static readonly Rect GameDataBodyRect = new(126, 114, 548, 206);
-        private static readonly Rect GameDataLoadingRect = new(126, 326, 548, 34);
-        private static readonly Rect GameDataRow1FullButtonRect = new(136, 368, 528, 42);
-        private static readonly Rect GameDataRow1LeftButtonRect = new(136, 368, 248, 42);
-        private static readonly Rect GameDataRow1RightButtonRect = new(416, 368, 248, 42);
-        private static readonly Rect GameDataRow2LeftButtonRect = new(136, 422, 248, 42);
-        private static readonly Rect GameDataRow2RightButtonRect = new(416, 422, 248, 42);
+        private static readonly Rect GameDataTitleRect = new(126, 76, 548, 34);
+        private static readonly Rect GameDataBodyRect = new(126, 116, 548, 214);
+        private static readonly Rect GameDataLoadingRect = new(126, 336, 548, 36);
+        private static readonly Rect GameDataRow1FullButtonRect = new(136, 382, 528, 42);
+        private static readonly Rect GameDataRow1LeftButtonRect = new(136, 382, 248, 42);
+        private static readonly Rect GameDataRow1RightButtonRect = new(416, 382, 248, 42);
+        private static readonly Rect GameDataRow2LeftButtonRect = new(136, 437, 248, 42);
+        private static readonly Rect GameDataRow2RightButtonRect = new(416, 437, 248, 42);
 
         private Func<OriginalDocumentKind, IOriginalDocumentRequest> _openGameDataDocuments =
             OriginalDocumentPicker.CreateGameDataFolderFactory();

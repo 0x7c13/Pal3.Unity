@@ -142,18 +142,9 @@ namespace Pal3.Game.UI.NativeMenus
             Transform parent = null)
         {
             RectTransform root = Rect(string.IsNullOrEmpty(name) ? "LoadingIndicator" : name, bounds, parent);
-            Image background = root.gameObject.AddComponent<Image>();
-            background.color = new Color(0.02f, 0.06f, 0.07f, 0.58f);
-            background.raycastTarget = false;
-
-            Color borderColor = new(1f, 0.92f, 0.69f, 0.34f);
-            AddLoadingBorderEdge(root, "TopBorder", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1f), Vector2.zero, borderColor);
-            AddLoadingBorderEdge(root, "BottomBorder", Vector2.zero, new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f), borderColor);
-            AddLoadingBorderEdge(root, "LeftBorder", Vector2.zero, new Vector2(0f, 1f), Vector2.zero, new Vector2(1f, 0f), borderColor);
-            AddLoadingBorderEdge(root, "RightBorder", new Vector2(1f, 0f), Vector2.one, new Vector2(-1f, 0f), Vector2.zero, borderColor);
 
             float spinnerSize = Mathf.Clamp(bounds.height - 10f, 18f, 26f);
-            float spinnerCenterX = 14f + spinnerSize * 0.5f;
+            float spinnerCenterX = 6f + spinnerSize * 0.5f;
             float spinnerCenterY = bounds.height * 0.5f;
 
             GameObject pivotGo = new("SpinnerPivot", typeof(RectTransform));
@@ -191,8 +182,8 @@ namespace Pal3.Game.UI.NativeMenus
                 spokeImage.raycastTarget = false;
             }
 
-            float textLeft = spinnerCenterX + spinnerSize * 0.5f + 12f;
-            float textWidth = Mathf.Max(0f, bounds.width - textLeft - 12f);
+            float textLeft = spinnerCenterX + spinnerSize * 0.5f + 10f;
+            float textWidth = Mathf.Max(0f, bounds.width - textLeft - 4f);
             TextMeshProUGUI statusLabel = Text(
                 "Status",
                 initialMessage ?? string.Empty,
@@ -216,30 +207,6 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             return indicator;
-        }
-
-        private static void AddLoadingBorderEdge(
-            RectTransform parent,
-            string name,
-            Vector2 anchorMin,
-            Vector2 anchorMax,
-            Vector2 offsetMin,
-            Vector2 offsetMax,
-            Color color)
-        {
-            GameObject edgeGo = new(name, typeof(RectTransform));
-            edgeGo.layer = parent.gameObject.layer;
-
-            RectTransform edgeRect = (RectTransform)edgeGo.transform;
-            edgeRect.SetParent(parent, false);
-            edgeRect.anchorMin = anchorMin;
-            edgeRect.anchorMax = anchorMax;
-            edgeRect.offsetMin = offsetMin;
-            edgeRect.offsetMax = offsetMax;
-
-            Image edgeImage = edgeGo.AddComponent<Image>();
-            edgeImage.color = color;
-            edgeImage.raycastTarget = false;
         }
 
         internal Button Button(

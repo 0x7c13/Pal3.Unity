@@ -70,6 +70,7 @@ namespace Pal3.Game.Tests
                 Call(menu, "ShowNativeSettings");
                 yield return null;
                 AssertVisibleControlsFit(View(), "Settings");
+                AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout("GameData Settings 1280x720");
                 Button dataEntry = ButtonFor("游戏数据目录");
                 Assert.That(dataEntry, Is.Not.Null);
                 Assert.That(
@@ -77,6 +78,7 @@ namespace Pal3.Game.Tests
                     Is.True,
                     "Data language version button must be visible on all platforms.");
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-SettingsEntry-1280x720");
+                yield return CaptureSettingsNativeFrame(captureSize, "F10-Settings-no-audio-1280x720");
 
                 // Inject external folder picker seam (simulating iOS Files App flow) and synthetic validator.
                 GameDataLocationFakeRequest activeRequest = null;
@@ -123,11 +125,33 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(View().Title, Is.EqualTo("游戏数据目录"));
                 AssertVisibleControlsFit(View(), "GameDataLocation");
+                RectTransform gameDataContent = (RectTransform)View().Content;
+                RectTransform gameDataPanel = OriginalDocumentsFindPanelRect();
+                Button gameDataBack = ButtonFor("返回");
+                Button gameDataReset = View().Selectables.OfType<Button>()
+                    .Single(b => b.name is "恢复默认" or "恢复内置数据");
+                AssertFooterBottomPadding(gameDataContent, gameDataPanel, (RectTransform)gameDataBack.transform, "GameData Back");
+                AssertFooterBottomPadding(gameDataContent, gameDataPanel, (RectTransform)gameDataReset.transform, "GameData Reset");
+                NativeMenuLoadingIndicator gameDataIndicator = OriginalDocumentsFindLoadingIndicator();
+                AssertLoadingIndicatorHasNoEnclosingFrame(gameDataIndicator, "GameData page");
+                Rect gameDataBodyRect = OriginalDocumentsTopDownRect(
+                    gameDataContent,
+                    (RectTransform)View().Content.GetComponentsInChildren<ScrollRect>(true).Single().transform);
+                Rect gameDataLoadingRect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataIndicator.transform);
+                Rect gameDataRow1Rect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)ButtonFor("文件 App").transform);
+                Rect gameDataRow2Rect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataBack.transform);
+                Assert.That(gameDataLoadingRect.yMin, Is.GreaterThanOrEqualTo(gameDataBodyRect.yMax),
+                    "GameData loading indicator must not overlap body scroll rect.");
+                Assert.That(gameDataRow1Rect.yMin, Is.GreaterThanOrEqualTo(gameDataLoadingRect.yMax),
+                    "GameData row 1 buttons must not overlap loading indicator.");
+                Assert.That(gameDataRow2Rect.yMin, Is.GreaterThanOrEqualTo(gameDataRow1Rect.yMax),
+                    "GameData row 2 footer buttons must not overlap row 1 buttons.");
                 string bodyText = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
                     .Single(t => t.name == "Dialog body").text;
                 Assert.That(bodyText, Does.Contain("当前生效："));
                 Assert.That(bodyText, Does.Contain("下次启动："));
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-GameDataPage-1280x720");
+                yield return CaptureSettingsNativeFrame(captureSize, "F10-GameData-page-1280x720");
 
                 // 3. Slow off-main-thread import -> verify loading state, AFTER screenshot, and cancel preserving old choice.
                 blockWorker = true;
@@ -142,12 +166,18 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => enteredWorker.IsSet, "background game data import entered worker");
                 yield return null;
 
-                Assert.That(View().Content.GetComponentsInChildren<NativeMenuLoadingIndicator>(true)
-                    .Any(indicator => indicator.gameObject.activeInHierarchy), Is.True,
+                NativeMenuLoadingIndicator activeLoadingIndicator = OriginalDocumentsFindLoadingIndicator();
+                Assert.That(activeLoadingIndicator, Is.Not.Null);
+                Assert.That(activeLoadingIndicator.gameObject.activeInHierarchy, Is.True,
                     "Loading indicator must be visible during background copy/validation.");
+                Assert.That(activeLoadingIndicator.StatusLabel.text, Does.Contain("正在导入并校验"),
+                    "GameData loading status must describe import and validation.");
+                AssertLoadingIndicatorHasNoEnclosingFrame(activeLoadingIndicator, "GameData loading");
+                yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(activeLoadingIndicator, "GameData loading");
                 Assert.That(ButtonFor("返回").IsInteractable(), Is.True,
                     "Cancel/Back button must stay interactable while loading.");
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-GameDataLoading-1280x720");
+                yield return CaptureSettingsNativeFrame(captureSize, "F10-GameData-loading-1280x720");
 
                 // Cancel while worker is still blocked.
                 yield return Activate(ButtonFor("返回"), "touch");

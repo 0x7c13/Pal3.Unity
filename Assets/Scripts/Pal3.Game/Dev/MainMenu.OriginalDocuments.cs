@@ -151,16 +151,16 @@ namespace Pal3.Game.Dev
         }
 
         private static readonly Rect OriginalImportPanelRect = new(90, 75, 620, 450);
-        private static readonly Rect OriginalImportTitleRect = new(126, 102, 548, 36);
-        private static readonly Rect OriginalImportBodyRect = new(126, 148, 548, 176);
-        private static readonly Rect OriginalImportLoadingRect = new(126, 332, 548, 36);
-        private static readonly Rect OriginalImportLeftButtonRect = new(148, 376, 232, 48);
-        private static readonly Rect OriginalImportRightButtonRect = new(420, 376, 232, 48);
-        private static readonly Rect OriginalImportCenterButtonRect = new(284, 376, 232, 48);
-        private static readonly Rect OriginalImportBackButtonRect = new(284, 440, 232, 44);
-        private static readonly Rect OriginalImportLoadingBodyRect = new(126, 148, 548, 140);
-        private static readonly Rect OriginalImportLoadingStatusRect = new(126, 304, 548, 40);
-        private static readonly Rect OriginalImportLoadingBackRect = new(284, 412, 232, 48);
+        private static readonly Rect OriginalImportTitleRect = new(126, 95, 548, 36);
+        private static readonly Rect OriginalImportBodyRect = new(126, 141, 548, 200);
+        private static readonly Rect OriginalImportLoadingRect = new(126, 350, 548, 36);
+        private static readonly Rect OriginalImportLeftButtonRect = new(148, 396, 232, 48);
+        private static readonly Rect OriginalImportRightButtonRect = new(420, 396, 232, 48);
+        private static readonly Rect OriginalImportCenterButtonRect = new(284, 396, 232, 48);
+        private static readonly Rect OriginalImportBackButtonRect = new(284, 460, 232, 44);
+        private static readonly Rect OriginalImportLoadingBodyRect = new(126, 141, 548, 160);
+        private static readonly Rect OriginalImportLoadingStatusRect = new(126, 344, 548, 40);
+        private static readonly Rect OriginalImportLoadingBackRect = new(284, 456, 232, 48);
 
         private Func<OriginalDocumentKind, IOriginalDocumentRequest> _openOriginalDocuments = OriginalDocumentPicker.CreateFactory();
         private Func<OriginalDocumentKind, string[], OriginalDocumentBytes> _readOriginalDocuments;
