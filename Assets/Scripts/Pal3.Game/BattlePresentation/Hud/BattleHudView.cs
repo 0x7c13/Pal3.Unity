@@ -74,6 +74,7 @@ namespace Pal3.BattleEditor
             _gamepadPointingDirection = null;
             _inputEnabled = _navigationInput = false;
             _listScroll = Vector2.zero;
+            LastDrawnAbilityRowCount = 0;
         }
 
         public Vector2 GuiScreenOrigin
@@ -305,13 +306,23 @@ namespace Pal3.BattleEditor
                 BattleHudCanvas.SpriteUv(texture, rect.size), true);
         }
 
+        private bool IsRenderFocusEnabled(string control)
+        {
+            if (control == null)
+                return true;
+            for (int i = 0; i < _renderFocus.Count; i++)
+                if (_renderFocus[i].Enabled && string.Equals(_renderFocus[i].Id, control, StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+
         // Controls only draw and publish their visible hit rectangles. The
         // input dispatcher is the sole path into the shared presenter.
         private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true)
         {
             bool hover = rect.Contains(_pointer);
             string control = ControlId(name);
-            bool enabled = control == null || _renderFocus.Any(item => item.Id == control && item.Enabled);
+            bool enabled = IsRenderFocusEnabled(control);
             RegisterControl(control, rect, SpriteTexture(name + "0"));
             int frame = !enabled && disabledImage ? 3 : selected || hover || control == _renderFocusedId ? 1 : 0;
             Color before = GUI.color;
@@ -326,7 +337,7 @@ namespace Pal3.BattleEditor
 
         private void TextButton(Rect rect, string text, string controlId)
         {
-            bool enabled = _renderFocus.Any(item => item.Id == controlId && item.Enabled);
+            bool enabled = controlId != null && IsRenderFocusEnabled(controlId);
             RegisterControl(controlId, rect);
             Color previous = GUI.color;
             if (!enabled || !_inputEnabled)

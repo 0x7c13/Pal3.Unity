@@ -392,6 +392,46 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(scheduler.Count, Is.Zero);
         }
 
+        [Test]
+        public void VersionIncrementsOnlyWhenTasksAreAddedOrRemoved()
+        {
+            var scheduler = new BattleStageScheduler(1);
+            Assert.That(scheduler.Version, Is.Zero);
+
+            scheduler.Advance(0);
+            scheduler.Advance(1);
+            Assert.That(scheduler.Version, Is.Zero);
+
+            int ticks = 0;
+            BattleStageHandle handle = scheduler.Add("A", "number", new Job(_ => ++ticks >= 2), BattleStageScheduler.TimeAt(1));
+            Assert.That(scheduler.Version, Is.EqualTo(1));
+
+            Assert.That(scheduler.TryAdd("B", "full", new Job(_ => false), BattleStageScheduler.TimeAt(1), out _), Is.False);
+            Assert.That(scheduler.Version, Is.EqualTo(1));
+
+            scheduler.Advance(2);
+            Assert.That(scheduler.IsActive(handle), Is.True);
+            Assert.That(scheduler.IsFinished(handle), Is.False);
+            Assert.That(scheduler.Version, Is.EqualTo(1));
+
+            scheduler.Advance(3);
+            Assert.That(scheduler.IsActive(handle), Is.True);
+            Assert.That(scheduler.IsFinished(handle), Is.True);
+            Assert.That(scheduler.Version, Is.EqualTo(1));
+
+            scheduler.Advance(4);
+            Assert.That(scheduler.IsActive(handle), Is.False);
+            Assert.That(scheduler.Version, Is.EqualTo(2));
+
+            Assert.That(scheduler.Cancel(handle), Is.False);
+            Assert.That(scheduler.Version, Is.EqualTo(2));
+
+            BattleStageHandle second = scheduler.Add("A", "manual", new Job(_ => false), BattleStageScheduler.TimeAt(4), autoDelete: false);
+            Assert.That(scheduler.Version, Is.EqualTo(3));
+            Assert.That(scheduler.Cancel(second), Is.True);
+            Assert.That(scheduler.Version, Is.EqualTo(4));
+        }
+
         private sealed class CancellableJob : IBattleStageCancellableJob
         {
             private readonly Action _cancel;

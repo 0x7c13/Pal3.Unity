@@ -892,5 +892,474 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Controller, Is.EqualTo("A"));
             Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
         }
+
+        private sealed class CountingItemCatalog : IBattleCatalog, IBattleAbilityTimings
+        {
+            public int AbilityCalls;
+
+            public AttackTiming Attack(string source, string target) => new(0, 5, new[] { 2 });
+
+            public AttackTiming Ability(string actor, BattleAbilityDefinition ability)
+            {
+                AbilityCalls++;
+                return new(0, 5, new[] { 2 });
+            }
+
+            public int GuardEntry(string actor) => 1;
+
+            public int Hurt(string actor) => 0;
+
+            public int SpImpact(string actor) => 0;
+
+            public int Priority(string actor) => actor == "A" ? 0 : actor == "B" ? 1 : 2;
+
+            public int DamageDivisor(string actor) => 1;
+        }
+
+        private sealed class ToggleModalEffects : IBattleEffectDirector, IBattleModalEffects
+        {
+            public bool BlocksBattleTime
+            {
+                get; set;
+            }
+
+            public long Start(BattleEffectRequest request) => 1;
+
+            public bool IsRunning(long handle) => false;
+
+            public void Advance(long frame, float scaledSeconds, float unscaledSeconds)
+            {
+            }
+
+            public void Stop(long handle)
+            {
+            }
+
+            public bool SkipModalPresentation()
+            {
+                if (!BlocksBattleTime)
+                    return false;
+                BlocksBattleTime = false;
+                return true;
+            }
+        }
+
+        private static (BattleSession Session, CountingItemCatalog Catalog, ToggleModalEffects Effects) RichItemSession(
+            string variant, int recoveryItemCount, int stackCount = 99, bool bothAlliesReady = false)
+        {
+            var scenario = new BattleScenario
+            {
+                Variant = variant,
+                Scene = "item-cache",
+                SceneElement = 1,
+                DataFingerprint = "item-cache",
+                Money = 500
+            };
+
+            foreach ((string id, BattleSide side, BattleSlot slot, int hp, int mp) in new[]
+            {
+                ("A", BattleSide.Ally, BattleSlot.Water, 100, 50),
+                ("B", BattleSide.Ally, BattleSlot.Fire, 100, 50),
+                ("E", BattleSide.Enemy, BattleSlot.Water, 100, 50)
+            })
+            {
+                var actor = new BattleParticipant
+                {
+                    InstanceId = id,
+                    ActorId = side == BattleSide.Ally ? id == "A" ? 101 : 104 : 701,
+                    Side = side,
+                    Slot = slot,
+                    Attributes = new[] { 200, 100, 100, 30, 10, 5, 0, 0, 0, 0, 0, 0 },
+                    Vitals = new[] { hp, 100, mp }
+                };
+                actor.Skills.Add(new BattleSkill { Id = 301, Level = 4, Mastered = true });
+                actor.Skills.Add(new BattleSkill { Id = 401, Level = 4, Mastered = true });
+                actor.Skills.Add(new BattleSkill { Id = 402, Level = 4, Mastered = true });
+                actor.Skills.Add(new BattleSkill { Id = 403, Level = 4, Mastered = true });
+                scenario.Participants.Add(actor);
+            }
+
+            var items = new List<BattleAbilityDefinition>();
+            for (int i = 0; i < recoveryItemCount; i++)
+            {
+                int id = 6201 + i;
+                scenario.Items.Add(new BattleItem { Id = id, Count = stackCount });
+                items.Add(new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = id,
+                    Name = "Recovery " + id,
+                    IsItem = true,
+                    ItemType = 1,
+                    Range = BattleTargetRange.OwnSingle,
+                    Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 50) }
+                }));
+            }
+
+            // Single-count recovery item for reservation/consumption/cancellation checks.
+            scenario.Items.Add(new BattleItem { Id = 6801, Count = 1 });
+            items.Add(new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 6801,
+                Name = "LastHerb",
+                IsItem = true,
+                ItemType = 1,
+                Range = BattleTargetRange.OwnSingle,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 50) }
+            }));
+
+            // Non-battle-usable recovery item to ensure denied reasons are preserved, never masked.
+            scenario.Items.Add(new BattleItem { Id = 6802, Count = 5 });
+            items.Add(new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 6802,
+                Name = "KeyItem",
+                IsItem = true,
+                ItemType = 1,
+                BattleUsable = false,
+                Range = BattleTargetRange.OwnSingle
+            }));
+
+            // Attack item (category 1) for category switch and enemy target loss checks.
+            scenario.Items.Add(new BattleItem { Id = 6901, Count = 3 });
+            items.Add(new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 6901,
+                Name = "ThunderBomb",
+                IsItem = true,
+                ItemType = 2,
+                Range = BattleTargetRange.OpponentSingle,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, -30) }
+            }));
+
+            var skills = new[]
+            {
+                new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = 301,
+                    Name = "WaterSpell",
+                    IsMagic = true,
+                    ElementMask = 1,
+                    Range = BattleTargetRange.OpponentSingle,
+                    SkillTypeId = 2,
+                    ApplicableIdentities = new[] { 0, 1 },
+                    Costs = new[] { new BattleCost(2, BattleValueMode.Absolute, 20) }
+                }),
+                new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = 401,
+                    Name = "ApplyForbidden",
+                    Range = BattleTargetRange.OpponentSingle,
+                    SkillTypeId = 0,
+                    States = new[] { new BattleStatusEffect(BattleState.Forbidden, false) }
+                }),
+                new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = 402,
+                    Name = "ApplySeal",
+                    Range = BattleTargetRange.OpponentSingle,
+                    SkillTypeId = 0,
+                    States = new[] { new BattleStatusEffect(BattleState.Seal, false) }
+                }),
+                new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = 403,
+                    Name = "DrainMp",
+                    Range = BattleTargetRange.OpponentSingle,
+                    SkillTypeId = 0,
+                    Attributes = new[] { new BattleAttributeEffect(2, BattleValueMode.Absolute, -50) }
+                })
+            };
+
+            var definitions = new BattleDefinitions(
+                variant,
+                scenario.DataFingerprint,
+                skills,
+                items,
+                scenario.Participants.Select(actor => new BattleActorDefinition(new BattleActorData
+                {
+                    InstanceId = actor.InstanceId,
+                    Identity = actor.Side == BattleSide.Ally ? actor.InstanceId == "A" ? 0 : 1 : -1,
+                    NormalAttackRange = BattleTargetRange.OpponentSingle
+                })));
+
+            var gauges = new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = bothAlliesReady ? BattleSession.FullGauge : 0,
+                ["E"] = 0
+            };
+            var catalog = new CountingItemCatalog();
+            var effects = new ToggleModalEffects();
+            var session = new BattleSession(new BattleSetup(scenario), catalog, new Rules(gauges), definitions, effects);
+            session.SetAutomatic(BattleSide.Ally, false);
+            session.SetAutomatic(BattleSide.Enemy, false);
+            session.Step();
+            return (session, catalog, effects);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ItemListSnapshotCachesRepeatedReadsAndIdleStepsWithinCallAndAllocationBudgets(string variant)
+        {
+            var (session, catalog, _) = RichItemSession(variant, recoveryItemCount: 100, stackCount: 99);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Items);
+
+            object random = typeof(BattleSession).GetField("_random", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(session);
+            uint randomBefore = (uint)random.GetType().GetProperty("State").GetValue(random);
+            int eventsBefore = session.Events.Count;
+            int inputsBefore = session.RecordedInputCount;
+
+            catalog.AbilityCalls = 0;
+            IReadOnlyList<BattleHudAbility> coldAbilities = presenter.Abilities();
+            IReadOnlyList<BattleHudFocus> coldFocus = presenter.FocusItems();
+            // 100 recovery + 1 LastHerb = 101 battle-usable items reach catalog timing; KeyItem fails earlier on BattleUsable.
+            Assert.That(coldAbilities.Count, Is.EqualTo(102));
+            Assert.That(coldAbilities.Count(row => row.Denied == null), Is.EqualTo(101));
+            Assert.That(coldAbilities.Single(row => row.Definition.Id == 6802).Denied, Is.EqualTo("This item cannot be used in combat."));
+            Assert.That(coldFocus.Count, Is.EqualTo(105));
+            Assert.That(catalog.AbilityCalls, Is.EqualTo(101), "Cold Abilities + FocusItems must share one snapshot and check each usable item once.");
+
+            // Warm up internal navigation scratch buffer once before measuring steady-state allocations.
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Down)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Up)), Is.True);
+
+            // Warm repeated reads, focus changes, and keyboard navigation across off-screen rows.
+            catalog.AbilityCalls = 0;
+            bool allSameAbilities = true;
+            bool allSameFocus = true;
+            bool allFocusedNonNull = true;
+            bool allNavigated = true;
+#if NET5_0_OR_GREATER
+            long allocBeforeWarm = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int iteration = 0; iteration < 100; iteration++)
+            {
+                IReadOnlyList<BattleHudAbility> abilities = presenter.Abilities();
+                IReadOnlyList<BattleHudFocus> focus = presenter.FocusItems();
+                string focusedId = presenter.FocusedId;
+                allSameAbilities &= ReferenceEquals(abilities, coldAbilities);
+                allSameFocus &= ReferenceEquals(focus, coldFocus);
+                allFocusedNonNull &= focusedId != null;
+                allNavigated &= presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Down));
+            }
+#if NET5_0_OR_GREATER
+            long warmBytes = GC.GetAllocatedBytesForCurrentThread() - allocBeforeWarm;
+            Assert.That(warmBytes, Is.Zero, "Warm repeated HUD reads and navigation must not rebuild lists or allocate per read.");
+#endif
+            Assert.That(allSameAbilities, Is.True);
+            Assert.That(allSameFocus, Is.True);
+            Assert.That(allFocusedNonNull, Is.True);
+            Assert.That(allNavigated, Is.True);
+            Assert.That(catalog.AbilityCalls, Is.Zero, "Warm repeated reads and navigation must not re-validate abilities.");
+
+            // Idle simulation steps while waiting for manual input must keep the cached menu snapshot valid.
+            catalog.AbilityCalls = 0;
+            for (int step = 0; step < 60; step++)
+            {
+                session.Step();
+                presenter.Synchronize(session);
+                Assert.That(ReferenceEquals(presenter.Abilities(), coldAbilities), Is.True);
+                Assert.That(ReferenceEquals(presenter.FocusItems(), coldFocus), Is.True);
+            }
+
+            Assert.That(catalog.AbilityCalls, Is.Zero, "Idle waiting ticks without state changes must not rebuild the item list.");
+            Assert.That((uint)random.GetType().GetProperty("State").GetValue(random), Is.EqualTo(randomBefore), "Menu caching and validation must never consume RNG.");
+            Assert.That(session.Events.Count, Is.EqualTo(eventsBefore), "Menu reads must remain strictly side-effect free.");
+            Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBefore));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ItemAndSkillMenuCacheInvalidatesImmediatelyAcrossPermissionInventoryAndTargetChanges(string variant)
+        {
+            var (session, catalog, effects) = RichItemSession(variant, recoveryItemCount: 42, stackCount: 99, bothAlliesReady: true);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Items);
+
+            // 1. Selection & denied-reason consistency on initial items list.
+            IReadOnlyList<BattleHudAbility> recovery = presenter.Abilities();
+            Assert.That(recovery.Count, Is.EqualTo(44));
+            BattleHudAbility firstUsable = recovery.First(row => row.Definition.Id == 6201);
+            BattleHudAbility lastHerb = recovery.Single(row => row.Definition.Id == 6801);
+            BattleHudAbility keyItem = recovery.Single(row => row.Definition.Id == 6802);
+            Assert.That(firstUsable.Count, Is.EqualTo(99));
+            Assert.That(firstUsable.Denied, Is.Null);
+            Assert.That(lastHerb.Denied, Is.Null);
+            Assert.That(keyItem.Denied, Is.EqualTo("This item cannot be used in combat."));
+            Assert.That(presenter.Reason(BattleAction.Item, 6802), Is.EqualTo(keyItem.Denied));
+            Assert.That(presenter.ChooseAbility(6802), Is.False);
+            Assert.That(presenter.Message, Is.EqualTo(keyItem.Denied));
+
+            // 2. Modal presentation toggling externally must immediately invalidate cached usability.
+            effects.BlocksBattleTime = true;
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Denied,
+                Is.EqualTo("The battle movie is playing or its frame is resuming."));
+            Assert.That(presenter.ChooseAbility(6201), Is.False);
+            effects.BlocksBattleTime = false;
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Denied, Is.Null);
+
+            // 3. Category switch (Recovery -> Attack -> Recovery) refreshes immediately.
+            presenter.SetCategory(1);
+            IReadOnlyList<BattleHudAbility> attackItems = presenter.Abilities();
+            Assert.That(attackItems.Select(row => row.Definition.Id), Is.EqualTo(new[] { 6901 }));
+            Assert.That(attackItems[0].Denied, Is.Null);
+            presenter.SetCategory(0);
+            Assert.That(presenter.Abilities().Count, Is.EqualTo(44));
+
+            // 4. Commit reservation + actor handoff + cancellation: A reserves LastHerb (count 1) -> B immediately sees it denied -> cancel restores it.
+            Assert.That(presenter.ChooseAbility(6801), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            Assert.That(presenter.Submit(), Is.True);
+            Assert.That(presenter.Controller, Is.EqualTo("B"));
+            presenter.Open(BattleHudPage.Items);
+            BattleHudAbility reservedHerb = presenter.Abilities().Single(row => row.Definition.Id == 6801);
+            Assert.That(reservedHerb.Denied, Is.EqualTo("No item remains in this battle inventory."));
+            Assert.That(presenter.ChooseAbility(6801), Is.False);
+            Assert.That(presenter.Message, Is.EqualTo(reservedHerb.Denied));
+
+            Assert.That(session.CancelAction("A"), Is.True);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6801).Denied, Is.Null,
+                "Cancelling the reserving action must immediately restore item usability.");
+
+            // 5. Inventory quantity/cap/depletion via session ChangeItem refreshes immediately without waiting for Synchronize.
+            var changeItem = typeof(BattleSession).GetMethod("ChangeItem", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            changeItem.Invoke(session, new object[] { 6201, -1, "B", "test consume" });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Count, Is.EqualTo(98));
+            changeItem.Invoke(session, new object[] { 6201, 50, "B", "test cap at 99" });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Count, Is.EqualTo(99));
+            changeItem.Invoke(session, new object[] { 6801, -1, "B", "test deplete" });
+            Assert.That(presenter.Abilities().Any(row => row.Definition.Id == 6801), Is.False);
+            Assert.That(presenter.ChooseAbility(6801), Is.False);
+            Assert.That(presenter.Message, Is.EqualTo("No item remains in this battle inventory."));
+
+            // 6. Status and resource changes invalidate Items and Magic immediately.
+            var applyState = typeof(BattleSession).GetMethod("ApplyState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var actorsById = (System.Collections.IDictionary)typeof(BattleSession).GetField("_byId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(session);
+            object actorB = actorsById["B"];
+            applyState.Invoke(session, new object[] { actorB, BattleState.Forbidden, false, 3, false, null, 0L, false });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Denied, Is.EqualTo("禁期间不能使用物品。"));
+            Assert.That(presenter.ChooseAbility(6201), Is.False);
+            applyState.Invoke(session, new object[] { actorB, BattleState.Forbidden, true, null, false, null, 0L, false });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Denied, Is.Null);
+
+            presenter.Open(BattleHudPage.Magic);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 301).Denied, Is.Null);
+            var changeResource = typeof(BattleSession).GetMethod("ChangeResource", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            changeResource.Invoke(session, new object[] { actorB, 2, -40, null, 0L, "drain mp", false });
+            BattleHudAbility lowMpSpell = presenter.Abilities().Single(row => row.Definition.Id == 301);
+            Assert.That(lowMpSpell.Denied, Does.StartWith("Resource 2:"));
+            Assert.That(presenter.ChooseAbility(301), Is.False);
+            Assert.That(presenter.Message, Is.EqualTo(lowMpSpell.Denied));
+
+            changeResource.Invoke(session, new object[] { actorB, 2, 40, null, 0L, "restore mp", false });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 301).Denied, Is.Null);
+            applyState.Invoke(session, new object[] { actorB, BattleState.Seal, false, 3, false, null, 0L, false });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 301).Denied, Is.EqualTo("封期间不能施放仙术。"));
+            applyState.Invoke(session, new object[] { actorB, BattleState.Seal, true, null, false, null, 0L, false });
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 301).Denied, Is.Null);
+
+            // 7. Target availability loss (enemy turns invisible in PAL3 or flees) invalidates attack item immediately while recovery stays usable.
+            presenter.Open(BattleHudPage.Items);
+            presenter.SetCategory(1);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6901).Denied, Is.Null);
+            object enemyE = actorsById["E"];
+            enemyE.GetType().GetField("Escaped").SetValue(enemyE, true);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6901).Denied, Is.EqualTo("There is no legal target."));
+            Assert.That(presenter.ChooseAbility(6901), Is.False);
+            presenter.SetCategory(0);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6201).Denied, Is.Null);
+            enemyE.GetType().GetField("Escaped").SetValue(enemyE, false);
+            presenter.SetCategory(1);
+            Assert.That(presenter.Abilities().Single(row => row.Definition.Id == 6901).Denied, Is.Null);
+
+            // 8. Selection and live submission succeed consistently for a usable item.
+            Assert.That(presenter.ChooseAbility(6901), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            Assert.That(presenter.Submit(), Is.True);
+            Assert.That(catalog.AbilityCalls, Is.GreaterThan(0));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void CommandFormationFocusRecoversImmediatelyWhenAllyNumberStageTaskExpires(string variant)
+        {
+            BattleSession session = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge - 1,
+                ["B"] = 0,
+                ["E"] = BattleSession.FullGauge
+            }, hurtTicks: 1);
+
+            Assert.That(session.WaitingActor, Is.EqualTo("E"));
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "B")), Is.True);
+
+            for (int tick = 0; tick < 40; tick++)
+            {
+                session.Step();
+                if (session.WaitingActor == "A" &&
+                    Actor(session, "E").CurrentAction == null &&
+                    Actor(session, "B").Pose == BattlePose.Idle &&
+                    session.StageTasks.Any(task => task.Owner == "B" && task.Kind is "resource number" or "miss number"))
+                {
+                    break;
+                }
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(Actor(session, "E").CurrentAction, Is.Null);
+            Assert.That(Actor(session, "B").Pose, Is.EqualTo(BattlePose.Idle));
+            Assert.That(session.StageTasks.Any(task => task.Owner == "B" && task.Kind is "resource number" or "miss number"), Is.True);
+
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            Assert.That(presenter.Controller, Is.EqualTo("A"));
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(session.CanBeginFormation("A"), Is.EqualTo("我方角色仍有未结束的舞台任务。"));
+
+            int eventsBefore = session.Events.Count;
+            int inputsBefore = session.RecordedInputCount;
+            BattleHudStateStamp stampWhileActive = session.CaptureHudStateStamp();
+
+            IReadOnlyList<BattleHudFocus> blockedFocus = presenter.FocusItems();
+            Assert.That(blockedFocus.Single(item => item.Id == "formation").Enabled, Is.False);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "formation")), Is.False);
+
+            // Idle ticks while the number task is still active must not invalidate the cached focus list.
+            for (int tick = 0; tick < 5; tick++)
+            {
+                session.Step();
+                Assert.That(session.StageTasks.Any(task => task.Owner == "B" && task.Kind is "resource number" or "miss number"), Is.True);
+                Assert.That(session.CaptureHudStateStamp(), Is.EqualTo(stampWhileActive));
+                Assert.That(ReferenceEquals(presenter.FocusItems(), blockedFocus), Is.True);
+            }
+
+            bool expired = false;
+            for (int tick = 0; tick < 200; tick++)
+            {
+                session.Step();
+                if (session.StageTasks.All(task => task.Owner != "B"))
+                {
+                    expired = true;
+                    break;
+                }
+            }
+
+            Assert.That(expired, Is.True, "Ally number stage task must expire naturally via Step().");
+            Assert.That(session.Events.Count, Is.EqualTo(eventsBefore), "Number task expiration should occur without unrelated battle events.");
+            Assert.That(session.RecordedInputCount, Is.EqualTo(inputsBefore), "Number task expiration should occur without unrelated inputs.");
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.CanBeginFormation("A"), Is.Null);
+            Assert.That(session.CaptureHudStateStamp(), Is.Not.EqualTo(stampWhileActive));
+
+            IReadOnlyList<BattleHudFocus> recoveredFocus = presenter.FocusItems();
+            Assert.That(ReferenceEquals(recoveredFocus, blockedFocus), Is.False);
+            Assert.That(recoveredFocus.Single(item => item.Id == "formation").Enabled, Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "formation")), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Formation));
+            Assert.That(session.ActiveFormationController, Is.EqualTo("A"));
+        }
     }
 }

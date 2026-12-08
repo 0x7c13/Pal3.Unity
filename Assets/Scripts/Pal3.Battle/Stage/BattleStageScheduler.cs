@@ -150,6 +150,11 @@ namespace Pal3.Battle
             get; private set;
         }
 
+        public long Version
+        {
+            get; private set;
+        }
+
         public BattleStageScheduler(int capacity = DefaultCapacity)
         {
             if (capacity <= 0)
@@ -176,6 +181,7 @@ namespace Pal3.Battle
                 var handle = new BattleStageHandle(this, slot, checked(++_nextId));
                 _tasks[slot] = new Task(handle, owner, kind, job, createdTime, autoDelete);
                 Count++;
+                Version++;
                 return handle;
             }
             throw new InvalidOperationException("The combat stage task pool is full.");
@@ -205,6 +211,7 @@ namespace Pal3.Battle
             Task task = _tasks[handle.Slot];
             _tasks[handle.Slot] = null;
             Count--;
+            Version++;
             // Detach first so cancellation is idempotent and may reuse the slot.
             if (!task.Finished && task.Job is IBattleStageCancellableJob cancellable)
                 cancellable.Cancel();

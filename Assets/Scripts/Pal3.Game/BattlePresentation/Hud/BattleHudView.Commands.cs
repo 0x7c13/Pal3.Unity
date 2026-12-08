@@ -6,20 +6,46 @@
 namespace Pal3.BattleEditor
 {
     using System;
-    using System.Linq;
+    using System.Collections.Generic;
     using Battle;
     using Battle.Presentation;
     using UnityEngine;
 
     public sealed partial class BattleHudView
     {
+        private static readonly string[] ItemTabSprites =
+        {
+            "control/ItemList/recover",
+            "control/ItemList/attack",
+            "control/ItemList/treasure"
+        };
+
+        private static readonly string[] ItemTabLabels = { "恢复", "攻击", "仙宝" };
+
+        private static readonly string[] MagicTabSprites =
+        {
+            "control/MagicList/water",
+            "control/MagicList/fire",
+            "control/MagicList/thunder",
+            "control/MagicList/wind",
+            "control/MagicList/earth",
+            "control/MagicList/double"
+        };
+
+        private static readonly string[] MagicTabLabels = { "水", "火", "雷", "风", "土", "双系" };
+
+        internal int LastDrawnAbilityRowCount
+        {
+            get; private set;
+        }
+
         private void DrawCommands()
         {
             Sprite("control/back", new Rect(10, 225, 256, 256));
-            BattleActorSnapshot actor = _battle.Actors.First(value => value.Id == _presenter.Controller);
             // CCBControlWindow creates the sword before the ordinary controls;
             // the overlapping formation/item buttons retain their top layer.
-            if (!_layout.IsPal3A && actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
+            if (!_layout.IsPal3A && _battle.TryGetHudActor(_presenter.Controller, out BattleHudActorInfo actor) &&
+                actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
                 SpriteButton("control/mj", new Rect(0, 410, 84, 84), tooltip: "魔剑技", disabledImage: false);
             SpriteButton("control/attack", new Rect(63, 381, 46, 46), tooltip: "击 · 普通攻击");
             SpriteButton("control/skill", new Rect(67, 322, 46, 46), tooltip: "技 · 特技");
@@ -34,7 +60,7 @@ namespace Pal3.BattleEditor
 
         public static bool ElementWheelVisible(BattleSession combat, BattleHudPresenter presenter) => combat?.Definitions?.Variant == "PAL3A" && combat.NangongAbilitiesEnabled &&
             combat.Status == BattleSessionStatus.Running && presenter.Page == BattleHudPage.Commands && presenter.Controller != null &&
-            combat.Actors.First(actor => actor.Id == presenter.Controller).NativeIndex == 0;
+            combat.TryGetHudActor(presenter.Controller, out BattleHudActorInfo actor) && actor.NativeIndex == 0;
 
         private void DrawWheelControls()
         {
@@ -77,16 +103,14 @@ namespace Pal3.BattleEditor
         {
             bool item = _presenter.Page == BattleHudPage.Items;
             bool magic = _presenter.Page == BattleHudPage.Magic;
-            string folder = item ? "ItemList" : magic ? "MagicList" : "SkillList";
             Rect panel = BattleHudText.AbilityPanelBounds(_presenter.Page, _layout.IsPal3A);
-            Sprite("control/" + folder + "/" + (item ? "ItemPanel" : magic ? "MagicPanel" : "SkillPanel"), panel);
-            string[] tabs = item ? new[] { "recover", "attack", "treasure" } : magic ?
-                new[] { "water", "fire", "thunder", "wind", "earth", "double" } : Array.Empty<string>();
-            string[] labels = item ? new[] { "恢复", "攻击", "仙宝" } : new[] { "水", "火", "雷", "风", "土", "双系" };
-            for (int index = 0; index < tabs.Length; index++)
-                SpriteButton("control/" + folder + "/" + tabs[index], new Rect(panel.x + 40 + index * 32, panel.y + 27, 32, 32),
-                    tooltip: labels[index], selected: _presenter.Category == index);
-            BattleHudAbility[] abilities = _presenter.Abilities().ToArray();
+            Sprite(item ? "control/ItemList/ItemPanel" : magic ? "control/MagicList/MagicPanel" : "control/SkillList/SkillPanel", panel);
+            string[] tabSprites = item ? ItemTabSprites : magic ? MagicTabSprites : Array.Empty<string>();
+            string[] tabLabels = item ? ItemTabLabels : MagicTabLabels;
+            for (int index = 0; index < tabSprites.Length; index++)
+                SpriteButton(tabSprites[index], new Rect(panel.x + 40 + index * 32, panel.y + 27, 32, 32),
+                    tooltip: tabLabels[index], selected: _presenter.Category == index);
+            IReadOnlyList<BattleHudAbility> abilities = _presenter.Abilities();
             Rect list = BattleHudText.ListBounds(_presenter.Page, _layout.IsPal3A);
             list.position += panel.position;
             const float rowHeight = 19;
@@ -95,69 +119,81 @@ namespace Pal3.BattleEditor
             list.height = Mathf.Floor((list.height - 2) / rowHeight) * rowHeight;
             float height = list.height;
             string focus = _renderFocusedId;
-            int focusedIndex = Array.FindIndex(abilities, row => "ability:" + row.Definition.Id == focus);
+            int focusedIndex = FindAbilityIndex(abilities, focus);
             if (_scrollFocus != focus && focusedIndex >= 0)
             {
                 float rowTop = focusedIndex * rowHeight;
                 _listScroll.y = Math.Clamp(_listScroll.y, Math.Max(0, rowTop + rowHeight - list.height), rowTop);
                 _scrollFocus = focus;
             }
-            float contentHeight = Math.Max(height, abilities.Length * rowHeight);
+            float contentHeight = Math.Max(height, abilities.Count * rowHeight);
             float maximumScroll = contentHeight - height;
             _listScroll.y = Math.Clamp(_listScroll.y, 0, maximumScroll);
             RegisterTouchList(list, contentHeight);
             _listScroll = GUI.BeginScrollView(list, _listScroll, new Rect(0, 0, list.width - 15, contentHeight),
                 false, false, GUIStyle.none, GUIStyle.none);
-            BattleHudAbility hovered = null, focused = null;
-            GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
-            GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.35f, .37f, .35f));
+            BattleHudAbility hovered = null;
+            BattleHudAbility focused = focusedIndex >= 0 ? abilities[focusedIndex] : null;
+            bool repaint = Event.current.type == EventType.Repaint;
             try
             {
-                for (int index = 0; index < abilities.Length; index++)
+                if (repaint)
                 {
-                    BattleHudAbility row = abilities[index];
-                    Rect rect = new(0, index * rowHeight, list.width - 16, rowHeight);
-                    string controlId = "ability:" + row.Definition.Id;
-                    Rect hit = new(list.x + rect.x, list.y + rect.y - _listScroll.y, rect.width, rect.height);
-                    if (hit.yMax > list.y && hit.y < list.yMax)
+                    GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
+                    GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.35f, .37f, .35f));
+                    int firstVisible = Math.Max(0, Mathf.FloorToInt(_listScroll.y / rowHeight));
+                    int lastVisibleExclusive = Math.Min(abilities.Count, Mathf.CeilToInt((_listScroll.y + list.height) / rowHeight));
+                    int drawnRows = 0;
+                    bool pointerInList = !_navigationInput && list.Contains(_pointer);
+                    Vector2 localPointer = pointerInList ? _pointer - list.position + _listScroll : default;
+                    float rowWidth = list.width - 16;
+                    float nameWidth = magic ? 96 : Math.Min(150, rowWidth - 43);
+                    for (int index = firstVisible; index < lastVisibleExclusive; index++)
                     {
+                        BattleHudAbility row = abilities[index];
+                        Rect rect = new(0, index * rowHeight, rowWidth, rowHeight);
+                        Rect hit = new(list.x + rect.x, list.y + rect.y - _listScroll.y, rect.width, rect.height);
+                        if (hit.yMax <= list.y || hit.y >= list.yMax)
+                            continue;
+                        drawnRows++;
                         float low = Math.Max(hit.y, list.y);
                         float high = Math.Min(hit.yMax, list.yMax);
-                        RegisterControl(controlId, new Rect(hit.x, low, hit.width, high - low));
+                        RegisterControl(row.ControlId, new Rect(hit.x, low, hit.width, high - low));
+                        bool hover = pointerInList && rect.Contains(localPointer);
+                        if (hover || focus == row.ControlId)
+                        {
+                            BattleGui.Fill(rect, new Color(1, .8f, .3f, .22f));
+                            if (hover)
+                                hovered = row;
+                        }
+                        GUIStyle style = row.Denied == null ? availableStyle : deniedStyle;
+                        GUI.Label(new Rect(rect.x, rect.y, nameWidth, rect.height), row.Definition.Name, style);
+                        if (magic)
+                        {
+                            int cost = SumCost(row.Definition.Costs, 2);
+                            GUI.Label(new Rect(rect.x + 96, rect.y, 37, rect.height), cost.ToString(), style);
+                            GUI.Label(new Rect(rect.x + 133, rect.y, 50, rect.height), $"{row.Level}/{row.Uses:00}", style);
+                        }
+                        else if (item)
+                        {
+                            GUI.Label(new Rect(rect.x + nameWidth, rect.y, rect.width - nameWidth, rect.height), row.Count.ToString(), style);
+                        }
+                        else
+                        {
+                            int cost = SumCost(row.Definition.Costs, 1);
+                            GUI.Label(new Rect(rect.x + nameWidth, rect.y, rect.width - nameWidth, rect.height), cost.ToString(), style);
+                        }
+                        if (row.Denied != null)
+                        {
+                            string rowTooltip = BattleHudDenialText.ForAbility(_battle, _presenter, row, detailed: true);
+                            GUI.Label(rect, new GUIContent("", rowTooltip), GUIStyle.none);
+                            // Match the clipped, scaled geometry used by row hover.
+                            if (hover)
+                                GUI.tooltip = rowTooltip;
+                        }
                     }
-                    bool hover = !_navigationInput && list.Contains(_pointer) && rect.Contains(_pointer - list.position + _listScroll);
-                    if (hover || focus == controlId)
-                    {
-                        BattleGui.Fill(rect, new Color(1, .8f, .3f, .22f));
-                        if (hover)
-                            hovered = row;
-                        if (focus == controlId)
-                            focused = row;
-                    }
-                    GUIStyle style = row.Denied == null ? availableStyle : deniedStyle;
-                    float nameWidth = magic ? 96 : Math.Min(150, rect.width - 43);
-                    GUI.Label(new Rect(rect.x, rect.y, nameWidth, rect.height), row.Definition.Name, style);
-                    if (magic)
-                    {
-                        int cost = row.Definition.Costs.Where(value => value.Resource == 2).Sum(value => value.Value);
-                        GUI.Label(new Rect(rect.x + 96, rect.y, 37, rect.height), cost.ToString(), style);
-                        GUI.Label(new Rect(rect.x + 133, rect.y, 50, rect.height), $"{row.Level}/{row.Uses:00}", style);
-                    }
-                    else
-                    {
-                        int cost = row.Definition.Costs.Where(value => value.Resource == 1).Sum(value => value.Value);
-                        GUI.Label(new Rect(rect.x + nameWidth, rect.y, rect.width - nameWidth, rect.height), item ? row.Count.ToString() : cost.ToString(), style);
-                    }
-                    if (row.Denied != null)
-                    {
-                        string rowTooltip = BattleHudDenialText.ForAbility(_battle, _presenter, row.Definition, detailed: true);
-                        GUI.Label(rect, new GUIContent("", rowTooltip), GUIStyle.none);
-                        // Match the clipped, scaled geometry used by row hover.
-                        if (hover)
-                            GUI.tooltip = rowTooltip;
-                    }
+                    LastDrawnAbilityRowCount = drawnRows;
                 }
-
             }
             finally
             {
@@ -168,10 +204,32 @@ namespace Pal3.BattleEditor
                 PrepareNativeScrollbar();
                 DrawNativeScrollbar(new Rect(list.xMax - 13, list.y, 13, list.height), maximumScroll);
             }
-            BattleHudAbility described = hovered ?? focused;
-            string description = abilities.Length == 0 ? "此分类没有可用条目" : described != null ? Description(described.Definition) : "";
-            string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described.Definition, detailed: true) ?? description : description;
-            DrawDescription(description, tooltip, panel, item);
+            if (repaint)
+            {
+                BattleHudAbility described = hovered ?? focused;
+                string description = abilities.Count == 0 ? "此分类没有可用条目" : described != null ? Description(described) : "";
+                string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described, detailed: true) ?? description : description;
+                DrawDescription(description, tooltip, panel, item);
+            }
+        }
+
+        private static int FindAbilityIndex(IReadOnlyList<BattleHudAbility> abilities, string focusId)
+        {
+            if (focusId == null)
+                return -1;
+            for (int i = 0; i < abilities.Count; i++)
+                if (string.Equals(abilities[i].ControlId, focusId, StringComparison.Ordinal))
+                    return i;
+            return -1;
+        }
+
+        private static int SumCost(IReadOnlyList<BattleCost> costs, int resource)
+        {
+            int total = 0;
+            for (int i = 0; i < costs.Count; i++)
+                if (costs[i].Resource == resource)
+                    total += costs[i].Value;
+            return total;
         }
 
         private string _descriptionText;
@@ -201,11 +259,12 @@ namespace Pal3.BattleEditor
             GUI.Label(area, new GUIContent("", tooltip), GUIStyle.none);
         }
 
-        private string Description(BattleAbilityDefinition ability)
+        private string Description(BattleHudAbility row)
         {
+            BattleAbilityDefinition ability = row.Definition;
             string text = ability.IsItem ? _data.Database.GameItemInfos.TryGetValue(ability.Id, out var item) ? item.Description : "" :
                 _data.Database.SkillInfos.TryGetValue(ability.Id, out var skill) ? skill.Description : "";
-            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, ability);
+            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
             return denied ?? BattleHudText.Description(text);
         }
 

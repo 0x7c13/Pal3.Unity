@@ -22,6 +22,11 @@ namespace Pal3.Battle.Presentation
             get; internal set;
         }
 
+        public string ControlId
+        {
+            get; internal set;
+        }
+
         public string Denied
         {
             get; internal set;
@@ -47,11 +52,99 @@ namespace Pal3.Battle.Presentation
     // command, advances time, pays a resource, or chooses a random recipient.
     public sealed partial class BattleHudPresenter
     {
+        private readonly struct AbilitiesCacheKey : IEquatable<AbilitiesCacheKey>
+        {
+            public readonly BattleSession Session;
+            public readonly BattleHudStateStamp Stamp;
+            public readonly string Controller;
+            public readonly BattleHudPage Page;
+            public readonly int Category;
+
+            public AbilitiesCacheKey(BattleSession session, BattleHudStateStamp stamp, string controller, BattleHudPage page, int category)
+            {
+                Session = session;
+                Stamp = stamp;
+                Controller = controller;
+                Page = page;
+                Category = category;
+            }
+
+            public bool Equals(AbilitiesCacheKey other) =>
+                ReferenceEquals(Session, other.Session) &&
+                Page == other.Page &&
+                Category == other.Category &&
+                string.Equals(Controller, other.Controller, StringComparison.Ordinal) &&
+                Stamp.Equals(other.Stamp);
+        }
+
+        private readonly struct FocusCacheKey : IEquatable<FocusCacheKey>
+        {
+            public readonly BattleSession Session;
+            public readonly BattleHudStateStamp Stamp;
+            public readonly string Controller;
+            public readonly BattleHudPage Page;
+            public readonly int Category;
+            public readonly int BlockedMagicCategory;
+            public readonly string FormationActor;
+            public readonly bool AllowToolAiEditing;
+            public readonly BattleAction Action;
+            public readonly int Ability;
+
+            public FocusCacheKey(BattleSession session, BattleHudStateStamp stamp, string controller, BattleHudPage page,
+                int category, int blockedMagicCategory, string formationActor, bool allowToolAiEditing,
+                BattleAction action, int ability)
+            {
+                Session = session;
+                Stamp = stamp;
+                Controller = controller;
+                Page = page;
+                Category = category;
+                BlockedMagicCategory = blockedMagicCategory;
+                FormationActor = formationActor;
+                AllowToolAiEditing = allowToolAiEditing;
+                Action = action;
+                Ability = ability;
+            }
+
+            public bool Equals(FocusCacheKey other) =>
+                ReferenceEquals(Session, other.Session) &&
+                Page == other.Page &&
+                Category == other.Category &&
+                BlockedMagicCategory == other.BlockedMagicCategory &&
+                AllowToolAiEditing == other.AllowToolAiEditing &&
+                Action == other.Action &&
+                Ability == other.Ability &&
+                string.Equals(Controller, other.Controller, StringComparison.Ordinal) &&
+                string.Equals(FormationActor, other.FormationActor, StringComparison.Ordinal) &&
+                Stamp.Equals(other.Stamp);
+        }
+
         private readonly Dictionary<string, int> _magicCategories = new(StringComparer.Ordinal);
+        private readonly List<BattleHudItemEntry> _itemBuffer = new();
+        private readonly List<BattleHudSkillEntry> _skillBuffer = new();
+        private readonly HashSet<int> _seenAbilityIds = new();
+        private readonly Dictionary<int, BattleHudSkillEntry> _skillLookup = new();
+        private readonly List<BattleHudFocus> _navBuffer = new();
+        private bool _abilitiesCacheValid;
+        private AbilitiesCacheKey _abilitiesCacheKey;
+        private IReadOnlyList<BattleHudAbility> _abilitiesCache = Array.Empty<BattleHudAbility>();
+        private bool _focusCacheValid;
+        private FocusCacheKey _focusCacheKey;
+        private IReadOnlyList<BattleHudFocus> _focusCache = Array.Empty<BattleHudFocus>();
         private BattleSession _session;
         private BattleHudPage _returnPage;
         private BattleAction _action;
         private int _ability;
+
+        private void InvalidateMenuCache()
+        {
+            _abilitiesCacheValid = false;
+            _abilitiesCacheKey = default;
+            _abilitiesCache = Array.Empty<BattleHudAbility>();
+            _focusCacheValid = false;
+            _focusCacheKey = default;
+            _focusCache = Array.Empty<BattleHudFocus>();
+        }
 
         public string Controller
         {
@@ -172,6 +265,7 @@ namespace Pal3.Battle.Presentation
             Message = null;
             _action = BattleAction.Attack;
             _ability = 0;
+            InvalidateMenuCache();
             ClearInput();
         }
 
@@ -221,7 +315,7 @@ namespace Pal3.Battle.Presentation
         {
             _blockedMagicCategory = -1;
             if (IsPal3AMagicPage && _session.FiveSpiritForce == 2 && _session.FiveSpiritElement != 0 &&
-                _session.Actors.Any(actor => actor.Id == Controller && actor.Side == BattleSide.Ally))
+                _session.TryGetHudActor(Controller, out BattleHudActorInfo actorInfo) && actorInfo.Side == BattleSide.Ally)
             {
                 _blockedMagicCategory = BattleMagicSlots.Group(1 << (_session.FiveSpiritElement - 1));
                 if (Category == _blockedMagicCategory)
@@ -230,44 +324,144 @@ namespace Pal3.Battle.Presentation
             RememberMagicCategory();
         }
 
-        public bool InspectAbilityRow(string id) => IsPal3AMagicPage && Controller != null && _session.FiveSpiritElement != 0 &&
-            id?.StartsWith("ability:", StringComparison.Ordinal) == true && int.TryParse(id[8..], out int abilityId) &&
-            AbilityDefinitions(_session.Actors.First(actor => actor.Id == Controller), Array.Empty<BattleItemSnapshot>())
-                .Any(ability => ability.Id == abilityId) &&
-            _session.InspectMagicMenuAbility(Controller, abilityId);
+        public bool InspectAbilityRow(string id)
+        {
+            if (!IsPal3AMagicPage || Controller == null || _session.FiveSpiritElement == 0 ||
+                id?.StartsWith("ability:", StringComparison.Ordinal) != true || !int.TryParse(id[8..], out int abilityId))
+                return false;
+            IReadOnlyList<BattleHudAbility> abilities = Abilities();
+            for (int i = 0; i < abilities.Count; i++)
+                if (abilities[i].Definition.Id == abilityId)
+                    return _session.InspectMagicMenuAbility(Controller, abilityId);
+            return false;
+        }
 
         public IReadOnlyList<BattleHudAbility> Abilities()
         {
             if (_session?.Definitions == null || Controller == null)
                 return Array.Empty<BattleHudAbility>();
-            BattleActorSnapshot actor = _session.Actors.First(value => value.Id == Controller);
-            bool item = Page == BattleHudPage.Items;
-            IReadOnlyList<BattleItemSnapshot> inventory = item ? _session.InventoryEntries : Array.Empty<BattleItemSnapshot>();
-            var counts = item ? inventory.ToDictionary(entry => entry.Id, entry => entry.Count) : null;
-            return AbilityDefinitions(actor, inventory).Select(ability => new BattleHudAbility
-            {
-                Definition = ability,
-                Denied = Reason(item ? BattleAction.Item : BattleAction.Skill, ability.Id),
-                Count = item ? counts[ability.Id] : 0,
-                Uses = actor.Skills.FirstOrDefault(skill => skill.Id == ability.Id)?.Uses ?? 0,
-                Level = actor.Skills.FirstOrDefault(skill => skill.Id == ability.Id)?.Level ?? 0
-            }).ToArray();
+            return GetAbilities(_session.CaptureHudStateStamp());
         }
 
-        private IEnumerable<BattleAbilityDefinition> AbilityDefinitions(BattleActorSnapshot actor, IReadOnlyList<BattleItemSnapshot> inventory)
+        private IReadOnlyList<BattleHudAbility> GetAbilities(BattleHudStateStamp stamp)
+        {
+            if (_session?.Definitions == null || Controller == null)
+                return Array.Empty<BattleHudAbility>();
+            var key = new AbilitiesCacheKey(_session, stamp, Controller, Page, Category);
+            if (_abilitiesCacheValid && _abilitiesCacheKey.Equals(key))
+                return _abilitiesCache;
+            IReadOnlyList<BattleHudAbility> built = BuildAbilities();
+            _abilitiesCacheKey = key;
+            _abilitiesCache = built;
+            _abilitiesCacheValid = true;
+            return built;
+        }
+
+        private IReadOnlyList<BattleHudAbility> BuildAbilities()
         {
             bool item = Page == BattleHudPage.Items;
-            IEnumerable<int> ids = item ? inventory.Where(entry => entry.Count > 0).Select(entry => entry.Id) :
-                actor.Skills.Where(skill => actor.Side == BattleSide.Enemy || skill.Mastered).Select(skill => skill.Id);
-            if (!item && Page == BattleHudPage.Magic && actor.Side == BattleSide.Ally)
-                ids = BattleMagicSlots.Capture(_session.Definitions.Variant, _session.Definitions,
-                    _session.Definitions.Actors[Controller].Identity, actor.Skills)
-                    .Where(slot => slot.Group == Category && actor.Skills.Any(skill => skill.Id == slot.SkillId && skill.Mastered))
-                    .Select(slot => slot.SkillId);
-            IReadOnlyDictionary<int, BattleAbilityDefinition> table = item ? _session.Definitions.Items : _session.Definitions.Skills;
-            return ids.Distinct().Where(table.ContainsKey).Select(id => table[id]).Where(ability =>
-                item ? ability.ItemType == Category + 1 : Page == BattleHudPage.Skills ? !IsMagicMenu(ability) : IsMagicMenu(ability) &&
-                    (actor.Side == BattleSide.Ally || MagicCategory(ability.ElementMask) == Category));
+            if (item)
+            {
+                if (!_session.TryGetHudActor(Controller, out _))
+                    return Array.Empty<BattleHudAbility>();
+                _itemBuffer.Clear();
+                _session.CopyHudInventoryEntries(_itemBuffer);
+                _seenAbilityIds.Clear();
+                IReadOnlyDictionary<int, BattleAbilityDefinition> itemTable = _session.Definitions.Items;
+                int targetItemType = Category + 1;
+                var itemRows = new List<BattleHudAbility>();
+                for (int i = 0; i < _itemBuffer.Count; i++)
+                {
+                    BattleHudItemEntry entry = _itemBuffer[i];
+                    if (entry.Count <= 0 || !_seenAbilityIds.Add(entry.Id) ||
+                        !itemTable.TryGetValue(entry.Id, out BattleAbilityDefinition ability) ||
+                        ability.ItemType != targetItemType)
+                        continue;
+                    itemRows.Add(new BattleHudAbility
+                    {
+                        Definition = ability,
+                        ControlId = "ability:" + ability.Id,
+                        Denied = _session.CanChooseAction(Controller, BattleAction.Item, ability.Id),
+                        Count = entry.Count,
+                        Uses = 0,
+                        Level = 0
+                    });
+                }
+                return itemRows.Count == 0 ? Array.Empty<BattleHudAbility>() : Array.AsReadOnly(itemRows.ToArray());
+            }
+
+            if (!_session.TryGetHudActor(Controller, out BattleHudActorInfo actorInfo))
+                return Array.Empty<BattleHudAbility>();
+            _skillBuffer.Clear();
+            _session.CopyHudActorSkills(Controller, _skillBuffer);
+            _skillLookup.Clear();
+            for (int i = 0; i < _skillBuffer.Count; i++)
+            {
+                BattleHudSkillEntry skill = _skillBuffer[i];
+                if (_skillLookup.TryGetValue(skill.Id, out BattleHudSkillEntry existing))
+                {
+                    if (!existing.Mastered && skill.Mastered)
+                        _skillLookup[skill.Id] = new BattleHudSkillEntry(existing.Id, existing.Level, existing.Uses, true);
+                }
+                else
+                {
+                    _skillLookup.Add(skill.Id, skill);
+                }
+            }
+
+            _seenAbilityIds.Clear();
+            IReadOnlyDictionary<int, BattleAbilityDefinition> skillTable = _session.Definitions.Skills;
+            var skillRows = new List<BattleHudAbility>();
+            if (Page == BattleHudPage.Magic && actorInfo.Side == BattleSide.Ally)
+            {
+                IReadOnlyList<BattleMagicSlot> slots = _session.CaptureAllyMagicSlots(Controller);
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    BattleMagicSlot slot = slots[i];
+                    if (slot.Group != Category)
+                        continue;
+                    if (!_skillLookup.TryGetValue(slot.SkillId, out BattleHudSkillEntry learned) || !learned.Mastered)
+                        continue;
+                    if (!_seenAbilityIds.Add(slot.SkillId) || !skillTable.TryGetValue(slot.SkillId, out BattleAbilityDefinition ability) || !IsMagicMenu(ability))
+                        continue;
+                    skillRows.Add(new BattleHudAbility
+                    {
+                        Definition = ability,
+                        ControlId = "ability:" + ability.Id,
+                        Denied = _session.CanChooseAction(Controller, BattleAction.Skill, ability.Id),
+                        Count = 0,
+                        Uses = learned.Uses,
+                        Level = learned.Level
+                    });
+                }
+            }
+            else
+            {
+                for (int i = 0; i < _skillBuffer.Count; i++)
+                {
+                    BattleHudSkillEntry skill = _skillBuffer[i];
+                    if (actorInfo.Side != BattleSide.Enemy && !skill.Mastered)
+                        continue;
+                    if (!_seenAbilityIds.Add(skill.Id) || !skillTable.TryGetValue(skill.Id, out BattleAbilityDefinition ability))
+                        continue;
+                    bool match = Page == BattleHudPage.Skills
+                        ? !IsMagicMenu(ability)
+                        : IsMagicMenu(ability) && (actorInfo.Side == BattleSide.Ally || MagicCategory(ability.ElementMask) == Category);
+                    if (!match)
+                        continue;
+                    BattleHudSkillEntry firstSkill = _skillLookup[skill.Id];
+                    skillRows.Add(new BattleHudAbility
+                    {
+                        Definition = ability,
+                        ControlId = "ability:" + ability.Id,
+                        Denied = _session.CanChooseAction(Controller, BattleAction.Skill, ability.Id),
+                        Count = 0,
+                        Uses = firstSkill.Uses,
+                        Level = firstSkill.Level
+                    });
+                }
+            }
+            return skillRows.Count == 0 ? Array.Empty<BattleHudAbility>() : Array.AsReadOnly(skillRows.ToArray());
         }
 
         public static bool IsMagicMenu(BattleAbilityDefinition ability) => ability.SkillTypeId is 1 or 2 or 3 ||
@@ -279,9 +473,7 @@ namespace Pal3.Battle.Presentation
         {
             if (_session == null || Controller == null)
                 return "等待角色就绪";
-            var query = new BattleCommand(Controller, action, abilityId: ability);
-            string target = _session.GetTargetCandidates(query).FirstOrDefault()?.Id;
-            return _session.CanSubmit(new BattleCommand(Controller, action, target, ability));
+            return _session.CanChooseAction(Controller, action, ability);
         }
 
         public bool ChooseAbility(int ability)

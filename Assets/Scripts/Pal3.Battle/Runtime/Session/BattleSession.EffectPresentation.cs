@@ -123,6 +123,7 @@ namespace Pal3.Battle
                 !modal.BlocksBattleTime || !modal.SkipModalPresentation())
                 return false;
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.ModalPresentationSkip });
+            MarkStateChanged();
             return true;
         }
 
@@ -179,6 +180,7 @@ namespace Pal3.Battle
             {
                 controllers.Remove(owner);
             }
+            MarkStateChanged();
         }
 
         public void SetEffectActorAction(string actorId, string requested)

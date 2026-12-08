@@ -103,7 +103,10 @@ namespace Pal3.Battle
                 sub.SkipRequested = requested = true;
             }
             if (requested)
+            {
                 _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.CoAttackPresentationSkip });
+                MarkStateChanged();
+            }
             return requested;
         }
 

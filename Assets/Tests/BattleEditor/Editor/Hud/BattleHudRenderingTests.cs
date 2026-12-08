@@ -336,5 +336,110 @@ namespace Pal3.BattleEditor.Tests
             }
             LogAssert.NoUnexpectedReceived();
         }
+
+        [Test]
+        public void LargeItemListDrawsOnlyVisibleRowsAndPreservesKeyboardTouchScrollingAndSubmission()
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+            bool pal3A = BattleData.Variant == "PAL3A";
+            var scenario = new BattleScenario
+            {
+                Variant = BattleData.Variant,
+                Scene = editor.Data.Scenes.First(),
+                DataFingerprint = editor.Data.Fingerprint,
+                Encounter = BattleEncounter.AllyAmbush
+            };
+            scenario.Participants.Add(editor.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water));
+            int enemyId = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
+            scenario.Participants.Add(editor.Data.CreateParticipant(enemyId, BattleSide.Enemy, BattleSlot.Water));
+
+            var healingItems = editor.Data.Database.GameItemInfos.Values
+                .Where(item => item.Type == Core.Contract.Enums.ItemType.Healing)
+                .OrderBy(item => item.Id)
+                .Take(42)
+                .Select(item => new BattleItem { Id = checked((int)item.Id), Count = 99 })
+                .ToList();
+            Assert.That(healingItems.Count, Is.GreaterThanOrEqualTo(20), "Expected abundant real healing items from local game data.");
+            scenario.Items = healingItems;
+
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600) };
+            canvas.View.Presenter.Synchronize(editor.Battle);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            var abilities = canvas.View.Presenter.Abilities();
+            Assert.That(abilities.Count, Is.EqualTo(healingItems.Count));
+
+            Rect list = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
+            int maxVisibleRows = Mathf.FloorToInt((list.height - 2) / 19f) + 1;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+
+            // 1. Initial and repeated paints draw only visible rows and keep the cached abilities snapshot.
+            canvas.Paint();
+            Assert.That(canvas.View.LastDrawnAbilityRowCount, Is.InRange(1, maxVisibleRows),
+                "DrawAbilities must only draw rows intersecting the scroll viewport.");
+            var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", flags).GetValue(canvas.View);
+            int hitAbilityRows = controls.Count(control => control.Id.StartsWith("ability:", StringComparison.Ordinal));
+            Assert.That(hitAbilityRows, Is.EqualTo(canvas.View.LastDrawnAbilityRowCount));
+
+            for (int frame = 0; frame < 5; frame++)
+            {
+                canvas.Paint();
+                Assert.That(ReferenceEquals(canvas.View.Presenter.Abilities(), abilities), Is.True);
+                Assert.That(canvas.View.LastDrawnAbilityRowCount, Is.InRange(1, maxVisibleRows));
+            }
+
+            // 2. Keyboard/gamepad navigation past the visible window scrolls focus into view and confirms the off-screen row.
+            canvas.View.TakeNavigationInput(editor.Battle);
+            int targetIndex = Math.Min(abilities.Count - 1, maxVisibleRows + 4);
+            for (int step = 0; step < targetIndex; step++)
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Navigate, direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
+            string expectedFocus = abilities[targetIndex].ControlId;
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(expectedFocus));
+
+            canvas.Paint();
+            Vector2 scrollAfterNav = (Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View);
+            Assert.That(scrollAfterNav.y, Is.GreaterThan(0f), "Navigating to an off-screen row must scroll it into view.");
+            Assert.That(canvas.View.LastDrawnAbilityRowCount, Is.InRange(1, maxVisibleRows));
+            controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", flags).GetValue(canvas.View);
+            Assert.That(controls.Any(control => control.Id == expectedFocus), Is.True, "The scrolled-in focused row must be drawn and registered.");
+
+            // 3. Confirming the scrolled-in keyboard/gamepad focused item opens Targets consistently with the cached row.
+            if (abilities[targetIndex].Denied == null)
+            {
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Confirm)), Is.True);
+                Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+                Assert.That(canvas.View.Presenter.Command.AbilityId, Is.EqualTo(abilities[targetIndex].Definition.Id));
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Back)), Is.True);
+                Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Items));
+            }
+
+            // 4. Touch drag scrolling moves the viewport, draws only the newly visible slice, and allows tapping a newly scrolled-in row.
+            canvas.Touch = true;
+            canvas.Paint();
+            float scrollBeforeTouch = ((Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View)).y;
+            Rect touchPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
+            Vector2 start = touchPanel.center;
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 51, start), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, start + new Vector2(0, -60)), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, start + new Vector2(0, -60)), Is.True);
+            canvas.Paint();
+            Vector2 scrollAfterTouch = (Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View);
+            Assert.That(scrollAfterTouch.y, Is.GreaterThan(scrollBeforeTouch), "Touch drag must scroll the virtualized item list.");
+            Assert.That(canvas.View.LastDrawnAbilityRowCount, Is.InRange(1, maxVisibleRows));
+
+            controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", flags).GetValue(canvas.View);
+            var usableHit = controls.FirstOrDefault(control => control.Id.StartsWith("ability:", StringComparison.Ordinal) &&
+                abilities.Any(row => row.ControlId == control.Id && row.Denied == null));
+            Assert.That(usableHit.Id, Is.Not.Null);
+            var viewport = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
+            Vector2 tapPoint = viewport.ToViewport(usableHit.Rect.center);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 52, tapPoint), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 52, tapPoint), Is.True);
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            LogAssert.NoUnexpectedReceived();
+        }
     }
 }

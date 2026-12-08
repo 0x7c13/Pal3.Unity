@@ -327,7 +327,16 @@ namespace Pal3.Battle
 
         private IEnumerable<int> ActivePal3AFormTasks => _pal3AFormStages.Where(stage => !stage.Finished).Select(_ => 31);
 
-        private bool HasActivePal3AFormBody(Actor actor) => _pal3AFormStages.Any(stage => stage.Actor == actor && !stage.Finished && stage.Phase > 0);
+        private bool HasActivePal3AFormBody(Actor actor)
+        {
+            for (int i = 0; i < _pal3AFormStages.Count; i++)
+            {
+                Pal3AFormStage stage = _pal3AFormStages[i];
+                if (stage.Actor == actor && !stage.Finished && stage.Phase > 0)
+                    return true;
+            }
+            return false;
+        }
 
         private BattleStageHandle QueuePal3AFormChange(Actor actor, bool entering, bool lethal)
         {
