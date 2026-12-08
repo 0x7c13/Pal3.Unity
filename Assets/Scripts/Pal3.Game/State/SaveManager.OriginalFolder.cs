@@ -15,7 +15,7 @@ namespace Pal3.Game.State
         internal SaveSlotStore.OriginalImportResult ImportOriginalFolder(OriginalArchiveBytes[] archives, int generation)
         {
             if (_isRestoring || generation != _loadGeneration || !CanLoadFromCurrentLocation)
-                return new SaveSlotStore.OriginalImportResult { Error = "游戏状态已变化，请重新选择存档文件夹。" };
+                return new SaveSlotStore.OriginalImportResult { Error = "游戏状态已变化，请重新选择存档。" };
             var snapshots = new List<GameSaveSnapshot>();
 #if PAL3A
             var completions = new List<OriginalCompletionRecord>();

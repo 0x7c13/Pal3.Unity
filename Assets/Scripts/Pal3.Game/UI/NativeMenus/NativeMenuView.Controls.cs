@@ -135,6 +135,113 @@ namespace Pal3.Game.UI.NativeMenus
             return label;
         }
 
+        internal NativeMenuLoadingIndicator LoadingIndicator(
+            string name,
+            Rect bounds,
+            string initialMessage = null,
+            Transform parent = null)
+        {
+            RectTransform root = Rect(string.IsNullOrEmpty(name) ? "LoadingIndicator" : name, bounds, parent);
+            Image background = root.gameObject.AddComponent<Image>();
+            background.color = new Color(0.02f, 0.06f, 0.07f, 0.58f);
+            background.raycastTarget = false;
+
+            Color borderColor = new(1f, 0.92f, 0.69f, 0.34f);
+            AddLoadingBorderEdge(root, "TopBorder", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1f), Vector2.zero, borderColor);
+            AddLoadingBorderEdge(root, "BottomBorder", Vector2.zero, new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f), borderColor);
+            AddLoadingBorderEdge(root, "LeftBorder", Vector2.zero, new Vector2(0f, 1f), Vector2.zero, new Vector2(1f, 0f), borderColor);
+            AddLoadingBorderEdge(root, "RightBorder", new Vector2(1f, 0f), Vector2.one, new Vector2(-1f, 0f), Vector2.zero, borderColor);
+
+            float spinnerSize = Mathf.Clamp(bounds.height - 10f, 18f, 26f);
+            float spinnerCenterX = 14f + spinnerSize * 0.5f;
+            float spinnerCenterY = bounds.height * 0.5f;
+
+            GameObject pivotGo = new("SpinnerPivot", typeof(RectTransform));
+            pivotGo.layer = root.gameObject.layer;
+            RectTransform pivot = (RectTransform)pivotGo.transform;
+            pivot.SetParent(root, false);
+            pivot.anchorMin = new Vector2(0f, 1f);
+            pivot.anchorMax = new Vector2(0f, 1f);
+            pivot.pivot = new Vector2(0.5f, 0.5f);
+            pivot.sizeDelta = new Vector2(spinnerSize, spinnerSize);
+            pivot.anchoredPosition = new Vector2(spinnerCenterX, -spinnerCenterY);
+
+            const int spokeCount = 8;
+            float radius = spinnerSize * 0.35f;
+            Vector2 spokeSize = new(Mathf.Max(2.5f, spinnerSize * 0.14f), Mathf.Max(5f, spinnerSize * 0.27f));
+            for (int i = 0; i < spokeCount; i++)
+            {
+                GameObject spokeGo = new("Spoke" + i, typeof(RectTransform));
+                spokeGo.layer = root.gameObject.layer;
+                RectTransform spokeRect = (RectTransform)spokeGo.transform;
+                spokeRect.SetParent(pivot, false);
+                spokeRect.anchorMin = new Vector2(0.5f, 0.5f);
+                spokeRect.anchorMax = new Vector2(0.5f, 0.5f);
+                spokeRect.pivot = new Vector2(0.5f, 0.5f);
+                spokeRect.sizeDelta = spokeSize;
+
+                float degrees = i * (360f / spokeCount);
+                float radians = degrees * Mathf.Deg2Rad;
+                spokeRect.anchoredPosition = new Vector2(-Mathf.Sin(radians) * radius, Mathf.Cos(radians) * radius);
+                spokeRect.localEulerAngles = new Vector3(0f, 0f, degrees);
+
+                Image spokeImage = spokeGo.AddComponent<Image>();
+                float alpha = Mathf.Lerp(1f, 0.18f, i / (float)(spokeCount - 1));
+                spokeImage.color = new Color(DefaultTextColor.r, DefaultTextColor.g, DefaultTextColor.b, alpha);
+                spokeImage.raycastTarget = false;
+            }
+
+            float textLeft = spinnerCenterX + spinnerSize * 0.5f + 12f;
+            float textWidth = Mathf.Max(0f, bounds.width - textLeft - 12f);
+            TextMeshProUGUI statusLabel = Text(
+                "Status",
+                initialMessage ?? string.Empty,
+                new Rect(textLeft, 0f, textWidth, bounds.height),
+                19,
+                DefaultTextColor,
+                root);
+            statusLabel.alignment = TextAlignmentOptions.MidlineLeft;
+            statusLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            statusLabel.overflowMode = TextOverflowModes.Truncate;
+
+            NativeMenuLoadingIndicator indicator = root.gameObject.AddComponent<NativeMenuLoadingIndicator>();
+            indicator.Initialize(pivot, statusLabel);
+            if (string.IsNullOrEmpty(initialMessage))
+            {
+                indicator.Hide();
+            }
+            else
+            {
+                indicator.Show(initialMessage);
+            }
+
+            return indicator;
+        }
+
+        private static void AddLoadingBorderEdge(
+            RectTransform parent,
+            string name,
+            Vector2 anchorMin,
+            Vector2 anchorMax,
+            Vector2 offsetMin,
+            Vector2 offsetMax,
+            Color color)
+        {
+            GameObject edgeGo = new(name, typeof(RectTransform));
+            edgeGo.layer = parent.gameObject.layer;
+
+            RectTransform edgeRect = (RectTransform)edgeGo.transform;
+            edgeRect.SetParent(parent, false);
+            edgeRect.anchorMin = anchorMin;
+            edgeRect.anchorMax = anchorMax;
+            edgeRect.offsetMin = offsetMin;
+            edgeRect.offsetMax = offsetMax;
+
+            Image edgeImage = edgeGo.AddComponent<Image>();
+            edgeImage.color = color;
+            edgeImage.raycastTarget = false;
+        }
+
         internal Button Button(
             string label,
             Rect bounds,
@@ -1047,6 +1154,76 @@ namespace Pal3.Game.UI.NativeMenus
         internal void RollbackToAcceptedValue()
         {
             base.SetValueWithoutNotify(AcceptedValue);
+        }
+    }
+
+    internal sealed class NativeMenuLoadingIndicator : MonoBehaviour
+    {
+        private const float DegreesPerSecond = 240f;
+
+        private RectTransform _spinnerPivot;
+        private TextMeshProUGUI _statusLabel;
+        private float _angle;
+
+        internal RectTransform SpinnerPivot => _spinnerPivot;
+
+        internal TextMeshProUGUI StatusLabel => _statusLabel;
+
+        internal float Angle => _angle;
+
+        internal bool IsShowing => gameObject.activeSelf;
+
+        internal void Initialize(RectTransform spinnerPivot, TextMeshProUGUI statusLabel)
+        {
+            _spinnerPivot = spinnerPivot;
+            _statusLabel = statusLabel;
+            ApplyRotation();
+        }
+
+        internal void Show(string message)
+        {
+            if (_statusLabel != null)
+            {
+                _statusLabel.text = message ?? string.Empty;
+            }
+
+            if (!gameObject.activeSelf)
+            {
+                gameObject.SetActive(true);
+            }
+        }
+
+        internal void Hide()
+        {
+            if (gameObject.activeSelf)
+            {
+                gameObject.SetActive(false);
+            }
+        }
+
+        private void Update()
+        {
+            if (_spinnerPivot == null)
+            {
+                return;
+            }
+
+            float delta = Time.unscaledDeltaTime;
+            if (delta <= 0f)
+            {
+                return;
+            }
+
+            _angle = (_angle + DegreesPerSecond * delta) % 360f;
+            ApplyRotation();
+        }
+
+        private void ApplyRotation()
+        {
+            if (_spinnerPivot != null)
+            {
+                _spinnerPivot.localEulerAngles = new Vector3(0f, 0f, -_angle);
+            }
         }
     }
 }

@@ -6,15 +6,20 @@
 namespace Pal3.Game.State
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
+    using Newtonsoft.Json;
+    using Newtonsoft.Json.Linq;
 
     internal enum OriginalDocumentKind
     {
         Save = 0,
         Unlocks = 1,
         Completion = 2,
+        SaveFolder = 3,
     }
 
     internal enum OriginalDocumentStatus
@@ -46,6 +51,30 @@ namespace Pal3.Game.State
             Status = status;
             _paths = paths == null ? Array.Empty<string>() : (string[])paths.Clone();
             Error = error;
+        }
+
+        internal static OriginalDocumentSelection FromJson(string json)
+        {
+            if (string.IsNullOrEmpty(json))
+                return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Document request is unavailable.");
+            try
+            {
+                JObject response = JObject.Parse(json);
+                if (response["status"]?.Type != JTokenType.Integer ||
+                    !int.TryParse(response["status"].ToString(), out int status) || status is < 0 or > 3)
+                    return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Invalid document-picker response.");
+                JToken paths = response["paths"];
+                if (paths != null && paths.Type != JTokenType.Null &&
+                    (paths is not JArray || paths.Any(path => path.Type is not (JTokenType.String or JTokenType.Null))))
+                    return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Invalid document-picker paths.");
+                return new OriginalDocumentSelection((OriginalDocumentStatus)status,
+                    paths is JArray array ? array.Select(path => (string)path).ToArray() : null,
+                    response["error"]?.Type == JTokenType.String ? (string)response["error"] : null);
+            }
+            catch (JsonException exception)
+            {
+                return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: exception.Message);
+            }
         }
     }
 
@@ -97,7 +126,7 @@ namespace Pal3.Game.State
             Func<OriginalDocumentKind, string[], OriginalDocumentBytes> reader = null)
         {
             _request = request ?? throw new ArgumentNullException(nameof(request));
-            if (kind is not (OriginalDocumentKind.Save or OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion))
+            if (kind is not (OriginalDocumentKind.Save or OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion or OriginalDocumentKind.SaveFolder))
                 throw new ArgumentOutOfRangeException(nameof(kind));
             _kind = kind;
             _reader = reader ?? ReadSelection;
@@ -140,37 +169,55 @@ namespace Pal3.Game.State
         {
             try
             {
-                if (kind == OriginalDocumentKind.Save && paths is { Length: 1 } && Directory.Exists(paths[0]))
+                if (kind == OriginalDocumentKind.SaveFolder)
+                {
+                    if (paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]) || !Directory.Exists(paths[0]))
+                        throw new InvalidDataException("请选择一个原版存档文件夹。");
                     return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
-                string archive;
-                string screenshot = null;
+                }
+
+                if (kind == OriginalDocumentKind.Save && paths is { Length: 1 } &&
+                    !string.IsNullOrEmpty(paths[0]) && Directory.Exists(paths[0]))
+                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
+
                 if (kind == OriginalDocumentKind.Save)
                 {
                     // Preserve the whole selection, including an unreadable
                     // optional JPEG, until its filename pairing is checked.
-                    if (!SaveScreenshot.SelectOriginalDocuments(paths, Path.GetFileName, out archive, out screenshot))
-                        throw new InvalidDataException("Choose one archive and optionally its matching screenshot.");
+                    if (paths == null || paths.Length == 0 ||
+                        paths.Any(path => string.IsNullOrEmpty(path) || Directory.Exists(path)) ||
+                        HasDuplicatePaths(paths) ||
+                        !SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out SaveScreenshot.SelectedOriginalArchive[] selected))
+                        throw new InvalidDataException("Choose one or more archives and optionally their matching screenshots.");
+
+                    if (selected.Length == 1)
+                    {
+                        byte[] singleData = ReadFile(selected[0].ArchivePath, SaveSlotStore.MaximumFileBytes);
+                        byte[] singleImage = selected[0].ScreenshotPath == null ? null : SaveScreenshot.ReadOptional(() =>
+                            ReadFile(selected[0].ScreenshotPath, SaveScreenshot.MaximumBytes));
+                        return new OriginalDocumentBytes(singleData, singleImage);
+                    }
+
+                    return new OriginalDocumentBytes(null, null) { Archives = ReadSelectedArchives(selected) };
                 }
-                else
-                {
-                    if (kind is not (OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion) ||
-                        paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]))
-                        throw new InvalidDataException("Choose one original record.");
-                    archive = paths[0];
-                    string extension = Path.GetExtension(archive);
-                    bool validExtension = kind == OriginalDocumentKind.Completion
-                        ? string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase)
-                        : string.Equals(extension, ".reg", StringComparison.OrdinalIgnoreCase) ||
-                          string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
-                    if (!validExtension)
-                        throw new InvalidDataException("The selected document has an unsupported extension.");
-                }
+
+                if (kind is not (OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion) ||
+                    paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]))
+                    throw new InvalidDataException("Choose one original record.");
+
+                string archive = paths[0];
+                string extension = Path.GetExtension(archive);
+                bool validExtension = kind == OriginalDocumentKind.Completion
+                    ? string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(extension, ".reg", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
+                if (!validExtension)
+                    throw new InvalidDataException("The selected document has an unsupported extension.");
+
                 int maximum = kind == OriginalDocumentKind.Unlocks
                     ? OriginalUnlockRecords.MaximumBytes : SaveSlotStore.MaximumFileBytes;
                 byte[] data = ReadFile(archive, maximum);
-                byte[] image = screenshot == null ? null : SaveScreenshot.ReadOptional(() =>
-                    ReadFile(screenshot, SaveScreenshot.MaximumBytes));
-                return new OriginalDocumentBytes(data, image);
+                return new OriginalDocumentBytes(data, null);
             }
             catch (Exception exception)
             {
@@ -178,6 +225,57 @@ namespace Pal3.Game.State
                 // if its original menu no longer waits for the result.
                 return new OriginalDocumentBytes(null, null, exception);
             }
+        }
+
+        private static bool HasDuplicatePaths(string[] paths)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string path in paths)
+            {
+                string full;
+                try
+                {
+                    full = Path.GetFullPath(path);
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    return true;
+                }
+
+                if (!seen.Add(full))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static OriginalArchiveBytes[] ReadSelectedArchives(SaveScreenshot.SelectedOriginalArchive[] selected)
+        {
+            if (selected.Length > OriginalSaveFolder.MaximumArchives)
+                throw new InvalidDataException($"所选存档数量超过 {OriginalSaveFolder.MaximumArchives} 个。");
+
+            var archives = new List<OriginalArchiveBytes>(selected.Length);
+            long total = 0;
+            foreach (SaveScreenshot.SelectedOriginalArchive entry in selected
+                .OrderBy(item => Path.GetFileName(item.ArchivePath), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(item => item.ArchivePath, StringComparer.OrdinalIgnoreCase))
+            {
+                byte[] data = ReadFile(entry.ArchivePath, SaveSlotStore.MaximumFileBytes);
+                total += data.Length;
+                if (total > OriginalSaveFolder.MaximumTotalBytes)
+                    throw new InvalidDataException("所选存档的总大小超过 256 MiB。");
+
+                byte[] image = entry.ScreenshotPath == null ? null : SaveScreenshot.ReadOptional(() =>
+                    ReadFile(entry.ScreenshotPath, SaveScreenshot.MaximumBytes));
+                archives.Add(new OriginalArchiveBytes
+                {
+                    Name = Path.GetFileName(entry.ArchivePath),
+                    Data = data,
+                    Screenshot = image,
+                });
+            }
+
+            return archives.ToArray();
         }
 
         private static byte[] ReadFile(string path, int maximum)

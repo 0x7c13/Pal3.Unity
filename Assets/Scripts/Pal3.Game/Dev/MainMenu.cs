@@ -142,8 +142,23 @@ namespace Pal3.Game.Dev
 
         private void RestoreOriginalPickerNavigation(InputAction.CallbackContext context)
         {
-            if (_releaseOriginalSaveReadMenu != null && FileBrowser.IsOpen && context.ReadValue<Vector2>() != Vector2.zero)
+            if (_releaseOriginalSaveReadMenu == null || context.ReadValue<Vector2>() == Vector2.zero)
+            {
+                return;
+            }
+
+            if (FileBrowser.IsOpen)
+            {
                 FileBrowser.RestoreNavigationFocus(keepTextFocus: context.control.device is Keyboard);
+                return;
+            }
+
+            if (_originalDocumentCancelButton != null &&
+                _originalDocumentCancelButton.IsInteractable() &&
+                _eventSystem.currentSelectedGameObject != _originalDocumentCancelButton.gameObject)
+            {
+                _eventSystem.SetSelectedGameObject(_originalDocumentCancelButton.gameObject);
+            }
         }
 
         private void SubmitOriginalPickerText(InputAction.CallbackContext context)
@@ -413,23 +428,31 @@ namespace Pal3.Game.Dev
 
             _mainMenuCanvasGroup.interactable = false;
             _eventSystem.SetSelectedGameObject(null);
-#if !UNITY_EDITOR && UNITY_ANDROID
-            Pal3.Instance.StartCoroutine(PickOriginalSaveOnAndroid(RestoreMenuFocus, ReportImportFailure));
-#else
             FileBrowser.SetFilters(true, new FileBrowser.Filter("原版存档和截图", ".arc", ".jpg", ".jpeg"));
             if (FileBrowser.ShowLoadDialog(paths =>
                 {
                     _releaseOriginalSaveReadMenu = null;
                     if (paths is { Length: 1 } && Directory.Exists(paths[0]))
                     {
-                        Pal3.Instance.StartCoroutine(ReadOriginalSandboxFolder(paths[0], RestoreMenuFocus));
+                        Pal3.Instance.StartCoroutine(ReadOriginalSandboxSelection(paths, RestoreMenuFocus));
                         return;
                     }
-                    if (!SaveScreenshot.SelectOriginalDocuments(paths, Path.GetFileName, out string archive, out string picture) ||
-                        !_saveManager.TryImportOriginalSave(archive, HideMenu, picture))
-                        ReportImportFailure();
-                    else if (!_saveManager.IsRestoring)
-                        RestoreMenuFocus();
+                    if (SaveScreenshot.SelectOriginalDocuments(paths, Path.GetFileName, out string archive, out string picture))
+                    {
+                        if (!_saveManager.TryImportOriginalSave(archive, HideMenu, picture))
+                            ReportImportFailure();
+                        else if (!_saveManager.IsRestoring)
+                            RestoreMenuFocus();
+                        return;
+                    }
+                    if (paths is { Length: > 1 } &&
+                        paths.All(path => !string.IsNullOrEmpty(path) && !Directory.Exists(path)) &&
+                        SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out _))
+                    {
+                        Pal3.Instance.StartCoroutine(ReadOriginalSandboxSelection(paths, RestoreMenuFocus));
+                        return;
+                    }
+                    ReportImportFailure();
                 }, RestoreMenuFocus, FileBrowser.PickMode.FilesAndFolders, allowMultiSelection: true,
                 title: "选择原版 .arc 或存档文件夹", loadButtonText: "导入"))
             {
@@ -446,7 +469,6 @@ namespace Pal3.Game.Dev
             {
                 RestoreMenuFocus();
             }
-#endif
 
             void ReportImportFailure()
             {
@@ -463,75 +485,6 @@ namespace Pal3.Game.Dev
                 SelectFirstButtonForEventSystem();
             }
         }
-
-#if !UNITY_EDITOR && UNITY_ANDROID
-        private IEnumerator PickOriginalSaveOnAndroid(Action restoreMenuFocus, Action onRejected)
-        {
-            using var picker = OpenAndroidOriginalSavePicker();
-            Action<bool> releaseMenu = ReleaseMenu;
-            _releaseOriginalSaveReadMenu = releaseMenu;
-
-            bool OwnsMenu() => ReferenceEquals(_releaseOriginalSaveReadMenu, releaseMenu);
-
-            void ReleaseMenu(bool fromBack)
-            {
-                if (picker != null && !picker.Call<bool>("tryCancelPendingLaunch") &&
-                    fromBack && !picker.Call<bool>("isComplete"))
-                {
-                    return;
-                }
-
-                restoreMenuFocus();
-            }
-            void ReportUnavailable() =>
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("无法打开系统文件选择器"));
-
-            try
-            {
-                if (picker == null)
-                {
-                    ReportUnavailable();
-                    yield break;
-                }
-
-                while (OwnsMenu() && !picker.Call<bool>("isComplete"))
-                    yield return null;
-                if (!OwnsMenu())
-                    yield break;
-
-                if (picker.Call<bool>("hasFailed"))
-                {
-                    ReportUnavailable();
-                    yield break;
-                }
-
-                string[] uris = picker.Call<string[]>("getSelectedUris");
-                if (uris is { Length: > 0 })
-                    yield return _saveManager.ImportOriginalSafSave(uris, OwnsMenu, HideMenu, onRejected);
-            }
-            finally
-            {
-                if (OwnsMenu())
-                    releaseMenu(false);
-            }
-        }
-
-        private static AndroidJavaObject OpenAndroidOriginalSavePicker()
-        {
-            try
-            {
-                using var picker = new AndroidJavaClass("com.jackil.pal3.OriginalSavePicker");
-                using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-                using var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
-                return activity == null ? null : picker.CallStatic<AndroidJavaObject>("open", activity);
-            }
-            catch (AndroidJavaException exception)
-            {
-                Engine.Logging.EngineLogger.LogWarning($"Unable to open Android file picker: {exception.Message}");
-                return null;
-            }
-        }
-#endif
 
         private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision)
         {

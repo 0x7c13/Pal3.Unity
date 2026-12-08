@@ -188,7 +188,7 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void EachKindRejectsForeignExtensionsEmptyAndMultipleSelectionsWithoutReturningData()
+        public void EachKindRejectsForeignExtensionsEmptyAndInvalidSelectionsWithoutReturningData()
         {
             using var files = new Files();
             string arc = files.Write("one.arc", new byte[] { 1 });
@@ -197,8 +197,12 @@ namespace Pal3.Game.Tests
             foreach (var selection in new[]
             {
                 (OriginalDocumentKind.Save, Array.Empty<string>()),
-                (OriginalDocumentKind.Save, new[] { arc, second }),
+                (OriginalDocumentKind.Save, new[] { arc, arc }),
+                (OriginalDocumentKind.Save, new[] { files.Root, arc }),
                 (OriginalDocumentKind.Save, new[] { txt }),
+                (OriginalDocumentKind.SaveFolder, Array.Empty<string>()),
+                (OriginalDocumentKind.SaveFolder, new[] { arc }),
+                (OriginalDocumentKind.SaveFolder, new[] { files.Root, files.Root }),
                 (OriginalDocumentKind.Unlocks, new[] { arc }),
                 (OriginalDocumentKind.Unlocks, new[] { txt, txt }),
                 (OriginalDocumentKind.Completion, new[] { txt }),
@@ -209,6 +213,139 @@ namespace Pal3.Game.Tests
                 var result = OriginalDocumentSession.ReadSelection(selection.Item1, selection.Item2);
                 Assert.That(result.Error, Is.TypeOf<InvalidDataException>());
                 Assert.That(result.Data, Is.Null);
+                Assert.That(result.Archives, Is.Null);
+            }
+        }
+
+        [Test]
+        public void MultiArchiveSelectionReadsMatchedScreenshotsCollidingBasenamesAndIgnoresCorruptOptionalImages()
+        {
+            using var files = new Files();
+            byte[] firstBytes = { 1, 2, 3 };
+            byte[] secondBytes = { 4, 5, 6, 7 };
+            byte[] firstImage = Picture();
+            byte[] secondImage = Picture();
+
+            string arc1 = files.WriteInSubdir("item_0", "pal01.arc", firstBytes);
+            string arc2 = files.WriteInSubdir("item_1", "pal02.arc", secondBytes);
+            string jpg1 = files.WriteInSubdir("item_2", "PAL3_0001.JPG", firstImage);
+            string jpg2 = files.WriteInSubdir("item_3", "pal02.jpeg", secondImage);
+
+            var paired = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { jpg2, arc2, jpg1, arc1 });
+            Assert.That(paired.Error, Is.Null);
+            Assert.That(paired.Data, Is.Null);
+            Assert.That(paired.Archives, Is.Not.Null);
+            Assert.That(paired.Archives.Select(entry => entry.Name), Is.EqualTo(new[] { "pal01.arc", "pal02.arc" }));
+            Assert.That(paired.Archives[0].Data, Is.EqualTo(firstBytes));
+            Assert.That(paired.Archives[0].Screenshot, Is.EqualTo(firstImage));
+            Assert.That(paired.Archives[1].Data, Is.EqualTo(secondBytes));
+            Assert.That(paired.Archives[1].Screenshot, Is.EqualTo(secondImage));
+
+            string sameName1 = files.WriteInSubdir("dup_0", "pal01.arc", new byte[] { 10 });
+            string sameName2 = files.WriteInSubdir("dup_1", "pal01.arc", new byte[] { 20 });
+            var sameNames = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { sameName1, sameName2 });
+            Assert.That(sameNames.Error, Is.Null);
+            Assert.That(sameNames.Archives.Length, Is.EqualTo(2));
+            Assert.That(sameNames.Archives.Select(entry => entry.Name), Is.EqualTo(new[] { "pal01.arc", "pal01.arc" }));
+            Assert.That(sameNames.Archives.Select(entry => entry.Data.Single()), Is.EquivalentTo(new byte[] { 10, 20 }));
+
+            string corruptJpg = files.WriteInSubdir("corrupt", "PAL3_0001.JPG", new byte[] { 0x00, 0x01, 0x02 });
+            string oversizedJpg = files.SizedInSubdir("oversized", "pal02.jpg", SaveScreenshot.MaximumBytes + 1);
+            var optionalBroken = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save,
+                new[] { arc1, corruptJpg, arc2, oversizedJpg });
+            Assert.That(optionalBroken.Error, Is.Null);
+            Assert.That(optionalBroken.Archives.Length, Is.EqualTo(2));
+            Assert.That(optionalBroken.Archives[0].Screenshot, Is.Null);
+            Assert.That(optionalBroken.Archives[1].Screenshot, Is.Null);
+        }
+
+        [Test]
+        public void MultiArchiveSelectionRejectsUnmatchedAmbiguousDuplicateImagesAndEnforcesBatchLimits()
+        {
+            using var files = new Files();
+            string arc1 = files.WriteInSubdir("a", "pal01.arc", new byte[] { 1 });
+            string arc2 = files.WriteInSubdir("b", "pal02.arc", new byte[] { 2 });
+            string dupArc1 = files.WriteInSubdir("c", "pal01.arc", new byte[] { 3 });
+            string unmatchedJpg = files.WriteInSubdir("d", "PAL3_0009.JPG", Picture());
+            string jpg1A = files.WriteInSubdir("e", "PAL3_0001.JPG", Picture());
+            string jpg1B = files.WriteInSubdir("f", "pal01.jpg", Picture());
+            string foreign = files.WriteInSubdir("g", "readme.txt", new byte[] { 9 });
+            string oversizedArc = files.SizedInSubdir("h", "pal03.arc", SaveSlotStore.MaximumFileBytes + 1);
+
+            foreach (string[] bad in new[]
+            {
+                new[] { arc1, arc2, unmatchedJpg },
+                new[] { arc1, arc2, jpg1A, jpg1B },
+                new[] { arc1, dupArc1, jpg1A },
+                new[] { arc1, arc2, foreign },
+                new[] { arc1, oversizedArc },
+            })
+            {
+                var result = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, bad);
+                Assert.That(result.Error, Is.TypeOf<InvalidDataException>());
+                Assert.That(result.Archives, Is.Null);
+            }
+
+            string[] tooMany = Enumerable.Range(0, OriginalSaveFolder.MaximumArchives + 1)
+                .Select(index => files.WriteInSubdir("many", $"save_{index:0000}.arc", new byte[] { 1 }))
+                .ToArray();
+            var overCount = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, tooMany);
+            Assert.That(overCount.Error, Is.TypeOf<InvalidDataException>());
+            Assert.That(overCount.Archives, Is.Null);
+
+            string[] tooLargeTotal = Enumerable.Range(0, 17)
+                .Select(index => files.SizedInSubdir("total", $"big_{index:00}.arc", SaveSlotStore.MaximumFileBytes))
+                .ToArray();
+            var overTotal = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, tooLargeTotal);
+            Assert.That(overTotal.Error, Is.TypeOf<InvalidDataException>());
+            Assert.That(overTotal.Archives, Is.Null);
+        }
+
+        [Test]
+        public void SaveFolderKindReadsNestedSubdirectoriesAndSidecarScreenshots()
+        {
+            using var files = new Files();
+            byte[] image1 = Picture();
+            byte[] image2 = Picture();
+            files.Write("pal01.arc", new byte[] { 1 });
+            files.Write("PAL3_0001.JPG", image1);
+            files.WriteInSubdir(Path.Combine("nested", "deeper"), "pal02.ARC", new byte[] { 2 });
+            files.WriteInSubdir(Path.Combine("nested", "deeper"), "PAL3_0002.JPG", image2);
+            files.Write("._pal01.arc", new byte[] { 9 });
+            files.Write("notes.txt", new byte[] { 8 });
+
+            var result = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.SaveFolder, new[] { files.Root });
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Data, Is.Null);
+            Assert.That(result.Archives.Length, Is.EqualTo(2));
+            Assert.That(result.Archives.Select(entry => entry.Name), Is.EquivalentTo(new[] { "pal01.arc", "pal02.ARC" }));
+            Assert.That(result.Archives.Single(entry => entry.Name == "pal01.arc").Screenshot, Is.EqualTo(image1));
+            Assert.That(result.Archives.Single(entry => entry.Name == "pal02.ARC").Screenshot, Is.EqualTo(image2));
+        }
+
+        [Test]
+        public void ResponseJsonParserValidatesStatusesPathsAndErrors()
+        {
+            var pending = OriginalDocumentSelection.FromJson("{\"status\":0,\"paths\":[]}");
+            Assert.That(pending.Status, Is.EqualTo(OriginalDocumentStatus.Pending));
+            Assert.That(pending.Paths, Is.Empty);
+
+            var selected = OriginalDocumentSelection.FromJson("{\"status\":1,\"paths\":[\"/tmp/a.arc\",\"/tmp/b.arc\"]}");
+            Assert.That(selected.Status, Is.EqualTo(OriginalDocumentStatus.Selected));
+            Assert.That(selected.Paths, Is.EqualTo(new[] { "/tmp/a.arc", "/tmp/b.arc" }));
+
+            var cancelled = OriginalDocumentSelection.FromJson("{\"status\":2,\"paths\":[]}");
+            Assert.That(cancelled.Status, Is.EqualTo(OriginalDocumentStatus.Cancelled));
+
+            var failed = OriginalDocumentSelection.FromJson("{\"status\":3,\"paths\":[],\"error\":\"provider error\"}");
+            Assert.That(failed.Status, Is.EqualTo(OriginalDocumentStatus.Failed));
+            Assert.That(failed.Error, Is.EqualTo("provider error"));
+
+            foreach (string invalid in new[] { null, "", "not-json", "null", "{\"status\":-1}", "{\"status\":4}", "{}", "{\"status\":2147483648}", "{\"status\":\"1\"}", "{\"status\":1,\"paths\":[42]}" })
+            {
+                var parsed = OriginalDocumentSelection.FromJson(invalid);
+                Assert.That(parsed.Status, Is.EqualTo(OriginalDocumentStatus.Failed));
+                Assert.That(parsed.Paths, Is.Empty);
             }
         }
 
@@ -301,9 +438,28 @@ namespace Pal3.Game.Tests
                 return path;
             }
 
+            internal string WriteInSubdir(string subdir, string name, byte[] bytes)
+            {
+                string directory = Path.Combine(Root, subdir);
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, name);
+                File.WriteAllBytes(path, bytes);
+                return path;
+            }
+
             internal string Sized(string name, int length)
             {
                 string path = Path.Combine(Root, name);
+                using var stream = new FileStream(path, FileMode.Create, FileAccess.Write);
+                stream.SetLength(length);
+                return path;
+            }
+
+            internal string SizedInSubdir(string subdir, string name, int length)
+            {
+                string directory = Path.Combine(Root, subdir);
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, name);
                 using var stream = new FileStream(path, FileMode.Create, FileAccess.Write);
                 stream.SetLength(length);
                 return path;

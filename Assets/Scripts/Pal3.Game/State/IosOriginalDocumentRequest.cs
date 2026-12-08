@@ -8,8 +8,8 @@ namespace Pal3.Game.State
     using System;
 #if !UNITY_EDITOR && UNITY_IOS
     using System.Runtime.InteropServices;
+    using System.Threading;
     using Engine.Logging;
-    using Newtonsoft.Json;
 #endif
 
     internal static class OriginalDocumentPicker
@@ -18,6 +18,8 @@ namespace Pal3.Game.State
         {
 #if !UNITY_EDITOR && UNITY_IOS
             return IosOriginalDocumentRequest.Open;
+#elif !UNITY_EDITOR && UNITY_ANDROID
+            return AndroidOriginalDocumentRequest.Open;
 #else
             return null;
 #endif
@@ -28,23 +30,17 @@ namespace Pal3.Game.State
     internal sealed class IosOriginalDocumentRequest : IOriginalDocumentRequest
     {
         private readonly string _token;
-        private bool _released;
-
-        private sealed class Response
-        {
-            public int status;
-            public string[] paths;
-            public string error;
-        }
+        private int _released;
 
         private IosOriginalDocumentRequest(string token) => _token = token;
 
         internal static IOriginalDocumentRequest Open(OriginalDocumentKind kind)
         {
             string token = Guid.NewGuid().ToString("N");
+            int nativeKind = kind == OriginalDocumentKind.SaveFolder ? (int)OriginalDocumentKind.Save : (int)kind;
             try
             {
-                return PAL3OriginalDocumentsOpen(token, (int)kind) == 1 ? new IosOriginalDocumentRequest(token) : null;
+                return PAL3OriginalDocumentsOpen(token, nativeKind) == 1 ? new IosOriginalDocumentRequest(token) : null;
             }
             catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
             {
@@ -55,21 +51,14 @@ namespace Pal3.Game.State
 
         public OriginalDocumentSelection Poll()
         {
-            if (_released)
+            if (Volatile.Read(ref _released) != 0)
                 return new OriginalDocumentSelection(OriginalDocumentStatus.Cancelled);
             IntPtr value = PAL3OriginalDocumentsCopyResult(_token);
             if (value == IntPtr.Zero)
                 return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Document request is unavailable.");
             try
             {
-                Response response = JsonConvert.DeserializeObject<Response>(Marshal.PtrToStringUTF8(value));
-                if (response == null || response.status is < 0 or > 3)
-                    return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: "Invalid document-picker response.");
-                return new OriginalDocumentSelection((OriginalDocumentStatus)response.status, response.paths, response.error);
-            }
-            catch (JsonException exception)
-            {
-                return new OriginalDocumentSelection(OriginalDocumentStatus.Failed, error: exception.Message);
+                return OriginalDocumentSelection.FromJson(Marshal.PtrToStringUTF8(value));
             }
             finally
             {
@@ -79,9 +68,8 @@ namespace Pal3.Game.State
 
         public void Dispose()
         {
-            if (_released)
+            if (Interlocked.Exchange(ref _released, 1) != 0)
                 return;
-            _released = true;
             PAL3OriginalDocumentsRelease(_token);
         }
 

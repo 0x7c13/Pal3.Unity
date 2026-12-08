@@ -6,6 +6,7 @@
 namespace Pal3.Game.State
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
     using System.Linq;
@@ -149,40 +150,108 @@ namespace Pal3.Game.State
             return $"PAL3_{slot:0000}.JPG";
         }
 
+        internal readonly struct SelectedOriginalArchive
+        {
+            internal readonly string ArchivePath;
+            internal readonly string ScreenshotPath;
+
+            internal SelectedOriginalArchive(string archivePath, string screenshotPath)
+            {
+                ArchivePath = archivePath;
+                ScreenshotPath = screenshotPath;
+            }
+        }
+
+        internal static bool MatchesOriginalArchive(string archiveName, string pictureName)
+        {
+            if (string.IsNullOrEmpty(archiveName) || string.IsNullOrEmpty(pictureName) || !IsPictureName(pictureName))
+                return false;
+            string stem = Path.GetFileNameWithoutExtension(pictureName);
+            string native = OriginalSidecarName(archiveName);
+            return native != null && string.Equals(stem, Path.GetFileNameWithoutExtension(native), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(stem, Path.GetFileNameWithoutExtension(archiveName), StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static bool SelectOriginalDocuments(string[] paths, Func<string, string> filename,
             out string archive, out string picture)
         {
             archive = picture = null;
-            if (paths == null || paths.Length is < 1 or > 2)
+            if (paths == null || paths.Length is < 1 or > 2 ||
+                !SelectOriginalDocumentBatch(paths, filename, out SelectedOriginalArchive[] selected) ||
+                selected.Length != 1)
                 return false;
-            string archiveName = null, pictureName = null;
+            archive = selected[0].ArchivePath;
+            picture = selected[0].ScreenshotPath;
+            return true;
+        }
+
+        internal static bool SelectOriginalDocumentBatch(string[] paths, Func<string, string> filename,
+            out SelectedOriginalArchive[] archives)
+        {
+            archives = null;
+            if (paths == null || paths.Length == 0 || filename == null)
+                return false;
+            var archiveEntries = new List<(string Path, string Name)>();
+            var pictureEntries = new List<(string Path, string Name)>();
             foreach (string path in paths)
             {
                 if (string.IsNullOrEmpty(path))
                     return false;
                 string name = filename(path);
+                if (string.IsNullOrEmpty(name))
+                    return false;
                 string extension = Path.GetExtension(name);
-                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase) && archive == null)
-                {
-                    archive = path;
-                    archiveName = name;
-                }
-                else if (IsPictureName(name) && picture == null)
-                {
-                    picture = path;
-                    pictureName = name;
-                }
+                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase))
+                    archiveEntries.Add((path, name));
+                else if (IsPictureName(name))
+                    pictureEntries.Add((path, name));
                 else
                     return false;
             }
-            if (archive == null)
+            if (archiveEntries.Count == 0)
                 return false;
-            if (picture == null)
-                return true;
-            string stem = Path.GetFileNameWithoutExtension(pictureName);
-            string native = OriginalSidecarName(archiveName);
-            return native != null && string.Equals(stem, Path.GetFileNameWithoutExtension(native), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(stem, Path.GetFileNameWithoutExtension(archiveName), StringComparison.OrdinalIgnoreCase);
+            var matchedPictures = new string[archiveEntries.Count];
+            foreach ((string picPath, string picName) in pictureEntries)
+            {
+                int matchedIndex = -1;
+                int matchCount = 0;
+                int sameDirIndex = -1;
+                int sameDirCount = 0;
+                string picDirectory = TryGetParentDirectory(picPath);
+                for (int index = 0; index < archiveEntries.Count; index++)
+                {
+                    if (!MatchesOriginalArchive(archiveEntries[index].Name, picName))
+                        continue;
+                    matchedIndex = index;
+                    matchCount++;
+                    if (picDirectory != null && string.Equals(picDirectory,
+                        TryGetParentDirectory(archiveEntries[index].Path), StringComparison.Ordinal))
+                    {
+                        sameDirIndex = index;
+                        sameDirCount++;
+                    }
+                }
+                int targetIndex = matchCount == 1 ? matchedIndex : (sameDirCount == 1 ? sameDirIndex : -1);
+                if (targetIndex < 0 || matchedPictures[targetIndex] != null)
+                    return false;
+                matchedPictures[targetIndex] = picPath;
+            }
+            archives = new SelectedOriginalArchive[archiveEntries.Count];
+            for (int index = 0; index < archiveEntries.Count; index++)
+                archives[index] = new SelectedOriginalArchive(archiveEntries[index].Path, matchedPictures[index]);
+            return true;
+        }
+
+        private static string TryGetParentDirectory(string path)
+        {
+            try
+            {
+                return Path.GetDirectoryName(Path.GetFullPath(path));
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
         }
 
         private static bool IsPictureName(string name)
