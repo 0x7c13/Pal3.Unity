@@ -91,6 +91,7 @@ namespace Pal3.Game.Settings
             int vSync = DisplayFrameRate.VSyncForLimit(_gameSettings.VSyncCount, requested, refresh);
             if (QualitySettings.vSyncCount != vSync)
                 QualitySettings.vSyncCount = vSync;
+            AndroidDisplayRefreshRate.Apply(requested);
             int limit = requested;
             if (Application.targetFrameRate != limit)
                 Application.targetFrameRate = limit;
