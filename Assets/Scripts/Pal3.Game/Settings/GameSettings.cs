@@ -300,7 +300,7 @@ namespace Pal3.Game.Settings
             ToonBakedShadowStrength = LoadVisualStrength(nameof(ToonBakedShadowStrength), 0.65f, 1.0f);
 
             SettingsStore.DeleteKey(nameof(IsVoiceOverEnabled));
-            IsDebugInfoDetailed = !SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) || detailed;
+            IsDebugInfoDetailed = SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) && detailed;
 
             IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||

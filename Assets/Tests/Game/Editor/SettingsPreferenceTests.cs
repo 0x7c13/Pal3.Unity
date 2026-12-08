@@ -85,6 +85,8 @@ namespace Pal3.Game.Tests
                 {
                     settings.InitOrLoadSettings();
                     Assert.That(settings.IsVoiceOverEnabled, Is.False);
+                    Assert.That(settings.IsDebugInfoEnabled, Is.True);
+                    Assert.That(settings.IsDebugInfoDetailed, Is.False);
                     Assert.That(settings.CameraRotationSpeed, Is.EqualTo(1));
                     Assert.That(settings.ResolutionScale, Is.EqualTo(.75f));
                     Assert.That(settings.VSyncCount, Is.Zero);
@@ -103,6 +105,10 @@ namespace Pal3.Game.Tests
                     Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, false), Is.EqualTo(120));
                     Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, true), Is.EqualTo(60));
 
+                    Assert.That(stillDefault.IsDebugInfoEnabled, Is.True);
+                    Assert.That(stillDefault.IsDebugInfoDetailed, Is.False);
+                    stillDefault.IsDebugInfoDetailed = true;
+                    stillDefault.IsDebugInfoEnabled = false;
                     stillDefault.CameraRotationSpeed = 1.75f;
                     stillDefault.TargetFrameRate = 240;
                     stillDefault.BloomEnabled = false;
@@ -113,6 +119,8 @@ namespace Pal3.Game.Tests
 
                 using var reloaded = new GameSettings(store);
                 reloaded.InitOrLoadSettings();
+                Assert.That(reloaded.IsDebugInfoDetailed, Is.True, "An explicitly saved detailed preference must survive reload.");
+                Assert.That(reloaded.IsDebugInfoEnabled, Is.False, "An explicitly disabled overlay must stay disabled.");
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
                 Assert.That(DisplayFrameRate.SettingsLimit(reloaded.TargetFrameRate, false), Is.EqualTo(120));
@@ -122,6 +130,8 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
 
                 reloaded.ResetSettings();
+                Assert.That(reloaded.IsDebugInfoEnabled, Is.True);
+                Assert.That(reloaded.IsDebugInfoDetailed, Is.False);
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1));
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(-1));

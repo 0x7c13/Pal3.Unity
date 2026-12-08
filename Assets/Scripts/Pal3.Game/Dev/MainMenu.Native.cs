@@ -28,6 +28,14 @@ namespace Pal3.Game.Dev
         private NativeMenuPage _nativePage;
         private NativeMenuPage _nativeServicePage = NativeMenuPage.Dialog;
         private int _nativeActor;
+        private RectTransform _nativeTimeMoneyHeader;
+
+        internal static readonly Rect NativeTimeMoneyRect =
+#if PAL3
+            new(596f, 0f, 204f, 64f);
+#elif PAL3A
+            new(597f, 0f, 203f, 41f);
+#endif
 
         internal static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
@@ -47,6 +55,7 @@ namespace Pal3.Game.Dev
             _originalDocumentCancelButton = null;
             _originalImportSourcePage = null;
             _gameDataLocationPage = null;
+            _nativeTimeMoneyHeader = null;
 #if PAL3A
             CancelInheritancePrompt();
 #endif
@@ -75,24 +84,55 @@ namespace Pal3.Game.Dev
                 DrawNativeFieldEffects(_nativeView);
             }
 
+            _nativeTimeMoneyHeader = null;
             if (!_isInInitView && _nativePage is (NativeMenuPage.Status or NativeMenuPage.Inventory or NativeMenuPage.Equipment or
                 NativeMenuPage.Skills or NativeMenuPage.Formation or NativeMenuPage.Catalogue or NativeMenuPage.System or
                 NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.Settings))
             {
-                _nativeView.Picture(@"ui\gamemainui\communal\timemoney.tga", new Rect(
-#if PAL3
-                    596, 0, 204, 64
-#elif PAL3A
-                    597, 0, 203, 41
-#endif
-                    ));
-                _nativeView.Text("Money", _inventory.GetTotalMoney().ToString(), new Rect(621, 0, 129, 22), 17,
-                    new Color(31 / 255f, 251 / 255f, 1)).alignment = TextAlignmentOptions.Right;
+                Image header = _nativeView.Picture(@"ui\gamemainui\communal\timemoney.tga", NativeTimeMoneyRect);
+                TextMeshProUGUI money = _nativeView.Text("Money", _inventory.GetTotalMoney().ToString(), new Rect(621, 0, 129, 22), 17,
+                    new Color(31 / 255f, 251 / 255f, 1));
+                money.alignment = TextAlignmentOptions.Right;
                 _nativeView.Text("Play time", PlayTimeTracker.Format(_saveManager.PlayTimeSeconds),
                     new Rect(646, 21, 104, 20), 14, NativeLight).alignment = TextAlignmentOptions.Right;
+                _nativeTimeMoneyHeader = header != null ? header.rectTransform : money.rectTransform;
             }
 
             _nativeView.Complete(preferred, revealInitial: revealInitial);
+        }
+
+        internal bool TryGetTopRightHeaderScreenRect(out Rect screenRect)
+        {
+            if (!IsOpen ||
+                _nativeView is not { IsVisible: true } ||
+                _nativeTimeMoneyHeader == null ||
+                !_nativeTimeMoneyHeader.gameObject.activeInHierarchy)
+            {
+                screenRect = default;
+                return false;
+            }
+
+            Rect safe = Screen.safeArea;
+            if (safe.width <= 0f || safe.height <= 0f)
+            {
+                safe = new Rect(0f, 0f, Mathf.Max(1f, Screen.width), Mathf.Max(1f, Screen.height));
+            }
+
+            Rect fitted = NativeMenuView.FitViewport(safe);
+            float scale = fitted.width / NativeMenuView.LogicalWidth;
+            if (scale <= 0f)
+            {
+                screenRect = default;
+                return false;
+            }
+
+            Rect header = NativeTimeMoneyRect;
+            screenRect = Rect.MinMaxRect(
+                fitted.x + header.xMin * scale,
+                fitted.yMax - header.yMax * scale,
+                fitted.x + header.xMax * scale,
+                fitted.yMax - header.yMin * scale);
+            return true;
         }
 
         private Button NativeButton(string label, Rect bounds, Action action, string artPrefix = null,

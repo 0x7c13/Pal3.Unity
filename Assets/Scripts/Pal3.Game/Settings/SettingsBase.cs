@@ -339,7 +339,7 @@ namespace Pal3.Game.Settings
         // Neither installed game currently provides character voice playback.
         public bool IsVoiceOverEnabled => false;
 
-        private bool _isDebugInfoDetailed = true;
+        private bool _isDebugInfoDetailed = false; // Default to compact debug info
 
         public bool IsDebugInfoDetailed
         {
