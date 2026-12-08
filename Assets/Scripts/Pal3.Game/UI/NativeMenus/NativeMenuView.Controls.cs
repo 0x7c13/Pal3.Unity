@@ -820,6 +820,10 @@ namespace Pal3.Game.UI.NativeMenus
             scrollRect.StopMovement();
             scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, nextY);
             scrollRect.verticalNormalizedPosition = 1f - nextY / maxScroll;
+            if (scrollRect.TryGetComponent(out NativeMenuAutoScroll autoScroll))
+            {
+                autoScroll.NotifyManualInteraction();
+            }
         }
 
         private void AttachControl(Selectable selectable, string label)

@@ -349,16 +349,25 @@ namespace Pal3.Game.Dev
         });
 
 #if PAL3
+        // Original UICoverFrm::Reset sets m_speed = 22.68f in 800x600 space
+        // (PAL3 Source/pal3/gameui/uicoverfrm.cpp:251, UpdateMovie:260).
+        internal const float NativeCreditsScrollSpeed = 22.68f;
+        internal const float NativeCreditsManualPauseSeconds = 1.5f;
+
         private void ShowNativeCredits()
         {
             NativeBegin(NativeMenuPage.Title, "制作群", ShowNativeTitle, navigation: false);
             NativeTitleBackground();
-            var sprite = _nativeView.Art.Get(@"ui\UILib\zzq.tga", 1);
-            float height = sprite.rect.height * 284 / sprite.rect.width;
-            var scroll = _nativeView.Scroll("Credits", new Rect(236, 162, 328, 300), height + 24);
+            Sprite sprite = _nativeView.Art.Get(@"ui\UILib\zzq.tga", 1);
+            float height = sprite != null && sprite.rect.width > 0f
+                ? sprite.rect.height * 284f / sprite.rect.width
+                : 300f;
+            ScrollRect scroll = _nativeView.Scroll("Credits", new Rect(236, 162, 328, 300), height + 24f, focusScrollbar: true);
             _nativeView.Picture(@"ui\UILib\zzq.tga", new Rect(11, 12, 284, height), scroll.content, trim: true);
-            NativeButton("返回", new Rect(640, 530, 130, 44), ShowNativeTitle);
-            NativeComplete();
+            NativeMenuAutoScroll autoScroll = scroll.gameObject.AddComponent<NativeMenuAutoScroll>();
+            autoScroll.Configure(scroll, NativeCreditsScrollSpeed, NativeCreditsManualPauseSeconds);
+            Button backButton = NativeButton("返回", new Rect(640, 530, 130, 44), ShowNativeTitle);
+            NativeComplete(backButton);
         }
 #endif
     }
