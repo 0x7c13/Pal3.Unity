@@ -77,7 +77,7 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private int _targetFrameRate = -1; // -1 selects the platform default
+        private int _targetFrameRate = -1; // -1 follows the display; never pass it directly to Unity on mobile.
 
         public int TargetFrameRate
         {

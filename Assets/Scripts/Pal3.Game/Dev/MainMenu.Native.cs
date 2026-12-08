@@ -34,6 +34,8 @@ namespace Pal3.Game.Dev
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)
         {
+            _nativeFrameRateButton = null;
+            _nativeVSyncButton = null;
 #if PAL3A
             _nativePaperweightInventoryPage = null;
 #endif

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Assets/Scripts/Engine/Display/*.cs" Exclude="../../Assets/Scripts/Engine/Display/UnityDisplayPlatform.cs;../../Assets/Scripts/Engine/Display/AndroidDisplayPlatform.cs;../../Assets/Scripts/Engine/Display/DisplayPlatformFactory.cs" />
+    <Compile Include="../../Assets/Tests/Game/Editor/DisplayPolicyTests.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/Display/AndroidDisplayPlatform.cs" />
+    <Compile Include="AndroidBridgeTests.cs" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="3.13.3" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+</Project>

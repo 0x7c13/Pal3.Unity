@@ -11,7 +11,6 @@ namespace Pal3.Game.Dev
     using Core.Command.SceCommands;
     using Command.Extensions;
     using Constants;
-    using Engine.Utilities;
     using Core.Contract.Enums;
     using TMPro;
     using UI.NativeMenus;
@@ -249,7 +248,15 @@ namespace Pal3.Game.Dev
             NativeToggle("增强夜景火光", 214, () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v);
             NativeToggle("火光投影", 257, () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
             NativeToggle("泛光", 300, () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
-            NativeToggle("垂直同步", 343, () => _gameSettings.VSyncCount != 0, v => _gameSettings.VSyncCount = v ? 1 : 0);
+            if (_displaySettings.Capabilities.CanConfigureVSync)
+                _nativeVSyncButton = NativeButton(NativeVSyncLabel(), new Rect(145, 343, 510, 40), () =>
+                {
+                    _gameSettings.VSyncCount = _gameSettings.VSyncCount == 0 ? 1 : 0;
+                    _gameSettings.SaveSettings();
+                    RefreshNativeDisplaySettings();
+                });
+            else
+                _nativeView.Text("Display synchronization", "屏幕同步：由系统管理", new Rect(145, 347, 510, 32), 20, NativeLight);
             Button resolutionButton = null;
             resolutionButton = NativeButton($"渲染分辨率：{_gameSettings.ResolutionScale:P0}", new Rect(145, 386, 510, 40), () =>
             {
@@ -257,17 +264,12 @@ namespace Pal3.Game.Dev
                 _gameSettings.SaveSettings();
                 UpdateNativeButtonLabel(resolutionButton, $"渲染分辨率：{_gameSettings.ResolutionScale:P0}");
             });
-            int selectedLimit = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
-            Button rateButton = null;
-            rateButton = NativeButton($"刷新率上限：{selectedLimit} Hz", new Rect(145, 429, 510, 40), () =>
+            _nativeFrameRateButton = NativeButton(NativeFrameRateLabel(), new Rect(145, 429, 510, 40), () =>
             {
-                int[] available = DisplayFrameRate.AvailableLimits();
-                int current = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
-                int next = Array.FindIndex(available, value => value > current);
-                _gameSettings.TargetFrameRate = available[next >= 0 ? next : 0];
+                _gameSettings.TargetFrameRate = Engine.Display.FrameRatePolicy.NextRate(
+                    _displaySettings.AvailableRates, _gameSettings.TargetFrameRate);
                 _gameSettings.SaveSettings();
-                int updatedLimit = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
-                UpdateNativeButtonLabel(rateButton, $"刷新率上限：{updatedLimit} Hz");
+                RefreshNativeDisplaySettings();
             });
             NativeButton("返回", new Rect(310, 484, 180, 36), ShowNativeSettings);
             NativeComplete();

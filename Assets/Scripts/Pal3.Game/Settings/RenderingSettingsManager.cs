@@ -10,7 +10,7 @@ namespace Pal3.Game.Settings
     using Command.Extensions;
     using Core.Command;
     using Core.Utilities;
-    using Engine.Utilities;
+    using Engine.Display;
     using UnityEngine;
     using UnityEngine.Rendering.Universal;
 
@@ -26,10 +26,18 @@ namespace Pal3.Game.Settings
         private readonly int _originalAdditionalShadowAtlasResolution;
         private readonly float _originalRenderScale;
         private bool _disposed;
+        private readonly DisplayController _display;
+        private bool _paused;
+        private bool _focused;
+
+        public IDisplaySettings DisplaySettings => _display;
 
         public RenderingSettingsManager(GameSettings gameSettings)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
+            _display = new DisplayController(DisplayPlatformFactory.Create());
+            _focused = Application.isFocused || Application.isEditor;
+            Application.focusChanged += OnFocusChanged;
 
             _pipeline = UniversalRenderPipeline.asset;
             _originalRenderScale = _pipeline.renderScale;
@@ -62,6 +70,8 @@ namespace Pal3.Game.Settings
         {
             if (_disposed) return;
             _disposed = true;
+            Application.focusChanged -= OnFocusChanged;
+            _display.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _antiAliasing.Dispose();
             if (_pipeline != null)
@@ -73,7 +83,8 @@ namespace Pal3.Game.Settings
 
         public void Update(float deltaTime)
         {
-            ApplyFrameRateLimit();
+            if (_focused && !_paused)
+                ApplyFrameRateLimit();
             // This could happen on Android foldable devices
             if (_mainDisplayWidth != Display.main.systemWidth ||
                 _mainDisplayHeight != Display.main.systemHeight)
@@ -86,18 +97,29 @@ namespace Pal3.Game.Settings
 
         private void ApplyFrameRateLimit()
         {
-            double refresh = DisplayFrameRate.RefreshRate;
-            int requested = DisplayFrameRate.SettingsLimit(_gameSettings.TargetFrameRate, UnityEngineUtility.IsHandheldDevice());
-            int vSync = DisplayFrameRate.VSyncForLimit(_gameSettings.VSyncCount, requested, refresh);
-            if (QualitySettings.vSyncCount != vSync)
-                QualitySettings.vSyncCount = vSync;
-            int limit = requested;
-            if (Application.targetFrameRate != limit)
-                Application.targetFrameRate = limit;
+            _display.Update(Time.realtimeSinceStartupAsDouble, _gameSettings.TargetFrameRate, _gameSettings.VSyncCount);
+            FrameRatePlan plan = _display.Plan;
+            if (QualitySettings.vSyncCount != plan.VSyncCount)
+                QualitySettings.vSyncCount = plan.VSyncCount;
+            if (Application.targetFrameRate != plan.FrameRate)
+                Application.targetFrameRate = plan.FrameRate;
+        }
+
+        private void OnFocusChanged(bool focused)
+        {
+            _focused = focused || Application.isEditor;
+            _display.Invalidate();
+        }
+
+        public void SetPaused(bool paused)
+        {
+            _paused = paused;
+            _display.Invalidate();
         }
 
         private void OnResolutionChanged()
         {
+            _display.Invalidate();
             ApplyResolutionScale(_gameSettings.ResolutionScale);
         }
 
@@ -119,6 +141,7 @@ namespace Pal3.Game.Settings
             }
             else if (command.SettingName is nameof(_gameSettings.TargetFrameRate) or nameof(_gameSettings.VSyncCount))
             {
+                // Explicit preferences apply immediately; focus/pause gating only suspends periodic refreshes.
                 ApplyFrameRateLimit();
             }
             else if (command.SettingName == nameof(_gameSettings.ResolutionScale))

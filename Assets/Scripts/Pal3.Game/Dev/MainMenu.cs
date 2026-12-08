@@ -46,6 +46,7 @@ namespace Pal3.Game.Dev
         ICommandExecutor<ResetGameStateCommand>
     {
         private readonly GameSettings _gameSettings;
+        private readonly Engine.Display.IDisplaySettings _displaySettings;
         private readonly EventSystem _eventSystem;
         private readonly PlayerInputActions _playerInputActions;
         private readonly IUserVariableStore<ushort, int> _userVariableStore;
@@ -62,6 +63,7 @@ namespace Pal3.Game.Dev
         private bool _isInInitView = true;
 
         public MainMenu(GameSettings gameSettings,
+            Engine.Display.IDisplaySettings displaySettings,
             InputManager inputManager,
             SceneManager sceneManager,
             GameStateManager gameStateManager,
@@ -77,6 +79,8 @@ namespace Pal3.Game.Dev
             EventSystem eventSystem)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
+            _displaySettings = Requires.IsNotNull(displaySettings, nameof(displaySettings));
+            _displaySettings.Changed += RefreshNativeDisplaySettings;
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _userVariableStore = Requires.IsNotNull(userVariableStore, nameof(userVariableStore));
@@ -107,6 +111,7 @@ namespace Pal3.Game.Dev
 
         public void Dispose()
         {
+            _displaySettings.Changed -= RefreshNativeDisplaySettings;
 #if PAL3A
             CancelNativePaperweightMenuSelection();
 #endif
