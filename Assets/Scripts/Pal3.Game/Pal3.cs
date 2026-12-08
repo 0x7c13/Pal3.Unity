@@ -495,7 +495,8 @@ namespace Pal3.Game
                     _touchControlUIManager,
                     curtainImage,
                     _scriptManager,
-                    _gameSettings)
+                    _gameSettings,
+                    _inputManager)
             );
 
             ServiceLocator.Instance.Register(_playerGamePlayManager =

@@ -48,7 +48,7 @@ namespace Pal3.Game.GamePlay
         {
             CancelNpcPointerApproach();
             _interactionGeneration++;
-            _specialActionGeneration++;
+            AdvanceSpecialActionGeneration();
         }
 
         // Ordinary world RoleCtrl and the CG player phase observe the same

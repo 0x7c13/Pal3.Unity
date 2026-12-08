@@ -34,6 +34,7 @@ namespace Pal3.Game.Camera
     using Settings;
     using UnityEngine;
     using UI;
+    using UnityEngine.InputSystem;
     using UnityEngine.UI;
     using Color = UnityEngine.Color;
 
@@ -155,12 +156,25 @@ namespace Pal3.Game.Camera
         private int _currentAppliedDefaultTransformOption = 0;
 
         private readonly PlayerInputActions _inputActions;
+        private readonly InputManager _inputManager;
         private readonly SceneManager _sceneManager;
         private readonly GameStateManager _gameStateManager;
         private readonly PlayerActorManager _playerActorManager;
 
         private readonly TouchControlUIManager _touchControls;
         private readonly bool _isTouchEnabled;
+
+        private sealed class ClimbCameraLease
+        {
+            internal readonly Func<bool> IsOwnerCurrent;
+
+            internal ClimbCameraLease(Func<bool> isOwnerCurrent)
+            {
+                IsOwnerCurrent = isOwnerCurrent;
+            }
+        }
+
+        private ClimbCameraLease _climbCameraLease;
 
         private int _cameraAnimationsInProgress;
         private Vector3? _cameraPositionBeforeShake;
@@ -203,7 +217,8 @@ namespace Pal3.Game.Camera
             TouchControlUIManager touchControls,
             Image curtainImage,
             ScriptManager scripts = null,
-            GameSettings settings = null)
+            GameSettings settings = null,
+            InputManager inputManager = null)
         {
             _scriptCameraMotionWaiter = new ScriptCameraMotionWaiter(this);
             _scripts = scripts;
@@ -212,6 +227,7 @@ namespace Pal3.Game.Camera
                 _scripts.ServiceScriptsCanceled += ClearFadeForCanceledScripts;
 
             _inputActions = Requires.IsNotNull(inputActions, nameof(inputActions));
+            _inputManager = inputManager;
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
@@ -223,7 +239,11 @@ namespace Pal3.Game.Camera
 
             _curtainImage = curtainImage;
 
+#if UNITY_EDITOR
+            _isTouchEnabled = true;
+#else
             _isTouchEnabled = UnityEngineUtility.IsHandheldDevice();
+#endif
 
             _touchControls = Requires.IsNotNull(touchControls, nameof(touchControls));
 
@@ -233,6 +253,7 @@ namespace Pal3.Game.Camera
 
         public void Dispose()
         {
+            ClearClimbCameraLease();
             UnsubscribeNativeCvdRenderClock();
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
@@ -245,8 +266,90 @@ namespace Pal3.Game.Camera
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
+        internal object BeginClimbCameraOrbitLease(Func<bool> isOwnerCurrent)
+        {
+            if (isOwnerCurrent == null || !isOwnerCurrent())
+                return null;
+
+            ClimbCameraLease lease = new(isOwnerCurrent);
+            _climbCameraLease = lease;
+            SyncClimbCameraOrbitInput();
+            return lease;
+        }
+
+        internal void EndClimbCameraOrbitLease(object lease)
+        {
+            if (lease == null || !ReferenceEquals(_climbCameraLease, lease))
+                return;
+
+            ClearClimbCameraLease();
+        }
+
+        private void ClearClimbCameraLease()
+        {
+            _climbCameraLease = null;
+            _inputManager?.SetClimbCameraOrbitRequested(false);
+        }
+
+        private bool CanCameraAllowClimbOrbit(bool checkDebugging)
+        {
+            if (_inputManager == null ||
+                _manualViewDepth != 0 ||
+                !_cameraFollowPlayer ||
+                _cameraAnimationsInProgress > 0 ||
+                !_lookAtGameEntity.IsNullOrDisposed() ||
+                _fixedLookAtPoint.HasValue ||
+                !_freeToRotate ||
+                _gameStateManager.GetCurrentState() != GameState.Cutscene ||
+                (checkDebugging && _gameStateManager.IsDebugging) ||
+                !_playerActorManager.IsPlayerInputEnabled() ||
+                !_playerActorManager.IsPlayerActorControlEnabled() ||
+                (_scripts != null && _scripts.GetNumberOfRunningScripts() > 0))
+            {
+                return false;
+            }
+#if PAL3A
+            if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked)
+            {
+                return false;
+            }
+#endif
+            return true;
+        }
+
+        private void SyncClimbCameraOrbitInput()
+        {
+            if (_climbCameraLease == null)
+                return;
+
+            if (!_climbCameraLease.IsOwnerCurrent())
+            {
+                ClearClimbCameraLease();
+                return;
+            }
+
+            _inputManager?.SetClimbCameraOrbitRequested(CanCameraAllowClimbOrbit(checkDebugging: false));
+        }
+
+        private bool CanUseClimbCameraOrbit()
+        {
+            if (_climbCameraLease == null)
+                return false;
+
+            if (!_climbCameraLease.IsOwnerCurrent())
+            {
+                ClearClimbCameraLease();
+                return false;
+            }
+
+            bool requestAllowed = CanCameraAllowClimbOrbit(checkDebugging: false);
+            _inputManager?.SetClimbCameraOrbitRequested(requestAllowed);
+            return requestAllowed && !_gameStateManager.IsDebugging && _inputManager.IsClimbCameraOrbitMapEnabled;
+        }
+
         public void LateUpdate(float deltaTime)
         {
+            SyncClimbCameraOrbitInput();
             UpdateCameraTransform(deltaTime);
             if (_sceneRotation == Vector3.zero)
                 return;
@@ -461,17 +564,50 @@ namespace Pal3.Game.Camera
 
         private void RotateCameraBasedOnUserInput(float deltaTime)
         {
+            bool isClimbCutsceneOrbit = false;
+            InputAction rotateClockwise;
+            InputAction rotateCounterClockwise;
+            InputAction scroll;
+            InputAction touch0Start;
+            InputAction touch0Delta;
+            InputAction touch1Start;
+            InputAction touch1Delta;
+
+            if (CanUseClimbCameraOrbit())
+            {
+                isClimbCutsceneOrbit = true;
+                InputManager.CameraOrbitInputActions climbActions = _inputManager.ClimbCameraOrbitActions;
+                rotateClockwise = climbActions.RotateClockwise;
+                rotateCounterClockwise = climbActions.RotateCounterClockwise;
+                scroll = climbActions.Scroll;
+                touch0Start = climbActions.Touch0Start;
+                touch0Delta = climbActions.Touch0Delta;
+                touch1Start = climbActions.Touch1Start;
+                touch1Delta = climbActions.Touch1Delta;
+            }
+            else
+            {
+                PlayerInputActions.GameplayActions gameplayActions = _inputActions.Gameplay;
+                rotateClockwise = gameplayActions.RotateCameraClockwise;
+                rotateCounterClockwise = gameplayActions.RotateCameraCounterClockwise;
+                scroll = gameplayActions.OnScroll;
+                touch0Start = gameplayActions.Touch0Start;
+                touch0Delta = gameplayActions.Touch0Delta;
+                touch1Start = gameplayActions.Touch1Start;
+                touch1Delta = gameplayActions.Touch1Delta;
+            }
+
             deltaTime *= _settings?.CameraRotationSpeed ?? 1f;
-            if (_inputActions.Gameplay.RotateCameraClockwise.inProgress)
+            if (rotateClockwise.inProgress)
             {
                 RotateToOrbitPoint(deltaTime * CAMERA_ROTATION_SPEED_PER_SECOND_KEYBOARD);
             }
-            else if (_inputActions.Gameplay.RotateCameraCounterClockwise.inProgress)
+            else if (rotateCounterClockwise.inProgress)
             {
                 RotateToOrbitPoint(-deltaTime * CAMERA_ROTATION_SPEED_PER_SECOND_KEYBOARD);
             }
 
-            float mouseScroll = _inputActions.Gameplay.OnScroll.ReadValue<float>();
+            float mouseScroll = scroll.ReadValue<float>();
             if (mouseScroll != 0)
             {
                 float direction = mouseScroll > 0 ? 1 : -1;
@@ -481,25 +617,25 @@ namespace Pal3.Game.Camera
             if (!_isTouchEnabled)
                 return;
 
-            float touch0Delta = _inputActions.Gameplay.Touch0Delta.ReadValue<float>();
-            if (touch0Delta != 0)
+            float touch0DeltaValue = touch0Delta.ReadValue<float>();
+            if (touch0DeltaValue != 0)
             {
-                Vector2 startPosition = _inputActions.Gameplay.Touch0Start.ReadValue<Vector2>();
+                Vector2 startPosition = touch0Start.ReadValue<Vector2>();
 
-                if (_touchControls.AllowsCameraDrag(startPosition))
+                if (_touchControls.AllowsCameraDrag(startPosition, isClimbCutsceneOrbit))
                 {
-                    RotateToOrbitPoint(touch0Delta * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
+                    RotateToOrbitPoint(touch0DeltaValue * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
                 }
             }
 
-            float touch1Delta = _inputActions.Gameplay.Touch1Delta.ReadValue<float>();
-            if (touch1Delta != 0)
+            float touch1DeltaValue = touch1Delta.ReadValue<float>();
+            if (touch1DeltaValue != 0)
             {
-                Vector2 startPosition = _inputActions.Gameplay.Touch1Start.ReadValue<Vector2>();
+                Vector2 startPosition = touch1Start.ReadValue<Vector2>();
 
-                if (_touchControls.AllowsCameraDrag(startPosition))
+                if (_touchControls.AllowsCameraDrag(startPosition, isClimbCutsceneOrbit))
                 {
-                    RotateToOrbitPoint(touch1Delta * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
+                    RotateToOrbitPoint(touch1DeltaValue * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
                 }
             }
         }
@@ -1078,6 +1214,7 @@ namespace Pal3.Game.Camera
             _manualViewDepth++;
             _cameraFollowPlayer = false;
             _camera.fieldOfView = verticalFieldOfView;
+            SyncClimbCameraOrbitInput();
             bool released = false;
             return () =>
             {
@@ -1094,6 +1231,7 @@ namespace Pal3.Game.Camera
                 {
                     SynchronizeAfterGameplayResume();
                 }
+                SyncClimbCameraOrbitInput();
             };
         }
 
@@ -1259,6 +1397,7 @@ namespace Pal3.Game.Camera
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            ClearClimbCameraLease();
             if (_sceneManager.GetCurrentScene() is not { } currentScene)
                 return;
 
@@ -1286,6 +1425,7 @@ namespace Pal3.Game.Camera
 
         public void Execute(ScenePreLoadingNotification notification)
         {
+            ClearClimbCameraLease();
 #if PAL3A
             _nativeThreePhaseSpring = false;
 #endif
@@ -1355,6 +1495,8 @@ namespace Pal3.Game.Camera
                 return;
             }
 
+            SyncClimbCameraOrbitInput();
+
             if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
@@ -1367,6 +1509,7 @@ namespace Pal3.Game.Camera
 
         public void Execute(ResetGameStateCommand command)
         {
+            ClearClimbCameraLease();
 #if PAL3A
             _nativeThreePhaseSpring = false;
 #endif

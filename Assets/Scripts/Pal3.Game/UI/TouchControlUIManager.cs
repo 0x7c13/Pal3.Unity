@@ -108,7 +108,12 @@ namespace Pal3.Game.UI
             _view.UpdateLayout();
         }
 
-        internal bool AllowsCameraDrag(Vector2 startPosition) => CanUseFieldControls &&
+        private bool CanUseClimbCameraDrag => _sceneReady && _sceneManager.GetCurrentScene() != null &&
+            _state.GetCurrentState() == GameState.Cutscene && !_state.IsDebugging &&
+            _player.IsPlayerActorControlEnabled() && _player.IsPlayerInputEnabled();
+
+        internal bool AllowsCameraDrag(Vector2 startPosition, bool allowDuringClimbCutscene = false) =>
+            (CanUseFieldControls || (allowDuringClimbCutscene && CanUseClimbCameraDrag)) &&
             startPosition.x >= Screen.width * .5f && !(CanUseFieldMenu && _view.IsOverMenu(startPosition));
 
         private void Interact()

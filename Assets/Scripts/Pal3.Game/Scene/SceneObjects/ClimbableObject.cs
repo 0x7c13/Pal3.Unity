@@ -188,7 +188,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 upperPosition,
                 upperStandingPosition,
                 lowerLayer,
-                upperLayer);
+                upperLayer,
+                allowCameraOrbit: true);
         }
 
         public override void Deactivate()

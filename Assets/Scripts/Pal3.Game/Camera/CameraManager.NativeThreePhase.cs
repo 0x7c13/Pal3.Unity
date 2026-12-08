@@ -72,7 +72,8 @@ namespace Pal3.Game.Camera
             _cameraTransform.Position = _actualPosition;
             _cameraTransform.LookAt(_actualLookAtPoint + new Vector3(0, _lookAtPointYOffset, 0));
             _shouldResetVelocity = false;
-            if (_freeToRotate && !HorizontalDirectionConstraint.HasValue && !_legacyPositionLocked)
+            if (_lookAtGameEntity.IsNullOrDisposed() && !_fixedLookAtPoint.HasValue &&
+                _freeToRotate && !HorizontalDirectionConstraint.HasValue && !_legacyPositionLocked)
                 RotateCameraBasedOnUserInput(deltaTime);
         }
     }

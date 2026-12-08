@@ -120,7 +120,7 @@ namespace Pal3.Game.GamePlay
         public void Dispose()
         {
             _interactionGeneration++;
-            _specialActionGeneration++;
+            AdvanceSpecialActionGeneration();
             CancelNpcPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
@@ -338,9 +338,11 @@ namespace Pal3.Game.GamePlay
 
 #if PAL3A
             if (command.CopiesNativePose())
-                _specialActionGeneration++;
+                AdvanceSpecialActionGeneration();
+            else
+                ReleaseClimbCameraLease();
 #elif PAL3
-            _specialActionGeneration++;
+            AdvanceSpecialActionGeneration();
 #endif
 
             // Stop & dispose current player actor movement sfx
@@ -440,6 +442,7 @@ namespace Pal3.Game.GamePlay
         {
             if (command.Enable == 0)
             {
+                ReleaseClimbCameraLease();
                 CancelNpcPointerApproach();
                 CancelSavingPointApproach();
                 StandDownFieldMonsters(overworldHidden: _gameStateManager.GetCurrentState() == GameState.Combat);
@@ -473,7 +476,7 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
-            _specialActionGeneration++;
+            AdvanceSpecialActionGeneration();
             CancelNpcPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
@@ -548,7 +551,7 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ResetGameStateCommand command)
         {
-            _specialActionGeneration++;
+            AdvanceSpecialActionGeneration();
             CancelNpcPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
