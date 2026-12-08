@@ -258,16 +258,8 @@ namespace Pal3.Game.Camera
             _camera.worldToCameraMatrix *= Matrix4x4.Rotate(rotation);
         }
 
-        private void UpdateCameraTransform(float deltaTime)
+        private Vector3 GetEffectiveFollowOffset()
         {
-            if (!_cameraFollowPlayer)
-            {
-                _shouldResetVelocity = true;
-                return;
-            }
-
-            if (_cameraAnimationsInProgress > 0)
-                return;
             Vector3 followOffset = _cameraOffset;
 #if PAL3A
             if (HorizontalDirectionConstraint.HasValue)
@@ -280,6 +272,110 @@ namespace Pal3.Game.Camera
                 followOffset = -direction.normalized * _cameraOffset.magnitude;
             }
 #endif
+            return followOffset;
+        }
+
+        private bool TryGetLivePlayerPosition(out Vector3 position)
+        {
+            IGameEntity player = _sceneManager.GetCurrentScene()?.GetActorGameEntity(_playerActorManager.GetPlayerActorId());
+            if (!player.IsNullOrDisposed())
+            {
+                position = player.Transform.Position;
+                return true;
+            }
+
+            if (_playerActorManager.LastKnownPosition.HasValue)
+            {
+                position = _playerActorManager.LastKnownPosition.Value;
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
+        private bool CanSynchronizeOrdinaryPlayerFollow()
+        {
+            if (_manualViewDepth != 0 ||
+                !_cameraFollowPlayer ||
+                _cameraAnimationsInProgress > 0 ||
+                !_lookAtGameEntity.IsNullOrDisposed() ||
+                _fixedLookAtPoint.HasValue ||
+                _cameraTransform == null ||
+                _cameraTransform.IsNativeObjectDisposed)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        internal void SynchronizeAfterGameplayResume()
+        {
+            if (!CanSynchronizeOrdinaryPlayerFollow())
+            {
+                return;
+            }
+
+            if (!TryGetLivePlayerPosition(out Vector3 targetLookAtPoint))
+            {
+                _cameraMoveVelocity = Vector3.zero;
+                _shouldResetVelocity = true;
+                return;
+            }
+
+            Vector3 followOffset = GetEffectiveFollowOffset();
+            Vector3 targetPosition = targetLookAtPoint + followOffset;
+#if PAL3A
+            if (_legacyPositionLocked)
+            {
+                targetPosition = _legacyConstraintPosition;
+            }
+
+            if (_nativeThreePhaseSpring)
+            {
+                _nativeThreePhaseLookAt = targetLookAtPoint;
+            }
+#endif
+
+            _lastLookAtPoint = targetLookAtPoint;
+            _actualLookAtPoint = targetLookAtPoint;
+            _actualPosition = targetPosition;
+            _cameraMoveVelocity = Vector3.zero;
+            _shouldResetVelocity = false;
+            _cameraTransform.Position = _actualPosition;
+
+            Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
+            Vector3 lookAtTarget = _actualLookAtPoint + yOffset;
+            bool shouldLookAt = !_freeToRotate;
+#if PAL3A
+            if (_restoreLookDirectionAfterConstraint)
+            {
+                shouldLookAt = true;
+                _restoreLookDirectionAfterConstraint = false;
+            }
+            else if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked || _nativeThreePhaseSpring)
+            {
+                shouldLookAt = true;
+            }
+#endif
+            if (shouldLookAt && Vector3.SqrMagnitude(lookAtTarget - _actualPosition) > 0.000001f)
+            {
+                _cameraTransform.LookAt(lookAtTarget);
+            }
+        }
+
+        private void UpdateCameraTransform(float deltaTime)
+        {
+            if (!_cameraFollowPlayer)
+            {
+                _shouldResetVelocity = true;
+                return;
+            }
+
+            if (_cameraAnimationsInProgress > 0)
+                return;
+            Vector3 followOffset = GetEffectiveFollowOffset();
 
             if (!_lookAtGameEntity.IsNullOrDisposed())
             {
@@ -289,9 +385,9 @@ namespace Pal3.Game.Camera
             {
                 _lastLookAtPoint = _fixedLookAtPoint.Value;
             }
-            else if (_playerActorManager.LastKnownPosition.HasValue)
+            else if (TryGetLivePlayerPosition(out Vector3 playerPosition))
             {
-                _lastLookAtPoint = _playerActorManager.LastKnownPosition.Value;
+                _lastLookAtPoint = playerPosition;
             }
 
 #if PAL3A
@@ -322,11 +418,17 @@ namespace Pal3.Game.Camera
                     _shouldResetVelocity = false;
                 }
             }
-            else
+            else if (deltaTime > 0f && float.IsFinite(deltaTime))
             {
                 _actualPosition = Vector3.SmoothDamp(currentPosition,
-                    targetPosition, ref _cameraMoveVelocity, CAMERA_SMOOTH_FOLLOW_TIME);
+                    targetPosition, ref _cameraMoveVelocity, CAMERA_SMOOTH_FOLLOW_TIME,
+                    Mathf.Infinity, deltaTime);
                 _actualLookAtPoint = previousLookAtPoint + (_actualPosition - currentPosition);
+            }
+            else
+            {
+                _actualPosition = currentPosition;
+                _actualLookAtPoint = previousLookAtPoint;
             }
 
             _cameraTransform.Position = _actualPosition;
@@ -744,9 +846,9 @@ namespace Pal3.Game.Camera
             CancelScriptCameraMotion();
             FocusOnPlayer();
 
-            if (_playerActorManager.LastKnownPosition.HasValue)
+            if (TryGetLivePlayerPosition(out Vector3 playerPosition))
             {
-                _lastLookAtPoint = _playerActorManager.LastKnownPosition.Value;
+                _lastLookAtPoint = playerPosition;
             }
 
             ApplyDefaultSettings(command.Option);
@@ -926,10 +1028,9 @@ namespace Pal3.Game.Camera
             {
                 // Portals set the destination tile before popping. Read the live actor
                 // position because the next player update has not necessarily run.
-                IGameEntity player = _sceneManager.GetCurrentScene()?.GetActorGameEntity(_playerActorManager.GetPlayerActorId());
-                Vector3 playerPosition = player.IsNullOrDisposed()
-                    ? _playerActorManager.LastKnownPosition ?? _lastLookAtPoint
-                    : player.Transform.Position;
+                Vector3 playerPosition = TryGetLivePlayerPosition(out Vector3 livePosition)
+                    ? livePosition
+                    : _lastLookAtPoint;
                 if (changedRoom)
                 {
                     float sourceHeight = state.Follow ? state.LookAtPointYOffset : 0f;
@@ -988,6 +1089,11 @@ namespace Pal3.Game.Camera
                     _gameStateManager.GetCurrentState() == GameState.Gameplay;
                 RestoreScriptCameraState(saved);
                 _cameraFollowPlayer = _manualViewDepth == 0 && (resumeGameplayFollow || saved.Follow);
+                if (_manualViewDepth == 0 && _cameraFollowPlayer &&
+                    _gameStateManager.GetCurrentState() == GameState.Gameplay)
+                {
+                    SynchronizeAfterGameplayResume();
+                }
             };
         }
 
@@ -1243,9 +1349,19 @@ namespace Pal3.Game.Camera
 
         public void Execute(GameStateChangedNotification command)
         {
+            if (_gameStateManager.GetCurrentState() != command.NewState ||
+                (command.TransitionGeneration != 0 && command.TransitionGeneration != _gameStateManager.TransitionGeneration))
+            {
+                return;
+            }
+
             if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
+                if (command.PreviousState != GameState.Gameplay)
+                {
+                    SynchronizeAfterGameplayResume();
+                }
             }
         }
 
@@ -1264,6 +1380,7 @@ namespace Pal3.Game.Camera
             _scriptFadeOwner = null;
 
             FocusOnPlayer();
+            _cameraMoveVelocity = Vector3.zero;
             _scriptStates.Clear();
             ResetSceneRotation();
             _scriptAngles = null;

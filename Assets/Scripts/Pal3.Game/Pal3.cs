@@ -189,6 +189,7 @@ namespace Pal3.Game
 
         private IDisposable[] _allDisposableServices;
         private ToonCameraLighting _toonCameraLighting;
+        private bool _wasCameraSuspendedByPause;
 
         private void OnEnable()
         {
@@ -808,13 +809,26 @@ namespace Pal3.Game
             _sceneChallenges?.LateUpdate();
 #endif
             if (_gameTimeProvider.IsPaused)
+            {
+                _wasCameraSuspendedByPause = true;
                 return;
+            }
+
             float deltaTime = _gameTimeProvider.DeltaTime;
 
             GameState currentState = _gameStateManager.GetCurrentState();
             if (currentState != GameState.VideoPlaying &&
                 currentState != GameState.Combat)
             {
+                if (_wasCameraSuspendedByPause)
+                {
+                    _wasCameraSuspendedByPause = false;
+                    if (currentState == GameState.Gameplay)
+                    {
+                        _cameraManager.SynchronizeAfterGameplayResume();
+                    }
+                }
+
                 _cameraManager.LateUpdate(deltaTime);
                 _minimapManager.LateUpdate(deltaTime);
             }
@@ -866,6 +880,7 @@ namespace Pal3.Game
 
         private void OnDisable()
         {
+            _wasCameraSuspendedByPause = false;
 #if PAL3A
             _battleManager?.InvalidateTitleProgress();
 #endif
