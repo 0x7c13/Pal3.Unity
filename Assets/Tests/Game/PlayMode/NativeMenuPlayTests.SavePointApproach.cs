@@ -126,9 +126,11 @@ namespace Pal3.Game.Tests
             Assert.That(SavingPointInteractionRules.IsWithinFinalDistance(player.Transform.Position,
                 point.GetGameEntity().Transform.Position), Is.True);
             Assert.That(player.Transform.Position, Is.Not.EqualTo(start));
+            Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.True);
             Assert.That(Get<SaveManager>().CanSave(), Is.True);
             Get<MainMenu>().CloseServiceMenu();
-            Assert.That(Get<SaveManager>().CanSave(), Is.False, "The maze's ordinary permission is restored.");
+            Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.False, "The saving point's scoped permission ends with the menu.");
+            Assert.That(Get<SaveManager>().CanSave(), Is.True, "Free maze gameplay retains ordinary save permission.");
         }
 
         [UnityTest, Category("LocalGameData")]

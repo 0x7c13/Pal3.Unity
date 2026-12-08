@@ -13,19 +13,22 @@ namespace Pal3.Game.Tests
     {
         [TestCase(SceneType.OutDoor, "t01", true)]
         [TestCase(SceneType.InDoor, "t01", true)]
-        [TestCase(SceneType.Maze, "m01", false)]
-        [TestCase(SceneType.Maze, "t01", false)]
-        [TestCase(SceneType.Maze, "m02", false)]
+        [TestCase(SceneType.Maze, "m01", true)]
+        [TestCase(SceneType.Maze, "t01", true)]
+        [TestCase(SceneType.Maze, "m02", true)]
+        [TestCase(SceneType.Maze, "m04", true)]
         [TestCase(SceneType.InDoor, "m020", true)]
         [TestCase(SceneType.OutDoor, "m04", true)]
-        public void OrdinarySaveUsesActualSceneTypeAndTheIndependentM02CityBan(SceneType type, string city, bool allowed)
+        [TestCase((SceneType)99, "t01", false)]
+        public void OrdinarySaveAllowsAllValidGameplaySceneTypesIncludingMazes(SceneType type, string city, bool allowed)
         {
             Assert.That(SceneStorageRules.AllowsOrdinarySave(type, city), Is.EqualTo(allowed));
         }
 
         [TestCase(SceneType.OutDoor)]
         [TestCase(SceneType.InDoor)]
-        public void M02InteriorsExposeTheExistingNativeShortcutThroughTheSaveButton(SceneType type)
+        [TestCase(SceneType.Maze)]
+        public void M02ScenesAllowOrdinarySavingAcrossAllSceneTypes(SceneType type)
         {
 #if PAL3
             Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.True);

@@ -13,12 +13,11 @@ namespace Pal3.Game.State
         internal static bool AllowsOrdinarySave(SceneType type, string city)
         {
 #if PAL3
-            // Match the existing native PgUp route in ordinary interiors, including Jiulongpo's cabin.
-            return type != SceneType.Maze;
+            // Allow ordinary saving during normal free gameplay across all valid scene types, including mazes.
+            return type is SceneType.OutDoor or SceneType.InDoor or SceneType.Maze;
 #elif PAL3A
-            // PAL3A's button rejects only type2 with a cleared save flag.
-            // Its real m02 scenes are both type2, unlike PAL3's interiors.
-            return type != SceneType.Maze;
+            // Allow ordinary saving during normal free gameplay across all valid scene types, including mazes.
+            return type is SceneType.OutDoor or SceneType.InDoor or SceneType.Maze;
 #endif
         }
 

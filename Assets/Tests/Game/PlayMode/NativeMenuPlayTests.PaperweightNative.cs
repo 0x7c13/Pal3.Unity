@@ -705,7 +705,8 @@ namespace Pal3.Game.Tests
             }
             yield return null;
             Assert.That(PaperweightReady(), Is.True);
-            Assert.That(Get<SaveManager>().CanSave(), Is.False);
+            Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.False);
+            Assert.That(Get<SaveManager>().CanSave(), Is.True);
             AssertQaAudioMuted();
         }
 
@@ -2955,7 +2956,7 @@ namespace Pal3.Game.Tests
             foreach (var tile in PaperweightPoint36Waypoints)
                 yield return PaperweightWalkTile(tile, events);
             var saves = Get<SaveManager>();
-            Assert.That(saves.CanSave(), Is.False);
+            Assert.That(saves.CanSave(), Is.True);
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
             Assert.That(Get<PlayerGamePlayManager>().CanApproachSavingPointOnStraightLine(scene, point,
                 PaperweightPlayer(scene).Transform.Position, 0), Is.True);
@@ -2979,8 +2980,8 @@ namespace Pal3.Game.Tests
             var card = saves.GetSlotCardData(99);
             Get<MainMenu>().HideMenu();
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
-            Assert.That(saves.NativeSystemSaveEnabled, Is.False);
-            Assert.That(saves.CanSave(), Is.False, "Closing the point service cannot permanently unlock this maze.");
+            Assert.That(saves.NativeSystemSaveEnabled, Is.False, "Closing the point service ends its scoped permission.");
+            Assert.That(saves.CanSave(), Is.True);
             Get<InventoryManager>().Execute(new InventoryAddMoneyCommand(before.Money == int.MaxValue ? -1 : 1));
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return Wait(() => Get<MainMenu>().IsOpen && (bool)Field(Get<MainMenu>(), "_isInInitView"), "real title before public slot reload");
@@ -2991,7 +2992,7 @@ namespace Pal3.Game.Tests
             bool durableEqual = JToken.DeepEquals(durable, Pal3ANaturalDurableState((GameSaveSnapshot)Call(saves, "CaptureSnapshot")));
             Assert.That(durableEqual, Is.True);
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
-            Assert.That(saves.CanSave(), Is.False);
+            Assert.That(saves.CanSave(), Is.True);
             PaperweightArtifact("partial-checkpoint.json", new
             {
                 slot = 99,

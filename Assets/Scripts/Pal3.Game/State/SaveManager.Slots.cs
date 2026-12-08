@@ -239,9 +239,11 @@ namespace Pal3.Game.State
         internal bool CanUseNativeSaveShortcut()
         {
 #if PAL3
-            return CanCaptureSnapshot() && _gameStateManager.GetCurrentState() == GameState.UI &&
-                (NativeSystemSaveEnabled ||
-                    _sceneManager.GetCurrentScene().GetSceneInfo().SceneType != SceneType.Maze);
+            if (!CanCaptureSnapshot() || _gameStateManager.GetCurrentState() != GameState.UI)
+                return false;
+            var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
+            return NativeSystemSaveEnabled ||
+                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
 #elif PAL3A
             return false;
 #endif
@@ -269,7 +271,10 @@ namespace Pal3.Game.State
             // A virtual scene cannot be captured as the retained overworld's
             // location/actors/camera. Its complete snapshot adapter is separate
             // from the archive-query sampler and is not installed here yet.
-            if (IsTitleReplayActive || _sceneManager.NativeArchiveQuerySceneProvider != null)
+            if (IsTitleReplayActive ||
+                _sceneManager.NativeArchiveQuerySceneProvider != null ||
+                _sceneManager.IsLoadingScene ||
+                _sceneManager.IsOverworldSuspendedForBattle)
                 return false;
             if (NativeSystemSaveEnabled && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
                 _gameStateManager.GetCurrentState() == GameState.UI)

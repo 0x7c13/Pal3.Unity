@@ -17,6 +17,7 @@ namespace Pal3.Game.State
 
         internal bool CanSaveCompletion => !_isRestoring && !IsTitleReplayActive &&
             _sceneManager.NativeArchiveQuerySceneProvider == null &&
+            !_sceneManager.IsLoadingScene && !_sceneManager.IsOverworldSuspendedForBattle &&
             _sceneManager.GetCurrentScene() != null && _gameStateManager.GetCurrentState() == GameState.UI;
 
         internal bool SaveCompletionGame(SaveSlotStore.SlotRevision revision, out bool slotChanged)
