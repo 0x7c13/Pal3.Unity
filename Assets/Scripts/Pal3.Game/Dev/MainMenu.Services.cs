@@ -68,6 +68,7 @@ namespace Pal3.Game.Dev
             _mainMenuCanvasGroup.interactable = true;
             try
             {
+                ResetNativeTradeScrollState();
                 _nativeServicePage = page;
                 render();
                 // Gameplay interaction and UI submit share the gamepad confirm button.
@@ -138,6 +139,7 @@ namespace Pal3.Game.Dev
 
             _releaseOriginalSaveReadMenu?.Invoke(false);
             CancelNativeGallerySession();
+            ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;

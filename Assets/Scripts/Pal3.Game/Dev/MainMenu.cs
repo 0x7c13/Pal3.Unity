@@ -272,6 +272,7 @@ namespace Pal3.Game.Dev
             TitleReplays?.Cancel(returnToMenu: false);
 #endif
             CancelNativeGallerySession();
+            ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
             _saveManager.NativeSaveShortcutEnabled = false;
             if (IsServiceMenuOpen)
@@ -531,6 +532,7 @@ namespace Pal3.Game.Dev
             CancelInheritancePrompt();
 #endif
             CancelNativeGallerySession();
+            ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
             _releaseOriginalSaveReadMenu?.Invoke(false);
             CloseServiceMenu(resume: false);

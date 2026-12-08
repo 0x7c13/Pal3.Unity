@@ -32,8 +32,14 @@ namespace Pal3.Game.Dev
         internal static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
-        private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true, bool darkBackdrop = true)
+        private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true,
+            bool darkBackdrop = true, bool preserveTradeScroll = false)
         {
+            if (!preserveTradeScroll)
+            {
+                ResetNativeTradeScrollState();
+            }
+
 #if PAL3A
             _nativePaperweightInventoryPage = null;
 #endif
@@ -61,7 +67,7 @@ namespace Pal3.Game.Dev
             return _nativeView;
         }
 
-        private void NativeComplete(Button preferred = null)
+        private void NativeComplete(Button preferred = null, bool revealInitial = true)
         {
             if (_nativePage == NativeMenuPage.Status)
             {
@@ -85,7 +91,7 @@ namespace Pal3.Game.Dev
                     new Rect(646, 21, 104, 20), 14, NativeLight).alignment = TextAlignmentOptions.Right;
             }
 
-            _nativeView.Complete(preferred);
+            _nativeView.Complete(preferred, revealInitial: revealInitial);
         }
 
         private Button NativeButton(string label, Rect bounds, Action action, string artPrefix = null,
