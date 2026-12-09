@@ -1694,6 +1694,23 @@ namespace Pal3.Game.Tests
                     $"Sidebar name '{expectedKey}' opaque ink horizontal center ({inkStageRect.center.x:F2}) must match HeadBk nameplate inner cavity center ({cavityStageRect.center.x:F2}), dx={dx:+0.00;-0.00;0.00}.");
                 Assert.That(Mathf.Abs(dy), Is.LessThanOrEqualTo(1.25f),
                     $"Sidebar name '{expectedKey}' opaque ink vertical center ({inkStageRect.center.y:F2}) must match HeadBk nameplate inner cavity center ({cavityStageRect.center.y:F2}), dy={dy:+0.00;-0.00;0.00}.");
+
+#if PAL3A
+                Image portraitImage = allImages.Single(image => image.gameObject.name == "SidebarRole " + actorId);
+                Rect portraitStageRect = GetStageRect(portraitImage.rectTransform);
+                Rect portraitInkRect = MeasureRenderedSpriteOpaqueInkStageRect(portraitImage);
+                float nameplateGap = cavityStageRect.xMin - portraitInkRect.xMax;
+                Assert.That(portraitStageRect.width, Is.EqualTo(portraitImage.sprite.rect.width).Within(0.5f),
+                    $"PAL3A sidebar portrait for actor {actorId} must preserve intrinsic width.");
+                Assert.That(portraitStageRect.height, Is.EqualTo(portraitImage.sprite.rect.height).Within(0.5f),
+                    $"PAL3A sidebar portrait for actor {actorId} must preserve intrinsic height.");
+                Assert.That(nameplateGap, Is.InRange(-0.5f, 3.0f),
+                    $"PAL3A sidebar portrait right hair edge ({portraitInkRect.xMax:F1}) must sit flush against HeadBk nameplate cavity ({cavityStageRect.xMin:F1}) without a visible gap or cavity overlap.");
+                Assert.That(portraitInkRect.yMin, Is.GreaterThanOrEqualTo(headRect.yMin + 1f),
+                    $"PAL3A sidebar portrait for actor {actorId} must remain inside HeadBk top bezel.");
+                Assert.That(portraitInkRect.yMax, Is.LessThanOrEqualTo(headRect.yMax - 1f),
+                    $"PAL3A sidebar portrait for actor {actorId} must remain inside HeadBk bottom bezel.");
+#endif
             }
         }
 
