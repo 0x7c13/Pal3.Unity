@@ -270,8 +270,57 @@ namespace Pal3.BattleEditor
             return false;
         }
 
+        private static readonly GUIContent SelectedHealthContent = new();
+        private static readonly Dictionary<(GUIStyle Style, string Text), Vector2> SelectedHealthMeasuredSizes = new();
+
         internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false) =>
             mustFailBoss || boss && actor.Hp > actor.MaxHp / 4 ? "?" : $"{actor.Hp}/{actor.MaxHp}";
+
+        internal static GUIStyle SelectedHealthStyle() =>
+            BattleHudCanvas.LabelStyle(BattleHudLayout.SelectedHealthFontSize, Color.white, tight: true, alignment: TextAnchor.LowerLeft);
+
+        private static Vector2 MeasureSelectedHealthSize(string text, GUIStyle style)
+        {
+            text ??= string.Empty;
+            var key = (style, text);
+            if (SelectedHealthMeasuredSizes.TryGetValue(key, out Vector2 cached))
+                return cached;
+            if (SelectedHealthMeasuredSizes.Count >= 64)
+                SelectedHealthMeasuredSizes.Clear();
+            SelectedHealthContent.text = text;
+            Vector2 measured = style.CalcSize(SelectedHealthContent);
+            SelectedHealthMeasuredSizes[key] = measured;
+            return measured;
+        }
+
+        internal static bool TryGetMeasuredSelectedHealthSize(string text, out Vector2 measured)
+        {
+            text ??= string.Empty;
+            return SelectedHealthMeasuredSizes.TryGetValue((SelectedHealthStyle(), text), out measured);
+        }
+
+        internal bool TrySelectedHealthAnchor(
+            BattleSession combat,
+            BattlePreview preview,
+            Rect viewport,
+            string id,
+            out Vector2 screenPoint,
+            double? fallbackSeconds = null)
+        {
+            screenPoint = default;
+            if (combat == null || preview?.View?.Root == null || string.IsNullOrEmpty(id))
+                return false;
+
+            double seconds = TryGetPreparedPointerSeconds(combat, preview, out double preparedSeconds)
+                ? preparedSeconds
+                : fallbackSeconds ?? BattleGui.TimeSeconds;
+            if (!preview.TryHudPointerPose(combat, id, out Vector3 worldPosition, out _, seconds))
+                return false;
+
+            if (viewport.width >= 1f && viewport.height >= 1f)
+                preview.View.SetViewportContext(viewport);
+            return preview.View.Project(worldPosition, viewport, out screenPoint);
+        }
 
         private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors)
         {
@@ -282,19 +331,20 @@ namespace Pal3.BattleEditor
             if (selectedIds.Count == 0)
                 return;
 
-            GUIStyle style = BattleHudCanvas.LabelStyle(16, Color.white, alignment: TextAnchor.MiddleCenter);
+            double fallbackSeconds = BattleGui.TimeSeconds;
+            GUIStyle style = SelectedHealthStyle();
             for (int i = 0; i < selectedIds.Count; i++)
             {
                 string id = selectedIds[i];
                 BattleActorSnapshot actor = FindActor(actors, id);
-                if (actor == null || !_preview.TryActorSelectionPoint(id, _viewport.Viewport, out Vector2 screen))
+                if (actor == null || !TrySelectedHealthAnchor(_battle, _preview, _viewport.Viewport, id, out Vector2 screen, fallbackSeconds))
                     continue;
                 bool boss = _battle.Definitions?.Actors.TryGetValue(id, out var definition) == true && definition.Boss;
                 string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
                 Vector2 point = _viewport.ToCanvas(screen);
+                Vector2 measuredSize = MeasureSelectedHealthSize(text, style);
                 BattleHudLayout.SelectedTargetLayout layout = BattleHudLayout.LayoutSelectedTarget(
-                    point, _viewport.CanvasSize, text, actor, _selectedEnemyStatusIcons);
-                BattleGui.Fill(layout.HealthBounds, new Color(0, 0, 0, .65f));
+                    point, _viewport.CanvasSize, text, actor, _selectedEnemyStatusIcons, measuredSize);
                 GUI.Label(layout.HealthBounds, text, style);
                 for (int iconIndex = 0; iconIndex < _selectedEnemyStatusIcons.Count; iconIndex++)
                 {

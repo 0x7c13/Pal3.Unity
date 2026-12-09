@@ -398,13 +398,23 @@ namespace Pal3.Game.Tests
         {
             viewport = (BattleHudViewport)Field(hud, "_viewport");
             Model.BattleActorSnapshot actor = session.Actors.Single(entry => entry.Id == actorId);
-            Assert.That(preview.TryActorSelectionPoint(actorId, viewport.Viewport, out Vector2 screenPoint), Is.True,
-                $"Expected actor {actorId} to project into battle viewport.");
+            Assert.That(hud.TrySelectedHealthAnchor(session, preview, viewport.Viewport, actorId, out Vector2 screenPoint), Is.True,
+                $"Expected actor {actorId} head pointer to project into battle viewport.");
+            Assert.That(preview.TryActorSelectionPoint(actorId, viewport.Viewport, out Vector2 centerPoint), Is.True,
+                $"Expected actor {actorId} center to project into battle viewport.");
+            Assert.That(screenPoint.y, Is.LessThan(centerPoint.y),
+                $"Expected selected HP anchor for {actorId} to float above actor center.");
+
+            GUIStyle healthStyle = BattleHudView.SelectedHealthStyle();
+            Assert.That(healthStyle.alignment, Is.EqualTo(TextAnchor.LowerLeft));
+            Assert.That(healthStyle.normal.textColor, Is.EqualTo(Color.white));
+            Assert.That(healthStyle.normal.background, Is.Null);
 
             bool boss = session.Definitions.Actors[actorId].Boss;
             string healthText = BattleHudView.HealthText(actor, boss, session.ConcealsHealth(actorId));
+            Vector2? measured = BattleHudView.TryGetMeasuredSelectedHealthSize(healthText, out Vector2 cachedSize) ? cachedSize : null;
             return BattleHudLayout.LayoutSelectedTarget(
-                viewport.ToCanvas(screenPoint), viewport.CanvasSize, healthText, actor, icons);
+                viewport.ToCanvas(screenPoint), viewport.CanvasSize, healthText, actor, icons, measured);
         }
 
         private static Color32[] ReadHudPixels(

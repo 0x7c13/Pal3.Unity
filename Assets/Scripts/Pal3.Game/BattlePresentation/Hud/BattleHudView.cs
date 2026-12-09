@@ -99,6 +99,8 @@ namespace Pal3.BattleEditor
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
                 _sequenceSprites.Clear();
+                if (_preparedPointerBattle != combat || _preparedPointerPreview != preview)
+                    ClearPreparedPointerClock();
                 _layout = new BattleHudLayout(combat.Variant);
             }
             _battle = combat;

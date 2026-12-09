@@ -20,7 +20,12 @@ namespace Pal3.BattleEditor
     {
         private ResourceModelPreview _pointerOwner;
         private readonly Dictionary<string, (GameObject Object, CvdModelRenderer Renderer)> _pointers = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _preparedPointerActors = new(StringComparer.Ordinal);
         private CvdFile _pointerModel;
+        private BattleSession _preparedPointerBattle;
+        private BattlePreview _preparedPointerPreview;
+        private long _preparedPointerTick = -1;
+        private double? _preparedPointerSeconds;
 
         private bool PreviewWorldSelection => WorldSelectionOpen && (_navigationInput ||
             (_touchPointer ? _touchTargetArmed != null || _touchWorldPreview != null : _pointerTarget != null));
@@ -45,8 +50,51 @@ namespace Pal3.BattleEditor
             return selected.Select(actor => actor.Id).ToArray();
         }
 
+        private void ClearPreparedPointerClock()
+        {
+            _preparedPointerActors.Clear();
+            _preparedPointerBattle = null;
+            _preparedPointerPreview = null;
+            _preparedPointerTick = -1;
+            _preparedPointerSeconds = null;
+        }
+
+        internal bool TryGetPreparedPointerSeconds(BattleSession combat, BattlePreview preview, out double seconds)
+        {
+            if (combat != null &&
+                preview != null &&
+                _preparedPointerBattle == combat &&
+                _preparedPointerPreview == preview &&
+                _preparedPointerTick == combat.SimulationTick &&
+                _preparedPointerSeconds is double prepared)
+            {
+                seconds = prepared;
+                return true;
+            }
+
+            seconds = default;
+            return false;
+        }
+
+        internal bool TryGetPreparedPointerWorldPosition(string id, out Vector3 position)
+        {
+            if (!string.IsNullOrEmpty(id) &&
+                TryGetPreparedPointerSeconds(_preparedPointerBattle, _preparedPointerPreview, out _) &&
+                _preparedPointerActors.Contains(id) &&
+                _pointers.TryGetValue(id, out var pointer) &&
+                pointer.Object != null)
+            {
+                position = pointer.Object.transform.position;
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
         private void ReleasePointers()
         {
+            ClearPreparedPointerClock();
             if (_pointerOwner?.Root != null)
                 foreach (var pointer in _pointers.Values)
                     if (pointer.Object != null)
@@ -67,6 +115,7 @@ namespace Pal3.BattleEditor
         public void PreparePointers(BattleSession combat, BattleData data, BattlePreview preview, double? presentationSeconds = null)
         {
             Synchronize(combat);
+            ClearPreparedPointerClock();
             if (_pointerOwner != preview.View)
             {
                 if (_pointerOwner?.Root != null)
@@ -83,6 +132,10 @@ namespace Pal3.BattleEditor
                 return;
             }
             double seconds = presentationSeconds ?? BattleGui.TimeSeconds;
+            _preparedPointerBattle = combat;
+            _preparedPointerPreview = preview;
+            _preparedPointerTick = combat.SimulationTick;
+            _preparedPointerSeconds = seconds;
             string[] selected = VisiblePointerActors(combat).ToArray();
             preview.SetSelection(PreviewWorldSelection ? selected : Array.Empty<string>(), seconds);
             foreach (var pointer in _pointers.Values)
@@ -117,6 +170,7 @@ namespace Pal3.BattleEditor
                 pointer.Object.transform.localScale = new Vector3(1, scale, 1);
                 float duration = _pointerModel.AnimationDuration;
                 pointer.Renderer.SetCurrentTime(duration > 0 ? (float)(seconds % duration) : 0);
+                _preparedPointerActors.Add(id);
             }
         }
     }
