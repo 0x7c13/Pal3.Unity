@@ -19,13 +19,22 @@ namespace Engine.Navigation
 
     public sealed class Path
     {
-        public MovementMode MovementMode { get; private set; }
+        public MovementMode MovementMode
+        {
+            get; private set;
+        }
 
-        public EndOfPathActionType EndOfPathAction { get; private set; }
+        public EndOfPathActionType EndOfPathAction
+        {
+            get; private set;
+        }
 
-        public bool IgnoreObstacle { get; private set; }
+        public bool IgnoreObstacle
+        {
+            get; private set;
+        }
 
-        private readonly List<Vector3> _wayPoints = new ();
+        private readonly List<Vector3> _wayPoints = new();
 
         private int _currentWayPointIndex;
 
@@ -50,6 +59,11 @@ namespace Engine.Navigation
             EndOfPathAction = EndOfPathActionType.Idle;
             _wayPoints.Clear();
             _currentWayPointIndex = 0;
+        }
+
+        public bool HasNextWayPoint()
+        {
+            return _currentWayPointIndex + 1 < _wayPoints.Count;
         }
 
         public bool MoveToNextWayPoint()

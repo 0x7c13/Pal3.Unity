@@ -182,6 +182,93 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void GuardPatrolSkipsSubToleranceLeadingWaypointWhilePreservingReverseEndpointsAndVerticalSteps()
+        {
+            UnityEngine.Vector3 yn15Guard11Init = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                new Core.Primitives.GameBoxVector3(-33.95f, 0f, -356.45f));
+            UnityEngine.Vector3 yn15Guard11Wp0 = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                new Core.Primitives.GameBoxVector3(-33.94957f, 0f, -356.45306f));
+            UnityEngine.Vector3 yn15Guard11Wp1 = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                new Core.Primitives.GameBoxVector3(-30.520687f, 0f, 8.703564f));
+
+            Assert.That(Actor.Controllers.ActorMovementController.IsWithinWaypointArrivalTolerance(
+                yn15Guard11Init, yn15Guard11Wp0), Is.True);
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(
+                yn15Guard11Init, yn15Guard11Wp0), Is.True);
+            Assert.That(Actor.Controllers.ActorMovementController.IsWithinWaypointArrivalTolerance(
+                yn15Guard11Init, yn15Guard11Wp1), Is.False);
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(
+                yn15Guard11Init, yn15Guard11Wp1), Is.False);
+
+            // Intentional pure-vertical waypoint steps at the exact same XZ are preserved.
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(
+                yn15Guard11Init, yn15Guard11Init + UnityEngine.Vector3.up), Is.False);
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(
+                yn15Guard11Init, yn15Guard11Init), Is.True);
+
+            var patrol = new Engine.Navigation.Path();
+            patrol.SetPath(new[] { yn15Guard11Wp0, yn15Guard11Wp1 },
+                MovementMode.Walk,
+                Engine.Navigation.EndOfPathActionType.WaitAndReverse,
+                ignoreObstacle: true);
+            Assert.That(patrol.HasNextWayPoint(), Is.True);
+            Assert.That(patrol.MoveToNextWayPoint(), Is.True);
+            Assert.That(patrol.GetCurrentWayPoint(), Is.EqualTo(yn15Guard11Wp1));
+            Assert.That(patrol.HasNextWayPoint(), Is.False);
+            Assert.That(patrol.GetAllWayPoints(), Is.EqualTo(new[] { yn15Guard11Wp0, yn15Guard11Wp1 }));
+
+            var single = new Engine.Navigation.Path();
+            single.SetPath(new[] { yn15Guard11Wp0 },
+                MovementMode.Walk,
+                Engine.Navigation.EndOfPathActionType.Idle,
+                ignoreObstacle: true);
+            Assert.That(single.HasNextWayPoint(), Is.False);
+        }
+
+        [Test, Category("LocalGameData")]
+        public void RealYn15Guard11AuthoredStartResidualSkipsLeadingWaypointWhileSightToStairSpawnRemainsClear()
+        {
+            CpkFileSystem files = OpenData();
+            files.Mount(FileConstants.GetSceneCpkFileRelativePath("Q01.cpk"), 936);
+
+            using var scnReader = new SafeBinaryReader(files.ReadAllBytes(
+                FileConstants.GetScnFileVirtualPath("q01", "yn15")));
+            Core.DataReader.Scn.ScnFile scn = new Core.DataReader.Scn.ScnFileReader().Read(scnReader, 936);
+
+            using var navReader = new SafeBinaryReader(files.ReadAllBytes(
+                FileConstants.GetNavFileVirtualPath("q01", "yn15")));
+            Core.DataReader.Nav.NavFile nav = new Core.DataReader.Nav.NavFileReader().Read(navReader, 936);
+            var tilemap = new Scene.Tilemap(nav);
+
+            Core.DataReader.Scn.ScnNpcInfo guard11 = scn.NpcInfos.Single(npc =>
+                npc.Id == 11 && npc.Type == ActorType.Soldier);
+            Assert.That(guard11.InitBehaviour, Is.EqualTo(ActorBehaviourType.PathFollow));
+            Assert.That(guard11.Path.NumberOfWaypoints, Is.EqualTo(2));
+
+            UnityEngine.Vector3 initPos = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                new Core.Primitives.GameBoxVector3(
+                    guard11.GameBoxXPosition, guard11.GameBoxYPosition, guard11.GameBoxZPosition));
+            UnityEngine.Vector3 wp0 = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                guard11.Path.GameBoxWaypoints[0]);
+            UnityEngine.Vector3 wp1 = Engine.Extensions.UnityPrimitivesConvertor.ToUnityPosition(
+                guard11.Path.GameBoxWaypoints[1]);
+
+            Assert.That(UnityEngine.Vector2.Distance(
+                new UnityEngine.Vector2(initPos.x, initPos.z),
+                new UnityEngine.Vector2(wp0.x, wp0.z)), Is.GreaterThan(0f));
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(initPos, wp0), Is.True);
+            Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(initPos, wp1), Is.False);
+
+            // Confirm the underlying stealth sight geometry from Guard 11 to Script 139's (75, 20) arrival tile
+            // remains unchanged: safety comes from preventing the spurious turn, not weakening stealth rules.
+            UnityEngine.Vector2Int guardTile = tilemap.GetTilePosition(initPos, guard11.LayerIndex);
+            var stairSpawnTile = new UnityEngine.Vector2Int(75, 20);
+            Assert.That(SceneChallengeManager.HasClearSight(guardTile, stairSpawnTile,
+                point => tilemap.TryGetTile(point, guard11.LayerIndex, out Core.DataReader.Nav.NavTile tile) &&
+                         tile.IsWalkable()), Is.True);
+        }
+
+        [Test]
         public void StealthGuardViewTriangleMatchesNativeDimensionsFacingAndTileHeights()
         {
             const int size = 100;

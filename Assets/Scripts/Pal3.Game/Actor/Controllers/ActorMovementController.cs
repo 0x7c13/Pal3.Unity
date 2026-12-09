@@ -67,6 +67,8 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorEnablePlayerControlCommand>,
         ICommandExecutor<ActorSetNavLayerCommand>
     {
+        internal const float WaypointArrivalTolerance = 0.05f;
+
         private GameActor _actor;
         private Tilemap _tilemap;
         private ActorActionController _actionController;
@@ -729,8 +731,12 @@ namespace Pal3.Game.Actor.Controllers
                     break;
             }
 
-            if (!preserveFacing)
+            bool alreadyAtWaypoint = !_teamMovement && allowLayerChange &&
+                IsWithinWaypointArrivalTolerance(currentPosition, targetPosition);
+            if (!preserveFacing && !alreadyAtWaypoint)
+            {
                 RotateTowards(currentPosition, newPosition, movementMode, maxRadiansDelta);
+            }
 
             ITransform actorTransform = Transform;
             actorTransform.Position = new Vector3(
@@ -739,8 +745,7 @@ namespace Pal3.Game.Actor.Controllers
                 newPosition.z);
 
             if (_teamMovement || !allowLayerChange ? goalXZPosition.Equals(targetXZPosition) :
-                MathF.Abs(actorTransform.Position.x - targetPosition.x) < 0.05f &&
-                MathF.Abs(actorTransform.Position.z - targetPosition.z) < 0.05f)
+                IsWithinWaypointArrivalTolerance(actorTransform.Position, targetPosition))
             {
                 return MovementResult.Completed;
             }
@@ -854,8 +859,12 @@ namespace Pal3.Game.Actor.Controllers
                     break;
             }
 
-            if (!preserveFacing)
+            bool alreadyAtWaypoint = !_teamMovement && allowLayerChange &&
+                IsWithinWaypointArrivalTolerance(currentPosition, targetPosition);
+            if (!preserveFacing && !alreadyAtWaypoint)
+            {
                 RotateTowards(currentPosition, newPosition, movementMode, maxRadiansDelta);
+            }
 
             ITransform actorTransform = Transform;
             actorTransform.Position = new Vector3(
@@ -876,8 +885,7 @@ namespace Pal3.Game.Actor.Controllers
             onAcceptedPositionWrite?.Invoke();
 
             if (_teamMovement || !allowLayerChange ? goalXZPosition.Equals(targetXZPosition) :
-                MathF.Abs(actorTransform.Position.x - targetPosition.x) < 0.05f &&
-                MathF.Abs(actorTransform.Position.z - targetPosition.z) < 0.05f)
+                IsWithinWaypointArrivalTolerance(actorTransform.Position, targetPosition))
             {
                 return MovementResult.Completed;
             }
@@ -904,6 +912,12 @@ namespace Pal3.Game.Actor.Controllers
             {
                 Transform.Forward = moveDirection;
             }
+#if PAL3
+            else if (_actor.Info.Type == ActorType.Soldier)
+            {
+                Transform.Forward = moveDirection;
+            }
+#endif
             else
             {
                 Transform.Forward = Vector3.RotateTowards(Transform.Forward,
@@ -1099,6 +1113,25 @@ namespace Pal3.Game.Actor.Controllers
             _actionController.PerformActionWithTimeScale(actionName, timeScale);
         }
 
+        internal static bool IsWithinWaypointArrivalTolerance(Vector3 currentPosition, Vector3 targetPosition)
+        {
+            return MathF.Abs(currentPosition.x - targetPosition.x) < WaypointArrivalTolerance &&
+                   MathF.Abs(currentPosition.z - targetPosition.z) < WaypointArrivalTolerance;
+        }
+
+        internal static bool ShouldSkipLeadingWayPoint(Vector3 currentPosition, Vector3 targetPosition)
+        {
+            if (!IsWithinWaypointArrivalTolerance(currentPosition, targetPosition))
+            {
+                return false;
+            }
+
+            // Preserve intentional pure-vertical waypoint steps at the exact same XZ.
+            return currentPosition.x != targetPosition.x ||
+                   currentPosition.z != targetPosition.z ||
+                   MathF.Abs(currentPosition.y - targetPosition.y) < 0.01f;
+        }
+
         public void SetupPath(Vector3[] wayPoints,
             MovementMode movementMode,
             EndOfPathActionType endOfPathAction,
@@ -1107,7 +1140,20 @@ namespace Pal3.Game.Actor.Controllers
         {
             _isMovingBackwards = false;
             _currentPath.SetPath(wayPoints, movementMode, endOfPathAction, ignoreObstacle);
+            SkipReachedLeadingWayPoints();
             PerformMovementAction(movementMode, specialAction);
+        }
+
+        private void SkipReachedLeadingWayPoints()
+        {
+            if (_teamMovement)
+                return;
+            Vector3 currentPosition = Transform.Position;
+            while (_currentPath.HasNextWayPoint() &&
+                   ShouldSkipLeadingWayPoint(currentPosition, _currentPath.GetCurrentWayPoint()))
+            {
+                _currentPath.MoveToNextWayPoint();
+            }
         }
 
         private void ReachingToEndOfPath(bool reachedDestination = true)
