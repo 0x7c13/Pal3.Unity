@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Nav;
     using GameSystems.Minimap;
     using Engine.Core.Implementation;
+    using Engine.Core.Abstraction;
     using NUnit.Framework;
     using State;
 
@@ -97,6 +98,40 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [Test]
+        public void RevealedEmptyUpperTerrainMatchesRebuiltExplorationWithoutLosingUnexploredBackground()
+        {
+            var layer = new NavLayer
+            {
+                Width = 64,
+                Height = 64,
+                Tiles = Enumerable.Range(0, 64 * 64).Select(_ => new NavTile()).ToArray(),
+            };
+            layer.Tiles[20 + 20 * 64].DistanceToNearestObstacle = 2;
+            var mask = new MinimapLayerExploration(1, 64, 64);
+            var creator = new MinimapTextureCreator(new UnityTextureFactory());
+            var live = creator.CreateMinimapTexture(layer, mask, rank: 1);
+            ITexture2D rebuilt = null;
+            try
+            {
+                creator.Reveal(live, layer, mask, 20, 20, 1);
+                rebuilt = creator.CreateMinimapTexture(layer, mask.Copy(), rank: 1);
+                var liveTexture = (UnityEngine.Texture2D)live.NativeObject;
+                var restoredTexture = (UnityEngine.Texture2D)rebuilt.NativeObject;
+                CollectionAssert.AreEqual(restoredTexture.GetPixels32(), liveTexture.GetPixels32(),
+                    "Restoring the same exploration must not clear a cyan veil that live movement left behind.");
+                Assert.That(liveTexture.GetPixel(100, 155).a, Is.Zero,
+                    "Explored upper-layer void must let the lower map show through.");
+                Assert.That((UnityEngine.Color32)liveTexture.GetPixel(240, 15),
+                    Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)), "Unexplored background remains native cyan.");
+            }
+            finally
+            {
+                live.Destroy();
+                rebuilt?.Destroy();
+            }
+        }
+
         [Test]
         public void UpperUnknownPixelsUseBackgroundWithoutRevealingThePrimaryMap()
         {
