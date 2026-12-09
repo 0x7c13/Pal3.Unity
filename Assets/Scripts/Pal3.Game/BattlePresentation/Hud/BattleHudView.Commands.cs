@@ -41,7 +41,45 @@ namespace Pal3.BattleEditor
 
         private const string RepeatButtonLabel = "重复上次";
         private const string RepeatButtonTooltip = "重复上次行动 (R)";
-        internal static readonly Rect RepeatButtonRect = new(42f, 280f, 96f, 30f);
+        private const string RepeatButtonArtwork = "TrickNameBack";
+        private const int RepeatArtworkWidth = 161;
+        private const int RepeatArtworkHeight = 57;
+        internal static readonly Rect RepeatButtonRect = new(38f, 280f, 96f, 30f);
+
+        private static readonly Vector2[] RepeatTextOutlineDirections =
+        {
+            new(-1f, -1f),
+            new(0f, -1f),
+            new(1f, -1f),
+            new(-1f, 0f),
+            new(1f, 0f),
+            new(-1f, 1f),
+            new(0f, 1f),
+            new(1f, 1f),
+        };
+
+        internal enum RepeatButtonVisualState
+        {
+            Normal,
+            Hover,
+            Focused,
+            Pressed,
+            Disabled,
+        }
+
+        private Texture2D _repeatButtonSourceTexture;
+        private readonly Texture2D[] _repeatButtonTextures = new Texture2D[5];
+        private GUIStyle _repeatButtonLabelStyle;
+
+        internal RepeatButtonVisualState LastRepeatButtonState
+        {
+            get; private set;
+        }
+
+        internal Texture2D LastRepeatButtonTexture
+        {
+            get; private set;
+        }
 
         private void DrawCommands()
         {
@@ -61,8 +99,365 @@ namespace Pal3.BattleEditor
             SpriteButton("control/lineup", new Rect(29, 417, 46, 46), tooltip: "阵 · 拖动角色换位");
             SpriteButton("control/ai", new Rect(29, 346, 46, 46), tooltip: "AI · 战斗策略");
             SpriteButton("control/protect", new Rect(100, 346, 46, 46), tooltip: "护 · 援护对象");
-            if (hasActor && actor.Side == BattleSide.Ally)
-                TextButton(RepeatButtonRect, RepeatButtonLabel, controlId: "repeat", tooltip: RepeatButtonTooltip, fontSize: 13);
+            if (_interaction.Touch && hasActor && actor.Side == BattleSide.Ally)
+            {
+                DrawRepeatButton(RepeatButtonRect, RepeatButtonLabel, controlId: "repeat", tooltip: RepeatButtonTooltip);
+            }
+        }
+
+        private void DrawRepeatButton(Rect rect, string text, string controlId, string tooltip)
+        {
+            RegisterControl(controlId, rect);
+            RepeatButtonVisualState state = ResolveRepeatButtonState(controlId, rect);
+            LastRepeatButtonState = state;
+
+            if (Event.current == null || Event.current.type == EventType.Repaint)
+            {
+                Rect drawRect = state == RepeatButtonVisualState.Pressed
+                    ? new Rect(rect.x, rect.y + 1f, rect.width, rect.height)
+                    : rect;
+                Texture2D source = SpriteTexture(RepeatButtonArtwork);
+                Texture2D styled = GetRepeatButtonTexture(source, state);
+                LastRepeatButtonTexture = styled ?? source;
+
+                Color previous = GUI.color;
+                try
+                {
+                    float pulse = state == RepeatButtonVisualState.Focused
+                        ? 0.84f + 0.16f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f)
+                        : 1f;
+                    if (styled != null)
+                    {
+                        GUI.color = previous * new Color(1f, 1f, 1f, pulse);
+                        GUI.DrawTexture(drawRect, styled, ScaleMode.StretchToFill, true);
+                    }
+                    else if (source != null)
+                    {
+                        Color fallbackTint = state switch
+                        {
+                            RepeatButtonVisualState.Hover => new Color(1f, 1f, 1f, 1f),
+                            RepeatButtonVisualState.Focused => new Color(1f, 0.92f, 0.65f, pulse),
+                            RepeatButtonVisualState.Pressed => new Color(0.62f, 0.78f, 0.92f, 1f),
+                            RepeatButtonVisualState.Disabled => new Color(0.65f, 0.70f, 0.76f, 0.48f),
+                            _ => new Color(0.84f, 0.94f, 1f, 0.96f),
+                        };
+                        GUI.color = previous * fallbackTint;
+                        GUI.DrawTextureWithTexCoords(
+                            drawRect,
+                            source,
+                            BattleHudCanvas.SpriteUv(source, new Vector2(RepeatArtworkWidth, RepeatArtworkHeight)),
+                            true);
+                    }
+
+                    DrawRepeatButtonLabel(drawRect, text, state, previous, pulse);
+                }
+                finally
+                {
+                    GUI.color = previous;
+                }
+            }
+
+            GUI.Label(rect, new GUIContent(string.Empty, tooltip), GUIStyle.none);
+        }
+
+        private RepeatButtonVisualState ResolveRepeatButtonState(string controlId, Rect rect)
+        {
+            bool enabled = controlId != null && IsRenderFocusEnabled(controlId) && _inputEnabled;
+            if (!enabled)
+            {
+                return RepeatButtonVisualState.Disabled;
+            }
+
+            if (!_navigationInput && IsControlPressed(controlId, rect))
+            {
+                return RepeatButtonVisualState.Pressed;
+            }
+
+            if (_navigationInput && string.Equals(controlId, _renderFocusedId, StringComparison.Ordinal))
+            {
+                return RepeatButtonVisualState.Focused;
+            }
+
+            if (!_navigationInput && rect.Contains(_pointer))
+            {
+                return RepeatButtonVisualState.Hover;
+            }
+
+            return RepeatButtonVisualState.Normal;
+        }
+
+        private bool IsControlPressed(string controlId, Rect rect)
+        {
+            if (!_presenter.CapturedPointerId.HasValue ||
+                !string.Equals(_presenter.PressedControlId, controlId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            Vector2 point = _lastPointer.HasValue
+                ? (_viewport.ToCanvas(_lastPointer.Value) - _pageOffset) / _pageScale
+                : _pointer;
+            if (rect.Contains(point))
+            {
+                return true;
+            }
+
+            if (!_touchPointer)
+            {
+                return false;
+            }
+
+            float padding = _interaction.HitPadding / Math.Max(0.001f, _viewport.Scale * _pageScale);
+            return RectangleDistanceSquared(rect, point) <= padding * padding;
+        }
+
+        private void DrawRepeatButtonLabel(Rect drawRect, string text, RepeatButtonVisualState state, Color baseColor, float pulse)
+        {
+            GUIStyle style = RepeatButtonLabelStyle();
+            Color outlineColor = state switch
+            {
+                RepeatButtonVisualState.Disabled => new Color(0.04f, 0.07f, 0.10f, 0.55f),
+                RepeatButtonVisualState.Focused => new Color(0.14f, 0.08f, 0.02f, 0.96f * pulse),
+                _ => new Color(0.02f, 0.05f, 0.10f, 0.95f),
+            };
+            Color textColor = state switch
+            {
+                RepeatButtonVisualState.Hover => new Color32(255, 252, 224, 255),
+                RepeatButtonVisualState.Focused => new Color(1f, 0.988f, 0.80f, pulse),
+                RepeatButtonVisualState.Pressed => new Color32(236, 224, 168, 255),
+                RepeatButtonVisualState.Disabled => new Color32(198, 208, 218, 195),
+                _ => new Color32(255, 255, 224, 255),
+            };
+
+            Vector2 offset = RepeatTextOutlineOffset();
+            GUI.color = baseColor * outlineColor;
+            for (int i = 0; i < RepeatTextOutlineDirections.Length; i++)
+            {
+                Vector2 direction = RepeatTextOutlineDirections[i];
+                GUI.Label(
+                    new Rect(
+                        drawRect.x + direction.x * offset.x,
+                        drawRect.y + direction.y * offset.y,
+                        drawRect.width,
+                        drawRect.height),
+                    text,
+                    style);
+            }
+
+            GUI.color = baseColor * textColor;
+            GUI.Label(drawRect, text, style);
+        }
+
+        private GUIStyle RepeatButtonLabelStyle()
+        {
+            if (_repeatButtonLabelStyle != null)
+            {
+                return _repeatButtonLabelStyle;
+            }
+
+            var style = new GUIStyle(BattleGui.Label)
+            {
+                font = BattleGui.GameFont ?? BattleGui.Label.font,
+                fontSize = 14,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                clipping = TextClipping.Overflow,
+                richText = false,
+                wordWrap = false,
+                padding = new RectOffset(),
+                margin = new RectOffset(),
+            };
+            foreach (GUIStyleState state in new[]
+            {
+                style.normal,
+                style.hover,
+                style.active,
+                style.focused,
+                style.onNormal,
+                style.onHover,
+                style.onActive,
+                style.onFocused,
+            })
+            {
+                state.textColor = Color.white;
+                state.background = null;
+            }
+
+            _repeatButtonLabelStyle = style;
+            return _repeatButtonLabelStyle;
+        }
+
+        private static Vector2 RepeatTextOutlineOffset()
+        {
+            Matrix4x4 matrix = GUI.matrix;
+            float scaleX = new Vector2(matrix.m00, matrix.m10).magnitude;
+            float scaleY = new Vector2(matrix.m01, matrix.m11).magnitude;
+            float offsetX = scaleX > 0.001f ? Mathf.Clamp(1.0f / scaleX, 0.6f, 1.0f) : 0.85f;
+            float offsetY = scaleY > 0.001f ? Mathf.Clamp(1.0f / scaleY, 0.6f, 1.0f) : 0.85f;
+            return new Vector2(offsetX, offsetY);
+        }
+
+        private Texture2D GetRepeatButtonTexture(Texture2D source, RepeatButtonVisualState state)
+        {
+            if (source == null || !source.isReadable ||
+                source.width < RepeatArtworkWidth || source.height < RepeatArtworkHeight)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(_repeatButtonSourceTexture, source))
+            {
+                ReleaseRepeatButtonTextures();
+                _repeatButtonSourceTexture = source;
+            }
+
+            int index = (int)state;
+            Texture2D cached = _repeatButtonTextures[index];
+            if (cached != null)
+            {
+                return cached;
+            }
+
+            Texture2D built = BuildRepeatButtonTexture(source, state);
+            _repeatButtonTextures[index] = built;
+            return built;
+        }
+
+        private static Texture2D BuildRepeatButtonTexture(Texture2D source, RepeatButtonVisualState state)
+        {
+            Color32[] sourcePixels = source.GetPixels32();
+            int sourceWidth = source.width;
+            var pixels = new Color32[RepeatArtworkWidth * RepeatArtworkHeight];
+
+            for (int y = 0; y < RepeatArtworkHeight; y++)
+            {
+                // TgaDecoder uploads bottom-up rows, so y = RepeatArtworkHeight - 1 is the top edge.
+                float vFromTop = 1f - y / (float)(RepeatArtworkHeight - 1);
+                float gloss = 1.16f - 0.28f * vFromTop;
+                int sourceRow = y * sourceWidth;
+                int targetRow = y * RepeatArtworkWidth;
+
+                for (int x = 0; x < RepeatArtworkWidth; x++)
+                {
+                    Color32 px = sourcePixels[sourceRow + x];
+                    if (px.a == 0)
+                    {
+                        pixels[targetRow + x] = new Color32(0, 0, 0, 0);
+                        continue;
+                    }
+
+                    byte maxChannel = Math.Max(px.r, Math.Max(px.g, px.b));
+                    float lum = (0.299f * px.r + 0.587f * px.g + 0.114f * px.b) / 255f;
+
+                    if (px.a >= 240 && maxChannel < 40)
+                    {
+                        pixels[targetRow + x] = state == RepeatButtonVisualState.Disabled
+                            ? new Color32(12, 20, 26, 150)
+                            : px;
+                        continue;
+                    }
+
+                    if (px.a >= 240)
+                    {
+                        pixels[targetRow + x] = state switch
+                        {
+                            RepeatButtonVisualState.Hover => new Color32(
+                                ClampByte(px.r * 0.60f + 115f),
+                                255,
+                                255,
+                                255),
+                            RepeatButtonVisualState.Focused => new Color32(
+                                ClampByte(px.r * 0.65f + 95f),
+                                255,
+                                255,
+                                255),
+                            RepeatButtonVisualState.Pressed => new Color32(
+                                ClampByte(px.r * 0.50f),
+                                ClampByte(px.g * 0.72f),
+                                ClampByte(px.b * 0.86f),
+                                255),
+                            RepeatButtonVisualState.Disabled => new Color32(
+                                ClampByte(lum * 165f),
+                                ClampByte(lum * 185f),
+                                ClampByte(lum * 195f),
+                                145),
+                            _ => new Color32(
+                                ClampByte(px.r * 0.60f + 90f),
+                                ClampByte(px.g * 0.94f + 35f),
+                                255,
+                                255),
+                        };
+                        continue;
+                    }
+
+                    float shade = Mathf.Clamp((lum / 0.24f) * 0.72f + 0.28f, 0.38f, 1.25f) * gloss;
+                    pixels[targetRow + x] = state switch
+                    {
+                        RepeatButtonVisualState.Hover => new Color32(
+                            ClampByte(46f * shade + 18f),
+                            ClampByte(148f * shade + 24f),
+                            ClampByte(228f * shade + 22f),
+                            Math.Max(px.a, (byte)236)),
+                        RepeatButtonVisualState.Focused => new Color32(
+                            ClampByte(222f * shade + 18f),
+                            ClampByte(154f * shade + 12f),
+                            ClampByte(44f * shade),
+                            Math.Max(px.a, (byte)236)),
+                        RepeatButtonVisualState.Pressed => new Color32(
+                            ClampByte(14f * shade),
+                            ClampByte(68f * shade),
+                            ClampByte(132f * shade),
+                            Math.Max(px.a, (byte)240)),
+                        RepeatButtonVisualState.Disabled => new Color32(
+                            ClampByte(54f * shade),
+                            ClampByte(76f * shade),
+                            ClampByte(92f * shade),
+                            128),
+                        _ => new Color32(
+                            ClampByte(46f * shade + 18f),
+                            ClampByte(148f * shade + 24f),
+                            ClampByte(228f * shade + 22f),
+                            Math.Max(px.a, (byte)224)),
+                    };
+                }
+            }
+
+            var texture = new Texture2D(RepeatArtworkWidth, RepeatArtworkHeight, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            return texture;
+        }
+
+        private static byte ClampByte(float value) => (byte)Mathf.Clamp(Mathf.RoundToInt(value), 0, 255);
+
+        private void ReleaseRepeatButtonTextures()
+        {
+            for (int i = 0; i < _repeatButtonTextures.Length; i++)
+            {
+                Texture2D texture = _repeatButtonTextures[i];
+                if (texture != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        UnityEngine.Object.Destroy(texture);
+                    }
+                    else
+                    {
+                        UnityEngine.Object.DestroyImmediate(texture);
+                    }
+
+                    _repeatButtonTextures[i] = null;
+                }
+            }
+
+            _repeatButtonSourceTexture = null;
+            LastRepeatButtonTexture = null;
+            _repeatButtonLabelStyle = null;
         }
 
         public static bool ElementWheelVisible(BattleSession combat, BattleHudPresenter presenter) => combat?.Definitions?.Variant == "PAL3A" && combat.NangongAbilitiesEnabled &&

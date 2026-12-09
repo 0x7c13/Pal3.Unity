@@ -101,6 +101,23 @@ namespace Pal3.Battle.Presentation
         private string _pressedControl;
         private int? _pressedTargetGeneration;
         private bool _allowToolAiEditing = true;
+        private bool _allowRepeatControl = true;
+
+        public bool AllowRepeatControl
+        {
+            get => _allowRepeatControl;
+            set
+            {
+                _allowRepeatControl = value;
+                if (!value)
+                {
+                    if (_pressedControl == "repeat")
+                        CancelPointer();
+                    if (_focusId == "repeat")
+                        _focusId = null;
+                }
+            }
+        }
 
         private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue && _session != null &&
             _session.MonsterGeneration(_pressedControl[7..]) != _pressedTargetGeneration.Value;
@@ -176,6 +193,8 @@ namespace Pal3.Battle.Presentation
 
         public int? CapturedPointerId => _pointerId;
 
+        public string PressedControlId => _pressedControl;
+
         // The control actually activated by the latest input. A cancelled or
         // stray release never produces activation feedback.
         public string ActivatedControl
@@ -189,7 +208,7 @@ namespace Pal3.Battle.Presentation
                 return Array.Empty<BattleHudFocus>();
             BattleHudStateStamp stamp = _session.CaptureHudStateStamp();
             var key = new FocusCacheKey(_session, stamp, Controller, Page, Category, _blockedMagicCategory,
-                FormationActor, _allowToolAiEditing, _action, _ability);
+                FormationActor, _allowToolAiEditing, _allowRepeatControl, _action, _ability);
             if (_focusCacheValid && _focusCacheKey.Equals(key))
                 return _focusCache;
             IReadOnlyList<BattleHudFocus> built = BuildFocusItems(stamp);
@@ -243,7 +262,7 @@ namespace Pal3.Battle.Presentation
                 };
                 if (actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
                     items.Add(new BattleHudFocus("sword", "魔剑技", Reason(BattleAction.Skill, sword.SkillId) == null, 0, 3));
-                if (actor.Side == BattleSide.Ally)
+                if (AllowRepeatControl && actor.Side == BattleSide.Ally)
                     items.Add(new BattleHudFocus("repeat", "重复上次", _session.CanRequestAiRepeat(Controller), 2, 3));
                 if (definitions?.Variant == "PAL3A" && actor.NativeIndex == 0)
                 {
@@ -666,7 +685,7 @@ namespace Pal3.Battle.Presentation
                 case "sword":
                     return ChooseAction(BattleAction.Skill, _session.MagicSwordAbilityId(Controller));
                 case "repeat":
-                    return RequestAi(true);
+                    return AllowRepeatControl && RequestAi(true);
                 default:
                     return false;
             }

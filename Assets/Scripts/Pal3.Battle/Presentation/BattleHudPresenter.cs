@@ -163,11 +163,12 @@ namespace Pal3.Battle.Presentation
             public readonly int BlockedMagicCategory;
             public readonly string FormationActor;
             public readonly bool AllowToolAiEditing;
+            public readonly bool AllowRepeatControl;
             public readonly BattleAction Action;
             public readonly int Ability;
 
             public FocusCacheKey(BattleSession session, BattleHudStateStamp stamp, string controller, BattleHudPage page,
-                int category, int blockedMagicCategory, string formationActor, bool allowToolAiEditing,
+                int category, int blockedMagicCategory, string formationActor, bool allowToolAiEditing, bool allowRepeatControl,
                 BattleAction action, int ability)
             {
                 Session = session;
@@ -178,6 +179,7 @@ namespace Pal3.Battle.Presentation
                 BlockedMagicCategory = blockedMagicCategory;
                 FormationActor = formationActor;
                 AllowToolAiEditing = allowToolAiEditing;
+                AllowRepeatControl = allowRepeatControl;
                 Action = action;
                 Ability = ability;
             }
@@ -188,6 +190,7 @@ namespace Pal3.Battle.Presentation
                 Category == other.Category &&
                 BlockedMagicCategory == other.BlockedMagicCategory &&
                 AllowToolAiEditing == other.AllowToolAiEditing &&
+                AllowRepeatControl == other.AllowRepeatControl &&
                 Action == other.Action &&
                 Ability == other.Ability &&
                 string.Equals(Controller, other.Controller, StringComparison.Ordinal) &&

@@ -91,6 +91,34 @@ namespace Pal3.BattleEditor.Tests
                 }
             }
 
+            public Color32[] ReadPixels(Rect viewportRect)
+            {
+                if (_gui.RenderTarget == null)
+                {
+                    return Array.Empty<Color32>();
+                }
+
+                Vector2 scale = new(_gui.RenderTarget.width / Size.x, _gui.RenderTarget.height / Size.y);
+                int readX = Mathf.Clamp(Mathf.RoundToInt(viewportRect.x * scale.x), 0, Math.Max(0, _gui.RenderTarget.width - 1));
+                int readWidth = Mathf.Clamp(Mathf.RoundToInt(viewportRect.width * scale.x), 1, _gui.RenderTarget.width - readX);
+                int readHeight = Mathf.Clamp(Mathf.RoundToInt(viewportRect.height * scale.y), 1, _gui.RenderTarget.height);
+                int readY = Mathf.Clamp(_gui.RenderTarget.height - Mathf.RoundToInt(viewportRect.yMax * scale.y), 0, _gui.RenderTarget.height - readHeight);
+                RenderTexture previous = RenderTexture.active;
+                var image = new Texture2D(readWidth, readHeight, TextureFormat.RGBA32, false);
+                try
+                {
+                    RenderTexture.active = _gui.RenderTarget;
+                    image.ReadPixels(new Rect(readX, readY, readWidth, readHeight), 0, 0);
+                    image.Apply();
+                    return image.GetPixels32();
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    UnityEngine.Object.DestroyImmediate(image);
+                }
+            }
+
             public void Dispose() => _gui.Dispose();
 
             private void Draw()
@@ -102,8 +130,12 @@ namespace Pal3.BattleEditor.Tests
                 Editor.Preview.View.SetViewportContext(Area);
                 View.SetInputFocus(InputFocus);
                 var viewport = new BattleHudViewport(Area, SafeInsets);
-                if (DrawWorld && Event.current.type == EventType.Repaint)
+                if (DrawWorld && Event.current.type == EventType.Repaint && Area.width >= 16f && Area.height >= 16f)
+                {
+                    View.BindBattle(Editor.Battle, Editor.Data, Editor.Preview, () => { }, actor => SelectedActor = actor);
+                    View.PreparePointers(Editor.Battle, Editor.Data, Editor.Preview);
                     Editor.Preview.View.Draw(Area, allowCameraInput: false);
+                }
                 else if (PixelOracle)
                     EditorGUI.DrawRect(Area, new Color(0, .65f, .2f));
                 Matrix4x4 matrix = GUI.matrix;
@@ -140,6 +172,49 @@ namespace Pal3.BattleEditor.Tests
             if (!Directory.Exists(root) && configured == null)
                 Assert.Ignore("Original local data unavailable.");
             return root;
+        }
+
+        private static void AssertPreparedPointers(
+            BattleHudView view,
+            BattleSession battle,
+            BattlePreview preview,
+            params string[] expectedActorIds)
+        {
+            Assert.That(view.TryGetPreparedPointerSeconds(battle, preview, out _), Is.True,
+                "World-rendered HUD capture must prepare pointers before the world draw so pointer and HP share the same clock.");
+            Assert.That(preview.View.Root, Is.Not.Null);
+
+            var expected = new HashSet<string>(expectedActorIds, StringComparer.Ordinal);
+            foreach (string actorId in expected)
+            {
+                Assert.That(view.TryGetPreparedPointerWorldPosition(actorId, out _), Is.True,
+                    $"Expected prepared 3D pointer world position for {actorId}.");
+                Transform pointer = preview.View.Root.transform.Find("Battle selection pointer " + actorId);
+                Assert.That(pointer, Is.Not.Null, $"Expected 3D pointer object for {actorId}.");
+                Renderer[] renderers = pointer.GetComponentsInChildren<Renderer>(true);
+                Assert.That(renderers.Length, Is.GreaterThan(0), $"Expected 3D pointer renderers for {actorId}.");
+                Assert.That(renderers.Any(renderer => renderer.enabled), Is.True,
+                    $"Expected at least one enabled 3D pointer renderer for {actorId}.");
+            }
+
+            const string prefix = "Battle selection pointer ";
+            foreach (Transform child in preview.View.Root.transform)
+            {
+                if (!child.name.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string actorId = child.name[prefix.Length..];
+                if (expected.Contains(actorId))
+                {
+                    continue;
+                }
+
+                Renderer[] renderers = child.GetComponentsInChildren<Renderer>(true);
+                Assert.That(renderers.All(renderer => !renderer.enabled), Is.True,
+                    $"Unexpected enabled 3D pointer renderer for non-selected actor {actorId}.");
+            }
         }
 
         [Test]
@@ -584,7 +659,7 @@ namespace Pal3.BattleEditor.Tests
                     .ToArray();
             }
 
-            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600) };
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), DrawWorld = true };
             var safeInsets = new Vector4(13, 9, 17, 11);
             var viewport = new BattleHudViewport(canvas.Area, safeInsets);
             var layout = new BattleHudLayout(BattleData.Variant);
@@ -626,6 +701,7 @@ namespace Pal3.BattleEditor.Tests
 
             Assert.That(ClickInspectSlot(sharedRect, pointerId: 101), Is.EqualTo(ally1Id),
                 "Reverse hit testing must select the top visible controller portrait at the overlapping slot.");
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, ally1Id);
             canvas.CaptureSequence("current-controller-800x600");
 
             // 2. Controller switch (ally1 -> ally2) at the exact same slot promotes ally2 and drops ally1 back to stable tier 0.
@@ -694,6 +770,7 @@ namespace Pal3.BattleEditor.Tests
 
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
             Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.Empty);
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview);
             painted = SequenceControls(canvas.View);
             Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
                 Is.EqualTo(new[] { ally2Id, enemy1Id, enemy2Id, ally1Id }),
@@ -752,9 +829,11 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
                 Is.EqualTo(new[] { ally1Id, enemy1Id }));
 
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, enemy1Id);
             canvas.CaptureSequence("selected-target-800x600");
             canvas.Area = new Rect(40, 70, 1280, 720);
             canvas.Paint();
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, enemy1Id);
             canvas.CaptureSequence("selected-target-1280x720");
 
             canvas.View.Release();
@@ -833,7 +912,8 @@ namespace Pal3.BattleEditor.Tests
             using var canvas = new Canvas(editor) { DrawWorld = true };
             string[] commandRingIds = { "attack", "skills", "magic", "items", "defend", "flee", "formation", "ai", "protection", "sword", "transform" };
 
-            // 1. Verify layout, non-overlap, and capture real AFTER screenshots for standard and wide viewports.
+            // 1. Verify layout, non-overlap, native artwork styling, prepared 3D pointer, and real AFTER screenshots.
+            Texture2D normalRepeatTexture = null;
             foreach ((Rect area, Vector4 insets, bool touch, string captureSuffix) in new[]
             {
                 (new Rect(40, 70, 800, 600), new Vector4(13, 9, 17, 11), true, "repeat-touch-800x600"),
@@ -849,6 +929,21 @@ namespace Pal3.BattleEditor.Tests
                 canvas.Paint();
                 Assert.That(canvas.Restored, Is.True);
                 Assert.That(canvas.BottomVisible, Is.True);
+                AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, ally1Id);
+                if (!touch)
+                {
+                    Assert.That(HitControls(canvas.View).Any(control => control.Id == "repeat"), Is.False,
+                        "Keyboard/mouse and gamepad layouts must omit the touch-only shortcut.");
+                    if (captureSuffix != null)
+                        canvas.Capture("F17", captureSuffix);
+                    continue;
+                }
+                Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Normal));
+                Assert.That(canvas.View.LastRepeatButtonTexture, Is.Not.Null);
+                Assert.That((canvas.View.LastRepeatButtonTexture.width, canvas.View.LastRepeatButtonTexture.height),
+                    Is.EqualTo((161, 57)),
+                    "Repeat button must render from the cropped native TrickNameBack plaque.");
+                normalRepeatTexture ??= canvas.View.LastRepeatButtonTexture;
 
                 var viewport = new BattleHudViewport(area, insets);
                 List<(string Id, Rect Rect)> controls = HitControls(canvas.View);
@@ -877,9 +972,67 @@ namespace Pal3.BattleEditor.Tests
                         $"Repeat button {repeatCanvas} must not overlap portrait card {cardIndex} ({card}).");
                 }
 
+                if (captureSuffix == "repeat-touch-800x600")
+                {
+                    Color32[] repeatPixels = canvas.ReadPixels(repeatViewport);
+                    if (repeatPixels.Length > 0)
+                    {
+                        int blueCyanPixels = repeatPixels.Count(px => px.b > px.r + 24 && px.b >= 110);
+                        Assert.That(blueCyanPixels / (double)repeatPixels.Length, Is.GreaterThan(0.25),
+                            "Rendered Repeat button pixels must reflect the native cyan/blue artwork rather than a flat gray Unity box.");
+                    }
+                }
+
                 if (captureSuffix != null)
                     canvas.Capture("F17", captureSuffix);
             }
+
+            // 1b. Verify distinct native visual states for hover, focus, pressed, and disabled without submitting.
+            canvas.Area = new Rect(40, 70, 800, 600);
+            canvas.SafeInsets = new Vector4(13, 9, 17, 11);
+            canvas.Touch = true;
+            canvas.DrawWorld = false;
+            canvas.Paint();
+            var stateViewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            Rect stateRepeatRect = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
+            Vector2 stateRepeatPoint = stateViewport.ToViewport(stateRepeatRect.center);
+
+            canvas.SendEvent(new Event { type = EventType.Layout, mousePosition = stateRepeatPoint });
+            canvas.SendEvent(new Event { type = EventType.Repaint, mousePosition = stateRepeatPoint });
+            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Hover));
+            Texture2D hoverRepeatTexture = canvas.View.LastRepeatButtonTexture;
+            Assert.That(hoverRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture));
+
+            canvas.View.TakeNavigationInput(editor.Battle);
+            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.True);
+            canvas.Paint();
+            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Focused));
+            Texture2D focusedRepeatTexture = canvas.View.LastRepeatButtonTexture;
+            Assert.That(focusedRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture).And.Not.SameAs(hoverRepeatTexture));
+
+            int inputsBeforeStateProbe = editor.Battle.RecordedInputCount;
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 99, stateRepeatPoint), Is.True);
+            canvas.Paint();
+            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Pressed));
+            Texture2D pressedRepeatTexture = canvas.View.LastRepeatButtonTexture;
+            Assert.That(pressedRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture).And.Not.SameAs(hoverRepeatTexture).And.Not.SameAs(focusedRepeatTexture));
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerCancel, 99, stateRepeatPoint), Is.True);
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeStateProbe));
+
+            canvas.Enabled = false;
+            canvas.Paint();
+            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Disabled));
+            Texture2D disabledRepeatTexture = canvas.View.LastRepeatButtonTexture;
+            Assert.That(disabledRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture));
+            canvas.Enabled = true;
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.True);
+            canvas.Touch = false;
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.FocusItems().Any(item => item.Id == "repeat"), Is.False);
+            Assert.That(canvas.View.Presenter.FocusedId, Is.Not.EqualTo("repeat"));
+            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.False);
+            canvas.Touch = true;
 
             // 2. Visibility gating: hidden on unrelated pages, automatic battle, and enemy turn.
             canvas.Area = new Rect(40, 70, 800, 600);
@@ -965,6 +1118,16 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.AiRepeat).Actor, Is.EqualTo(ally1Id));
             Assert.That((rKeyRepeatCommand.Actor, rKeyRepeatCommand.Action),
                 Is.EqualTo((touchRepeatCommand.Actor, touchRepeatCommand.Action)));
+
+            AdvanceUntilWaiting(ally1Id);
+            canvas.Touch = false;
+            canvas.Paint();
+            Assert.That(HitControls(canvas.View).Any(control => control.Id == "repeat"), Is.False);
+            canvas.View.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+            BattleInput gamepadRepeatCommand = editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            Assert.That((gamepadRepeatCommand.Actor, gamepadRepeatCommand.Action),
+                Is.EqualTo((touchRepeatCommand.Actor, touchRepeatCommand.Action)));
+            canvas.Touch = true;
 
             // 6. Controller switch between PointerDown and PointerUp cannot submit stale or new actor action.
             BattleScenario switchScenario = CreateScenario();
@@ -1201,6 +1364,7 @@ namespace Pal3.BattleEditor.Tests
                 "Reopening Items with the same saved focus ID must reset _scrollFocus and scroll the remembered row into view.");
             AssertRowVisiblyRegistered(canvas.View, targetItemControl,
                 "Remembered off-screen item row must be visibly drawn and hittable after reopening.");
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, ally1Id);
             canvas.Capture("F18", "items-restored-touch-800x600");
 
             // 2. Touch activate an Attack (Category 1) item without prior FocusNavigation -> Back -> Reopen restores Category 1 & that row.
@@ -1345,6 +1509,7 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f), "Cross-battle restored off-screen spell must scroll into view.");
             AssertRowVisiblyRegistered(canvas.View, targetMagicControl,
                 "Cross-battle restored Magic row must be visibly drawn and hittable.");
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, battle2Ally1Id);
             canvas.Capture("F18", "magic-restored-800x600");
 
             canvas.Touch = true;
@@ -1352,6 +1517,7 @@ namespace Pal3.BattleEditor.Tests
             canvas.Paint();
             AssertRowVisiblyRegistered(canvas.View, targetMagicControl,
                 "Cross-battle restored Magic row must remain visible in wide 1280x720 touch layout.");
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, battle2Ally1Id);
             canvas.Capture("F18", "magic-restored-1280x720");
 
             // Drain MP to 0 via session ChangeResource so HUD state stamp invalidates cleanly:
@@ -1389,6 +1555,7 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f), "Cross-battle restored off-screen skill must scroll into view.");
             AssertRowVisiblyRegistered(canvas.View, targetSkillControl,
                 "Cross-battle restored Skill row must be visibly drawn and hittable.");
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, battle2Ally1Id);
             canvas.Capture("F18", "skills-restored-800x600");
 
             canvas.View.Release();
