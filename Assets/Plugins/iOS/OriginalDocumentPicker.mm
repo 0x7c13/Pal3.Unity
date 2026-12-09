@@ -928,7 +928,8 @@ static BOOL PAL3StageGameDataFolder(PAL3OriginalDocumentRequest *request, NSURL 
             return NO;
         uint64_t copiedBytes = 0;
         NSError *fileError = nil;
-        if (!PAL3ReadGameDataFile(request, file, target, PAL3GameDataMaxFileBytes, &copiedBytes, &fileError))
+        uint64_t maximum = MIN(PAL3GameDataMaxFileBytes, PAL3GameDataMaxTotalBytes - total);
+        if (!PAL3ReadGameDataFile(request, file, target, maximum, &copiedBytes, &fileError))
         {
             *error = fileError;
             return NO;
