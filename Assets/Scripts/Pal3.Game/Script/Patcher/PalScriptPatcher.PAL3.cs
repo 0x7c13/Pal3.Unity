@@ -7,6 +7,7 @@
 
 namespace Pal3.Game.Script.Patcher
 {
+    using System;
     using System.Collections.Generic;
     using Constants;
     using Core.Command;
@@ -15,7 +16,10 @@ namespace Pal3.Game.Script.Patcher
 
     public sealed class PalScriptPatcher : IPalScriptPatcher
     {
-        public Dictionary<string, ICommand> PatchedCommands => new ()
+        public Dictionary<string, ICommand> PatchedCommands
+        {
+            get;
+        } = new()
         {
             {
                 $"{936}_{PalScriptType.Scene}_{1284}_韩用－小四_{56}_{typeof(DialogueRenderTextCommand)}",
@@ -34,6 +38,14 @@ namespace Pal3.Game.Script.Patcher
                                               "目前仍在進行完整流程和多平台驗收，歡迎回饋遇到的問題。" +
                                               "也歡迎加入Q群與作者聯絡或下載最新版：\\i252315306\\r，" +
                                               "您也可以在B站關注Up主\\i@柒才\\r獲取最新開發信息！另外，全平台都支持摇杆哦~")
+            },
+            {
+                $"{936}_{PalScriptType.Scene}_{1285}_小四_{80}_{typeof(DialogueRenderTextCommand)}",
+                new DialogueRenderTextCommand("小四：\\n看见没？\\i左上角\\r那东西叫作\\i“司南”\\r，只要点一下，就能看到地图，认清方向了。")
+            },
+            {
+                $"{936}_{PalScriptType.Scene}_{1318}_任从容_{828}_{typeof(DialogueRenderTextCommand)}",
+                new DialogueRenderTextCommand("任从容：\\n地图是行走江湖所必备的东西！有了它，你在野外迷了路也不要紧。看见没？左上角那东西叫“司南”，只要点一下，就能看到地图，认清方向了，这可是救人命的好东西。")
             },
             {
                 $"{936}_{PalScriptType.Scene}_{1005}_龙葵苏醒2_{3891}_{typeof(ActorPathToCommand)}",
@@ -68,6 +80,43 @@ namespace Pal3.Game.Script.Patcher
                 new ActorPathToCommand(4, 346, 137, 0)
             }
         };
+
+        public bool TryPatchCommandInScript(PalScriptType scriptType,
+            uint scriptId,
+            string scriptDescription,
+            long positionInScript,
+            int codepage,
+            ICommand command,
+            out ICommand fixedCommand,
+            string scriptFile = null)
+        {
+            string cmdHashKey = $"{codepage}_{scriptType}_{scriptId}_{scriptDescription}" +
+                                $"_{positionInScript}_{command.GetType()}";
+            if (PatchedCommands.TryGetValue(cmdHashKey, out ICommand patchedCommand))
+            {
+                fixedCommand = patchedCommand;
+                return true;
+            }
+
+            // Preserve Traditional Chinese phrasing/formatting for the two PAL3 q01 compass tutorial scripts
+            // without assuming unverified CP950 byte offsets.
+            if (codepage == 950 &&
+                scriptType == PalScriptType.Scene &&
+                (string.IsNullOrEmpty(scriptFile) || scriptFile.Equals("q01.sce", StringComparison.OrdinalIgnoreCase)) &&
+                ((scriptId == 1285 && scriptDescription == "小四") ||
+                 (scriptId == 1318 && scriptDescription == "任從容")) &&
+                command is DialogueRenderTextCommand dialogue &&
+                dialogue.DialogueText.Contains("司南", StringComparison.Ordinal) &&
+                dialogue.DialogueText.Contains("左下角", StringComparison.Ordinal))
+            {
+                fixedCommand = new DialogueRenderTextCommand(
+                    dialogue.DialogueText.Replace("左下角", "左上角", StringComparison.Ordinal));
+                return true;
+            }
+
+            fixedCommand = command;
+            return false;
+        }
     }
 }
 

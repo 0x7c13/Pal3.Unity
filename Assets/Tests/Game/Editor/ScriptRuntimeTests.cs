@@ -1073,6 +1073,96 @@ namespace Pal3.Game.Tests
             Assert.That(order, Is.EqualTo(new[] { 1, 2, 3 }));
         }
 
+#if PAL3
+        [Test]
+        public void Pal3CompassTutorialPatchUpdatesOnlyExactQ01TargetsAndPreservesFormatting()
+        {
+            var gbk = System.Text.Encoding.GetEncoding(936);
+            byte[] DialogueScriptAtOffset(int offset, string text) => Bytes(w =>
+            {
+                Assert.That(offset % 4, Is.EqualTo(0));
+                for (int i = 0; i < offset / 4; i++)
+                    Op(w, 18);
+                byte[] encoded = gbk.GetBytes(text);
+                Op(w, 62);
+                w.Write((ushort)(encoded.Length + 1));
+                w.Write(encoded);
+                w.Write((byte)0);
+            });
+
+            SceScriptBlock NamedBlock(uint id, string description, byte[] bytes) => new()
+            {
+                Id = id,
+                Description = description,
+                ScriptData = bytes,
+                UserVariables = Array.Empty<SceUserVarInfo>(),
+            };
+
+            const string originalXiaoSi = "小四：\\n看见没？\\i左下角\\r那东西叫作\\i“司南”\\r，只要点一下，就能看到地图，认清方向了。";
+            const string expectedXiaoSi = "小四：\\n看见没？\\i左上角\\r那东西叫作\\i“司南”\\r，只要点一下，就能看到地图，认清方向了。";
+            const string originalRen = "任从容：\\n地图是行走江湖所必备的东西！有了它，你在野外迷了路也不要紧。看见没？左下角那东西叫“司南”，只要点一下，就能看到地图，认清方向了，这可是救人命的好东西。";
+            const string expectedRen = "任从容：\\n地图是行走江湖所必备的东西！有了它，你在野外迷了路也不要紧。看见没？左上角那东西叫“司南”，只要点一下，就能看到地图，认清方向了，这可是救人命的好东西。";
+            const string originalTao = "陶维扬：\\n渡过西边渡口再向西就是九龙坡，那是好大一片森林，很容易迷路。\\n要是不熟路径，可以买个司南指路，但最好还是请熟悉道路的樵夫带路。";
+            const string unrelatedBottomLeft = "路人：\\n左下角有棵树。";
+
+            var patcher = new PalScriptPatcher();
+            var dispatched = new List<DialogueRenderTextCommand>();
+            var tutorialBlocks = new[]
+            {
+                NamedBlock(1285, "小四", DialogueScriptAtOffset(80, originalXiaoSi)),
+                NamedBlock(1318, "任从容", DialogueScriptAtOffset(828, originalRen)),
+                NamedBlock(1224, "陶维扬", DialogueScriptAtOffset(80, originalTao)),
+                NamedBlock(1284, "韩用－小四", DialogueScriptAtOffset(56, "原始欢迎词")),
+                NamedBlock(1999, "路人", DialogueScriptAtOffset(80, unrelatedBottomLeft))
+            };
+            _host = new Host(patcher, tutorialBlocks);
+            _host.BeforeDispatch = command =>
+            {
+                if (command is DialogueRenderTextCommand dialogue)
+                    dispatched.Add(dialogue);
+            };
+
+            Assert.That(_host.Manager.TryStartSceneScript(
+                new SceFile(Array.Empty<SceIndex>(), tutorialBlocks, 936), "小四", out _, "q01.sce"), Is.True);
+            _host.Manager.Update(0f);
+            foreach (uint scriptId in new uint[] { 1318, 1224, 1284, 1999 })
+            {
+                _host.Manager.AddScript(scriptId);
+                _host.Manager.Update(0f);
+            }
+
+            Assert.That(dispatched.Count, Is.EqualTo(5));
+            Assert.That(dispatched[0].DialogueText, Is.EqualTo(expectedXiaoSi));
+            Assert.That(dispatched[1].DialogueText, Is.EqualTo(expectedRen));
+            Assert.That(dispatched[2].DialogueText, Is.EqualTo(originalTao));
+            Assert.That(dispatched[3].DialogueText, Does.Contain("柒才").And.Not.Contain("左上角"));
+            Assert.That(dispatched[4].DialogueText, Is.EqualTo(unrelatedBottomLeft));
+
+            // Bounded CP950 support preserves Traditional wording/formatting without assuming unverified offsets,
+            // and never touches non-q01 scenes or unrelated dialogue.
+            var traditionalXiaoSi = new DialogueRenderTextCommand("小四：\\n看見沒？\\i左下角\\r那東西叫作\\i「司南」\\r，只要點一下，就能看到地圖，認清方向了。");
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1285, "小四", 84, 950,
+                traditionalXiaoSi, out ICommand patchedTraditional, "q01.sce"), Is.True);
+            Assert.That(((DialogueRenderTextCommand)patchedTraditional).DialogueText,
+                Is.EqualTo("小四：\\n看見沒？\\i左上角\\r那東西叫作\\i「司南」\\r，只要點一下，就能看到地圖，認清方向了。"));
+
+            var traditionalRen = new DialogueRenderTextCommand("任從容：\\n看見沒？左下角那東西叫「司南」。");
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1318, "任從容", 840, 950,
+                traditionalRen, out ICommand patchedTraditionalRen, "q01.sce"), Is.True);
+            Assert.That(((DialogueRenderTextCommand)patchedTraditionalRen).DialogueText,
+                Is.EqualTo("任從容：\\n看見沒？左上角那東西叫「司南」。"));
+
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1285, "小四", 84, 950,
+                traditionalXiaoSi, out ICommand wrongScene, "q02.sce"), Is.False);
+            Assert.That(wrongScene, Is.SameAs(traditionalXiaoSi));
+
+            var wrongOffset = new DialogueRenderTextCommand(originalXiaoSi);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1285, "小四", 84, 936,
+                wrongOffset, out ICommand unpatchedWrongOffset, "q01.sce"), Is.False);
+            Assert.That(unpatchedWrongOffset, Is.SameAs(wrongOffset));
+        }
+#endif
+
         private sealed class Host : IDisposable,
             ICommandExecutor<ScriptFinishedRunningNotification>,
             ICommandExecutor<ScriptFailedToRunNotification>
