@@ -243,6 +243,8 @@ namespace Pal3.Battle.Presentation
                 };
                 if (actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
                     items.Add(new BattleHudFocus("sword", "魔剑技", Reason(BattleAction.Skill, sword.SkillId) == null, 0, 3));
+                if (actor.Side == BattleSide.Ally)
+                    items.Add(new BattleHudFocus("repeat", "重复上次", _session.CanRequestAiRepeat(Controller), 2, 3));
                 if (definitions?.Variant == "PAL3A" && actor.NativeIndex == 0)
                 {
                     if (actor.ActorId == 101)
@@ -660,6 +662,8 @@ namespace Pal3.Battle.Presentation
                     return CommitFormation();
                 case "sword":
                     return ChooseAction(BattleAction.Skill, _session.MagicSwordAbilityId(Controller));
+                case "repeat":
+                    return RequestAi(true);
                 default:
                     return false;
             }

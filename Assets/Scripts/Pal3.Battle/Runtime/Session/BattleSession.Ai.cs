@@ -178,6 +178,12 @@ namespace Pal3.Battle
             return true;
         }
 
+        public bool CanRequestAiRepeat(string actorId) =>
+            Definitions != null && actorId != null && WaitingActor == actorId && _byId.TryGetValue(actorId, out Actor actor) &&
+            Status == BattleSessionStatus.Running && !_resolvingOutcome && ActiveFormationController == null &&
+            actor.Initial.Side == BattleSide.Ally && actor.Alive && !actor.Escaped && actor.Ready && actor.Run == null &&
+            ActionBodyIdle(actor) && !IsUncontrollable(actor);
+
         private bool CanRequestAiInput(string actorId, out Actor actor)
         {
             InitializeAi();

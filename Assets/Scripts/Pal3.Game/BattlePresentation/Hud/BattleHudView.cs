@@ -337,17 +337,26 @@ namespace Pal3.BattleEditor
             GUI.Label(rect, new GUIContent("", tooltip));
         }
 
-        private void TextButton(Rect rect, string text, string controlId)
+        private void TextButton(Rect rect, string text, string controlId, string tooltip = null, int fontSize = 0)
         {
             bool enabled = controlId != null && IsRenderFocusEnabled(controlId);
             RegisterControl(controlId, rect);
             Color previous = GUI.color;
             if (!enabled || !_inputEnabled)
                 GUI.color = new Color(1, 1, 1, .4f);
-            GUIStyle style = new GUIStyle(BattleGui.Button);
+            GUIStyle style = new GUIStyle(BattleGui.Button)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fixedWidth = 0f,
+                fixedHeight = 0f,
+            };
+            if (fontSize > 0)
+                style.fontSize = fontSize;
             if (_navigationInput && controlId == _renderFocusedId)
                 style.normal = style.onNormal;
-            GUI.Label(rect, text, style);
+            else if (!_navigationInput && enabled && _inputEnabled && rect.Contains(_pointer))
+                style.normal = style.hover;
+            GUI.Label(rect, tooltip == null ? new GUIContent(text) : new GUIContent(text, tooltip), style);
             GUI.color = previous;
         }
 

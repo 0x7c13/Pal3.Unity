@@ -1361,5 +1361,173 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Formation));
             Assert.That(session.ActiveFormationController, Is.EqualTo("A"));
         }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void RepeatControlMatchesKeyboardRepeatGuardsAndClearsStaleCaptureOnControllerSwitch(string variant)
+        {
+            static void AdvanceUntilWaiting(BattleSession battle, string targetActor)
+            {
+                for (int tick = 0; tick < 2000 && battle.WaitingActor != targetActor; tick++)
+                {
+                    if (battle.WaitingActor is { } other && other != targetActor)
+                    {
+                        Assert.That(battle.Submit(other, BattleAction.Defend), Is.True,
+                            $"Expected non-target waiting actor {other} to accept Defend while advancing to {targetActor}.");
+                    }
+
+                    battle.Step();
+                }
+
+                Assert.That(battle.WaitingActor, Is.EqualTo(targetActor));
+            }
+
+            // 1. Default focus and 8-direction command ring navigation remain unchanged, and
+            //    no-history activation of "repeat" matches R (fallback to normal attack).
+            var modal = new ModalEffects();
+            BattleSession pointerSession = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = 0,
+                ["E"] = 0
+            }, modal: modal);
+            BattleSession keyboardSession = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = 0,
+                ["E"] = 0
+            });
+
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(pointerSession);
+            Assert.That(presenter.Controller, Is.EqualTo("A"));
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(presenter.FocusedId, Is.EqualTo("attack"), "Default focus on Commands must remain attack.");
+
+            foreach (BattleHudDirection direction in Enum.GetValues(typeof(BattleHudDirection)))
+            {
+                Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: direction)), Is.True);
+                Assert.That(presenter.FocusedId, Is.Not.EqualTo("repeat"),
+                    $"Directional command ring navigation ({direction}) must not land on repeat.");
+            }
+
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Primary)), Is.True);
+            Assert.That(presenter.FocusedId, Is.EqualTo("attack"));
+
+            // Modal/cutscene suspends WaitingActor: repeat becomes disabled and rejects press/confirm.
+            modal.BlocksBattleTime = true;
+            presenter.Synchronize(pointerSession);
+            Assert.That(presenter.FocusItems().Single(item => item.Id == "repeat").Enabled, Is.False);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 1)), Is.False);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "repeat")), Is.False);
+            modal.BlocksBattleTime = false;
+            presenter.Synchronize(pointerSession);
+            Assert.That(presenter.FocusItems().Single(item => item.Id == "repeat").Enabled, Is.True);
+
+            // Unrelated pages must not expose "repeat".
+            foreach (BattleHudPage page in new[] { BattleHudPage.Skills, BattleHudPage.Magic, BattleHudPage.Items, BattleHudPage.Ai, BattleHudPage.Protection })
+            {
+                presenter.Open(page);
+                Assert.That(presenter.FocusItems().Any(item => item.Id == "repeat"), Is.False,
+                    $"Repeat control must not appear on page {page}.");
+                presenter.Back();
+            }
+
+            // Release outside or PointerCancel must never submit repeat.
+            int inputsBeforeCancel = pointerSession.RecordedInputCount;
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 2)), Is.True);
+            Assert.That(pointerSession.RecordedInputCount, Is.EqualTo(inputsBeforeCancel), "PointerDown alone must not submit repeat.");
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "attack", 2)), Is.False);
+            Assert.That(pointerSession.RecordedInputCount, Is.EqualTo(inputsBeforeCancel));
+
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 3)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: 3)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 3)), Is.False);
+            Assert.That(pointerSession.RecordedInputCount, Is.EqualTo(inputsBeforeCancel));
+
+            // No-history tap on "repeat" uses the exact same fallback as keyboard Repeat (R).
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 4)), Is.True);
+            Assert.That(pointerSession.RecordedInputCount, Is.EqualTo(inputsBeforeCancel));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 4)), Is.True);
+
+            var keyboardPresenter = new BattleHudPresenter();
+            keyboardPresenter.Synchronize(keyboardSession);
+            Assert.That(keyboardPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.Repeat)), Is.True);
+
+            BattleInput pointerFallbackRepeat = pointerSession.Inputs.Last(input => input.Kind == BattleInputKind.AiRepeat);
+            BattleInput pointerFallbackCmd = pointerSession.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            BattleInput keyFallbackRepeat = keyboardSession.Inputs.Last(input => input.Kind == BattleInputKind.AiRepeat);
+            BattleInput keyFallbackCmd = keyboardSession.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            Assert.That((pointerFallbackRepeat.Actor, pointerFallbackCmd.Actor, pointerFallbackCmd.Action, pointerFallbackCmd.Target),
+                Is.EqualTo((keyFallbackRepeat.Actor, keyFallbackCmd.Actor, keyFallbackCmd.Action, keyFallbackCmd.Target)));
+            Assert.That(pointerFallbackCmd.Action, Is.EqualTo(BattleAction.Attack));
+
+            // 2. Repeating a previous non-attack action (Defend) matches keyboard Repeat (R).
+            AdvanceUntilWaiting(pointerSession, "A");
+            AdvanceUntilWaiting(keyboardSession, "A");
+            Assert.That(pointerSession.Submit("A", BattleAction.Defend), Is.True);
+            Assert.That(keyboardSession.Submit("A", BattleAction.Defend), Is.True);
+            AdvanceUntilWaiting(pointerSession, "A");
+            AdvanceUntilWaiting(keyboardSession, "A");
+
+            presenter.Synchronize(pointerSession);
+            keyboardPresenter.Synchronize(keyboardSession);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 5)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 5)), Is.True);
+            Assert.That(keyboardPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.Repeat)), Is.True);
+
+            BattleInput pointerDefendRepeat = pointerSession.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            BattleInput keyDefendRepeat = keyboardSession.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            Assert.That((pointerDefendRepeat.Actor, pointerDefendRepeat.Action), Is.EqualTo(("A", BattleAction.Defend)));
+            Assert.That((pointerDefendRepeat.Actor, pointerDefendRepeat.Action), Is.EqualTo((keyDefendRepeat.Actor, keyDefendRepeat.Action)));
+
+            // 3. Switching controller between PointerDown and PointerUp cannot submit stale or new actor action.
+            BattleSession switchSession = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = BattleSession.FullGauge,
+                ["E"] = 0
+            });
+            var switchPresenter = new BattleHudPresenter();
+            switchPresenter.Synchronize(switchSession);
+            Assert.That(switchPresenter.Controller, Is.EqualTo("A"));
+            Assert.That(switchPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 9)), Is.True);
+            Assert.That(switchPresenter.CapturedPointerId, Is.EqualTo(9));
+
+            Assert.That(switchSession.Submit("A", BattleAction.Defend), Is.True);
+            Assert.That(switchSession.WaitingActor, Is.EqualTo("B"));
+            int inputsAfterSwitch = switchSession.RecordedInputCount;
+
+            // Even before Synchronize, releasing the old pointer must be rejected by WaitingActor guard.
+            Assert.That(switchPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 9)), Is.False);
+            Assert.That(switchPresenter.CapturedPointerId, Is.Null);
+            Assert.That(switchSession.RecordedInputCount, Is.EqualTo(inputsAfterSwitch));
+            Assert.That(switchSession.WaitingActor, Is.EqualTo("B"));
+
+            // Also verify with Synchronize occurring between PointerDown and PointerUp.
+            switchPresenter.Synchronize(switchSession);
+            Assert.That(switchPresenter.Controller, Is.EqualTo("B"));
+            Assert.That(switchPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 10)), Is.True);
+            Assert.That(switchSession.Submit("B", BattleAction.Defend), Is.True);
+            Assert.That(switchSession.WaitingActor, Is.Null);
+            int inputsAfterB = switchSession.RecordedInputCount;
+            switchPresenter.Synchronize(switchSession);
+            Assert.That(switchPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 10)), Is.False);
+            Assert.That(switchSession.RecordedInputCount, Is.EqualTo(inputsAfterB));
+
+            // 4. Enemy manual turn must never expose or accept the repeat control.
+            BattleSession enemyTurnSession = Session(Scenario(variant), new Dictionary<string, int>
+            {
+                ["A"] = 0,
+                ["B"] = 0,
+                ["E"] = BattleSession.FullGauge
+            });
+            var enemyPresenter = new BattleHudPresenter();
+            enemyPresenter.Synchronize(enemyTurnSession);
+            Assert.That(enemyPresenter.Controller, Is.EqualTo("E"));
+            Assert.That(enemyPresenter.FocusItems().Any(item => item.Id == "repeat"), Is.False);
+            Assert.That(enemyPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 11)), Is.False);
+            Assert.That(enemyPresenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "repeat")), Is.False);
+        }
     }
 }

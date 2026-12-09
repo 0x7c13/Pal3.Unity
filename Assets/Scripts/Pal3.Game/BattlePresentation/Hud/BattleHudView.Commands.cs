@@ -39,12 +39,17 @@ namespace Pal3.BattleEditor
             get; private set;
         }
 
+        private const string RepeatButtonLabel = "重复上次";
+        private const string RepeatButtonTooltip = "重复上次行动 (R)";
+        internal static readonly Rect RepeatButtonRect = new(42f, 280f, 96f, 30f);
+
         private void DrawCommands()
         {
             Sprite("control/back", new Rect(10, 225, 256, 256));
             // CCBControlWindow creates the sword before the ordinary controls;
             // the overlapping formation/item buttons retain their top layer.
-            if (!_layout.IsPal3A && _battle.TryGetHudActor(_presenter.Controller, out BattleHudActorInfo actor) &&
+            bool hasActor = _battle.TryGetHudActor(_presenter.Controller, out BattleHudActorInfo actor);
+            if (!_layout.IsPal3A && hasActor &&
                 actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
                 SpriteButton("control/mj", new Rect(0, 410, 84, 84), tooltip: "魔剑技", disabledImage: false);
             SpriteButton("control/attack", new Rect(63, 381, 46, 46), tooltip: "击 · 普通攻击");
@@ -56,6 +61,8 @@ namespace Pal3.BattleEditor
             SpriteButton("control/lineup", new Rect(29, 417, 46, 46), tooltip: "阵 · 拖动角色换位");
             SpriteButton("control/ai", new Rect(29, 346, 46, 46), tooltip: "AI · 战斗策略");
             SpriteButton("control/protect", new Rect(100, 346, 46, 46), tooltip: "护 · 援护对象");
+            if (hasActor && actor.Side == BattleSide.Ally)
+                TextButton(RepeatButtonRect, RepeatButtonLabel, controlId: "repeat", tooltip: RepeatButtonTooltip, fontSize: 13);
         }
 
         public static bool ElementWheelVisible(BattleSession combat, BattleHudPresenter presenter) => combat?.Definitions?.Variant == "PAL3A" && combat.NangongAbilitiesEnabled &&
