@@ -206,34 +206,68 @@ namespace Pal3.BattleEditor
         {
             float extraWidth = _viewport.CanvasSize.x - 800;
             Sprite("AttackSequen/Back", new Rect(_layout.AttackSequenceX + extraWidth, _layout.AttackSequenceY, 320, 32));
-            foreach (BattleActorSnapshot actor in actors)
+            IReadOnlyList<string> pointerActors = VisiblePointerActors(_battle);
+            string controllerId = _presenter.Controller;
+            for (int tier = 0; tier < 3; tier++)
             {
-                if (!actor.Alive || actor.Escaped)
-                    continue;
-                Vector2 point = _layout.AttackPortrait(actor);
-                point.x += extraWidth;
-                Rect rect = new(point.x, point.y, 64, 64);
-                string model = _preview.ActorModel(actor.Id);
-                if (model != null && !_sequenceSprites.TryGetValue(model, out _))
+                for (int i = 0; i < actors.Count; i++)
                 {
-                    string path = $"basedata.cpk\\ui\\combat\\attacksequen\\{model}.tga";
-                    _sequenceSprites[model] = _data.Resources.Find(path) != null ? "attacksequen/" + model : null;
+                    BattleActorSnapshot actor = actors[i];
+                    if (!actor.Alive || actor.Escaped)
+                        continue;
+
+                    bool isPointerActor = ContainsActorId(pointerActors, actor.Id);
+                    int actorTier = isPointerActor
+                        ? 2
+                        : string.Equals(actor.Id, controllerId, StringComparison.Ordinal)
+                            ? 1
+                            : 0;
+                    if (actorTier != tier)
+                        continue;
+
+                    DrawSequencePortrait(actor, extraWidth, isPointerActor);
                 }
-                Color previous = GUI.color;
-                if (VisiblePointerActors(_battle).Contains(actor.Id))
-                {
-                    float wave = Mathf.Sin((float)BattleGui.TimeSeconds * 16f);
-                    GUI.color *= actor.Side == BattleSide.Enemy ? new Color(1, (126 + wave * 125) / 255f, (126 + wave * 125) / 255f, 1) :
-                        new Color((200 + wave * 50) / 255f, (200 + wave * 50) / 255f, (200 + wave * 50) / 255f, 1);
-                }
-                if (model != null && _sequenceSprites[model] is { } sprite)
-                    Sprite(sprite, rect);
-                else
-                    GUI.Label(new Rect(point.x + 8, point.y + 9, 48, 28), ActorName(actor), Small);
-                GUI.color = previous;
-                GUI.Label(rect, new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}"));
-                RegisterControl("inspect:" + actor.Id, rect);
             }
+        }
+
+        private void DrawSequencePortrait(BattleActorSnapshot actor, float extraWidth, bool isPointerActor)
+        {
+            Vector2 point = _layout.AttackPortrait(actor);
+            point.x += extraWidth;
+            Rect rect = new(point.x, point.y, 64, 64);
+            string model = _preview.ActorModel(actor.Id);
+            if (model != null && !_sequenceSprites.TryGetValue(model, out _))
+            {
+                string path = $"basedata.cpk\\ui\\combat\\attacksequen\\{model}.tga";
+                _sequenceSprites[model] = _data.Resources.Find(path) != null ? "attacksequen/" + model : null;
+            }
+            Color previous = GUI.color;
+            if (isPointerActor)
+            {
+                float wave = Mathf.Sin((float)BattleGui.TimeSeconds * 16f);
+                GUI.color *= actor.Side == BattleSide.Enemy ? new Color(1, (126 + wave * 125) / 255f, (126 + wave * 125) / 255f, 1) :
+                    new Color((200 + wave * 50) / 255f, (200 + wave * 50) / 255f, (200 + wave * 50) / 255f, 1);
+            }
+            if (model != null && _sequenceSprites[model] is { } sprite)
+                Sprite(sprite, rect);
+            else
+                GUI.Label(new Rect(point.x + 8, point.y + 9, 48, 28), ActorName(actor), Small);
+            GUI.color = previous;
+            GUI.Label(rect, new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}"));
+            RegisterControl("inspect:" + actor.Id, rect);
+        }
+
+        private static bool ContainsActorId(IReadOnlyList<string> actorIds, string actorId)
+        {
+            if (actorIds == null)
+                return false;
+            for (int i = 0; i < actorIds.Count; i++)
+            {
+                if (string.Equals(actorIds[i], actorId, StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
         }
 
         internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false) =>

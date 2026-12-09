@@ -6,6 +6,8 @@
 namespace Pal3.BattleEditor.Tests
 {
     using System;
+    using System.Collections;
+    using System.Collections.Generic;
     using System.IO;
     using System.Linq;
     using System.Reflection;
@@ -36,6 +38,7 @@ namespace Pal3.BattleEditor.Tests
             public bool BottomVisible, Restored;
             public bool PixelOracle;
             public Rect Clip;
+            public string SelectedActor;
 
             public Canvas(BattleEditorSession editor)
             {
@@ -51,6 +54,30 @@ namespace Pal3.BattleEditor.Tests
             }
 
             public void SendEvent(Event input) => _gui.SendEvent(input, Size);
+
+            public void CaptureSequence(string suffix)
+            {
+                string folder = Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT");
+                if (string.IsNullOrEmpty(folder))
+                    return;
+
+                Assert.That(_gui.RenderTarget, Is.Not.Null, "Capture the actual GPU-rendered HUD.");
+                Directory.CreateDirectory(folder);
+                RenderTexture previous = RenderTexture.active;
+                var image = new Texture2D((int)Area.width, (int)Area.height, TextureFormat.RGBA32, false);
+                try
+                {
+                    RenderTexture.active = _gui.RenderTarget;
+                    image.ReadPixels(new Rect(Area.x, _gui.RenderTarget.height - Area.yMax, Area.width, Area.height), 0, 0);
+                    image.Apply();
+                    File.WriteAllBytes(Path.Combine(folder, $"{BattleData.Variant}-F16-{suffix}.png"), image.EncodeToPNG());
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    UnityEngine.Object.DestroyImmediate(image);
+                }
+            }
 
             public void Dispose() => _gui.Dispose();
 
@@ -68,7 +95,7 @@ namespace Pal3.BattleEditor.Tests
                 Matrix4x4 matrix = GUI.matrix;
                 Color color = GUI.color;
                 using (new EditorGUI.DisabledScope(!Enabled))
-                    View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, _ => { }, new Vector4(13, 9, 17, 11), interaction: new BattleHudInteractionProfile(Touch));
+                    View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, actor => SelectedActor = actor, new Vector4(13, 9, 17, 11), interaction: new BattleHudInteractionProfile(Touch));
                 Restored = GUI.matrix == matrix && GUI.color == color;
                 using (new BattleHudCanvas(viewport))
                 {
@@ -439,6 +466,273 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 52, tapPoint), Is.True);
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 52, tapPoint), Is.True);
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void SequencePortraitLayeringElevatesControllerAndSelectedTargetsWithoutMovingSlots()
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+
+#if PAL3
+            const int firstAllyActorId = 101;
+            const int secondAllyActorId = 104;
+#elif PAL3A
+            const int firstAllyActorId = 101;
+            const int secondAllyActorId = 102;
+#endif
+            int[] enemyIds = editor.Data.Database.CombatActorInfos.Values
+                .Where(info => BattleAnimationCatalog.IsBasicEnemy(editor.Data, (int)info.Id) &&
+                    !string.IsNullOrEmpty(info.ModelId) &&
+                    editor.Data.Resources.Find($"basedata.cpk\\ui\\combat\\attacksequen\\{info.ModelId}.tga") != null)
+                .OrderBy(info => info.Id)
+                .GroupBy(info => info.ModelId, StringComparer.OrdinalIgnoreCase)
+                .Select(group => (int)group.First().Id)
+                .Take(2)
+                .ToArray();
+            Assert.That(enemyIds.Length, Is.EqualTo(2), "Expected two distinct basic enemies with attacksequen portraits.");
+
+            var scenario = new BattleScenario
+            {
+                Variant = BattleData.Variant,
+                Scene = editor.Data.Scenes.First(),
+                DataFingerprint = editor.Data.Fingerprint,
+                Encounter = BattleEncounter.AllyAmbush,
+                Music = "NONE",
+            };
+            BattleParticipant ally1 = editor.Data.CreateTestParticipant(firstAllyActorId, BattleSide.Ally, BattleSlot.Water);
+            BattleParticipant ally2 = editor.Data.CreateTestParticipant(secondAllyActorId, BattleSide.Ally, BattleSlot.Fire);
+            BattleParticipant enemy1 = editor.Data.CreateParticipant(enemyIds[0], BattleSide.Enemy, BattleSlot.Water);
+            BattleParticipant enemy2 = editor.Data.CreateParticipant(enemyIds[1], BattleSide.Enemy, BattleSlot.Fire);
+            scenario.Participants.Add(ally1);
+            scenario.Participants.Add(ally2);
+            scenario.Participants.Add(enemy1);
+            scenario.Participants.Add(enemy2);
+
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            editor.Battle.SetAutomatic(BattleSide.Ally, false);
+            editor.Battle.SetAutomatic(BattleSide.Enemy, false);
+
+            string ally1Id = ally1.InstanceId;
+            string ally2Id = ally2.InstanceId;
+            string enemy1Id = enemy1.InstanceId;
+            string enemy2Id = enemy2.InstanceId;
+            Assert.That(editor.Battle.Actors.Select(actor => actor.Id).ToArray(),
+                Is.EqualTo(new[] { ally1Id, ally2Id, enemy1Id, enemy2Id }),
+                "Fixed actor list order must place allies before enemies so layering elevation is genuinely exercised.");
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var liveById = (IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(editor.Battle);
+            FieldInfo manualControllerField = typeof(BattleSession).GetField("_manualController", flags);
+            FieldInfo hitControlsField = typeof(BattleHudView).GetField("_hitControls", flags);
+            MethodInfo hitControlMethod = typeof(BattleHudView).GetMethod("HitControl", flags);
+            Assert.That(liveById, Is.Not.Null);
+            Assert.That(manualControllerField, Is.Not.Null);
+            Assert.That(hitControlsField, Is.Not.Null);
+            Assert.That(hitControlMethod, Is.Not.Null);
+
+            void SetTimelineState(string controllerId, Dictionary<string, int> gauges)
+            {
+                manualControllerField.SetValue(editor.Battle, null);
+                foreach (BattleActorSnapshot actor in editor.Battle.Actors)
+                {
+                    object live = liveById[actor.Id];
+                    bool isController = actor.Id == controllerId;
+                    live.GetType().GetField("Gauge", flags).SetValue(live, gauges[actor.Id]);
+                    live.GetType().GetField("CastGauge", flags).SetValue(live, 0);
+                    live.GetType().GetField("Ready", flags).SetValue(live, isController);
+                    live.GetType().GetField("Rounds", flags).SetValue(live, 0);
+                    live.GetType().GetField("ProcessedRounds", flags).SetValue(live, 0);
+                }
+
+                Assert.That(editor.Battle.WaitingActor, Is.EqualTo(controllerId));
+            }
+
+            (string ActorId, Rect Rect)[] SequenceControls(BattleHudView view)
+            {
+                var controls = (List<(string Id, Rect Rect)>)hitControlsField.GetValue(view);
+                return controls
+                    .Where(control => control.Id.StartsWith("inspect:", StringComparison.Ordinal) && control.Rect.y < 100f)
+                    .Select(control => (control.Id[8..], control.Rect))
+                    .ToArray();
+            }
+
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600) };
+            var safeInsets = new Vector4(13, 9, 17, 11);
+            var viewport = new BattleHudViewport(canvas.Area, safeInsets);
+            var layout = new BattleHudLayout(BattleData.Variant);
+            float extraWidth = viewport.CanvasSize.x - 800f;
+
+            string ClickInspectSlot(Rect slotRect, int pointerId)
+            {
+                canvas.SelectedActor = null;
+                Vector2 point = viewport.ToViewport(slotRect.center);
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, pointerId, point), Is.True);
+                canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, pointerId, point);
+                return canvas.SelectedActor;
+            }
+
+            // 1. All four actors share the exact same gauge slot: current controller (ally1, first in list) paints and hits on top.
+            var allSameSlot = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                [ally1Id] = BattleSession.FullGauge,
+                [ally2Id] = BattleSession.FullGauge,
+                [enemy1Id] = BattleSession.FullGauge,
+                [enemy2Id] = BattleSession.FullGauge,
+            };
+            SetTimelineState(ally1Id, allSameSlot);
+            canvas.Paint();
+
+            (string ActorId, Rect Rect)[] painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally2Id, enemy1Id, enemy2Id, ally1Id }),
+                "Current controller must paint above all unfocused portraits while preserving stable tier order.");
+
+            Vector2 expectedFullPoint = layout.AttackPortrait(BattleSession.FullGauge, 0, false);
+            expectedFullPoint.x += extraWidth;
+            Rect sharedRect = new(expectedFullPoint.x, expectedFullPoint.y, 64f, 64f);
+            foreach ((string ActorId, Rect Rect) entry in painted)
+            {
+                Assert.That(entry.Rect, Is.EqualTo(sharedRect),
+                    $"Layering must not alter AttackPortrait coordinates for {entry.ActorId}.");
+            }
+
+            Assert.That(ClickInspectSlot(sharedRect, pointerId: 101), Is.EqualTo(ally1Id),
+                "Reverse hit testing must select the top visible controller portrait at the overlapping slot.");
+            canvas.CaptureSequence("current-controller-800x600");
+
+            // 2. Controller switch (ally1 -> ally2) at the exact same slot promotes ally2 and drops ally1 back to stable tier 0.
+            SetTimelineState(ally2Id, allSameSlot);
+            canvas.Paint();
+
+            Assert.That(canvas.View.Presenter.Controller, Is.EqualTo(ally2Id));
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally1Id, enemy1Id, enemy2Id, ally2Id }),
+                "Switching controller must elevate the new controller and restore the former controller to stable unfocused order.");
+            Assert.That(ClickInspectSlot(sharedRect, pointerId: 102), Is.EqualTo(ally2Id));
+
+            // 3. Targets page: selected target paints on top AND current controller stays elevated above unfocused actors
+            //    even though VisiblePointerActors only contains the selected target(s).
+            canvas.View.TakeNavigationInput(editor.Battle);
+            Assert.That(canvas.View.Presenter.ChooseAction(BattleAction.Attack), Is.True);
+            Assert.That(canvas.View.Presenter.HoverTarget(enemy1Id), Is.True);
+            canvas.Paint();
+
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.EqualTo(new[] { enemy1Id }));
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally1Id, enemy2Id, ally2Id, enemy1Id }),
+                "On Targets page, selected target must paint on top and current controller must stay above unfocused actors.");
+            Assert.That(hitControlMethod.Invoke(canvas.View, new object[] { sharedRect.center, false, false, false }),
+                Is.EqualTo("inspect:" + enemy1Id),
+                "Reverse hit testing must resolve to the topmost selected target portrait.");
+
+            // 4. Changing target (enemy1 -> enemy2) swaps the top portrait while keeping controller elevated in tier 1.
+            Assert.That(canvas.View.Presenter.HoverTarget(enemy2Id), Is.True);
+            canvas.Paint();
+
+            Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.EqualTo(new[] { enemy2Id }));
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally1Id, enemy1Id, ally2Id, enemy2Id }),
+                "Changing selected target must put the new target on top and return the previous target to tier 0.");
+            Assert.That(hitControlMethod.Invoke(canvas.View, new object[] { sharedRect.center, false, false, false }),
+                Is.EqualTo("inspect:" + enemy2Id));
+
+            // 5. Multi-target OpponentAll preserves stable order among selected targets while keeping controller elevated.
+            SetTimelineState(ally1Id, allSameSlot);
+            canvas.View.TakeNavigationInput(editor.Battle);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Magic);
+            int aoeSkill = editor.Battle.Definitions.Skills.Values
+                .Where(ability => ability.IsMagic && ability.Range == BattleTargetRange.OpponentAll &&
+                    canvas.View.Presenter.Reason(BattleAction.Skill, ability.Id) == null)
+                .OrderBy(ability => ability.Id)
+                .Select(ability => ability.Id)
+                .First();
+            Assert.That(canvas.View.Presenter.ChooseAbility(aoeSkill), Is.True);
+            canvas.Paint();
+
+            Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.EqualTo(new[] { enemy1Id, enemy2Id }));
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally2Id, ally1Id, enemy1Id, enemy2Id }),
+                "Multi-target selection must keep unfocused lowest, controller middle, and selected targets on top in stable order.");
+
+            // 6. Targets page with mouse not hovering any actor (VisiblePointerActors empty): controller remains elevated.
+            Vector2 emptyCorner = canvas.Area.position + new Vector2(2f, 2f);
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 0, emptyCorner);
+            canvas.Paint();
+
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.Empty);
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally2Id, enemy1Id, enemy2Id, ally1Id }),
+                "Even when no world target is hovered on Targets page, the current controller must remain elevated.");
+
+            // 7. Non-overlapping distinct gauge slots keep exact unchanged AttackPortrait coordinates and independent hit boxes.
+            canvas.View.Presenter.Back();
+            canvas.View.Presenter.Back();
+            var distinctSlots = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                [ally1Id] = BattleSession.FullGauge,
+                [ally2Id] = BattleSession.FullGauge * 2 / 3,
+                [enemy1Id] = BattleSession.FullGauge / 3,
+                [enemy2Id] = 0,
+            };
+            SetTimelineState(ally1Id, distinctSlots);
+            canvas.Paint();
+
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally2Id, enemy1Id, enemy2Id, ally1Id }));
+            var rectByActor = painted.ToDictionary(entry => entry.ActorId, entry => entry.Rect, StringComparer.Ordinal);
+            foreach (BattleActorSnapshot actor in editor.Battle.Actors)
+            {
+                Vector2 expectedPoint = layout.AttackPortrait(actor);
+                expectedPoint.x += extraWidth;
+                Assert.That(rectByActor[actor.Id], Is.EqualTo(new Rect(expectedPoint.x, expectedPoint.y, 64f, 64f)),
+                    $"Non-overlapping portrait coordinates must remain unchanged for {actor.Id}.");
+            }
+
+            Assert.That(rectByActor.Values.Select(rect => rect.x).Distinct().Count(), Is.EqualTo(4));
+            Assert.That(ClickInspectSlot(rectByActor[enemy2Id], pointerId: 103), Is.EqualTo(enemy2Id));
+            Assert.That(ClickInspectSlot(rectByActor[ally1Id], pointerId: 104), Is.EqualTo(ally1Id));
+
+            // 8. Dead and escaped actors are omitted from timeline painting and hit registration.
+            object deadAllyLive = liveById[ally2Id];
+            deadAllyLive.GetType().GetField("Hp", flags).SetValue(deadAllyLive, 0);
+            deadAllyLive.GetType().GetField("Alive", flags).SetValue(deadAllyLive, false);
+            deadAllyLive.GetType().GetField("ModelAlive", flags).SetValue(deadAllyLive, false);
+            object escapedEnemyLive = liveById[enemy2Id];
+            escapedEnemyLive.GetType().GetField("Escaped", flags).SetValue(escapedEnemyLive, true);
+
+            SetTimelineState(ally1Id, allSameSlot);
+            canvas.Paint();
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { enemy1Id, ally1Id }),
+                "Dead and escaped actors must remain omitted from the battle timeline.");
+            Assert.That(ClickInspectSlot(sharedRect, pointerId: 105), Is.EqualTo(ally1Id));
+
+            canvas.View.TakeNavigationInput(editor.Battle);
+            Assert.That(canvas.View.Presenter.ChooseAction(BattleAction.Attack), Is.True);
+            Assert.That(canvas.View.Presenter.HoverTarget(enemy1Id), Is.True);
+            canvas.Paint();
+            painted = SequenceControls(canvas.View);
+            Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
+                Is.EqualTo(new[] { ally1Id, enemy1Id }));
+
+            canvas.CaptureSequence("selected-target-800x600");
+            canvas.Area = new Rect(40, 70, 1280, 720);
+            canvas.Paint();
+            canvas.CaptureSequence("selected-target-1280x720");
+
+            canvas.View.Release();
             LogAssert.NoUnexpectedReceived();
         }
     }
