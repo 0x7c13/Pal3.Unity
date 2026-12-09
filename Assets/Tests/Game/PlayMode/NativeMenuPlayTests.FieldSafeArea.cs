@@ -172,19 +172,20 @@ namespace Pal3.Game.Tests
                 controls.Update();
             }
 
-            void AssertFieldHudPlacementAndNoOverlap(Vector2Int expectedSize, Rect? explicitSafeArea = null)
+            void AssertFieldHudPlacementAndNoOverlap(Vector2Int expectedSize, Rect? explicitSafeArea = null,
+                bool expectModestTopInset = true)
             {
                 Rect safe = explicitSafeArea ?? (Screen.safeArea.width > 0f && Screen.safeArea.height > 0f
                     ? Screen.safeArea
                     : new Rect(0f, 0f, expectedSize.x, expectedSize.y));
                 Canvas.ForceUpdateCanvases();
+                info.Update(0f);
+                debug.ForceMeshUpdate();
                 if (explicitSafeArea.HasValue)
                     view.UpdateLayout(explicitSafeArea.Value);
                 else
                     view.UpdateLayout();
                 Canvas.ForceUpdateCanvases();
-                info.Update(0f);
-                debug.ForceMeshUpdate();
 
                 RectTransform menuRect = (RectTransform)view.MenuButton.transform;
                 Rect portraitRect = GetScreenRect(menuRect);
@@ -208,7 +209,15 @@ namespace Pal3.Game.Tests
                 Assert.That(effectsRect.Overlaps(portraitRect), Is.False,
                     $"Field effects HUD {effectsRect} must not overlap portrait/vitals {portraitRect}.");
 
-                if (!explicitSafeArea.HasValue && debug.enabled && !string.IsNullOrEmpty(debug.text))
+                float scale = menuRect.rect.height > 0f ? portraitRect.height / menuRect.rect.height : 1f;
+                float topGapLogical = (portraitRect.yMax - effectsRect.yMax) / scale;
+                if (expectModestTopInset)
+                {
+                    Assert.That(topGapLogical, Is.InRange(4f, 16f),
+                        $"Field effects HUD must align near portrait top with a modest inset at {expectedSize.x}x{expectedSize.y} (safe={safe}).");
+                }
+
+                if (debug.enabled && !string.IsNullOrEmpty(debug.text))
                 {
                     Rect debugRect = GetTextScreenRect(debug);
                     Assert.That(effectsRect.Overlaps(debugRect), Is.False,
@@ -329,18 +338,28 @@ namespace Pal3.Game.Tests
                         yield return CaptureClimbSceneFrame(size, $"F19-field-effects-active-{size.x}x{size.y}");
                     }
 
-                    // Asymmetric safe area checks across standard, ultra-wide, and portrait viewports.
+                    // Full-screen and asymmetric safe area checks across standard, ultra-wide, and portrait viewports.
                     foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(2532, 1170), new Vector2Int(1170, 2532) })
                     {
                         Action restoreSize = SetRenderSize(size);
                         try
                         {
                             yield return WaitForRenderSize(size);
+                            bool isPortrait = size.y > size.x;
+                            AssertFieldHudPlacementAndNoOverlap(size, expectModestTopInset: !isPortrait);
+                            if (isPortrait)
+                            {
+                                settings.IsDebugInfoEnabled = false;
+                                AssertFieldHudPlacementAndNoOverlap(size, expectModestTopInset: true);
+                                settings.IsDebugInfoEnabled = true;
+                            }
+
                             Rect asymmetricSafe = new(size.x * .07f, size.y * .03f, size.x * .90f, size.y * .91f);
-                            AssertFieldHudPlacementAndNoOverlap(size, asymmetricSafe);
+                            AssertFieldHudPlacementAndNoOverlap(size, asymmetricSafe, expectModestTopInset: true);
                         }
                         finally
                         {
+                            settings.IsDebugInfoEnabled = true;
                             restoreSize();
                             view.UpdateLayout();
                         }

@@ -7,6 +7,7 @@ namespace Pal3.Game.UI
 {
     using System;
     using Data;
+    using Engine.Services;
     using NativeMenus;
     using TMPro;
     using UnityEngine;
@@ -17,8 +18,8 @@ namespace Pal3.Game.UI
     internal sealed class FieldControlView : IDisposable
     {
         private const float FieldEffectsPortraitGap = 6f;
-        private const float FieldEffectsLandscapeTopOffset = 40f;
-        private const float FieldEffectsPortraitTopOffset = 50f;
+        private const float FieldEffectsTopOffset = 10f;
+        private const float FieldEffectsDiagnosticGap = 6f;
         private const float FieldEffectBadgeWidth = 104f;
         private const float FieldEffectBadgeHeight = 20f;
         private const float FieldEffectBadgeSpacing = 4f;
@@ -90,6 +91,8 @@ namespace Pal3.Game.UI
         private FieldEffects _displayedFieldEffects;
         private int _displayedFieldEffectSeconds = -1;
         private float _displayedFieldEffectAlpha = -1f;
+        private float _fieldEffectsTopOffset = float.NaN;
+        private InformationManager _informationManager;
 
         internal FloatingJoystick Joystick
         {
@@ -419,23 +422,63 @@ namespace Pal3.Game.UI
                 safe = new Rect(0, 0, Screen.width, Screen.height);
             Vector2 touchSize = ((RectTransform)_touchCanvas.transform).rect.size;
             Vector2 roleSize = ((RectTransform)_roleCanvas.transform).rect.size;
-            if (_screenSize == screenSize && _safeArea == safe && _touchSize == touchSize && _roleSize == roleSize)
-                return;
-            _screenSize = screenSize;
-            _safeArea = safe;
-            _touchSize = touchSize;
-            _roleSize = roleSize;
-            Joystick.Release();
-            InteractionArea.Cancel();
-            PlaceAtScreenPoint(_roleBackground.rectTransform, _roleCanvas,
-                new Vector2(safe.xMax, safe.yMax), new Vector2(-_roleBackground.rectTransform.rect.width / 2,
-                    -_roleBackground.rectTransform.rect.height / 2));
-            float effectsTopOffset = screenSize.y > screenSize.x
-                ? FieldEffectsPortraitTopOffset
-                : FieldEffectsLandscapeTopOffset;
-            PlaceAtScreenPoint(_fieldEffectsRoot, _roleCanvas,
-                new Vector2(safe.xMax, safe.yMax),
-                new Vector2(-_roleBackground.rectTransform.rect.width - FieldEffectsPortraitGap, -effectsTopOffset));
+            bool layoutChanged = _screenSize != screenSize || _safeArea != safe || _touchSize != touchSize || _roleSize != roleSize;
+            if (layoutChanged)
+            {
+                _screenSize = screenSize;
+                _safeArea = safe;
+                _touchSize = touchSize;
+                _roleSize = roleSize;
+                Joystick.Release();
+                InteractionArea.Cancel();
+                PlaceAtScreenPoint(_roleBackground.rectTransform, _roleCanvas,
+                    new Vector2(safe.xMax, safe.yMax), new Vector2(-_roleBackground.rectTransform.rect.width / 2,
+                        -_roleBackground.rectTransform.rect.height / 2));
+            }
+
+            float effectsTopOffset = ResolveFieldEffectsTopOffset(safe);
+            if (layoutChanged || !Mathf.Approximately(_fieldEffectsTopOffset, effectsTopOffset))
+            {
+                _fieldEffectsTopOffset = effectsTopOffset;
+                PlaceAtScreenPoint(_fieldEffectsRoot, _roleCanvas,
+                    new Vector2(safe.xMax, safe.yMax),
+                    new Vector2(-_roleBackground.rectTransform.rect.width - FieldEffectsPortraitGap, -effectsTopOffset));
+            }
+        }
+
+        private float ResolveFieldEffectsTopOffset(Rect safe)
+        {
+            if (!_fieldEffectsRoot.gameObject.activeSelf)
+                return FieldEffectsTopOffset;
+
+            _informationManager ??= ServiceLocator.GetExisting<InformationManager>();
+            if (_informationManager == null || !_informationManager.TryGetCompactDebugInfoScreenRect(out Rect debugScreen))
+                return FieldEffectsTopOffset;
+
+            var root = (RectTransform)_roleCanvas.transform;
+            if (root.rect.width <= 0f || root.rect.height <= 0f)
+                return FieldEffectsTopOffset;
+
+            UnityEngine.Camera camera = _roleCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _roleCanvas.worldCamera;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(safe.xMax, safe.yMax), camera, out Vector2 anchorLocal);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(debugScreen.xMin, debugScreen.yMin), camera, out Vector2 debugMinLocal);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(debugScreen.xMax, debugScreen.yMax), camera, out Vector2 debugMaxLocal);
+
+            float effectsRightLocal = anchorLocal.x - _roleBackground.rectTransform.rect.width - FieldEffectsPortraitGap;
+            float effectsLeftLocal = effectsRightLocal - FieldEffectBadgeWidth;
+            bool horizontalOverlap = effectsRightLocal > debugMinLocal.x - FieldEffectsDiagnosticGap &&
+                effectsLeftLocal < debugMaxLocal.x + FieldEffectsDiagnosticGap;
+            if (!horizontalOverlap)
+                return FieldEffectsTopOffset;
+
+            float effectsTopLocal = anchorLocal.y - FieldEffectsTopOffset;
+            float effectsHeight = Mathf.Max(FieldEffectBadgeHeight, _fieldEffectsRoot.sizeDelta.y);
+            float effectsBottomLocal = effectsTopLocal - effectsHeight;
+            float clearanceTopLocal = debugMinLocal.y - FieldEffectsDiagnosticGap;
+            if (effectsTopLocal > clearanceTopLocal && effectsBottomLocal < debugMaxLocal.y + FieldEffectsDiagnosticGap)
+                return Mathf.Max(FieldEffectsTopOffset, anchorLocal.y - clearanceTopLocal);
+
+            return FieldEffectsTopOffset;
         }
 
         private static void PlaceAtScreenPoint(RectTransform rect, Canvas canvas, Vector2 screen, Vector2 offset)
