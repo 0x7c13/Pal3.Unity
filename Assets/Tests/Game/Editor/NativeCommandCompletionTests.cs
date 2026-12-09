@@ -10,6 +10,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using System.Reflection;
     using System.IO;
+    using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -21,11 +22,14 @@ namespace Pal3.Game.Tests
     using GameSystems.Inventory;
     using GameSystems.Presentation;
     using GameSystems.Team;
+    using Newtonsoft.Json;
+    using Newtonsoft.Json.Linq;
     using NUnit.Framework;
     using Script;
 #if PAL3A
     using Scene.SceneObjects.Common;
 #endif
+    using UI;
     using UnityEngine;
 
     public sealed class NativeCommandCompletionTests
@@ -91,6 +95,120 @@ namespace Pal3.Game.Tests
             Assert.That(actors.HasFieldExperienceBoost, Is.False);
             actors.UpdateFieldExperienceBoost(PlayerProgressManager.FieldEffectsDuration - 1);
             Assert.That(actors.HasFieldEffect(effect), Is.False);
+        }
+
+        [Test]
+        public void FieldEffectsQueryTracksActivationSharedTimerRefreshLegacySaveAndReset()
+        {
+            static GameItemInfo FieldTreasure(int id) => new()
+            {
+                Id = (uint)id,
+                Type = ItemType.Treasure,
+                PlaceOfUseType = PlaceOfUseType.OutOfCombat,
+                TargetRangeType = TargetRangeType.FirstPartyAll,
+            };
+
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [6402] = FieldTreasure(6402),
+#if PAL3
+                [6403] = FieldTreasure(6403),
+#endif
+                [6404] = FieldTreasure(6404),
+                [PlayerProgressManager.LuringPowderItemId] = FieldTreasure(PlayerProgressManager.LuringPowderItemId),
+                [6406] = FieldTreasure(6406),
+            };
+            using var inventory = new InventoryManager(items);
+            using var actors = Actors(items, inventory);
+
+            Assert.That(actors.TryGetActiveFieldEffects(out var initialEffects, out float initialRemaining), Is.False);
+            Assert.That(initialEffects, Is.EqualTo(PlayerProgressManager.FieldEffects.None));
+            Assert.That(initialRemaining, Is.Zero);
+            Assert.That(actors.CaptureProgress(), Is.Empty, "Read-only HUD query must not allocate actor progress.");
+
+            Assert.That(inventory.TryAdd(6406, 1), Is.True);
+            Assert.That(inventory.TryAdd(PlayerProgressManager.LuringPowderItemId, 1), Is.True);
+#if PAL3
+            Assert.That(inventory.TryAdd(6403, 1), Is.True);
+#endif
+            Assert.That(actors.TryUseFieldItem(6406, null), Is.True);
+            Assert.That(actors.TryGetActiveFieldEffects(out var effects, out float remaining), Is.True);
+            Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
+            Assert.That(remaining, Is.EqualTo(PlayerProgressManager.FieldEffectsDuration));
+
+            actors.UpdateFieldExperienceBoost(25f);
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.True);
+            Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
+            Assert.That(remaining, Is.EqualTo(35f).Within(0.001f));
+
+            // Activating another field item ORs its flag and refreshes the single shared 60s timer.
+            Assert.That(actors.TryUseFieldItem(PlayerProgressManager.LuringPowderItemId, null), Is.True);
+#if PAL3
+            Assert.That(actors.TryUseFieldItem(6403, null), Is.True);
+            PlayerProgressManager.FieldEffects expectedCombined = PlayerProgressManager.FieldEffects.ExperienceBoost |
+                PlayerProgressManager.FieldEffects.LureMoreMonsters |
+                PlayerProgressManager.FieldEffects.RevealEnemyCount;
+#elif PAL3A
+            PlayerProgressManager.FieldEffects expectedCombined = PlayerProgressManager.FieldEffects.ExperienceBoost |
+                PlayerProgressManager.FieldEffects.LureMoreMonsters;
+#endif
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.True);
+            Assert.That(effects, Is.EqualTo(expectedCombined));
+            Assert.That(remaining, Is.EqualTo(PlayerProgressManager.FieldEffectsDuration));
+
+            actors.UpdateFieldExperienceBoost(18f);
+            var captured = actors.CaptureProgress();
+            JObject savedJson = JObject.Parse(JsonConvert.SerializeObject(captured[0]));
+            Assert.That((float)savedJson["FieldExperienceBoostRemaining"], Is.EqualTo(42f).Within(0.001f));
+            Assert.That((int)savedJson["ActiveFieldEffects"], Is.EqualTo((int)expectedCombined));
+
+            // Expire completely, then verify RestoreProgress brings back both flags and remaining seconds.
+            actors.UpdateFieldExperienceBoost(42f);
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.False);
+            Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.None));
+            Assert.That(remaining, Is.Zero);
+
+            actors.RestoreProgress(captured);
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.True);
+            Assert.That(effects, Is.EqualTo(expectedCombined));
+            Assert.That(remaining, Is.EqualTo(42f).Within(0.001f));
+
+            // Legacy saves with only FieldExperienceBoostRemaining > 0 still report ExperienceBoost.
+            var legacy = actors.CaptureProgress();
+            legacy[0].ActiveFieldEffects = PlayerProgressManager.FieldEffects.None;
+            legacy[0].FieldExperienceBoostRemaining = 19.5f;
+            actors.RestoreProgress(legacy);
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.True);
+            Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
+            Assert.That(remaining, Is.EqualTo(19.5f).Within(0.001f));
+
+            // Reset clears active field effects cleanly.
+            actors.Execute(new ResetGameStateCommand());
+            Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.False);
+            Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.None));
+            Assert.That(remaining, Is.Zero);
+        }
+
+        [Test]
+        public void FieldEffectHudAlphaFadesMonotonicallyAndClearsAtExpiry()
+        {
+            const float duration = PlayerProgressManager.FieldEffectsDuration;
+            float[] samples = { 60f, 45f, 30f, 15f, 5f, 1f, 0.05f, 0f };
+            float previous = float.PositiveInfinity;
+            foreach (float remaining in samples)
+            {
+                float alpha = FieldControlView.ComputeFieldEffectAlpha(remaining, duration);
+                Assert.That(alpha, Is.LessThan(previous),
+                    $"Alpha must strictly decrease as remaining time drops (remaining={remaining}).");
+                previous = alpha;
+            }
+
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(duration, duration), Is.EqualTo(1f).Within(0.0001f));
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(duration * 0.5f, duration), Is.InRange(0.2f, 0.9f));
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(0f, duration), Is.Zero);
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(-1f, duration), Is.Zero);
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(float.NaN, duration), Is.Zero);
+            Assert.That(FieldControlView.ComputeFieldEffectAlpha(10f, 0f), Is.Zero);
         }
 
 #if PAL3

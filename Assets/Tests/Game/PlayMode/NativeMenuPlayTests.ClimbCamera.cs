@@ -1010,6 +1010,8 @@ namespace Pal3.Game.Tests
             try
             {
                 yield return WaitForRenderSize(size);
+                Canvas.ForceUpdateCanvases();
+                ServiceLocator.GetExisting<TouchControlUIManager>()?.Update();
                 if (camera != null)
                 {
                     foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(
