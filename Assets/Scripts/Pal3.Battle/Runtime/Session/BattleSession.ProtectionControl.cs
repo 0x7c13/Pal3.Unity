@@ -23,6 +23,7 @@ namespace Pal3.Battle
                 return false;
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.SetProtection, Actor = controller, Target = target });
             Add(BattleEventKind.ProtectionChanged, controller, target, detail: target == null ? "protection cleared" : "protection selected");
+            MarkStateChanged();
             return true;
         }
     }

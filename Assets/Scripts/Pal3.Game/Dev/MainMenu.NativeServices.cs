@@ -889,6 +889,20 @@ namespace Pal3.Game.Dev
             bool hasItem = selectedItemId > 0 && _inventory.TryGetItemInfo(selectedItemId, out item);
             EquipmentSlot? slot = hasItem ? ResolveEquipmentSlot(item.Type) : null;
 
+            const float portraitLeftOffset = 20f;
+            const float portraitWidth = 74f;
+            const float infoLeftOffset = 100f;
+            const float rightPadding = 12f;
+            const float equipSlotIconWidth = 18f;
+            const float equipTagGap = 4f;
+
+            float portraitX = frame.x + portraitLeftOffset;
+            float infoX = frame.x + infoLeftOffset;
+            float infoRight = frame.xMax - rightPadding;
+            float infoWidth = Mathf.Max(0f, infoRight - infoX);
+            float equipTagX = infoX + equipSlotIconWidth + equipTagGap;
+            float equipTagWidth = Mathf.Max(0f, infoRight - equipTagX);
+
             float rowHeight = team.Length > 0 ? Mathf.Min(112f, (frame.height - 28f) / team.Length) : 112f;
             for (int i = 0; i < team.Length; i++)
             {
@@ -902,10 +916,12 @@ namespace Pal3.Game.Dev
 #elif PAL3A
                 string headPath = $@"ui\assistant\Communal\RoleHead{portrait}.tga";
 #endif
-                _nativeView.Picture(headPath, new Rect(frame.x + 10, y + 2, 74, Math.Min(96, rowHeight - 6)));
+                _nativeView.Picture(headPath, new Rect(portraitX, y + 2, portraitWidth, Math.Min(96, rowHeight - 6)));
 
-                _nativeView.Text("Role name " + i, _progress.GetName(actorId),
-                    new Rect(frame.x + 90, y + 6, 102, 22), 16, primaryText);
+                TextMeshProUGUI nameText = _nativeView.Text("Role name " + i, _progress.GetName(actorId),
+                    new Rect(infoX, y + 6, infoWidth, 22), 16, primaryText);
+                nameText.textWrappingMode = TextWrappingModes.NoWrap;
+                nameText.overflowMode = TextOverflowModes.Ellipsis;
 
                 if (slot.HasValue && hasItem)
                 {
@@ -914,15 +930,20 @@ namespace Pal3.Game.Dev
                     {
                         string slotIcon = ResolveEquipSlotArt(item.Type);
                         if (!string.IsNullOrEmpty(slotIcon))
-                            _nativeView.Picture(slotIcon, new Rect(frame.x + 90, y + 30, 18, 22));
-                        _nativeView.Text("Equip tag " + i, "可装备",
-                            new Rect(frame.x + 112, y + 32, 78, 20), 13, equipableText);
-                        RenderEquipDeltaArrows(actorId, slot.Value, selectedItemId, frame.x + 90, y + 58);
+                            _nativeView.Picture(slotIcon, new Rect(infoX, y + 30, equipSlotIconWidth, 22));
+                        TextMeshProUGUI equipTag = _nativeView.Text("Equip tag " + i, "可装备",
+                            new Rect(equipTagX, y + 32, equipTagWidth, 20), 13, equipableText);
+                        equipTag.textWrappingMode = TextWrappingModes.NoWrap;
+                        equipTag.overflowMode = TextOverflowModes.Ellipsis;
+                        RenderEquipDeltaArrows(actorId, slot.Value, selectedItemId,
+                            new Rect(infoX, y + 58, infoWidth, 48), primaryText);
                     }
                     else
                     {
-                        _nativeView.Text("Equip none " + i, "不可装备",
-                            new Rect(frame.x + 90, y + 34, 96, 20), 13, disabledText);
+                        TextMeshProUGUI equipNone = _nativeView.Text("Equip none " + i, "不可装备",
+                            new Rect(infoX, y + 34, infoWidth, 20), 13, disabledText);
+                        equipNone.textWrappingMode = TextWrappingModes.NoWrap;
+                        equipNone.overflowMode = TextOverflowModes.Ellipsis;
                     }
                 }
                 else
@@ -931,15 +952,19 @@ namespace Pal3.Game.Dev
                     int[] maximum = _progress.GetMaximumAttributes(actorId);
                     if (current != null && maximum != null && current.Length > 2 && maximum.Length > 2)
                     {
-                        _nativeView.Text("Role vitals " + i,
+                        TextMeshProUGUI vitals = _nativeView.Text("Role vitals " + i,
                             $"精 {current[0]}/{maximum[0]}\n神 {current[2]}/{maximum[2]}",
-                            new Rect(frame.x + 90, y + 32, 104, 46), 13, primaryText);
+                            new Rect(infoX, y + 32, infoWidth, 46), 13, primaryText);
+                        vitals.textWrappingMode = TextWrappingModes.NoWrap;
+                        vitals.enableAutoSizing = true;
+                        vitals.fontSizeMin = 10f;
+                        vitals.fontSizeMax = 13f;
                     }
                 }
             }
         }
 
-        private void RenderEquipDeltaArrows(int actorId, EquipmentSlot slot, int candidateItemId, float x, float y)
+        private void RenderEquipDeltaArrows(int actorId, EquipmentSlot slot, int candidateItemId, Rect bounds, Color textColor)
         {
             int equippedId = _progress.GetEquipment(actorId, slot);
             int[] deltas = ComputeNativeEquipmentDeltas(actorId, slot, equippedId, candidateItemId);
@@ -952,16 +977,30 @@ namespace Pal3.Game.Dev
                 (ActorAttributeType.Luck, "Y"),
             };
 
-            float cursorX = x;
+            int index = 0;
             foreach ((ActorAttributeType attr, string key) in checks)
             {
                 int delta = deltas[(int)attr];
                 if (delta == 0)
                     continue;
+                float cellWidth = bounds.width / 2;
+                float x = bounds.x + index % 2 * cellWidth;
+                float y = bounds.y + index / 2 * 24;
                 string arrowPath = $@"ui\assistant\Equip\{key}_{(delta > 0 ? "up" : "down")}.tga";
-                _nativeView.Picture(arrowPath, new Rect(cursorX, y, 22, 23));
-                cursorX += 24f;
+                _nativeView.Picture(arrowPath, new Rect(x, y, 20, 21));
+                TextMeshProUGUI value = _nativeView.Text($"Equip delta {actorId} {key}",
+                    delta > 0 ? $"+{delta}" : delta.ToString(),
+                    new Rect(x + 20, y, cellWidth - 20, 23), 13, textColor);
+                value.textWrappingMode = TextWrappingModes.NoWrap;
+                value.enableAutoSizing = true;
+                value.fontSizeMin = 9f;
+                value.fontSizeMax = 13f;
+                value.alignment = TextAlignmentOptions.MidlineLeft;
+                index++;
             }
+            if (index == 0)
+                _nativeView.Text($"Equip unchanged {actorId}", "武防速运不变",
+                    new Rect(bounds.x, bounds.y, bounds.width, 23), 13, textColor);
         }
 
         private static EquipmentSlot? ResolveEquipmentSlot(ItemType type) => type switch

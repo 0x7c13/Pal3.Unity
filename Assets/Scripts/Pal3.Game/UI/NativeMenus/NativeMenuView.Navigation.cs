@@ -36,7 +36,9 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
-        internal void Complete(Button preferred = null, bool selectInitial = true)
+        private bool _suppressControlReveal;
+
+        internal void Complete(Button preferred = null, bool selectInitial = true, bool revealInitial = true)
         {
             if (_disposed || Content == null)
             {
@@ -121,11 +123,13 @@ namespace Pal3.Game.UI.NativeMenus
                 : active.Count > 0 ? active[0].Selectable : null;
 
             _preferred = initial;
-            if (initial != null)
+            if (revealInitial && initial != null)
             {
                 ScrollRect scroll = FindOwningScrollRect(initial.transform);
                 if (scroll != null)
+                {
                     RevealInScroll(scroll, (RectTransform)initial.transform);
+                }
             }
 
             if (_events == null)
@@ -137,7 +141,30 @@ namespace Pal3.Game.UI.NativeMenus
 
             if (ShouldSelectInitial())
             {
-                _events.SetSelectedGameObject(initial != null ? initial.gameObject : null);
+                bool alreadySelected = initial != null && _events.currentSelectedGameObject == initial.gameObject;
+                bool suppressReveal = !revealInitial && IsPartiallyVisibleInOwningScroll(initial);
+                if (suppressReveal)
+                {
+                    _suppressControlReveal = true;
+                }
+
+                try
+                {
+                    _events.SetSelectedGameObject(initial != null ? initial.gameObject : null);
+                }
+                finally
+                {
+                    _suppressControlReveal = false;
+                }
+
+                if (!revealInitial && alreadySelected && !suppressReveal && initial != null)
+                {
+                    ScrollRect scroll = FindOwningScrollRect(initial.transform);
+                    if (scroll != null)
+                    {
+                        RevealInScroll(scroll, (RectTransform)initial.transform);
+                    }
+                }
             }
             else if (_events.currentSelectedGameObject != null &&
                 !IsValidOwnedSelection(_events.currentSelectedGameObject))
@@ -182,7 +209,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             // Never shift a scroll container during a pointer press; pointer down selects before click release.
-            if (eventData is PointerEventData)
+            if (eventData is PointerEventData || _suppressControlReveal)
             {
                 return;
             }
@@ -191,6 +218,44 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 RevealInScroll(control.ScrollContainer, (RectTransform)control.transform);
             }
+        }
+
+        private bool IsPartiallyVisibleInOwningScroll(Selectable selectable)
+        {
+            if (selectable == null)
+            {
+                return true;
+            }
+
+            ScrollRect scroll = FindOwningScrollRect(selectable.transform);
+            if (scroll == null)
+            {
+                return true;
+            }
+
+            return IsPartiallyVisibleInScroll(scroll, (RectTransform)selectable.transform);
+        }
+
+        internal static bool IsPartiallyVisibleInScroll(ScrollRect scrollRect, RectTransform target)
+        {
+            if (scrollRect == null || scrollRect.viewport == null || scrollRect.content == null || target == null)
+            {
+                return true;
+            }
+
+            float viewportHeight = GetRectSize(scrollRect.viewport).y;
+            float contentHeight = GetRectSize(scrollRect.content).y;
+            float maxScroll = Mathf.Max(0f, contentHeight - viewportHeight);
+            if (viewportHeight <= 0f || maxScroll <= 0.5f)
+            {
+                return true;
+            }
+
+            Rect itemRect = GetTopDownRectInAncestor(scrollRect.content, target);
+            float visibleTop = scrollRect.content.anchoredPosition.y;
+            float visibleBottom = visibleTop + viewportHeight;
+            float overlap = Mathf.Min(itemRect.yMax, visibleBottom) - Mathf.Max(itemRect.yMin, visibleTop);
+            return overlap > 0.5f;
         }
 
         internal static void RevealInScroll(ScrollRect scrollRect, RectTransform target)

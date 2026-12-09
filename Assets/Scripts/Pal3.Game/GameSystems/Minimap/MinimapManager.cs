@@ -17,6 +17,7 @@ namespace Pal3.Game.GameSystems.Minimap
     using Core.DataReader.Nav;
     using Core.Utilities;
     using Engine.Core.Abstraction;
+    using Engine.Core.Implementation;
     using Scene;
     using Scene.SceneObjects;
     using State;
@@ -515,8 +516,16 @@ namespace Pal3.Game.GameSystems.Minimap
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 _layerExploration[i] = _exploration.GetLayer(i, layer.Width, layer.Height, revealAll);
                 _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer, _layerExploration[i], LayerRank(i));
-                _miniMapSprites[i] = _miniMapTextures[i].CreateSprite(0, 0,
-                    MinimapTextureCreator.NativeSize, MinimapTextureCreator.NativeSize, .5f, .5f);
+                // Minimap exploration mutates alpha in place via Texture2D.Apply.
+                // Tight sprite meshes freeze alpha padding to the initially revealed pixels,
+                // clipping newly explored terrain outside the initial sprite bounds.
+                _miniMapSprites[i] = new UnitySprite(Sprite.Create(
+                    (Texture2D)_miniMapTextures[i].NativeObject,
+                    new Rect(0f, 0f, MinimapTextureCreator.NativeSize, MinimapTextureCreator.NativeSize),
+                    new Vector2(.5f, .5f),
+                    100f,
+                    0,
+                    SpriteMeshType.FullRect));
                 Image image = _miniMapImage;
                 if (i > 0)
                 {

@@ -135,6 +135,80 @@ namespace Pal3.Game.UI.NativeMenus
             return label;
         }
 
+        internal NativeMenuLoadingIndicator LoadingIndicator(
+            string name,
+            Rect bounds,
+            string initialMessage = null,
+            Transform parent = null)
+        {
+            RectTransform root = Rect(string.IsNullOrEmpty(name) ? "LoadingIndicator" : name, bounds, parent);
+
+            float spinnerSize = Mathf.Clamp(bounds.height - 10f, 18f, 26f);
+            float spinnerCenterX = 6f + spinnerSize * 0.5f;
+            float spinnerCenterY = bounds.height * 0.5f;
+
+            GameObject pivotGo = new("SpinnerPivot", typeof(RectTransform));
+            pivotGo.layer = root.gameObject.layer;
+            RectTransform pivot = (RectTransform)pivotGo.transform;
+            pivot.SetParent(root, false);
+            pivot.anchorMin = new Vector2(0f, 1f);
+            pivot.anchorMax = new Vector2(0f, 1f);
+            pivot.pivot = new Vector2(0.5f, 0.5f);
+            pivot.sizeDelta = new Vector2(spinnerSize, spinnerSize);
+            pivot.anchoredPosition = new Vector2(spinnerCenterX, -spinnerCenterY);
+
+            const int spokeCount = 8;
+            float radius = spinnerSize * 0.35f;
+            Vector2 spokeSize = new(Mathf.Max(2.5f, spinnerSize * 0.14f), Mathf.Max(5f, spinnerSize * 0.27f));
+            for (int i = 0; i < spokeCount; i++)
+            {
+                GameObject spokeGo = new("Spoke" + i, typeof(RectTransform));
+                spokeGo.layer = root.gameObject.layer;
+                RectTransform spokeRect = (RectTransform)spokeGo.transform;
+                spokeRect.SetParent(pivot, false);
+                spokeRect.anchorMin = new Vector2(0.5f, 0.5f);
+                spokeRect.anchorMax = new Vector2(0.5f, 0.5f);
+                spokeRect.pivot = new Vector2(0.5f, 0.5f);
+                spokeRect.sizeDelta = spokeSize;
+
+                float degrees = i * (360f / spokeCount);
+                float radians = degrees * Mathf.Deg2Rad;
+                spokeRect.anchoredPosition = new Vector2(-Mathf.Sin(radians) * radius, Mathf.Cos(radians) * radius);
+                spokeRect.localEulerAngles = new Vector3(0f, 0f, degrees);
+
+                Image spokeImage = spokeGo.AddComponent<Image>();
+                float alpha = Mathf.Lerp(1f, 0.18f, i / (float)(spokeCount - 1));
+                spokeImage.color = new Color(DefaultTextColor.r, DefaultTextColor.g, DefaultTextColor.b, alpha);
+                spokeImage.raycastTarget = false;
+            }
+
+            float textLeft = spinnerCenterX + spinnerSize * 0.5f + 10f;
+            float textWidth = Mathf.Max(0f, bounds.width - textLeft - 4f);
+            TextMeshProUGUI statusLabel = Text(
+                "Status",
+                initialMessage ?? string.Empty,
+                new Rect(textLeft, 0f, textWidth, bounds.height),
+                19,
+                DefaultTextColor,
+                root);
+            statusLabel.alignment = TextAlignmentOptions.MidlineLeft;
+            statusLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            statusLabel.overflowMode = TextOverflowModes.Truncate;
+
+            NativeMenuLoadingIndicator indicator = root.gameObject.AddComponent<NativeMenuLoadingIndicator>();
+            indicator.Initialize(pivot, statusLabel);
+            if (string.IsNullOrEmpty(initialMessage))
+            {
+                indicator.Hide();
+            }
+            else
+            {
+                indicator.Show(initialMessage);
+            }
+
+            return indicator;
+        }
+
         internal Button Button(
             string label,
             Rect bounds,
@@ -713,6 +787,10 @@ namespace Pal3.Game.UI.NativeMenus
             scrollRect.StopMovement();
             scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, nextY);
             scrollRect.verticalNormalizedPosition = 1f - nextY / maxScroll;
+            if (scrollRect.TryGetComponent(out NativeMenuAutoScroll autoScroll))
+            {
+                autoScroll.NotifyManualInteraction();
+            }
         }
 
         private void AttachControl(Selectable selectable, string label)
@@ -1047,6 +1125,76 @@ namespace Pal3.Game.UI.NativeMenus
         internal void RollbackToAcceptedValue()
         {
             base.SetValueWithoutNotify(AcceptedValue);
+        }
+    }
+
+    internal sealed class NativeMenuLoadingIndicator : MonoBehaviour
+    {
+        private const float DegreesPerSecond = 240f;
+
+        private RectTransform _spinnerPivot;
+        private TextMeshProUGUI _statusLabel;
+        private float _angle;
+
+        internal RectTransform SpinnerPivot => _spinnerPivot;
+
+        internal TextMeshProUGUI StatusLabel => _statusLabel;
+
+        internal float Angle => _angle;
+
+        internal bool IsShowing => gameObject.activeSelf;
+
+        internal void Initialize(RectTransform spinnerPivot, TextMeshProUGUI statusLabel)
+        {
+            _spinnerPivot = spinnerPivot;
+            _statusLabel = statusLabel;
+            ApplyRotation();
+        }
+
+        internal void Show(string message)
+        {
+            if (_statusLabel != null)
+            {
+                _statusLabel.text = message ?? string.Empty;
+            }
+
+            if (!gameObject.activeSelf)
+            {
+                gameObject.SetActive(true);
+            }
+        }
+
+        internal void Hide()
+        {
+            if (gameObject.activeSelf)
+            {
+                gameObject.SetActive(false);
+            }
+        }
+
+        private void Update()
+        {
+            if (_spinnerPivot == null)
+            {
+                return;
+            }
+
+            float delta = Time.unscaledDeltaTime;
+            if (delta <= 0f)
+            {
+                return;
+            }
+
+            _angle = (_angle + DegreesPerSecond * delta) % 360f;
+            ApplyRotation();
+        }
+
+        private void ApplyRotation()
+        {
+            if (_spinnerPivot != null)
+            {
+                _spinnerPivot.localEulerAngles = new Vector3(0f, 0f, -_angle);
+            }
         }
     }
 }

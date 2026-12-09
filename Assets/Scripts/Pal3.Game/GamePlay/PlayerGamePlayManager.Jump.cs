@@ -131,7 +131,7 @@ namespace Pal3.Game.GamePlay
             {
                 if (!HasSameOwner() || queuedSpecialGeneration != _specialActionGeneration)
                     yield break;
-                int specialGeneration = ++_specialActionGeneration;
+                int specialGeneration = AdvanceSpecialActionGeneration();
                 bool IsCurrentJump() => HasSameOwner() && specialGeneration == _specialActionGeneration;
                 _gameStateManager.TryGoToState(GameState.Cutscene);
                 if (!IsCurrentJump())

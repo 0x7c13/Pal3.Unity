@@ -6,6 +6,7 @@
 #if PAL3
 namespace Pal3.Game.Tests
 {
+    using System;
     using System.Collections;
     using System.Collections.Generic;
     using Actor;
@@ -14,12 +15,18 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.DataReader.Nav;
+    using Core.DataReader.Scn;
+    using Core.Primitives;
     using Dev;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
+    using Engine.Navigation;
+    using Engine.Services;
     using GameSystems.Inventory;
     using GameSystems.Special;
     using NUnit.Framework;
     using Scene;
+    using Script;
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
@@ -180,6 +187,179 @@ namespace Pal3.Game.Tests
             finally
             {
                 challenge.Restore(null);
+                Get<MainMenu>()?.HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StealthYn14ToYn15UpstairsTransitionAndReloadPreventSpuriousGuardTurnWhilePreservingDetection()
+        {
+            yield return BootAndEnter();
+
+            var scenes = Get<SceneManager>();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            var inventory = Get<InventoryManager>();
+            var challenge = Get<SceneChallengeManager>();
+            var saves = Get<SaveManager>();
+            Func<bool> previousPause = GameTimeProvider.Instance.PauseRequested;
+
+            try
+            {
+                foreach (int targetItem in new[] { 6308, 6309, 6310 })
+                {
+                    while (inventory.HaveItem(targetItem))
+                    {
+                        Pal3.Instance.Execute(new InventoryRemoveItemCommand(targetItem));
+                    }
+                }
+
+                // Enter Yong'an Pawnshop small warehouse 1F (next to Jingtian's room) in active stealth,
+                // then execute the real upstairs portal script 139 (yn14 -> yn15, tile 75,20).
+                GameScene yn14 = SceneStorageLoad("q01", "yn14");
+                List<(int Id, IGameEntity Entity)> yn14Guards = CollectActiveGuards(yn14);
+                MovePlayerFarFromGuards(yn14, yn14Guards);
+                challenge.Restore(null);
+                states.TryGoToState(GameState.Gameplay);
+                challenge.StartStealth();
+                Assert.That(challenge.Capture().Kind, Is.EqualTo(1));
+
+                Assert.That(scripts.AddScript(139), Is.True, "Expected q01 script 139 (yn14 -> yn15).");
+                yield return Wait(() =>
+                    scenes.GetCurrentScene() is { } current &&
+                    current.GetSceneInfo().Is("q01", "yn15") &&
+                    scripts.GetNumberOfRunningScripts() == 0,
+                    "real yn14 -> yn15 upstairs portal transition");
+
+                GameScene yn15 = scenes.GetCurrentScene();
+                IGameEntity playerEntity = yn15.GetActorGameEntity(0);
+                ActorMovementController playerMovement = playerEntity.GetComponent<ActorMovementController>();
+                Assert.That(playerMovement.GetTilePosition(), Is.EqualTo(new Vector2Int(75, 20)));
+                Assert.That(challenge.Capture().Kind, Is.EqualTo(1),
+                    "Transitioning upstairs from yn14 to yn15 must not fail stealth.");
+
+                GameActor guard11 = yn15.GetActor(11);
+                IGameEntity guard11Entity = yn15.GetActorGameEntity(11);
+                ActorController guard11Controller = guard11Entity.GetComponent<ActorController>();
+                ActorMovementController guard11Movement = guard11Entity.GetComponent<ActorMovementController>();
+                ScnNpcInfo guard11Info = guard11.Info;
+                Tilemap yn15Map = yn15.GetTilemap();
+                Vector3 guard11AuthoredPosition = new GameBoxVector3(
+                    guard11Info.GameBoxXPosition,
+                    guard11Info.GameBoxYPosition,
+                    guard11Info.GameBoxZPosition).ToUnityPosition();
+                if (yn15Map.TryGetTile(guard11AuthoredPosition, guard11Info.LayerIndex, out NavTile guardTile))
+                {
+                    guard11AuthoredPosition.y = guardTile.GameBoxYPosition.ToUnityYPosition();
+                }
+
+                Quaternion guard11AuthoredRotation = Quaternion.Euler(0f, -guard11Info.FacingDirection, 0f);
+
+                // Deterministically reproduce the 26ms-90ms scene-load hitch window that previously caused
+                // Guard 11 to normalize its 0.0031 GB wp[0] residual and sweep east across (75, 20).
+                GameTimeProvider.Instance.PauseRequested = () => true;
+                foreach (float hitchDelta in new[] { 0.0333f, 0.050f, 0.070f, 0.080f })
+                {
+                    guard11Movement.CancelMovement();
+                    guard11Entity.Transform.Position = guard11AuthoredPosition;
+                    guard11Entity.Transform.Rotation = guard11AuthoredRotation;
+                    Call(guard11Controller, "StartAuthoredPatrol");
+
+                    for (int frame = 0; frame < 6; frame++)
+                    {
+                        float dt = frame == 0 ? hitchDelta : 0.0167f;
+                        Call(guard11Movement, "OnUpdateGameEntity", dt);
+                        challenge.Update(dt);
+
+                        Assert.That(Vector3.Dot(guard11Entity.Transform.Forward.normalized, Vector3.forward),
+                            Is.GreaterThan(0.99f),
+                            $"Guard 11 must stay aimed along its north-south patrol (dt1={hitchDelta}, frame={frame}).");
+                        Assert.That(challenge.Capture().Kind, Is.EqualTo(1),
+                            $"Player at stair arrival (75,20) must not be caught (dt1={hitchDelta}, frame={frame}).");
+                        Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+                    }
+                }
+
+                // Team movement must first reach its exact center waypoint before following the next segment.
+                guard11Movement.CancelMovement();
+                guard11Entity.Transform.Position = guard11AuthoredPosition;
+                Vector3 teamCenter = guard11AuthoredPosition + new Vector3(0.02f, 0f, 0.01f);
+                typeof(ActorMovementController).GetField("_teamMovement", Members).SetValue(guard11Movement, true);
+                try
+                {
+                    guard11Movement.SetupPath(new[] { teamCenter, teamCenter + Vector3.forward },
+                        MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: false);
+                    var teamPath = (Engine.Navigation.Path)Field(guard11Movement, "_currentPath");
+                    Assert.That(teamPath.GetCurrentWayPoint(), Is.EqualTo(teamCenter),
+                        "Team paths retain their exact center-start point even inside ordinary NPC arrival tolerance.");
+                }
+                finally
+                {
+                    typeof(ActorMovementController).GetField("_teamMovement", Members).SetValue(guard11Movement, false);
+                    guard11Movement.CancelMovement();
+                }
+
+                // Guard 11 reversing 180 degrees at wp[0] after returning north must also not sweep east.
+                Vector3 wp0 = guard11Info.Path.GameBoxWaypoints[0].ToUnityPosition();
+                Vector3 wp1 = guard11Info.Path.GameBoxWaypoints[1].ToUnityPosition();
+                guard11Movement.CancelMovement();
+                guard11Entity.Transform.Position = new Vector3(wp0.x, guard11AuthoredPosition.y, wp0.z);
+                guard11Entity.Transform.Forward = -Vector3.forward;
+                guard11Movement.SetupPath(new[] { wp0, wp1 }, MovementMode.Walk,
+                    EndOfPathActionType.WaitAndReverse, ignoreObstacle: true);
+                for (int frame = 0; frame < 10; frame++)
+                {
+                    Call(guard11Movement, "OnUpdateGameEntity", 0.0167f);
+                    challenge.Update(0.0167f);
+                    Assert.That(Vector3.Dot(guard11Entity.Transform.Forward.normalized, Vector3.forward),
+                        Is.GreaterThan(0.99f),
+                        $"Guard 11 turnaround at wp[0] must align south without sweeping east (frame={frame}).");
+                    Assert.That(challenge.Capture().Kind, Is.EqualTo(1));
+                }
+
+                // Save and reload in yn15 at (75, 20) during active stealth, then step a 50ms hitch frame.
+                GameTimeProvider.Instance.PauseRequested = previousPause;
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 75, 20));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                states.TryGoToState(GameState.Gameplay);
+                Assert.That(saves.SaveGameStateToSlot(3), Is.True);
+                Assert.That(saves.TryLoadSlot(3, saves.GetSlotPreview(3).Revision, () => { }, out bool changed), Is.True);
+                Assert.That(changed, Is.False);
+                yield return Wait(() => !saves.IsRestoring, "reload active stealth save in q01/yn15");
+
+                GameScene reloadedYn15 = scenes.GetCurrentScene();
+                Assert.That(reloadedYn15.GetSceneInfo().Is("q01", "yn15"), Is.True);
+                Assert.That(challenge.Capture().Kind, Is.EqualTo(1));
+                Assert.That(reloadedYn15.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetTilePosition(),
+                    Is.EqualTo(new Vector2Int(75, 20)));
+
+                IGameEntity reloadedGuard11 = reloadedYn15.GetActorGameEntity(11);
+                ActorMovementController reloadedGuard11Movement = reloadedGuard11.GetComponent<ActorMovementController>();
+                GameTimeProvider.Instance.PauseRequested = () => true;
+                Call(reloadedGuard11Movement, "OnUpdateGameEntity", 0.050f);
+                challenge.Update(0.050f);
+                Assert.That(Vector3.Dot(reloadedGuard11.Transform.Forward.normalized, Vector3.forward),
+                    Is.GreaterThan(0.99f));
+                Assert.That(challenge.Capture().Kind, Is.EqualTo(1));
+
+                // Genuine same-floor line-of-sight detection in yn15 must still trigger stealth failure (1702).
+                reloadedGuard11Movement.CancelMovement();
+                reloadedGuard11.Transform.Position = guard11AuthoredPosition;
+                reloadedGuard11.Transform.Rotation = guard11AuthoredRotation;
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 48, 12));
+                challenge.Update(0.0167f);
+                Assert.That(challenge.Capture().Kind, Is.Zero,
+                    "Standing directly inside Guard 11's same-floor cone must still fail stealth.");
+                Assert.That(scripts.GetNumberOfRunningScripts(), Is.GreaterThan(0),
+                    "Genuine detection must queue stealth failure script 1702.");
+            }
+            finally
+            {
+                GameTimeProvider.Instance.PauseRequested = previousPause;
+                Call(scripts, "ClearScripts");
+                challenge.Execute(new ResetGameStateCommand());
                 Get<MainMenu>()?.HideMenu();
                 states.TryGoToState(GameState.Gameplay);
             }

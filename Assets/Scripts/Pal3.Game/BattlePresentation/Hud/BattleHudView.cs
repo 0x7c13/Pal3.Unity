@@ -35,6 +35,7 @@ namespace Pal3.BattleEditor
         private bool _hasInputFocus = true;
         private BattleHudPage _layoutPage;
         private int _layoutCategory;
+        private int _layoutMenuRevision;
         private string _scrollFocus;
 
         public BattleHudView() : this(simulateTouchWithMouse: true)
@@ -52,6 +53,7 @@ namespace Pal3.BattleEditor
         public void Release()
         {
             ReleaseNativeScrollbar();
+            ReleaseRepeatButtonTextures();
             CancelInput();
             ReleasePointers();
             ClearHitControls();
@@ -71,9 +73,13 @@ namespace Pal3.BattleEditor
             _selectActor = null;
             _renderFocus = Array.Empty<BattleHudFocus>();
             _renderFocusedId = _scrollFocus = null;
+            _layoutPage = default;
+            _layoutCategory = 0;
+            _layoutMenuRevision = 0;
             _gamepadPointingDirection = null;
             _inputEnabled = _navigationInput = false;
             _listScroll = Vector2.zero;
+            LastDrawnAbilityRowCount = 0;
         }
 
         public Vector2 GuiScreenOrigin
@@ -94,10 +100,13 @@ namespace Pal3.BattleEditor
             {
                 ReleaseNativeScrollbarControl();
                 ReleaseNativeScrollbar();
+                ReleaseRepeatButtonTextures();
                 ClearHitControls();
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
                 _sequenceSprites.Clear();
+                if (_preparedPointerBattle != combat || _preparedPointerPreview != preview)
+                    ClearPreparedPointerClock();
                 _layout = new BattleHudLayout(combat.Variant);
             }
             _battle = combat;
@@ -133,6 +142,7 @@ namespace Pal3.BattleEditor
                     ClearHitControls();
                 }
                 _interaction = interaction;
+                _presenter.AllowRepeatControl = interaction.Touch;
                 BindBattle(combat, data, preview, changed, select, repaint);
                 bool inputEnabled = combat.Status == BattleSessionStatus.Running && !combat.IsModalPresentation && GUI.enabled && _hasInputFocus;
                 if (_inputEnabled && !inputEnabled)
@@ -155,7 +165,8 @@ namespace Pal3.BattleEditor
                 HandleGuiInput(Event.current, content);
                 if (Event.current.type == EventType.Repaint)
                     ClearHitControls();
-                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category)
+                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category ||
+                    _layoutMenuRevision != _presenter.MenuViewRevision)
                 {
                     if (_layoutPage != _presenter.Page)
                     {
@@ -166,6 +177,7 @@ namespace Pal3.BattleEditor
                     ReleaseNativeScrollbarControl();
                     _layoutPage = _presenter.Page;
                     _layoutCategory = _presenter.Category;
+                    _layoutMenuRevision = _presenter.MenuViewRevision;
                     _listScroll = Vector2.zero;
                     _touchPanel = default;
                     _touchScrollLimit = 0;
@@ -263,6 +275,7 @@ namespace Pal3.BattleEditor
                 if (_presenter.Controller != null)
                     PlayMenuSound("wa003");
                 _listScroll = Vector2.zero;
+                _scrollFocus = null;
             }
             if (controllerChanged || previousPage != _presenter.Page || previousTarget != _presenter.Target ||
                 previousPointer != _presenter.CapturedPointerId)
@@ -305,13 +318,23 @@ namespace Pal3.BattleEditor
                 BattleHudCanvas.SpriteUv(texture, rect.size), true);
         }
 
+        private bool IsRenderFocusEnabled(string control)
+        {
+            if (control == null)
+                return true;
+            for (int i = 0; i < _renderFocus.Count; i++)
+                if (_renderFocus[i].Enabled && string.Equals(_renderFocus[i].Id, control, StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+
         // Controls only draw and publish their visible hit rectangles. The
         // input dispatcher is the sole path into the shared presenter.
         private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true)
         {
             bool hover = rect.Contains(_pointer);
             string control = ControlId(name);
-            bool enabled = control == null || _renderFocus.Any(item => item.Id == control && item.Enabled);
+            bool enabled = IsRenderFocusEnabled(control);
             RegisterControl(control, rect, SpriteTexture(name + "0"));
             int frame = !enabled && disabledImage ? 3 : selected || hover || control == _renderFocusedId ? 1 : 0;
             Color before = GUI.color;
@@ -324,17 +347,26 @@ namespace Pal3.BattleEditor
             GUI.Label(rect, new GUIContent("", tooltip));
         }
 
-        private void TextButton(Rect rect, string text, string controlId)
+        private void TextButton(Rect rect, string text, string controlId, string tooltip = null, int fontSize = 0)
         {
-            bool enabled = _renderFocus.Any(item => item.Id == controlId && item.Enabled);
+            bool enabled = controlId != null && IsRenderFocusEnabled(controlId);
             RegisterControl(controlId, rect);
             Color previous = GUI.color;
             if (!enabled || !_inputEnabled)
                 GUI.color = new Color(1, 1, 1, .4f);
-            GUIStyle style = new GUIStyle(BattleGui.Button);
+            GUIStyle style = new GUIStyle(BattleGui.Button)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fixedWidth = 0f,
+                fixedHeight = 0f,
+            };
+            if (fontSize > 0)
+                style.fontSize = fontSize;
             if (_navigationInput && controlId == _renderFocusedId)
                 style.normal = style.onNormal;
-            GUI.Label(rect, text, style);
+            else if (!_navigationInput && enabled && _inputEnabled && rect.Contains(_pointer))
+                style.normal = style.hover;
+            GUI.Label(rect, tooltip == null ? new GUIContent(text) : new GUIContent(text, tooltip), style);
             GUI.color = previous;
         }
 

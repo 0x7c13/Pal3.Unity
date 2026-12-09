@@ -16,17 +16,37 @@ namespace Pal3.Battle
             if (command.Actor == null || !_byId.TryGetValue(command.Actor, out Actor actor))
                 return Array.Empty<BattleCostEstimate>();
             BattleAbilityDefinition ability = Ability(command);
-            if (ability == null || ability.IsItem)
+            if (ability == null || ability.IsItem || ability.Costs.Count == 0)
                 return Array.Empty<BattleCostEstimate>();
-            return Array.AsReadOnly(ability.Costs.Select(cost =>
+            var estimates = new BattleCostEstimate[ability.Costs.Count];
+            for (int i = 0; i < ability.Costs.Count; i++)
+                estimates[i] = EvaluateCost(actor, ability, ability.Costs[i]);
+            return Array.AsReadOnly(estimates);
+        }
+
+        private BattleCostEstimate EvaluateCost(Actor actor, BattleAbilityDefinition ability, BattleCost cost)
+        {
+            int amount = CostAmount(actor, ability, cost);
+            int required = cost.Resource is 1 or 2 ? (cost.Resource == (ability.IsMagic ? 2 : 1) ? amount : 0) : amount;
+            required = SpecialRequiredCost(ability, cost, required);
+            int saving = cost.Resource == 1 ? EquipmentSavingBonus(actor, mpSaving: false) : cost.Resource == 2 ? EquipmentSavingBonus(actor, mpSaving: true) : 0;
+            int payable = -BattleEffectRules.ReduceResourceLoss(-amount, saving);
+            return new BattleCostEstimate(cost.Resource, required, payable, ResourceValue(actor, cost.Resource));
+        }
+
+        private static int EquipmentSavingBonus(Actor actor, bool mpSaving)
+        {
+            IReadOnlyList<BattleEquipmentDefinition> equipment = actor.Definition?.Equipment;
+            if (equipment == null)
+                return 0;
+            int total = 0;
+            for (int i = 0; i < equipment.Count; i++)
             {
-                int amount = CostAmount(actor, ability, cost);
-                int required = cost.Resource is 1 or 2 ? (cost.Resource == (ability.IsMagic ? 2 : 1) ? amount : 0) : amount;
-                required = SpecialRequiredCost(ability, cost, required);
-                int saving = cost.Resource == 1 ? EquipmentBonus(actor, item => item.SpSaving) : cost.Resource == 2 ? EquipmentBonus(actor, item => item.MpSaving) : 0;
-                int payable = -BattleEffectRules.ReduceResourceLoss(-amount, saving);
-                return new BattleCostEstimate(cost.Resource, required, payable, ResourceValue(actor, cost.Resource));
-            }).ToArray());
+                BattleEquipmentDefinition item = equipment[i];
+                if (item.Slot != 0)
+                    total += mpSaving ? item.MpSaving : item.SpSaving;
+            }
+            return total;
         }
 
         private int CostAmount(Actor actor, BattleAbilityDefinition ability, BattleCost cost)
@@ -360,6 +380,7 @@ namespace Pal3.Battle
             else
                 throw new NotSupportedException("Unsupported resource " + resource);
             int actual = ResourceValue(actor, resource) - before;
+            MarkStateChanged();
             AddResource(source, actor, actionId, resource, before, ResourceValue(actor, resource), requested, reason);
             // Only a successfully registered displayed GP/MP number clamps the native return value.
             bool displayed = resource is 1 or 2 && requested != 0 && showNumber && QueueNumber(actor, resource, actual, 2.5f, false);
@@ -391,6 +412,7 @@ namespace Pal3.Battle
             int actual = target.Hp - before;
             if (target.Hp > 0)
                 target.Reviving = false;
+            MarkStateChanged();
             _events.Add(new BattleEvent
             {
                 Tick = Tick,
@@ -538,6 +560,7 @@ namespace Pal3.Battle
                     target.Ready = false;
                 }
             }
+            MarkStateChanged();
             return true;
         }
 
@@ -555,6 +578,7 @@ namespace Pal3.Battle
                 _inventoryOrder.Add(itemId);
             else if (before > 0 && after == 0)
                 _inventoryOrder.Remove(itemId);
+            MarkStateChanged();
             int actual = after - before;
             _events.Add(new BattleEvent
             {

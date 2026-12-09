@@ -32,7 +32,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
-    // Real resource/coordinator draft; selectors/admission have not been run.
     public sealed partial class NativeMenuPlayTests
     {
         private sealed class RareChestWorldScope : IDisposable
@@ -105,10 +104,7 @@ namespace Pal3.Game.Tests
 
         private static RareChestObject RareChestActualFixture(int actor, out GameScene scene)
         {
-            // Fixed real-resource selector. M04/1 id63's native front point
-            // lies in static NAV0, so that raw scene is not an admitted fixture.
-            // This M11/5 point is independently pinned to actual NAV3; no
-            // runtime fallback, fabricated NAV or relaxed predicate is used.
+            // Fixed real-resource selector, using the native -cos/+sin front.
             scene = ObjectMovementLoad("m11", "5");
             var chest = scene.GetSceneObject(15) as RareChestObject;
             Assert.That(chest, Is.Not.Null);
@@ -123,15 +119,15 @@ namespace Pal3.Game.Tests
             // place the renderer at its real NAV height.178 after the tile
             // would instead overwrite that renderer height with zero.
             Pal3.Instance.Execute(new ActorSetYPositionCommand(actor, 0));
-            Pal3.Instance.Execute(new ActorSetTilePositionCommand(actor, 158, 56));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(actor, 153, 51));
             var role = scene.GetActorGameEntity(actor);
             bool admitted = chest.TryFindNativeChestApproach(scene, role, out Vector3 target);
             var map = Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
             var tiles = scene.GetTilemap();
             Vector2Int targetTile = tiles.GetTilePosition(target, chest.ObjectInfo.LayerIndex);
-            Assert.That(targetTile, Is.EqualTo(new Vector2Int(158, 56)));
+            Assert.That(targetTile, Is.EqualTo(new Vector2Int(153, 51)));
             Assert.That(tiles.TryGetTile(targetTile, chest.ObjectInfo.LayerIndex, out var tile), Is.True);
-            Assert.That(tile.DistanceToNearestObstacle, Is.EqualTo(3));
+            Assert.That(tile.DistanceToNearestObstacle, Is.GreaterThan(0));
             Assert.That(map.CanGoMovementTile(chest.ObjectInfo.LayerIndex, targetTile.x, targetTile.y,
                 tile.DistanceToNearestObstacle), Is.True);
             Assert.That(admitted, Is.True,

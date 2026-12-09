@@ -79,6 +79,9 @@ namespace Pal3.Battle
         private readonly List<BattleInput> _inputs = new();
         private double _remainder;
         private long _nextAction;
+        private long _stateVersion;
+
+        private void MarkStateChanged() => _stateVersion++;
 
         public long Tick
         {
@@ -134,7 +137,13 @@ namespace Pal3.Battle
                     return _formationController;
                 if (ActiveManualController() is { } active)
                     return ActionBodyIdle(active) ? active.Initial.InstanceId : null;
-                return _actors.FirstOrDefault(actor => IsPendingInputActor(actor) && ActionBodyIdle(actor))?.Initial.InstanceId;
+                for (int i = 0; i < _actors.Count; i++)
+                {
+                    Actor actor = _actors[i];
+                    if (IsPendingInputActor(actor) && ActionBodyIdle(actor))
+                        return actor.Initial.InstanceId;
+                }
+                return null;
             }
         }
 
@@ -149,7 +158,13 @@ namespace Pal3.Battle
                     return _formationController;
                 if (ActiveManualController() is { } active)
                     return active.Initial.InstanceId;
-                return _actors.FirstOrDefault(IsPendingInputActor)?.Initial.InstanceId;
+                for (int i = 0; i < _actors.Count; i++)
+                {
+                    Actor actor = _actors[i];
+                    if (IsPendingInputActor(actor))
+                        return actor.Initial.InstanceId;
+                }
+                return null;
             }
         }
 
@@ -269,6 +284,7 @@ namespace Pal3.Battle
             _automatic[(int)side] = enabled;
             SetOriginalAutomatic(side, enabled);
             ReleaseManualControlIfInvalid();
+            MarkStateChanged();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.ControlChange, Side = side, Automatic = enabled });
             Add(BattleEventKind.ControlChanged, detail: side + ": " + (enabled ? Definitions == null ? "basic test AI" : "original AI" : "manual"));
         }
@@ -585,6 +601,7 @@ namespace Pal3.Battle
             Add(BattleEventKind.ActionEnded, actor.Initial.InstanceId, actor.Run.Target, actor.Run.Id);
             actor.Run = null;
             actor.CastGauge = 0;
+            MarkStateChanged();
         }
 
         private void Cancel(Actor actor, string reason)
@@ -594,6 +611,7 @@ namespace Pal3.Battle
                 Add(BattleEventKind.Cancelled, actor.Initial.InstanceId, actor.Run.Target, actor.Run.Id, detail: reason);
             actor.Run = null;
             actor.CastGauge = 0;
+            MarkStateChanged();
         }
 
         public bool CancelAction(string actorId)
@@ -766,6 +784,7 @@ namespace Pal3.Battle
                 Result = BuildResult(BattleSessionStatus.Faulted, null, fault);
             }
             Add(BattleEventKind.Ended, detail: Result.Status + ": " + Result.Winner + " " + Result.Reason);
+            MarkStateChanged();
         }
 
         private bool IsCastSlotActive(Actor actor)

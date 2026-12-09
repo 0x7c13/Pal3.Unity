@@ -555,6 +555,7 @@ namespace Pal3.BattleEditor
             Audio?.Dispose();
             Trail?.Dispose();
             DisposeNumbers();
+            DisposeMessages();
             DisposeSwordSparks();
             DisposeHitFeedback();
             DisposeLineups();

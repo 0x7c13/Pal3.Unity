@@ -38,7 +38,11 @@ namespace Pal3.Game.GameSystems.Minimap
             distance = ObjectMap?.GetDistance(rank, navX, navY, distance) ?? distance;
             Color32 color = TileColor(distance, rank);
             if (rank > 0 && color.a == 0)
-                color = previous;
+            {
+                // Revealed void must clear its initial fog just as rebuilding the same
+                // exploration does. Retain existing colored terrain/mechanism trails.
+                color = previous.Equals(BackgroundColor) ? default : previous;
+            }
             return ObjectMap?.IsCyan(rank, navX, navY, distance) == true ? MechanismColor : color;
         }
 #endif

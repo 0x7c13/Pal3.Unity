@@ -15,6 +15,7 @@ namespace Pal3.Game.UI
     using GamePlay;
     using Scene;
     using State;
+    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
 
@@ -39,14 +40,15 @@ namespace Pal3.Game.UI
         private bool _sceneReady;
 
         public TouchControlUIManager(GameResourceProvider resources, SceneManager sceneManager,
-            GameStateManager state, PlayerActorManager player, GameSystems.Team.PlayerProgressManager progress, Canvas touchControlUI)
+            GameStateManager state, PlayerActorManager player, GameSystems.Team.PlayerProgressManager progress,
+            Canvas touchControlUI, TMP_FontAsset font = null)
         {
             _sceneManager = sceneManager;
             _state = state;
             _player = player;
             _progress = progress;
             _sceneReady = sceneManager.GetCurrentScene() != null;
-            _view = new FieldControlView(resources, touchControlUI);
+            _view = new FieldControlView(resources, touchControlUI, font);
 #if UNITY_EDITOR
             _isTouchSupported = true;
 #else
@@ -103,12 +105,27 @@ namespace Pal3.Game.UI
                 }
                 else
                     _view.SetVitals(0, 0, 0, 0);
+                if (_progress.TryGetActiveFieldEffects(out var effects, out float remaining))
+                    _view.SetFieldEffects(effects, remaining, GameSystems.Team.PlayerProgressManager.FieldEffectsDuration);
+                else
+                    _view.SetFieldEffects(GameSystems.Team.PlayerProgressManager.FieldEffects.None, 0f,
+                        GameSystems.Team.PlayerProgressManager.FieldEffectsDuration);
+            }
+            else
+            {
+                _view.SetFieldEffects(GameSystems.Team.PlayerProgressManager.FieldEffects.None, 0f,
+                    GameSystems.Team.PlayerProgressManager.FieldEffectsDuration);
             }
             _view.SetVisible(visible, CanUseFieldControls && _isTouchSupported && !_keyboardOrGamepad);
             _view.UpdateLayout();
         }
 
-        internal bool AllowsCameraDrag(Vector2 startPosition) => CanUseFieldControls &&
+        private bool CanUseClimbCameraDrag => _sceneReady && _sceneManager.GetCurrentScene() != null &&
+            _state.GetCurrentState() == GameState.Cutscene && !_state.IsDebugging &&
+            _player.IsPlayerActorControlEnabled() && _player.IsPlayerInputEnabled();
+
+        internal bool AllowsCameraDrag(Vector2 startPosition, bool allowDuringClimbCutscene = false) =>
+            (CanUseFieldControls || (allowDuringClimbCutscene && CanUseClimbCameraDrag)) &&
             startPosition.x >= Screen.width * .5f && !(CanUseFieldMenu && _view.IsOverMenu(startPosition));
 
         private void Interact()

@@ -31,6 +31,8 @@ namespace Pal3.Game.Tests
     using Settings;
     using SimpleFileBrowser;
     using State;
+    using TMPro;
+    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
@@ -502,14 +504,465 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsAndroidSourceDialogExposesFileAndFolderEntriesWithoutIosCopyAndImportsMultiArcAndFolder()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            fixture.SetAndroidUiStyle();
+
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+
+            Assert.That(ButtonFor("选择文件").IsInteractable(), Is.True);
+            Assert.That(ButtonFor("选择文件夹").IsInteractable(), Is.True);
+            Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+            Assert.That(View().Selectables.OfType<Button>().Any(button => button.name is "文件 App" or "游戏目录"), Is.False);
+            string dialogText = OriginalDocumentsVisibleText();
+            Assert.That(dialogText, Does.Not.Contain("iCloud"));
+            Assert.That(dialogText, Does.Not.Contain("文件 App"));
+
+            Capture(View(), "F01-Android-import-source");
+
+            // Multi-ARC selection with matching JPGs + a colliding-filename duplicate staged in another directory.
+            string[] firstPair = fixture.Stage(OriginalDocumentsArc, OriginalDocumentsImage);
+            string[] secondPair = fixture.Stage(OriginalDocumentsSecondArc, OriginalDocumentsSecondImage);
+            string[] collidingDuplicate = fixture.Stage(OriginalDocumentsArc);
+            int moneyBefore = Get<InventoryManager>().GetTotalMoney();
+
+            var multiRequest = fixture.Queue(OriginalDocumentKind.Save);
+            yield return Activate(ButtonFor("选择文件"), "mouse");
+            yield return Wait(() => fixture.Opens == 1, "Android file button requests Save kind");
+            multiRequest.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected,
+                new[] { secondPair[1], firstPair[0], collidingDuplicate[0], secondPair[0], firstPair[1] });
+            yield return OriginalDocumentsReleased(multiRequest);
+            Assert.That(View().Title, Is.EqualTo("导入存档"));
+            Assert.That(OriginalDocumentsVisibleText(), Does.Contain("已导入 2 个存档").And.Contain("跳过 1 个重复存档"));
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(2));
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(moneyBefore));
+
+            Capture(View(), "F01-Android-multi-import-result");
+
+            var saves = Get<SaveManager>();
+            byte[][] screenshots = fixture.ManualSlots()
+                .Select(slot => saves.GetSlotCardData(slot).Screenshot)
+                .ToArray();
+            Assert.That(screenshots, Has.Some.EqualTo(File.ReadAllBytes(firstPair[1])));
+            Assert.That(screenshots, Has.Some.EqualTo(File.ReadAllBytes(secondPair[1])));
+
+            // Folder selection via SaveFolder with nested subfolder skips already-imported archives cleanly.
+            string folder = Path.GetDirectoryName(firstPair[0]);
+            string nested = Path.Combine(folder, "nested", "sub");
+            Directory.CreateDirectory(nested);
+            File.Copy(secondPair[0], Path.Combine(nested, Path.GetFileName(secondPair[0])));
+            File.Copy(secondPair[1], Path.Combine(nested, Path.GetFileName(secondPair[1])));
+
+            yield return Activate(ButtonFor("确定"), "mouse");
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+            var folderRequest = fixture.Queue(OriginalDocumentKind.SaveFolder);
+            yield return Activate(ButtonFor("选择文件夹"), "mouse");
+            yield return Wait(() => fixture.Opens == 2, "Android folder button requests SaveFolder kind");
+            folderRequest.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { folder });
+            yield return OriginalDocumentsReleased(folderRequest);
+            Assert.That(View().Title, Is.EqualTo("导入存档"));
+            Assert.That(OriginalDocumentsVisibleText(), Does.Contain("已导入 0 个存档").And.Contain("跳过 2 个重复存档"));
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(2));
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(moneyBefore));
+
+            // Android unlock and completion dialogs keep their entries without iOS-only copy.
+            Call(menu, "ShowNativeGallery");
+            Call(menu, "ShowOriginalUnlockRecordPicker");
+            yield return null;
+            Assert.That(ButtonFor("选择文件").IsInteractable(), Is.True);
+            Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+            Assert.That(OriginalDocumentsVisibleText(), Does.Not.Contain("iCloud").And.Not.Contain("文件 App"));
+#if PAL3A
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            Call(menu, "ShowOriginalCompletionPicker");
+            yield return null;
+            Assert.That(ButtonFor("选择文件").IsInteractable(), Is.True);
+            Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+            Assert.That(OriginalDocumentsVisibleText(), Does.Not.Contain("iCloud").And.Not.Contain("文件 App"));
+#endif
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsMultiArcBatchChecksCapacityAndRejectsForeignArchiveAtomically()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            fixture.SetAndroidUiStyle();
+
+            string[] first = fixture.Stage(OriginalDocumentsArc, OriginalDocumentsImage);
+            string[] second = fixture.Stage(OriginalDocumentsSecondArc, OriginalDocumentsSecondImage);
+            string[] duplicateFirst = fixture.Stage(OriginalDocumentsArc);
+#if PAL3
+            string foreign = fixture.Stage("others/游戏存档/PAL3A/save/pal3a04.arc").Single();
+#elif PAL3A
+            string foreign = fixture.Stage("others/游戏存档/PAL3/save/pal26.arc").Single();
+#endif
+
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+
+            var invalidBatch = fixture.Queue(OriginalDocumentKind.Save);
+            yield return Activate(ButtonFor("选择文件"), "mouse");
+            yield return Wait(() => fixture.Opens == 1, "multi-ARC foreign check request opened");
+            invalidBatch.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { first[0], foreign });
+            yield return OriginalDocumentsReleased(invalidBatch);
+            Assert.That(View().Title, Is.EqualTo("导入存档"));
+            Assert.That(OriginalDocumentsVisibleText(), Does.Contain("未导入任何存档"));
+            Assert.That(fixture.ManualSlots(), Is.Empty);
+
+            // Fill all manual slots except one, then try to import 2 unique archives (+ 1 duplicate).
+            var saves = Get<SaveManager>();
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            var template = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            int[] manualSlots = Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
+                .Where(SaveManager.IsManualSaveSlot)
+                .ToArray();
+            foreach (int slot in manualSlots.Take(manualSlots.Length - 1))
+            {
+                GameSaveSnapshot copy = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(template));
+                copy.OriginalArchiveSha256 = "occupied-" + slot;
+                Assert.That(store.Write(slot, copy, value => (bool)Call(saves, "ValidateSnapshot", value)), Is.True);
+            }
+
+            yield return Activate(ButtonFor("确定"), "mouse");
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+            var overCapacity = fixture.Queue(OriginalDocumentKind.Save);
+            yield return Activate(ButtonFor("选择文件"), "mouse");
+            yield return Wait(() => fixture.Opens == 2, "multi-ARC capacity check request opened");
+            overCapacity.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected,
+                new[] { first[0], duplicateFirst[0], second[0] });
+            yield return OriginalDocumentsReleased(overCapacity);
+            Assert.That(View().Title, Is.EqualTo("导入存档"));
+            Assert.That(OriginalDocumentsVisibleText(), Does.Contain("存档槽不足").And.Contain("需要 2").And.Contain("只有 1"));
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(manualSlots.Length - 1));
+
+            // Importing only 1 unique archive (+ duplicate) fits in the single remaining slot.
+            yield return Activate(ButtonFor("确定"), "mouse");
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+            var fitsAfterDedup = fixture.Queue(OriginalDocumentKind.Save);
+            yield return Activate(ButtonFor("选择文件"), "mouse");
+            yield return Wait(() => fixture.Opens == 3, "multi-ARC dedup-fit request opened");
+            fitsAfterDedup.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected,
+                new[] { first[0], duplicateFirst[0] });
+            yield return OriginalDocumentsReleased(fitsAfterDedup);
+            Assert.That(View().Title, Is.EqualTo("导入存档"));
+            Assert.That(OriginalDocumentsVisibleText(), Does.Contain("已导入 1 个存档").And.Contain("跳过 1 个重复存档"));
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(manualSlots.Length));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSourceModalIsEnlargedCenteredScrollableAndDoesNotEnlargeConfirmDialogs()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var menu = Get<MainMenu>();
+
+            foreach (bool android in new[] { true, false })
+            {
+                if (android)
+                {
+                    fixture.SetAndroidUiStyle();
+                }
+                else
+                {
+                    fixture.SetIosUiStyle();
+                }
+
+                string styleName = android ? "Android" : "iOS";
+
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                OriginalDocumentsAssertEnlargedSourceModalLayout(styleName + " Save");
+                Capture(View(), android ? "F10-ARC-Android-selection" : "F10-ARC-iOS-selection");
+                if (!android)
+                {
+                    Capture(View(), "F01-iOS-import-source");
+                }
+
+                // Verify the dialog body ScrollRect scrolls cleanly when content overflows its viewport.
+                ScrollRect scroll = View().Content.GetComponentsInChildren<ScrollRect>(true).Single();
+                TextMeshProUGUI body = scroll.content.GetComponentInChildren<TextMeshProUGUI>(true);
+                body.text = string.Join("\n", Enumerable.Range(1, 20).Select(i => $"第 {i} 行：用于验证导入来源说明区域的滚动能力。"));
+                Call(menu, "ResizeNativeDescription", body, scroll);
+                Canvas.ForceUpdateCanvases();
+                Assert.That(scroll.content.rect.height, Is.GreaterThan(scroll.viewport.rect.height + 10f), styleName + " overflow expands scroll content");
+                Assert.That(scroll.verticalScrollbar, Is.Not.Null, styleName + " scrollbar present");
+                Assert.That(scroll.verticalScrollbar.interactable, Is.True, styleName + " scrollbar enabled on overflow");
+                scroll.verticalNormalizedPosition = 0f;
+                Canvas.ForceUpdateCanvases();
+                Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(1f), styleName + " body scrolls down");
+
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Unlocks, android);
+                OriginalDocumentsAssertEnlargedSourceModalLayout(styleName + " Unlocks");
+
+#if PAL3A
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Completion, android);
+                OriginalDocumentsAssertEnlargedSourceModalLayout(styleName + " Completion");
+#endif
+            }
+
+            // Regular confirmation dialogs must keep their compact footprint rather than being globally enlarged.
+            menu.ShowInitView();
+            Call(menu, "NativeQuit");
+            yield return null;
+            RectTransform confirmPanel = OriginalDocumentsFindPanelRect();
+            Assert.That(confirmPanel.rect.width, Is.LessThanOrEqualTo(480f), "NativeConfirm must remain compact.");
+            Assert.That(confirmPanel.rect.height, Is.LessThanOrEqualTo(280f), "NativeConfirm height must remain compact.");
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsImportDisablesEntriesShowsAnimatedLoadingInPendingAndReadAndCancelsOrRestoresForBothStyles()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var menu = Get<MainMenu>();
+            string[] staged = fixture.Stage(OriginalDocumentsArc, OriginalDocumentsImage);
+
+            foreach (bool android in new[] { true, false })
+            {
+                if (android)
+                {
+                    fixture.SetAndroidUiStyle();
+                }
+                else
+                {
+                    fixture.SetIosUiStyle();
+                }
+
+                string styleName = android ? "Android" : "iOS";
+                string primaryLabel = android ? "选择文件" : "文件 App";
+                string[] entryLabels = android ? new[] { "选择文件", "选择文件夹" } : new[] { "文件 App", "游戏目录" };
+
+                // 1. Pending state: entry buttons explicitly disabled visually, loading visible & animating at timeScale=0, Back cancels.
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                NativeMenuLoadingIndicator indicator = OriginalDocumentsFindLoadingIndicator();
+                Assert.That(indicator, Is.Not.Null, styleName + " source modal builds loading indicator");
+                Assert.That(indicator.IsShowing, Is.False, styleName + " loading hidden while idle");
+                Assert.That(indicator.gameObject.activeInHierarchy, Is.False, styleName + " loading inactive while idle");
+                OriginalDocumentsAssertEntriesState(entryLabels, enabled: true, styleName + " idle");
+
+                var pendingRequest = fixture.Queue(OriginalDocumentKind.Save);
+                int opensBefore = fixture.Opens;
+                yield return Activate(ButtonFor(primaryLabel), "mouse");
+                yield return Wait(() => fixture.Opens == opensBefore + 1, styleName + " pending request opened");
+
+                Assert.That(OriginalDocumentsCanvas().interactable, Is.False, styleName + " parent canvas disabled while pending");
+                OriginalDocumentsAssertEntriesState(entryLabels, enabled: false, styleName + " pending");
+                Assert.That(ButtonFor("返回").IsInteractable(), Is.True, styleName + " Back stays interactable while pending");
+                Assert.That(indicator.IsShowing, Is.True, styleName + " loading shown in Pending");
+                Assert.That(indicator.gameObject.activeInHierarchy, Is.True, styleName + " loading active in Pending");
+                Assert.That(indicator.StatusLabel.text, Does.Contain("读取").Or.Contain("等待"), styleName + " pending status text");
+                AssertLoadingIndicatorHasNoEnclosingFrame(indicator, styleName + " pending");
+                yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(indicator, styleName + " pending");
+                Capture(View(), android ? "F01-Android-import-loading" : "F01-iOS-import-loading");
+                Capture(View(), android ? "F10-ARC-Android-loading" : "F10-ARC-iOS-loading");
+
+                yield return Activate(ButtonFor("返回"), android ? "touch" : "pad");
+                yield return OriginalDocumentsReleased(pendingRequest);
+                Assert.That(View().Title, Is.EqualTo("读取进度"), styleName + " Back returns to save slots");
+                Assert.That(OriginalDocumentsCanvas().interactable, Is.True, styleName + " canvas restored after Back");
+                Capture(View(), android ? "F10-ARC-Android-cancel" : "F10-ARC-iOS-cancel");
+
+                // 2. Cancelled & Failed from picker hide loading and restore entry button visuals/interactability.
+                foreach (OriginalDocumentStatus outcome in new[] { OriginalDocumentStatus.Cancelled, OriginalDocumentStatus.Failed })
+                {
+                    yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                    indicator = OriginalDocumentsFindLoadingIndicator();
+                    var outcomeRequest = fixture.Queue(OriginalDocumentKind.Save);
+                    opensBefore = fixture.Opens;
+                    yield return Activate(ButtonFor(primaryLabel), "mouse");
+                    yield return Wait(() => fixture.Opens == opensBefore + 1, styleName + " " + outcome + " opened");
+                    Assert.That(indicator.IsShowing, Is.True);
+                    OriginalDocumentsAssertEntriesState(entryLabels, enabled: false, styleName + " " + outcome + " busy");
+
+                    outcomeRequest.Result = new OriginalDocumentSelection(
+                        outcome,
+                        error: outcome == OriginalDocumentStatus.Failed ? "Controlled failure" : null);
+                    yield return OriginalDocumentsReleased(outcomeRequest);
+                    Assert.That(View().Title, Is.EqualTo("导入原版存档"), styleName + " stays on source page after " + outcome);
+                    Assert.That(indicator.IsShowing, Is.False, styleName + " loading hidden after " + outcome);
+                    Assert.That(indicator.gameObject.activeInHierarchy, Is.False, styleName + " loading inactive after " + outcome);
+                    Assert.That(OriginalDocumentsCanvas().interactable, Is.True, styleName + " canvas restored after " + outcome);
+                    OriginalDocumentsAssertEntriesState(entryLabels, enabled: true, styleName + " restored after " + outcome);
+                }
+
+                // 3. Background StartRead(): loading stays visible & animating, Back cancels UI without breaking reader lease.
+                using (var readStarted = new ManualResetEventSlim(false))
+                using (var allowReadFinish = new ManualResetEventSlim(false))
+                {
+                    fixture.SetReader((kind, paths) =>
+                    {
+                        readStarted.Set();
+                        allowReadFinish.Wait(TimeSpan.FromSeconds(15));
+                        return OriginalDocumentSession.ReadSelection(kind, paths);
+                    });
+                    try
+                    {
+                        yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                        indicator = OriginalDocumentsFindLoadingIndicator();
+                        var readRequest = fixture.Queue(OriginalDocumentKind.Save);
+                        opensBefore = fixture.Opens;
+                        yield return Activate(ButtonFor(primaryLabel), "mouse");
+                        yield return Wait(() => fixture.Opens == opensBefore + 1, styleName + " read request opened");
+                        readRequest.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, staged);
+                        yield return Wait(() => readStarted.IsSet, styleName + " background reader started");
+
+                        Assert.That(indicator.IsShowing, Is.True, styleName + " loading visible during StartRead");
+                        Assert.That(indicator.StatusLabel.text, Does.Contain("读取"), styleName + " reading status text");
+                        OriginalDocumentsAssertEntriesState(entryLabels, enabled: false, styleName + " reading");
+                        Assert.That(ButtonFor("返回").IsInteractable(), Is.True, styleName + " Back stays interactable during StartRead");
+                        yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(indicator, styleName + " StartRead");
+
+                        yield return Activate(ButtonFor("返回"), "touch");
+                        Assert.That(View().Title, Is.EqualTo("读取进度"), styleName + " Back cancels during StartRead");
+                        Assert.That(Field(menu, "_releaseOriginalSaveReadMenu"), Is.Null);
+                        Assert.That(readRequest.Disposals, Is.Zero, styleName + " reader lease must stay held while background reader runs");
+
+                        allowReadFinish.Set();
+                        yield return OriginalDocumentsReleased(readRequest);
+                        Assert.That(View().Title, Is.EqualTo("读取进度"), styleName + " late read completion must not mutate new page");
+                        Assert.That(fixture.ManualSlots(), Is.Empty, styleName + " cancelled background read must not publish slots");
+                    }
+                    finally
+                    {
+                        allowReadFinish.Set();
+                        fixture.SetReader(null);
+                    }
+                }
+
+                // 4. HideMenu while loading + reopen leaves no stale loading indicator or disabled buttons.
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                var hideRequest = fixture.Queue(OriginalDocumentKind.Save);
+                opensBefore = fixture.Opens;
+                yield return Activate(ButtonFor(primaryLabel), "mouse");
+                yield return Wait(() => fixture.Opens == opensBefore + 1, styleName + " hide test opened");
+                Assert.That(OriginalDocumentsFindLoadingIndicator().IsShowing, Is.True);
+                menu.HideMenu();
+                yield return OriginalDocumentsReleased(hideRequest);
+
+                yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android);
+                NativeMenuLoadingIndicator reopened = OriginalDocumentsFindLoadingIndicator();
+                Assert.That(reopened, Is.Not.Null, styleName + " reopened modal has fresh indicator");
+                Assert.That(reopened.IsShowing, Is.False, styleName + " no stale loading indicator after Hide/Reopen");
+                Assert.That(reopened.gameObject.activeInHierarchy, Is.False, styleName + " reopened indicator inactive");
+                OriginalDocumentsAssertEntriesState(entryLabels, enabled: true, styleName + " reopened entries enabled");
+            }
+
+            // 5. Sandbox folder read path shows enlarged loading dialog with animated spinner and cancellable Back.
+            fixture.SetIosUiStyle();
+            string sandboxFolder = Path.GetDirectoryName(staged[0]);
+            using (var sandboxStarted = new ManualResetEventSlim(false))
+            using (var allowSandboxFinish = new ManualResetEventSlim(false))
+            using (var sandboxFinished = new ManualResetEventSlim(false))
+            {
+                fixture.SetReader((kind, paths) =>
+                {
+                    sandboxStarted.Set();
+                    try
+                    {
+                        allowSandboxFinish.Wait(TimeSpan.FromSeconds(15));
+                        return OriginalDocumentSession.ReadSelection(kind, paths);
+                    }
+                    finally
+                    {
+                        sandboxFinished.Set();
+                    }
+                });
+                try
+                {
+                    yield return OriginalDocumentsOpenSource(OriginalDocumentKind.Save, android: false);
+                    yield return Activate(ButtonFor("游戏目录"), "mouse");
+                    Assert.That(FileBrowser.IsOpen, Is.True);
+                    yield return OriginalDocumentsChooseSandbox(sandboxFolder);
+                    yield return Wait(() => sandboxStarted.IsSet && View().Title == "导入存档", "sandbox folder read loading dialog");
+
+                    RectTransform loadingPanel = OriginalDocumentsFindPanelRect();
+                    Assert.That(loadingPanel.rect.width, Is.GreaterThanOrEqualTo(600f), "Sandbox loading modal uses enlarged width.");
+                    Assert.That(loadingPanel.rect.height, Is.GreaterThanOrEqualTo(440f), "Sandbox loading modal uses enlarged height.");
+                    NativeMenuLoadingIndicator sandboxIndicator = OriginalDocumentsFindLoadingIndicator();
+                    Assert.That(sandboxIndicator, Is.Not.Null);
+                    Assert.That(sandboxIndicator.IsShowing, Is.True);
+                    Assert.That(sandboxIndicator.StatusLabel.text, Does.Contain("正在读取"));
+                    AssertLoadingIndicatorHasNoEnclosingFrame(sandboxIndicator, "Sandbox folder read");
+                    Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+                    RectTransform content = (RectTransform)View().Content;
+                    Button loadingBack = ButtonFor("返回");
+                    AssertFooterBottomPadding(content, loadingPanel, (RectTransform)loadingBack.transform, "Sandbox loading modal Back");
+                    Rect bodyRect = OriginalDocumentsTopDownRect(
+                        content,
+                        (RectTransform)View().Content.GetComponentsInChildren<ScrollRect>(true).Single().transform);
+                    Rect indicatorRect = OriginalDocumentsTopDownRect(content, (RectTransform)sandboxIndicator.transform);
+                    Rect backRect = OriginalDocumentsTopDownRect(content, (RectTransform)loadingBack.transform);
+                    Assert.That(indicatorRect.yMin, Is.GreaterThanOrEqualTo(bodyRect.yMax),
+                        "Sandbox loading indicator must not overlap body text.");
+                    Assert.That(backRect.yMin, Is.GreaterThanOrEqualTo(indicatorRect.yMax),
+                        "Sandbox loading Back button must not overlap loading indicator.");
+                    yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(sandboxIndicator, "Sandbox folder read");
+                    Capture(View(), "F10-ARC-loading-dialog");
+
+                    yield return Activate(ButtonFor("返回"), "touch");
+                    Assert.That(View().Title, Is.EqualTo("读取进度"));
+                    Assert.That(Field(menu, "_releaseOriginalSaveReadMenu"), Is.Null);
+                    allowSandboxFinish.Set();
+                    yield return Wait(() => sandboxFinished.IsSet, "cancelled sandbox background reader finished");
+                    yield return null;
+                    yield return null;
+                    Assert.That(View().Title, Is.EqualTo("读取进度"));
+                    Assert.That(fixture.ManualSlots(), Is.Empty);
+                }
+                finally
+                {
+                    allowSandboxFinish.Set();
+                    fixture.SetReader(null);
+                }
+            }
+
+            AssertQaAudioMuted();
+        }
+
 #if PAL3
         private const string OriginalDocumentsArc = "others/游戏存档/PAL3/save/pal26.arc";
         private const string OriginalDocumentsImage = "others/游戏存档/PAL3/save/PAL3_0026.JPG";
+        private const string OriginalDocumentsSecondArc = "others/游戏存档/PAL3/save/pal25.arc";
+        private const string OriginalDocumentsSecondImage = "others/游戏存档/PAL3/save/PAL3_0025.JPG";
         private const string OriginalDocumentsWrongImage = "others/游戏存档/PAL3/save/PAL3_0025.JPG";
         private const int OriginalDocumentsMoney = 235906;
 #elif PAL3A
         private const string OriginalDocumentsArc = "others/游戏存档/PAL3A/save/pal3a04.arc";
         private const string OriginalDocumentsImage = "others/游戏存档/PAL3A/save/PAL3_0004.JPG";
+        private const string OriginalDocumentsSecondArc = "others/游戏存档/PAL3A/save/pal3a05.arc";
+        private const string OriginalDocumentsSecondImage = "others/游戏存档/PAL3A/save/PAL3_0005.JPG";
         private const string OriginalDocumentsWrongImage = "others/游戏存档/PAL3A/save/PAL3_0005.JPG";
         private const int OriginalDocumentsMoney = 7475;
 #endif
@@ -519,9 +972,11 @@ namespace Pal3.Game.Tests
             string hex = relative switch
             {
                 "others/游戏存档/PAL3/save/pal26.arc" => "cfaf6e7206e98c39b0e59b63606c01da257ae8f1798e3780213dd456fc1c665b",
+                "others/游戏存档/PAL3/save/pal25.arc" => "18ae7f86149325f870fcf2293ce250253ac1f0e0c019a5f0e8a3790ddcf2a2b9",
                 "others/游戏存档/PAL3/save/PAL3_0026.JPG" => "cc49646460c2cf162fed9509fe291dcd82246c1cfdb6e4a474c157512270b3bd",
                 "others/游戏存档/PAL3/save/PAL3_0025.JPG" => "4e0f28153280f1ae340489104ccd31388feba1e12e170fca912e420e27f3eb6e",
                 "others/游戏存档/PAL3A/save/pal3a04.arc" => "b34d17505b00d20d5c9c1826f6a74297c9baae1438d7ce78719e128de547e73e",
+                "others/游戏存档/PAL3A/save/pal3a05.arc" => "2d6b3d4f10dfe76eb9b761c67c728192ef8db65348af929026e57283c182e5d0",
                 "others/游戏存档/PAL3A/save/PAL3_0004.JPG" => "ab530cb13b2489b2e67e4a3cd6ed361fd89a52dcd73d9dd6e89a0a0d4a2eadd8",
                 "others/游戏存档/PAL3A/save/PAL3_0005.JPG" => "d82f84c988a61bff3ad5189764dfbf3274b58be10f5a08ce84c8328083ddf201",
                 "others/游戏存档/PAL3A/save/pal3a98.arc" => "aaa203750f5b743f0946442e69f19eedb8f6a27b0e22c47fdf1ac16b6f4abae2",
@@ -531,7 +986,200 @@ namespace Pal3.Game.Tests
             return string.Join("-", Enumerable.Range(0, hex.Length / 2).Select(index => hex.Substring(index * 2, 2))).ToUpperInvariant();
         }
 
+        private static string OriginalDocumentsVisibleText() => string.Join("\n",
+            View().Content.GetComponentsInChildren<TextMeshProUGUI>().Select(label => label.text));
+
         private static CanvasGroup OriginalDocumentsCanvas() => (CanvasGroup)Field(Get<MainMenu>(), "_mainMenuCanvasGroup");
+
+        private static NativeMenuLoadingIndicator OriginalDocumentsFindLoadingIndicator() =>
+            View().Content != null ? View().Content.GetComponentInChildren<NativeMenuLoadingIndicator>(true) : null;
+
+        private static RectTransform OriginalDocumentsFindPanelRect() =>
+            View().Content.GetComponentsInChildren<RectTransform>(true).First(rect => rect.name == "Panel backdrop");
+
+        private static Button OriginalDocumentsButtonByLabel(string label) =>
+            View().Content.GetComponentsInChildren<NativeMenuControl>(true)
+                .Where(control => control.Label == label)
+                .Select(control => control.GetComponent<Button>())
+                .Last(button => button != null);
+
+        private static IEnumerator OriginalDocumentsOpenSource(OriginalDocumentKind kind, bool android)
+        {
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            if (kind == OriginalDocumentKind.Unlocks)
+            {
+                Call(menu, "ShowNativeGallery");
+                Call(menu, "ShowOriginalUnlockRecordPicker");
+            }
+            else
+            {
+                Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+#if PAL3A
+                if (kind == OriginalDocumentKind.Completion)
+                {
+                    Call(menu, "ShowOriginalCompletionPicker");
+                }
+                else
+#endif
+                {
+                    Call(menu, "ShowOriginalSavePicker");
+                }
+            }
+
+            yield return null;
+            Assert.That(ButtonFor(android ? "选择文件" : "文件 App").IsInteractable(), Is.True);
+            Assert.That(ButtonFor("返回").IsInteractable(), Is.True);
+        }
+
+        private static void OriginalDocumentsAssertEnlargedSourceModalLayout(string context)
+        {
+            Canvas.ForceUpdateCanvases();
+            RectTransform content = (RectTransform)View().Content;
+            RectTransform panel = OriginalDocumentsFindPanelRect();
+            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
+            Assert.That(panelRect.width, Is.GreaterThanOrEqualTo(600f), context + " panel width enlarged");
+            Assert.That(panelRect.height, Is.GreaterThanOrEqualTo(440f), context + " panel height enlarged");
+            Assert.That(panelRect.xMin, Is.GreaterThanOrEqualTo(0f), context + " panel left within 800x600");
+            Assert.That(panelRect.xMax, Is.LessThanOrEqualTo(800f), context + " panel right within 800x600");
+            Assert.That(panelRect.yMin, Is.GreaterThanOrEqualTo(0f), context + " panel top within 800x600");
+            Assert.That(panelRect.yMax, Is.LessThanOrEqualTo(600f), context + " panel bottom within 800x600");
+            Assert.That(panelRect.center.x, Is.EqualTo(400f).Within(1f), context + " panel centered horizontally");
+            Assert.That(panelRect.center.y, Is.EqualTo(300f).Within(1f), context + " panel centered vertically");
+
+            ScrollRect scroll = View().Content.GetComponentsInChildren<ScrollRect>(true).Single();
+            Rect scrollRect = OriginalDocumentsTopDownRect(content, (RectTransform)scroll.transform);
+            Assert.That(scroll.vertical, Is.True, context + " body ScrollRect vertical enabled");
+            Assert.That(scrollRect.width, Is.GreaterThanOrEqualTo(500f), context + " body width enlarged");
+            Assert.That(scrollRect.height, Is.GreaterThanOrEqualTo(160f), context + " body height enlarged");
+
+            NativeMenuLoadingIndicator loadingIndicator = OriginalDocumentsFindLoadingIndicator();
+            AssertLoadingIndicatorHasNoEnclosingFrame(loadingIndicator, context);
+            Rect loadingRect = OriginalDocumentsTopDownRect(content, (RectTransform)loadingIndicator.transform);
+            Assert.That(loadingRect.yMin, Is.GreaterThanOrEqualTo(scrollRect.yMax),
+                $"{context}: loading indicator must not overlap dialog body");
+
+            Button backButton = ButtonFor("返回");
+            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
+            Rect backRect = OriginalDocumentsTopDownRect(content, (RectTransform)backButton.transform);
+
+            foreach (Button button in View().Selectables.OfType<Button>())
+            {
+                Rect buttonRect = OriginalDocumentsTopDownRect(content, (RectTransform)button.transform);
+                Assert.That(buttonRect.yMin, Is.GreaterThanOrEqualTo(scrollRect.yMax),
+                    $"{context}: button '{button.name}' must not overlap dialog body");
+                Assert.That(buttonRect.yMin, Is.GreaterThanOrEqualTo(loadingRect.yMax),
+                    $"{context}: button '{button.name}' must not overlap loading indicator");
+                Assert.That(buttonRect.xMin, Is.GreaterThanOrEqualTo(panelRect.xMin),
+                    $"{context}: button '{button.name}' left inside panel");
+                Assert.That(buttonRect.xMax, Is.LessThanOrEqualTo(panelRect.xMax),
+                    $"{context}: button '{button.name}' right inside panel");
+                Assert.That(buttonRect.yMax, Is.LessThanOrEqualTo(panelRect.yMax),
+                    $"{context}: button '{button.name}' bottom inside panel");
+                if (button != backButton)
+                {
+                    Assert.That(backRect.yMin, Is.GreaterThanOrEqualTo(buttonRect.yMax),
+                        $"{context}: Back button must not overlap '{button.name}'");
+                }
+            }
+        }
+
+        private static void AssertLoadingIndicatorHasNoEnclosingFrame(NativeMenuLoadingIndicator indicator, string context)
+        {
+            Assert.That(indicator, Is.Not.Null, context + " loading indicator exists");
+            Assert.That(indicator.SpinnerPivot, Is.Not.Null, context + " spinner pivot exists");
+            Assert.That(indicator.StatusLabel, Is.Not.Null, context + " status label exists");
+            Assert.That(indicator.GetComponent<Image>(), Is.Null,
+                context + " loading indicator root must not draw a background frame Image.");
+
+            Image[] images = indicator.GetComponentsInChildren<Image>(true);
+            Assert.That(images.Length, Is.GreaterThanOrEqualTo(8), context + " spinner spokes remain present");
+            foreach (Image image in images)
+            {
+                Assert.That(image.transform.IsChildOf(indicator.SpinnerPivot), Is.True,
+                    $"{context}: unexpected non-spinner Image '{image.name}' inside loading indicator.");
+            }
+        }
+
+        private static void AssertFooterBottomPadding(
+            RectTransform content,
+            RectTransform panel,
+            RectTransform footer,
+            string context)
+        {
+            Canvas.ForceUpdateCanvases();
+            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
+            Rect footerRect = OriginalDocumentsTopDownRect(content, footer);
+            float bottomPadding = panelRect.yMax - footerRect.yMax;
+            Assert.That(bottomPadding, Is.InRange(16f, 24f),
+                $"{context}: expected ~16-24 design px bottom padding, actual {bottomPadding:F1}px.");
+            Assert.That(footerRect.xMin, Is.GreaterThanOrEqualTo(panelRect.xMin),
+                $"{context}: footer left must stay inside panel.");
+            Assert.That(footerRect.xMax, Is.LessThanOrEqualTo(panelRect.xMax),
+                $"{context}: footer right must stay inside panel.");
+            Assert.That(footerRect.yMin, Is.GreaterThanOrEqualTo(panelRect.yMin),
+                $"{context}: footer top must stay inside panel.");
+        }
+
+        private static Rect OriginalDocumentsTopDownRect(RectTransform ancestor, RectTransform target)
+        {
+            Vector3[] corners = new Vector3[4];
+            target.GetWorldCorners(corners);
+            float minX = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity;
+            float minY = float.PositiveInfinity;
+            float maxY = float.NegativeInfinity;
+            for (int i = 0; i < corners.Length; i++)
+            {
+                Vector3 local = ancestor.InverseTransformPoint(corners[i]);
+                minX = Mathf.Min(minX, local.x);
+                maxX = Mathf.Max(maxX, local.x);
+                minY = Mathf.Min(minY, local.y);
+                maxY = Mathf.Max(maxY, local.y);
+            }
+
+            return new Rect(minX, -maxY, maxX - minX, maxY - minY);
+        }
+
+        private static void OriginalDocumentsAssertEntriesState(string[] labels, bool enabled, string context)
+        {
+            foreach (string label in labels)
+            {
+                Button button = OriginalDocumentsButtonByLabel(label);
+                CanvasGroup group = button.GetComponent<CanvasGroup>();
+                Assert.That(group, Is.Not.Null, $"{context}: entry '{label}' has CanvasGroup for disabled visuals");
+                Assert.That(button.IsInteractable(), Is.EqualTo(enabled), $"{context}: entry '{label}' interactability");
+                Assert.That(group.interactable, Is.EqualTo(enabled), $"{context}: entry '{label}' group interactable");
+                Assert.That(group.blocksRaycasts, Is.EqualTo(enabled), $"{context}: entry '{label}' group blocksRaycasts");
+                if (enabled)
+                {
+                    Assert.That(group.alpha, Is.EqualTo(1f).Within(0.01f), $"{context}: entry '{label}' restored alpha");
+                }
+                else
+                {
+                    Assert.That(group.alpha, Is.LessThan(0.7f), $"{context}: entry '{label}' dimmed alpha");
+                }
+            }
+        }
+
+        private static IEnumerator OriginalDocumentsAssertSpinnerMovesWhilePaused(NativeMenuLoadingIndicator indicator, string context)
+        {
+            float previousTimeScale = Time.timeScale;
+            Time.timeScale = 0f;
+            try
+            {
+                float initialAngle = indicator.Angle;
+                float initialZ = indicator.SpinnerPivot.localEulerAngles.z;
+                yield return Wait(
+                    () => Mathf.Abs(Mathf.DeltaAngle(initialAngle, indicator.Angle)) > 1f &&
+                        Mathf.Abs(Mathf.DeltaAngle(initialZ, indicator.SpinnerPivot.localEulerAngles.z)) > 1f,
+                    context + " spinner rotates using unscaled time while paused");
+            }
+            finally
+            {
+                Time.timeScale = previousTimeScale;
+            }
+        }
 
         private static IEnumerator OriginalDocumentsOpen(OriginalDocumentKind kind)
         {
@@ -650,6 +1298,8 @@ namespace Pal3.Game.Tests
             private readonly SaveManager _saves = Get<SaveManager>();
             private readonly SceneStateManager _states = Get<SceneStateManager>();
             private readonly object _factoryBefore;
+            private readonly object _readerBefore;
+            private readonly object _uiStyleBefore;
             private readonly GameSaveSnapshot _before;
             private readonly bool _entryPolicy;
             private readonly string _slots, _root, _backup;
@@ -673,6 +1323,8 @@ namespace Pal3.Game.Tests
             {
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
                 _factoryBefore = Field(_menu, "_openOriginalDocuments");
+                _readerBefore = Field(_menu, "_readOriginalDocuments");
+                _uiStyleBefore = Field(_menu, "_originalDocumentUiStyle");
                 _before = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(Call(_saves, "CaptureSnapshot")));
                 _entryPolicy = (bool)Field(_saves, "_keepSceneEntryObjectChanges");
 #if PAL3A
@@ -707,6 +1359,8 @@ namespace Pal3.Game.Tests
                         RestoreSlotFiles();
                     _unlocks?.Dispose();
                     typeof(MainMenu).GetField("_openOriginalDocuments", Members).SetValue(_menu, _factoryBefore);
+                    typeof(MainMenu).GetField("_readOriginalDocuments", Members).SetValue(_menu, _readerBefore);
+                    typeof(MainMenu).GetField("_originalDocumentUiStyle", Members).SetValue(_menu, _uiStyleBefore);
                     if (Directory.Exists(_root))
                     {
                         Directory.Delete(_root, recursive: true);
@@ -740,6 +1394,21 @@ namespace Pal3.Game.Tests
 
             internal void SetFactory(Func<OriginalDocumentKind, IOriginalDocumentRequest> value) => typeof(MainMenu)
                 .GetField("_openOriginalDocuments", Members).SetValue(_menu, value);
+
+            internal void SetReader(Func<OriginalDocumentKind, string[], OriginalDocumentBytes> value) => typeof(MainMenu)
+                .GetField("_readOriginalDocuments", Members).SetValue(_menu, value);
+
+            internal void SetAndroidUiStyle()
+            {
+                var field = typeof(MainMenu).GetField("_originalDocumentUiStyle", Members);
+                field.SetValue(_menu, Enum.Parse(field.FieldType, "Android"));
+            }
+
+            internal void SetIosUiStyle()
+            {
+                var field = typeof(MainMenu).GetField("_originalDocumentUiStyle", Members);
+                field.SetValue(_menu, Enum.Parse(field.FieldType, "Ios"));
+            }
 
             internal OriginalDocumentsRequest Queue(OriginalDocumentKind kind)
             {
@@ -847,6 +1516,8 @@ namespace Pal3.Game.Tests
                     try
                     {
                         typeof(MainMenu).GetField("_openOriginalDocuments", Members).SetValue(_menu, _factoryBefore);
+                        typeof(MainMenu).GetField("_readOriginalDocuments", Members).SetValue(_menu, _readerBefore);
+                        typeof(MainMenu).GetField("_originalDocumentUiStyle", Members).SetValue(_menu, _uiStyleBefore);
                         RestoreSlotFiles();
                         foreach (var pair in _globalBefore)
                             if (pair.Value.Had)

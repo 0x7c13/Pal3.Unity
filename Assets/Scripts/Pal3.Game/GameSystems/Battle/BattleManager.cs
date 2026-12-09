@@ -27,9 +27,15 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly BattleProgress _progress;
         private readonly GameStateManager _gameState;
 
-        internal System.Collections.Generic.Dictionary<string, int> MagicCategories { get; private set; } = new();
+        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory { get; private set; } = new();
 
-        internal void ClearMenuMemory() => MagicCategories.Clear();
+        internal System.Collections.Generic.Dictionary<string, int> MagicCategories => MenuMemory.MagicCategories;
+
+        internal void ClearMenuMemory()
+        {
+            MenuMemory.MagicCategories.Clear();
+            MenuMemory.AbilityRows.Clear();
+        }
 
         private BattleData _data;
         private BattleAnimationCatalog _animations;
@@ -176,7 +182,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 if (overlay != null)
                 {
-                    MagicCategories = overlay.CaptureMagicCategories();
+                    MenuMemory = overlay.CaptureMenuMemory();
                     overlay.Release();
                     UnityEngine.Object.Destroy(overlay.gameObject);
                 }

@@ -38,6 +38,8 @@ namespace Pal3.Game.Tests
             MainMenu menu = Get<MainMenu>();
             GameSettings settings = Get<GameSettings>();
             var previousSpeed = settings.CameraRotationSpeed;
+            var previousMusic = settings.MusicVolume;
+            var previousSfx = settings.SfxVolume;
             var previousRate = settings.TargetFrameRate;
             var previousResolution = settings.ResolutionScale;
             int[] previousDevices = InputSystem.devices.Select(device => device.deviceId).ToArray();
@@ -53,6 +55,7 @@ namespace Pal3.Game.Tests
                         Call(menu, "ShowNativeSettings");
                         yield return null;
                         AssertVisibleControlsFit(View(), "Settings");
+                        AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout($"Settings {size.x}x{size.y}");
                         Slider speed = View().Selectables.OfType<Slider>().Single(slider => slider.name == "视角转动速度");
                         speed.value = 2;
                         Assert.That(settings.CameraRotationSpeed, Is.EqualTo(2));
@@ -114,6 +117,16 @@ namespace Pal3.Game.Tests
                         menu.ShowMenu();
                         Call(menu, "ShowNativeSaveSlots", true);
                         yield return null;
+                        Slider systemMusic = View().Selectables.OfType<Slider>().Single(slider => slider.name == "音乐");
+                        Slider systemSfx = View().Selectables.OfType<Slider>().Single(slider => slider.name == "音效");
+                        systemMusic.value = 0.65f;
+                        systemSfx.value = 0.35f;
+                        Assert.That(settings.MusicVolume, Is.EqualTo(0.65f).Within(0.001f),
+                            "Original System menu music slider must remain functional.");
+                        Assert.That(settings.SfxVolume, Is.EqualTo(0.35f).Within(0.001f),
+                            "Original System menu sfx slider must remain functional.");
+                        systemMusic.value = previousMusic;
+                        systemSfx.value = previousSfx;
                         Button slotOne = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_01");
                         RawImage shot = slotOne.GetComponentInChildren<RawImage>();
                         Assert.That(shot, Is.Not.Null);
@@ -195,6 +208,8 @@ namespace Pal3.Game.Tests
             finally
             {
                 settings.CameraRotationSpeed = previousSpeed;
+                settings.MusicVolume = previousMusic;
+                settings.SfxVolume = previousSfx;
                 settings.TargetFrameRate = previousRate;
                 settings.ResolutionScale = previousResolution;
                 menu.HideMenu();
@@ -367,8 +382,58 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static void AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout(string context)
+        {
+            Canvas.ForceUpdateCanvases();
+            RectTransform content = (RectTransform)View().Content;
+            RectTransform panel = OriginalDocumentsFindPanelRect();
+
+            string[] sliderNames = View().Selectables.OfType<Slider>().Select(slider => slider.name).ToArray();
+            Assert.That(sliderNames, Is.EqualTo(new[] { "视角转动速度" }),
+                context + ": extra settings page must remove duplicated music/sfx sliders and keep only camera speed.");
+            TextMeshProUGUI[] labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>(true);
+            Assert.That(labels.Any(label => label.name is "Music label" or "Sound label"), Is.False,
+                context + ": duplicated music/sfx labels must not exist on extra settings page.");
+
+            TextMeshProUGUI title = labels.Single(label => label.name == "Settings title");
+            Slider speed = View().Selectables.OfType<Slider>().Single(slider => slider.name == "视角转动速度");
+            Rect titleRect = OriginalDocumentsTopDownRect(content, title.rectTransform);
+            Rect speedRect = OriginalDocumentsTopDownRect(content, (RectTransform)speed.transform);
+            float titleToSpeedGap = speedRect.yMin - titleRect.yMax;
+            Assert.That(titleToSpeedGap, Is.InRange(4f, 24f),
+                $"{context}: camera speed must start near top right below title with no vacated gap (actual {titleToSpeedGap:F1}px).");
+
+            Button backButton = ButtonFor("返回");
+            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
+
+            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
+            Rect[] rows = new[] { speedRect }
+                .Concat(View().Selectables.OfType<Button>()
+                    .Where(button => button.transform.IsChildOf(content))
+                    .Select(button => OriginalDocumentsTopDownRect(content, (RectTransform)button.transform))
+                    .Where(rect => rect.xMin >= panelRect.xMin &&
+                                   rect.xMax <= panelRect.xMax &&
+                                   rect.yMin >= panelRect.yMin &&
+                                   rect.yMax <= panelRect.yMax))
+                .OrderBy(rect => rect.yMin)
+                .ToArray();
+            Assert.That(rows.Length, Is.EqualTo(8),
+                context + ": extra settings panel should contain camera speed, 6 option buttons, and Back.");
+            for (int i = 1; i < rows.Length; i++)
+            {
+                Assert.That(rows[i].yMin, Is.GreaterThanOrEqualTo(rows[i - 1].yMax),
+                    $"{context}: extra settings rows must not overlap vertically.");
+            }
+        }
+
         private static IEnumerator CaptureSettingsNativeFrame(Vector2Int size, string name)
         {
+            if (Application.isBatchMode)
+            {
+                Capture(View(), name);
+                yield break;
+            }
+
 #if UNITY_EDITOR
             while (UnityEditor.ShaderUtil.anythingCompiling)
                 yield return null;

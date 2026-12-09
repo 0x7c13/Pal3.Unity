@@ -421,6 +421,10 @@ namespace Pal3.Game.UI.NativeMenus
             target.StopMovement();
             target.content.anchoredPosition = new Vector2(target.content.anchoredPosition.x,
                 Mathf.Clamp(target.content.anchoredPosition.y + delta, 0, range));
+            if (target.TryGetComponent(out NativeMenuAutoScroll autoScroll))
+            {
+                autoScroll.NotifyManualInteraction();
+            }
         }
 
         private void Fit(bool force)

@@ -89,11 +89,35 @@ namespace Pal3.Battle.Presentation
 
     public sealed partial class BattleHudPresenter
     {
+        private static readonly string[] MagicCategoryLabels = { "水", "火", "雷", "风", "土", "双系" };
+        private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "仙宝" };
+        private static readonly string[] CategoryControlIds = { "category:0", "category:1", "category:2", "category:3", "category:4", "category:5" };
+        private static readonly string[] AiFlagLabels = { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" };
+        private static readonly string[] AiFlagControlIds = { "flag:0", "flag:1", "flag:2", "flag:3", "flag:4", "flag:5" };
+        private static readonly string[] WheelControlIds = { "wheel:264", "wheel:265", "wheel:266", "wheel:267", "wheel:268" };
+
         private string _focusId;
         private int? _pointerId;
         private string _pressedControl;
         private int? _pressedTargetGeneration;
         private bool _allowToolAiEditing = true;
+        private bool _allowRepeatControl = true;
+
+        public bool AllowRepeatControl
+        {
+            get => _allowRepeatControl;
+            set
+            {
+                _allowRepeatControl = value;
+                if (!value)
+                {
+                    if (_pressedControl == "repeat")
+                        CancelPointer();
+                    if (_focusId == "repeat")
+                        _focusId = null;
+                }
+            }
+        }
 
         private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue && _session != null &&
             _session.MonsterGeneration(_pressedControl[7..]) != _pressedTargetGeneration.Value;
@@ -146,14 +170,30 @@ namespace Pal3.Battle.Presentation
             get
             {
                 IReadOnlyList<BattleHudFocus> items = FocusItems();
-                if (items.Any(item => item.Id == _focusId))
-                    return _focusId;
-                string first = items.FirstOrDefault(item => item.Enabled).Id;
-                return first?.StartsWith("category:", StringComparison.Ordinal) == true ? "category:" + Category : first;
+                if (_focusId != null)
+                {
+                    for (int i = 0; i < items.Count; i++)
+                        if (string.Equals(items[i].Id, _focusId, StringComparison.Ordinal))
+                            return _focusId;
+                }
+                string first = null;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i].Enabled)
+                    {
+                        first = items[i].Id;
+                        break;
+                    }
+                }
+                if (first?.StartsWith("category:", StringComparison.Ordinal) == true)
+                    return Category >= 0 && Category < CategoryControlIds.Length ? CategoryControlIds[Category] : "category:" + Category;
+                return first;
             }
         }
 
         public int? CapturedPointerId => _pointerId;
+
+        public string PressedControlId => _pressedControl;
 
         // The control actually activated by the latest input. A cancelled or
         // stray release never produces activation feedback.
@@ -166,20 +206,53 @@ namespace Pal3.Battle.Presentation
         {
             if (_session == null || Controller == null)
                 return Array.Empty<BattleHudFocus>();
-            BattleActorSnapshot actor = _session.Actors.First(value => value.Id == Controller);
+            BattleHudStateStamp stamp = _session.CaptureHudStateStamp();
+            var key = new FocusCacheKey(_session, stamp, Controller, Page, Category, _blockedMagicCategory,
+                FormationActor, _allowToolAiEditing, _allowRepeatControl, _action, _ability);
+            if (_focusCacheValid && _focusCacheKey.Equals(key))
+                return _focusCache;
+            IReadOnlyList<BattleHudFocus> built = BuildFocusItems(stamp);
+            _focusCacheKey = key;
+            _focusCache = built;
+            _focusCacheValid = true;
+            return built;
+        }
+
+        private IReadOnlyList<BattleHudFocus> BuildFocusItems(BattleHudStateStamp stamp)
+        {
             if (Page == BattleHudPage.Commands)
             {
+                if (!_session.TryGetHudActor(Controller, out BattleHudActorInfo actor))
+                    return Array.Empty<BattleHudFocus>();
                 BattleDefinitions definitions = _session.Definitions;
                 // Offer the same entries as the lists below. PAL3 FillSkillList
                 // (cbrolestate.cpp) skips ally skills that have not been mastered.
-                var learned = actor.Skills.Where(skill => actor.Side == BattleSide.Enemy || skill.Mastered);
+                bool hasSkill = false;
+                bool hasMagic = false;
+                if (definitions != null)
+                {
+                    _skillBuffer.Clear();
+                    _session.CopyHudActorSkills(Controller, _skillBuffer);
+                    for (int i = 0; i < _skillBuffer.Count && (!hasSkill || !hasMagic); i++)
+                    {
+                        BattleHudSkillEntry skill = _skillBuffer[i];
+                        if (actor.Side != BattleSide.Enemy && !skill.Mastered)
+                            continue;
+                        if (!definitions.Skills.TryGetValue(skill.Id, out BattleAbilityDefinition ability))
+                            continue;
+                        if (IsMagicMenu(ability))
+                            hasMagic = true;
+                        else
+                            hasSkill = true;
+                    }
+                }
                 bool seal = _session.HasActiveState(Controller, BattleState.Seal);
                 bool forbidden = _session.HasActiveState(Controller, BattleState.Forbidden);
-                var items = new List<BattleHudFocus>
+                var items = new List<BattleHudFocus>(16)
                 {
                     new("attack", "击", Reason(BattleAction.Attack) == null, 1, 1),
-                    new("skills", "技", _session.FormActionDenial(Controller, BattleAction.Skill) == null && definitions != null && learned.Any(skill => definitions.Skills.TryGetValue(skill.Id, out var ability) && !IsMagicMenu(ability)), 1, 0),
-                    new("magic", "术", !seal && _session.FormActionDenial(Controller, BattleAction.Skill, magic: true) == null && definitions != null && learned.Any(skill => definitions.Skills.TryGetValue(skill.Id, out var ability) && IsMagicMenu(ability)), 0, 1),
+                    new("skills", "技", hasSkill && _session.FormActionDenial(Controller, BattleAction.Skill) == null, 1, 0),
+                    new("magic", "术", hasMagic && !seal && _session.FormActionDenial(Controller, BattleAction.Skill, magic: true) == null, 0, 1),
                     new("items", "物", definitions != null && actor.Side == BattleSide.Ally && !forbidden && _session.FormActionDenial(Controller, BattleAction.Item) == null, 1, 2),
                     new("defend", "防", Reason(BattleAction.Defend) == null, 2, 1),
                     new("formation", "阵", _session.CanBeginFormation(Controller) == null, 0, 2),
@@ -189,26 +262,45 @@ namespace Pal3.Battle.Presentation
                 };
                 if (actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
                     items.Add(new BattleHudFocus("sword", "魔剑技", Reason(BattleAction.Skill, sword.SkillId) == null, 0, 3));
+                if (AllowRepeatControl && actor.Side == BattleSide.Ally)
+                    items.Add(new BattleHudFocus("repeat", "重复上次", _session.CanRequestAiRepeat(Controller), 2, 3));
                 if (definitions?.Variant == "PAL3A" && actor.NativeIndex == 0)
                 {
                     if (actor.ActorId == 101)
                         items.Add(new BattleHudFocus("transform", "炎兽变身", Reason(BattleAction.Transform) == null, 6, 0));
-                    items.AddRange(Enumerable.Range(264, 5).Select(id => new BattleHudFocus("wheel:" + id, definitions.Skills.TryGetValue(id, out BattleAbilityDefinition ability) ? ability.Name : "五灵轮" + id, WheelReason(id) == null, id is 264 or 265 ? 5 : 6, id switch { 265 => 0, 264 or 266 => 1, 267 => 2, _ => 3 })));
+                    for (int offset = 0; offset < 5; offset++)
+                    {
+                        int id = 264 + offset;
+                        string label = definitions.Skills.TryGetValue(id, out BattleAbilityDefinition ability) ? ability.Name : "五灵轮" + id;
+                        items.Add(new BattleHudFocus(WheelControlIds[offset], label, WheelReason(id) == null,
+                            id is 264 or 265 ? 5 : 6, id switch
+                            {
+                                265 => 0,
+                                264 or 266 => 1,
+                                267 => 2,
+                                _ => 3
+                            }));
+                    }
                 }
-                return items;
+                return Array.AsReadOnly(items.ToArray());
             }
             if (Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items)
             {
-                IEnumerable<BattleHudFocus> rows = Abilities().Select(row => new BattleHudFocus("ability:" + row.Definition.Id, row.Definition.Name, row.Denied == null));
-                if (Page is BattleHudPage.Magic or BattleHudPage.Items)
+                IReadOnlyList<BattleHudAbility> abilities = GetAbilities(stamp);
+                string[] categories = Page == BattleHudPage.Magic ? MagicCategoryLabels :
+                    Page == BattleHudPage.Items ? ItemCategoryLabels : Array.Empty<string>();
+                var rows = new BattleHudFocus[abilities.Count + categories.Length];
+                for (int i = 0; i < abilities.Count; i++)
                 {
-                    string[] categories = Page == BattleHudPage.Magic ? new[] { "水", "火", "雷", "风", "土", "双系" } : new[] { "恢复", "攻击", "仙宝" };
-                    rows = rows.Concat(categories.Select((name, index) => new BattleHudFocus("category:" + index, name, CategoryEnabled(index))));
+                    BattleHudAbility row = abilities[i];
+                    rows[i] = new BattleHudFocus(row.ControlId, row.Definition.Name, row.Denied == null);
                 }
-                return rows.ToArray();
+                for (int i = 0; i < categories.Length; i++)
+                    rows[abilities.Count + i] = new BattleHudFocus(CategoryControlIds[i], categories[i], CategoryEnabled(i));
+                return Array.AsReadOnly(rows);
             }
             if (Page == BattleHudPage.Targets)
-                return Targets.Select(target => new BattleHudFocus("target:" + target.Id, target.Id)).ToArray();
+                return Array.AsReadOnly(Targets.Select(target => new BattleHudFocus("target:" + target.Id, target.Id)).ToArray());
             if (Page == BattleHudPage.Formation)
             {
                 var items = _session.Actors.Where(value => value.Side == BattleSide.Ally).Select(value =>
@@ -224,30 +316,41 @@ namespace Pal3.Battle.Presentation
                         _ => "中"
                     }, FormationActor != null && _session.CanSwapFormation(FormationActor, slot) == null)));
                 items.Add(new BattleHudFocus("end", "确认阵型"));
-                return items;
+                return Array.AsReadOnly(items.ToArray());
             }
             if (Page == BattleHudPage.Protection)
-                return _session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
-                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id)).ToArray();
+                return Array.AsReadOnly(_session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
+                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id)).ToArray());
             if (Page == BattleHudPage.Ai)
             {
-                IEnumerable<BattleHudFocus> flags = Enumerable.Range(0, 6)
-                    .Select(bit => new BattleHudFocus("flag:" + bit, new[] { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" }[bit]))
-                    .Append(new BattleHudFocus("end", "确认AI"));
+                var flags = new BattleHudFocus[7];
+                for (int bit = 0; bit < 6; bit++)
+                    flags[bit] = new BattleHudFocus(AiFlagControlIds[bit], AiFlagLabels[bit]);
+                flags[6] = new BattleHudFocus("end", "确认AI");
                 if (!AllowToolAiEditing)
-                {
-                    return flags.ToArray();
-                }
+                    return Array.AsReadOnly(flags);
 
-                return _session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）")))
-                    .Concat(flags).ToArray();
+                return Array.AsReadOnly(_session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）")))
+                    .Concat(flags).ToArray());
             }
             return Array.Empty<BattleHudFocus>();
         }
 
         public bool SetFocus(string id)
         {
-            if (!FocusItems().Any(item => item.Id == id && item.Enabled))
+            if (id == null)
+                return false;
+            IReadOnlyList<BattleHudFocus> items = FocusItems();
+            bool found = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Enabled && string.Equals(items[i].Id, id, StringComparison.Ordinal))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
                 return false;
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
@@ -361,11 +464,26 @@ namespace Pal3.Battle.Presentation
         {
             // Disabled list entries remain inspectable, but ExecuteFocus still
             // checks their enabled state before any command can be issued.
-            if (!FocusItems().Any(item => item.Id == id))
+            if (id == null)
+                return false;
+            IReadOnlyList<BattleHudFocus> items = FocusItems();
+            bool found = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (string.Equals(items[i].Id, id, StringComparison.Ordinal))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
                 return false;
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
                 HoverTarget(id[7..]);
+            else if (Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items &&
+                TryParseAbilityControlId(id, out int abilityId))
+                RememberAbilityRow(Controller, Page, Category, abilityId);
             InspectAbilityRow(id);
             return true;
         }
@@ -394,11 +512,24 @@ namespace Pal3.Battle.Presentation
                 _focusId = "flag:0";
                 return true;
             }
-            var items = FocusItems().Where(item => item.Enabled).ToArray();
-            if (items.Length == 0)
+            IReadOnlyList<BattleHudFocus> allItems = FocusItems();
+            _navBuffer.Clear();
+            for (int i = 0; i < allItems.Count; i++)
+                if (allItems[i].Enabled)
+                    _navBuffer.Add(allItems[i]);
+            if (_navBuffer.Count == 0)
                 return false;
-            int at = Math.Max(0, Array.FindIndex(items, item => item.Id == FocusedId));
-            return SetFocus(items[(at + step + items.Length) % items.Length].Id);
+            string current = FocusedId;
+            int at = 0;
+            for (int i = 0; i < _navBuffer.Count; i++)
+            {
+                if (string.Equals(_navBuffer[i].Id, current, StringComparison.Ordinal))
+                {
+                    at = i;
+                    break;
+                }
+            }
+            return FocusNavigation(_navBuffer[(at + step + _navBuffer.Count) % _navBuffer.Count].Id);
         }
 
         private bool Navigate(BattleHudDirection direction)
@@ -408,34 +539,73 @@ namespace Pal3.Battle.Presentation
             var (dx, dy) = DirectionVector(direction);
             if (Page is BattleHudPage.Magic or BattleHudPage.Items && dy == 0)
                 return CycleSection(dx);
-            var items = FocusItems().Where(item => Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items || item.Enabled).ToArray();
-            if (Page is BattleHudPage.Magic or BattleHudPage.Items)
-                items = items.Where(item => item.Id.StartsWith("ability:", StringComparison.Ordinal)).ToArray();
-            if (Page == BattleHudPage.Ai)
-                items = items.Where(item => !item.Id.StartsWith("ai-actor:", StringComparison.Ordinal)).ToArray();
-            if (items.Length == 0)
-                return false;
+            IReadOnlyList<BattleHudFocus> allItems = FocusItems();
             if (Page == BattleHudPage.Commands)
             {
-                var radial = FocusItems().FirstOrDefault(item => item.Column == 1 + dx && item.Row == 1 + dy);
-                return radial.Id != null && FocusNavigation(radial.Id);
+                for (int i = 0; i < allItems.Count; i++)
+                {
+                    BattleHudFocus candidate = allItems[i];
+                    if (candidate.Column == 1 + dx && candidate.Row == 1 + dy)
+                        return candidate.Id != null && FocusNavigation(candidate.Id);
+                }
+                return false;
             }
-            int index = Array.FindIndex(items, item => item.Id == FocusedId);
-            if (index < 0)
-                return FocusNavigation(items[dy < 0 || dy == 0 && dx < 0 ? items.Length - 1 : 0].Id);
-            if (Page is BattleHudPage.Targets or BattleHudPage.Formation or BattleHudPage.Ai or BattleHudPage.Protection &&
-                _focusLayout.TryGetValue(items[index].Id, out var origin))
+            bool allowDisabled = Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items;
+            bool abilityOnly = Page is BattleHudPage.Magic or BattleHudPage.Items;
+            bool skipAiActors = Page == BattleHudPage.Ai;
+            _navBuffer.Clear();
+            for (int i = 0; i < allItems.Count; i++)
             {
-                var next = items.Where(item => item.Id != items[index].Id && _focusLayout.ContainsKey(item.Id))
-                    .Select(item => (Item: item, X: _focusLayout[item.Id].X - origin.X, Y: _focusLayout[item.Id].Y - origin.Y))
-                    .Where(item => item.X * dx + item.Y * dy > .001f)
-                    .OrderBy(item => (Math.Abs(item.X * dy - item.Y * dx) * 2 + Math.Sqrt(item.X * item.X + item.Y * item.Y)))
-                    .FirstOrDefault();
-                if (next.Item.Id != null)
-                    return FocusNavigation(next.Item.Id);
+                BattleHudFocus item = allItems[i];
+                if (!allowDisabled && !item.Enabled)
+                    continue;
+                if (abilityOnly && !item.Id.StartsWith("ability:", StringComparison.Ordinal))
+                    continue;
+                if (skipAiActors && item.Id.StartsWith("ai-actor:", StringComparison.Ordinal))
+                    continue;
+                _navBuffer.Add(item);
+            }
+            if (_navBuffer.Count == 0)
+                return false;
+            string current = FocusedId;
+            int index = -1;
+            for (int i = 0; i < _navBuffer.Count; i++)
+            {
+                if (string.Equals(_navBuffer[i].Id, current, StringComparison.Ordinal))
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0)
+                return FocusNavigation(_navBuffer[dy < 0 || dy == 0 && dx < 0 ? _navBuffer.Count - 1 : 0].Id);
+            if (Page is BattleHudPage.Targets or BattleHudPage.Formation or BattleHudPage.Ai or BattleHudPage.Protection &&
+                _focusLayout.TryGetValue(_navBuffer[index].Id, out var origin))
+            {
+                string bestId = null;
+                double bestScore = double.PositiveInfinity;
+                string originId = _navBuffer[index].Id;
+                for (int i = 0; i < _navBuffer.Count; i++)
+                {
+                    string candidateId = _navBuffer[i].Id;
+                    if (string.Equals(candidateId, originId, StringComparison.Ordinal) || !_focusLayout.TryGetValue(candidateId, out var pos))
+                        continue;
+                    float x = pos.X - origin.X;
+                    float y = pos.Y - origin.Y;
+                    if (x * dx + y * dy <= .001f)
+                        continue;
+                    double score = Math.Abs(x * dy - y * dx) * 2 + Math.Sqrt(x * x + y * y);
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestId = candidateId;
+                    }
+                }
+                if (bestId != null)
+                    return FocusNavigation(bestId);
             }
             int step = dy < 0 || dy == 0 && dx < 0 ? -1 : 1;
-            return FocusNavigation(items[(index + step + items.Length) % items.Length].Id);
+            return FocusNavigation(_navBuffer[(index + step + _navBuffer.Count) % _navBuffer.Count].Id);
         }
 
         private bool ExecuteFocus(string id)
@@ -514,6 +684,8 @@ namespace Pal3.Battle.Presentation
                     return CommitFormation();
                 case "sword":
                     return ChooseAction(BattleAction.Skill, _session.MagicSwordAbilityId(Controller));
+                case "repeat":
+                    return AllowRepeatControl && RequestAi(true);
                 default:
                     return false;
             }

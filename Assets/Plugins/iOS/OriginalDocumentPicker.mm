@@ -20,6 +20,16 @@
 
 @class PAL3OriginalDocumentRequest;
 
+static const int PAL3DocumentKindSave = 0;
+static const int PAL3DocumentKindUnlocks = 1;
+static const int PAL3DocumentKindCompletion = 2;
+static const int PAL3DocumentKindGameDataFolder = 4;
+
+static const uint64_t PAL3GameDataMaxFileBytes = 2ULL * 1024 * 1024 * 1024;
+static const uint64_t PAL3GameDataMaxTotalBytes = 8ULL * 1024 * 1024 * 1024;
+static const NSUInteger PAL3GameDataMaxFiles = 16384;
+static const NSUInteger PAL3GameDataMaxDepth = 64;
+
 static void PAL3DismissOwnedPicker(PAL3OriginalDocumentRequest *request);
 static void PAL3PickerDidDisappear(PAL3OriginalDocumentRequest *request);
 static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSURL *> *urls);
@@ -361,12 +371,16 @@ static void PAL3PresentRequest(PAL3OriginalDocumentRequest *request)
     {
         // UTTypeData also admits providers which do not advertise a custom
         // ARC/REG UTI. Strict extension/count rules still run on the worker.
+        // GameDataFolder uses UTTypeFolder strictly with single selection.
+        NSArray<UTType *> *contentTypes = request.kind == PAL3DocumentKindGameDataFolder
+            ? @[UTTypeFolder]
+            : request.kind == PAL3DocumentKindSave ? @[UTTypeData, UTTypeFolder] : @[UTTypeData];
         PAL3OriginalDocumentPicker *picker = [[PAL3OriginalDocumentPicker alloc]
-            initForOpeningContentTypes:request.kind == 0 ? @[UTTypeData, UTTypeFolder] : @[UTTypeData] asCopy:NO];
+            initForOpeningContentTypes:contentTypes asCopy:NO];
         request.picker = picker;
         picker.request = request;
         picker.delegate = request;
-        picker.allowsMultipleSelection = request.kind == 0;
+        picker.allowsMultipleSelection = request.kind == PAL3DocumentKindSave;
         picker.modalPresentationStyle = UIModalPresentationFormSheet;
         picker.presentationController.delegate = request;
         request.presentationInFlight = YES;
@@ -457,9 +471,12 @@ static BOOL PAL3ValidateSelection(PAL3OriginalDocumentRequest *request, NSArray<
     return YES;
 }
 
-static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL *source,
-                                   NSURL *destination, uint64_t maximum, NSError **error)
+static BOOL PAL3CopyCoordinatedFileWithMode(PAL3OriginalDocumentRequest *request, NSURL *source,
+                                           NSURL *destination, uint64_t maximum, mode_t finalMode,
+                                           uint64_t *copiedBytes, NSError **error)
 {
+    if (copiedBytes != NULL)
+        *copiedBytes = 0;
     int input = open(source.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (input < 0)
     {
@@ -468,6 +485,7 @@ static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL 
     }
     int output = -1;
     BOOL success = NO;
+    uint64_t total = 0;
     do
     {
         struct stat attributes;
@@ -488,7 +506,6 @@ static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL 
             break;
         }
         uint8_t buffer[64 * 1024];
-        uint64_t total = 0;
         while (!PAL3RequestIsCancelled(request))
         {
             size_t remaining = (size_t)MIN((uint64_t)sizeof(buffer), maximum - total + 1);
@@ -532,7 +549,7 @@ static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL 
             success = NO;
             *error = PAL3DocumentError(@"Document import was cancelled.");
         }
-        if (success && fchmod(output, 0400) != 0)
+        if (success && fchmod(output, finalMode) != 0)
         {
             success = NO;
             *error = PAL3POSIXError(@"Cannot protect the staged document");
@@ -547,7 +564,72 @@ static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL 
     close(input);
     if (!success)
         [[NSFileManager defaultManager] removeItemAtURL:destination error:nil];
+    else if (copiedBytes != NULL)
+        *copiedBytes = total;
     return success;
+}
+
+static BOOL PAL3CopyCoordinatedFile(PAL3OriginalDocumentRequest *request, NSURL *source,
+                                   NSURL *destination, uint64_t maximum, NSError **error)
+{
+    return PAL3CopyCoordinatedFileWithMode(request, source, destination, maximum, 0400, NULL, error);
+}
+
+static BOOL PAL3ReadGameDataFile(PAL3OriginalDocumentRequest *request, NSURL *source,
+                                 NSURL *destination, uint64_t maximum, uint64_t *copiedBytes,
+                                 NSError **error)
+{
+    BOOL scoped = NO;
+    NSFileCoordinator *coordinator = nil;
+    __block BOOL copied = NO;
+    __block BOOL accessed = NO;
+    __block uint64_t fileBytes = 0;
+    __block NSError *readError = nil;
+    NSError *coordinationError = nil;
+    @try
+    {
+        scoped = [source startAccessingSecurityScopedResource];
+        coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        [PAL3StateLock lock];
+        request.coordinator = coordinator;
+        BOOL cancelled = !PAL3RequestIsCurrentLocked(request);
+        [PAL3StateLock unlock];
+        if (!cancelled)
+        {
+            // Do not resolve symbolic links when staging external game data folders.
+            [coordinator coordinateReadingItemAtURL:source
+                options:NSFileCoordinatorReadingWithoutChanges
+                error:&coordinationError byAccessor:^(NSURL *coordinatedURL) {
+                    accessed = YES;
+                    if (!PAL3RequestIsCancelled(request))
+                        copied = PAL3CopyCoordinatedFileWithMode(
+                            request, coordinatedURL, destination, maximum, 0600, &fileBytes, &readError);
+                }];
+        }
+    }
+    @catch (NSException *exception)
+    {
+        readError = PAL3DocumentError(exception.reason);
+    }
+    @finally
+    {
+        [PAL3StateLock lock];
+        if (request.coordinator == coordinator)
+            request.coordinator = nil;
+        [PAL3StateLock unlock];
+        if (scoped)
+            [source stopAccessingSecurityScopedResource];
+    }
+    if (!copied || coordinationError != nil)
+    {
+        [[NSFileManager defaultManager] removeItemAtURL:destination error:nil];
+        *error = coordinationError ?: readError ?: PAL3DocumentError(accessed
+            ? @"已取消复制游戏数据目录。" : @"文件提供方未能提供所选游戏数据文件。");
+        return NO;
+    }
+    if (copiedBytes != NULL)
+        *copiedBytes = fileBytes;
+    return YES;
 }
 
 static BOOL PAL3ReadDocument(PAL3OriginalDocumentRequest *request, NSURL *source,
@@ -630,6 +712,7 @@ static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
             NSDirectoryEnumerator<NSURL *> *enumerator = [[NSFileManager defaultManager] enumeratorAtURL:canonicalFolder
                 includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey, NSURLIsRegularFileKey]
                 options:0 errorHandler:^BOOL(NSURL *url, NSError *failure) {
+                    (void)url;
                     enumerationError = failure;
                     return NO;
                 }];
@@ -716,6 +799,151 @@ static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
     return YES;
 }
 
+static BOOL PAL3StageGameDataFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
+                                    NSURL *destination, NSError **error)
+{
+    NSMutableArray<NSURL *> *files = [[NSMutableArray alloc] init];
+    NSMutableArray<NSString *> *relativePaths = [[NSMutableArray alloc] init];
+    __block NSError *enumerationError = nil;
+    __block BOOL hasBaseData = NO;
+    __block BOOL hasMusic = NO;
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [PAL3StateLock lock];
+    BOOL cancelled = !PAL3RequestIsCurrentLocked(request);
+    if (!cancelled)
+        request.coordinator = coordinator;
+    [PAL3StateLock unlock];
+    if (cancelled)
+    {
+        *error = PAL3DocumentError(@"已取消复制游戏数据目录。");
+        return NO;
+    }
+    [coordinator coordinateReadingItemAtURL:source options:NSFileCoordinatorReadingWithoutChanges
+        error:&enumerationError byAccessor:^(NSURL *folder) {
+            NSURL *canonicalFolder = folder.URLByResolvingSymlinksInPath.URLByStandardizingPath;
+            NSString *prefix = [canonicalFolder.path stringByAppendingString:@"/"];
+            NSDirectoryEnumerator<NSURL *> *enumerator = [[NSFileManager defaultManager] enumeratorAtURL:canonicalFolder
+                includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey, NSURLIsRegularFileKey]
+                options:0 errorHandler:^BOOL(NSURL *url, NSError *failure) {
+                    (void)url;
+                    enumerationError = failure;
+                    return NO;
+                }];
+            for (NSURL *file in enumerator)
+            {
+                if (PAL3RequestIsCancelled(request))
+                {
+                    enumerationError = PAL3DocumentError(@"已取消复制游戏数据目录。");
+                    break;
+                }
+                NSString *name = file.lastPathComponent;
+                if ([name hasPrefix:@"._"] || [name isEqualToString:@"__MACOSX"] || [name isEqualToString:@".DS_Store"])
+                {
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                NSNumber *link = nil;
+                NSNumber *regular = nil;
+                if (![file getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&enumerationError] ||
+                    ![file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:&enumerationError])
+                    break;
+                if (link.boolValue)
+                {
+                    // Never traverse symlinks outside the user-selected folder.
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                NSURL *canonicalFile = file.URLByResolvingSymlinksInPath.URLByStandardizingPath;
+                if (![canonicalFile.path hasPrefix:prefix])
+                {
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                NSString *relative = [canonicalFile.path substringFromIndex:prefix.length];
+                NSArray<NSString *> *components = [relative pathComponents];
+                if (components.count == 0 || components.count > PAL3GameDataMaxDepth)
+                {
+                    enumerationError = PAL3DocumentError(@"所选游戏数据目录嵌套层级超过限制。");
+                    break;
+                }
+                BOOL unsafe = NO;
+                for (NSString *component in components)
+                {
+                    if (component.length == 0 || [component isEqualToString:@"."] || [component isEqualToString:@".."] ||
+                        [component rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\"]].location != NSNotFound ||
+                        [component rangeOfCharacterFromSet:[NSCharacterSet controlCharacterSet]].location != NSNotFound)
+                    {
+                        unsafe = YES;
+                        break;
+                    }
+                }
+                if (unsafe)
+                {
+                    enumerationError = PAL3DocumentError(@"所选游戏数据目录包含非法文件名。");
+                    break;
+                }
+                if (!regular.boolValue)
+                    continue;
+                if (files.count >= PAL3GameDataMaxFiles)
+                {
+                    enumerationError = PAL3DocumentError(@"所选文件夹包含过多文件（超过 16384 个上限）。");
+                    break;
+                }
+                NSString *lowerRelative = relative.lowercaseString;
+                if ([lowerRelative isEqualToString:@"basedata/basedata.cpk"])
+                    hasBaseData = YES;
+                else if ([lowerRelative isEqualToString:@"music/music.cpk"])
+                    hasMusic = YES;
+                [files addObject:file];
+                [relativePaths addObject:relative];
+            }
+        }];
+    [PAL3StateLock lock];
+    if (request.coordinator == coordinator)
+        request.coordinator = nil;
+    [PAL3StateLock unlock];
+    if (enumerationError != nil)
+    {
+        *error = enumerationError;
+        return NO;
+    }
+    if (files.count == 0 || !hasBaseData || !hasMusic)
+    {
+        *error = PAL3DocumentError(@"所选文件夹缺少必要的原版游戏数据（basedata/basedata.cpk 或 music/music.cpk），请选择原始游戏根目录。");
+        return NO;
+    }
+    uint64_t total = 0;
+    for (NSUInteger index = 0; index < files.count; index++)
+    {
+        if (PAL3RequestIsCancelled(request))
+        {
+            *error = PAL3DocumentError(@"已取消复制游戏数据目录。");
+            return NO;
+        }
+        NSURL *file = files[index];
+        NSString *relative = relativePaths[index];
+        NSURL *target = [destination URLByAppendingPathComponent:relative];
+        if (![[NSFileManager defaultManager] createDirectoryAtURL:target.URLByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:error])
+            return NO;
+        uint64_t copiedBytes = 0;
+        NSError *fileError = nil;
+        uint64_t maximum = MIN(PAL3GameDataMaxFileBytes, PAL3GameDataMaxTotalBytes - total);
+        if (!PAL3ReadGameDataFile(request, file, target, maximum, &copiedBytes, &fileError))
+        {
+            *error = fileError;
+            return NO;
+        }
+        if (copiedBytes > PAL3GameDataMaxTotalBytes - total)
+        {
+            *error = PAL3DocumentError(@"所选游戏数据目录总大小超过 8 GiB 上限。");
+            return NO;
+        }
+        total += copiedBytes;
+    }
+    return YES;
+}
+
 static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSURL *> *urls)
 {
     @autoreleasepool
@@ -727,7 +955,24 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
         BOOL scoped = NO;
         @try
         {
-            if (request.kind == 0 && urls.count == 1)
+            if (request.kind == PAL3DocumentKindGameDataFolder)
+            {
+                if (urls.count != 1 || ![urls.firstObject isKindOfClass:[NSURL class]] || !urls.firstObject.isFileURL)
+                {
+                    error = PAL3DocumentError(@"请选择原始游戏数据文件夹根目录。");
+                }
+                else
+                {
+                    scoped = [urls.firstObject startAccessingSecurityScopedResource];
+                    NSNumber *isDirectory = nil;
+                    [urls.firstObject getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+                    if (isDirectory.boolValue)
+                        selectedFolder = urls.firstObject;
+                    else
+                        error = PAL3DocumentError(@"所选项目不是文件夹，请选择原始游戏数据根目录。");
+                }
+            }
+            else if (request.kind == PAL3DocumentKindSave && urls.count == 1)
             {
                 scoped = [urls.firstObject startAccessingSecurityScopedResource];
                 NSNumber *isDirectory = nil;
@@ -735,7 +980,9 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                 if (isDirectory.boolValue)
                     selectedFolder = urls.firstObject;
             }
-            if (!PAL3RequestIsCancelled(request) && (selectedFolder != nil || PAL3ValidateSelection(request, urls, &error)))
+            if (!PAL3RequestIsCancelled(request) &&
+                ((request.kind == PAL3DocumentKindGameDataFolder && selectedFolder != nil) ||
+                 (request.kind != PAL3DocumentKindGameDataFolder && (selectedFolder != nil || PAL3ValidateSelection(request, urls, &error)))))
             {
                 NSURL *root = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                     URLByAppendingPathComponent:@"PAL3OriginalDocuments" isDirectory:YES];
@@ -749,7 +996,9 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                     withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:&error];
                 if (success && selectedFolder != nil)
                 {
-                    success = PAL3StageFolder(request, selectedFolder, directory, &error);
+                    success = request.kind == PAL3DocumentKindGameDataFolder
+                        ? PAL3StageGameDataFolder(request, selectedFolder, directory, &error)
+                        : PAL3StageFolder(request, selectedFolder, directory, &error);
                     if (success)
                         [paths addObject:directory.path];
                 }
@@ -768,8 +1017,8 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                             break;
                         }
                         NSURL *source = urls[index];
-                        BOOL image = request.kind == 0 && ![source.pathExtension.lowercaseString isEqualToString:@"arc"];
-                        uint64_t maximum = image ? 128 * 1024 : request.kind == 1 ? 1024 * 1024 : 16 * 1024 * 1024;
+                        BOOL image = request.kind == PAL3DocumentKindSave && ![source.pathExtension.lowercaseString isEqualToString:@"arc"];
+                        uint64_t maximum = image ? 128 * 1024 : request.kind == PAL3DocumentKindUnlocks ? 1024 * 1024 : 16 * 1024 * 1024;
                         NSError *fileError = nil;
                         BOOL copied = PAL3ReadDocument(request, source,
                             [NSURL fileURLWithPath:paths[index]], maximum, &fileError);
@@ -816,7 +1065,9 @@ extern "C" __attribute__((visibility("default"))) int PAL3OriginalDocumentsOpen(
     {
         PAL3InitializeState();
         NSString *key = PAL3ReadToken(token);
-        if (key == nil || kind < 0 || kind > 2)
+        BOOL validKind = (kind >= PAL3DocumentKindSave && kind <= PAL3DocumentKindCompletion) ||
+            kind == PAL3DocumentKindGameDataFolder;
+        if (key == nil || !validKind)
             return 0;
         if (@available(iOS 15.0, *))
         {

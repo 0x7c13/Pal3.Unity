@@ -31,6 +31,7 @@ namespace Pal3.Game.Dev
         internal sealed class NativeTradeBrowseModel
         {
             internal NativeMenuPage Page = NativeMenuPage.Trade;
+            internal string ShopId;
             internal string ShopName;
             internal bool Purchase;
             internal int Money;
@@ -129,10 +130,253 @@ namespace Pal3.Game.Dev
             NativeComplete(preferred);
         }
 
+        private const string NativeTradeOffersScrollName = "Trade offers";
+
+        internal readonly struct NativeTradeTableLayout
+        {
+#if PAL3
+            // ui\assistant\Communal\Buy_Grid.tga (ui\UILib\3.dds): 256x24, 1px vertical rules at x=168 and x=219.
+            internal const float NativeGridWidth = 256f;
+            internal const float NativePriceDividerX = 168f;
+            internal const float NativeCountDividerX = 219f;
+#elif PAL3A
+            // ui\assistant\Communal\Buy_Grid.tga (ui\UILib\3.tga): 289x24, 1px vertical rules at x=169 and x=220.
+            internal const float NativeGridWidth = 289f;
+            internal const float NativePriceDividerX = 169f;
+            internal const float NativeCountDividerX = 220f;
+#endif
+            private const float DividerPadding = 2.5f;
+            private const float OuterLeftPadding = 4f;
+            private const float OuterRightPadding = 3f;
+            private const float IconSize = 22f;
+            private const float IconGap = 4f;
+            private const float VerticalInset = 3f;
+            private const float CompactOwnedHeaderThreshold = 52f;
+
+            internal readonly float RowWidth;
+            internal readonly float RowHeight;
+            internal readonly float PriceDividerLeft;
+            internal readonly float PriceDividerRight;
+            internal readonly float CountDividerLeft;
+            internal readonly float CountDividerRight;
+            internal readonly Rect HeaderNameRect;
+            internal readonly Rect HeaderPriceRect;
+            internal readonly Rect HeaderCountRect;
+            internal readonly Rect RowIconRect;
+            internal readonly Rect RowNameRect;
+            internal readonly Rect RowPriceRect;
+            internal readonly Rect RowCountRect;
+            internal readonly bool UseCompactOwnedCartHeader;
+
+            internal NativeTradeTableLayout(
+                float rowOriginX,
+                float rowWidth,
+                float rowHeight,
+                float headerY,
+                float headerHeight)
+            {
+                RowWidth = rowWidth;
+                RowHeight = rowHeight;
+
+                float scale = rowWidth / NativeGridWidth;
+                PriceDividerLeft = NativePriceDividerX * scale;
+                PriceDividerRight = (NativePriceDividerX + 1f) * scale;
+                CountDividerLeft = NativeCountDividerX * scale;
+                CountDividerRight = (NativeCountDividerX + 1f) * scale;
+
+                float iconX = OuterLeftPadding;
+                float nameLeft = iconX + IconSize + IconGap;
+                float nameRight = Mathf.Floor(PriceDividerLeft - DividerPadding);
+                float priceLeft = Mathf.Ceil(PriceDividerRight + DividerPadding);
+                float priceRight = Mathf.Floor(CountDividerLeft - DividerPadding);
+                float countLeft = Mathf.Ceil(CountDividerRight + DividerPadding);
+                float countRight = Mathf.Floor(rowWidth - OuterRightPadding);
+
+                float rowTextY = VerticalInset;
+                float rowTextHeight = Mathf.Max(1f, rowHeight - VerticalInset * 2f);
+                float iconY = Mathf.Floor((rowHeight - IconSize) * 0.5f);
+
+                HeaderNameRect = new Rect(
+                    rowOriginX + iconX,
+                    headerY,
+                    Mathf.Max(1f, nameRight - iconX),
+                    headerHeight);
+                HeaderPriceRect = new Rect(
+                    rowOriginX + priceLeft,
+                    headerY,
+                    Mathf.Max(1f, priceRight - priceLeft),
+                    headerHeight);
+                HeaderCountRect = new Rect(
+                    rowOriginX + countLeft,
+                    headerY,
+                    Mathf.Max(1f, countRight - countLeft),
+                    headerHeight);
+
+                RowIconRect = new Rect(iconX, iconY, IconSize, IconSize);
+                RowNameRect = new Rect(nameLeft, rowTextY, Mathf.Max(1f, nameRight - nameLeft), rowTextHeight);
+                RowPriceRect = new Rect(priceLeft, rowTextY, Mathf.Max(1f, priceRight - priceLeft), rowTextHeight);
+                RowCountRect = new Rect(countLeft, rowTextY, Mathf.Max(1f, countRight - countLeft), rowTextHeight);
+
+                UseCompactOwnedCartHeader = HeaderCountRect.width < CompactOwnedHeaderThreshold;
+            }
+        }
+
+        private static void ConfigureTradeCellLabel(
+            TextMeshProUGUI label,
+            TextAlignmentOptions alignment,
+            float maxFontSize,
+            float minFontSize,
+            TextOverflowModes overflowMode)
+        {
+            label.alignment = alignment;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = overflowMode;
+            if (minFontSize > 0f && minFontSize < maxFontSize)
+            {
+                label.enableAutoSizing = true;
+                label.fontSizeMin = minFontSize;
+                label.fontSizeMax = maxFontSize;
+            }
+            else
+            {
+                label.enableAutoSizing = false;
+                label.fontSize = maxFontSize;
+            }
+        }
+
+        private readonly struct NativeTradeScrollContext : IEquatable<NativeTradeScrollContext>
+        {
+            internal readonly NativeMenuPage Page;
+            internal readonly string ShopId;
+            internal readonly string ShopName;
+            internal readonly bool Purchase;
+            internal readonly int CategoryIndex;
+
+            internal NativeTradeScrollContext(NativeTradeBrowseModel model)
+            {
+                Page = model.Page;
+                ShopId = model.ShopId?.Trim() ?? string.Empty;
+                ShopName = model.ShopName?.Trim() ?? string.Empty;
+                Purchase = model.Purchase;
+                CategoryIndex = model.CategoryIndex;
+            }
+
+            public bool Equals(NativeTradeScrollContext other)
+            {
+                return Page == other.Page &&
+                    string.Equals(ShopId, other.ShopId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(ShopName, other.ShopName, StringComparison.OrdinalIgnoreCase) &&
+                    Purchase == other.Purchase &&
+                    CategoryIndex == other.CategoryIndex;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is NativeTradeScrollContext other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(
+                    Page,
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(ShopId ?? string.Empty),
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(ShopName ?? string.Empty),
+                    Purchase,
+                    CategoryIndex);
+            }
+        }
+
+        private NativeTradeScrollContext? _nativeTradeScrollContext;
+        private float _nativeTradeScrollY;
+
+        private void ResetNativeTradeScrollState()
+        {
+            _nativeTradeScrollContext = null;
+            _nativeTradeScrollY = 0f;
+        }
+
+        private void CaptureCurrentTradeScrollOffset()
+        {
+            if (!_nativeTradeScrollContext.HasValue || _nativeView == null || !_nativeView.IsVisible)
+            {
+                return;
+            }
+
+            IReadOnlyList<ScrollRect> scrolls = _nativeView.Scrolls;
+            for (int i = 0; i < scrolls.Count; i++)
+            {
+                ScrollRect scroll = scrolls[i];
+                if (scroll != null &&
+                    scroll.content != null &&
+                    string.Equals(scroll.name, NativeTradeOffersScrollName, StringComparison.Ordinal))
+                {
+                    _nativeTradeScrollY = Mathf.Max(0f, scroll.content.anchoredPosition.y);
+                    return;
+                }
+            }
+        }
+
+        private void RestoreTradeScrollOffset(ScrollRect scroll, float fallbackViewportHeight, float fallbackContentHeight)
+        {
+            if (scroll == null || scroll.content == null)
+            {
+                _nativeTradeScrollY = 0f;
+                return;
+            }
+
+            float viewportHeight = scroll.viewport != null && scroll.viewport.rect.height > 0f
+                ? scroll.viewport.rect.height
+                : fallbackViewportHeight;
+            float contentHeight = scroll.content.rect.height > 0f
+                ? scroll.content.rect.height
+                : fallbackContentHeight;
+            float maxScroll = Mathf.Max(0f, contentHeight - viewportHeight);
+            if (maxScroll <= 0.5f)
+            {
+                scroll.StopMovement();
+                scroll.content.anchoredPosition = new Vector2(scroll.content.anchoredPosition.x, 0f);
+                scroll.verticalNormalizedPosition = 1f;
+                if (scroll.verticalScrollbar != null)
+                {
+                    scroll.verticalScrollbar.SetValueWithoutNotify(1f);
+                }
+
+                _nativeTradeScrollY = 0f;
+                return;
+            }
+
+            float restoredY = Mathf.Clamp(_nativeTradeScrollY, 0f, maxScroll);
+            float normalized = 1f - restoredY / maxScroll;
+            scroll.StopMovement();
+            scroll.content.anchoredPosition = new Vector2(scroll.content.anchoredPosition.x, restoredY);
+            scroll.verticalNormalizedPosition = normalized;
+            if (scroll.verticalScrollbar != null)
+            {
+                scroll.verticalScrollbar.SetValueWithoutNotify(normalized);
+            }
+
+            _nativeTradeScrollY = restoredY;
+        }
+
         internal void NativeRenderTradeBrowser(NativeTradeBrowseModel model)
         {
+            NativeTradeScrollContext context = new(model);
+            bool preserveScroll = _nativeView != null &&
+                _nativeView.IsVisible &&
+                _nativeTradeScrollContext.HasValue &&
+                _nativeTradeScrollContext.Value.Equals(context);
+            if (preserveScroll)
+            {
+                CaptureCurrentTradeScrollOffset();
+            }
+            else
+            {
+                _nativeTradeScrollContext = context;
+                _nativeTradeScrollY = 0f;
+            }
+
             _nativeServicePage = model.Page;
-            NativeBegin(model.Page, model.ShopName, model.Back, navigation: false);
+            NativeBegin(model.Page, model.ShopName, model.Back, navigation: false, preserveTradeScroll: true);
 
             NativeTradeOffer selected = model.Offers.FirstOrDefault(offer => offer.ItemId == model.SelectedItemId)
                 ?? model.Offers.FirstOrDefault();
@@ -187,7 +431,7 @@ namespace Pal3.Game.Dev
             if (_nativeView.Picture(NativeListFramePath, listFrame) == null)
                 NativePanel(listFrame);
 
-            // Column headers.
+            // Column headers and row grid share the same column metrics derived from the native 3-column grid art.
 #if PAL3
             float headerY = listFrame.y + 11f;
             float scrollTop = listFrame.y + 38f;
@@ -197,45 +441,63 @@ namespace Pal3.Game.Dev
             float scrollTop = headerY + 24f;
             float scrollBottomInset = Mathf.Ceil(listFrame.height * 32f / 418f) + 3f;
 #endif
-            _nativeView.Text("Col name", "名称", new Rect(listFrame.x + 24, headerY, 146, 24), 15, NativeInk);
-            _nativeView.Text("Col price", model.Purchase ? "价格" : "售价",
-                new Rect(listFrame.x + 172, headerY, 58, 24), 15, NativeInk).alignment = TextAlignmentOptions.Right;
-            _nativeView.Text("Col owned", model.AllowsBargaining && model.Purchase ? "持有/待购" : "持有",
-                new Rect(listFrame.x + 234, headerY, 74, 24), 15, NativeInk).alignment = TextAlignmentOptions.Right;
-
             Rect scrollBounds = new(listFrame.x + 16, scrollTop, listFrame.width - 32, listFrame.yMax - scrollBottomInset - scrollTop);
             const float rowH = 28f;
             const float rowStep = 30f;
+            const float headerH = 24f;
+            NativeTradeTableLayout tableLayout = new(
+                rowOriginX: scrollBounds.x,
+                rowWidth: scrollBounds.width - 30f,
+                rowHeight: rowH,
+                headerY: headerY,
+                headerHeight: headerH);
+
+            TextMeshProUGUI colName = _nativeView.Text("Col name", "名称", tableLayout.HeaderNameRect, 15, NativeInk);
+            ConfigureTradeCellLabel(colName, TextAlignmentOptions.MidlineLeft, 15f, 11f, TextOverflowModes.Truncate);
+
+            TextMeshProUGUI colPrice = _nativeView.Text("Col price", model.Purchase ? "价格" : "售价",
+                tableLayout.HeaderPriceRect, 15, NativeInk);
+            ConfigureTradeCellLabel(colPrice, TextAlignmentOptions.MidlineRight, 15f, 10f, TextOverflowModes.Truncate);
+
+            string ownedHeader = model.AllowsBargaining && model.Purchase
+                ? (tableLayout.UseCompactOwnedCartHeader ? "持/购" : "持有/待购")
+                : "持有";
+            TextMeshProUGUI colOwned = _nativeView.Text("Col owned", ownedHeader,
+                tableLayout.HeaderCountRect, 15, NativeInk);
+            ConfigureTradeCellLabel(colOwned, TextAlignmentOptions.MidlineRight, 15f, 9f, TextOverflowModes.Truncate);
+
             float contentH = Mathf.Max(scrollBounds.height, model.Offers.Count * rowStep + 6f);
-            ScrollRect scroll = _nativeView.Scroll("Trade offers", scrollBounds, contentH);
+            ScrollRect scroll = _nativeView.Scroll(NativeTradeOffersScrollName, scrollBounds, contentH);
 
             Button preferred = null;
-            string rowGrid = model.Purchase ? NativeBuyGridPath : NativeSaleGridPath;
+            // Both purchase and sale render a 3-column table (Name / Price / Owned); Sale_Grid.tga is a 4-column
+            // grid (3 vertical dividers), so reuse the original 3-column Buy_Grid.tga artwork for both modes.
+            const string rowGrid = NativeBuyGridPath;
             for (int i = 0; i < model.Offers.Count; i++)
             {
                 NativeTradeOffer offer = model.Offers[i];
                 bool isSelected = offer.ItemId == selectedId;
-                Rect rowRect = new(0, 2 + i * rowStep, scrollBounds.width - 30, rowH);
+                Rect rowRect = new(0, 2 + i * rowStep, tableLayout.RowWidth, tableLayout.RowHeight);
                 Button rowBtn = NativeButton(offer.Name, rowRect, () => model.SelectItem(offer.ItemId),
                     isSelected ? NativeSelRowPath : rowGrid, parent: scroll.content);
                 SuppressButtonDefaultText(rowBtn);
 
-                NativeItemIcon(offer.ItemId, new Rect(4, 3, 22, 22), rowBtn.transform);
-                var itemName = _nativeView.Text("Name", offer.Name,
-                    new Rect(30, 3, 122, 22), 15, isSelected ? NativeLight : NativeInk, rowBtn.transform);
-                itemName.overflowMode = TextOverflowModes.Ellipsis;
+                NativeItemIcon(offer.ItemId, tableLayout.RowIconRect, rowBtn.transform);
+                TextMeshProUGUI itemName = _nativeView.Text("Name", offer.Name,
+                    tableLayout.RowNameRect, 15, isSelected ? NativeLight : NativeInk, rowBtn.transform);
+                ConfigureTradeCellLabel(itemName, TextAlignmentOptions.MidlineLeft, 15f, 0f, TextOverflowModes.Ellipsis);
 
-                var itemPrice = _nativeView.Text("Price", offer.UnitPrice.ToString(),
-                    new Rect(154, 3, 56, 22), 14, isSelected ? NativeLight : NativeInk, rowBtn.transform);
-                itemPrice.alignment = TextAlignmentOptions.Right;
+                TextMeshProUGUI itemPrice = _nativeView.Text("Price", offer.UnitPrice.ToString(),
+                    tableLayout.RowPriceRect, 14, isSelected ? NativeLight : NativeInk, rowBtn.transform);
+                ConfigureTradeCellLabel(itemPrice, TextAlignmentOptions.MidlineRight, 14f, 6f, TextOverflowModes.Truncate);
 
                 string rightCol = offer.UsesCart && offer.CartQuantity > 0
                     ? $"{offer.Owned}/{offer.CartQuantity}"
                     : offer.Owned.ToString();
-                var itemCount = _nativeView.Text("Count", rightCol,
-                    new Rect(212, 3, 58, 22), 14,
+                TextMeshProUGUI itemCount = _nativeView.Text("Count", rightCol,
+                    tableLayout.RowCountRect, 14,
                     isSelected ? NativeLight : offer.UsesCart && offer.CartQuantity > 0 ? NativeInkGood : NativeInkMuted, rowBtn.transform);
-                itemCount.alignment = TextAlignmentOptions.Right;
+                ConfigureTradeCellLabel(itemCount, TextAlignmentOptions.MidlineRight, 14f, 7f, TextOverflowModes.Truncate);
 
                 if (isSelected)
                     preferred = rowBtn;
@@ -246,6 +508,11 @@ namespace Pal3.Game.Dev
                 _nativeView.Text("Empty offers", model.Purchase ? "暂无商品" : "没有可出售的物品",
                     new Rect(10, 24, scrollBounds.width - 44, 34), 16, NativeInkMuted, scroll.content)
                     .alignment = TextAlignmentOptions.Center;
+            }
+
+            if (preserveScroll)
+            {
+                RestoreTradeScrollOffset(scroll, scrollBounds.height, contentH);
             }
 
             // Bottom-right transaction / quantity / cart action box (454, 424, 336, 128).
@@ -260,7 +527,7 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);
             NativeServiceExitButton(model.Back);
-            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn);
+            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll);
         }
 
         private void ShowNativeQuantityPicker(string itemName, int quantity, int maximum, int unitPrice,
@@ -268,7 +535,8 @@ namespace Pal3.Game.Dev
         {
             maximum = Math.Max(1, maximum);
             int selected = Math.Clamp(quantity, 1, maximum);
-            NativeBegin(NativeMenuPage.Dialog, "选择数量", back, navigation: false);
+            CaptureCurrentTradeScrollOffset();
+            NativeBegin(NativeMenuPage.Dialog, "选择数量", back, navigation: false, preserveTradeScroll: true);
             NativePanel(new Rect(120, 100, 560, 400));
             _nativeView.Text("Quantity title", "选择数量", new Rect(156, 122, 488, 36), 24, NativeLight);
             var name = _nativeView.Text("Quantity item", itemName, new Rect(156, 166, 488, 28), 19, NativeLight);
@@ -436,8 +704,9 @@ namespace Pal3.Game.Dev
 #if PAL3
         internal void NativeRenderTradeBargain(NativeTradeBargainModel model)
         {
+            CaptureCurrentTradeScrollOffset();
             _nativeServicePage = NativeMenuPage.Trade;
-            NativeBegin(NativeMenuPage.Trade, $"{model.ShopName} · 装备结算与议价", model.Back, navigation: false);
+            NativeBegin(NativeMenuPage.Trade, $"{model.ShopName} · 装备结算与议价", model.Back, navigation: false, preserveTradeScroll: true);
 
             // Left: Cart lines & totals.
             Rect cartFrame = new(34, 48, 356, 366);

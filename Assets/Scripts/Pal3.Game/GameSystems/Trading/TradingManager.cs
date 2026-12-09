@@ -119,7 +119,7 @@ namespace Pal3.Game.GameSystems.Trading
                 Browse(purchase: true, category: 0, selectedId: 0, quantity: 1);
             }
 
-            void Browse(bool purchase, int category, int selectedId, int quantity, string feedback = null)
+            void Browse(bool purchase, int category, int selectedId, int quantity, string feedback = null, int fallbackIndex = 0)
             {
                 int money = _inventory.GetTotalMoney();
                 IEnumerable<int> sourceIds = purchase
@@ -161,8 +161,8 @@ namespace Pal3.Game.GameSystems.Trading
                     });
                 }
 
-                MainMenu.NativeTradeOffer active = offers.FirstOrDefault(offer => offer.ItemId == selectedId)
-                    ?? offers.FirstOrDefault();
+                int activeIndex = ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
+                MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
                 int activeId = active?.ItemId ?? 0;
                 int activeQty = active != null
                     ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity))
@@ -171,6 +171,7 @@ namespace Pal3.Game.GameSystems.Trading
                 menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
                 {
                     Page = NativeMenuPage.Trade,
+                    ShopId = command.DealerScriptName,
                     ShopName = shop.Name,
                     Purchase = purchase,
                     Money = money,
@@ -185,19 +186,27 @@ namespace Pal3.Game.GameSystems.Trading
                     CartSubtotal = order.Count != 0 ? Subtotal() : 0,
                     UpdateCart = (id, qty) =>
                     {
+                        int previousIndex = ResolveOfferIndex(offers, id, activeIndex);
                         int cap = _inventory.GetShopPurchaseCapacity(id);
                         if (qty > 0 && qty <= cap)
+                        {
                             order[id] = qty;
-                        Browse(purchase: true, category, id, qty);
+                        }
+
+                        Browse(purchase: true, category, id, qty, fallbackIndex: previousIndex);
                     },
                     RemoveFromCart = id =>
                     {
+                        int previousIndex = ResolveOfferIndex(offers, id, activeIndex);
                         order.Remove(id);
                         if (order.Count == 0)
+                        {
                             ClearOrder();
-                        Browse(purchase: true, category, id, 1);
+                        }
+
+                        Browse(purchase: true, category, id, 1, fallbackIndex: previousIndex);
                     },
-                    OpenCheckout = () => Checkout(category, activeId, activeQty),
+                    OpenCheckout = () => Checkout(category, activeId, activeQty, fallbackIndex: activeIndex),
 #elif PAL3A
                     AllowsBargaining = false,
                     CartItemCount = 0,
@@ -207,20 +216,24 @@ namespace Pal3.Game.GameSystems.Trading
                     SelectCategory = nextCat => Browse(purchase, nextCat, selectedId: 0, quantity: 1),
                     SelectItem = nextId =>
                     {
+                        int nextIndex = ResolveOfferIndex(offers, nextId, activeIndex);
                         int initialQty = 1;
 #if PAL3
                         if (purchase && order.TryGetValue(nextId, out int existing) && existing > 0)
+                        {
                             initialQty = existing;
+                        }
 #endif
-                        Browse(purchase, category, nextId, initialQty);
+                        Browse(purchase, category, nextId, initialQty, fallbackIndex: nextIndex);
                     },
-                    SetQuantity = nextQty => Browse(purchase, category, activeId, nextQty),
+                    SetQuantity = nextQty => Browse(purchase, category, activeId, nextQty, fallbackIndex: activeIndex),
                     CommitSingle = (id, qty) =>
                     {
+                        int previousIndex = ResolveOfferIndex(offers, id, activeIndex);
                         int? unitPrice = GetUnitPrice(id, purchase);
                         if (!unitPrice.HasValue)
                         {
-                            Browse(purchase, category, id, 1);
+                            Browse(purchase, category, id, 1, fallbackIndex: previousIndex);
                             return;
                         }
 
@@ -241,7 +254,8 @@ namespace Pal3.Game.GameSystems.Trading
                             }
 #endif
                         }
-                        Browse(purchase, category, id, 1);
+
+                        Browse(purchase, category, id, 1, fallbackIndex: previousIndex);
                     },
                     ConfirmSale = !purchase ? () =>
                     {
@@ -278,11 +292,11 @@ namespace Pal3.Game.GameSystems.Trading
             bool CanSettleOrder() => order.Count != 0 &&
                 order.All(line => line.Value <= _inventory.GetShopPurchaseCapacity(line.Key));
 
-            void Checkout(int category, int selectedId, int quantity, string feedback = null)
+            void Checkout(int category, int selectedId, int quantity, string feedback = null, int fallbackIndex = 0)
             {
                 if (order.Count == 0)
                 {
-                    Browse(purchase: true, category, selectedId, quantity);
+                    Browse(purchase: true, category, selectedId, quantity, fallbackIndex: fallbackIndex);
                     return;
                 }
 
@@ -327,27 +341,27 @@ namespace Pal3.Game.GameSystems.Trading
                     {
                         if (!CanSettleOrder())
                         {
-                            Checkout(category, selectedId, quantity, "待购数量超出持有上限，请调整数量");
+                            Checkout(category, selectedId, quantity, "待购数量超出持有上限，请调整数量", fallbackIndex);
                             return;
                         }
 
-                        BuyOrder(Subtotal(), shop.Get("NormalAcptTalk"), category, selectedId, quantity);
+                        BuyOrder(Subtotal(), shop.Get("NormalAcptTalk"), category, selectedId, quantity, fallbackIndex);
                     },
-                    MakeOffer = fold => MakeOffer(category, selectedId, quantity, fold),
+                    MakeOffer = fold => MakeOffer(category, selectedId, quantity, fold, fallbackIndex),
                     ClearCart = () =>
                     {
                         ClearOrder();
-                        Browse(purchase: true, category, selectedId, 1);
+                        Browse(purchase: true, category, selectedId, 1, fallbackIndex: fallbackIndex);
                     },
-                    Back = () => Browse(purchase: true, category, selectedId, quantity),
+                    Back = () => Browse(purchase: true, category, selectedId, quantity, fallbackIndex: fallbackIndex),
                 });
             }
 
-            void MakeOffer(int category, int selectedId, int quantity, int fold)
+            void MakeOffer(int category, int selectedId, int quantity, int fold, int fallbackIndex = 0)
             {
                 if (fold < minimumFold || !CanSettleOrder())
                 {
-                    Checkout(category, selectedId, quantity);
+                    Checkout(category, selectedId, quantity, fallbackIndex: fallbackIndex);
                     return;
                 }
 
@@ -356,7 +370,7 @@ namespace Pal3.Game.GameSystems.Trading
                 if (amount > _inventory.GetTotalMoney())
                 {
                     minimumFold = ServiceScript.FirstDiscount;
-                    Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足"));
+                    Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足"), fallbackIndex);
                     return;
                 }
 
@@ -365,7 +379,7 @@ namespace Pal3.Game.GameSystems.Trading
                 // The second roll runs only after failed acceptance. A failed refusal roll ends the sale.
                 if (RollProbability(acceptance))
                 {
-                    BuyOrder(amount, Response(fold, "AcptTalk"), category, selectedId, quantity);
+                    BuyOrder(amount, Response(fold, "AcptTalk"), category, selectedId, quantity, fallbackIndex);
                 }
                 else if (!RollProbability(refusal))
                 {
@@ -380,27 +394,27 @@ namespace Pal3.Game.GameSystems.Trading
                         string response = Response(fold, "ForceAcptTalkto");
                         string reply = shop.GetDiscountField(fold, "ForceAcptTalkback");
                         BuyOrder(subtotal, string.Join("\n", new[] { response, reply }.Where(text => text.Length != 0)),
-                            category, selectedId, quantity);
+                            category, selectedId, quantity, fallbackIndex);
                     }
                     else
                     {
-                        Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足，无法按原价成交"));
+                        Checkout(category, selectedId, quantity, ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足，无法按原价成交"), fallbackIndex);
                     }
                 }
                 else
                 {
                     minimumFold = fold;
-                    Checkout(category, selectedId, quantity, ShopTalk(Response(fold, "RfusTalk"), "店家拒绝了这个报价"));
+                    Checkout(category, selectedId, quantity, ShopTalk(Response(fold, "RfusTalk"), "店家拒绝了这个报价"), fallbackIndex);
                 }
             }
 
             string Response(int fold, string key) => shop.GetDiscountField(fold, key + UnityEngine.Random.Range(1, 3));
 
-            void BuyOrder(long amount, string response, int category, int selectedId, int quantity)
+            void BuyOrder(long amount, string response, int category, int selectedId, int quantity, int fallbackIndex = 0)
             {
                 if (!_inventory.TryBuyShopOrder(order, amount))
                 {
-                    Checkout(category, selectedId, quantity, "交易未完成，请核对钱款和数量");
+                    Checkout(category, selectedId, quantity, "交易未完成，请核对钱款和数量", fallbackIndex);
                     return;
                 }
 
@@ -461,6 +475,46 @@ namespace Pal3.Game.GameSystems.Trading
 #endif
 
             return purchase ? item.Price : item.Price / 2;
+        }
+
+        internal static int ResolveOfferIndex(
+            IReadOnlyList<MainMenu.NativeTradeOffer> offers,
+            int itemId,
+            int fallbackIndex)
+        {
+            if (offers != null)
+            {
+                for (int i = 0; i < offers.Count; i++)
+                {
+                    if (offers[i].ItemId == itemId)
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            return fallbackIndex >= 0 ? fallbackIndex : 0;
+        }
+
+        internal static int ResolveActiveOfferIndex(
+            IReadOnlyList<MainMenu.NativeTradeOffer> offers,
+            int selectedId,
+            int fallbackIndex)
+        {
+            if (offers == null || offers.Count == 0)
+            {
+                return -1;
+            }
+
+            for (int i = 0; i < offers.Count; i++)
+            {
+                if (offers[i].ItemId == selectedId)
+                {
+                    return i;
+                }
+            }
+
+            return Math.Clamp(fallbackIndex, 0, offers.Count - 1);
         }
 
         internal static void DispatchTradeSuccessSfx()

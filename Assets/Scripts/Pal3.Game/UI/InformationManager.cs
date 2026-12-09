@@ -12,6 +12,7 @@ namespace Pal3.Game.UI
     using Command.Extensions;
     using Constants;
     using Data;
+    using Dev;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Utilities;
@@ -33,6 +34,7 @@ namespace Pal3.Game.UI
     {
         private const float NOTE_LAST_TIME_IN_SECONDS = 2.5f;
         private const float NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS = 1f;
+        private const float COMPACT_DEBUG_HEADER_GAP = 12f;
 
         private readonly GameSettings _gameSettings;
         private readonly CanvasGroup _noteCanvasGroup;
@@ -43,6 +45,16 @@ namespace Pal3.Game.UI
         private readonly string _debugInfoStringFormat;
         private readonly string _compactDebugInfoStringFormat;
         private readonly TextAlignmentOptions _detailedDebugInfoAlignment;
+        private readonly Vector2 _detailedDebugInfoOffsetMin;
+        private readonly Vector2 _detailedDebugInfoOffsetMax;
+        private readonly Canvas _debugInfoCanvas;
+        private readonly RectTransform _debugInfoParentRect;
+        private readonly Vector3[] _parentWorldCorners = new Vector3[4];
+        private readonly Vector3[] _debugTextLocalCorners = new Vector3[4];
+        private bool _hasCompactDebugInfo;
+        private float _lastCompactFps;
+        private int _lastCompactWidth;
+        private int _lastCompactHeight;
 
         private Coroutine _noteAnimation;
         private readonly NativeInformationView _nativeInformation;
@@ -55,6 +67,7 @@ namespace Pal3.Game.UI
         private bool _isNoteShowingEnabled = true;
 
         private readonly string _defaultText;
+        private MainMenu _mainMenu;
         private bool _videoPlaying;
 
         public InformationManager(GameSettings gameSettings,
@@ -70,6 +83,10 @@ namespace Pal3.Game.UI
             _noteText = Requires.IsNotNull(noteText, nameof(noteText));
             _debugInfo = Requires.IsNotNull(debugInfo, nameof(debugInfo));
             _detailedDebugInfoAlignment = _debugInfo.alignment;
+            _detailedDebugInfoOffsetMin = _debugInfo.rectTransform.offsetMin;
+            _detailedDebugInfoOffsetMax = _debugInfo.rectTransform.offsetMax;
+            _debugInfoCanvas = _debugInfo.GetComponentInParent<Canvas>();
+            _debugInfoParentRect = _debugInfo.rectTransform.parent as RectTransform;
 
             _noteCanvasGroup.alpha = 0f;
             if (resources != null)
@@ -86,7 +103,8 @@ namespace Pal3.Game.UI
             _defaultText = $"{GameConstants.ContactInfo} v{Application.version} {GameConstants.TestingType} ({Application.platform}-{scriptingBackend})\n";
             _compactDebugInfoStringFormat = $"{GameConstants.AppName} v{Application.version} " +
                 $"({Application.platform}-{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}-{scriptingBackend})" +
-                " · {0:0} fps · {1:0}×{2:0}";
+                " · {0:0} fps · {1:0}×{2:0}" +
+                $" · {GameConstants.ContactChannels}";
             _debugInfo.SetText(_defaultText);
 
 #if UNITY_2022_1_OR_NEWER
@@ -133,6 +151,8 @@ namespace Pal3.Game.UI
             _debugInfo.enabled = _gameSettings.IsDebugInfoEnabled && !_videoPlaying;
             if (!_gameSettings.IsDebugInfoEnabled)
             {
+                _hasCompactDebugInfo = false;
+                ResetDebugInfoBounds();
                 _debugInfo.text = string.Empty;
                 return;
             }
@@ -140,10 +160,21 @@ namespace Pal3.Game.UI
             {
                 _debugInfo.textWrappingMode = TextWrappingModes.NoWrap;
                 _debugInfo.alignment = TextAlignmentOptions.Top;
-                _debugInfo.SetText(_compactDebugInfoStringFormat,
-                    MathF.Ceiling(_fpsCounter.GetFps()), Screen.width, Screen.height);
+                UpdateCompactDebugInfoBounds();
+                float fps = MathF.Ceiling(_fpsCounter.GetFps());
+                if (!_hasCompactDebugInfo || _lastCompactFps != fps ||
+                    _lastCompactWidth != Screen.width || _lastCompactHeight != Screen.height)
+                {
+                    _lastCompactFps = fps;
+                    _lastCompactWidth = Screen.width;
+                    _lastCompactHeight = Screen.height;
+                    _hasCompactDebugInfo = true;
+                    _debugInfo.SetText(_compactDebugInfoStringFormat, fps, Screen.width, Screen.height);
+                }
                 return;
             }
+            _hasCompactDebugInfo = false;
+            ResetDebugInfoBounds();
             _debugInfo.textWrappingMode = TextWrappingModes.Normal;
             _debugInfo.alignment = _detailedDebugInfoAlignment;
             double currentTime = GameTimeProvider.Instance.RealTimeSinceStartup;
@@ -156,6 +187,129 @@ namespace Pal3.Game.UI
             }
             _debugInfo.SetText(_debugInfoStringFormat, _heapSize, _totalAllocatedMemorySize,
                 _totalReservedMemorySize, MathF.Ceiling(_fpsCounter.GetFps()), Screen.width, Screen.height);
+        }
+
+        private void ResetDebugInfoBounds()
+        {
+            RectTransform rect = _debugInfo.rectTransform;
+            if (rect.offsetMin != _detailedDebugInfoOffsetMin)
+            {
+                rect.offsetMin = _detailedDebugInfoOffsetMin;
+            }
+
+            if (rect.offsetMax != _detailedDebugInfoOffsetMax)
+            {
+                rect.offsetMax = _detailedDebugInfoOffsetMax;
+            }
+        }
+
+        private void UpdateCompactDebugInfoBounds()
+        {
+            _mainMenu ??= ServiceLocator.GetExisting<MainMenu>();
+            if (_mainMenu == null ||
+                _debugInfoParentRect == null ||
+                !_mainMenu.TryGetTopRightHeaderScreenRect(out Rect headerScreenRect))
+            {
+                ResetDebugInfoBounds();
+                return;
+            }
+
+            Camera canvasCamera = _debugInfoCanvas != null &&
+                _debugInfoCanvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? _debugInfoCanvas.worldCamera
+                : null;
+            _debugInfoParentRect.GetWorldCorners(_parentWorldCorners);
+            Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[0]);
+            Vector2 topLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[1]);
+            Vector2 topRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[2]);
+
+            float parentScreenWidth = topRight.x - bottomLeft.x;
+            float parentLocalWidth = _debugInfoParentRect.rect.width;
+            if (parentScreenWidth <= 0f || parentLocalWidth <= 0f)
+            {
+                ResetDebugInfoBounds();
+                return;
+            }
+
+            float pixelsPerUnit = parentScreenWidth / parentLocalWidth;
+            float baseLeftScreenX = bottomLeft.x + _detailedDebugInfoOffsetMin.x * pixelsPerUnit;
+            float baseRightScreenX = topRight.x + _detailedDebugInfoOffsetMax.x * pixelsPerUnit;
+            float compactTopScreenY = topLeft.y + _detailedDebugInfoOffsetMax.y * pixelsPerUnit;
+            float compactBottomScreenY = compactTopScreenY - _debugInfo.fontSize * 1.5f * pixelsPerUnit;
+
+            bool verticallyOverlaps = compactTopScreenY > headerScreenRect.yMin &&
+                compactBottomScreenY < headerScreenRect.yMax;
+            if (!verticallyOverlaps)
+            {
+                ResetDebugInfoBounds();
+                return;
+            }
+
+            float usableRightScreenX = headerScreenRect.xMin - COMPACT_DEBUG_HEADER_GAP * pixelsPerUnit;
+            float rightInsetScreenPx = Mathf.Max(0f, baseRightScreenX - usableRightScreenX);
+            float maxInsetUnits = Mathf.Max(0f, (baseRightScreenX - baseLeftScreenX) / pixelsPerUnit - 1f);
+            float rightInsetUnits = Mathf.Clamp(rightInsetScreenPx / pixelsPerUnit, 0f, maxInsetUnits);
+
+            Vector2 targetOffsetMax = new(_detailedDebugInfoOffsetMax.x - rightInsetUnits, _detailedDebugInfoOffsetMax.y);
+            RectTransform rect = _debugInfo.rectTransform;
+            if (rect.offsetMin != _detailedDebugInfoOffsetMin)
+            {
+                rect.offsetMin = _detailedDebugInfoOffsetMin;
+            }
+
+            if ((rect.offsetMax - targetOffsetMax).sqrMagnitude > 0.0001f)
+            {
+                rect.offsetMax = targetOffsetMax;
+            }
+        }
+
+        internal bool TryGetCompactDebugInfoScreenRect(out Rect screenRect)
+        {
+            if (!_gameSettings.IsDebugInfoEnabled ||
+                _gameSettings.IsDebugInfoDetailed ||
+                _videoPlaying ||
+                !_debugInfo.enabled ||
+                !_hasCompactDebugInfo)
+            {
+                screenRect = default;
+                return false;
+            }
+
+            if (_debugInfo.havePropertiesChanged || _debugInfo.textBounds.size.x <= 0f || _debugInfo.textBounds.size.y <= 0f)
+            {
+                _debugInfo.ForceMeshUpdate();
+            }
+
+            Bounds bounds = _debugInfo.textBounds;
+            if (bounds.size.x <= 0f || bounds.size.y <= 0f)
+            {
+                screenRect = default;
+                return false;
+            }
+
+            Camera canvasCamera = _debugInfoCanvas != null &&
+                _debugInfoCanvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? _debugInfoCanvas.worldCamera
+                : null;
+            Vector3 minLocal = bounds.min;
+            Vector3 maxLocal = bounds.max;
+            _debugTextLocalCorners[0] = new Vector3(minLocal.x, minLocal.y, 0f);
+            _debugTextLocalCorners[1] = new Vector3(minLocal.x, maxLocal.y, 0f);
+            _debugTextLocalCorners[2] = new Vector3(maxLocal.x, maxLocal.y, 0f);
+            _debugTextLocalCorners[3] = new Vector3(maxLocal.x, minLocal.y, 0f);
+
+            Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
+            Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 world = _debugInfo.rectTransform.TransformPoint(_debugTextLocalCorners[i]);
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(canvasCamera, world);
+                min = Vector2.Min(min, point);
+                max = Vector2.Max(max, point);
+            }
+
+            screenRect = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+            return true;
         }
 
         private IEnumerator AnimateNoteUIAsync()

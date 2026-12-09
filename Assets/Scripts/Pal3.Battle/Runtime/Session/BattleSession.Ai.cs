@@ -86,6 +86,7 @@ namespace Pal3.Battle
                 return;
             ApplyAiProfile(_byId[actorId], flags);
             ReleaseManualControlIfInvalid();
+            MarkStateChanged();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.AiProfile, Actor = actorId, AiFlags = flags });
             Add(BattleEventKind.ControlChanged, actorId, detail: "original AI flags " + flags);
         }
@@ -110,6 +111,7 @@ namespace Pal3.Battle
             _ai.SetAutomatic(enabled, true);
             _automatic[(int)BattleSide.Ally] = enabled;
             ReleaseManualControlIfInvalid();
+            MarkStateChanged();
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.AiAutoOnly, Automatic = enabled });
             Add(BattleEventKind.ControlChanged, detail: "original system auto only " + enabled);
         }
@@ -172,8 +174,15 @@ namespace Pal3.Battle
             // The original spell list invokes the same ability check as the AI.
             // Record the state change without making menu rendering mutate battle state.
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.MagicMenuFieldDenial, Actor = actorId, AbilityId = abilityId });
+            MarkStateChanged();
             return true;
         }
+
+        public bool CanRequestAiRepeat(string actorId) =>
+            Definitions != null && actorId != null && WaitingActor == actorId && _byId.TryGetValue(actorId, out Actor actor) &&
+            Status == BattleSessionStatus.Running && !_resolvingOutcome && ActiveFormationController == null &&
+            actor.Initial.Side == BattleSide.Ally && actor.Alive && !actor.Escaped && actor.Ready && actor.Run == null &&
+            ActionBodyIdle(actor) && !IsUncontrollable(actor);
 
         private bool CanRequestAiInput(string actorId, out Actor actor)
         {
@@ -486,6 +495,7 @@ namespace Pal3.Battle
             };
             _fiveSpiritForce = source.Initial.Side == BattleSide.Ally ? 1 : 2;
             ResetAiSceneAnchor(true);
+            MarkStateChanged();
             Add(BattleEventKind.ControlChanged, source.Initial.InstanceId, source.Run?.Target, source.Run?.Id ?? 0,
                 "five-spirit field " + _fiveSpiritElement + ":" + _fiveSpiritForce);
         }
@@ -506,6 +516,7 @@ namespace Pal3.Battle
             if (NativeActorIndex(actor) != _fiveSpiritRoundActor || ++_fiveSpiritRounds < 5)
                 return;
             _fiveSpiritElement = _fiveSpiritForce = 0;
+            MarkStateChanged();
             Add(BattleEventKind.ControlChanged, actor.Initial.InstanceId, detail: "five-spirit field expired");
         }
 

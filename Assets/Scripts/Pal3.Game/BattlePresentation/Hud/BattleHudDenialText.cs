@@ -19,7 +19,21 @@ namespace Pal3.BattleEditor
             if (presenter == null || ability == null)
                 return detailed ? "当前无法使用。" : "当前无法使用";
             BattleAction action = ability.IsItem ? BattleAction.Item : BattleAction.Skill;
-            string reason = presenter.Reason(action, ability.Id);
+            return FormatAbilityReason(session, presenter, ability, presenter.Reason(action, ability.Id), detailed);
+        }
+
+        public static string ForAbility(BattleSession session, BattleHudPresenter presenter, BattleHudAbility ability, bool detailed = false)
+        {
+            if (presenter == null || ability?.Definition == null)
+                return detailed ? "当前无法使用。" : "当前无法使用";
+            return FormatAbilityReason(session, presenter, ability.Definition, ability.Denied, detailed);
+        }
+
+        private static string FormatAbilityReason(BattleSession session, BattleHudPresenter presenter, BattleAbilityDefinition ability, string reason, bool detailed)
+        {
+            if (reason == null)
+                return null;
+            BattleAction action = ability.IsItem ? BattleAction.Item : BattleAction.Skill;
             IReadOnlyList<BattleCostEstimate> costs = IsResourceDenial(reason) && session != null && presenter.Controller != null
                 ? session.GetCostEstimate(new BattleCommand(presenter.Controller, action, abilityId: ability.Id)) : null;
             return Format(reason, costs, detailed);

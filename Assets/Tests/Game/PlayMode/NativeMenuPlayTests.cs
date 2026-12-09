@@ -1759,8 +1759,9 @@ namespace Pal3.Game.Tests
             object previous = selected.GetValue(view);
             Type sizes = assembly.GetType("UnityEditor.GameViewSizes");
             object singleton = sizes.GetProperty("instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy).GetValue(null);
-            object group = sizes.GetMethod("GetGroup").Invoke(singleton,
-                new[] { Enum.Parse(assembly.GetType("UnityEditor.GameViewSizeGroupType"), "Standalone") });
+            // Game view presets belong to the active build target (for example iOS), not always Standalone.
+            object groupType = sizes.GetProperty("currentGroupType", Members).GetValue(singleton);
+            object group = sizes.GetMethod("GetGroup").Invoke(singleton, new[] { groupType });
             int custom = (int)Call(group, "GetCustomCount");
             previous = (int)previous < (int)Call(group, "GetBuiltinCount") + custom ? previous : 0;
             int index = (int)Call(group, "GetBuiltinCount") + custom;

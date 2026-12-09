@@ -16,6 +16,12 @@ namespace Pal3.BattleEditor
     {
         internal const float StateCardHeight = 106f;
         internal const float ResultCardSize = 256f;
+        // Native PAL3 CBDisplayChain.cpp:110-120 ShowTxt + gbunicodefont.cpp:278-346,477-495:
+        // Unicode20 (20px on 800x600 reference canvas) uses the projected pointer point as the
+        // text lower-left origin so glyphs extend right and up from the pointer.
+        internal const int SelectedHealthFontSize = 20;
+        internal const float SelectedHealthMinWidth = 20f;
+        internal const float SelectedHealthCharWidth = 12f;
         internal const float SelectedHealthHeight = 24f;
         internal const float SelectedStatusRowGap = 2f;
 
@@ -227,11 +233,18 @@ namespace Pal3.BattleEditor
             Vector2 canvasSize,
             string healthText,
             BattleActorSnapshot actor,
-            List<SelectedStatusIcon> statusIcons)
+            List<SelectedStatusIcon> statusIcons,
+            Vector2? measuredHealthSize = null)
         {
             statusIcons?.Clear();
 
-            float healthWidth = Math.Max(70f, (healthText?.Length ?? 0) * 10f);
+            float fallbackWidth = Math.Max(SelectedHealthMinWidth, (healthText?.Length ?? 0) * SelectedHealthCharWidth + 4f);
+            float healthWidth = measuredHealthSize is { x: > 0f } measuredWidth
+                ? Mathf.Ceil(measuredWidth.x) + 2f
+                : fallbackWidth;
+            float healthHeight = measuredHealthSize is { y: > 0f } measuredHeight
+                ? Math.Max(SelectedHealthHeight, Mathf.Ceil(measuredHeight.y))
+                : SelectedHealthHeight;
             float rowWidth = 0f;
             float rowHeight = 0f;
             int statusCount = 0;
@@ -254,12 +267,11 @@ namespace Pal3.BattleEditor
                 }
             }
 
-            float totalHeight = SelectedHealthHeight + (rowHeight > 0f ? SelectedStatusRowGap + rowHeight : 0f);
+            float totalHeight = healthHeight + (rowHeight > 0f ? SelectedStatusRowGap + rowHeight : 0f);
             float maxHealthY = Math.Max(0f, canvasSize.y - totalHeight);
-            float minHealthY = Math.Min(20f, maxHealthY);
-            float healthY = Mathf.Clamp(canvasPoint.y - 30f, minHealthY, maxHealthY);
-            float healthX = Mathf.Clamp(canvasPoint.x - healthWidth / 2f, 0f, Math.Max(0f, canvasSize.x - healthWidth));
-            Rect healthBounds = new(healthX, healthY, healthWidth, SelectedHealthHeight);
+            float healthY = Mathf.Clamp(canvasPoint.y - healthHeight, 0f, maxHealthY);
+            float healthX = Mathf.Clamp(canvasPoint.x, 0f, Math.Max(0f, canvasSize.x - healthWidth));
+            Rect healthBounds = new(healthX, healthY, healthWidth, healthHeight);
 
             if (statusCount == 0)
                 return new SelectedTargetLayout(healthBounds, Rect.zero, 0);

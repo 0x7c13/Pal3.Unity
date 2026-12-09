@@ -224,7 +224,7 @@ namespace Pal3.Game.GameSystems.Special
                     Home);
             }
 
-            void Stock(int selectedId)
+            void Stock(int selectedId, int fallbackIndex = 0)
             {
                 EnsureStock();
                 EnsureVisible();
@@ -251,23 +251,26 @@ namespace Pal3.Game.GameSystems.Special
                     });
                 }
 
-                MainMenu.NativeTradeOffer active = offers.FirstOrDefault(offer => offer.ItemId == selectedId)
-                    ?? offers.FirstOrDefault();
+                int activeIndex = TradingManager.ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
+                MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
+                int activeId = active?.ItemId ?? 0;
 
                 menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
                 {
                     Page = NativeMenuPage.Pawnshop,
+                    ShopId = $"pawnshop:stock:{_state.Manage}",
                     ShopName = $"新安当 · 死当物（{Modes[_state.Manage]}）",
                     Purchase = true,
                     Money = money,
                     Offers = offers,
-                    SelectedItemId = active?.ItemId ?? 0,
+                    SelectedItemId = activeId,
                     Quantity = 1,
                     AllowsBargaining = false,
-                    SelectItem = id => Stock(id),
-                    SetQuantity = _ => Stock(active?.ItemId ?? 0),
+                    SelectItem = id => Stock(id, TradingManager.ResolveOfferIndex(offers, id, activeIndex)),
+                    SetQuantity = _ => Stock(activeId, activeIndex),
                     CommitSingle = (id, _) =>
                     {
+                        int previousIndex = TradingManager.ResolveOfferIndex(offers, id, activeIndex);
                         int price = Math.Max(0, (int)(_items[id].Price * _rules.Get(_state.Level, "BuyDiscount")));
                         if (IsAllowedStock(id) && !purchased.Contains(id) && _inventory.TryTrade(id, 1, price, purchase: true))
                         {
@@ -275,13 +278,13 @@ namespace Pal3.Game.GameSystems.Special
                             TradingManager.DispatchTradeSuccessSfx();
                         }
 
-                        Stock(id);
+                        Stock(id, previousIndex);
                     },
                     Back = Home,
                 });
             }
 
-            void Sell(int category, int selectedId, int quantity)
+            void Sell(int category, int selectedId, int quantity, int fallbackIndex = 0)
             {
                 string[] categories = { "全部", "恢复", "仙宝", "投掷", "装备", "古董", "材料" };
                 int money = _inventory.GetTotalMoney();
@@ -323,14 +326,15 @@ namespace Pal3.Game.GameSystems.Special
                     });
                 }
 
-                MainMenu.NativeTradeOffer active = offers.FirstOrDefault(offer => offer.ItemId == selectedId)
-                    ?? offers.FirstOrDefault();
+                int activeIndex = TradingManager.ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
+                MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
                 int activeId = active?.ItemId ?? 0;
                 int activeQty = active != null ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity)) : 1;
 
                 menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
                 {
                     Page = NativeMenuPage.Pawnshop,
+                    ShopId = "pawnshop:sell",
                     ShopName = "新安当 · 出售物品",
                     Purchase = false,
                     Money = money,
@@ -341,10 +345,11 @@ namespace Pal3.Game.GameSystems.Special
                     Quantity = activeQty,
                     AllowsBargaining = false,
                     SelectCategory = nextCat => Sell(nextCat, selectedId: 0, quantity: 1),
-                    SelectItem = id => Sell(category, id, quantity: 1),
-                    SetQuantity = qty => Sell(category, activeId, qty),
+                    SelectItem = id => Sell(category, id, quantity: 1, fallbackIndex: TradingManager.ResolveOfferIndex(offers, id, activeIndex)),
+                    SetQuantity = qty => Sell(category, activeId, qty, fallbackIndex: activeIndex),
                     CommitSingle = (id, qty) =>
                     {
+                        int previousIndex = TradingManager.ResolveOfferIndex(offers, id, activeIndex);
                         if (_items.TryGetValue(id, out GameItemInfo info) && CanSellItem(id, info))
                         {
                             int price = info.Price / 2;
@@ -359,7 +364,7 @@ namespace Pal3.Game.GameSystems.Special
                             }
                         }
 
-                        Sell(category, id, quantity: 1);
+                        Sell(category, id, quantity: 1, fallbackIndex: previousIndex);
                     },
                     Back = Home,
                 });

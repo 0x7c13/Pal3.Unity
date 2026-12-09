@@ -360,7 +360,9 @@ namespace Pal3.Game.Dev
                 Rect jingValRect = new(614f, top + 0f, 92f, 17f);
                 Rect qiValRect = new(614f, top + 28f, 92f, 17f);
                 Rect shenValRect = new(614f, top + 55f, 92f, 17f);
-                Rect roleHeadRect = new(711f, top + 6f, 64f, 86f);
+                // Align intrinsic 64x90 RoleHead right-clipped portrait edge (opaque x=61..62, rows 13..77) flush with
+                // PAL3A HeadBk.tga nameplate bezel (x=776..778) and vertical cavity center (top+48.0), outside cavity [779..797].
+                Rect roleHeadRect = new(715f, top + 3f, 64f, 90f);
                 Rect poisonRect = new(613f, top + 85f, 78f, 15f);
 #endif
 

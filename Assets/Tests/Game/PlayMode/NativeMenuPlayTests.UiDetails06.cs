@@ -26,6 +26,86 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private static IEnumerator CaptureCompactDebugFrame(TextMeshProUGUI debug, Vector2Int size, string name)
+        {
+            if (!Application.isBatchMode)
+            {
+                yield return CaptureSettingsNativeFrame(size, name);
+                yield break;
+            }
+            // The debug HUD has its own overlay canvas, separate from the menu canvas.
+            Canvas canvas = debug.GetComponentInParent<Canvas>();
+            RenderMode mode = canvas.renderMode;
+            Camera previousCamera = canvas.worldCamera;
+            float distance = canvas.planeDistance;
+            Camera camera = Camera.main;
+            int mask = camera.cullingMask;
+            try
+            {
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = camera;
+                canvas.planeDistance = Mathf.Max(1f, camera.nearClipPlane + .1f);
+                camera.cullingMask |= 1 << canvas.gameObject.layer;
+                Canvas.ForceUpdateCanvases();
+                debug.ForceMeshUpdate();
+                Capture(View(), name);
+            }
+            finally
+            {
+                canvas.renderMode = mode;
+                canvas.worldCamera = previousCamera;
+                canvas.planeDistance = distance;
+                camera.cullingMask = mask;
+            }
+        }
+
+        private static Rect GetScreenRect(RectTransform rectTransform)
+        {
+            Canvas canvas = rectTransform.GetComponentInParent<Canvas>();
+            Camera camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? canvas.worldCamera
+                : null;
+            Vector3[] corners = new Vector3[4];
+            rectTransform.GetWorldCorners(corners);
+            Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
+            Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(camera, corners[i]);
+                min = Vector2.Min(min, point);
+                max = Vector2.Max(max, point);
+            }
+
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        private static Rect GetTextScreenRect(TextMeshProUGUI text)
+        {
+            Canvas canvas = text.GetComponentInParent<Canvas>();
+            Camera camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? canvas.worldCamera
+                : null;
+            Bounds bounds = text.textBounds;
+            Vector3[] localCorners =
+            {
+                new(bounds.min.x, bounds.min.y, 0f),
+                new(bounds.min.x, bounds.max.y, 0f),
+                new(bounds.max.x, bounds.max.y, 0f),
+                new(bounds.max.x, bounds.min.y, 0f),
+            };
+            Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
+            Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 world = text.rectTransform.TransformPoint(localCorners[i]);
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(camera, world);
+                min = Vector2.Min(min, point);
+                max = Vector2.Max(max, point);
+            }
+
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UiDetailsSettingsSavePortraitsAndTradeFooter()
         {
@@ -56,6 +136,7 @@ namespace Pal3.Game.Tests
                 Assert.That(debug.enabled, Is.True);
                 Assert.That(debug.textInfo.lineCount, Is.EqualTo(1));
                 Assert.That(debug.text, Does.Contain("fps").And.Not.Contain("CPU:").And.Not.Contain("\n").And.Not.Contain("Hz"));
+                Assert.That(debug.text, Does.Contain("Q群：252315306").And.Contain("柒才@B站").And.Not.Contain("讨论"));
                 Assert.That(debug.text, Does.Contain(Application.platform.ToString()));
                 Assert.That(debug.text, Does.Contain(System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()));
 #if ENABLE_IL2CPP
@@ -63,22 +144,41 @@ namespace Pal3.Game.Tests
 #else
                 Assert.That(debug.text, Does.Contain("Mono"));
 #endif
-                foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1680, 1428), new Vector2Int(1920, 1080) })
+                foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1680, 1428), new Vector2Int(1920, 1080), new Vector2Int(2400, 1080) })
                 {
                     Action restoreCompactSize = SetRenderSize(size);
                     try
                     {
                         yield return WaitForRenderSize(size);
+                        Canvas.ForceUpdateCanvases();
                         debug.ForceMeshUpdate();
                         Assert.That(debug.alignment, Is.EqualTo(TextAlignmentOptions.Top));
                         Assert.That(debug.textInfo.lineCount, Is.EqualTo(1));
+                        Assert.That(debug.isTextOverflowing, Is.False, "Compact contact information must fit the screen.");
+                        Assert.That(debug.textBounds.size.x, Is.LessThanOrEqualTo(debug.rectTransform.rect.width + 1));
                         Assert.That(Mathf.Abs(debug.textBounds.center.x), Is.LessThan(1f));
-                        yield return CaptureSettingsNativeFrame(size, $"DebugCompact-centered-{size.x}x{size.y}");
+
+                        Rect debugScreen = GetTextScreenRect(debug);
+                        Assert.That(debugScreen.xMin, Is.GreaterThanOrEqualTo(0f));
+                        Assert.That(debugScreen.xMax, Is.LessThanOrEqualTo(size.x));
+                        foreach (string hudName in new[] { "timemoney", "Money", "Play time" })
+                        {
+                            RectTransform hudRect = View().Content.Find(hudName) as RectTransform;
+                            Assert.That(hudRect, Is.Not.Null, $"Native menu {hudName} HUD must remain visible at {size.x}x{size.y}.");
+                            Rect hudScreen = GetScreenRect(hudRect);
+                            Assert.That(debugScreen.Overlaps(hudScreen), Is.False,
+                                $"Compact debug overlay {debugScreen} must not overlap native {hudName} HUD {hudScreen} at {size.x}x{size.y}.");
+                        }
+
+                        yield return CaptureCompactDebugFrame(debug, size, $"F14-compact-debug-{size.x}x{size.y}");
                     }
                     finally
                     {
                         restoreCompactSize();
                     }
+                    // Apply the pending restore before the next probe captures its previous size.
+                    yield return null;
+                    yield return null;
                 }
                 yield return WaitForRenderSize(new Vector2Int(800, 600));
                 yield return Activate(DebugButton(), "mouse");
@@ -91,7 +191,17 @@ namespace Pal3.Game.Tests
                 Assert.That(debug.enabled && settings.IsDebugInfoDetailed, Is.True);
                 Assert.That(debug.text, Does.Contain("CPU:"));
                 Assert.That(debug.alignment, Is.EqualTo(TextAlignmentOptions.TopLeft));
+                Assert.That(debug.rectTransform.offsetMax.x, Is.EqualTo(0f).Within(0.5f));
                 menu.HideMenu();
+                settings.IsDebugInfoDetailed = false;
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                debug.ForceMeshUpdate();
+                Assert.That(debug.rectTransform.offsetMax.x, Is.EqualTo(0f).Within(0.5f),
+                    "Closing the native menu must restore full-width compact debug bounds.");
+                Assert.That(Mathf.Abs(GetTextScreenRect(debug).center.x - Screen.width * 0.5f), Is.LessThan(2f),
+                    "Compact debug overlay must return to full-screen horizontal center when the menu closes.");
+                settings.IsDebugInfoDetailed = true;
 
                 var saves = Get<SaveManager>();
                 Assert.That(saves.SaveGameStateToSlot(1), Is.True);

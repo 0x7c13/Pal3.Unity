@@ -73,17 +73,36 @@ namespace Pal3.Battle
                 return null;
             if (!BattleSpecialRules.IsTreasure(Definitions.Variant, ability.Id))
                 return "This treasure has no original usage counter in the selected variant.";
-            int reserved = _actors.Count(actor => actor.Run is { Kind: BattleAction.Item, ItemConsumed: false } &&
-                actor.Run.Ability.Id == ability.Id);
+            int reserved = 0;
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                ActionRun run = _actors[i].Run;
+                if (run is { Kind: BattleAction.Item, ItemConsumed: false } && run.Ability.Id == ability.Id)
+                    reserved++;
+            }
             return _treasureUses.GetValueOrDefault(ability.Id) > reserved ? null : "No independent treasure use remains.";
         }
 
-        private int PrimaryActorLevel() => _actors.FirstOrDefault(actor => actor.Definition?.Identity == 0)?.Level ?? 0;
+        private int PrimaryActorLevel()
+        {
+            for (int i = 0; i < _actors.Count; i++)
+                if (_actors[i].Definition?.Identity == 0)
+                    return _actors[i].Level;
+            return 0;
+        }
 
         private int SpecialRequiredCost(BattleAbilityDefinition ability, BattleCost cost, int ordinaryRequired)
         {
-            return cost.Resource != 10 ? ordinaryRequired : BattleSpecialRules.RequiredMoney(Definitions.Variant, ability.Handler, ordinaryRequired,
-                _actors.Count(actor => actor.Initial.Side == BattleSide.Ally && actor.Hp > 0 && !actor.Escaped), PrimaryActorLevel());
+            if (cost.Resource != 10)
+                return ordinaryRequired;
+            int livingAllies = 0;
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                Actor actor = _actors[i];
+                if (actor.Initial.Side == BattleSide.Ally && actor.Hp > 0 && !actor.Escaped)
+                    livingAllies++;
+            }
+            return BattleSpecialRules.RequiredMoney(Definitions.Variant, ability.Handler, ordinaryRequired, livingAllies, PrimaryActorLevel());
         }
 
         private void ConsumeItemAtStart(Actor actor, BattleAbilityDefinition ability)
@@ -97,6 +116,7 @@ namespace Pal3.Battle
             if (before <= 0)
                 throw new InvalidOperationException("A treasure counter cannot become negative.");
             _treasureUses[ability.Id] = before - 1;
+            MarkStateChanged();
             _events.Add(new BattleEvent
             {
                 Tick = Tick,
@@ -174,23 +194,26 @@ namespace Pal3.Battle
         {
             StealPool pool = _stealPools[target.Initial.InstanceId];
             int money = BattleSpecialRules.StealAmount(pool.Money, _random);
+            int actualMoney = 0;
             if (money > 0)
             {
                 ChangeStealPool(source, target, actionId, pool, true, money);
-                ChangeResource(source, 10, money, source, actionId, "stolen money");
+                actualMoney = ChangeResource(source, 10, money, source, actionId, "stolen money");
             }
             // Original dispatch draws money first, then independently draws an item quantity.
             int count = pool.ItemId > 0 ? BattleSpecialRules.StealAmount(pool.ItemCount, _random) : 0;
+            int actualCount = 0;
             if (count > 0)
             {
                 ChangeStealPool(source, target, actionId, pool, false, count);
                 PlaySound("wa006");
-                ChangeItem(pool.ItemId, count, source.Initial.InstanceId, "stolen item");
+                actualCount = ChangeItem(pool.ItemId, count, source.Initial.InstanceId, "stolen item");
             }
             if (money == 0 && count == 0)
                 Add(BattleEventKind.Miss, source.Initial.InstanceId, target.Initial.InstanceId, actionId, "nothing remains in the independent stealable pool");
             if (abilityId == 4101)
                 IncrementProgress(money > 0 || count > 0 ? 4 : 5);
+            ShowStealStageMessage(source.Initial.Side, money, actualMoney, pool.ItemId, count, actualCount);
         }
 
         private void ChangeStealPool(Actor source, Actor target, long actionId, StealPool pool, bool money, int amount)

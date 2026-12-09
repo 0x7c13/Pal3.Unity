@@ -7,13 +7,69 @@ namespace Pal3.Game.UI
 {
     using System;
     using Data;
+    using Engine.Services;
     using NativeMenus;
+    using TMPro;
     using UnityEngine;
     using UnityEngine.UI;
+    using FieldEffects = GameSystems.Team.PlayerProgressManager.FieldEffects;
     using Object = UnityEngine.Object;
 
     internal sealed class FieldControlView : IDisposable
     {
+        private const float FieldEffectsPortraitGap = 6f;
+        private const float FieldEffectsTopOffset = 10f;
+        private const float FieldEffectsDiagnosticGap = 6f;
+        private const float FieldEffectBadgeWidth = 104f;
+        private const float FieldEffectBadgeHeight = 20f;
+        private const float FieldEffectBadgeSpacing = 4f;
+        private const float FieldEffectsMinVisibleAlpha = 0.15f;
+
+        private readonly struct FieldEffectDescriptor
+        {
+            internal readonly FieldEffects Flag;
+            internal readonly string Label;
+            internal readonly Color AccentColor;
+
+            internal FieldEffectDescriptor(FieldEffects flag, string label, Color accentColor)
+            {
+                Flag = flag;
+                Label = label;
+                AccentColor = accentColor;
+            }
+        }
+
+        private sealed class FieldEffectBadge
+        {
+            internal readonly FieldEffects Flag;
+            internal readonly string Label;
+            internal readonly RectTransform Root;
+            internal readonly TextMeshProUGUI Text;
+
+            internal FieldEffectBadge(FieldEffects flag, string label, RectTransform root, TextMeshProUGUI text)
+            {
+                Flag = flag;
+                Label = label;
+                Root = root;
+                Text = text;
+            }
+        }
+
+        private static readonly FieldEffectDescriptor[] FieldEffectDescriptors =
+        {
+            new(FieldEffects.LureMoreMonsters, "紫幽诱敌", new Color32(238, 152, 74, 255)),
+#if PAL3
+            new(FieldEffects.RevealEnemyCount, "极目探敌", new Color32(106, 214, 238, 255)),
+#endif
+            new(FieldEffects.ExperienceBoost, "神炼经验", new Color32(250, 212, 102, 255)),
+            new(FieldEffects.RepelDetection, "辟邪避敌", new Color32(130, 224, 154, 255)),
+            new(FieldEffects.Evade, "退魔驱敌", new Color32(182, 168, 244, 255)),
+        };
+
+        private static readonly Color FieldEffectBorderColor = new(0.76f, 0.66f, 0.44f, 0.45f);
+        private static readonly Color FieldEffectBackdropColor = new(0.05f, 0.08f, 0.09f, 0.82f);
+        private static readonly Color FieldEffectTextColor = new Color32(255, 244, 214, 255);
+
         private readonly NativeMenuArt _art;
         private readonly Canvas _touchCanvas;
         private readonly Canvas _roleCanvas;
@@ -22,6 +78,9 @@ namespace Pal3.Game.UI
         private readonly Image _roleBackground;
         private readonly Image _health;
         private readonly Image _magic;
+        private readonly RectTransform _fieldEffectsRoot;
+        private readonly CanvasGroup _fieldEffectsGroup;
+        private readonly FieldEffectBadge[] _fieldEffectBadges;
         private readonly RectTransform _movementArea;
         private readonly FloatingJoystickSkin _joystickSkin;
         private int _actor = -1;
@@ -29,6 +88,11 @@ namespace Pal3.Game.UI
         private Vector2 _touchSize;
         private Vector2 _roleSize;
         private Rect _safeArea;
+        private FieldEffects _displayedFieldEffects;
+        private int _displayedFieldEffectSeconds = -1;
+        private float _displayedFieldEffectAlpha = -1f;
+        private float _fieldEffectsTopOffset = float.NaN;
+        private InformationManager _informationManager;
 
         internal FloatingJoystick Joystick
         {
@@ -47,7 +111,14 @@ namespace Pal3.Game.UI
 
         internal bool TouchVisible => _touchCanvas.enabled;
 
-        internal FieldControlView(GameResourceProvider resources, Canvas touchCanvas)
+        internal RectTransform FieldEffectsRoot => _fieldEffectsRoot;
+
+        internal float FieldEffectsAlpha => _fieldEffectsGroup.alpha;
+
+        internal bool FieldEffectsVisible =>
+            _roleCanvas.enabled && _fieldEffectsRoot.gameObject.activeSelf && _fieldEffectsGroup.alpha > 0f;
+
+        internal FieldControlView(GameResourceProvider resources, Canvas touchCanvas, TMP_FontAsset font = null)
         {
             _art = new NativeMenuArt(resources);
             _touchCanvas = touchCanvas;
@@ -63,7 +134,7 @@ namespace Pal3.Game.UI
             zone.raycastTarget = true;
             zone.gameObject.SetActive(false);
             _joystickSkin = new FloatingJoystickSkin(_art);
-            Image surface = CreateImage("Joystick origin", zone.transform, _joystickSkin.Ring, new Vector2(112, 112));
+            Image surface = CreateImage("Joystick origin", zone.transform, _joystickSkin.Ring, new Vector2(140, 140));
             Image trail = CreateImage("Joystick direction", surface.transform, _joystickSkin.Trail, Vector2.zero);
             trail.rectTransform.pivot = new Vector2(.5f, 0);
             Image glow = CreateImage("Joystick glow", surface.transform, _joystickSkin.Glow, new Vector2(68, 68));
@@ -112,7 +183,155 @@ namespace Pal3.Game.UI
             _health = CreateVital("Field health", "mp", new Vector2(7, 8));
             _magic = CreateVital("Field magic", "hp", new Vector2(7, 54));
 #endif
+            _fieldEffectsRoot = new GameObject("Field effects HUD", typeof(RectTransform), typeof(CanvasGroup)).GetComponent<RectTransform>();
+            _fieldEffectsRoot.SetParent(role.transform, false);
+            _fieldEffectsRoot.gameObject.layer = role.layer;
+            _fieldEffectsRoot.anchorMin = _fieldEffectsRoot.anchorMax = Vector2.one * .5f;
+            _fieldEffectsRoot.pivot = Vector2.one;
+            _fieldEffectsRoot.sizeDelta = Vector2.zero;
+            _fieldEffectsGroup = _fieldEffectsRoot.GetComponent<CanvasGroup>();
+            _fieldEffectsGroup.blocksRaycasts = false;
+            _fieldEffectsGroup.interactable = false;
+            _fieldEffectsGroup.alpha = 0f;
+            _fieldEffectBadges = new FieldEffectBadge[FieldEffectDescriptors.Length];
+            for (int i = 0; i < FieldEffectDescriptors.Length; i++)
+                _fieldEffectBadges[i] = CreateFieldEffectBadge(FieldEffectDescriptors[i], font);
+            _fieldEffectsRoot.gameObject.SetActive(false);
             SetVisible(false, false);
+        }
+
+        private FieldEffectBadge CreateFieldEffectBadge(FieldEffectDescriptor descriptor, TMP_FontAsset font)
+        {
+            Image border = CreateImage($"Field effect {descriptor.Flag}", _fieldEffectsRoot, null,
+                new Vector2(FieldEffectBadgeWidth, FieldEffectBadgeHeight));
+            border.color = FieldEffectBorderColor;
+            border.rectTransform.anchorMin = border.rectTransform.anchorMax = Vector2.one;
+            border.rectTransform.pivot = Vector2.one;
+
+            Image fill = CreateImage("Backdrop", border.transform, null, Vector2.zero);
+            fill.color = FieldEffectBackdropColor;
+            fill.rectTransform.anchorMin = Vector2.zero;
+            fill.rectTransform.anchorMax = Vector2.one;
+            fill.rectTransform.offsetMin = Vector2.one;
+            fill.rectTransform.offsetMax = -Vector2.one;
+
+            Image accent = CreateImage("Accent", border.transform, null, new Vector2(3f, FieldEffectBadgeHeight - 8f));
+            accent.color = descriptor.AccentColor;
+            accent.rectTransform.anchorMin = accent.rectTransform.anchorMax = new Vector2(1f, .5f);
+            accent.rectTransform.pivot = new Vector2(1f, .5f);
+            accent.rectTransform.anchoredPosition = new Vector2(-3f, 0f);
+
+            var textObject = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textObject.transform.SetParent(border.transform, false);
+            textObject.layer = border.gameObject.layer;
+            var textRect = (RectTransform)textObject.transform;
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = new Vector2(6f, 0f);
+            textRect.offsetMax = new Vector2(-10f, 0f);
+
+            TextMeshProUGUI label = textObject.GetComponent<TextMeshProUGUI>();
+            if (font != null)
+                label.font = font;
+            label.fontSize = 13f;
+            label.enableAutoSizing = false;
+            label.richText = false;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = TextOverflowModes.Overflow;
+            label.alignment = TextAlignmentOptions.MidlineRight;
+            label.color = FieldEffectTextColor;
+            label.raycastTarget = false;
+            label.text = string.Empty;
+
+            border.gameObject.SetActive(false);
+            return new FieldEffectBadge(descriptor.Flag, descriptor.Label, border.rectTransform, label);
+        }
+
+        internal static float ComputeFieldEffectAlpha(float remainingSeconds, float durationSeconds)
+        {
+            if (!(remainingSeconds > 0f) || !(durationSeconds > 0f))
+                return 0f;
+
+            float normalized = Mathf.Clamp01(remainingSeconds / durationSeconds);
+            return Mathf.Lerp(FieldEffectsMinVisibleAlpha, 1f, normalized);
+        }
+
+        internal void SetFieldEffects(FieldEffects effects, float remainingSeconds, float durationSeconds)
+        {
+            float alpha = ComputeFieldEffectAlpha(remainingSeconds, durationSeconds);
+            if (effects == FieldEffects.None || alpha <= 0f)
+            {
+                ClearFieldEffects();
+                return;
+            }
+
+            int seconds = Mathf.Max(1, Mathf.CeilToInt(remainingSeconds));
+            if (_displayedFieldEffects != effects || _displayedFieldEffectSeconds != seconds ||
+                !_fieldEffectsRoot.gameObject.activeSelf)
+            {
+                int visibleCount = 0;
+                for (int i = 0; i < _fieldEffectBadges.Length; i++)
+                {
+                    FieldEffectBadge badge = _fieldEffectBadges[i];
+                    if ((effects & badge.Flag) != 0)
+                    {
+                        badge.Root.anchoredPosition = new Vector2(0f,
+                            -visibleCount * (FieldEffectBadgeHeight + FieldEffectBadgeSpacing));
+                        badge.Text.text = $"{badge.Label} {seconds}s";
+                        if (!badge.Root.gameObject.activeSelf)
+                            badge.Root.gameObject.SetActive(true);
+                        visibleCount++;
+                    }
+                    else if (badge.Root.gameObject.activeSelf)
+                    {
+                        badge.Root.gameObject.SetActive(false);
+                    }
+                }
+
+                if (visibleCount == 0)
+                {
+                    ClearFieldEffects();
+                    return;
+                }
+
+                _displayedFieldEffects = effects;
+                _displayedFieldEffectSeconds = seconds;
+                _fieldEffectsRoot.sizeDelta = new Vector2(FieldEffectBadgeWidth,
+                    visibleCount * FieldEffectBadgeHeight + (visibleCount - 1) * FieldEffectBadgeSpacing);
+                if (!_fieldEffectsRoot.gameObject.activeSelf)
+                    _fieldEffectsRoot.gameObject.SetActive(true);
+            }
+
+            if (!Mathf.Approximately(_displayedFieldEffectAlpha, alpha))
+            {
+                _displayedFieldEffectAlpha = alpha;
+                _fieldEffectsGroup.alpha = alpha;
+            }
+        }
+
+        private void ClearFieldEffects()
+        {
+            if (_displayedFieldEffects == FieldEffects.None &&
+                _displayedFieldEffectSeconds == -1 &&
+                _displayedFieldEffectAlpha == 0f &&
+                !_fieldEffectsRoot.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            for (int i = 0; i < _fieldEffectBadges.Length; i++)
+            {
+                if (_fieldEffectBadges[i].Root.gameObject.activeSelf)
+                    _fieldEffectBadges[i].Root.gameObject.SetActive(false);
+            }
+
+            _displayedFieldEffects = FieldEffects.None;
+            _displayedFieldEffectSeconds = -1;
+            _displayedFieldEffectAlpha = 0f;
+            _fieldEffectsGroup.alpha = 0f;
+            _fieldEffectsRoot.sizeDelta = Vector2.zero;
+            if (_fieldEffectsRoot.gameObject.activeSelf)
+                _fieldEffectsRoot.gameObject.SetActive(false);
         }
 
         private Image CreateVital(string name, string art, Vector2 position)
@@ -203,23 +422,70 @@ namespace Pal3.Game.UI
                 safe = new Rect(0, 0, Screen.width, Screen.height);
             Vector2 touchSize = ((RectTransform)_touchCanvas.transform).rect.size;
             Vector2 roleSize = ((RectTransform)_roleCanvas.transform).rect.size;
-            if (_screenSize == screenSize && _safeArea == safe && _touchSize == touchSize && _roleSize == roleSize)
-                return;
-            _screenSize = screenSize;
-            _safeArea = safe;
-            _touchSize = touchSize;
-            _roleSize = roleSize;
-            Joystick.Release();
-            InteractionArea.Cancel();
-            PlaceAtScreenPoint(_roleBackground.rectTransform, _roleCanvas,
-                new Vector2(safe.xMax, safe.yMax), new Vector2(-_roleBackground.rectTransform.rect.width / 2,
-                    -_roleBackground.rectTransform.rect.height / 2));
+            bool layoutChanged = _screenSize != screenSize || _safeArea != safe || _touchSize != touchSize || _roleSize != roleSize;
+            if (layoutChanged)
+            {
+                _screenSize = screenSize;
+                _safeArea = safe;
+                _touchSize = touchSize;
+                _roleSize = roleSize;
+                Joystick.Release();
+                InteractionArea.Cancel();
+                PlaceAtScreenPoint(_roleBackground.rectTransform, _roleCanvas,
+                    new Vector2(safe.xMax, safe.yMax), new Vector2(-_roleBackground.rectTransform.rect.width / 2,
+                        -_roleBackground.rectTransform.rect.height / 2));
+            }
+
+            float effectsTopOffset = ResolveFieldEffectsTopOffset(safe);
+            if (layoutChanged || !Mathf.Approximately(_fieldEffectsTopOffset, effectsTopOffset))
+            {
+                _fieldEffectsTopOffset = effectsTopOffset;
+                PlaceAtScreenPoint(_fieldEffectsRoot, _roleCanvas,
+                    new Vector2(safe.xMax, safe.yMax),
+                    new Vector2(-_roleBackground.rectTransform.rect.width - FieldEffectsPortraitGap, -effectsTopOffset));
+            }
+        }
+
+        private float ResolveFieldEffectsTopOffset(Rect safe)
+        {
+            if (!_fieldEffectsRoot.gameObject.activeSelf)
+                return FieldEffectsTopOffset;
+
+            _informationManager ??= ServiceLocator.GetExisting<InformationManager>();
+            if (_informationManager == null || !_informationManager.TryGetCompactDebugInfoScreenRect(out Rect debugScreen))
+                return FieldEffectsTopOffset;
+
+            var root = (RectTransform)_roleCanvas.transform;
+            if (root.rect.width <= 0f || root.rect.height <= 0f)
+                return FieldEffectsTopOffset;
+
+            UnityEngine.Camera camera = _roleCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _roleCanvas.worldCamera;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(safe.xMax, safe.yMax), camera, out Vector2 anchorLocal);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(debugScreen.xMin, debugScreen.yMin), camera, out Vector2 debugMinLocal);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, new Vector2(debugScreen.xMax, debugScreen.yMax), camera, out Vector2 debugMaxLocal);
+
+            float effectsRightLocal = anchorLocal.x - _roleBackground.rectTransform.rect.width - FieldEffectsPortraitGap;
+            float effectsLeftLocal = effectsRightLocal - FieldEffectBadgeWidth;
+            bool horizontalOverlap = effectsRightLocal > debugMinLocal.x - FieldEffectsDiagnosticGap &&
+                effectsLeftLocal < debugMaxLocal.x + FieldEffectsDiagnosticGap;
+            if (!horizontalOverlap)
+                return FieldEffectsTopOffset;
+
+            float effectsTopLocal = anchorLocal.y - FieldEffectsTopOffset;
+            float effectsHeight = Mathf.Max(FieldEffectBadgeHeight, _fieldEffectsRoot.sizeDelta.y);
+            float effectsBottomLocal = effectsTopLocal - effectsHeight;
+            float clearanceTopLocal = debugMinLocal.y - FieldEffectsDiagnosticGap;
+            if (effectsTopLocal > clearanceTopLocal && effectsBottomLocal < debugMaxLocal.y + FieldEffectsDiagnosticGap)
+                return Mathf.Max(FieldEffectsTopOffset, anchorLocal.y - clearanceTopLocal);
+
+            return FieldEffectsTopOffset;
         }
 
         private static void PlaceAtScreenPoint(RectTransform rect, Canvas canvas, Vector2 screen, Vector2 offset)
         {
             var root = (RectTransform)canvas.transform;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, null, out var point);
+            UnityEngine.Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, camera, out var point);
             rect.anchoredPosition = point - root.rect.center + offset;
         }
 

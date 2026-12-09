@@ -189,6 +189,27 @@ namespace Pal3.Game.GameSystems.Team
 
         internal bool HasFieldExperienceBoost => HasFieldEffect(FieldEffects.ExperienceBoost);
 
+        internal bool TryGetActiveFieldEffects(out FieldEffects effects, out float remainingSeconds)
+        {
+            if (!_progress.TryGetValue(0, out ActorProgress protagonist) ||
+                !(protagonist.FieldExperienceBoostRemaining > 0f))
+            {
+                effects = FieldEffects.None;
+                remainingSeconds = 0f;
+                return false;
+            }
+
+            effects = GetActiveFieldEffects(protagonist) & SupportedFieldEffects;
+            if (effects == FieldEffects.None)
+            {
+                remainingSeconds = 0f;
+                return false;
+            }
+
+            remainingSeconds = Math.Clamp(protagonist.FieldExperienceBoostRemaining, 0f, FieldEffectsDuration);
+            return true;
+        }
+
         internal void UpdateFieldExperienceBoost(float elapsed)
         {
             ActorProgress protagonist = Get(0);

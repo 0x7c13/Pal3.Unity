@@ -17,9 +17,15 @@ namespace Pal3.BattleEditor.Tests
     {
         private sealed class Catalog : IBattleCatalog, IBattleAbilityTimings
         {
+            public int AbilityCalls;
+
             public AttackTiming Attack(string source, string target) => new(0, 5, new[] { 2 });
 
-            public AttackTiming Ability(string actor, BattleAbilityDefinition ability) => new(0, 5, new[] { 2 });
+            public AttackTiming Ability(string actor, BattleAbilityDefinition ability)
+            {
+                AbilityCalls++;
+                return new(0, 5, new[] { 2 });
+            }
 
             public int GuardEntry(string actor) => 1;
 
@@ -64,6 +70,7 @@ namespace Pal3.BattleEditor.Tests
                 Id = 301,
                 Name = "水术",
                 IsMagic = true,
+                ElementMask = 1,
                 Range = BattleTargetRange.OpponentSingle,
                 ApplicableIdentities = new[] { 0 },
                 Costs = new[] { new BattleCost(2, BattleValueMode.Absolute, 10) }
@@ -212,6 +219,30 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(BattleHudDenialText.Format("Resource 999: need 10, available 0.", new[] { new BattleCostEstimate(999, 10, 10, 0) }),
                 Is.EqualTo("所需资源不足"));
             Assert.That(BattleHudDenialText.Format("Resource 2: need 80, available 30."), Is.EqualTo("所需资源不足"));
+        }
+
+        [TestCase("PAL3", 9)]
+        [TestCase("PAL3A", 9)]
+        [TestCase("PAL3", 100)]
+        [TestCase("PAL3A", 100)]
+        public void CachedAbilityOverloadMatchesDefinitionDenialWithoutRevalidating(string variant, int mp)
+        {
+            BattleSession session = Session(variant, mp);
+            var catalog = (Catalog)typeof(BattleSession).GetField("_catalog", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Magic);
+            BattleHudAbility row = presenter.Abilities().Single(entry => entry.Definition.Id == 301);
+
+            catalog.AbilityCalls = 0;
+            string cachedBrief = BattleHudDenialText.ForAbility(session, presenter, row);
+            string cachedDetailed = BattleHudDenialText.ForAbility(session, presenter, row, detailed: true);
+            Assert.That(catalog.AbilityCalls, Is.Zero, "Formatting from a cached BattleHudAbility row must not re-run Reason/ValidateAbility.");
+
+            string liveBrief = BattleHudDenialText.ForAbility(session, presenter, row.Definition);
+            string liveDetailed = BattleHudDenialText.ForAbility(session, presenter, row.Definition, detailed: true);
+            Assert.That(cachedBrief, Is.EqualTo(liveBrief));
+            Assert.That(cachedDetailed, Is.EqualTo(liveDetailed));
         }
     }
 }

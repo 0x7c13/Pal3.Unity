@@ -43,6 +43,7 @@ namespace Pal3.Battle
                 .ToDictionary(actor => actor.Initial.InstanceId, actor => actor.Slot, StringComparer.Ordinal);
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.BeginFormation, Actor = controller });
             Add(BattleEventKind.FormationOpened, controller);
+            MarkStateChanged();
             return true;
         }
 
@@ -102,6 +103,7 @@ namespace Pal3.Battle
             });
             Add(BattleEventKind.FormationChanged, actorId, other?.Initial.InstanceId,
                 detail: previous + " -> " + destination + "; slot/home changed immediately; gauges unchanged");
+            MarkStateChanged();
             return true;
         }
 
@@ -126,6 +128,7 @@ namespace Pal3.Battle
             ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, controller,
                 detail: changed ? "changed lineup: controller gauges cleared" : "original lineup restored: no gauge cost");
+            MarkStateChanged();
             return true;
         }
 

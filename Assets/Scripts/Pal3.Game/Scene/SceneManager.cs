@@ -54,6 +54,11 @@ namespace Pal3.Game.Scene
             get; private set;
         }
 
+        internal bool IsLoadingScene
+        {
+            get; private set;
+        }
+
         internal event Action<bool> OverworldBattleSuspensionChanged;
 
         private void SetOverworldSuspendedForBattle(bool suspended)
@@ -179,6 +184,8 @@ namespace Pal3.Game.Scene
             bool restoreCheckpointObjects = false)
         {
             bool completed = false;
+            bool previousLoading = IsLoadingScene;
+            IsLoadingScene = true;
             try
             {
                 GameScene scene = LoadSceneCore(sceneCityName, sceneName, saveCurrentScene, restoreCheckpointObjects);
@@ -187,6 +194,7 @@ namespace Pal3.Game.Scene
             }
             finally
             {
+                IsLoadingScene = previousLoading;
                 SceneLoadFinished?.Invoke(completed);
             }
         }

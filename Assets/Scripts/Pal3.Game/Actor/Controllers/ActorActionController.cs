@@ -529,6 +529,18 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        internal static Vector3 ResolveColliderCenter(Bounds meshBounds, ActorBase actor)
+        {
+            // Combat NPC pursuit and ambush geometry operate around Transform.Position.
+            // Keep their horizontal capsule centered on that origin so asymmetric meshes
+            // (such as PAL3 343 火云狐 with a long trailing tail) do not place the capsule
+            // behind the actor where front-body pursuit contact cannot intersect the player.
+            if (actor is GameActor { Info: { Type: ActorType.CombatNpc } })
+                return new Vector3(0f, meshBounds.center.y, 0f);
+
+            return meshBounds.center;
+        }
+
         private void SetupCollider()
         {
             if (_collider == null)
@@ -542,7 +554,7 @@ namespace Pal3.Game.Actor.Controllers
             if (!colliderWasEnabled)
                 RefreshActorCollisions();
             Bounds bounds = GetMeshBounds();
-            _collider.center = bounds.center;
+            _collider.center = ResolveColliderCenter(bounds, _actor);
 
             // Add a little bit of height to make sure the bottom point of the
             // collider is below the ground. This is to make sure actor can

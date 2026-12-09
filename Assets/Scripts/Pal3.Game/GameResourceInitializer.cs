@@ -96,9 +96,10 @@ namespace Pal3.Game
             // Init file system
             Queue<string> gameDataFolderSearchLocations = new(gameSettings.GetGameDataFolderSearchLocations());
             ICpkFileSystem cpkFileSystem = null;
+            string persistentDataRoot = gameSettings.PersistentDataRoot;
 
 #if !UNITY_EDITOR && UNITY_ANDROID
-            string localResourcePath = Path.Combine(Application.persistentDataPath, GameConstants.AppName);
+            string localResourcePath = Path.Combine(persistentDataRoot, GameConstants.AppName);
             var localImporter = new ResourceDirectoryImporter(localResourcePath,
                 path => InitializeImportedCpkFileSystem(path, crcHash, codepage));
             Exception recoveryError = null;
@@ -119,12 +120,35 @@ namespace Pal3.Game
             }
 #endif
 
+            if (GameDataLocationManager.IsManagedOverridePath(persistentDataRoot, gameSettings.PreferredGameDataFolderPath))
+            {
+                string preferredManagedPath = gameSettings.PreferredGameDataFolderPath;
+                Exception managedRecoveryError = null;
+                yield return RunResourceOperationAsync(_ =>
+                {
+                    GameDataLocationManager.RecoverManagedSlotIfNeeded(
+                        persistentDataRoot,
+                        preferredManagedPath,
+                        path => InitializeImportedCpkFileSystem(path, crcHash, codepage));
+                    return null;
+                }, CancellationToken.None, (_, error) => managedRecoveryError = error);
+                if (InitializationRetired)
+                {
+                    yield break;
+                }
+                if (managedRecoveryError != null)
+                {
+                    EngineLogger.LogWarning($"Managed game data override recovery failed: {managedRecoveryError}");
+                }
+            }
+
             if (gameDataFolderSearchLocations.Count == 0)
             {
                 EngineLogger.LogError("No game data folder search locations found");
                 yield break;
             }
 
+            string pickedDuringStartup = null;
             while (gameDataFolderSearchLocations.Count > 0)
             {
                 if (InitializationRetired)
@@ -154,11 +178,32 @@ namespace Pal3.Game
                 {
                     ServiceLocator.Instance.Register<ICpkFileSystem>(cpkFileSystem);
 
-                    // Save game data folder path when file system initialized successfully,
-                    // since it's possible that user changed the game data folder path
-                    // during the file system initialization
-                    gameSettings.GameDataFolderPath = gameDataFolderPath;
+                    bool fromExplicitPick = !string.IsNullOrEmpty(pickedDuringStartup) &&
+                        gameSettings.AreSameDirectoryPath(gameDataFolderPath, pickedDuringStartup);
+                    gameSettings.RecordLoadedGameDataFolderPath(gameDataFolderPath, fromExplicitPick);
                     gameSettings.SaveSettings();
+
+                    string[] protectedManagedPaths =
+                    {
+                        gameSettings.EffectiveGameDataFolderPath,
+                        gameSettings.PreferredGameDataFolderPath,
+                        gameSettings.GameDataFolderPath,
+                    };
+                    yield return RunResourceOperationAsync(_ =>
+                    {
+                        GameDataLocationManager.PruneUnusedManagedCopies(persistentDataRoot, protectedManagedPaths);
+                        return null;
+                    }, CancellationToken.None, (_, pruneError) =>
+                    {
+                        if (pruneError != null)
+                        {
+                            EngineLogger.LogWarning($"Unable to prune unused managed game data copies: {pruneError}");
+                        }
+                    });
+                    if (InitializationRetired)
+                    {
+                        yield break;
+                    }
 
                     break; // Stop searching when file system is initialized successfully
                 }
@@ -185,6 +230,7 @@ namespace Pal3.Game
                 {
                     // Enqueue the user picked game data folder path to the search
                     // locations and retry
+                    pickedDuringStartup = userPickedGameDataFolderPath;
                     gameDataFolderSearchLocations.Enqueue(userPickedGameDataFolderPath);
                     loadingText.text = "正在重新加载游戏数据...";
                     yield return null; // Wait for next frame to make sure the text is updated
@@ -481,7 +527,7 @@ namespace Pal3.Game
                 try
                 {
                     Stopwatch timer = Stopwatch.StartNew();
-                    cpkFileSystem = InitializeCpkFileSystem(path, crcHash, codepage);
+                    cpkFileSystem = InitializeImportedCpkFileSystem(path, crcHash, codepage);
                     EngineLogger.Log($"All CPK files mounted successfully in {timer.ElapsedMilliseconds} ms");
                 }
                 catch (Exception ex)

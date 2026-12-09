@@ -147,7 +147,7 @@ namespace Pal3.Game.GameSystems.Battle
             _suppressInputThroughFrame = -1;
             _hud.Presenter.AllowToolAiEditing = false;
             _hud.BindBattle(manager.Session, data, view, null, null);
-            _hud.Presenter.RestoreMagicCategories(manager.MagicCategories);
+            _hud.Presenter.RestoreMenuMemory(manager.MenuMemory);
             _data = data;
             _view = view;
             _view.View.ExpandReferenceFraming = true;
@@ -527,6 +527,8 @@ namespace Pal3.Game.GameSystems.Battle
         }
 
         internal System.Collections.Generic.Dictionary<string, int> CaptureMagicCategories() => _hud.Presenter.CaptureMagicCategories();
+
+        internal BattleHudMenuMemory CaptureMenuMemory() => _hud.Presenter.CaptureMenuMemory();
 
         internal void Release()
         {

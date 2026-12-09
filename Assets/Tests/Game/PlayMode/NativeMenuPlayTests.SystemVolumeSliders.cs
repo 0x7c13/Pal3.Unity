@@ -9,9 +9,11 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using Core.Command.SceCommands;
     using Dev;
     using NUnit.Framework;
     using Settings;
+    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
@@ -204,21 +206,21 @@ namespace Pal3.Game.Tests
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(sfx.gameObject));
 #endif
 
-                // Ordinary Settings page must keep horizontal LeftToRight sliders and stay in sync.
+                // Extra Settings page must not duplicate music/sfx sliders, keep horizontal camera speed,
+                // and preserve the original System menu volume settings across round-trip navigation.
                 music.value = 0.7f;
                 sfx.value = 0.3f;
                 yield return Activate(ButtonFor("设置"), "touch");
                 yield return null;
 
-                Slider settingsMusic = FindSystemSlider("音乐音量");
-                Slider settingsSfx = FindSystemSlider("音效音量");
-                Assert.That(settingsMusic.direction, Is.EqualTo(Slider.Direction.LeftToRight));
-                Assert.That(settingsSfx.direction, Is.EqualTo(Slider.Direction.LeftToRight));
-                Assert.That(settingsMusic.value, Is.EqualTo(0.7f).Within(0.001f));
-                Assert.That(settingsSfx.value, Is.EqualTo(0.3f).Within(0.001f));
+                Assert.That(
+                    View().Selectables.OfType<Slider>().Select(slider => slider.name).ToArray(),
+                    Is.EqualTo(new[] { "视角转动速度" }),
+                    "Extra Settings page must not duplicate System music/sfx sliders.");
+                AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout("In-game System Settings");
+                Slider settingsCameraSpeed = FindSystemSlider("视角转动速度");
+                Assert.That(settingsCameraSpeed.direction, Is.EqualTo(Slider.Direction.LeftToRight));
 
-                settingsMusic.value = 0.25f;
-                settingsSfx.value = 0.85f;
                 yield return Activate(ButtonFor("返回"), "touch");
                 yield return null;
                 Canvas.ForceUpdateCanvases();
@@ -227,12 +229,12 @@ namespace Pal3.Game.Tests
                 sfx = FindSystemSlider("音效");
                 Assert.That(music.direction, Is.EqualTo(Slider.Direction.TopToBottom));
                 Assert.That(sfx.direction, Is.EqualTo(Slider.Direction.BottomToTop));
-                Assert.That(music.value, Is.EqualTo(0.25f).Within(0.001f));
-                Assert.That(sfx.value, Is.EqualTo(0.85f).Within(0.001f));
-                Assert.That(HandleCenterScreenY(music), Is.GreaterThan(SliderMidScreenY(music)),
-                    "Music at 0.25 must place handle in the upper (thinner) half.");
-                Assert.That(HandleCenterScreenY(sfx), Is.GreaterThan(SliderMidScreenY(sfx)),
-                    "Sfx at 0.85 must place handle in the upper (thicker) half.");
+                Assert.That(music.value, Is.EqualTo(0.7f).Within(0.001f));
+                Assert.That(sfx.value, Is.EqualTo(0.3f).Within(0.001f));
+                Assert.That(HandleCenterScreenY(music), Is.LessThan(SliderMidScreenY(music)),
+                    "Music at 0.7 must place handle in the lower (thicker) half.");
+                Assert.That(HandleCenterScreenY(sfx), Is.LessThan(SliderMidScreenY(sfx)),
+                    "Sfx at 0.3 must place handle in the lower (thinner) half.");
 
                 // Persistence: adjust on native System page, close menu, reload settings, and reopen.
                 music.value = 0.8f;
@@ -261,6 +263,67 @@ namespace Pal3.Game.Tests
                 Assert.That(HandleCenterScreenY(sfx), Is.LessThan(SliderMidScreenY(sfx)),
                     "Reloaded sfx at 0.2 must place handle in the lower (thinner) half.");
 
+                // Title-screen Settings (_isInInitView) has no native System volume bars, so it must expose
+                // Music/SFX sliders, keep them functional/persisted, and navigate back cleanly in both games.
+                Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                yield return Wait(() => menu.IsOpen && View().Title == "标题", "return to real title menu");
+                yield return null;
+                Assert.That(menu.IsInInitView, Is.True, "Real title bootstrap must enter init-view mode.");
+
+#if PAL3
+                yield return Activate(ButtonFor("旧的回忆"), "pad");
+                yield return null;
+                Assert.That(View().Title, Is.EqualTo("读取进度"));
+                Assert.That(
+                    View().Selectables.OfType<Slider>().Any(slider => slider.name is "音乐" or "音效"),
+                    Is.False,
+                    "Title-screen Load page has no native System volume bars.");
+                yield return Activate(ButtonFor("设置"), "pad");
+                yield return null;
+#elif PAL3A
+                yield return Activate(ButtonFor("游戏信息"), "pad");
+                yield return null;
+#endif
+                Assert.That(View().Title, Is.EqualTo("游戏设置"));
+                AssertVisibleControlsFit(View(), "Title Settings");
+                AssertTitleSettingsPageHasAudioSlidersAndCleanLayout("Title Settings");
+
+                Slider titleMusic = FindSystemSlider("音乐音量");
+                Slider titleSfx = FindSystemSlider("音效音量");
+                Assert.That(titleMusic.value, Is.EqualTo(0.8f).Within(0.001f),
+                    "Title Settings music slider must reflect stored MusicVolume.");
+                Assert.That(titleSfx.value, Is.EqualTo(0.2f).Within(0.001f),
+                    "Title Settings sfx slider must reflect stored SfxVolume.");
+
+                titleMusic.value = 0.45f;
+                titleSfx.value = 0.65f;
+                Assert.That(settings.MusicVolume, Is.EqualTo(0.45f).Within(0.001f),
+                    "Title Settings music slider must update GameSettings.MusicVolume.");
+                Assert.That(settings.SfxVolume, Is.EqualTo(0.65f).Within(0.001f),
+                    "Title Settings sfx slider must update GameSettings.SfxVolume.");
+
+                yield return ParkPointerForCapture();
+                Capture(View(), "F10-Title-settings-audio");
+
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return null;
+#if PAL3
+                Assert.That(View().Title, Is.EqualTo("读取进度"),
+                    "PAL3 title Settings Back must return to title Load screen.");
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return null;
+#endif
+                Assert.That(View().Title, Is.EqualTo("标题"),
+                    "Title Settings navigation must return cleanly to the title screen.");
+                Assert.That(PlayerPrefs.GetFloat(nameof(GameSettings.MusicVolume), -1f), Is.EqualTo(0.45f).Within(0.001f),
+                    "Title Settings music volume must persist on Back.");
+                Assert.That(PlayerPrefs.GetFloat(nameof(GameSettings.SfxVolume), -1f), Is.EqualTo(0.65f).Within(0.001f),
+                    "Title Settings sfx volume must persist on Back.");
+
+                settings.InitOrLoadSettings();
+                Assert.That(settings.MusicVolume, Is.EqualTo(0.45f).Within(0.001f));
+                Assert.That(settings.SfxVolume, Is.EqualTo(0.65f).Within(0.001f));
+
                 AssertQaAudioMuted();
             }
             finally
@@ -279,6 +342,57 @@ namespace Pal3.Game.Tests
                 }
 
                 AssertQaAudioMuted();
+            }
+        }
+
+        private static void AssertTitleSettingsPageHasAudioSlidersAndCleanLayout(string context)
+        {
+            Canvas.ForceUpdateCanvases();
+            RectTransform content = (RectTransform)View().Content;
+            RectTransform panel = OriginalDocumentsFindPanelRect();
+            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
+
+            Slider[] sliders = View().Selectables.OfType<Slider>().ToArray();
+            Assert.That(
+                sliders.Select(slider => slider.name).ToArray(),
+                Is.EqualTo(new[] { "音乐音量", "音效音量", "视角转动速度" }),
+                context + ": title Settings must expose Music, SFX, and Camera Speed sliders.");
+            foreach (Slider slider in sliders)
+            {
+                Assert.That(slider.direction, Is.EqualTo(Slider.Direction.LeftToRight),
+                    $"{context}: title Settings slider '{slider.name}' must remain horizontal LeftToRight.");
+            }
+
+            TextMeshProUGUI[] labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>(true);
+            Assert.That(labels.Any(label => label.name == "Music label"), Is.True, context + ": Music label present");
+            Assert.That(labels.Any(label => label.name == "Sound label"), Is.True, context + ": Sound label present");
+
+            TextMeshProUGUI title = labels.Single(label => label.name == "Settings title");
+            Rect titleRect = OriginalDocumentsTopDownRect(content, title.rectTransform);
+            Rect musicRect = OriginalDocumentsTopDownRect(content, (RectTransform)sliders[0].transform);
+            Assert.That(musicRect.yMin, Is.GreaterThanOrEqualTo(titleRect.yMax),
+                context + ": Music slider must sit below Settings title without overlap.");
+
+            Button backButton = ButtonFor("返回");
+            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
+
+            Rect[] rows = sliders
+                .Select(slider => OriginalDocumentsTopDownRect(content, (RectTransform)slider.transform))
+                .Concat(View().Selectables.OfType<Button>()
+                    .Where(button => button.transform.IsChildOf(content))
+                    .Select(button => OriginalDocumentsTopDownRect(content, (RectTransform)button.transform))
+                    .Where(rect => rect.xMin >= panelRect.xMin &&
+                                   rect.xMax <= panelRect.xMax &&
+                                   rect.yMin >= panelRect.yMin &&
+                                   rect.yMax <= panelRect.yMax))
+                .OrderBy(rect => rect.yMin)
+                .ToArray();
+            Assert.That(rows.Length, Is.EqualTo(10),
+                context + ": title Settings panel should contain 3 sliders, 6 option buttons, and Back.");
+            for (int i = 1; i < rows.Length; i++)
+            {
+                Assert.That(rows[i].yMin, Is.GreaterThanOrEqualTo(rows[i - 1].yMax),
+                    $"{context}: title Settings rows must not overlap vertically.");
             }
         }
 

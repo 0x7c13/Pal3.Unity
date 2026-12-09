@@ -79,11 +79,14 @@ namespace Editor
                 PlayerSettings.SetApplicationIdentifier(target,
                     $"{GameConstants.AppIdentifierPrefix}.{appName}");
 
-                // Set app icon
-                PlayerSettings.SetIcons(target,
-                    Enumerable.Repeat(gameIcon,
-                        PlayerSettings.GetIconSizes(target, IconKind.Application).Length).ToArray(),
-                    IconKind.Application);
+                // Set app icon (Android is configured via supported PlatformIcons below to preserve Adaptive layers)
+                if (target != NamedBuildTarget.Android)
+                {
+                    PlayerSettings.SetIcons(target,
+                        Enumerable.Repeat(gameIcon,
+                            PlayerSettings.GetIconSizes(target, IconKind.Application).Length).ToArray(),
+                        IconKind.Application);
+                }
 
                 // Set settings icon
                 PlayerSettings.SetIcons(target,
@@ -116,6 +119,27 @@ namespace Editor
                 PlayerSettings.SetIcons(NamedBuildTarget.Unknown,
                     Enumerable.Repeat(gameIcon,
                         PlayerSettings.GetIconSizes(NamedBuildTarget.Unknown, IconKind.Application).Length).ToArray(),
+                    IconKind.Application);
+            }
+
+            // Configure Android platform icons using Unity's actually supported kinds (Adaptive Background + Foreground)
+            AndroidAppIconPipeline.EnsureGeneratedIconAssetsForAllVariants();
+            if (AndroidAppIconPipeline.ApplyAndroidIconsForVariant(appName, requireAndroidModule: false))
+            {
+                if (!AndroidAppIconPipeline.ValidateAndroidIconsForVariant(
+                    appName,
+                    out AndroidIconValidationReport report,
+                    validateActiveProductIdentity: true))
+                {
+                    string errors = report?.Errors != null ? string.Join("; ", report.Errors) : "Unknown error";
+                    throw new InvalidOperationException($"Android icon validation failed after switching to '{appName}': {errors}");
+                }
+            }
+            else
+            {
+                PlayerSettings.SetIcons(NamedBuildTarget.Android,
+                    Enumerable.Repeat(gameIcon,
+                        PlayerSettings.GetIconSizes(NamedBuildTarget.Android, IconKind.Application).Length).ToArray(),
                     IconKind.Application);
             }
         }

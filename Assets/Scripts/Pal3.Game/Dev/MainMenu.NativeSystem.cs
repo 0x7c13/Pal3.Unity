@@ -151,26 +151,39 @@ namespace Pal3.Game.Dev
                 _gameSettings.SaveSettings();
                 destination();
             };
+            bool showAudioSliders = _isInInitView;
+            Rect panelRect = showAudioSliders ? new Rect(110, 48, 580, 504) : new Rect(110, 64, 580, 450);
+            float titleY = showAudioSliders ? 66f : 82f;
+            float cameraLabelY = showAudioSliders ? 184f : 128f;
+            float cameraSliderY = showAudioSliders ? 181f : 125f;
+            float buttonStartY = showAudioSliders ? 224f : 170f;
+            float buttonStep = showAudioSliders ? 44f : 46f;
+            float backY = showAudioSliders ? 494f : 456f;
+
             NativeBegin(NativeMenuPage.Settings, "游戏设置", back, navigation: !_isInInitView && HasNativeToolbarSession);
-            NativePanel(new Rect(110, 44, 580, 484));
-            _nativeView.Text("Settings title", "游戏设置", new Rect(140, 60, 520, 38), 25, NativeLight);
-            _nativeView.Text("Music label", "音乐", new Rect(145, 106, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音乐音量", new Rect(260, 103, 340, 34), _gameSettings.MusicVolume,
-                value => _gameSettings.MusicVolume = value);
-            _nativeView.Text("Sound label", "音效", new Rect(145, 151, 90, 30), 20, NativeLight);
-            _nativeView.Slider("音效音量", new Rect(260, 148, 340, 34), _gameSettings.SfxVolume,
-                value => _gameSettings.SfxVolume = value);
-            _nativeView.Text("Camera speed label", "视角速度", new Rect(145, 196, 110, 30), 20, NativeLight);
+            NativePanel(panelRect);
+            _nativeView.Text("Settings title", "游戏设置", new Rect(140, titleY, 520, 34), 25, NativeLight);
+            if (showAudioSliders)
+            {
+                _nativeView.Text("Music label", "音乐", new Rect(145, 108, 90, 28), 20, NativeLight);
+                _nativeView.Slider("音乐音量", new Rect(260, 105, 340, 32), _gameSettings.MusicVolume,
+                    value => _gameSettings.MusicVolume = value);
+                _nativeView.Text("Sound label", "音效", new Rect(145, 146, 90, 28), 20, NativeLight);
+                _nativeView.Slider("音效音量", new Rect(260, 143, 340, 32), _gameSettings.SfxVolume,
+                    value => _gameSettings.SfxVolume = value);
+            }
+
+            _nativeView.Text("Camera speed label", "视角速度", new Rect(145, cameraLabelY, 110, 28), 20, NativeLight);
             var cameraSpeed = _nativeView.Text("Camera speed value", $"{_gameSettings.CameraRotationSpeed:0.00}×",
-                new Rect(603, 196, 60, 30), 16, NativeLight);
-            _nativeView.Slider("视角转动速度", new Rect(260, 193, 330, 34), _gameSettings.CameraRotationSpeed, value =>
+                new Rect(603, cameraLabelY, 60, 28), 16, NativeLight);
+            _nativeView.Slider("视角转动速度", new Rect(260, cameraSliderY, 330, 32), _gameSettings.CameraRotationSpeed, value =>
             {
                 _gameSettings.CameraRotationSpeed = value;
                 cameraSpeed.text = $"{value:0.00}×";
             }, minimum: .5f, maximum: 2f);
             string DebugLabel() => "调试信息：" + (!_gameSettings.IsDebugInfoEnabled ? "关闭" : _gameSettings.IsDebugInfoDetailed ? "详细" : "精简");
             Button debugButton = null;
-            debugButton = NativeButton(DebugLabel(), new Rect(145, 240, 510, 40), () =>
+            debugButton = NativeButton(DebugLabel(), new Rect(145, buttonStartY, 510, 38), () =>
             {
                 if (!_gameSettings.IsDebugInfoEnabled)
                 {
@@ -184,21 +197,23 @@ namespace Pal3.Game.Dev
                 _gameSettings.SaveSettings();
                 UpdateNativeButtonLabel(debugButton, DebugLabel());
             });
-            NativeToggle("回合制战斗", 285, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value);
+            NativeToggle("回合制战斗", buttonStartY + buttonStep, () => _gameSettings.IsTurnBasedCombatEnabled, value => _gameSettings.IsTurnBasedCombatEnabled = value, height: 38f);
             var battles = ServiceLocator.Instance.Get<BattleManager>();
-            NativeToggle("自动战斗", 330, () => battles.AutomaticBattleEnabled, value => battles.SetAutomaticBattle(value));
-            NativeButton("画面与特效", new Rect(145, 375, 510, 40), ShowNativeDisplaySettings);
-#if !UNITY_IOS
+            NativeToggle("自动战斗", buttonStartY + buttonStep * 2f, () => battles.AutomaticBattleEnabled, value => battles.SetAutomaticBattle(value), height: 38f);
+            NativeButton("画面与特效", new Rect(145, buttonStartY + buttonStep * 3f, 510, 38), ShowNativeDisplaySettings);
+            string gameDataLabel = _gameSettings.HasPendingGameDataFolderChange()
+                ? "游戏数据目录（重启生效）"
+                : "游戏数据目录";
+            NativeButton(gameDataLabel, new Rect(145, buttonStartY + buttonStep * 4f, 510, 38), ShowNativeGameDataSettings);
             NativeButton("数据版本：" + (_gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文"),
-                new Rect(145, 420, 510, 40), () =>
+                new Rect(145, buttonStartY + buttonStep * 5f, 510, 38), () =>
                 {
                     _gameSettings.Language = _gameSettings.Language == Language.SimplifiedChinese
                         ? Language.TraditionalChinese : Language.SimplifiedChinese;
                     _gameSettings.SaveSettings();
                     NativeMessage("数据版本", "数据版本需要与游戏文件一致，重启游戏后生效。", ShowNativeSettings);
                 });
-#endif
-            NativeButton("返回", new Rect(310, 480, 180, 40), () =>
+            NativeButton("返回", new Rect(310, backY, 180, 38), () =>
             {
                 _gameSettings.SaveSettings();
                 back();
@@ -206,10 +221,10 @@ namespace Pal3.Game.Dev
             NativeComplete();
         }
 
-        private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set)
+        private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set, float height = 40f)
         {
             Button button = null;
-            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, 40), () =>
+            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, height), () =>
             {
                 set(!get());
                 _gameSettings.SaveSettings();
@@ -351,16 +366,25 @@ namespace Pal3.Game.Dev
         });
 
 #if PAL3
+        // Original UICoverFrm::Reset sets m_speed = 22.68f in 800x600 space
+        // (PAL3 Source/pal3/gameui/uicoverfrm.cpp:251, UpdateMovie:260).
+        internal const float NativeCreditsScrollSpeed = 22.68f;
+        internal const float NativeCreditsManualPauseSeconds = 1.5f;
+
         private void ShowNativeCredits()
         {
             NativeBegin(NativeMenuPage.Title, "制作群", ShowNativeTitle, navigation: false);
             NativeTitleBackground();
-            var sprite = _nativeView.Art.Get(@"ui\UILib\zzq.tga", 1);
-            float height = sprite.rect.height * 284 / sprite.rect.width;
-            var scroll = _nativeView.Scroll("Credits", new Rect(236, 162, 328, 300), height + 24);
+            Sprite sprite = _nativeView.Art.Get(@"ui\UILib\zzq.tga", 1);
+            float height = sprite != null && sprite.rect.width > 0f
+                ? sprite.rect.height * 284f / sprite.rect.width
+                : 300f;
+            ScrollRect scroll = _nativeView.Scroll("Credits", new Rect(236, 162, 328, 300), height + 24f, focusScrollbar: true);
             _nativeView.Picture(@"ui\UILib\zzq.tga", new Rect(11, 12, 284, height), scroll.content, trim: true);
-            NativeButton("返回", new Rect(640, 530, 130, 44), ShowNativeTitle);
-            NativeComplete();
+            NativeMenuAutoScroll autoScroll = scroll.gameObject.AddComponent<NativeMenuAutoScroll>();
+            autoScroll.Configure(scroll, NativeCreditsScrollSpeed, NativeCreditsManualPauseSeconds);
+            Button backButton = NativeButton("返回", new Rect(640, 530, 130, 44), ShowNativeTitle);
+            NativeComplete(backButton);
         }
 #endif
     }

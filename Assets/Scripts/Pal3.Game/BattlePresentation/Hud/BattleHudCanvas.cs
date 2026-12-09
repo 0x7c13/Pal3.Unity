@@ -153,13 +153,13 @@ namespace Pal3.BattleEditor
                 richText = false,
                 wordWrap = wrap
             };
-            if (alignment.HasValue)
-                style.alignment = alignment.Value;
             if (tight)
             {
                 style.padding = new RectOffset();
                 style.alignment = TextAnchor.UpperLeft;
             }
+            if (alignment.HasValue)
+                style.alignment = alignment.Value;
             // Keep the native text color when Unity uses a hover or keyboard state.
             foreach (GUIStyleState state in new[] { style.normal, style.hover, style.active, style.focused,
                 style.onNormal, style.onHover, style.onActive, style.onFocused })

@@ -289,5 +289,303 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.StageMessages, Is.Empty);
             Assert.That(session.WaitingActor, Is.EqualTo("A"));
         }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void StealResultCoexistsWithTrickNameAndTrailWithoutOverwritingOrLeakingReferences(string variant)
+        {
+            var scenario = new BattleScenario { Variant = variant, Scene = "fixture", DataFingerprint = "steal-feedback", Seed = 1, ScriptBattle = true };
+            foreach (string id in new[] { "A", "B", "C", "E" })
+            {
+                var actor = new BattleParticipant
+                {
+                    InstanceId = id,
+                    ActorId = id == "A" ? 101 : id == "B" ? 104 : id == "C" ? 105 : 701,
+                    Side = id == "E" ? BattleSide.Enemy : BattleSide.Ally,
+                    Slot = id == "B" ? BattleSlot.Fire : id == "C" ? BattleSlot.Wind : BattleSlot.Water,
+                    Attributes = new[] { 500, 100, 100, 100, 0, 3, 0, 0, 0, 0, 0, 0 },
+                    Vitals = new[] { 500, 100, 100 }
+                };
+                if (id is "A" or "C")
+                    actor.Skills.Add(new BattleSkill { Id = 4101, Mastered = true, Level = 4 });
+                if (id == "B")
+                    actor.Skills.Add(new BattleSkill { Id = 4201, Mastered = true, Level = 4 });
+                scenario.Participants.Add(actor);
+            }
+
+            var stealSkill = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 4101,
+                Name = "飞龙探云手",
+                Handler = BattleSpecialHandler.Steal,
+                Range = BattleTargetRange.OpponentSingle,
+                SuccessRate = 100
+            });
+            var otherSkill = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 4201,
+                Name = "招式标题",
+                Range = BattleTargetRange.OpponentSingle,
+                SuccessRate = 100,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, -1) }
+            });
+            var stealItem = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 6201,
+                Name = "九转还魂丹",
+                IsItem = true,
+                ItemType = 1
+            });
+            var definitions = new BattleDefinitions(variant, scenario.DataFingerprint,
+                new[] { stealSkill, otherSkill },
+                new[] { stealItem },
+                scenario.Participants.Select(actor => new BattleActorDefinition(new BattleActorData
+                {
+                    InstanceId = actor.InstanceId,
+                    Identity = actor.InstanceId == "A" ? 0 : actor.InstanceId == "B" ? 1 : actor.InstanceId == "C" ? 2 : -1,
+                    StealableMoney = actor.InstanceId == "E" ? 100 : 0,
+                    StealableItemId = actor.InstanceId == "E" ? 6201 : 0,
+                    StealableItemCount = actor.InstanceId == "E" ? 7 : 0
+                })));
+
+            var session = new BattleSession(new BattleSetup(scenario), new Catalog(), new Rules(), definitions);
+            session.SetAutomatic(BattleSide.Ally, false);
+            session.SetAutomatic(BattleSide.Enemy, false);
+            var projection = new BattleStageMessageProjection();
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            Until(session, () => session.StageMessageReferences.Any(message => message.Kind == BattleStageMessageKind.ResultGetItem));
+            long firstStartedTick = session.SimulationTick;
+            projection.Synchronize(session.StageMessageReferences, false);
+
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+            Assert.That(projection.Messages.Single().Text, Is.EqualTo("飞龙探云手"));
+            Assert.That(projection.VisibleReferenceCount(BattleSide.Ally), Is.EqualTo(1));
+
+            // Trail suppresses the TrickName banner, but must keep ResultGetItem visible.
+            projection.Synchronize(session.StageMessageReferences, true);
+            Assert.That(projection.Messages, Is.Empty);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+
+            // Another ally's TrickName updates only the top banner without overwriting or leaking ResultGetItem.
+            Assert.That(session.Submit(new BattleCommand("B", BattleAction.Skill, "E", 4201)), Is.True);
+            Until(session, () => session.StageMessageReferences.Any(message =>
+                message.Kind == BattleStageMessageKind.TrickName && message.Text == "招式标题"));
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.Messages.Single().Text, Is.EqualTo("招式标题"));
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+
+            // Canceling B releases only B's TrickName reference while ResultGetItem survives intact.
+            Assert.That(session.CancelAction("B"), Is.True);
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.VisibleReferenceCount(BattleSide.Ally), Is.Zero);
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+
+            // Repeated paused Synchronize calls keep ResultMessage stable without moving the clock.
+            long pausedTick = session.Tick;
+            long firstResultId = projection.ResultMessage.ReferenceId;
+            for (int index = 0; index < 5; index++)
+                projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(session.Tick, Is.EqualTo(pausedTick));
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(firstResultId));
+
+            // A second steal before the first expires queues behind the first instead of overwriting it.
+            int moneyBeforeSecond = session.Money;
+            int itemCountBeforeSecond = session.Inventory.Single().Count;
+            int stealEventsBeforeSecond = session.Events.Count(entry => entry.Kind == BattleEventKind.StealPoolChanged);
+            Assert.That(session.Submit(new BattleCommand("C", BattleAction.Skill, "E", 4101)), Is.True);
+            Until(session, () => session.Events.Count(entry => entry.Kind == BattleEventKind.StealPoolChanged) > stealEventsBeforeSecond);
+            Assert.That(session.SimulationTick, Is.LessThan(firstStartedTick + 150));
+            Assert.That(session.StageMessageReferences.Count(message => message.Kind == BattleStageMessageKind.ResultGetItem), Is.EqualTo(1));
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(firstResultId));
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+
+            // The first result remains visible through its full 3.0s window before the queued second result starts.
+            while (session.SimulationTick < firstStartedTick + 150)
+                session.Step();
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(firstResultId));
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("得到 42 文钱\n得到 九转还魂丹 2"));
+
+            session.Step();
+            long secondStartedTick = session.SimulationTick;
+            Assert.That(secondStartedTick, Is.EqualTo(firstStartedTick + 151));
+            Assert.That(session.StageMessageReferences.Count(message => message.Kind == BattleStageMessageKind.ResultGetItem), Is.EqualTo(1));
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            long secondResultId = projection.ResultMessage.ReferenceId;
+            Assert.That(secondResultId, Is.GreaterThan(firstResultId));
+            int secondMoney = session.Money - moneyBeforeSecond;
+            int secondItems = session.Inventory.Single().Count - itemCountBeforeSecond;
+            Assert.That(secondMoney > 0 || secondItems > 0, Is.True);
+            string expectedSecondText = string.Join("\n", new[]
+            {
+                secondMoney > 0 ? $"得到 {secondMoney} 文钱" : null,
+                secondItems > 0 ? secondItems == 1 ? "得到 九转还魂丹" : $"得到 九转还魂丹 {secondItems}" : null
+            }.Where(line => line != null));
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo(expectedSecondText));
+
+            // Trail keeps the newly promoted queued result visible and its independent 3.0s window runs in full.
+            projection.Synchronize(session.StageMessageReferences, true);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(secondResultId));
+            while (session.SimulationTick < secondStartedTick + 150)
+                session.Step();
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(secondResultId));
+
+            // Fast-forwarding past the second 3.0s window expires ResultGetItem cleanly with zero leaked owners or queued entries.
+            session.Advance(0.1d);
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Null);
+            Assert.That(session.StageMessageReferences.Any(message => message.Kind == BattleStageMessageKind.ResultGetItem), Is.False);
+            Assert.That(PendingResultCount(session), Is.Zero);
+            Assert.That(ActiveStealOwner(session), Is.Null);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void SameTickAoeAttackStealProjectsSuccessThenEmptyPoolAndClearsPendingOnAbortAndFastForward(string variant)
+        {
+            BattleSession CreateAoeSession()
+            {
+                var scenario = new BattleScenario { Variant = variant, Scene = "fixture", DataFingerprint = "steal-aoe-feedback", Seed = 1, ScriptBattle = true };
+                scenario.Participants.Add(new BattleParticipant
+                {
+                    InstanceId = "A",
+                    ActorId = 101,
+                    Side = BattleSide.Ally,
+                    Slot = BattleSlot.Water,
+                    Attributes = new[] { 500, 100, 100, 100, 0, 3, 0, 0, 0, 0, 0, 0 },
+                    Vitals = new[] { 500, 100, 100 }
+                });
+                scenario.Participants.Add(new BattleParticipant
+                {
+                    InstanceId = "E1",
+                    ActorId = 701,
+                    Side = BattleSide.Enemy,
+                    Slot = BattleSlot.Water,
+                    Attributes = new[] { 500, 100, 100, 100, 0, 3, 0, 0, 0, 0, 0, 0 },
+                    Vitals = new[] { 500, 100, 100 }
+                });
+                scenario.Participants.Add(new BattleParticipant
+                {
+                    InstanceId = "E2",
+                    ActorId = 702,
+                    Side = BattleSide.Enemy,
+                    Slot = BattleSlot.Fire,
+                    Attributes = new[] { 500, 100, 100, 100, 0, 3, 0, 0, 0, 0, 0, 0 },
+                    Vitals = new[] { 500, 100, 100 }
+                });
+                var glove = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 8130, Slot = 4, AttackStealPercent = 100 });
+                var stealItem = new BattleAbilityDefinition(new BattleAbilityData { Id = 6201, Name = "天仙玉露", IsItem = true, ItemType = 1 });
+                var definitions = new BattleDefinitions(variant, scenario.DataFingerprint, Array.Empty<BattleAbilityDefinition>(),
+                    new[] { stealItem },
+                    new[]
+                    {
+                        new BattleActorDefinition(new BattleActorData
+                        {
+                            InstanceId = "A",
+                            Identity = 0,
+                            NormalAttackRange = BattleTargetRange.OpponentAll,
+                            Equipment = new[] { glove }
+                        }),
+                        new BattleActorDefinition(new BattleActorData
+                        {
+                            InstanceId = "E1",
+                            Identity = -1,
+                            StealableMoney = 100,
+                            StealableItemId = 6201,
+                            StealableItemCount = 7
+                        }),
+                        new BattleActorDefinition(new BattleActorData
+                        {
+                            InstanceId = "E2",
+                            Identity = -1,
+                            StealableMoney = 0,
+                            StealableItemId = 0,
+                            StealableItemCount = 0
+                        })
+                    });
+                var created = new BattleSession(new BattleSetup(scenario), new Catalog(), new Rules(), definitions);
+                created.SetAutomatic(BattleSide.Ally, false);
+                created.SetAutomatic(BattleSide.Enemy, false);
+                return created;
+            }
+
+            // Fast-forward path: first target's steal reward plays its full 3.0s window before second target's empty-pool message switches in.
+            BattleSession session = CreateAoeSession();
+            var projection = new BattleStageMessageProjection();
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Attack, "E1")), Is.True);
+            Until(session, () => session.StageMessageReferences.Any(message => message.Kind == BattleStageMessageKind.ResultGetItem));
+            Assert.That(PendingResultCount(session), Is.EqualTo(1));
+
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            long firstRefId = projection.ResultMessage.ReferenceId;
+            Assert.That(projection.ResultMessage.Text, Does.Contain("得到"));
+            Assert.That(projection.ResultMessage.Text, Does.Not.EqualTo("未偷到任何物品"));
+
+            // Paused inspection does not advance the queue or clock.
+            long pausedTick = session.SimulationTick;
+            for (int index = 0; index < 5; index++)
+                projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(session.SimulationTick, Is.EqualTo(pausedTick));
+            Assert.That(projection.ResultMessage.ReferenceId, Is.EqualTo(firstRefId));
+            Assert.That(PendingResultCount(session), Is.EqualTo(1));
+
+            // Fast-forwarding 3.1s expires the first message at 3.02s and promotes the queued empty-pool message with a fresh 3.0s window.
+            session.Advance(3.1d);
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Not.Null);
+            Assert.That(projection.ResultMessage.ReferenceId, Is.GreaterThan(firstRefId));
+            Assert.That(projection.ResultMessage.Text, Is.EqualTo("未偷到任何物品"));
+            Assert.That(PendingResultCount(session), Is.Zero);
+
+            // Fast-forwarding another 3.1s clears the second message with zero residue.
+            session.Advance(3.1d);
+            projection.Synchronize(session.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Null);
+            Assert.That(session.StageMessageReferences, Is.Empty);
+            Assert.That(PendingResultCount(session), Is.Zero);
+            Assert.That(ActiveStealOwner(session), Is.Null);
+
+            // Abort while a second result is queued clears both active and pending results immediately; a restarted session starts clean.
+            BattleSession aborted = CreateAoeSession();
+            Assert.That(aborted.Submit(new BattleCommand("A", BattleAction.Attack, "E1")), Is.True);
+            Until(aborted, () => aborted.StageMessageReferences.Any(message => message.Kind == BattleStageMessageKind.ResultGetItem));
+            Assert.That(PendingResultCount(aborted), Is.EqualTo(1));
+            aborted.Abort();
+            Assert.That(aborted.StageMessages, Is.Empty);
+            Assert.That(aborted.StageMessageReferences, Is.Empty);
+            Assert.That(PendingResultCount(aborted), Is.Zero);
+            Assert.That(ActiveStealOwner(aborted), Is.Null);
+
+            BattleSession restarted = CreateAoeSession();
+            projection.Clear();
+            projection.Synchronize(restarted.StageMessageReferences, false);
+            Assert.That(projection.ResultMessage, Is.Null);
+            Assert.That(PendingResultCount(restarted), Is.Zero);
+            Assert.That(ActiveStealOwner(restarted), Is.Null);
+        }
+
+        private static int PendingResultCount(BattleSession session)
+        {
+            var queue = (Queue<(BattleSide Side, string Text)>)typeof(BattleSession)
+                .GetField("_pendingResultStageMessages", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(session);
+            return queue.Count;
+        }
+
+        private static object ActiveStealOwner(BattleSession session) =>
+            typeof(BattleSession)
+                .GetField("_stealStageMessageOwner", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(session);
     }
 }

@@ -125,7 +125,7 @@ namespace Pal3.Battle
 
         public string CanSubmit(BattleCommand command) => ValidateCommand(command, false);
 
-        private string ValidateCommand(BattleCommand command, bool fromController, bool elementWheel = false)
+        private string ValidateCommand(BattleCommand command, bool fromController, bool elementWheel = false, bool requireExplicitTarget = true)
         {
             if (Status != BattleSessionStatus.Running)
                 return "The battle has ended.";
@@ -167,20 +167,76 @@ namespace Pal3.Battle
                 return "Unsupported command.";
             if (elementWheel)
                 return null;
-            IReadOnlyList<BattleActorSnapshot> candidates = CommandTargetCandidates(command, fromController);
             BattleTargetRange range = ActionRange(actor, ability);
             bool manualGroup = !fromController && !IsMagicSwordAbility(ability) &&
                 range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll;
-            if (candidates.Count == 0 || manualGroup && !candidates.Any(target => target.Alive))
+            if (!fromController)
+            {
+                InspectManualTargetCandidates(actor, command, ability, range, out bool hasCandidate, out bool hasAliveCandidate, out bool targetMatched);
+                if (!hasCandidate || manualGroup && !hasAliveCandidate)
+                    return "There is no legal target.";
+                if (requireExplicitTarget)
+                {
+                    if (manualGroup && command.Target != null && !targetMatched)
+                        return "Choose a legal target for this action.";
+                    if (command.Action == BattleAction.Attack || range is BattleTargetRange.OwnSingle or BattleTargetRange.OpponentSingle or BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn)
+                    {
+                        if (command.Target == null || !targetMatched)
+                            return "Choose a legal target for this action.";
+                    }
+                }
+                return null;
+            }
+            IReadOnlyList<BattleActorSnapshot> candidates = CommandTargetCandidates(command, true);
+            if (candidates.Count == 0)
                 return "There is no legal target.";
-            if (manualGroup && command.Target != null && !candidates.Any(target => target.Id == command.Target))
-                return "Choose a legal target for this action.";
             if (command.Action == BattleAction.Attack || range is BattleTargetRange.OwnSingle or BattleTargetRange.OpponentSingle or BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn)
             {
                 if (command.Target == null || !candidates.Any(target => target.Id == command.Target))
                     return "Choose a legal target for this action.";
             }
             return null;
+        }
+
+        private void InspectManualTargetCandidates(Actor source, BattleCommand command, BattleAbilityDefinition ability,
+            BattleTargetRange range, out bool hasCandidate, out bool hasAliveCandidate, out bool targetMatched)
+        {
+            hasCandidate = false;
+            hasAliveCandidate = false;
+            targetMatched = false;
+            if (range == BattleTargetRange.None)
+                return;
+            bool own = range is BattleTargetRange.OwnSingle or BattleTargetRange.OwnAll;
+            bool magicSword = IsMagicSwordAbility(ability);
+            string requestedTarget = command.Target;
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                Actor target = _actors[i];
+                if (magicSword)
+                {
+                    if (target.Escaped || (target.Initial.Side == source.Initial.Side) != (range == BattleTargetRange.OwnAll) ||
+                        _scenario.Variant != "PAL3" && target.Hp <= 0)
+                        continue;
+                }
+                else
+                {
+                    if ((target.Initial.Side == source.Initial.Side) != own || target.Escaped || IsFleeing(target))
+                        continue;
+                    if (!target.Alive && !(own && ability?.Revives == true))
+                        continue;
+                    if (!CanManuallySelectTarget(target, own, ability))
+                        continue;
+                    if (Definitions != null && command.Action == BattleAction.Attack && !CanAttackBack(source, target))
+                        continue;
+                    if (_scenario.Variant == "PAL3A" && ability?.Id == BattlePal3ARules.PengxuTransformSkill && target != source)
+                        continue;
+                }
+                hasCandidate = true;
+                if (target.Alive && !target.Escaped)
+                    hasAliveCandidate = true;
+                if (requestedTarget != null && string.Equals(target.Initial.InstanceId, requestedTarget, StringComparison.Ordinal))
+                    targetMatched = true;
+            }
         }
 
         private string ValidateAbility(Actor actor, BattleCommand command, BattleAbilityDefinition ability,
@@ -193,12 +249,23 @@ namespace Pal3.Battle
                 return ability.UnsupportedReason;
             if (_scenario.Variant == "PAL3A" && ability.Id == BattlePal3ARules.SpiritCaptureSkill && _effects is not IBattleSpiritCaptureLayout)
                 return "Spirit capture needs the original screen-space wheel layout.";
-            if (ability.Attributes.Any(effect => effect.Attribute > 2 && effect.Value != 0))
-                return "This attribute effect needs its original dedicated battle handler.";
-            if (!Enum.IsDefined(typeof(BattleTargetRange), ability.Range) || ability.States.Any(effect => effect.State == BattleState.Dying && !effect.Remove || effect.State > BattleState.Death))
+            IReadOnlyList<BattleAttributeEffect> attributes = ability.Attributes;
+            for (int i = 0; i < attributes.Count; i++)
+                if (attributes[i].Attribute > 2 && attributes[i].Value != 0)
+                    return "This attribute effect needs its original dedicated battle handler.";
+            if (!Enum.IsDefined(typeof(BattleTargetRange), ability.Range))
                 return "This ability contains an unverified target range or derived/passive state operation.";
-            if (ability.Costs.Any(cost => cost.Value < 0 || !Enum.IsDefined(typeof(BattleValueMode), cost.Mode) || cost.Resource is not (0 or 1 or 2 or 7 or 8 or 10 or 16)))
-                return "This ability has an unsupported resource cost.";
+            IReadOnlyList<BattleStatusEffect> states = ability.States;
+            for (int i = 0; i < states.Count; i++)
+                if (states[i].State == BattleState.Dying && !states[i].Remove || states[i].State > BattleState.Death)
+                    return "This ability contains an unverified target range or derived/passive state operation.";
+            IReadOnlyList<BattleCost> costs = ability.Costs;
+            for (int i = 0; i < costs.Count; i++)
+            {
+                BattleCost cost = costs[i];
+                if (cost.Value < 0 || !Enum.IsDefined(typeof(BattleValueMode), cost.Mode) || cost.Resource is not (0 or 1 or 2 or 7 or 8 or 10 or 16))
+                    return "This ability has an unsupported resource cost.";
+            }
             string specialDenied = ValidateSpecialCommand(ability);
             if (specialDenied != null)
                 return specialDenied;
@@ -210,8 +277,16 @@ namespace Pal3.Battle
                     return "Original enemies cannot use inventory items.";
                 if (Has(actor, BattleState.Forbidden))
                     return "禁期间不能使用物品。";
-                int reserved = ability.IsTreasure ? 0 : _actors.Count(other => other.Run is { Kind: BattleAction.Item, ItemConsumed: false } &&
-                    other.Run.Ability.Id == ability.Id);
+                int reserved = 0;
+                if (!ability.IsTreasure)
+                {
+                    for (int i = 0; i < _actors.Count; i++)
+                    {
+                        ActionRun otherRun = _actors[i].Run;
+                        if (otherRun is { Kind: BattleAction.Item, ItemConsumed: false } && otherRun.Ability.Id == ability.Id)
+                            reserved++;
+                    }
+                }
                 if (!_inventory.TryGetValue(ability.Id, out int count) || count <= reserved)
                     return "No item remains in this battle inventory.";
             }
@@ -225,20 +300,46 @@ namespace Pal3.Battle
             }
             else if (!elementWheel && !AiPrevalidatedAbility(actor, ability))
             {
-                BattleSkill learned = actor.Skills.FirstOrDefault(skill => skill.Id == ability.Id);
+                BattleSkill learned = null;
+                for (int i = 0; i < actor.Skills.Count; i++)
+                {
+                    if (actor.Skills[i].Id == ability.Id)
+                    {
+                        learned = actor.Skills[i];
+                        break;
+                    }
+                }
                 if (learned == null || actor.Initial.Side == BattleSide.Ally && !learned.Mastered)
                     return "This actor has not mastered the skill.";
-                if (ability.ApplicableIdentities.Count > 0 && actor.Initial.Side == BattleSide.Ally && !ability.ApplicableIdentities.Contains(actor.Definition.Identity))
-                    return "This skill belongs to another character.";
+                if (ability.ApplicableIdentities.Count > 0 && actor.Initial.Side == BattleSide.Ally)
+                {
+                    bool applicable = false;
+                    int identity = actor.Definition.Identity;
+                    for (int i = 0; i < ability.ApplicableIdentities.Count; i++)
+                    {
+                        if (ability.ApplicableIdentities[i] == identity)
+                        {
+                            applicable = true;
+                            break;
+                        }
+                    }
+                    if (!applicable)
+                        return "This skill belongs to another character.";
+                }
                 if (learned.Level < 1 || learned.Level > 4)
                     return "The original skill proficiency must be 1–4.";
                 if (ability.IsMagic && Has(actor, BattleState.Seal))
                     return "封期间不能施放仙术。";
             }
-            foreach (BattleCostEstimate cost in elementWheel || AiPrevalidatedAbility(actor, ability)
-                ? Array.Empty<BattleCostEstimate>() : GetCostEstimate(command))
-                if (cost.Required > cost.Available)
-                    return $"Resource {cost.Resource}: need {cost.Required}, available {cost.Available}.";
+            if (!elementWheel && !AiPrevalidatedAbility(actor, ability) && !ability.IsItem && costs.Count > 0)
+            {
+                for (int i = 0; i < costs.Count; i++)
+                {
+                    BattleCostEstimate estimate = EvaluateCost(actor, ability, costs[i]);
+                    if (estimate.Required > estimate.Available)
+                        return $"Resource {estimate.Resource}: need {estimate.Required}, available {estimate.Available}.";
+                }
+            }
             if (!elementWheel && command.Action == BattleAction.Skill && ability.IsMagic &&
                 _ai?.IsSceneMagicForbidden(NativeActorIndex(actor), ability.Id, ability.ElementMask) == true)
             {
@@ -427,6 +528,7 @@ namespace Pal3.Battle
                 if (!elementWheel && command.Action != BattleAction.Transform)
                     RememberAiCommand(command);
             }
+            MarkStateChanged();
             return true;
         }
 

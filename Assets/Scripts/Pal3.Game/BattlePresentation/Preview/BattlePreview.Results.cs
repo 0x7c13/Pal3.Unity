@@ -214,7 +214,11 @@ namespace Pal3.BattleEditor
                     BattleDefinitions definitions = _resultBattle.Definitions;
                     IReadOnlyList<int> uses = definitions == null ? null : BattleResultStatistics.MagicUseCounts(_resultBattle.Variant, definitions,
                         definitions.Actors.GetValueOrDefault(actor.Id)?.Identity ?? identity, before.Skills);
-                    foreach ((int group, float x, float row) in new[] { (0, 51f, 108f), (1, 136f, 108f), (2, 51f, 134f), (3, 136f, 134f), (4, 51f, 160f), (5, 136f, 160f) })
+                    // back.tga is a 256x256 texture whose visible card frame ends around x=182..184
+                    // (with the PAL3 sword edge starting at x=170 and PAL3A border at x=179).
+                    // Shift the right-column (火/风/双) centered rects left from 136 to 120 so
+                    // multi-digit counts stay centered between the painted labels and right edge.
+                    foreach ((int group, float x, float row) in new[] { (0, 51f, 108f), (1, 120f, 108f), (2, 51f, 134f), (3, 120f, 134f), (4, 51f, 160f), (5, 120f, 160f) })
                         GUI.Label(BattleHudCanvas.ScaleRect(new Rect(x, row, 64, 32), scale),
                             (uses?[group] ?? 0).ToString(), text);
                 }

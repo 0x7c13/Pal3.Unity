@@ -162,14 +162,20 @@ namespace Pal3.Game.Dev
             detailName.raycastTarget = false;
 
 #if PAL3
+            // PAL3 Info.tga dark preview cavity ends at y+207 (border y+208..217) above the
+            // y+232..244 horizontal divider, so place the ink status badge in the lower parchment
+            // box below the divider while keeping the 68px description above the action buttons.
             Color badgeColor = NativeInk;
-            const float descriptionOffset = 258;
+            const float badgeOffset = 247f;
 #elif PAL3A
+            // PAL3A info.tga dark preview cavity extends to y+244 above the y+245..256 divider,
+            // so the light status badge fits inside the dark cavity without crossing the divider.
             Color badgeColor = NativeLight;
-            const float descriptionOffset = 268;
+            const float badgeOffset = 211f;
 #endif
+            const float descriptionOffset = 268f;
             TextMeshProUGUI detailBadge = view.Text("EquipDetailBadge", string.Empty,
-                new Rect(innerX, infoRect.y + 211, innerW, 20), 13, badgeColor);
+                new Rect(innerX, infoRect.y + badgeOffset, innerW, 20), 13, badgeColor);
             detailBadge.alignment = TextAlignmentOptions.Center;
             detailBadge.raycastTarget = false;
 

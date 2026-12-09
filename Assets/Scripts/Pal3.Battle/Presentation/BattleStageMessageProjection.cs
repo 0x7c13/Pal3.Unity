@@ -17,11 +17,19 @@ namespace Pal3.Battle.Presentation
         private readonly HashSet<long> _seen = new();
         private readonly Dictionary<long, BattleStageMessageSnapshot> _visible = new();
         private readonly BattleStageMessageSnapshot[] _last = new BattleStageMessageSnapshot[2];
+        private BattleStageMessageSnapshot _lastResult;
 
         public IReadOnlyList<BattleStageMessageSnapshot> Messages => Array.AsReadOnly(_last
-            .Where(message => message != null && _visible.Values.Any(reference => reference.Side == message.Side)).ToArray());
+            .Where(message => message != null && _visible.Values.Any(reference =>
+                reference.Kind == BattleStageMessageKind.TrickName && reference.Side == message.Side)).ToArray());
 
-        public int VisibleReferenceCount(BattleSide side) => _visible.Values.Count(message => message.Side == side);
+        public BattleStageMessageSnapshot ResultMessage =>
+            _lastResult != null && _visible.Values.Any(reference => reference.Kind == BattleStageMessageKind.ResultGetItem)
+                ? _lastResult
+                : null;
+
+        public int VisibleReferenceCount(BattleSide side) => _visible.Values.Count(message =>
+            message.Kind == BattleStageMessageKind.TrickName && message.Side == side);
 
         public void Synchronize(IReadOnlyList<BattleStageMessageSnapshot> references, bool trail)
         {
@@ -37,8 +45,13 @@ namespace Pal3.Battle.Presentation
                 if (!_seen.Add(message.ReferenceId) || trail && !message.AllowTrail)
                     continue;
                 _visible.Add(message.ReferenceId, message);
-                _last[(int)message.Side] = message;
+                if (message.Kind == BattleStageMessageKind.ResultGetItem)
+                    _lastResult = message;
+                else
+                    _last[(int)message.Side] = message;
             }
+            if (_lastResult != null && !_visible.Values.Any(reference => reference.Kind == BattleStageMessageKind.ResultGetItem))
+                _lastResult = null;
         }
 
         public void Clear()
@@ -46,6 +59,7 @@ namespace Pal3.Battle.Presentation
             _seen.Clear();
             _visible.Clear();
             Array.Clear(_last, 0, _last.Length);
+            _lastResult = null;
         }
     }
 }

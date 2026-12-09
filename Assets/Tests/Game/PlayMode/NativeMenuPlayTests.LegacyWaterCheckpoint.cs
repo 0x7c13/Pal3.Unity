@@ -275,10 +275,12 @@ namespace Pal3.Game.Tests
 
             var pair = PositionForSavingPoint(scene, 3f, 4f, (point, _) => point.ObjectInfo.Id is 20 or 21);
             Assert.That((int)pair.Point.ObjectInfo.Type, Is.EqualTo(42));
-            Assert.That(saves.CanSave(), Is.False, "A maze cannot bypass saving-point admission.");
+            Assert.That(saves.NativeSystemSaveEnabled, Is.False, "No saving-point service is open before Space interaction.");
+            Assert.That(saves.CanSave(), Is.True, "Free maze gameplay allows ordinary saving.");
             yield return NaturalOpeningKey(Key.Space);
             yield return Wait(() => Get<MainMenu>().IsOpen && !Get<PlayerGamePlayManager>().IsApproachingSavingPoint,
                 "actual type42 input opens its saving service");
+            Assert.That(saves.NativeSystemSaveEnabled, Is.True);
             Assert.That(saves.CanSave(), Is.True);
             JToken durable = Pal3ANaturalDurableState(LegacyWaterCapture());
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);

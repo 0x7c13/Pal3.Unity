@@ -19,14 +19,59 @@ namespace Pal3.Game.Input
 
     public sealed class InputManager : IDisposable
     {
+        internal readonly struct CameraOrbitInputActions
+        {
+            internal readonly InputAction RotateClockwise;
+            internal readonly InputAction RotateCounterClockwise;
+            internal readonly InputAction Scroll;
+            internal readonly InputAction Touch0Start;
+            internal readonly InputAction Touch0Delta;
+            internal readonly InputAction Touch1Start;
+            internal readonly InputAction Touch1Delta;
+
+            internal CameraOrbitInputActions(
+                InputAction rotateClockwise,
+                InputAction rotateCounterClockwise,
+                InputAction scroll,
+                InputAction touch0Start,
+                InputAction touch0Delta,
+                InputAction touch1Start,
+                InputAction touch1Delta)
+            {
+                RotateClockwise = rotateClockwise;
+                RotateCounterClockwise = rotateCounterClockwise;
+                Scroll = scroll;
+                Touch0Start = touch0Start;
+                Touch0Delta = touch0Delta;
+                Touch1Start = touch1Start;
+                Touch1Delta = touch1Delta;
+            }
+        }
+
         private readonly PlayerInputActions _playerInputActions;
+        private readonly InputActionMap _climbCameraActionMap;
+        private readonly CameraOrbitInputActions _climbCameraOrbitActions;
         private InputDevice _lastActiveInputDevice;
+        private GameState _activeActionMapState = GameState.UI;
+        private bool _isPlayerInputDisabled;
+        private bool _climbCameraOrbitRequested;
+        private bool _isDisposed;
         private int _uiRightStickReservations;
         private Action _restoreUiRightStick;
 
         public InputManager(PlayerInputActions playerInputActions)
         {
             _playerInputActions = Requires.IsNotNull(playerInputActions, nameof(playerInputActions));
+            _climbCameraActionMap = new InputActionMap("ClimbCameraOrbit");
+            PlayerInputActions.GameplayActions gameplay = _playerInputActions.Gameplay;
+            _climbCameraOrbitActions = new CameraOrbitInputActions(
+                CloneCameraAction(_climbCameraActionMap, gameplay.RotateCameraClockwise),
+                CloneCameraAction(_climbCameraActionMap, gameplay.RotateCameraCounterClockwise),
+                CloneCameraAction(_climbCameraActionMap, gameplay.OnScroll),
+                CloneCameraAction(_climbCameraActionMap, gameplay.Touch0Start),
+                CloneCameraAction(_climbCameraActionMap, gameplay.Touch0Delta),
+                CloneCameraAction(_climbCameraActionMap, gameplay.Touch1Start),
+                CloneCameraAction(_climbCameraActionMap, gameplay.Touch1Delta));
 
             // Goto initial state
             SwitchCurrentActionMap(GameState.UI);
@@ -39,12 +84,78 @@ namespace Pal3.Game.Input
 
         public void Dispose()
         {
+            if (_isDisposed)
+                return;
+
+            _isDisposed = true;
+            _climbCameraOrbitRequested = false;
+            _isPlayerInputDisabled = true;
             InputSystem.onActionChange -= OnInputActionChange;
             RestoreUiRightStick();
+            if (_climbCameraActionMap.enabled)
+                _climbCameraActionMap.Disable();
+            _climbCameraActionMap.Dispose();
+        }
+
+        internal CameraOrbitInputActions ClimbCameraOrbitActions => _climbCameraOrbitActions;
+
+        internal bool IsClimbCameraOrbitMapEnabled => !_isDisposed && _climbCameraActionMap.enabled;
+
+        internal void SetClimbCameraOrbitRequested(bool requested)
+        {
+            if (_isDisposed)
+                return;
+
+            _climbCameraOrbitRequested = requested;
+            SyncClimbCameraActionMap();
+        }
+
+        private static InputAction CloneCameraAction(InputActionMap targetMap, InputAction source)
+        {
+            InputAction clone = targetMap.AddAction(
+                name: source.name,
+                type: source.type,
+                interactions: source.interactions,
+                processors: source.processors,
+                expectedControlLayout: source.expectedControlType);
+            clone.wantsInitialStateCheck = source.wantsInitialStateCheck;
+
+            foreach (InputBinding binding in source.bindings)
+            {
+                clone.AddBinding(
+                    path: binding.effectivePath,
+                    interactions: binding.effectiveInteractions,
+                    processors: binding.effectiveProcessors,
+                    groups: binding.groups);
+            }
+
+            return clone;
+        }
+
+        private void SyncClimbCameraActionMap()
+        {
+            if (_isDisposed)
+                return;
+
+            bool shouldEnable = !_isPlayerInputDisabled &&
+                _activeActionMapState == GameState.Cutscene &&
+                _climbCameraOrbitRequested;
+            if (shouldEnable)
+            {
+                if (!_climbCameraActionMap.enabled)
+                    _climbCameraActionMap.Enable();
+            }
+            else if (_climbCameraActionMap.enabled)
+            {
+                _climbCameraActionMap.Disable();
+            }
         }
 
         internal Action ReserveUiRightStick(EventSystem events)
         {
+            if (_isDisposed)
+                return null;
+
             if (_uiRightStickReservations == 0)
             {
                 InputAction move = events?.GetComponent<InputSystemUIInputModule>()?.move?.action;
@@ -98,6 +209,9 @@ namespace Pal3.Game.Input
 
         private void OnInputActionChange(object action, InputActionChange change)
         {
+            if (_isDisposed)
+                return;
+
             if (change == InputActionChange.ActionPerformed)
             {
                 InputAction inputAction = (InputAction) action;
@@ -112,7 +226,15 @@ namespace Pal3.Game.Input
 
         public void SwitchCurrentActionMap(GameState state)
         {
+            if (_isDisposed)
+                return;
+
+            if (_climbCameraActionMap.enabled)
+                _climbCameraActionMap.Disable();
             _playerInputActions.Disable();
+
+            _activeActionMapState = state;
+            _isPlayerInputDisabled = false;
 
             InputActionMap inputActionMap = state switch
             {
@@ -126,6 +248,7 @@ namespace Pal3.Game.Input
             };
 
             inputActionMap?.Enable();
+            SyncClimbCameraActionMap();
         }
 
         private void DisableUnsupportedDevices()
@@ -144,6 +267,12 @@ namespace Pal3.Game.Input
 
         public void DisablePlayerInput()
         {
+            if (_isDisposed)
+                return;
+
+            _isPlayerInputDisabled = true;
+            if (_climbCameraActionMap.enabled)
+                _climbCameraActionMap.Disable();
             _playerInputActions.Disable();
         }
     }
