@@ -48,6 +48,8 @@ namespace Pal3.Game.Dev
                 ResetNativeTradeScrollState();
             }
 
+            _nativeFrameRateButton = null;
+            _nativeVSyncButton = null;
 #if PAL3A
             _nativePaperweightInventoryPage = null;
 #endif

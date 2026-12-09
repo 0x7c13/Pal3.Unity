@@ -57,6 +57,12 @@ Open the project with the Unity version specified in [ProjectVersion.txt](Projec
     ```
     To extract the original videos, open `Resource Browser`, index the original installation directory, search `ext:bik`, and choose `Original → Export filtered…`. Archive entries larger than 64 MiB require individual confirmation with `Export original…`. The archive directory structure is preserved.
 
+## Display settings
+
+The default frame-rate preference follows the display. The menu offers 30/60 fps and additional rates supported by the current device. Mobile high-refresh options must match the platform's presentation intervals: an Android device exposing only 60/120 Hz modes does not offer 90 fps. The base 30/60 options are caps and can adapt downward: on a device exposing only 90 Hz, the 60-fps cap adapts to 45 fps. Display changes and foreground recovery re-evaluate the runtime target without overwriting the saved preference. Unavailable saved targets show their adapted target. These are rendering targets, not guaranteed measured frame rates; system power and thermal limits still apply.
+
+Desktop builds follow the current system refresh rate of the window's display without changing its resolution or display mode. Desktop v-sync now defaults to enabled, including existing installs without a saved `VSyncCount` key; an explicitly saved disabled preference is preserved. Incompatible v-sync and frame-rate caps use software pacing, indicated in the menu. Mobile synchronization is managed by the platform. Render resolution remains a manual scale with native-resolution UI; there is no automatic resolution adjustment.
+
 ## Editor tools
 
 Open these tools from the `PAL3 / PAL3A` menu without entering Play Mode. Select the matching game's original data directory containing `basedata/` on first use.

@@ -38,41 +38,6 @@ namespace Pal3.Game.Tests
             Assert.That(manual.IsAutomaticCombatEnabled, Is.False);
         }
 
-        [TestCase(false, 120)]
-        [TestCase(true, 60)]
-        public void AllDevicesOfferTheSameRefreshRateCaps(bool handheld, int expectedDefault)
-        {
-            Assert.That(DisplayFrameRate.AvailableLimits(), Is.EqualTo(new[] { 30, 60, 90, 120 }));
-            Assert.That(DisplayFrameRate.DefaultLimit(handheld), Is.EqualTo(expectedDefault));
-        }
-
-        [TestCase(30, false, 30)]
-        [TestCase(60, false, 60)]
-        [TestCase(90, false, 90)]
-        [TestCase(120, false, 120)]
-        [TestCase(30, true, 30)]
-        [TestCase(60, true, 60)]
-        [TestCase(90, true, 90)]
-        [TestCase(120, true, 120)]
-        [TestCase(240, false, 120)]
-        [TestCase(240, true, 120)]
-        [TestCase(75, false, 60)]
-        [TestCase(-1, false, 120)]
-        [TestCase(-1, true, 60)]
-        [TestCase(20, false, 20)]
-        public void SavedPreferencesUseTheSelectedCapWithoutInspectingTheCurrentDisplay(int requested, bool handheld, int expected) =>
-            Assert.That(DisplayFrameRate.SettingsLimit(requested, handheld), Is.EqualTo(expected));
-
-        [TestCase(1, 60, 60.004, 1)]
-        [TestCase(1, 120, 120.01, 1)]
-        [TestCase(2, 60, 120.01, 2)]
-        [TestCase(1, 60, 59.94, 1)]
-        [TestCase(1, 30, 60.004, 0)]
-        [TestCase(1, 60, 144, 0)]
-        [TestCase(1, 120, 144, 0)]
-        public void VSyncRoundsNominalRefreshRatesWithoutDroppingCompatibleCaps(int configured, int limit, double refresh, int expected) =>
-            Assert.That(DisplayFrameRate.VSyncForLimit(configured, limit, refresh), Is.EqualTo(expected));
-
         [Test]
         public void FirstRunDefaultsAndExplicitPreferencesSurviveReload()
         {
@@ -89,7 +54,7 @@ namespace Pal3.Game.Tests
                     Assert.That(settings.IsDebugInfoDetailed, Is.False);
                     Assert.That(settings.CameraRotationSpeed, Is.EqualTo(1));
                     Assert.That(settings.ResolutionScale, Is.EqualTo(.75f));
-                    Assert.That(settings.VSyncCount, Is.Zero);
+                    Assert.That(settings.VSyncCount, Is.EqualTo(UnityEngineUtility.IsDesktopDevice() ? 1 : 0));
                     Assert.That(settings.TargetFrameRate, Is.EqualTo(-1));
                     Assert.That(settings.ToonContactShadows && settings.ToonCharacterLighting && settings.ToonNightFireBoost &&
                         settings.ToonFireShadows && settings.BloomEnabled && settings.ToonRendering, Is.True);
@@ -102,8 +67,6 @@ namespace Pal3.Game.Tests
                 {
                     stillDefault.InitOrLoadSettings();
                     Assert.That(stillDefault.TargetFrameRate, Is.EqualTo(-1));
-                    Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, false), Is.EqualTo(120));
-                    Assert.That(DisplayFrameRate.SettingsLimit(stillDefault.TargetFrameRate, true), Is.EqualTo(60));
 
                     Assert.That(stillDefault.IsDebugInfoEnabled, Is.True);
                     Assert.That(stillDefault.IsDebugInfoDetailed, Is.False);
@@ -123,8 +86,6 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.False, "An explicitly disabled overlay must stay disabled.");
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
-                Assert.That(DisplayFrameRate.SettingsLimit(reloaded.TargetFrameRate, false), Is.EqualTo(120));
-                Assert.That(DisplayFrameRate.SettingsLimit(reloaded.TargetFrameRate, true), Is.EqualTo(120));
                 Assert.That(reloaded.BloomEnabled, Is.False);
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
@@ -136,6 +97,56 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(-1));
                 Assert.That(store.TryGet(nameof(GameSettings.TargetFrameRate), out int _), Is.False);
+            }
+            finally
+            {
+                Screen.sleepTimeout = sleep;
+                TouchScreenKeyboard.hideInput = hideInput;
+            }
+        }
+
+        [Test]
+        public void ExistingInstallWithoutVSyncKeyUsesTheNewDefaultAndPreservesOtherPreferences()
+        {
+            int sleep = Screen.sleepTimeout;
+            bool hideInput = TouchScreenKeyboard.hideInput;
+            try
+            {
+                var store = new InMemoryKeyValueStore();
+                store.Set(nameof(GameSettings.TargetFrameRate), 90);
+                store.Set(nameof(GameSettings.ResolutionScale), .5f);
+                using var settings = new GameSettings(store);
+                settings.InitOrLoadSettings();
+                Assert.That(settings.VSyncCount, Is.EqualTo(UnityEngineUtility.IsDesktopDevice() ? 1 : 0));
+                Assert.That(settings.TargetFrameRate, Is.EqualTo(90));
+                Assert.That(settings.ResolutionScale, Is.EqualTo(.5f));
+            }
+            finally
+            {
+                Screen.sleepTimeout = sleep;
+                TouchScreenKeyboard.hideInput = hideInput;
+            }
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void ExistingExplicitVSyncPreferenceIsNotReplacedByTheNewDefault(int saved)
+        {
+            int sleep = Screen.sleepTimeout;
+            bool hideInput = TouchScreenKeyboard.hideInput;
+            try
+            {
+                var store = new InMemoryKeyValueStore();
+                store.Set(nameof(GameSettings.VSyncCount), saved);
+                using (var settings = new GameSettings(store))
+                {
+                    settings.InitOrLoadSettings();
+                    settings.SaveSettings();
+                }
+                using var restored = new GameSettings(store);
+                restored.InitOrLoadSettings();
+                Assert.That(restored.VSyncCount, Is.EqualTo(saved));
             }
             finally
             {

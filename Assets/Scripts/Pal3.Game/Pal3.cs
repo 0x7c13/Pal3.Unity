@@ -588,6 +588,7 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_mainMenu =
                 new MainMenu(_gameSettings,
+                    _renderingSettingsManager.DisplaySettings,
                     _inputManager,
                     _sceneManager,
                     _gameStateManager,
@@ -662,6 +663,11 @@ namespace Pal3.Game
             DisableInGameDebugConsoleButtonNavigation();
 
             EngineLogger.Log("Game initialized");
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            _renderingSettingsManager?.SetPaused(paused);
         }
 
         private void Start()

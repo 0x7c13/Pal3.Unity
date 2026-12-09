@@ -92,7 +92,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<int>("Settings.AntiAliasing",
                 "设置抗锯齿设定（0：关闭，2：2倍抗锯齿，4：4倍抗锯齿，8：8倍抗锯齿)", _ => AntiAliasing = _);
             DebugLogConsole.AddCommand<int>("Settings.TargetFrameRate",
-                "设置刷新率上限（-1：平台默认，正数：30／60／90／120 Hz 上限）", _ => TargetFrameRate = _);
+                "设置帧率上限（-1：跟随屏幕，正数：帧/秒；按当前设备能力适配）", _ => TargetFrameRate = _);
             DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
                 "设置视角转动速度（0.5–2倍）", value => CameraRotationSpeed = value);
             DebugLogConsole.AddCommand<float>("Settings.ResolutionScale",
@@ -232,8 +232,9 @@ namespace Pal3.Game.Settings
             }
             else
             {
-                // Disable v-sync by default
-                VSyncCount = 0;
+                // Missing keys, including older installs, use the desktop synchronized default.
+                // An explicitly saved zero continues to disable v-sync.
+                VSyncCount = UnityEngineUtility.IsDesktopDevice() ? 1 : 0;
             }
 
             if (SettingsStore.TryGet(nameof(AntiAliasing), out int antiAliasing))
