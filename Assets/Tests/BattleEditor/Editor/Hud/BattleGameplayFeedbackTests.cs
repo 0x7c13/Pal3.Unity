@@ -269,6 +269,9 @@ namespace Pal3.BattleEditor.Tests
             object first = actors["A"], second = actors["B"];
             void Hurt(object actor, int until) => actor.GetType().GetField("HurtUntil").SetValue(actor, until);
             Hurt(first, 20);
+            // Session() has already assigned A. Model the hit before manual
+            // selection so this fixture can start with the later actor B.
+            typeof(BattleSession).GetField("_manualController", Members).SetValue(session, null);
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(session);
             Assert.That(presenter.Controller, Is.EqualTo("B"));
@@ -301,6 +304,65 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(second.Category, Is.EqualTo(1));
             second.SetCategory(0);
             Assert.That(memory["A"], Is.EqualTo(1), "The previous battle snapshot is not shared mutable state.");
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void NewBattleRestoresMagicAndSkillRowsWithoutCarryingItems(string variant)
+        {
+            BattleSession CreateSession() => BattleHudTests.Session(variant);
+
+            var first = new BattleHudPresenter();
+            first.Synchronize(CreateSession());
+            first.Open(BattleHudPage.Magic);
+            first.SetCategory(1);
+            Assert.That(first.ChooseAbility(302), Is.True);
+            first.Back();
+            first.Back();
+
+            first.Open(BattleHudPage.Skills);
+            Assert.That(first.ChooseAbility(401), Is.True);
+            first.Back();
+            first.Back();
+
+            first.Open(BattleHudPage.Items);
+            Assert.That(first.ChooseAbility(6201), Is.True);
+            first.Back();
+            first.Back();
+
+            BattleHudMenuMemory snapshot = first.CaptureMenuMemory();
+            Assert.That(snapshot.MagicCategories["A"], Is.EqualTo(1));
+            Assert.That(snapshot.AbilityRows[new BattleHudAbilityMemoryKey("A", BattleHudPage.Magic, 1)], Is.EqualTo(302));
+            Assert.That(snapshot.AbilityRows[new BattleHudAbilityMemoryKey("A", BattleHudPage.Skills, 0)], Is.EqualTo(401));
+            Assert.That(snapshot.AbilityRows.Keys.Any(key => key.Page == BattleHudPage.Items), Is.False,
+                "Items cursor memory must stay scoped to the current battle.");
+
+            // Even if an Items key is manually injected into a BattleHudMenuMemory, RestoreMenuMemory must ignore it.
+            snapshot.AbilityRows[new BattleHudAbilityMemoryKey("A", BattleHudPage.Items, 0)] = 6201;
+
+            var second = new BattleHudPresenter();
+            second.Synchronize(CreateSession());
+            second.RestoreMenuMemory(snapshot);
+
+            second.Open(BattleHudPage.Magic);
+            Assert.That(second.Category, Is.EqualTo(1));
+            Assert.That(second.FocusedId, Is.EqualTo("ability:302"));
+            second.Back();
+
+            second.Open(BattleHudPage.Skills);
+            Assert.That(second.FocusedId, Is.EqualTo("ability:401"));
+            second.Back();
+
+            second.Open(BattleHudPage.Items);
+            Assert.That(second.Category, Is.EqualTo(0));
+            BattleHudMenuMemory secondSnapshot = second.CaptureMenuMemory();
+            Assert.That(secondSnapshot.AbilityRows.Keys.Any(key => key.Page == BattleHudPage.Items), Is.False);
+            second.Back();
+
+            second.Open(BattleHudPage.Magic);
+            second.SetCategory(0);
+            Assert.That(snapshot.MagicCategories["A"], Is.EqualTo(1),
+                "Restored cross-battle menu memory must not share mutable state with the captured snapshot.");
         }
 
         [TestCase(false, 100, "100/100")]

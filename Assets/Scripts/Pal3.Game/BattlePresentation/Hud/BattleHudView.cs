@@ -35,6 +35,7 @@ namespace Pal3.BattleEditor
         private bool _hasInputFocus = true;
         private BattleHudPage _layoutPage;
         private int _layoutCategory;
+        private int _layoutMenuRevision;
         private string _scrollFocus;
 
         public BattleHudView() : this(simulateTouchWithMouse: true)
@@ -71,6 +72,9 @@ namespace Pal3.BattleEditor
             _selectActor = null;
             _renderFocus = Array.Empty<BattleHudFocus>();
             _renderFocusedId = _scrollFocus = null;
+            _layoutPage = default;
+            _layoutCategory = 0;
+            _layoutMenuRevision = 0;
             _gamepadPointingDirection = null;
             _inputEnabled = _navigationInput = false;
             _listScroll = Vector2.zero;
@@ -158,7 +162,8 @@ namespace Pal3.BattleEditor
                 HandleGuiInput(Event.current, content);
                 if (Event.current.type == EventType.Repaint)
                     ClearHitControls();
-                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category)
+                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category ||
+                    _layoutMenuRevision != _presenter.MenuViewRevision)
                 {
                     if (_layoutPage != _presenter.Page)
                     {
@@ -169,6 +174,7 @@ namespace Pal3.BattleEditor
                     ReleaseNativeScrollbarControl();
                     _layoutPage = _presenter.Page;
                     _layoutCategory = _presenter.Category;
+                    _layoutMenuRevision = _presenter.MenuViewRevision;
                     _listScroll = Vector2.zero;
                     _touchPanel = default;
                     _touchScrollLimit = 0;
@@ -266,6 +272,7 @@ namespace Pal3.BattleEditor
                 if (_presenter.Controller != null)
                     PlayMenuSound("wa003");
                 _listScroll = Vector2.zero;
+                _scrollFocus = null;
             }
             if (controllerChanged || previousPage != _presenter.Page || previousTarget != _presenter.Target ||
                 previousPointer != _presenter.CapturedPointerId)

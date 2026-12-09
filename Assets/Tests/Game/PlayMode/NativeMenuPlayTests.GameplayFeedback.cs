@@ -506,5 +506,196 @@ namespace Pal3.Game.Tests
                 menu.CloseServiceMenu();
             }
         }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GameplayFeedbackBattleMenuMemoryCarriesAcrossBattlesAndClearsOnReset()
+        {
+            yield return BootAndEnter();
+            GameScene scene = LoadSavingPointScene();
+            var enemy = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
+            var settings = Get<GameSettings>();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            float previousMusic = settings.MusicVolume;
+            float previousSfx = settings.SfxVolume;
+            var coordinator = Get<BattleCoordinator>();
+            var manager = Get<BattleManager>();
+            var resources = Get<Data.GameResourceProvider>();
+            int playerId = Get<PlayerActorManager>().GetPlayerActorId();
+            string expectedController = $"party:{playerId}";
+
+            // Ensure the active player actor has at least two skills, two spells in a magic category, and two healing items.
+            var skillInfos = resources.GetSkillInfos().Values
+                .Where(skill => skill.Id > 0 && (int)skill.Type is >= 0 and <= 3 &&
+                    skill.ApplicableActors != null && skill.ApplicableActors.Contains((PlayerActorId)playerId))
+                .OrderBy(skill => skill.Id)
+                .ToArray();
+            var nonMagicSkills = skillInfos
+                .Where(skill => (int)skill.Type == 0)
+                .Take(3)
+                .ToArray();
+            var magicSkills = skillInfos
+                .Where(skill => (int)skill.Type is 1 or 2 or 3)
+                .Take(12)
+                .ToArray();
+            var healingItems = resources.GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Healing)
+                .OrderBy(item => item.Id)
+                .Take(3)
+                .ToArray();
+            foreach (var skill in nonMagicSkills.Concat(magicSkills))
+                Pal3.Instance.Execute(new ActorAddSkillCommand(playerId, checked((int)skill.Id)));
+            foreach (var item in healingItems)
+                Pal3.Instance.Execute(new InventoryAddItemCommand(checked((int)item.Id), 5));
+
+            void AdvanceUntilPlayerWaiting(global::Pal3.Battle.BattleSession session, global::Pal3.Battle.Presentation.BattleHudPresenter presenter)
+            {
+                session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, false);
+                session.SetAutomatic(global::Pal3.Battle.BattleSide.Enemy, false);
+                for (int tick = 0; tick < 3000; tick++)
+                {
+                    presenter.Synchronize(session);
+                    if (session.WaitingActor == expectedController && presenter.Controller == expectedController)
+                        return;
+                    if (session.WaitingActor is { } other && other != expectedController)
+                        session.Submit(other, global::Pal3.Battle.BattleAction.Defend);
+                    session.Step();
+                }
+
+                presenter.Synchronize(session);
+                Assert.That(presenter.Controller, Is.EqualTo(expectedController));
+            }
+
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.MusicVolume = 0f;
+                settings.SfxVolume = 0f;
+                manager.ClearMenuMemory();
+
+                // Battle 1: select concrete Magic category + spell, concrete Skill, and concrete Item.
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, playerId));
+                Assert.That(coordinator.HasActiveBattle, Is.True);
+                Assert.That(manager.Session, Is.Not.Null);
+
+                var overlay1 = (BattleGameOverlay)Field(manager, "_overlay");
+                var hud1 = (BattleHudView)Field(overlay1, "_hud");
+                var presenter1 = hud1.Presenter;
+                AdvanceUntilPlayerWaiting(manager.Session, presenter1);
+
+                int chosenMagicCategory = -1;
+                string chosenMagicControl = null;
+                presenter1.Open(global::Pal3.Battle.Presentation.BattleHudPage.Magic);
+                for (int cat = 5; cat >= 0; cat--)
+                {
+                    presenter1.SetCategory(cat);
+                    var rows = presenter1.Abilities();
+                    if (rows.Count >= 2 || rows.Count == 1 && chosenMagicControl == null)
+                    {
+                        chosenMagicCategory = presenter1.Category;
+                        chosenMagicControl = rows[rows.Count - 1].ControlId;
+                        if (rows.Count >= 2)
+                            break;
+                    }
+                }
+                Assert.That(chosenMagicControl, Is.Not.Null, "Expected at least one mastered magic spell for the active player.");
+                presenter1.SetCategory(chosenMagicCategory);
+                var chosenMagicRows = presenter1.Abilities();
+                for (int step = 0; step < chosenMagicRows.Count; step++)
+                {
+                    Assert.That(presenter1.Handle(new global::Pal3.Battle.Presentation.BattleHudIntent(
+                        global::Pal3.Battle.Presentation.BattleHudIntentKind.Navigate,
+                        direction: global::Pal3.Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                    if (presenter1.FocusedId == chosenMagicControl)
+                        break;
+                }
+                Assert.That(presenter1.FocusedId, Is.EqualTo(chosenMagicControl));
+                presenter1.Back();
+
+                presenter1.Open(global::Pal3.Battle.Presentation.BattleHudPage.Skills);
+                var skillRows1 = presenter1.Abilities();
+                Assert.That(skillRows1.Count, Is.GreaterThanOrEqualTo(1));
+                string chosenSkillControl = skillRows1[skillRows1.Count - 1].ControlId;
+                for (int step = 0; step < skillRows1.Count; step++)
+                {
+                    Assert.That(presenter1.Handle(new global::Pal3.Battle.Presentation.BattleHudIntent(
+                        global::Pal3.Battle.Presentation.BattleHudIntentKind.Navigate,
+                        direction: global::Pal3.Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                    if (presenter1.FocusedId == chosenSkillControl)
+                        break;
+                }
+                Assert.That(presenter1.FocusedId, Is.EqualTo(chosenSkillControl));
+                presenter1.Back();
+
+                presenter1.Open(global::Pal3.Battle.Presentation.BattleHudPage.Items);
+                var itemRows1 = presenter1.Abilities();
+                Assert.That(itemRows1.Count, Is.GreaterThanOrEqualTo(2));
+                string initialItemFocus = presenter1.FocusedId;
+                string otherItemControl = itemRows1.First(row => row.ControlId != initialItemFocus).ControlId;
+                for (int step = 0; step < itemRows1.Count; step++)
+                {
+                    Assert.That(presenter1.Handle(new global::Pal3.Battle.Presentation.BattleHudIntent(
+                        global::Pal3.Battle.Presentation.BattleHudIntentKind.Navigate,
+                        direction: global::Pal3.Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                    if (presenter1.FocusedId == otherItemControl)
+                        break;
+                }
+                Assert.That(presenter1.FocusedId, Is.EqualTo(otherItemControl));
+                presenter1.Back();
+
+                // Exit Battle 1: BattleManager captures cross-battle memory (Magic + Skills only, never Items).
+                Call(coordinator, "CancelActiveBattle", true, false);
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                Assert.That(manager.MagicCategories[expectedController], Is.EqualTo(chosenMagicCategory));
+                Assert.That(manager.MenuMemory.AbilityRows.Keys.Any(key => key.Page == global::Pal3.Battle.Presentation.BattleHudPage.Items), Is.False);
+                Assert.That(manager.MenuMemory.AbilityRows[new global::Pal3.Battle.Presentation.BattleHudAbilityMemoryKey(
+                    expectedController, global::Pal3.Battle.Presentation.BattleHudPage.Magic, chosenMagicCategory)],
+                    Is.EqualTo(int.Parse(chosenMagicControl[8..])));
+                Assert.That(manager.MenuMemory.AbilityRows[new global::Pal3.Battle.Presentation.BattleHudAbilityMemoryKey(
+                    expectedController, global::Pal3.Battle.Presentation.BattleHudPage.Skills, 0)],
+                    Is.EqualTo(int.Parse(chosenSkillControl[8..])));
+
+                // Battle 2: BattleGameOverlay.Bind restores Magic category + Magic/Skill rows, and resets Items.
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, playerId));
+                Assert.That(coordinator.HasActiveBattle, Is.True);
+
+                var overlay2 = (BattleGameOverlay)Field(manager, "_overlay");
+                var hud2 = (BattleHudView)Field(overlay2, "_hud");
+                var presenter2 = hud2.Presenter;
+                AdvanceUntilPlayerWaiting(manager.Session, presenter2);
+
+                presenter2.Open(global::Pal3.Battle.Presentation.BattleHudPage.Magic);
+                Assert.That(presenter2.Category, Is.EqualTo(chosenMagicCategory));
+                Assert.That(presenter2.FocusedId, Is.EqualTo(chosenMagicControl));
+                presenter2.Back();
+
+                presenter2.Open(global::Pal3.Battle.Presentation.BattleHudPage.Skills);
+                Assert.That(presenter2.FocusedId, Is.EqualTo(chosenSkillControl));
+                presenter2.Back();
+
+                presenter2.Open(global::Pal3.Battle.Presentation.BattleHudPage.Items);
+                Assert.That(presenter2.Category, Is.EqualTo(0));
+                Assert.That(presenter2.FocusedId, Is.EqualTo(initialItemFocus),
+                    "Next battle must not carry over the previous battle's Items cursor.");
+                presenter2.Back();
+
+                // ResetGameStateCommand must clear both MagicCategories and AbilityRows via BattleManager.ClearMenuMemory().
+                Pal3.Instance.Execute(new ResetGameStateCommand());
+                Assert.That(manager.MagicCategories, Is.Empty);
+                Assert.That(manager.MenuMemory.MagicCategories, Is.Empty);
+                Assert.That(manager.MenuMemory.AbilityRows, Is.Empty);
+            }
+            finally
+            {
+                Call(coordinator, "CancelActiveBattle", true, false);
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.MusicVolume = previousMusic;
+                settings.SfxVolume = previousSfx;
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+
+            yield return null;
+        }
     }
 }

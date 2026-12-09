@@ -130,7 +130,8 @@ namespace Pal3.BattleEditor
             if (_scrollFocus != focus && focusedIndex >= 0)
             {
                 float rowTop = focusedIndex * rowHeight;
-                _listScroll.y = Math.Clamp(_listScroll.y, Math.Max(0, rowTop + rowHeight - list.height), rowTop);
+                float minScroll = Math.Max(0, rowTop + rowHeight - list.height);
+                _listScroll.y = Math.Clamp(_listScroll.y, Math.Min(minScroll, rowTop), rowTop);
                 _scrollFocus = focus;
             }
             float contentHeight = Math.Max(height, abilities.Count * rowHeight);

@@ -462,6 +462,9 @@ namespace Pal3.Battle.Presentation
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
                 HoverTarget(id[7..]);
+            else if (Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items &&
+                TryParseAbilityControlId(id, out int abilityId))
+                RememberAbilityRow(Controller, Page, Category, abilityId);
             InspectAbilityRow(id);
             return true;
         }
@@ -507,7 +510,7 @@ namespace Pal3.Battle.Presentation
                     break;
                 }
             }
-            return SetFocus(_navBuffer[(at + step + _navBuffer.Count) % _navBuffer.Count].Id);
+            return FocusNavigation(_navBuffer[(at + step + _navBuffer.Count) % _navBuffer.Count].Id);
         }
 
         private bool Navigate(BattleHudDirection direction)

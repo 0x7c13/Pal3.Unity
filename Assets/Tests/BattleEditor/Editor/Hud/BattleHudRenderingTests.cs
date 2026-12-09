@@ -1031,5 +1031,368 @@ namespace Pal3.BattleEditor.Tests
             canvas.View.Release();
             LogAssert.NoUnexpectedReceived();
         }
+
+        [Test]
+        public void AbilityCursorMemoryRestoresAndVisiblyScrollsRememberedRowsAcrossInputsAndBattles()
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+
+            bool pal3A = BattleData.Variant == "PAL3A";
+            int firstAllyActorId = 101;
+            int secondAllyActorId = pal3A ? 102 : 104;
+            int enemyActorId = editor.Data.Database.CombatActorInfos.Keys
+                .Where(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id))
+                .OrderBy(id => id)
+                .First();
+
+            var healingItems = editor.Data.Database.GameItemInfos.Values
+                .Where(item => item.Type == Core.Contract.Enums.ItemType.Healing)
+                .OrderBy(item => item.Id)
+                .Take(20)
+                .ToList();
+            Assert.That(healingItems.Count, Is.GreaterThanOrEqualTo(14),
+                "Expected enough real healing items to require scrolling in both variants.");
+
+            var throwableItems = editor.Data.Database.GameItemInfos.Values
+                .Where(item => item.Type == Core.Contract.Enums.ItemType.Throwable)
+                .OrderBy(item => item.Id)
+                .Take(4)
+                .ToList();
+            Assert.That(throwableItems.Count, Is.GreaterThanOrEqualTo(2),
+                "Expected at least two real throwable items to verify multi-category item memory.");
+
+            Rect itemListBounds = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
+            int visibleItemRows = Mathf.FloorToInt((itemListBounds.height - 2) / 19f);
+            int offscreenItemIndex = Math.Min(healingItems.Count - 4, visibleItemRows + 4);
+
+            BattleScenario CreateScenario()
+            {
+                var scenario = new BattleScenario
+                {
+                    Variant = BattleData.Variant,
+                    Scene = editor.Data.Scenes.First(),
+                    DataFingerprint = editor.Data.Fingerprint,
+                    Encounter = BattleEncounter.AllyAmbush,
+                    Music = "NONE",
+                };
+                BattleParticipant ally1 = editor.Data.CreateTestParticipant(firstAllyActorId, BattleSide.Ally, BattleSlot.Water);
+                ally1.InstanceId = "party:" + firstAllyActorId;
+                BattleParticipant ally2 = editor.Data.CreateTestParticipant(secondAllyActorId, BattleSide.Ally, BattleSlot.Fire);
+                ally2.InstanceId = "party:" + secondAllyActorId;
+                BattleParticipant enemy = editor.Data.CreateParticipant(enemyActorId, BattleSide.Enemy, BattleSlot.Water);
+                enemy.InstanceId = "enemy:0";
+                scenario.Participants.Add(ally1);
+                scenario.Participants.Add(ally2);
+                scenario.Participants.Add(enemy);
+                foreach (BattleParticipant participant in scenario.Participants)
+                {
+                    participant.Attributes[0] = Math.Max(participant.Attributes[0], 5000);
+                    participant.Vitals[0] = participant.Side == BattleSide.Ally ? 2000 : Math.Max(participant.Vitals[0], 5000);
+                    participant.Attributes[2] = Math.Max(participant.Attributes[2], 999);
+                    participant.Vitals[2] = Math.Max(participant.Vitals[2], 999);
+                    participant.Attributes[5] = Math.Max(participant.Attributes[5], 5);
+                }
+
+                for (int i = 0; i < healingItems.Count; i++)
+                {
+                    scenario.Items.Add(new BattleItem
+                    {
+                        Id = checked((int)healingItems[i].Id),
+                        Count = i > offscreenItemIndex ? 1 : 99,
+                    });
+                }
+
+                foreach (var throwable in throwableItems)
+                {
+                    scenario.Items.Add(new BattleItem
+                    {
+                        Id = checked((int)throwable.Id),
+                        Count = 10,
+                    });
+                }
+
+                return scenario;
+            }
+
+            void AdvanceUntilWaiting(string actorId)
+            {
+                for (int tick = 0; tick < 3000 && editor.Battle.WaitingActor != actorId; tick++)
+                {
+                    if (editor.Battle.WaitingActor is { } other && other != actorId)
+                    {
+                        Assert.That(editor.Battle.Submit(other, BattleAction.Defend), Is.True);
+                    }
+
+                    editor.Battle.Step();
+                }
+
+                Assert.That(editor.Battle.WaitingActor, Is.EqualTo(actorId));
+            }
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            FieldInfo hitControlsField = typeof(BattleHudView).GetField("_hitControls", flags);
+            FieldInfo listScrollField = typeof(BattleHudView).GetField("_listScroll", flags);
+            FieldInfo scrollFocusField = typeof(BattleHudView).GetField("_scrollFocus", flags);
+            Assert.That(hitControlsField, Is.Not.Null);
+            Assert.That(listScrollField, Is.Not.Null);
+            Assert.That(scrollFocusField, Is.Not.Null);
+
+            List<(string Id, Rect Rect)> HitControls(BattleHudView view) =>
+                (List<(string Id, Rect Rect)>)hitControlsField.GetValue(view);
+            Vector2 ListScroll(BattleHudView view) => (Vector2)listScrollField.GetValue(view);
+
+            void AssertRowVisiblyRegistered(BattleHudView view, string controlId, string message)
+            {
+                List<(string Id, Rect Rect)> controls = HitControls(view);
+                Assert.That(controls.Any(control => control.Id == controlId), Is.True, message);
+                Rect rowRect = controls.Single(control => control.Id == controlId).Rect;
+                Assert.That(rowRect.height, Is.GreaterThan(0f), message);
+            }
+
+            BattleScenario scenario1 = CreateScenario();
+            string ally1Id = scenario1.Participants[0].InstanceId;
+            editor.StartBattle(scenario1);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            editor.Battle.SetAutomatic(BattleSide.Ally, false);
+            editor.Battle.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(editor.Battle.WaitingActor, Is.EqualTo(ally1Id));
+
+            using var canvas = new Canvas(editor)
+            {
+                Area = new Rect(40, 70, 800, 600),
+                SafeInsets = new Vector4(13, 9, 17, 11),
+                Touch = true,
+                DrawWorld = true,
+            };
+
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Controller, Is.EqualTo(ally1Id));
+
+            // 1. Items: navigate to an off-screen Recovery row, verify scroll reveal on reopen even after manual scroll away + same saved focus ID.
+            canvas.View.TakeNavigationInput(editor.Battle);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            var recoveryRows = canvas.View.Presenter.Abilities();
+            Assert.That(recoveryRows.Count, Is.EqualTo(healingItems.Count));
+            string targetItemControl = recoveryRows[offscreenItemIndex].ControlId;
+            for (int step = 0; step < recoveryRows.Count; step++)
+            {
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(
+                    Battle.Presentation.BattleHudIntentKind.Navigate,
+                    direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                if (canvas.View.Presenter.FocusedId == targetItemControl)
+                    break;
+            }
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetItemControl));
+            canvas.Paint();
+            Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f),
+                "Off-screen item navigation must scroll the list down.");
+            AssertRowVisiblyRegistered(canvas.View, targetItemControl,
+                "Off-screen focused item must be drawn and registered inside the visible list slice.");
+
+            // Simulate scrolling back to the top without changing focus, then Back + Open(Items) without an intermediate paint.
+            listScrollField.SetValue(canvas.View, Vector2.zero);
+            Assert.That(scrollFocusField.GetValue(canvas.View), Is.EqualTo(targetItemControl));
+            canvas.View.Presenter.Back();
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetItemControl));
+            Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f),
+                "Reopening Items with the same saved focus ID must reset _scrollFocus and scroll the remembered row into view.");
+            AssertRowVisiblyRegistered(canvas.View, targetItemControl,
+                "Remembered off-screen item row must be visibly drawn and hittable after reopening.");
+            canvas.Capture("F18", "items-restored-touch-800x600");
+
+            // 2. Touch activate an Attack (Category 1) item without prior FocusNavigation -> Back -> Reopen restores Category 1 & that row.
+            canvas.View.Presenter.SetCategory(1);
+            canvas.Paint();
+            var attackItemRows = canvas.View.Presenter.Abilities();
+            int usableAttackIndex = -1;
+            for (int i = attackItemRows.Count - 1; i >= 0; i--)
+            {
+                if (attackItemRows[i].Denied == null)
+                {
+                    usableAttackIndex = i;
+                    break;
+                }
+            }
+            Assert.That(usableAttackIndex, Is.GreaterThanOrEqualTo(0));
+            string tappedAttackItem = attackItemRows[usableAttackIndex].ControlId;
+            var standardViewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            Rect attackItemRect = HitControls(canvas.View).Single(control => control.Id == tappedAttackItem).Rect;
+            Vector2 attackItemPoint = standardViewport.ToViewport(attackItemRect.center);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 301, attackItemPoint), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 301, attackItemPoint), Is.True);
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            canvas.View.Presenter.Back();
+            canvas.View.Presenter.Back();
+            canvas.Paint();
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Category, Is.EqualTo(1));
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(tappedAttackItem));
+            AssertRowVisiblyRegistered(canvas.View, tappedAttackItem,
+                "Touch-activated Attack item must be restored visibly on Items reopen.");
+
+            // 3. Consume count-1 Recovery item -> next turn Items reopen falls back safely to first enabled Recovery row.
+            canvas.View.Presenter.SetCategory(0);
+            Battle.Presentation.BattleHudAbility depletableRow = canvas.View.Presenter.Abilities()
+                .LastOrDefault(row => row.Denied == null && row.Count == 1);
+            Assert.That(depletableRow, Is.Not.Null, "Expected an enabled count-1 healing item for depletion testing.");
+            int depletableItemId = depletableRow.Definition.Id;
+            string depletableItemControl = depletableRow.ControlId;
+            Assert.That(canvas.View.Presenter.ChooseAbility(depletableItemId), Is.True);
+            Assert.That(canvas.View.Presenter.Submit(), Is.True);
+            AdvanceUntilWaiting(ally1Id);
+            canvas.Paint();
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Abilities().Any(row => row.Definition.Id == depletableItemId), Is.False,
+                "Consumed count-1 item must be removed from the list.");
+            string firstEnabledRecovery = canvas.View.Presenter.Abilities().First(row => row.Denied == null).ControlId;
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(firstEnabledRecovery));
+            Assert.That(canvas.View.Presenter.FocusedId, Is.Not.EqualTo(depletableItemControl));
+            AssertRowVisiblyRegistered(canvas.View, firstEnabledRecovery,
+                "Depleted item fallback must visibly display the first enabled Recovery item.");
+            canvas.View.Presenter.Back();
+
+            // 4. Magic & Skills: pick a concrete spell in the richest Magic category (and a concrete Skill), then cross into Battle 2.
+            canvas.View.TakeNavigationInput(editor.Battle);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Magic);
+            int bestMagicCategory = 0;
+            int bestMagicCount = -1;
+            for (int category = 0; category < 6; category++)
+            {
+                canvas.View.Presenter.SetCategory(category);
+                int count = canvas.View.Presenter.Abilities().Count;
+                if (count > bestMagicCount || count == bestMagicCount && category > 0 && bestMagicCategory == 0)
+                {
+                    bestMagicCount = count;
+                    bestMagicCategory = category;
+                }
+            }
+            Assert.That(bestMagicCount, Is.GreaterThanOrEqualTo(2),
+                "Expected at least two real mastered spells in a magic category.");
+            canvas.View.Presenter.SetCategory(bestMagicCategory);
+            var magicRows = canvas.View.Presenter.Abilities();
+            int targetMagicIndex = magicRows.Count - 1;
+            for (int i = magicRows.Count - 1; i >= 0; i--)
+            {
+                if (magicRows[i].Definition.Costs.Any(cost => cost.Resource == 2 && cost.Value > 0))
+                {
+                    targetMagicIndex = i;
+                    break;
+                }
+            }
+            string targetMagicControl = magicRows[targetMagicIndex].ControlId;
+            for (int step = 0; step < magicRows.Count; step++)
+            {
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(
+                    Battle.Presentation.BattleHudIntentKind.Navigate,
+                    direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                if (canvas.View.Presenter.FocusedId == targetMagicControl)
+                    break;
+            }
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetMagicControl));
+            canvas.View.Presenter.Back();
+
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Skills);
+            var skillRows = canvas.View.Presenter.Abilities();
+            Assert.That(skillRows.Count, Is.GreaterThanOrEqualTo(2),
+                "Expected at least two real mastered skills for actor 101.");
+            int targetSkillIndex = skillRows.Count - 1;
+            string targetSkillControl = skillRows[targetSkillIndex].ControlId;
+            for (int step = 0; step < skillRows.Count; step++)
+            {
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(
+                    Battle.Presentation.BattleHudIntentKind.Navigate,
+                    direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
+                if (canvas.View.Presenter.FocusedId == targetSkillControl)
+                    break;
+            }
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetSkillControl));
+            canvas.View.Presenter.Back();
+
+            Battle.Presentation.BattleHudMenuMemory crossBattleMemory = canvas.View.Presenter.CaptureMenuMemory();
+            Assert.That(crossBattleMemory.AbilityRows.Keys.Any(key => key.Page == Battle.Presentation.BattleHudPage.Items), Is.False);
+
+            // 5. Battle 2: restore cross-battle memory, verify Magic + Skills rows visibly scroll & render, and Items reset.
+            BattleScenario scenario2 = CreateScenario();
+            string battle2Ally1Id = scenario2.Participants[0].InstanceId;
+            Assert.That(battle2Ally1Id, Is.EqualTo(ally1Id));
+            editor.StartBattle(scenario2);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            editor.Battle.SetAutomatic(BattleSide.Ally, false);
+            editor.Battle.SetAutomatic(BattleSide.Enemy, false);
+            canvas.View.BindBattle(editor.Battle, editor.Data, editor.Preview, null, null);
+            canvas.View.Presenter.RestoreMenuMemory(crossBattleMemory);
+
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Category, Is.EqualTo(0), "New battle must reset Items category.");
+            Assert.That(ListScroll(canvas.View).y, Is.EqualTo(0f), "New battle must start Items at top.");
+            canvas.View.Presenter.Back();
+
+            canvas.Touch = false;
+            canvas.Area = new Rect(40, 70, 800, 600);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Magic);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Category, Is.EqualTo(bestMagicCategory));
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetMagicControl));
+            Rect magicListBounds = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Magic, pal3A);
+            int visibleMagicRows = Mathf.FloorToInt((magicListBounds.height - 2) / 19f);
+            if (targetMagicIndex >= visibleMagicRows)
+                Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f), "Cross-battle restored off-screen spell must scroll into view.");
+            AssertRowVisiblyRegistered(canvas.View, targetMagicControl,
+                "Cross-battle restored Magic row must be visibly drawn and hittable.");
+            canvas.Capture("F18", "magic-restored-800x600");
+
+            canvas.Touch = true;
+            canvas.Area = new Rect(20, 40, 1280, 720);
+            canvas.Paint();
+            AssertRowVisiblyRegistered(canvas.View, targetMagicControl,
+                "Cross-battle restored Magic row must remain visible in wide 1280x720 touch layout.");
+            canvas.Capture("F18", "magic-restored-1280x720");
+
+            // Drain MP to 0 via session ChangeResource so HUD state stamp invalidates cleanly:
+            // disabled-but-present remembered spell remains highlighted & visibly scrolled into view.
+            var byId = (IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(editor.Battle);
+            object liveAlly = byId[battle2Ally1Id];
+            MethodInfo changeResource = typeof(BattleSession).GetMethod("ChangeResource", flags);
+            Assert.That(changeResource, Is.Not.Null);
+            changeResource.Invoke(editor.Battle, new object[] { liveAlly, 2, -999, null, 0L, "drain mp", false });
+            canvas.View.Presenter.Back();
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Magic);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetMagicControl),
+                "Remembered spell with insufficient MP must stay highlighted.");
+            Battle.Presentation.BattleHudAbility disabledSpellRow = canvas.View.Presenter.Abilities()
+                .Single(row => row.ControlId == targetMagicControl);
+            if (disabledSpellRow.Definition.Costs.Any(cost => cost.Resource == 2 && cost.Value > 0))
+            {
+                Assert.That(disabledSpellRow.Denied, Is.Not.Null);
+                Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Confirm)), Is.False);
+                Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Magic));
+            }
+            AssertRowVisiblyRegistered(canvas.View, targetMagicControl,
+                "Disabled remembered spell must still be visibly revealed.");
+            canvas.View.Presenter.Back();
+
+            canvas.Touch = false;
+            canvas.Area = new Rect(40, 70, 800, 600);
+            canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Skills);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo(targetSkillControl));
+            Rect skillListBounds = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Skills, pal3A);
+            int visibleSkillRows = Mathf.FloorToInt((skillListBounds.height - 2) / 19f);
+            if (targetSkillIndex >= visibleSkillRows)
+                Assert.That(ListScroll(canvas.View).y, Is.GreaterThan(0f), "Cross-battle restored off-screen skill must scroll into view.");
+            AssertRowVisiblyRegistered(canvas.View, targetSkillControl,
+                "Cross-battle restored Skill row must be visibly drawn and hittable.");
+            canvas.Capture("F18", "skills-restored-800x600");
+
+            canvas.View.Release();
+            LogAssert.NoUnexpectedReceived();
+        }
     }
 }
