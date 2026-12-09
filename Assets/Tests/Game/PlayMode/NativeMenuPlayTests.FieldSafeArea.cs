@@ -12,6 +12,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+    using Data;
     using Dev;
     using Engine.Services;
     using GamePlay;
@@ -95,7 +96,7 @@ namespace Pal3.Game.Tests
             GameScene scene = SceneStorageLoad("m12", "1");
 #endif
             Assert.That(scene.GetSceneInfo().SceneType, Is.EqualTo(SceneType.Maze),
-                "Luring powder (狂龙香) requires an actual maze scene.");
+                "Luring powder (紫幽粉) requires an actual maze scene.");
 
             var camera = Get<CameraManager>();
             if (camera.IsScreenFadedOut)
@@ -277,7 +278,7 @@ namespace Pal3.Game.Tests
                 Assert.That(hits.Any(hit => hit.gameObject.transform.IsChildOf(view.FieldEffectsRoot)), Is.False,
                     "Pointer raycasts over the field effects HUD must pass through.");
 
-                // 2. Step game clock down 24s -> monotonic fade, then activate 狂龙香 (6405) (+ PAL3 极目水 6403)
+                // 2. Step game clock down 24s -> monotonic fade, then activate 紫幽粉 (6405) (+ PAL3 极目水 6403)
                 //    through actual inventory UI to verify shared-timer refresh and multi-effect stacking.
                 StepClock(24f);
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float after24Remaining), Is.True);
@@ -303,7 +304,7 @@ namespace Pal3.Game.Tests
                     PlayerProgressManager.FieldEffects.LureMoreMonsters |
                     PlayerProgressManager.FieldEffects.RevealEnemyCount));
                 Assert.That(multiTexts.Length, Is.EqualTo(3));
-                Assert.That(multiTexts[0], Does.StartWith("狂龙诱敌 "));
+                Assert.That(multiTexts[0], Does.StartWith("紫幽诱敌 "));
                 Assert.That(multiTexts[1], Does.StartWith("极目探敌 "));
                 Assert.That(multiTexts[2], Does.StartWith("神炼经验 "));
 #elif PAL3A
@@ -311,11 +312,22 @@ namespace Pal3.Game.Tests
                     PlayerProgressManager.FieldEffects.ExperienceBoost |
                     PlayerProgressManager.FieldEffects.LureMoreMonsters));
                 Assert.That(multiTexts.Length, Is.EqualTo(2));
-                Assert.That(multiTexts[0], Does.StartWith("狂龙诱敌 "));
+                Assert.That(multiTexts[0], Does.StartWith("紫幽诱敌 "));
                 Assert.That(multiTexts[1], Does.StartWith("神炼经验 "));
                 Assert.That(multiTexts.Any(text => text.Contains("极目", StringComparison.Ordinal)), Is.False,
                     "PAL3A must not display PAL3-only RevealEnemyCount.");
 #endif
+
+                var fieldItems = Get<GameResourceProvider>().GetGameItemInfos();
+                Assert.That(fieldItems[PlayerProgressManager.LuringPowderItemId].Name, Is.EqualTo("紫幽粉"));
+                Assert.That(fieldItems[6404].Name, Is.EqualTo("狂龙香"));
+                yield return UseTreasureFromInventory(6404);
+                multiEffects |= PlayerProgressManager.FieldEffects.Evade;
+                Assert.That(progress.TryGetActiveFieldEffects(out var withEvade, out _), Is.True);
+                Assert.That(withEvade, Is.EqualTo(multiEffects));
+                multiTexts = VisibleBadgeTexts();
+                Assert.That(multiTexts.Last(), Does.StartWith("退魔驱敌 "));
+                Assert.That(multiTexts.Count(text => text.StartsWith("紫幽诱敌 ", StringComparison.Ordinal)), Is.EqualTo(1));
 
                 // 3. Layout, no-overlap, safe-area checks, and opt-in real GPU AFTER captures (active state)
                 //    at standard (800x600) and wide (1600x900) resolutions.

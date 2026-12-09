@@ -279,14 +279,16 @@ namespace Pal3.Game.Scene.SceneObjects
                 return false;
             float halfX = box.Size.x * .5f;
             double angle = (double)ObjectInfo.GameBoxYRotation * .01745329238474369d;
-            float negativeSin = (float)-Math.Sin(angle);
+            // PAL3A 5422E4 calls FCOS; 542394 calls FSIN. The chest's
+            // local front is -X, unlike an actor's +Z forward direction.
+            float negativeCos = (float)-Math.Cos(angle);
             double extent = (double)halfX + 48d;
             GameBoxVector3 center = ScriptMovementPosition.ToGameBoxPosition();
             // 428ADF spills X offset before adding centerX. Z remains in the
             // FPU through the final addition at428B12; do not spill it early.
-            float offsetX = (float)(negativeSin * extent);
+            float offsetX = (float)(negativeCos * extent);
             _nativeChestTargetGB = new GameBoxVector3(center.X + offsetX, center.Y,
-                (float)(center.Z + Math.Cos(angle) * extent));
+                (float)(center.Z + Math.Sin(angle) * extent));
             target = _nativeChestTargetGB.ToUnityPosition();
             if (Vector3.Distance(target, player.Transform.Position) >= 600f / 20f)
                 return false;

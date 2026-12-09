@@ -57,7 +57,7 @@ namespace Pal3.Game.UI
 
         private static readonly FieldEffectDescriptor[] FieldEffectDescriptors =
         {
-            new(FieldEffects.LureMoreMonsters, "狂龙诱敌", new Color32(238, 152, 74, 255)),
+            new(FieldEffects.LureMoreMonsters, "紫幽诱敌", new Color32(238, 152, 74, 255)),
 #if PAL3
             new(FieldEffects.RevealEnemyCount, "极目探敌", new Color32(106, 214, 238, 255)),
 #endif

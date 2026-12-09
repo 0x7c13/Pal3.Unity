@@ -130,14 +130,18 @@ namespace Pal3.Game.MiniGames
 
                 _wheel = Panel("Encampment wheel", _root);
                 Rect table = new(200, 160, 418, 418);
-                NativeStatic("Native turntable", _wheel, table.position, Art(Camp + "TurnTable.tga"));
                 Vector2[] portraitPositions =
                 {
-                    new(370, 160), new(202, 336), new(370, 496), new(538, 336),
+                    // Center the 71x72 atlas heads in the artwork's four
+                    // transparent openings, rather than the 78x78 hit boxes.
+                    new(371, 160), new(201, 329), new(368, 497), new(543, 329),
                 };
                 for (int index = 0; index < _portraits.Length; index++)
                     _portraits[index] = NativeStatic("Wheel portrait " + index, _wheel,
                         portraitPositions[index], Art(Camp + "head0.tga"));
+                // Native UI draws the turntable after the portraits: its
+                // transparent openings reveal the faces while its rims mask them.
+                NativeStatic("Native turntable", _wheel, table.position, Art(Camp + "TurnTable.tga"));
                 _pointer = Artwork("Native pointer", _wheel, new Rect(382, 271, 46, 192),
                     Art(Camp + "Pointer.tga")).rectTransform;
                 _wheelTarget = Target("Stop or continue encampment", _wheel, table,
