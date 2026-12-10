@@ -426,7 +426,8 @@ namespace Pal3.BattleEditor
             Trail.Suspended = combat.IsModalPresentation;
             if (_environmentScene != combat.ActiveScene)
                 LoadEnvironment(combat.ActiveScene);
-            foreach (BattleActorSnapshot state in combat.Actors)
+            IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
+            foreach (BattleActorSnapshot state in actors)
             {
                 ActorView actor = BattleActorView(combat, state);
                 actor.DisplaySlot = state.Slot;
@@ -476,13 +477,13 @@ namespace Pal3.BattleEditor
                 actor.Renderer.SampleWeaponBlades(state.NativePresentationTick * BattleSession.StepSeconds,
                     state.NativePlaybackRate, state.WeaponTrailSeconds);
             }
-            ApplyShadows(combat);
-            ApplyThrownWeapons(combat);
-            ApplyCorpses(combat);
+            ApplyShadows(combat, actors);
+            ApplyThrownWeapons(combat, actors);
+            ApplyCorpses(combat, actors);
             ApplyNumbers(combat);
             ApplyMessages(combat);
             ApplyHitFeedback(combat);
-            ApplySwordSparks(combat);
+            ApplySwordSparks(combat, actors);
             ApplyLineups(combat);
             CollectDependencies();
             _diagnostics.AddRange(catalog.Diagnostics.Distinct());

@@ -15,13 +15,13 @@ namespace Pal3.BattleEditor
     {
         private readonly Dictionary<string, GameObject> _corpses = new(StringComparer.Ordinal);
 
-        private void ApplyCorpses(BattleSession combat)
+        private void ApplyCorpses(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors)
         {
             if (combat.Status != BattleSessionStatus.Completed || combat.Result.Winner != BattleSide.Ally && !combat.Result.Escaped)
                 return;
             var center = _data.Layout.AllyFormationConfig.CenterGameBoxPosition;
             int ordinal = 0;
-            foreach (BattleActorSnapshot actor in combat.Actors)
+            foreach (BattleActorSnapshot actor in actors)
             {
                 if (actor.NativeIndex < 5 || actor.CorpseItem == 0)
                     continue;

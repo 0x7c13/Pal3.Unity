@@ -75,12 +75,12 @@ namespace Pal3.BattleEditor
             _shadows.End();
         }
 
-        private void ApplyShadows(BattleSession combat)
+        private void ApplyShadows(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors)
         {
             if (_shadows == null)
                 return;
             _shadows.Begin();
-            foreach (BattleActorSnapshot actor in combat.Actors)
+            foreach (BattleActorSnapshot actor in actors)
             {
                 float blend = actor.Movement?.Blend ?? (actor.States.Any(status => status.State == BattleState.Invisible) ? .44f : 1f);
                 BattleEffectActorSnapshot effect = combat.EffectActor(actor.Id);

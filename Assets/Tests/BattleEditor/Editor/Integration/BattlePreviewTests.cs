@@ -253,6 +253,44 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(_session.Data, Is.SameAs(original));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RepeatedAndRewoundSamplesKeepThePoseAndReinitializationStillResamples(bool toon)
+        {
+            BattleScenario scenario = CreateScenario();
+            scenario.ToonRendering = toon;
+            _session.Start(scenario);
+            BattleParticipant actor = scenario.Participants[0];
+            string path = _session.Data.ActionPath(actor, _session.Data.IdleAction(actor));
+            Mv3File model = _session.Data.Read(path, new Mv3FileReader(includeNativeNormals: true));
+            var view = _session.Preview.View;
+            GameObject target = view.CreateObject("Repeated pose probe");
+            var renderer = view.SetVertexModel(target, path, model);
+            float time = model.TotalGameBoxTicks / 4800f * .37f;
+            Vector3[][] Vertices() => target.GetComponentsInChildren<MeshFilter>().Select(filter => filter.sharedMesh.vertices).ToArray();
+            Vector3[][] Normals() => target.GetComponentsInChildren<MeshFilter>().Select(filter => filter.sharedMesh.normals).ToArray();
+            renderer.SampleAnimation(time);
+            Vector3[][] expectedVertices = Vertices();
+            Vector3[][] expectedNormals = Normals();
+            for (int repeat = 0; repeat < 10; repeat++)
+                renderer.SampleAnimation(time);
+            Assert.That(Vertices(), Is.EqualTo(expectedVertices));
+            Assert.That(Normals(), Is.EqualTo(expectedNormals));
+            renderer.SampleAnimation(0);
+            Assert.That(Vertices(), Is.Not.EqualTo(expectedVertices), "The selected pose must differ from the initial frame to exercise cache invalidation.");
+            renderer.SampleAnimation(time);
+            Assert.That(Vertices(), Is.EqualTo(expectedVertices));
+            Assert.That(Normals(), Is.EqualTo(expectedNormals));
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var materials = (Game.Rendering.Material.IMaterialManager)typeof(Mv3ModelRenderer).GetField("_materialManager", fields).GetValue(renderer);
+            var textures = (Engine.Core.Abstraction.ITextureResourceProvider)typeof(Mv3ModelRenderer).GetField("_textureProvider", fields).GetValue(renderer);
+            renderer.Init(model, materials, textures);
+            Assert.That(Vertices(), Is.Not.EqualTo(expectedVertices));
+            renderer.SampleAnimation(time);
+            Assert.That(Vertices(), Is.EqualTo(expectedVertices), "Reinitializing the same component must invalidate the sampled pose.");
+            Assert.That(Normals(), Is.EqualTo(expectedNormals));
+        }
+
         [Test]
         public void PartialModelFailureKeepsPreviousPoseAndDoesNotGrowNativeResources()
         {

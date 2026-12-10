@@ -23,7 +23,7 @@ namespace Pal3.BattleEditor
 
         public IReadOnlyList<BattleSwordSparkFrame> SwordSparkFrames => _swordSparks?.Frames ?? Array.Empty<BattleSwordSparkFrame>();
 
-        private void ApplySwordSparks(BattleSession battle)
+        private void ApplySwordSparks(BattleSession battle, IReadOnlyList<BattleActorSnapshot> actors)
         {
             if (battle.Definitions.Variant != "PAL3" || battle.Status != BattleSessionStatus.Running)
             {
@@ -40,7 +40,7 @@ namespace Pal3.BattleEditor
             _swordSparkTick = battle.SimulationTick;
             if (elapsed == 0)
                 return;
-            BattleActorSnapshot actor = battle.Actors.FirstOrDefault(actor => actor.Side == BattleSide.Ally &&
+            BattleActorSnapshot actor = actors.FirstOrDefault(actor => actor.Side == BattleSide.Ally &&
                 actor.NativeIndex == 0 && battle.Definitions.Actors[actor.Id].Identity == 0);
             bool visible = actor?.Alive == true && !battle.IsModalPresentation;
             _swordSparks.Advance(elapsed * BattleSession.StepSeconds, visible, actor?.MagicSword?.Energy ?? 0);
