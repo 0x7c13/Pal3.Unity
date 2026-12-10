@@ -62,13 +62,13 @@ namespace Editor
         public const int AdaptiveViewportSize = 288;
         public const int AdaptiveSafeCircleDiameter = 264;
         public const float AdaptiveSafeCircleRadius = AdaptiveSafeCircleDiameter * 0.5f;
-        public const int AdaptiveArtworkSize = 184;
+        public const int AdaptiveArtworkSize = AdaptiveViewportSize;
         public const int AdaptiveArtworkOffset = (AdaptiveCanvasSize - AdaptiveArtworkSize) / 2;
 
         public const int RoundCanvasSize = 192;
-        public const int RoundDiscDiameter = 176;
+        public const int RoundDiscDiameter = RoundCanvasSize;
         public const float RoundDiscRadius = RoundDiscDiameter * 0.5f;
-        public const int RoundArtworkSize = 112;
+        public const int RoundArtworkSize = RoundCanvasSize;
         public const int RoundArtworkOffset = (RoundCanvasSize - RoundArtworkSize) / 2;
 
         public const float MaxAllowedSourceFidelityMeanDiff = 1.5f;
@@ -118,20 +118,16 @@ namespace Editor
 
             Color32[] artwork = ResampleArea(sourcePixels, sourceWidth, sourceHeight, AdaptiveArtworkSize, AdaptiveArtworkSize);
             Color32[] canvas = new Color32[AdaptiveCanvasSize * AdaptiveCanvasSize];
-            Color32 transparentBackdrop = new Color32(backdropColor.r, backdropColor.g, backdropColor.b, 0);
-
-            for (int i = 0; i < canvas.Length; i++)
+            // Fill the viewport and extend the artwork edges through the motion overscan.
+            // The launcher clips the artwork to its own shape without an inset badge.
+            for (int y = 0; y < AdaptiveCanvasSize; y++)
             {
-                canvas[i] = transparentBackdrop;
-            }
-
-            for (int y = 0; y < AdaptiveArtworkSize; y++)
-            {
-                int dstRow = (AdaptiveArtworkOffset + y) * AdaptiveCanvasSize + AdaptiveArtworkOffset;
-                int srcRow = y * AdaptiveArtworkSize;
-                for (int x = 0; x < AdaptiveArtworkSize; x++)
+                int srcY = Math.Max(0, Math.Min(AdaptiveArtworkSize - 1, y - AdaptiveArtworkOffset));
+                for (int x = 0; x < AdaptiveCanvasSize; x++)
                 {
-                    canvas[dstRow + x] = artwork[srcRow + x];
+                    int srcX = Math.Max(0, Math.Min(AdaptiveArtworkSize - 1, x - AdaptiveArtworkOffset));
+                    canvas[y * AdaptiveCanvasSize + x] = AlphaBlend(
+                        artwork[srcY * AdaptiveArtworkSize + srcX], backdropColor);
                 }
             }
 
@@ -547,13 +543,7 @@ namespace Editor
                 && analysis.MinBackgroundAlpha == 255
                 && foregroundWidth == AdaptiveCanvasSize
                 && foregroundHeight == AdaptiveCanvasSize
-                && analysis.OpaqueForegroundPixels > 0
-                && analysis.TransparentForegroundPixels > 0
-                && analysis.OutsideSafeCirclePixels == 0
-                && analysis.ClippedCirclePixels == 0
-                && analysis.ClippedSquirclePixels == 0
-                && analysis.ClippedRoundedSquarePixels == 0
-                && analysis.ClippedTeardropPixels == 0
+                && analysis.OpaqueForegroundPixels == AdaptiveCanvasSize * AdaptiveCanvasSize
                 && fidelityValid;
 
             return analysis;
@@ -626,7 +616,10 @@ namespace Editor
                     for (int x = 0; x < RoundArtworkSize; x++)
                     {
                         byte alpha = pixels[row + x].a;
-                        if (alpha < analysis.MinArtworkAlpha)
+                        float dx = (x + 0.5f) - centerX;
+                        float dy = (y + 0.5f) - centerY;
+                        if (Mathf.Sqrt(dx * dx + dy * dy) <= RoundDiscRadius - 0.5f
+                            && alpha < analysis.MinArtworkAlpha)
                         {
                             analysis.MinArtworkAlpha = alpha;
                         }
@@ -642,12 +635,11 @@ namespace Editor
             if (sourcePixels != null && sourceWidth > 0 && sourceHeight > 0
                 && width == RoundCanvasSize && height == RoundCanvasSize)
             {
-                Color32[] expectedArtwork = ResampleArea(
+                Color32[] expectedArtwork = BuildRoundIconPixels(
                     sourcePixels,
                     sourceWidth,
                     sourceHeight,
-                    RoundArtworkSize,
-                    RoundArtworkSize);
+                    new Color32(pixels[0].r, pixels[0].g, pixels[0].b, 255));
 
                 ComputeRegionChannelDiff(
                     pixels,

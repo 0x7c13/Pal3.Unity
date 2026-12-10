@@ -24,7 +24,7 @@ namespace Pal3.Game.Tests
 
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
-        public void GeneratedAdaptiveAndRoundPixelsRespectSafeAreaDeterminismAndSourceFidelity(string variant)
+        public void GeneratedAdaptiveAndRoundPixelsFillViewportWithDeterminismAndSourceFidelity(string variant)
         {
             Type builderType = ResolveRequiredType(ImageBuilderTypeName);
             Color32[] sourcePixels = ReadSourceIconPixels(variant, out int sourceWidth, out int sourceHeight);
@@ -63,12 +63,9 @@ namespace Pal3.Game.Tests
 
             Assert.That(GetField<bool>(adaptiveAnalysis, "IsValid"), Is.True, $"Adaptive analysis failed for {variant}.");
             Assert.That(GetField<int>(adaptiveAnalysis, "MinBackgroundAlpha"), Is.EqualTo(255));
-            Assert.That(GetField<int>(adaptiveAnalysis, "OutsideSafeCirclePixels"), Is.EqualTo(0));
-            Assert.That(GetField<int>(adaptiveAnalysis, "ClippedCirclePixels"), Is.EqualTo(0));
-            Assert.That(GetField<int>(adaptiveAnalysis, "ClippedSquirclePixels"), Is.EqualTo(0));
-            Assert.That(GetField<int>(adaptiveAnalysis, "ClippedRoundedSquarePixels"), Is.EqualTo(0));
-            Assert.That(GetField<int>(adaptiveAnalysis, "ClippedTeardropPixels"), Is.EqualTo(0));
-            Assert.That(GetField<float>(adaptiveAnalysis, "MaxForegroundRadiusPx"), Is.LessThanOrEqualTo(GetField<float>(adaptiveAnalysis, "SafeCircleRadiusPx")));
+            Assert.That(GetField<int>(adaptiveAnalysis, "OpaqueForegroundPixels"), Is.EqualTo(adaptiveSize * adaptiveSize));
+            Assert.That(GetField<int>(adaptiveAnalysis, "TransparentForegroundPixels"), Is.Zero);
+            Assert.That(GetField<int>(adaptiveAnalysis, "ClippedCirclePixels"), Is.GreaterThan(0), "The launcher intentionally clips full bleed artwork.");
             Assert.That(GetField<float>(adaptiveAnalysis, "SourceFidelityMeanAbsDiff"), Is.LessThanOrEqualTo(0.01f));
 
             object roundAnalysis = InvokeStatic<object>(
@@ -137,13 +134,13 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void SafeAreaAnalysisRejectsOversizedForegroundBlankForegroundAndTransparentBackground()
+        public void FullBleedAnalysisRejectsInsetForegroundBlankForegroundAndTransparentBackground()
         {
             Type builderType = ResolveRequiredType(ImageBuilderTypeName);
             int size = (int)builderType.GetField("AdaptiveCanvasSize", BindingFlags.Public | BindingFlags.Static).GetValue(null);
             Color32[] validBg = InvokeStatic<Color32[]>(builderType, "BuildAdaptiveBackgroundPixels", new Color32(9, 36, 66, 255));
 
-            // Oversized 220x220 square centered in 432x432 exceeds the 66dp safe circle radius (132px).
+            // An inset square must be rejected even when it extends beyond the old safe circle.
             Color32[] oversizedFg = new Color32[size * size];
             int offset = (size - 220) / 2;
             for (int y = offset; y < offset + 220; y++)
