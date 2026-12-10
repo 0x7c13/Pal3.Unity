@@ -60,7 +60,7 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        private static (BattleSession Session, BattleSetup Setup, Catalog Catalog, BattleDefinitions Definitions) Create(string variant, Effects effects = null)
+        private static (BattleSession Session, BattleSetup Setup, Catalog Catalog, BattleDefinitions Definitions) Create(string variant, Effects effects = null, int firstHp = 100, int secondHp = 100)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "portable", DataFingerprint = "ai-control", Encounter = BattleEncounter.AllyAmbush };
             foreach (var entry in new[] { ("A", BattleSide.Ally, BattleSlot.Water), ("B", BattleSide.Ally, BattleSlot.Fire), ("E", BattleSide.Enemy, BattleSlot.Water) })
@@ -71,7 +71,7 @@ namespace Pal3.BattleEditor.Tests
                     Side = entry.Item2,
                     Slot = entry.Item3,
                     Attributes = new[] { 100, 100, 100, 60, 20, 3, 2, 0, 0, 0, 0, 0 },
-                    Vitals = new[] { 100, 100, 100 }
+                    Vitals = new[] { entry.Item1 == "A" ? firstHp : entry.Item1 == "B" ? secondHp : 100, 100, 100 }
                 });
             var definitions = new BattleDefinitions(variant, scenario.DataFingerprint, Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(),
                 scenario.Participants.Select(actor => new BattleActorDefinition(new BattleActorData
@@ -87,6 +87,30 @@ namespace Pal3.BattleEditor.Tests
         }
 
         private static BattleActorSnapshot Actor(BattleSession session, string id) => session.Actors.Single(actor => actor.Id == id);
+
+        [TestCase("PAL3", 100, 100)]
+        [TestCase("PAL3A", 100, 100)]
+        [TestCase("PAL3", 100, 0)]
+        [TestCase("PAL3A", 100, 0)]
+        [TestCase("PAL3", 0, 0)]
+        [TestCase("PAL3A", 0, 0)]
+        public void AutomaticSummaryTracksLiveProfilesWithoutMutatingTheBattle(string variant, int firstHp, int secondHp)
+        {
+            BattleSession session = Create(variant, firstHp: firstHp, secondHp: secondHp).Session;
+            session.SetAiProfile("A", 0);
+            session.SetAiProfile("B", 0);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+            session.SetAiProfile("A", 32);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.EqualTo(firstHp > 0 && secondHp == 0));
+            session.SetAiProfile("B", 32);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.EqualTo(firstHp > 0 || secondHp > 0));
+            int inputs = session.Inputs.Count, events = session.Events.Count;
+            for (int i = 0; i < 100; i++)
+                Assert.That(session.AreActiveAlliesAutomatic, Is.EqualTo(firstHp > 0 || secondHp > 0));
+            Assert.That((session.Inputs.Count, session.Events.Count), Is.EqualTo((inputs, events)));
+            session.SetAiProfile("A", 0);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.EqualTo(firstHp == 0 && secondHp > 0));
+        }
 
         [Test]
         public void EveryProfileComparisonMatchesBothPublishedPrograms()

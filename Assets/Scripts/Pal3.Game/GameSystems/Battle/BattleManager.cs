@@ -209,16 +209,7 @@ namespace Pal3.Game.GameSystems.Battle
                 ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
         }
 
-        internal bool AutomaticBattleEnabled
-        {
-            get
-            {
-                if (Session == null)
-                    return _settings.IsAutomaticCombatEnabled;
-                var actors = Session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally && actor.Alive && !actor.Escaped).ToArray();
-                return actors.Length > 0 && actors.All(actor => (Session.GetAiProfile(actor.Id) & 32) != 0);
-            }
-        }
+        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
         internal void SetAutomaticBattle(bool enabled)
         {

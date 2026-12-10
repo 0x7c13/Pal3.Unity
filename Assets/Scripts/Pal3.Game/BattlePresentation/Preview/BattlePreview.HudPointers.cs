@@ -21,11 +21,7 @@ namespace Pal3.BattleEditor
             // gbMVActorDef.GetCollideOBB unions the current action's stored
             // mesh boxes; it does not use the sampled frame or weapon bounds.
             Bounds bounds = ActorSelectionBounds(actor);
-            BattleActorSnapshot state = null;
-            foreach (BattleActorSnapshot candidate in combat.Actors)
-                if (candidate.Id == id)
-                    state = candidate;
-            if (state == null)
+            if (!combat.TryGetHudActor(id, out BattleHudActorInfo state))
                 return false;
             float wave = MathF.Sin((float)(presentationSeconds ?? combat.SimulationTick * BattleSession.StepSeconds) * 10 + state.NativeIndex);
             float nativeOffset = 10 + wave * 5 + 6;
