@@ -153,6 +153,70 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionCompassProjectsWorldNorthForEveryCameraHeading()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            SceneStorageLoad("m09", "1");
+#elif PAL3A
+            SceneStorageLoad("m12", "1");
+#endif
+            var map = Get<MinimapManager>();
+            var native = (NativeMinimapView)Field(map, "_view");
+            var compass = (Image)Field(native, "_compass");
+            Sprite sprite = compass.sprite;
+            Rect pixels = sprite.rect;
+            Color32[] source = sprite.texture.GetPixels32();
+            Vector2 glyphCenter = Vector2.zero;
+            int glyphPixels = 0;
+            for (int y = 0; y < (int)pixels.height; y++)
+            {
+                for (int x = 0; x < (int)pixels.width; x++)
+                {
+                    Color32 color = source[((int)pixels.y + y) * sprite.texture.width + (int)pixels.x + x];
+                    if (color.r > 150 && color.g > 150 && color.b < 100 && color.a > 128)
+                    {
+                        glyphCenter += new Vector2(x + .5f, y + .5f);
+                        glyphPixels++;
+                    }
+                }
+            }
+            Assert.That(glyphPixels, Is.GreaterThan(20), "Read the actual yellow north glyph from the loaded compass sprite.");
+            glyphCenter /= glyphPixels;
+            Assert.That(glyphCenter.y, Is.GreaterThan(pixels.height * .6f));
+            Vector2 artworkNorth = (glyphCenter / pixels.size - compass.rectTransform.pivot) * compass.rectTransform.rect.size;
+            Vector2[] vertices = sprite.vertices;
+            int top = Enumerable.Range(0, vertices.Length).OrderByDescending(i => vertices[i].y).First();
+            int bottom = Enumerable.Range(0, vertices.Length).OrderBy(i => vertices[i].y).First();
+            Assert.That(sprite.uv[top].y, Is.GreaterThan(sprite.uv[bottom].y), "The sprite UVs preserve the glyph's vertical direction.");
+            var cameraManager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var camera = (UnityEngine.Camera)Field(cameraManager, "_camera");
+            cameraManager.Execute(new CameraPushStateCommand());
+            try
+            {
+                foreach (float nativeYaw in new[] { 0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f })
+                {
+                    cameraManager.Execute(new CameraSetYawCommand(nativeYaw * Mathf.Deg2Rad));
+                    map.LateUpdate(0f);
+                    Vector3 groundForward = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up).normalized;
+                    Vector3 groundRight = Vector3.ProjectOnPlane(camera.transform.right, Vector3.up).normalized;
+                    Vector3 worldNorth = Vector3.back;
+                    Vector2 expected = new Vector2(Vector3.Dot(worldNorth, groundRight), Vector3.Dot(worldNorth, groundForward)).normalized;
+                    Vector2 actual = compass.rectTransform.localRotation * (Vector3)artworkNorth.normalized;
+                    // PAL3 artwork places the glyph about nine degrees off its integer rotation pivot.
+                    // Preserve that native offset while rejecting the old 90/180-degree bearing errors.
+                    Assert.That(Vector2.Dot(actual, expected), Is.GreaterThan(.98f),
+                        $"The real camera's ground-plane north projection must match the loaded north glyph (native yaw {nativeYaw}).");
+                }
+            }
+            finally
+            {
+                cameraManager.Execute(new CameraPopStateCommand());
+                map.LateUpdate(0f);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionNativeMinimapUsesOriginalArtMotionHeadingsAndInput()
         {
             yield return BootAndEnter();

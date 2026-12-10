@@ -197,7 +197,9 @@ namespace Pal3.Game.GameSystems.Minimap
             _group.blocksRaycasts = available;
             _group.interactable = available;
             Probe.interactable = available;
-            _compass.rectTransform.localRotation = Quaternion.Euler(0, 0, -cameraYaw);
+            // Native camera yaw zero faces -Z, while Unity yaw zero faces +Z.
+            // The north glyph is above the compass center in the source artwork.
+            _compass.rectTransform.localRotation = Quaternion.Euler(0, 0, cameraYaw - 180f);
             _role.rectTransform.localRotation = Quaternion.Euler(0, 0, -playerYaw);
             float eased = (1f - Mathf.Cos(Mathf.PI * OpeningProgress)) * .5f;
             // Native RECT stores integer coordinates: right truncates down, top gives a ceil height.
