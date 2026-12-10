@@ -18,7 +18,8 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
-    using Engine.Coroutine;
+    using Engine.Services;
+    using State;
     using Engine.Extensions;
 
     using Bounds = UnityEngine.Bounds;
@@ -83,8 +84,19 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator CountDownForInteractionAsync(CancellationToken cancellationToken)
         {
-            yield return CoroutineYieldInstruction.WaitForGameSeconds(3f);
-            if (cancellationToken.IsCancellationRequested) yield break;
+            var scenes = ServiceLocator.Instance.Get<SceneManager>();
+            var states = ServiceLocator.Instance.Get<GameStateManager>();
+            float elapsed = 0f;
+            while (elapsed < 3f)
+            {
+                yield return null;
+                if (cancellationToken.IsCancellationRequested)
+                    yield break;
+                // Battle owns the frame while the field is suspended. A pending
+                // lotus must remain cancellable instead of queuing a transport.
+                if (!scenes.IsOverworldSuspendedForBattle && states.GetCurrentState() != GameState.Combat)
+                    elapsed += GameTimeProvider.Instance.DeltaTime;
+            }
             _isInteractionInProgress = true;
             RequestForInteraction();
         }
