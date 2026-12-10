@@ -896,7 +896,9 @@ namespace Pal3.Game.Scene
             SceneObject.RuntimePose? retained = restoreRuntimePose && !wasActive ? sceneObject.RetainedRuntimePose : null;
 
             Color tintColor = Color.White;
-            if (IsNightScene())
+            // Toon lighting already owns night exposure and color. The legacy
+            // flat-renderer tint would darken scene objects a second time.
+            if (IsNightScene() && !_usesToonRendering)
             {
                 tintColor = new Color(0.35f, 0.35f, 0.35f, 1f);
             }
