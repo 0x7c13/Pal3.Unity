@@ -24,6 +24,7 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly InventoryManager _inventory;
         private readonly FavorManager _favor;
         private SavedBattleProgress _state = new();
+        private readonly Dictionary<int, BattleModel.BattleRepeatCommand> _repeatCommands = new();
 
         internal BattleProgress(TeamManager team, PlayerProgressManager actors, InventoryManager inventory, FavorManager favor)
         {
@@ -51,9 +52,20 @@ namespace Pal3.Game.GameSystems.Battle
         internal void Restore(SavedBattleProgress snapshot, bool recalculateAttributes = true)
         {
             _state = snapshot?.Copy() ?? new SavedBattleProgress();
+            _repeatCommands.Clear();
 #if PAL3
             _actors.SetMagicSwordCultivation(_state.MagicSword.Capture(), recalculateAttributes);
 #endif
+        }
+
+        internal void CaptureRepeatCommands(BattleModel.BattleSession session)
+        {
+            // A present player's cleared command (e.g. PAL3A field denial)
+            // replaces its old memory; players absent from this fight retain theirs.
+            foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+                _repeatCommands.Remove(BattleData.PlayerIdentity(actor.ActorId));
+            foreach (BattleModel.BattleRepeatCommand command in session.CaptureRepeatCommands())
+                _repeatCommands[command.ActorIdentity] = command.Copy();
         }
 
         internal BattleModel.BattleScenario CreateScenario(BattleData data, BattleContext context, bool toon)
@@ -67,6 +79,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 Variant = BattleData.Variant,
                 DataFingerprint = data.Fingerprint,
+                RepeatCommands = _repeatCommands.OrderBy(entry => entry.Key).Select(entry => entry.Value.Copy()).ToList(),
                 Scene = context.BattleSceneName,
                 SceneElement = (int)context.BattleSceneElementType,
                 Music = context.BattleMusicName,

@@ -157,6 +157,10 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void ExitBattle(bool restoreOverworld = true)
         {
+            // Native LastRoleCmd is written when a manual command is accepted,
+            // independently of victory/escape/progress settlement.
+            if (Session != null)
+                _progress.CaptureRepeatCommands(Session);
 #if PAL3A
             Special.BattleTitleProgressBinding binding = _titleBinding;
             _titleBinding = null;
