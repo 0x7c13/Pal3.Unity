@@ -22,6 +22,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private Material _snow;
         private ScreenEffectsPass _pass;
         private NativeSnowPass _nativeSnowPass;
+        private BattleHitFlashPass _battleHitFlashPass;
 #if PAL3
         private NativeUnderwaterPass _nativeUnderwaterPass;
 #endif
@@ -35,6 +36,10 @@ namespace Pal3.Game.Rendering.ScreenEffects
             _nativeSnowPass = new NativeSnowPass
             {
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents,
+            };
+            _battleHitFlashPass = new BattleHitFlashPass
+            {
+                renderPassEvent = RenderPassEvent.AfterRenderingTransparents,
             };
 #if PAL3
             _nativeUnderwaterPass = new NativeUnderwaterPass
@@ -57,6 +62,8 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 return;
             if (effects.Snow && effects.ParticleSnow != null)
                 renderer.EnqueuePass(_nativeSnowPass);
+            if (effects.BattleHitFlash.Mesh != null)
+                renderer.EnqueuePass(_battleHitFlashPass);
 #if PAL3
             if (effects.Distortion && effects.NativeUnderwater != null)
                 renderer.EnqueuePass(_nativeUnderwaterPass);
@@ -74,6 +81,35 @@ namespace Pal3.Game.Rendering.ScreenEffects
         {
             CoreUtils.Destroy(_distortion);
             CoreUtils.Destroy(_snow);
+        }
+
+        private sealed class BattleHitFlashPass : ScriptableRenderPass
+        {
+            private sealed class PassData
+            {
+                public Mesh Mesh;
+                public Material Material;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                var (mesh, material) = camera.GetComponent<Pal3ScreenEffects>().BattleHitFlash;
+                UniversalResourceData resources = frameData.Get<UniversalResourceData>();
+                TextureHandle color = resources.activeColorTexture;
+                TextureHandle depth = resources.activeDepthTexture;
+                if (!color.IsValid() || !depth.IsValid())
+                    return;
+
+                // Blend against the live scene before the camera resolves MSAA.
+                using var builder = graph.AddRasterRenderPass<PassData>("Pal3 Battle Hit Flash", out var data);
+                data.Mesh = mesh;
+                data.Material = material;
+                builder.SetRenderAttachment(color, 0, AccessFlags.ReadWrite);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.Read);
+                builder.SetRenderFunc(static (PassData pass, RasterGraphContext context) =>
+                    context.cmd.DrawMesh(pass.Mesh, Matrix4x4.identity, pass.Material, 0, 0));
+            }
         }
 
         private sealed class NativeSnowPass : ScriptableRenderPass

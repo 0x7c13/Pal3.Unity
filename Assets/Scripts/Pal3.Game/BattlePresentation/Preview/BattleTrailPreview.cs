@@ -29,7 +29,7 @@ namespace Pal3.BattleEditor
             get; set;
         }
 
-        private bool Applies => Enabled && !Suspended;
+        internal bool Applies => Enabled && !Suspended;
 
         public Rect Viewport => Applies ? new Rect(0, 0, 1, .75f) : new Rect(0, 0, 1, 1);
 

@@ -118,6 +118,79 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
+        private sealed class CaptureCameraOutput : ResourceBrowser.IResourcePreviewFrameEffect, IDisposable
+        {
+            public Rect Viewport => new(0, 0, 1, 1);
+
+            public Texture2D Image
+            {
+                get; private set;
+            }
+
+            public Vector2Int TargetSize(int width, int height) => new(width, height);
+
+            public RenderTexture Composite(RenderTexture scene, int width, int height)
+            {
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture resolved = RenderTexture.GetTemporary(width, height, 0);
+                try
+                {
+                    Graphics.Blit(scene, resolved);
+                    Dispose();
+                    Image = Read(resolved);
+                    return scene;
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    RenderTexture.ReleaseTemporary(resolved);
+                }
+            }
+
+            public void Dispose() => Object.DestroyImmediate(Image);
+        }
+
+        [TestCase(0)]
+        [TestCase(2)]
+        public void EnemyHitFlashBlendsIntoCameraOutputBeforeItIsComposited(int samples)
+        {
+            var descriptor = new RenderTextureDescriptor(256, 256, RenderTextureFormat.Default, 24)
+            {
+                msaaSamples = samples == 0 ? 1 : samples,
+            };
+            if (SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor) != descriptor.msaaSamples)
+                Assert.Ignore($"This device does not support {samples}x MSAA for the battle target.");
+
+            using BattleEditorSession editor = Editor();
+            using var settings = new Game.Settings.GameSettings(new Core.Utilities.InMemoryKeyValueStore()) { AntiAliasing = samples };
+            using var antiAliasing = new Game.Settings.MultisampleAntiAliasing(samples);
+            using var capture = new CaptureCameraOutput();
+            BattlePreview preview = editor.Preview;
+            preview.View.ApplyRuntimeSettings(settings);
+            preview.View.FrameEffect = capture;
+            BattleActorSnapshot enemy = editor.Battle.Actors.Single(actor => actor.Side == BattleSide.Enemy);
+            Block(editor.Battle, enemy.Id);
+            editor.StepBattle();
+            Vector3 center = BattleAnimationCatalog.UnityPosition(editor.Battle.HitFlashes.Single().Position);
+            preview.View.SetCamera(center + Vector3.up * 30, center, 45);
+            HideOrdinaryMeshes(preview);
+
+            RenderTexture output = preview.View.Render(256, 256);
+            Assert.That(output.antiAliasing, Is.EqualTo(descriptor.msaaSamples));
+            Color[] hit = capture.Image.GetPixels();
+
+            for (int index = 0; index < 15; index++)
+                editor.StepBattle();
+            HideOrdinaryMeshes(preview);
+            preview.View.Render(256, 256);
+            Color[] clear = capture.Image.GetPixels();
+
+            Assert.That(clear[0].maxColorComponent, Is.GreaterThan(.05f), "The camera background must be visible.");
+            Assert.That(hit[0], Is.EqualTo(clear[0]), "Pixels outside the flash must preserve the camera background.");
+            Assert.That(hit.Where((pixel, index) => pixel.r > clear[index].r + .15f).Count(), Is.GreaterThan(10),
+                "The flash must reach the camera output before the post-composite callback.");
+        }
+
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]

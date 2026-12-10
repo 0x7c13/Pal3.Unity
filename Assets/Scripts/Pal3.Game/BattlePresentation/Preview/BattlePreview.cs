@@ -116,7 +116,8 @@ namespace Pal3.BattleEditor
                 View.Rendering += Effects.Render;
                 View.Rendering += RenderWeaponBlades;
                 View.Rendering += RenderWeaponSparks;
-                View.PostComposite += RenderHitFeedback;
+                View.Rendering += PrepareHitFeedback;
+                View.PostComposite += RenderTrailHitFeedback;
                 Audio.SetMusic(music ?? BattleMusicResolver.Resolve(data, _scenario, _musicDiagnostics));
                 LoadEnvironment(_scenario.Scene);
                 foreach (BattleParticipant actor in _scenario.Participants)
