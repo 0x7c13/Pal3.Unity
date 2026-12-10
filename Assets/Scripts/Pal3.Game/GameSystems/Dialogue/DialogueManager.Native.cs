@@ -38,6 +38,9 @@ namespace Pal3.Game.GameSystems.Dialogue
         private Vector2 _choiceLayoutSize;
         private Rect _choiceSafeArea;
         private CanvasGroup _nativeDialogueBackground;
+        private RectTransform _timedDialogueIndicator;
+        private Image _timedDialogueProgress;
+        private TextMeshProUGUI _timedDialogueLabel;
 
         private readonly Dictionary<TextMeshProUGUI, (Material Original, Material Body)> _dialogueShadowMaterials = new();
 
@@ -155,6 +158,73 @@ namespace Pal3.Game.GameSystems.Dialogue
                 Object.Destroy(entry.Value.Body);
             }
             _dialogueShadowMaterials.Clear();
+        }
+
+        private void ShowTimedDialogueIndicator()
+        {
+            if (_timedDialogueIndicator == null)
+            {
+                _timedDialogueIndicator = new GameObject("Timed dialogue indicator", typeof(RectTransform)).GetComponent<RectTransform>();
+                _timedDialogueIndicator.SetParent(_dialogueCanvasGroup.transform, false);
+                _timedDialogueIndicator.gameObject.layer = _dialogueCanvasGroup.gameObject.layer;
+                var background = new GameObject("Native time frame", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                background.rectTransform.SetParent(_timedDialogueIndicator, false);
+                background.rectTransform.anchorMin = Vector2.zero;
+                background.rectTransform.anchorMax = new Vector2(2f / 3f, 1);
+                background.rectTransform.offsetMin = background.rectTransform.offsetMax = Vector2.zero;
+                background.sprite = _dialogueSkin.GetTimedDialogueFrame();
+                background.raycastTarget = false;
+                background.gameObject.layer = _timedDialogueIndicator.gameObject.layer;
+                _timedDialogueProgress = new GameObject("Elapsed reaction time", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                _timedDialogueProgress.rectTransform.SetParent(background.transform, false);
+                _timedDialogueProgress.rectTransform.anchorMin = new Vector2(6f / 134f, 11f / 32f);
+                _timedDialogueProgress.rectTransform.anchorMax = new Vector2(128f / 134f, 22f / 32f);
+                _timedDialogueProgress.rectTransform.offsetMin = _timedDialogueProgress.rectTransform.offsetMax = Vector2.zero;
+                _timedDialogueProgress.sprite = _dialogueSkin.GetTimedDialogueProgress();
+                _timedDialogueProgress.type = Image.Type.Filled;
+                _timedDialogueProgress.fillMethod = Image.FillMethod.Horizontal;
+                _timedDialogueProgress.fillOrigin = 0;
+                _timedDialogueProgress.raycastTarget = false;
+                _timedDialogueProgress.gameObject.layer = _timedDialogueIndicator.gameObject.layer;
+                _timedDialogueLabel = new GameObject("Reaction time remaining", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+                _timedDialogueLabel.rectTransform.SetParent(_timedDialogueIndicator, false);
+                _timedDialogueLabel.rectTransform.anchorMin = new Vector2(2f / 3f, 0);
+                _timedDialogueLabel.rectTransform.anchorMax = Vector2.one;
+                _timedDialogueLabel.rectTransform.offsetMin = _timedDialogueLabel.rectTransform.offsetMax = Vector2.zero;
+                _timedDialogueLabel.font = _dialogueTextDefault.font;
+                _timedDialogueLabel.color = DialogueSkin.TextColor;
+                _timedDialogueLabel.alignment = TextAlignmentOptions.MidlineRight;
+                _timedDialogueLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                _timedDialogueLabel.raycastTarget = false;
+                _timedDialogueLabel.gameObject.layer = _timedDialogueIndicator.gameObject.layer;
+            }
+
+            _timedDialogueIndicator.gameObject.SetActive(true);
+            _layoutSize = default;
+            UpdateDialogueLayout();
+            UpdateTimedDialogueIndicator();
+        }
+
+        private void UpdateTimedDialogueIndicator()
+        {
+            if (_timedDialogueIndicator == null || !_timedDialogueIndicator.gameObject.activeSelf)
+                return;
+
+            double elapsed = _reactionTimer.Elapsed.TotalSeconds;
+            float remaining = Mathf.Max(0, LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS - (float)elapsed);
+            _timedDialogueProgress.fillAmount = Mathf.Clamp01((float)elapsed / LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS);
+            _timedDialogueLabel.text = remaining > 0 ? $"限时 {Mathf.CeilToInt(remaining)}秒" : "已超时";
+            if (remaining <= 0)
+            {
+                _flashingAnimationCts.Cancel();
+                _nativeDialogueBackground.alpha = 1;
+            }
+        }
+
+        private void HideTimedDialogueIndicator()
+        {
+            if (_timedDialogueIndicator != null)
+                _timedDialogueIndicator.gameObject.SetActive(false);
         }
 
         private void LayoutNativeChoices()

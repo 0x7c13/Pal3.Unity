@@ -155,6 +155,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             DebugLogConsole.RemoveCommand("Dialogue.Tint");
             ClearHeadDialogues();
             ClearDialogueBodyShadows();
+            if (_timedDialogueIndicator != null)
+                UnityEngine.Object.Destroy(_timedDialogueIndicator.gameObject);
             _dialogueSkin?.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.Cutscene.Continue.performed -= SkipDialoguePerformed;
@@ -282,6 +284,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             UpdateHeadDialogues();
             UpdateDialogueLayout();
             UpdateChoiceLayout();
+            UpdateTimedDialogueIndicator();
             if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
@@ -362,6 +365,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (trackReactionTime) // Setup timer and start flashing animation
             {
                 _reactionTimer.Restart();
+                ShowTimedDialogueIndicator();
                 if (!_flashingAnimationCts.IsCancellationRequested)
                 {
                     _flashingAnimationCts.Cancel();
@@ -396,6 +400,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             {
                 _flashingAnimationCts.Cancel();
                 _reactionTimer.Stop();
+                HideTimedDialogueIndicator();
                 _totalTimeUsedBeforeSkippingTheLastDialogue = _reactionTimer.Elapsed.TotalSeconds;
                 EngineLogger.LogWarning($"Reaction time: {_totalTimeUsedBeforeSkippingTheLastDialogue:0.00f}");
             }
@@ -464,6 +469,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void ResetUI()
         {
+            HideTimedDialogueIndicator();
             _layoutText = null;
             _pageText = null;
             _visibleCharacterCount = 0;
@@ -712,6 +718,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _isDialogueRenderingAnimationInProgress = false;
             _isSkipDialogueRequested = false;
             _reactionTimer.Reset();
+            HideTimedDialogueIndicator();
             _flashingAnimationCts.Cancel();
             _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
             _nativeDialogueBackground.alpha = 1;

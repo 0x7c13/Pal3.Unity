@@ -88,6 +88,13 @@ namespace Pal3.Game.UI
             RefreshPalette();
         }
 
+        internal Sprite GetTimedDialogueFrame() => _art.Get(@"ui\scene\timebk.tga", crop: new Rect(0, 0, 134, 32));
+
+        // UIRoleDialog's 134x32 frame has a 122x11 fill rect after UIProgressBar's
+        // default radius (2), left/right radius (4), and top/bottom radius (9).
+        // UIRenderQuad samples only that rect, excluding the power-of-two padding.
+        internal Sprite GetTimedDialogueProgress() => _art.Get(@"ui\scene\timep.tga", crop: new Rect(0, 0, 122, 11));
+
         private static Texture2D Texture(int width, int height, Color[] pixels, string name)
         {
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)

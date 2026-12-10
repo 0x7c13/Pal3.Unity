@@ -100,7 +100,10 @@ namespace Pal3.Game.GameSystems.Dialogue
             float outer = StandardOuterPadding * Mathf.InverseLerp(MinOuterMarginAspect, MaxOuterMarginAspect, safeAspect);
             float inner = fontSize * InnerTextPaddingEm;
             float gutter = fontSize * PortraitTextGutterEm;
-            float bottom = safeBottom + Mathf.Lerp(32f, 40f, fontScale);
+            bool timed = _timedDialogueIndicator != null && _timedDialogueIndicator.gameObject.activeSelf;
+            float timerScale = fontSize / DialogueBodyFontSize;
+            float timerHeight = 48f * timerScale;
+            float bottom = safeBottom + Mathf.Lerp(32f, 40f, fontScale) + (timed ? timerHeight + 8f : 0f);
             float groupWidth = Mathf.Max(0f, availableWidth - outer * 2f);
 
             Image portrait = _layoutText == _dialogueTextLeft ? _avatarImageLeft : _avatarImageRight;
@@ -156,6 +159,15 @@ namespace Pal3.Game.GameSystems.Dialogue
                 rect.offsetMax = new Vector2(-safeRight - (label == _dialogueTextRight && !stacked ? portraitSpace : textSide), textTop - height);
                 label.alignment = TextAlignmentOptions.TopLeft;
                 label.useMaxVisibleDescender = false;
+            }
+
+            if (timed)
+            {
+                _timedDialogueIndicator.anchorMin = _timedDialogueIndicator.anchorMax = Vector2.zero;
+                _timedDialogueIndicator.pivot = new Vector2(.5f, 0);
+                _timedDialogueIndicator.sizeDelta = new Vector2(300f * timerScale, timerHeight);
+                _timedDialogueIndicator.anchoredPosition = new Vector2((left + size.x - right) / 2f, safeBottom + 8f);
+                _timedDialogueLabel.fontSize = 22f * timerScale;
             }
 
             float portraitBottom = stacked ? textTop + 16f : safeBottom;
