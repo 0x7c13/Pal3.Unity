@@ -117,6 +117,71 @@ namespace Pal3.Game.Tests
                 settings.SfxVolume = previousSfx;
             }
         }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FaultedContactEncounterDoesNotRestartBeforePlayerSeparates()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m10", "5");
+            var settings = Get<GameSettings>();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            var coordinator = Get<BattleCoordinator>();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            int playerId = Get<PlayerActorManager>().GetPlayerActorId();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(playerId, 1));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(playerId, 49, 129));
+                Physics.SyncTransforms();
+                yield return Wait(() => coordinator.HasActiveBattle, "real fox contact");
+                Assert.That(((BattleContext)Field(coordinator, "_activeBattle")).MazeActorId, Is.EqualTo(25));
+                manager.Session.Fault("repeated encounter recovery regression");
+                manager.Update(0f);
+                string expectedFault = _menuExceptions.Single(message => message.StartsWith("[BattleManager] Battle fault at tick ") &&
+                    message.Contains(": repeated encounter recovery regression\n"));
+                _menuExceptions.Remove(expectedFault);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(scene.GetActor(25).IsActive, Is.True);
+                Assert.That(Get<PlayerActorManager>().IsPlayerInputEnabled(), Is.True);
+                for (int frame = 0; frame < 20; frame++)
+                {
+                    yield return new WaitForFixedUpdate();
+                    yield return null;
+                    Assert.That(coordinator.HasActiveBattle, Is.False,
+                        "The same overlapping monster must not immediately restart a faulted encounter.");
+                }
+
+                var player = scene.GetActorGameEntity(playerId);
+                var map = scene.GetTilemap();
+                var layer = map.GetLayer(1);
+                Vector3 contactPosition = player.Transform.Position;
+                var awayTile = Enumerable.Range(0, layer.Tiles.Length)
+                    .Where(index => layer.Tiles[index].IsWalkable())
+                    .Select(index => new Vector2Int(index % layer.Width, index / layer.Width))
+                    .First(tile => Vector3.Distance(map.GetWorldPosition(tile, 1), contactPosition) > 12f &&
+                        !scene.GetAllSceneObjects().Values.Any(item => item.IsActivated && item.ObjectInfo.LayerIndex == 1 &&
+                            !item.ObjectInfo.TileMapTriggerRect.IsEmpty && item.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tile.x, tile.y)));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(playerId, awayTile.x, awayTile.y));
+                Vector3 awayPosition = player.Transform.Position;
+                Physics.SyncTransforms();
+                yield return Wait(() => Get<PlayerActorManager>().LastKnownPosition is { } observed &&
+                    Vector3.Distance(observed, awayPosition) < 0.01f, "main game loop observes player separation");
+                yield return new WaitForFixedUpdate();
+                player.Transform.Position = scene.GetActorGameEntity(25).Transform.Position + new Vector3(0.1f, 0f, 0f);
+                Physics.SyncTransforms();
+                yield return Wait(() => coordinator.HasActiveBattle, "retry after physical separation");
+                Assert.That(((BattleContext)Field(coordinator, "_activeBattle")).MazeActorId, Is.EqualTo(25));
+            }
+            finally
+            {
+                if (coordinator.HasActiveBattle)
+                    Call(coordinator, "CancelActiveBattle", true, false);
+                states.TryGoToState(GameState.Gameplay);
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+            }
+        }
     }
 }
 

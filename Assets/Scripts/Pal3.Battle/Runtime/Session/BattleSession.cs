@@ -109,6 +109,12 @@ namespace Pal3.Battle
 
         public BattleSessionStatus Status { get; private set; } = BattleSessionStatus.Running;
 
+        // Diagnostic only; replay inputs keep the stable fault reason.
+        public Exception FaultException
+        {
+            get; private set;
+        }
+
         public BattleResult Result
         {
             get; private set;
@@ -435,6 +441,7 @@ namespace Pal3.Battle
             }
             catch (Exception exception)
             {
+                FaultException ??= exception;
                 Fault(exception.GetType().Name + ": " + exception.Message);
             }
         }
@@ -778,6 +785,7 @@ namespace Pal3.Battle
             }
             catch (Exception exception)
             {
+                FaultException ??= exception;
                 string fault = "settlement: " + exception.GetType().Name + ": " + exception.Message;
                 _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.Fault, Reason = fault });
                 Status = BattleSessionStatus.Faulted;

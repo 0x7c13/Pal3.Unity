@@ -372,6 +372,9 @@ namespace Pal3.Game.GameSystems.Battle
                     return;
             }
 
+            if (Session.Status == BattleModel.BattleSessionStatus.Faulted)
+                EngineLogger.LogError($"Battle fault at tick {Session.Tick}, {_context}: {Session.Result.Reason}" +
+                    (Session.FaultException == null ? string.Empty : "\n" + Session.FaultException));
             _finishedRaised = true;
             BattleContext context = _context;
             BattleModel.BattleResult result = Session.Result;

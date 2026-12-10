@@ -297,6 +297,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.DoesNotThrow(session.Step);
             Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Faulted));
             Assert.That(session.Result.Reason, Is.EqualTo("InvalidOperationException: effect update failed"));
+            Assert.That(session.FaultException, Is.TypeOf<InvalidOperationException>());
+            Assert.That(session.FaultException.Message, Is.EqualTo("effect update failed"));
+            Assert.That(session.FaultException.StackTrace, Does.Contain(nameof(Director.Advance)));
             Assert.That(session.Result.Winner, Is.Null);
             Assert.That(director.Stopped, Is.EquivalentTo(director.Started.Select(entry => entry.Handle)));
             Assert.That(session.StageTasks, Is.Empty);

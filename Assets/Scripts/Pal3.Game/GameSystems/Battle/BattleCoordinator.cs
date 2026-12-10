@@ -80,6 +80,8 @@ namespace Pal3.Game.GameSystems.Battle
         private GameState _returnState;
         private readonly Guid _sceneResumeLocker = Guid.NewGuid();
         private bool _resumeAfterSceneLoad;
+        private GameScene _failedEncounterScene;
+        private readonly Dictionary<int, Vector3> _failedEncounterActors = new();
 
         public BattleCoordinator(GameResourceProvider resourceProvider,
             GameSettings gameSettings,
@@ -111,6 +113,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Dispose()
         {
+            ClearFailedEncounters();
             _battleManager.OnBattleFinished -= OnBattleFinished;
             _sceneManager.SceneLoadFinished -= FinishSceneResume;
             ClearSceneResume();
@@ -216,6 +219,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
                 ScriptState.Restore(flags, lostHp, lostMp);
 #endif
+                RememberFailedEncounter(context);
                 CancelActiveBattle(restoreOverworld: !context.IsScriptTriggeredBattle);
                 if (context.IsScriptTriggeredBattle)
                     Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
@@ -247,6 +251,8 @@ namespace Pal3.Game.GameSystems.Battle
             }
             finally
             {
+                if (result.Status == BattleModel.BattleSessionStatus.Faulted)
+                    RememberFailedEncounter(context);
                 bool returnToTitle = result.GameOver ||
                     result.Status == BattleModel.BattleSessionStatus.Faulted && context.IsScriptTriggeredBattle;
                 CancelActiveBattle(restoreOverworld: !returnToTitle);
@@ -260,6 +266,64 @@ namespace Pal3.Game.GameSystems.Battle
                 }
                 if (result.Status == BattleModel.BattleSessionStatus.Faulted)
                     Pal3.Instance.Execute(new UIDisplayNoteCommand("战斗无法继续"));
+            }
+        }
+
+        private void RememberFailedEncounter(BattleContext context)
+        {
+            if (context.IsScriptTriggeredBattle || context.MazeActorId is not int actor)
+                return;
+            GameScene scene = _sceneManager.GetCurrentScene();
+            IGameEntity player = scene?.GetActorGameEntity(_playerActorManager.GetPlayerActorId());
+            if (player == null)
+                return;
+            if (!ReferenceEquals(scene, _failedEncounterScene))
+                ClearFailedEncounters();
+            _failedEncounterScene = scene;
+            _failedEncounterActors[actor] = player.Transform.Position;
+        }
+
+        private void ClearFailedEncounters()
+        {
+            _failedEncounterActors.Clear();
+            _failedEncounterScene = null;
+        }
+
+        internal void UpdateEncounterRecovery()
+        {
+            if (_failedEncounterActors.Count == 0)
+                return;
+            GameScene scene = _sceneManager.GetCurrentScene();
+            if (scene == null || !ReferenceEquals(scene, _failedEncounterScene))
+            {
+                ClearFailedEncounters();
+                return;
+            }
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return;
+            IGameEntity player = scene.GetActorGameEntity(_playerActorManager.GetPlayerActorId());
+            var playerCollider = player?.GetComponent<ActorActionController>()?.GetCollider();
+            if (playerCollider == null)
+                return;
+            float retryDistance = 2f * RoleRadius.ToUnityDistance();
+            foreach ((int actor, Vector3 failedPosition) in _failedEncounterActors.ToArray())
+            {
+                var enemyCollider = scene.GetActorGameEntity(actor)?.GetComponent<ActorActionController>()?.GetCollider();
+                if (enemyCollider == null || scene.GetActor(actor)?.IsActive != true)
+                {
+                    _failedEncounterActors.Remove(actor);
+                    continue;
+                }
+                // A monster returning home and chasing again must not rearm a
+                // failed encounter while the player is still standing in place.
+                if ((player.Transform.Position - failedPosition).sqrMagnitude < retryDistance * retryDistance)
+                    continue;
+                // Switching dynamic bodies back on publishes another collision entry.
+                // Require collision separation before this monster can retry its failed battle.
+                var bounds = enemyCollider.bounds;
+                bounds.Expand(0.4f);
+                if (!bounds.Intersects(playerCollider.bounds))
+                    _failedEncounterActors.Remove(actor);
             }
         }
 
@@ -422,6 +486,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            ClearFailedEncounters();
             if (_activeBattle == null)
                 return;
             CancelActiveBattle(restoreOverworld: false, cancelScript: true);
@@ -459,6 +524,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(ResetGameStateCommand command)
         {
+            ClearFailedEncounters();
 #if PAL3A
             _battleManager.InvalidateTitleProgress();
 #endif
@@ -479,7 +545,8 @@ namespace Pal3.Game.GameSystems.Battle
 
             GameScene scene = _sceneManager.GetCurrentScene();
             GameActor actor = scene?.GetActor(command.CombatActorId);
-            if (actor?.Info.Type != ActorType.CombatNpc || !actor.IsActive || command.PlayerActorId != _playerActorManager.GetPlayerActorId())
+            if (actor?.Info.Type != ActorType.CombatNpc || !actor.IsActive || command.PlayerActorId != _playerActorManager.GetPlayerActorId() ||
+                ReferenceEquals(scene, _failedEncounterScene) && _failedEncounterActors.ContainsKey(command.CombatActorId))
                 return;
             ITransform player = scene.GetActorGameEntity(command.PlayerActorId).Transform;
             ITransform enemy = scene.GetActorGameEntity(command.CombatActorId).Transform;
