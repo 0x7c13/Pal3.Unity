@@ -29,7 +29,7 @@ namespace Editor
 
     public static class ReleaseBuildPipeline
     {
-        private static readonly string[] BuildLevels = { "Assets/Scenes/Game.unity" };
+        internal static readonly string[] BuildLevels = { "Assets/Scenes/Game.unity" };
 
         private static readonly char DirSeparator = Path.DirectorySeparatorChar;
         
