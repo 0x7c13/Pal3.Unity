@@ -222,18 +222,31 @@ namespace Pal3.ResourceBrowser
             catch
             {
                 renderer.Dispose();
-                Object.DestroyImmediate(geometry);
+                RetireVertexGeometry(geometry);
                 throw;
             }
             if (previous != null)
             {
                 _renderers.Remove(previous);
                 previous.Dispose();
-                Object.DestroyImmediate(previous.gameObject);
+                RetireVertexGeometry(previous.gameObject);
             }
             _renderers.Add(renderer);
             ApplyEditorPreviewHideFlags(target);
             return renderer;
+        }
+
+        private static void RetireVertexGeometry(GameObject geometry)
+        {
+            // Battle entry can replace an initial dead pose inside a physics
+            // contact callback, where Unity rejects DestroyImmediate. Detach
+            // synchronously so owner queries cannot retain the retired body.
+            geometry.SetActive(false);
+            geometry.transform.SetParent(null, false);
+            if (Application.isPlaying)
+                Object.Destroy(geometry);
+            else
+                Object.DestroyImmediate(geometry);
         }
 
         public void SetCamera(Vector3 position, Vector3 target, float fieldOfView)

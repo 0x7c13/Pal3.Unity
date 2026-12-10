@@ -309,7 +309,9 @@ namespace Pal3.BattleEditor
                 weapon = ReadWeaponModel(weaponPath);
             }
             actor.Renderer = View.SetVertexModel(actor.Object, path, model, weaponPath, weapon, preserveWeaponPresentation: true, weaponTexture: weaponTexture);
-            actor.Renderers = actor.Object.GetComponentsInChildren<Renderer>(true);
+            // Retired bodies can remain alive until the current physics frame ends.
+            // Only the newly committed geometry owns this action's renderers.
+            actor.Renderers = actor.Renderer.GetComponentsInChildren<Renderer>(true);
             actor.Renderer.UseRenderBladeClock = BattleData.Variant == "PAL3";
             actor.Model = model;
             actor.Action = action;
