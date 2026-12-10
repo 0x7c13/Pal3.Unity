@@ -52,6 +52,7 @@ namespace Pal3.BattleEditor
         private BattleCameraProjection? _battleProjection;
         private readonly Dictionary<string, ActorView> _actors = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Mv3File> _models = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, PolFile> _weaponModels = new(StringComparer.OrdinalIgnoreCase);
         private string _attacker;
         private string _environmentScene;
         private Vector3 _approach;
@@ -286,6 +287,13 @@ namespace Pal3.BattleEditor
             return model;
         }
 
+        private PolFile ReadWeaponModel(string path)
+        {
+            if (!_weaponModels.TryGetValue(path, out PolFile model))
+                _weaponModels[path] = model = _data.Read(path, new PolFileReader());
+            return model;
+        }
+
         private void SetAction(ActorView actor, string action)
         {
             string path = _data.ActionPath(actor.Actor, action);
@@ -298,7 +306,7 @@ namespace Pal3.BattleEditor
                 var item = _data.Database.GameItemInfos[actor.Actor.Equipment[0]];
                 weaponPath = FileConstants.GetWeaponModelFileVirtualPath(item.ModelName);
                 weaponTexture = item.ModelName + item.ImageId + ".tga";
-                weapon = _data.Read(weaponPath, new PolFileReader());
+                weapon = ReadWeaponModel(weaponPath);
             }
             actor.Renderer = View.SetVertexModel(actor.Object, path, model, weaponPath, weapon, preserveWeaponPresentation: true, weaponTexture: weaponTexture);
             actor.Renderers = actor.Object.GetComponentsInChildren<Renderer>(true);
