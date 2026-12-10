@@ -38,9 +38,10 @@ Codacy is not part of this repository's CI. Its repository webhook is disabled;
 there is no Codacy workflow or Codacy-required branch protection check. Re-enabling
 that external integration would resume its checks independently of these workflows.
 
-The workflows use checkout v7.0.1, cache v6.1.0, and unity-builder v6.0.0.
-The builder CLI is pinned to v0.1.73 so its behavior does not change independently
-of the workflow. Update and validate this pin together with builder upgrades.
+The workflows use checkout v7.0.1, cache v6.1.0, upload-artifact v7.0.2,
+setup-dotnet v6.1.0, and unity-builder v6.0.0 with GameCI CLI v0.1.77.
+The CD macOS runner uses the standalone Unity CLI to install the editor.
+Update and validate the GameCI CLI pin together with builder upgrades.
 Unity 6000.6 uses editor image version `4`; its images are unavailable under
 the builder's default `-3` tags. All build workflows explicitly pin this image
 version (the CLI treats it as a rolling major number, so `4.0.0` would become

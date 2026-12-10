@@ -47,5 +47,5 @@ jobs:
           buildName: PAL3A
           versioning: None
           containerRegistryImageVersion: '4'
-          cliVersion: v0.1.73
+          cliVersion: v0.1.77
       # do not upload artifacts for iOS builds

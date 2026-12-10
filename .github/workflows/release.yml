@@ -116,7 +116,8 @@ jobs:
             -pal3AndroidVersionCode ${{ needs.configure.outputs.android_code }}
           versioning: None
           containerRegistryImageVersion: '4'
-          cliVersion: v0.1.73
+          # macOS uses the standalone Unity CLI to install the editor with Hub 4.
+          cliVersion: v0.1.77
       - name: Build Windows ARM64 with Unity and MSVC
         if: matrix.platform.name == 'Windows_arm64'
         shell: pwsh
@@ -146,7 +147,7 @@ jobs:
         if: matrix.platform.name != 'Android' && matrix.platform.name != 'macOS_universal'
         shell: bash
         run: python Tools/Release/package.py package "$GAME" "$PLATFORM" "$VERSION" "build/$TARGET/player"
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: release-${{ matrix.game }}-${{ matrix.platform.name }}
           path: release-packages/*.zip
@@ -172,7 +173,7 @@ jobs:
           path: release-packages
       - name: Verify release inventory and write SHA-256 manifest
         run: python3 Tools/Release/package.py checksums release-packages "$VERSION"
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: verified-packages-v${{ needs.configure.outputs.version }}
           path: release-packages/
