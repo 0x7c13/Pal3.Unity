@@ -31,6 +31,13 @@ namespace Pal3.Game.Tests
             GameScene scene = SceneStorageLoad("m16", "5");
             var portal = scene.GetAllSceneObjects().Values.OfType<DivineTreePortalObject>().First(obj => obj.IsActivated);
             var platform = portal.GetGameEntity().GetComponent<StandingPlatformController>();
+            var exceptions = new System.Collections.Generic.List<string>();
+            void Record(string message, string stack, LogType type)
+            {
+                if (type == LogType.Exception)
+                    exceptions.Add(message + "\n" + stack);
+            }
+            Application.logMessageReceived += Record;
             int entered = 0;
             int exited = 0;
             void Entered(object sender, Engine.Core.Abstraction.IGameEntity actor) => entered++;
@@ -97,11 +104,15 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => (bool)Field(portal, "_isInteractionInProgress"), "normal lotus countdown still completes after reentry");
                 Assert.That(entered, Is.GreaterThan(1));
                 SceneStorageLoad("q01", "b");
+                for (int frame = 0; frame < 10; frame++)
+                    yield return null;
+                Assert.That(exceptions, Is.Empty, "Leaving during a lotus interaction must not resume disposed transforms or callbacks.");
             }
             finally
             {
                 if (coordinator.HasActiveBattle)
                     Call(coordinator, "CancelActiveBattle", true, false);
+                Application.logMessageReceived -= Record;
                 platform.OnPlayerActorEntered -= Entered;
                 platform.OnPlayerActorExited -= Exited;
                 if (portal.IsActivated)
