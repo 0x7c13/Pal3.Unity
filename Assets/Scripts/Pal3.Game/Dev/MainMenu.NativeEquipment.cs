@@ -77,7 +77,8 @@ namespace Pal3.Game.Dev
 
         private NativeInventorySortMode _nativeEquipSort = NativeInventorySortMode.Default;
 
-        internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int page = 0, int? selected = null)
+        internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int page = 0, int? selected = null,
+            bool inspectEquipped = false)
         {
             if (!CheckPartyMember(actor))
             {
@@ -95,7 +96,7 @@ namespace Pal3.Game.Dev
                 @"ui\GameMainUI\Communal\EquipTopFrame\TopFrameRM.tga",
                 @"ui\gamemainui\equip\topframezb.tga");
 
-            DrawNativeEquippedSlots(view, actor);
+            Button equippedSlotButton = DrawNativeEquippedSlots(view, actor, activeSlot, out Image equippedSlotHighlight);
 
 #if PAL3
             Rect infoRect = new Rect(10f, 125f, 232f, 414f);
@@ -141,11 +142,11 @@ namespace Pal3.Game.Dev
             int[] baseCurrent = _progress.GetCurrentAttributes(actorId);
 
             int? selectedCandidate = null;
-            if (selected.HasValue && candidates.Any(pair => pair.Key == selected.Value))
+            if (!inspectEquipped && selected.HasValue && candidates.Any(pair => pair.Key == selected.Value))
             {
                 selectedCandidate = selected.Value;
             }
-            else if (candidates.Count > 0)
+            else if (!inspectEquipped && candidates.Count > 0)
             {
                 int pageIndex = Math.Clamp(page, 0, Math.Max(0, (candidates.Count - 1) / 10));
                 selectedCandidate = candidates[Math.Clamp(pageIndex * 10, 0, candidates.Count - 1)].Key;
@@ -204,6 +205,7 @@ namespace Pal3.Game.Dev
                 }
 
                 int? previewCandidateId = previewUnequip ? null : (candidateId ?? selectedCandidate);
+                equippedSlotHighlight.enabled = !previewUnequip && !previewCandidateId.HasValue;
                 bool previewCanEquip = previewCandidateId.HasValue &&
                     _progress.CanEquip(actorId, activeSlot, previewCandidateId.Value);
 
@@ -491,12 +493,15 @@ namespace Pal3.Game.Dev
             });
             WireNativeActorCycle(team, actor, nextActor => ShowNativeEquipment(nextActor, activeSlot, 0, null));
 
-            NativeComplete(preferred ?? equipActionButton);
+            NativeComplete(inspectEquipped ? equippedSlotButton : preferred ?? equipActionButton);
         }
 
-        private void DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor)
+        private Button DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor, EquipmentSlot activeSlot,
+            out Image activeHighlight)
         {
             int actorId = (int)actor;
+            Button activeButton = null;
+            activeHighlight = null;
 #if PAL3
             // PAL3 right top-frame interior spans x=295..565 (270px); center the 244px 2-column control group (x=308..552)
             // with 13px left margin from TopFrameM divider and 14px right margin before TopFrameR inner border.
@@ -517,9 +522,17 @@ namespace Pal3.Game.Dev
                 Button slotBtn = NativeButton(string.Empty, bounds, () =>
                 {
                     PlayNativeSfx(NativeSfxOk);
-                    ShowNativeEquipment(actor, slot, 0, null);
+                    ShowNativeEquipment(actor, slot, 0, null, inspectEquipped: true);
                 }, @"ui\GameMainUI\Equip\Equip_Ctrl");
                 slotBtn.gameObject.name = "EquipSlot " + EquipmentLabels[i];
+                Image highlight = DrawNativeSolidBox(view, "EquippedHighlight", new Rect(0f, 0f, bounds.width, bounds.height),
+                    NativeRowHighlight, slotBtn.transform);
+                highlight.enabled = false;
+                if (slot == activeSlot)
+                {
+                    activeButton = slotBtn;
+                    activeHighlight = highlight;
+                }
 
                 DrawNativePicture(view, NativeEquipSlotIcons[i], new Rect(6f, 6f, 20f, 20f),
                     slotBtn.transform, preserveAspect: true);
@@ -531,6 +544,8 @@ namespace Pal3.Game.Dev
                 label.alignment = TextAlignmentOptions.MidlineLeft;
                 label.raycastTarget = false;
             }
+
+            return activeButton;
         }
 
         private void DrawNativeEquipSortButtons(NativeMenuView view, float sortY, PlayerActorId actor,
