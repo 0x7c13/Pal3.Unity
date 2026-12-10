@@ -110,6 +110,9 @@ namespace Editor
             {
                 throw new InvalidOperationException($"{game} for {platform} failed: {report.summary.result}.");
             }
+
+            // GameCI checks the same success message as its built-in build method.
+            Console.WriteLine("Build succeeded!");
         }
 
         private static string GetArgument(string name)
