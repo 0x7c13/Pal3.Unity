@@ -421,11 +421,21 @@ namespace Pal3.Game.Dev
 #elif PAL3A
             NativeSaveMode mode = _nativeCurrentSaveMode;
 #endif
-            ShowOriginalImportSources(OriginalDocumentKind.Save, ShowOriginalSaveSandboxPicker,
+            ShowOriginalImportSources(OriginalDocumentKind.Save, () => ShowOriginalSaveSandboxPickerWithMode(mode),
                 () => ShowNativeSaveSlots(mode));
         }
 
         private void ShowOriginalSaveSandboxPicker()
+        {
+#if PAL3
+            NativeSaveMode returnMode = _nativePage == NativeMenuPage.Save ? NativeSaveMode.Save : NativeSaveMode.Load;
+#elif PAL3A
+            NativeSaveMode returnMode = _nativeCurrentSaveMode;
+#endif
+            ShowOriginalSaveSandboxPickerWithMode(returnMode);
+        }
+
+        private void ShowOriginalSaveSandboxPickerWithMode(NativeSaveMode returnMode)
         {
             if (!CheckLoadLocation())
                 return;
@@ -434,7 +444,7 @@ namespace Pal3.Game.Dev
 
             _mainMenuCanvasGroup.interactable = false;
             _eventSystem.SetSelectedGameObject(null);
-            FileBrowser.SetFilters(true, new FileBrowser.Filter("原版存档和截图", ".arc", ".jpg", ".jpeg"));
+            FileBrowser.SetFilters(true, new FileBrowser.Filter("存档和截图", ".arc", ".save", ".jpg", ".jpeg"));
             if (FileBrowser.ShowLoadDialog(paths =>
                 {
                     _releaseOriginalSaveReadMenu = null;
@@ -448,7 +458,11 @@ namespace Pal3.Game.Dev
                         if (!_saveManager.TryImportOriginalSave(archive, HideMenu, picture))
                             ReportImportFailure();
                         else if (!_saveManager.IsRestoring)
+                        {
                             RestoreMenuFocus();
+                            if (IsOpen)
+                                ShowNativeSaveSlots(returnMode);
+                        }
                         return;
                     }
                     if (paths is { Length: > 1 } &&
@@ -460,7 +474,7 @@ namespace Pal3.Game.Dev
                     }
                     ReportImportFailure();
                 }, RestoreMenuFocus, FileBrowser.PickMode.FilesAndFolders, allowMultiSelection: true,
-                title: "选择原版 .arc 或存档文件夹", loadButtonText: "导入"))
+                title: "选择 .arc、.save 或存档文件夹", loadButtonText: "导入"))
             {
                 _releaseOriginalSaveReadMenu = fromBack =>
                 {
@@ -479,7 +493,7 @@ namespace Pal3.Game.Dev
             void ReportImportFailure()
             {
                 RestoreMenuFocus();
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，请选择当前作品的原版 .arc 存档"));
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("读取失败，请选择当前作品的 .arc 或 .save 存档"));
             }
 
             void RestoreMenuFocus()

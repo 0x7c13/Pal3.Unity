@@ -53,6 +53,18 @@ namespace Pal3.Game.State
                 replaceExisting: true, expectedRevision, allowOverwriteCorrupt: false);
         }
 
+        internal OriginalCompletionRecord ReadImportedCompletion(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length > MaximumFileBytes)
+                return null;
+            string payload = DecodePayload(bytes);
+            OriginalCompletionRecord record = ReadOriginalCompletion(payload);
+            if (record != null)
+                return record;
+            GameSaveSnapshot snapshot = ReadImportedSnapshot(bytes, save => CompletionSnapshotValidator?.Invoke(save) == true);
+            return snapshot == null ? null : new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(snapshot) };
+        }
+
         private OriginalCompletionRecord ReadOriginalCompletion(string payload) =>
             ReadValidatedRecord<OriginalCompletionRecord>(payload,
                 record => record?.IsValid() == true && CompletionValidator?.Invoke(record) != false, out _);

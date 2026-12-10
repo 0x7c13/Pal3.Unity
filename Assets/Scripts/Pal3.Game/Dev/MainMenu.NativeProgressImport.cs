@@ -95,7 +95,7 @@ namespace Pal3.Game.Dev
             };
             _releaseOriginalSaveReadMenu = release;
             bool completion = IsCompletionImport(kind);
-            FileBrowser.SetFilters(true, completion ? new FileBrowser.Filter("外传通关存档", ".arc")
+            FileBrowser.SetFilters(true, completion ? new FileBrowser.Filter("外传通关存档", ".arc", ".save")
                 : new FileBrowser.Filter("原版解锁记录", ".reg", ".txt"));
             if (!FileBrowser.ShowLoadDialog(paths =>
                 {
@@ -116,12 +116,12 @@ namespace Pal3.Game.Dev
                     reading = true;
                     ShowOriginalImportLoadingDialog(
                         completion ? "导入通关存档" : "导入解锁记录",
-                        completion ? "正在读取原版通关存档……" : "正在读取原版解锁记录……",
+                        completion ? "正在读取通关存档……" : "正在读取原版解锁记录……",
                         () => release(true));
                     _cancelOriginalDocuments = () => release(false);
                     Pal3.Instance.StartCoroutine(FinishOriginalProgressRead(read, OwnsMenu, release, kind));
                 }, () => release(false), FileBrowser.PickMode.Files, allowMultiSelection: false,
-                title: completion ? "选择外传通关档 pal3a98.arc" : "选择原版 .reg 或 registry.txt", loadButtonText: "导入"))
+                title: completion ? "选择外传通关档 .arc 或 .save" : "选择原版 .reg 或 registry.txt", loadButtonText: "导入"))
             {
                 release(false);
                 return;
@@ -173,7 +173,7 @@ namespace Pal3.Game.Dev
 #if PAL3A
                 if (IsCompletionImport(kind))
                 {
-                    completion = _saveManager.ParseOriginalCompletion(data);
+                    completion = _saveManager.ParseImportedCompletion(data);
                     message = string.Empty;
                 }
                 else
@@ -193,7 +193,7 @@ namespace Pal3.Game.Dev
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or OverflowException or UnityException or PlayerPrefsException)
             {
                 EngineLogger.LogWarning($"Unable to import original unlock records: {exception.GetBaseException().Message}");
-                message = IsCompletionImport(kind) ? "导入失败，请选择外传原版通关存档。原有记录已保留。"
+                message = IsCompletionImport(kind) ? "导入失败，请选择外传 .arc 或 .save 通关存档。原有记录已保留。"
                     : "导入失败，请选择当前作品的原版解锁记录。原有记录已保留。";
             }
             release(false);

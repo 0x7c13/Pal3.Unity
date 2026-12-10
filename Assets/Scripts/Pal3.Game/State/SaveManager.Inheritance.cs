@@ -81,6 +81,9 @@ namespace Pal3.Game.State
             ServiceLocator.Instance.Get<TitleAchievementManager>().Restore(prepared.Titles);
         }
 
+        internal OriginalCompletionRecord ParseImportedCompletion(byte[] bytes) =>
+            _slots.ReadImportedCompletion(bytes) ?? ParseOriginalCompletion(bytes);
+
         internal OriginalCompletionRecord ParseOriginalCompletion(byte[] bytes)
         {
             var result = new OriginalCompletionRecord { Inheritance = OriginalSaveImporter.ReadCompletionInheritance(bytes) };

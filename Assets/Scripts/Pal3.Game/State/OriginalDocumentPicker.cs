@@ -173,7 +173,7 @@ namespace Pal3.Game.State
                 if (kind == OriginalDocumentKind.SaveFolder)
                 {
                     if (paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]) || !Directory.Exists(paths[0]))
-                        throw new InvalidDataException("请选择一个原版存档文件夹。");
+                        throw new InvalidDataException("请选择一个存档文件夹。");
                     return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
                 }
 
@@ -209,7 +209,8 @@ namespace Pal3.Game.State
                 string archive = paths[0];
                 string extension = Path.GetExtension(archive);
                 bool validExtension = kind == OriginalDocumentKind.Completion
-                    ? string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase)
+                    ? (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(extension, ".save", StringComparison.OrdinalIgnoreCase))
                     : string.Equals(extension, ".reg", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
                 if (!validExtension)

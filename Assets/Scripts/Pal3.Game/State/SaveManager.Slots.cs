@@ -468,8 +468,19 @@ namespace Pal3.Game.State
             GameSaveSnapshot snapshot;
             try
             {
-                snapshot = OriginalSaveImporter.Read(read(), _resources, _playerProgress);
-                snapshot.Screenshot = readScreenshot?.Invoke();
+                byte[] data = read();
+#if PAL3A
+                if (_slots.ReadImportedCompletion(data) is { } completion)
+                {
+                    var result = _slots.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), ValidateSnapshot, new[] { completion });
+                    if (result.ImportedCompletion)
+                        ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand(result.Message));
+                    return true;
+                }
+#endif
+                snapshot = ReadImportSnapshot(data);
+                snapshot.Screenshot = readScreenshot?.Invoke() ?? snapshot.Screenshot;
                 if (!ValidateSnapshot(snapshot))
                     return false;
             }
@@ -493,6 +504,18 @@ namespace Pal3.Game.State
             return true;
         }
 
+        private GameSaveSnapshot ReadImportSnapshot(byte[] data)
+        {
+            if (data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0)
+                return OriginalSaveImporter.Read(data, _resources, _playerProgress);
+            GameSaveSnapshot snapshot = SaveSlotStore.ReadImportedSnapshot(data, ValidateSnapshot);
+            if (snapshot == null)
+                throw new InvalidDataException("存档损坏、作品不匹配或版本不兼容。");
+            // An imported ARC's provenance does not identify a later remake save's progress.
+            snapshot.OriginalArchiveSha256 = null;
+            return snapshot;
+        }
+
         private void PublishOriginalImport(GameSaveSnapshot snapshot)
         {
 #if PAL3
@@ -507,7 +530,7 @@ namespace Pal3.Game.State
                 {
                     if (_slots.Write(slot, snapshot, ValidateSnapshot, replaceExisting: false))
                     {
-                        Pal3.Instance.Execute(new UIDisplayNoteCommand($"原版存档已导入存档位 {slot}"));
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand($"存档已导入存档位 {slot}"));
                         return;
                     }
                 }
@@ -517,7 +540,7 @@ namespace Pal3.Game.State
                 }
             }
 
-            Pal3.Instance.Execute(new UIDisplayNoteCommand("原版进度已载入，无法写入手动存档"));
+            Pal3.Instance.Execute(new UIDisplayNoteCommand("存档进度已载入，无法写入手动存档"));
         }
 
         private GameSaveSnapshot CaptureSnapshot()

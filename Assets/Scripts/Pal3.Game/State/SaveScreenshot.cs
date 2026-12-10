@@ -201,7 +201,8 @@ namespace Pal3.Game.State
                 if (string.IsNullOrEmpty(name))
                     return false;
                 string extension = Path.GetExtension(name);
-                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(extension, ".save", StringComparison.OrdinalIgnoreCase))
                     archiveEntries.Add((path, name));
                 else if (IsPictureName(name))
                     pictureEntries.Add((path, name));

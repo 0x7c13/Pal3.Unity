@@ -453,19 +453,19 @@ static BOOL PAL3ValidateSelection(PAL3OriginalDocumentRequest *request, NSArray<
                 return NO;
             }
         }
-        else if ([extension isEqualToString:@"arc"])
+        else if ([extension isEqualToString:@"arc"] || ((request.kind == 0 || request.kind == 2) && [extension isEqualToString:@"save"]))
             archives++;
         else if (request.kind == 0 && ([extension isEqualToString:@"jpg"] || [extension isEqualToString:@"jpeg"]))
             images++;
         else
         {
-            *error = PAL3DocumentError(@"Original progress import requires ARC and, optionally, JPEG files.");
+            *error = PAL3DocumentError(@"Save import requires ARC/SAVE and, optionally, JPEG files.");
             return NO;
         }
     }
     if (request.kind != 1 && (archives != 1 || images > 1))
     {
-        *error = PAL3DocumentError(@"Select exactly one ARC file.");
+        *error = PAL3DocumentError(@"Select exactly one ARC/SAVE file.");
         return NO;
     }
     return YES;
@@ -741,7 +741,7 @@ static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
                 if (!regular.boolValue)
                     continue;
                 NSString *extension = file.pathExtension.lowercaseString;
-                BOOL archive = [extension isEqualToString:@"arc"];
+                BOOL archive = [extension isEqualToString:@"arc"] || [extension isEqualToString:@"save"];
                 if (!archive && ![extension isEqualToString:@"jpg"] && ![extension isEqualToString:@"jpeg"])
                     continue;
                 if (archive)
@@ -760,7 +760,7 @@ static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
     [PAL3StateLock unlock];
     if (enumerationError != nil || archives == 0)
     {
-        *error = enumerationError ?: PAL3DocumentError(@"所选文件夹中没有 .arc 存档。");
+        *error = enumerationError ?: PAL3DocumentError(@"所选文件夹中没有 .arc 或 .save 存档。");
         return NO;
     }
     uint64_t total = 0;
@@ -777,7 +777,7 @@ static BOOL PAL3StageFolder(PAL3OriginalDocumentRequest *request, NSURL *source,
         if (![[NSFileManager defaultManager] createDirectoryAtURL:target.URLByDeletingLastPathComponent
             withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:error])
             return NO;
-        BOOL archive = [file.pathExtension.lowercaseString isEqualToString:@"arc"];
+        BOOL archive = [file.pathExtension.lowercaseString isEqualToString:@"arc"] || [file.pathExtension.lowercaseString isEqualToString:@"save"];
         NSError *fileError = nil;
         if (!PAL3ReadDocument(request, file, target, archive ? 16 * 1024 * 1024 : 128 * 1024, &fileError))
         {
@@ -1017,7 +1017,7 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                             break;
                         }
                         NSURL *source = urls[index];
-                        BOOL image = request.kind == PAL3DocumentKindSave && ![source.pathExtension.lowercaseString isEqualToString:@"arc"];
+                        BOOL image = request.kind == PAL3DocumentKindSave && ![source.pathExtension.lowercaseString isEqualToString:@"arc"] && ![source.pathExtension.lowercaseString isEqualToString:@"save"];
                         uint64_t maximum = image ? 128 * 1024 : request.kind == PAL3DocumentKindUnlocks ? 1024 * 1024 : 16 * 1024 * 1024;
                         NSError *fileError = nil;
                         BOOL copied = PAL3ReadDocument(request, source,

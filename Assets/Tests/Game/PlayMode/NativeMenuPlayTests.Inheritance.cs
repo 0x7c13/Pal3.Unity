@@ -388,7 +388,7 @@ namespace Pal3.Game.Tests
 
             try
             {
-                EventSystem.current.SetSelectedGameObject(ButtonFor("导入原版通关档").gameObject);
+                EventSystem.current.SetSelectedGameObject(ButtonFor("导入通关档").gameObject);
                 yield return null;
                 yield return InheritanceKey(Key.Enter);
                 Assert.That(FileBrowser.IsOpen, Is.True, "Enter must activate the focused import button instead of loading slot98.");
@@ -476,7 +476,7 @@ namespace Pal3.Game.Tests
             {
                 string path = Path.Combine(folder, "pal3a98.arc");
                 File.WriteAllBytes(path, NativeCompletionFixture());
-                yield return Activate(ButtonFor("导入原版通关档"), "mouse");
+                yield return Activate(ButtonFor("导入通关档"), "mouse");
                 object browser = typeof(FileBrowser).GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
                 browser.GetType().GetProperty("CurrentPath", Members).SetValue(browser, folder);
                 ((InputField)Field(browser, "filenameInputField")).text = Path.GetFileName(path);
@@ -494,7 +494,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo(address));
                 Assert.That(((SaveSlotStore)Field(Get<SaveManager>(), "_slots")).ReadCompletionPreview(_ => true).Original, Is.Null);
                 yield return Activate(ButtonFor("取消"), "mouse");
-                yield return Activate(ButtonFor("导入原版通关档"), "mouse");
+                yield return Activate(ButtonFor("导入通关档"), "mouse");
                 yield return InheritanceKey(Key.Escape);
                 Assert.That(FileBrowser.IsOpen, Is.False);
                 Assert.That(menu.IsOpen, Is.True);
@@ -526,7 +526,7 @@ namespace Pal3.Game.Tests
                     string path = Path.Combine(folder, valid ? "pal3a98.arc" : "broken.arc");
                     File.WriteAllBytes(path, valid ? NativeCompletionFixture() : new byte[32]);
                     yield return null;
-                    yield return Activate(ButtonFor("导入原版通关档"), "mouse");
+                    yield return Activate(ButtonFor("导入通关档"), "mouse");
                     Assert.That(FileBrowser.IsOpen, Is.True);
                     object browser = typeof(FileBrowser).GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
                     browser.GetType().GetProperty("CurrentPath", Members).SetValue(browser, folder);
@@ -585,7 +585,7 @@ namespace Pal3.Game.Tests
             menu.ShowInitView();
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
             yield return null;
-            yield return Activate(ButtonFor("导入原版通关档"), "mouse");
+            yield return Activate(ButtonFor("导入通关档"), "mouse");
             Assert.That(FileBrowser.IsOpen, Is.True);
             object browser = typeof(FileBrowser).GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
             browser.GetType().GetProperty("CurrentPath", Members).SetValue(browser, folder);

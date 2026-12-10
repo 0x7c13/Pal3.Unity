@@ -25,14 +25,19 @@ namespace Pal3.Game.State
                 try
                 {
 #if PAL3A
+                    if (_slots.ReadImportedCompletion(archive.Data) is { } sharedCompletion)
+                    {
+                        completions.Add(sharedCompletion);
+                        continue;
+                    }
                     if (string.Equals(archive.Name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase))
                     {
                         completions.Add(ParseOriginalCompletion(archive.Data));
                         continue;
                     }
 #endif
-                    GameSaveSnapshot snapshot = OriginalSaveImporter.Read(archive.Data, _resources, _playerProgress);
-                    snapshot.Screenshot = archive.Screenshot;
+                    GameSaveSnapshot snapshot = ReadImportSnapshot(archive.Data);
+                    snapshot.Screenshot = archive.Screenshot ?? snapshot.Screenshot;
                     if (!ValidateSnapshot(snapshot))
                         throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
                     snapshots.Add(snapshot);
@@ -40,7 +45,7 @@ namespace Pal3.Game.State
                 catch (Exception exception) when (IsSaveException(exception) || exception is System.Collections.Generic.KeyNotFoundException)
                 {
                     EngineLogger.LogWarning($"Unable to import original save {archive.Name}: {exception.Message}");
-                    return new SaveSlotStore.OriginalImportResult { Error = $"无法导入 {archive.Name}，请确认是当前作品的有效原版存档。未导入任何存档。" };
+                    return new SaveSlotStore.OriginalImportResult { Error = $"无法导入 {archive.Name}，请确认是当前作品的有效 .arc 或 .save 存档。未导入任何存档。" };
                 }
             }
             var result = _slots.ImportOriginalBatch(snapshots, ValidateSnapshot

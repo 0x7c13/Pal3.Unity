@@ -369,7 +369,7 @@ namespace Pal3.Game.Dev
 #if PAL3
             if (mode == NativeSaveMode.Load)
             {
-                NativeButton("导入原版存档", new Rect(320, 504, 122, 26), ShowOriginalSavePicker);
+                NativeButton("导入存档", new Rect(320, 504, 122, 26), ShowOriginalSavePicker);
             }
 
             if (_isInInitView)
@@ -385,12 +385,12 @@ namespace Pal3.Game.Dev
 #elif PAL3A
             if (mode == NativeSaveMode.Load)
             {
-                NativeButton("导入原版", new Rect(12, 452, 108, 28), ShowOriginalSavePicker);
+                NativeButton("导入存档", new Rect(12, 452, 108, 28), ShowOriginalSavePicker);
             }
 
             if (_isInInitView && (mode == NativeSaveMode.Load || inherit))
             {
-                NativeButton("导入原版通关档", new Rect(128, 452, 156, 28), ShowOriginalCompletionPicker);
+                NativeButton("导入通关档", new Rect(128, 452, 156, 28), ShowOriginalCompletionPicker);
             }
 
             NativeButton(inherit ? "不继承" : "返回", new Rect(530, 452, 90, 28), back);

@@ -644,7 +644,7 @@ public final class OriginalSavePicker extends Fragment {
         }
 
         if (kind == KIND_COMPLETION && uris.size() != 1) {
-            throw new IOException("请选择一个外传原版通关存档 pal3a98.arc。");
+            throw new IOException("请选择一个外传 .arc 或 .save 通关存档。");
         }
 
         if (kind == KIND_SAVE && uris.size() > MAX_STAGED_FILES) {
@@ -686,8 +686,8 @@ public final class OriginalSavePicker extends Fragment {
                     throw new IOException("所选解锁记录超过 1 MiB 大小限制。");
                 }
             } else if (kind == KIND_COMPLETION) {
-                if (!".arc".equals(extension)) {
-                    throw new IOException("通关存档仅支持 .arc 文件。");
+                if (!".arc".equals(extension) && !".save".equals(extension)) {
+                    throw new IOException("通关存档仅支持 .arc 或 .save 文件。");
                 }
 
                 if (meta.isPartial()) {
@@ -698,7 +698,7 @@ public final class OriginalSavePicker extends Fragment {
                     throw new IOException("所选通关存档超过 16 MiB 大小限制。");
                 }
             } else if (kind == KIND_SAVE) {
-                if (".arc".equals(extension)) {
+                if (".arc".equals(extension) || ".save".equals(extension)) {
                     if (meta.isPartial()) {
                         throw new IOException("所选存档尚未下载完成，请稍后重试。");
                     }
@@ -712,7 +712,7 @@ public final class OriginalSavePicker extends Fragment {
                         throw new IOException("选择的存档数量超过 1024 个。");
                     }
                 } else if (!isImageExtension(meta.name)) {
-                    throw new IOException("原版存档导入仅支持 .arc 及配套 .jpg/.jpeg 文件。");
+                    throw new IOException("存档导入仅支持 .arc/.save 及配套 .jpg/.jpeg 文件。");
                 }
             } else {
                 throw new IOException("不支持的文档导入类型。");
@@ -722,7 +722,7 @@ public final class OriginalSavePicker extends Fragment {
         }
 
         if (kind == KIND_SAVE && archiveCount == 0) {
-            throw new IOException("请选择至少一个原版 .arc 存档。");
+            throw new IOException("请选择至少一个 .arc 或 .save 存档。");
         }
 
         // Preallocate per-item directories so colliding display names never overwrite
@@ -805,7 +805,7 @@ public final class OriginalSavePicker extends Fragment {
         checkCancelled(cancelled);
 
         if (counters.archiveCount == 0) {
-            throw new IOException("所选文件夹中没有 .arc 存档。");
+            throw new IOException("所选文件夹中没有 .arc 或 .save 存档。");
         }
 
         return canonicalStage.getAbsolutePath();
@@ -1125,7 +1125,7 @@ public final class OriginalSavePicker extends Fragment {
     }
 
     private static boolean isArcExtension(String fileName) {
-        return ".arc".equals(lowerExtension(fileName));
+        return ".arc".equals(lowerExtension(fileName)) || ".save".equals(lowerExtension(fileName));
     }
 
     private static boolean isImageExtension(String fileName) {
