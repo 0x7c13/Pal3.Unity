@@ -841,7 +841,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void TouchRepeatButtonMatchesRKeyHonorsGuardsAndRemainsHittableAcrossViewportsAndSafeInsets()
+        public void CurrentActorPortraitRepeatsRKeyHonorsGuardsAcrossViewportsAndSafeInsets()
         {
             using var editor = new BattleEditorSession();
             editor.Load(DataRoot(), 936);
@@ -910,135 +910,52 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(editor.Battle.WaitingActor, Is.EqualTo(ally1Id));
 
             using var canvas = new Canvas(editor) { DrawWorld = true };
-            string[] commandRingIds = { "attack", "skills", "magic", "items", "defend", "flee", "formation", "ai", "protection", "sword", "transform" };
-
-            // 1. Verify layout, non-overlap, native artwork styling, prepared 3D pointer, and real AFTER screenshots.
-            Texture2D normalRepeatTexture = null;
-            foreach ((Rect area, Vector4 insets, bool touch, string captureSuffix) in new[]
+            // The shortcut uses the existing active actor portrait in every input layout.
+            foreach ((Rect area, Vector4 insets, bool touch) in new[]
             {
-                (new Rect(40, 70, 800, 600), new Vector4(13, 9, 17, 11), true, "repeat-touch-800x600"),
-                (new Rect(20, 40, 1280, 720), new Vector4(13, 9, 17, 11), true, "repeat-touch-1280x720"),
-                (new Rect(40, 70, 800, 600), new Vector4(13, 9, 17, 11), false, "repeat-desktop-800x600"),
-                (new Rect(20, 40, 1280, 720), new Vector4(13, 9, 17, 11), false, "repeat-desktop-1280x720"),
-                (new Rect(30, 60, 1260, 450), new Vector4(48, 24, 48, 28), true, null),
+                (new Rect(40, 70, 800, 600), new Vector4(13, 9, 17, 11), true),
+                (new Rect(20, 40, 1280, 720), new Vector4(13, 9, 17, 11), false),
+                (new Rect(30, 60, 1260, 450), new Vector4(48, 24, 48, 28), true),
             })
             {
                 canvas.Area = area;
                 canvas.SafeInsets = insets;
                 canvas.Touch = touch;
                 canvas.Paint();
-                Assert.That(canvas.Restored, Is.True);
-                Assert.That(canvas.BottomVisible, Is.True);
-                AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, ally1Id);
-                if (!touch)
-                {
-                    Assert.That(HitControls(canvas.View).Any(control => control.Id == "repeat"), Is.False,
-                        "Keyboard/mouse and gamepad layouts must omit the touch-only shortcut.");
-                    if (captureSuffix != null)
-                        canvas.Capture("F17", captureSuffix);
-                    continue;
-                }
-                Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Normal));
-                Assert.That(canvas.View.LastRepeatButtonTexture, Is.Not.Null);
-                Assert.That((canvas.View.LastRepeatButtonTexture.width, canvas.View.LastRepeatButtonTexture.height),
-                    Is.EqualTo((161, 57)),
-                    "Repeat button must render from the cropped native TrickNameBack plaque.");
-                normalRepeatTexture ??= canvas.View.LastRepeatButtonTexture;
-
                 var viewport = new BattleHudViewport(area, insets);
-                List<(string Id, Rect Rect)> controls = HitControls(canvas.View);
-                Rect repeatCanvas = controls.Single(control => control.Id == "repeat").Rect;
-                Rect repeatViewport = new(viewport.ToViewport(repeatCanvas.position), repeatCanvas.size * viewport.Scale);
-                Assert.That(viewport.SafeRect.Contains(repeatViewport.min) && viewport.SafeRect.Contains(repeatViewport.max), Is.True,
-                    $"Repeat button {repeatViewport} must remain strictly inside SafeRect {viewport.SafeRect} (area={area}, touch={touch}).");
-                Assert.That(repeatCanvas.xMin, Is.GreaterThanOrEqualTo(viewport.BottomControls.xMin));
-                Assert.That(repeatCanvas.xMax, Is.LessThanOrEqualTo(viewport.BottomControls.xMax));
-
-                foreach ((string id, Rect rect) in controls)
-                {
-                    if (id == "repeat" || id.StartsWith("inspect:", StringComparison.Ordinal))
-                        continue;
-                    if (commandRingIds.Contains(id) || id.StartsWith("wheel:", StringComparison.Ordinal))
-                    {
-                        Assert.That(repeatCanvas.Overlaps(rect), Is.False,
-                            $"Repeat button {repeatCanvas} must not overlap native control {id} ({rect}) at area={area}, touch={touch}.");
-                    }
-                }
-
-                for (int cardIndex = 0; cardIndex < 2; cardIndex++)
-                {
-                    Rect card = viewport.StateCard(cardIndex, 2);
-                    Assert.That(repeatCanvas.Overlaps(card), Is.False,
-                        $"Repeat button {repeatCanvas} must not overlap portrait card {cardIndex} ({card}).");
-                }
-
-                if (captureSuffix == "repeat-touch-800x600")
-                {
-                    Color32[] repeatPixels = canvas.ReadPixels(repeatViewport);
-                    if (repeatPixels.Length > 0)
-                    {
-                        int blueCyanPixels = repeatPixels.Count(px => px.b > px.r + 24 && px.b >= 110);
-                        Assert.That(blueCyanPixels / (double)repeatPixels.Length, Is.GreaterThan(0.25),
-                            "Rendered Repeat button pixels must reflect the native cyan/blue artwork rather than a flat gray Unity box.");
-                    }
-                }
-
-                if (captureSuffix != null)
-                    canvas.Capture("F17", captureSuffix);
+                Rect portrait = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
+                Rect card = viewport.StateCard(0, 2);
+                Assert.That(portrait.xMin, Is.GreaterThanOrEqualTo(card.xMin));
+                Assert.That(portrait.xMax, Is.LessThanOrEqualTo(card.xMax));
+                Assert.That(portrait.center.y, Is.InRange(card.yMin, card.yMax));
+                Assert.That(portrait.Overlaps(viewport.StateCard(1, 2)), Is.False);
+                AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, ally1Id);
+                Assert.That(HitControls(canvas.View).Any(control => control.Rect == new Rect(38f, 280f, 96f, 30f)), Is.False,
+                    "The removed separate Repeat button must not retain a hit region.");
+                canvas.Capture("F17", $"repeat-portrait-{(touch ? "touch" : "desktop")}-{area.width:0}x{area.height:0}");
             }
-
-            // 1b. Verify distinct native visual states for hover, focus, pressed, and disabled without submitting.
-            canvas.Area = new Rect(40, 70, 800, 600);
-            canvas.SafeInsets = new Vector4(13, 9, 17, 11);
-            canvas.Touch = true;
-            canvas.DrawWorld = false;
-            canvas.Paint();
-            var stateViewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
-            Rect stateRepeatRect = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
-            Vector2 stateRepeatPoint = stateViewport.ToViewport(stateRepeatRect.center);
-
-            canvas.SendEvent(new Event { type = EventType.Layout, mousePosition = stateRepeatPoint });
-            canvas.SendEvent(new Event { type = EventType.Repaint, mousePosition = stateRepeatPoint });
-            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Hover));
-            Texture2D hoverRepeatTexture = canvas.View.LastRepeatButtonTexture;
-            Assert.That(hoverRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture));
-
-            canvas.View.TakeNavigationInput(editor.Battle);
-            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.True);
-            canvas.Paint();
-            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Focused));
-            Texture2D focusedRepeatTexture = canvas.View.LastRepeatButtonTexture;
-            Assert.That(focusedRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture).And.Not.SameAs(hoverRepeatTexture));
-
-            int inputsBeforeStateProbe = editor.Battle.RecordedInputCount;
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 99, stateRepeatPoint), Is.True);
-            canvas.Paint();
-            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Pressed));
-            Texture2D pressedRepeatTexture = canvas.View.LastRepeatButtonTexture;
-            Assert.That(pressedRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture).And.Not.SameAs(hoverRepeatTexture).And.Not.SameAs(focusedRepeatTexture));
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerCancel, 99, stateRepeatPoint), Is.True);
-            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeStateProbe));
-
-            canvas.Enabled = false;
-            canvas.Paint();
-            Assert.That(canvas.View.LastRepeatButtonState, Is.EqualTo(BattleHudView.RepeatButtonVisualState.Disabled));
-            Texture2D disabledRepeatTexture = canvas.View.LastRepeatButtonTexture;
-            Assert.That(disabledRepeatTexture, Is.Not.Null.And.Not.SameAs(normalRepeatTexture));
-            canvas.Enabled = true;
-            canvas.Paint();
-            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.True);
-            canvas.Touch = false;
-            canvas.Paint();
-            Assert.That(canvas.View.Presenter.FocusItems().Any(item => item.Id == "repeat"), Is.False);
-            Assert.That(canvas.View.Presenter.FocusedId, Is.Not.EqualTo("repeat"));
-            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.False);
-            canvas.Touch = true;
 
             // 2. Visibility gating: hidden on unrelated pages, automatic battle, and enemy turn.
             canvas.Area = new Rect(40, 70, 800, 600);
             canvas.SafeInsets = new Vector4(13, 9, 17, 11);
             canvas.Touch = true;
             canvas.DrawWorld = false;
+
+            canvas.Paint();
+            var focusViewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            Rect focusPortrait = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
+            Rect focusPixels = new(focusViewport.ToViewport(focusPortrait.position), focusPortrait.size * focusViewport.Scale);
+            Color32[] unfocusedPortrait = canvas.ReadPixels(focusPixels);
+            canvas.View.TakeNavigationInput(editor.Battle);
+            Assert.That(canvas.View.Presenter.SetFocus("repeat"), Is.True);
+            canvas.Paint();
+            Assert.That(canvas.View.NavigationFocusedControl, Is.EqualTo("repeat"));
+            Color32[] focusedPortrait = canvas.ReadPixels(focusPixels);
+            Assert.That(unfocusedPortrait.Length, Is.GreaterThan(0), "The unfocused portrait must produce captured pixels.");
+            Assert.That(focusedPortrait.Length, Is.EqualTo(unfocusedPortrait.Length), "Both focus states must capture the same portrait area.");
+            Assert.That(unfocusedPortrait.Zip(focusedPortrait, (before, after) => before.Equals(after)).Count(equal => !equal),
+                Is.GreaterThan(20), "Navigation focus on the portrait must visibly tint and pulse its native artwork.");
+            canvas.Capture("F17", "repeat-portrait-navigation-focus");
 
             foreach (Battle.Presentation.BattleHudPage page in new[]
             {
@@ -1081,6 +998,23 @@ namespace Pal3.BattleEditor.Tests
             Rect repeatRect = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
             Vector2 repeatPoint = standardViewport.ToViewport(repeatRect.center);
 
+            int inputsBeforePortraitGuards = editor.Battle.RecordedInputCount;
+            Rect otherCard = standardViewport.StateCard(1, 2);
+            Vector2 otherPortrait = standardViewport.ToViewport(new Vector2(otherCard.x + 65, otherCard.y + 45));
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 96, otherPortrait);
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 96, otherPortrait);
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforePortraitGuards),
+                "Tapping another party member must not repeat the active actor's action.");
+            Vector2 vitals = standardViewport.ToViewport(new Vector2(repeatRect.xMax + 2, repeatRect.center.y));
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 97, vitals);
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 97, vitals);
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforePortraitGuards),
+                "The portrait shortcut must not expand into the nearby status bars.");
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 98, repeatPoint), Is.True);
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 98, otherPortrait);
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforePortraitGuards),
+                "Releasing away from the current actor portrait must cancel the repeat tap.");
+
             int inputsBeforeFallback = editor.Battle.RecordedInputCount;
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 101, repeatPoint), Is.True);
             Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeFallback),
@@ -1122,11 +1056,35 @@ namespace Pal3.BattleEditor.Tests
             AdvanceUntilWaiting(ally1Id);
             canvas.Touch = false;
             canvas.Paint();
-            Assert.That(HitControls(canvas.View).Any(control => control.Id == "repeat"), Is.False);
+            Assert.That(HitControls(canvas.View).Any(control => control.Id == "repeat"), Is.True);
             canvas.View.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
             BattleInput gamepadRepeatCommand = editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.Command);
             Assert.That((gamepadRepeatCommand.Actor, gamepadRepeatCommand.Action),
                 Is.EqualTo((touchRepeatCommand.Actor, touchRepeatCommand.Action)));
+            // A desktop hover is only a pointer preview: Confirm must keep the chosen command.
+            AdvanceUntilWaiting(ally1Id);
+            canvas.Touch = false;
+            canvas.Paint();
+            repeatRect = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
+            repeatPoint = standardViewport.ToViewport(repeatRect.center);
+            Assert.That(canvas.View.Presenter.SetFocus("attack"), Is.True);
+            int inputsBeforeHover = editor.Battle.RecordedInputCount;
+            canvas.View.SendMouseHover(repeatPoint);
+            Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo("attack"));
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeHover));
+            Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets),
+                "Confirm after merely hovering the portrait must choose Attack targets, not repeat Defend.");
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeHover));
+            canvas.View.Presenter.Back();
+            canvas.Paint();
+            canvas.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = repeatPoint });
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsBeforeHover));
+            canvas.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = repeatPoint });
+            Assert.That(editor.Battle.RecordedInputCount, Is.GreaterThan(inputsBeforeHover),
+                "A real mouse click on the same portrait must still submit Repeat.");
+            Assert.That(editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.AiRepeat).Actor, Is.EqualTo(ally1Id));
+            Assert.That(editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.Command).Action, Is.EqualTo(BattleAction.Defend));
             canvas.Touch = true;
 
             // 6. Controller switch between PointerDown and PointerUp cannot submit stale or new actor action.
@@ -1154,7 +1112,10 @@ namespace Pal3.BattleEditor.Tests
                 "Releasing a pointer pressed before a controller switch must not submit for either the stale or new actor.");
             Assert.That(editor.Battle.WaitingActor, Is.EqualTo(switchAlly2));
 
-            // 7. Disabled GUI, missing input focus, and foreign GUIUtility.hotControl deny submission.
+            // 7. Probe the new controller's live portrait, not the previous actor's old hit area.
+            repeatRect = HitControls(canvas.View).Single(control => control.Id == "repeat").Rect;
+            repeatPoint = standardViewport.ToViewport(repeatRect.center);
+            Assert.That(repeatRect.Overlaps(standardViewport.StateCard(1, 2)), Is.True);
             canvas.Enabled = false;
             canvas.Paint();
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 202, repeatPoint), Is.False);
@@ -1176,6 +1137,13 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputsAfterSwitch),
                 "Foreign GUI hotControl ownership must deny GUI mouse submission on Repeat.");
             canvas.ForeignHotControl = 0;
+            canvas.Paint();
+            canvas.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = repeatPoint });
+            canvas.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = repeatPoint });
+            Assert.That(editor.Battle.RecordedInputCount, Is.GreaterThan(inputsAfterSwitch),
+                "Without the foreign GUI owner, the exact same new-controller portrait coordinates must submit.");
+            Assert.That(editor.Battle.Inputs.Last(input => input.Kind == BattleInputKind.AiRepeat).Actor, Is.EqualTo(switchAlly2));
+            AdvanceUntilWaiting(switchAlly2);
 
             // 8. Resized wide viewport with phone safe-area insets remains visible and hittable.
             canvas.Area = new Rect(30, 60, 1260, 450);

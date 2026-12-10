@@ -140,7 +140,8 @@ namespace Pal3.BattleEditor
                     bool sprite = _spriteHitRegions.TryGetValue(control, out SpriteHitRegion region);
                     if (sprite ? region.Contains(point) : control.Rect.Contains(point))
                         return control.Id;
-                    if (!expanded)
+                    // Repeating is a portrait tap; touch padding must not cover the adjacent vitals.
+                    if (!expanded || control.Id == "repeat")
                         continue;
                     float distance = sprite ? region.DistanceSquared(point, padding) : RectangleDistanceSquared(control.Rect, point);
                     if (distance <= nearest && (id == null || distance < nearest))
@@ -309,7 +310,9 @@ namespace Pal3.BattleEditor
             if (phase == BattleHudIntentKind.PointerMove && !_presenter.CapturedPointerId.HasValue)
             {
                 bool inspected = _presenter.InspectAbilityRow(id);
-                bool focused = id != null && _presenter.SetFocus(id);
+                // A portrait hover must not change the command that Confirm will submit.
+                // Clicking the portrait and explicit navigation still own their normal focus paths.
+                bool focused = id != null && id != "repeat" && _presenter.SetFocus(id);
                 if (inspected)
                     _changed?.Invoke();
                 else if (focused)
