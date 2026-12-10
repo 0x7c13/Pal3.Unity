@@ -179,6 +179,9 @@ namespace Pal3.BattleEditor.Tests
             }
             finally
             {
+                // Audio dependency resolution may lazily remount music while
+                // the missing basedata dependency still fails as expected.
+                archives.Clear();
                 foreach (DictionaryEntry archive in mounted)
                     archives.Add(archive.Key, archive.Value);
             }
