@@ -539,6 +539,20 @@ namespace Pal3.Game.State
             }
         }
 
+        internal static GameSaveSnapshot ReadImportedSnapshot(byte[] bytes, Func<GameSaveSnapshot, bool> validate)
+        {
+            if (bytes == null || bytes.Length > MaximumFileBytes)
+                return null;
+            try
+            {
+                return ReadValidated(DecodePayload(bytes), validate, out _);
+            }
+            catch (Exception exception) when (exception is NullReferenceException or ArgumentException)
+            {
+                return null;
+            }
+        }
+
         private static string DecodePayload(byte[] bytes)
         {
             int headerLength = HeaderPrefix.Length + HashLength + 1;

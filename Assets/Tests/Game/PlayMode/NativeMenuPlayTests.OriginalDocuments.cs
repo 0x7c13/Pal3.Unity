@@ -75,6 +75,41 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSharedSaveRestoresChangedProgressAndRetainsEmbeddedScreenshot()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string[] pair = fixture.Stage(OriginalDocumentsArc, OriginalDocumentsImage);
+            var request = fixture.Queue(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsPressFiles(fixture);
+            request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, pair);
+            yield return OriginalDocumentsImported(fixture, request, 1, File.ReadAllBytes(pair[1]));
+            var saves = Get<SaveManager>();
+            var inventory = Get<InventoryManager>();
+            inventory.Execute(new InventoryAddMoneyCommand(17));
+            Assert.That(saves.SaveGameStateToSlot(2), Is.True);
+            var store = new SaveSlotStore(Path.Combine(Application.persistentDataPath, "Saves"));
+            string shared = Path.Combine(Path.GetDirectoryName(pair[0]), "friend.save");
+            File.Copy(store.GetSlotPath(2), shared);
+            byte[] embeddedImage = store.Read(2, _ => true).Snapshot.Screenshot;
+            Assert.That(saves.TryDeleteSlot(2, saves.GetSlotCardData(2).Revision, out _), Is.True);
+            inventory.Execute(new InventoryAddMoneyCommand(23));
+            Assert.That(saves.TryImportOriginalSave(shared, () => { }), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "shared remake save restore");
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(OriginalDocumentsMoney + 17));
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(2));
+            Assert.That(saves.GetSlotCardData(2).Screenshot, Is.EqualTo(embeddedImage));
+            Assert.That(saves.TryImportOriginalSave(shared, () => { }), Is.True);
+            Assert.That(fixture.ManualSlots().Length, Is.EqualTo(2));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsSourceChoicesRetainSandboxPickerAndCancelRestoresTheirActualPage()
         {
 #if PAL3A
@@ -319,6 +354,14 @@ namespace Pal3.Game.Tests
             request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, paths);
             yield return OriginalDocumentsImported(fixture, request, 1, null);
             var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Save);
+            Assert.That(View().Title, Is.EqualTo("存储进度"));
+            Call(menu, "ShowOriginalSavePicker");
+            yield return null;
+            yield return Activate(ButtonFor("游戏目录"), "mouse");
+            yield return OriginalDocumentsChooseSandbox(paths[0]);
+            Assert.That(View().Title, Is.EqualTo("存储进度"), "Source dialog must retain the original save mode after a duplicate import.");
             yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
             yield return Activate(ButtonFor("游戏目录"), "mouse");
             Assert.That(FileBrowser.IsOpen, Is.True);
@@ -429,6 +472,63 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSandboxSharedCompletionRefreshesTheVisible98Row()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string original = fixture.Stage("others/游戏存档/PAL3A/save/pal3a98.arc").Single();
+            var saves = Get<SaveManager>();
+            var source = new SaveSlotStore(Path.Combine(Path.GetDirectoryName(original), "shared"));
+            var record = saves.ParseOriginalCompletion(File.ReadAllBytes(original));
+            Assert.That(source.WriteOriginalCompletion(record, _ => true, source.ReadPreview(98, _ => true).Revision), Is.True);
+            fixture.SetFactory(null);
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            typeof(MainMenu).GetField("_nativeSaveGroup", Members).SetValue(menu, 9);
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            Transform before = View().Content.GetComponentsInChildren<Transform>(true).Single(item => item.name == "SaveSlot_98");
+            Call(menu, "ShowOriginalSavePicker");
+            yield return OriginalDocumentsChooseSandbox(source.GetSlotPath(98));
+            Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.True);
+            Assert.That(View().Title, Is.EqualTo("读取进度"));
+            Transform after = View().Content.GetComponentsInChildren<Transform>(true).Single(item => item.name == "SaveSlot_98");
+            Assert.That(ReferenceEquals(before, after), Is.False, "Import must rebuild the displayed slot card.");
+            Assert.That(after.GetComponentsInChildren<TMPro.TextMeshProUGUI>(true).Any(text => text.text.Contains("通关继承")), Is.True);
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSharedCompletionRequiresApprovalBeforeReplacing98()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string original = fixture.Stage("others/游戏存档/PAL3A/save/pal3a98.arc").Single();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var record = saves.ParseOriginalCompletion(File.ReadAllBytes(original));
+            var source = new SaveSlotStore(Path.Combine(Path.GetDirectoryName(original), "shared"));
+            Assert.That(source.WriteOriginalCompletion(record, _ => true, source.ReadPreview(98, _ => true).Revision), Is.True);
+            var old = new OriginalCompletionRecord { Inheritance = new NewGameInheritance { Money = 1 } };
+            Assert.That(slots.WriteOriginalCompletion(old, _ => true, slots.ReadPreview(98, _ => true).Revision), Is.True);
+            byte[] before = File.ReadAllBytes(slots.GetSlotPath(98));
+            var request = fixture.Queue(OriginalDocumentKind.Completion);
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Completion);
+            yield return OriginalDocumentsPressFiles(fixture);
+            request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { source.GetSlotPath(98) });
+            yield return OriginalDocumentsReleased(request);
+            Assert.That(File.ReadAllBytes(slots.GetSlotPath(98)), Is.EqualTo(before));
+            Assert.That(ButtonFor("导入通关档").IsInteractable(), Is.True);
+            yield return Activate(ButtonFor("导入通关档"), "mouse");
+            Assert.That(saves.InspectCompletion(out var inherited, out _, out _), Is.EqualTo(SaveManager.CompletionAvailability.Available));
+            Assert.That(inherited.Money, Is.EqualTo(record.Inheritance.Money));
+            AssertQaAudioMuted();
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsCompletionFilesAppWaitsForReal98ApprovalThenStartsOnlyInheritedFields()
         {
@@ -810,7 +910,7 @@ namespace Pal3.Game.Tests
                         outcome,
                         error: outcome == OriginalDocumentStatus.Failed ? "Controlled failure" : null);
                     yield return OriginalDocumentsReleased(outcomeRequest);
-                    Assert.That(View().Title, Is.EqualTo("导入原版存档"), styleName + " stays on source page after " + outcome);
+                    Assert.That(View().Title, Is.EqualTo("导入存档"), styleName + " stays on source page after " + outcome);
                     Assert.That(indicator.IsShowing, Is.False, styleName + " loading hidden after " + outcome);
                     Assert.That(indicator.gameObject.activeInHierarchy, Is.False, styleName + " loading inactive after " + outcome);
                     Assert.That(OriginalDocumentsCanvas().interactable, Is.True, styleName + " canvas restored after " + outcome);

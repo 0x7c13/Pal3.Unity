@@ -112,7 +112,10 @@ namespace Pal3.Game.State
                 }
 #if PAL3A
                 OriginalCompletionRecord pendingCompletion = null;
-                var completionPreview = ReadCompletionPreview(validate);
+                var completionPreview = ReadCompletionPreview(save => validate(save) || CompletionSnapshotValidator?.Invoke(save) == true);
+                OriginalCompletionRecord existingCompletion = completionPreview.Original;
+                if (existingCompletion == null && completionPreview.Snapshot?.CompletionSave == true)
+                    existingCompletion = new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(completionPreview.Snapshot) };
                 foreach (OriginalCompletionRecord record in completions ?? Array.Empty<OriginalCompletionRecord>())
                 {
                     if (record?.IsValid() != true || CompletionValidator?.Invoke(record) == false)
@@ -120,7 +123,7 @@ namespace Pal3.Game.State
                         result.Error = "通关档校验失败，未导入任何存档。";
                         return result;
                     }
-                    OriginalCompletionRecord knownCompletion = pendingCompletion ?? completionPreview.Original;
+                    OriginalCompletionRecord knownCompletion = pendingCompletion ?? existingCompletion;
                     if (knownCompletion != null && JToken.DeepEquals(JObject.FromObject(knownCompletion), JObject.FromObject(record)))
                     {
                         result.Duplicates++;
@@ -128,7 +131,7 @@ namespace Pal3.Game.State
                     }
                     if (pendingCompletion != null || completionPreview.Revision.Occupied || !completionPreview.Revision.CanVerify)
                     {
-                        result.Error = "98 通关档位已占用或无法核对，未导入任何存档。请先通过“导入原版通关档”确认替换。";
+                        result.Error = "98 通关档位已占用或无法核对，未导入任何存档。请先通过“导入通关档”确认替换。";
                         return result;
                     }
                     pendingCompletion = record;

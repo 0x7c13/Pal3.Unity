@@ -35,6 +35,78 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void SharedSaveRoundTripsThroughSelectionAndBatchWithoutOverwritingExistingSlots()
+        {
+            var source = new SaveSlotStore(Path.Combine(_root, "source"));
+            source.Write(7, new GameSaveSnapshot { City = "m01", Scene = "2", Money = 321 }, IsCurrentVariant);
+            string shared = Path.Combine(_root, "shared.SAVE");
+            File.Copy(source.GetSlotPath(7), shared);
+            var selection = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { shared });
+            Assert.That(selection.Error, Is.Null);
+            var snapshot = SaveSlotStore.ReadImportedSnapshot(selection.Data, IsCurrentVariant);
+            Assert.That(snapshot.Money, Is.EqualTo(321));
+            var target = new SaveSlotStore(Path.Combine(_root, "target"));
+            target.Write(1, new GameSaveSnapshot { City = "m01", Scene = "2", Money = 999 }, IsCurrentVariant);
+            var result = target.ImportOriginalBatch(new[] { snapshot }, IsCurrentVariant);
+            Assert.That(result.Imported, Is.EqualTo(1));
+            Assert.That(target.Read(1, IsCurrentVariant).Snapshot.Money, Is.EqualTo(999));
+            Assert.That(target.Read(2, IsCurrentVariant).Snapshot.Money, Is.EqualTo(321));
+            Assert.That(target.ImportOriginalBatch(new[] { snapshot }, IsCurrentVariant).Duplicates, Is.EqualTo(1));
+            Assert.That(OriginalSaveFolder.Read(_root).Length, Is.EqualTo(4));
+        }
+
+#if PAL3A
+        [Test]
+        public void SharedCompletionSaveUsesProtectedSlot98ForBothSnapshotAndOriginalRecord()
+        {
+            var source = new SaveSlotStore(Path.Combine(_root, "source"));
+            source.Write(98, new GameSaveSnapshot { City = "q01", Scene = "q01", CompletionSave = true, Money = 500 }, IsCurrentVariant);
+            var target = new SaveSlotStore(Path.Combine(_root, "target"))
+            {
+                CompletionSnapshotValidator = save => IsCurrentVariant(save) && save.CompletionSave,
+            };
+            var record = target.ReadImportedCompletion(File.ReadAllBytes(source.GetSlotPath(98)));
+            Assert.That(record.Inheritance.Money, Is.EqualTo(500));
+            var result = target.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), IsCurrentVariant, new[] { record });
+            Assert.That(result.ImportedCompletion, Is.True);
+            byte[] published = File.ReadAllBytes(target.GetSlotPath(98));
+            Assert.That(target.ReadImportedCompletion(published).Inheritance.Money, Is.EqualTo(500));
+            Assert.That(target.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), IsCurrentVariant, new[] { record }).Duplicates, Is.EqualTo(1));
+            record.Inheritance.Money++;
+            Assert.That(target.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), IsCurrentVariant, new[] { record }).Error, Is.Not.Null);
+            Assert.That(File.ReadAllBytes(target.GetSlotPath(98)), Is.EqualTo(published));
+            Assert.That(target.GetVisibleSlotPath(1), Is.Null);
+            var own = new SaveSlotStore(Path.Combine(_root, "own"));
+            own.Write(98, new GameSaveSnapshot { City = "q01", Scene = "q01", CompletionSave = true, Money = 500 }, IsCurrentVariant);
+            byte[] ownBytes = File.ReadAllBytes(own.GetSlotPath(98));
+            record.Inheritance.Money = 500;
+            Assert.That(own.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), IsCurrentVariant, new[] { record }).Duplicates, Is.EqualTo(1));
+            Assert.That(File.ReadAllBytes(own.GetSlotPath(98)), Is.EqualTo(ownBytes));
+        }
+#endif
+
+        [Test]
+        public void SharedSaveRejectsCorruptionForeignGameFutureVersionAndInvalidState()
+        {
+            var source = new SaveSlotStore(_root);
+            source.Write(1, new GameSaveSnapshot { City = "m01", Scene = "2", Money = 1 }, IsCurrentVariant);
+            byte[] bytes = File.ReadAllBytes(source.GetSlotPath(1));
+            Assert.That(SaveSlotStore.ReadImportedSnapshot(bytes, _ => false), Is.Null);
+            bytes[^1] ^= 1;
+            Assert.That(SaveSlotStore.ReadImportedSnapshot(bytes, IsCurrentVariant), Is.Null);
+            foreach (string payload in new[]
+            {
+                "{\"Version\":" + (GameSaveSnapshot.CurrentVersion + 1) + "}",
+                "{\"Version\":" + GameSaveSnapshot.CurrentVersion + ",\"Game\":\"FOREIGN\"}",
+            })
+            {
+                using var sha = SHA256.Create();
+                string hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(payload))).Replace("-", string.Empty);
+                Assert.That(SaveSlotStore.ReadImportedSnapshot(Encoding.UTF8.GetBytes("PAL3SAVE " + hash + "\n" + payload), IsCurrentVariant), Is.Null);
+            }
+        }
+
+        [Test]
         public void NewProcessCanReadStructuredStateAndRecoverLastGoodBackup()
         {
             var store = new SaveSlotStore(_root);

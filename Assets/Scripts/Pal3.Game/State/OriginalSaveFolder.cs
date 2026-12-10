@@ -49,7 +49,7 @@ namespace Pal3.Game.State
                 });
             }
             if (archives.Count == 0)
-                throw new InvalidDataException("所选文件夹中没有 .arc 存档。");
+                throw new InvalidDataException("所选文件夹中没有 .arc 或 .save 存档。");
             return archives.ToArray();
         }
 
@@ -77,7 +77,8 @@ namespace Pal3.Game.State
                     foreach (string child in Enumerate(path))
                         yield return child;
                 }
-                else if (string.Equals(Path.GetExtension(path), ".arc", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(Path.GetExtension(path), ".arc", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetExtension(path), ".save", StringComparison.OrdinalIgnoreCase))
                     yield return path;
             }
         }

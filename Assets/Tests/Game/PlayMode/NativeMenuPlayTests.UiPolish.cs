@@ -1200,7 +1200,7 @@ namespace Pal3.Game.Tests
             string musicBarName = "MusicBar";
             string[] uniformRowLabels = expectSaveMode
                 ? new[] { "上一组", "下一组", "设置", "返回" }
-                : new[] { "上一组", "下一组", "导入原版存档", "设置", "返回" };
+                : new[] { "上一组", "下一组", "导入存档", "设置", "返回" };
 #elif PAL3A
             // Steering v6 Decision 1: rational calibrated 4 unclipped native-height rows (4 x 89 = 356).
             Assert.That(viewportHeight, Is.EqualTo(4f * rowHeight).Within(1f),
@@ -1209,7 +1209,7 @@ namespace Pal3.Game.Tests
             string musicBarName = "musicbar";
             string[] uniformRowLabels = expectSaveMode
                 ? new[] { "设置", "返回" }
-                : new[] { "导入原版", "设置", "返回" };
+                : new[] { "导入存档", "设置", "返回" };
 #endif
 
             Image rightFrame = content.GetComponentsInChildren<Image>(true)

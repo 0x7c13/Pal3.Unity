@@ -188,7 +188,7 @@ namespace Pal3.Game.Dev
         {
             string title = kind switch
             {
-                OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder => "导入原版存档",
+                OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder => "导入存档",
                 OriginalDocumentKind.Unlocks => "导入解锁记录",
                 OriginalDocumentKind.Completion => "导入通关存档",
                 _ => throw new ArgumentOutOfRangeException(nameof(kind)),
@@ -203,7 +203,7 @@ namespace Pal3.Game.Dev
             {
                 if (kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder)
                 {
-                    NativeDialogBody("可选单个或多个 .arc（可带配套 JPG），或选择存档文件夹（包含子文件夹）。\n重复存档会跳过，槽位不足会提示。\n支持本机与云盘，读取时可返回取消。",
+                    NativeDialogBody("可选单个或多个 .arc / .save（可带配套 JPG），或选择存档文件夹（包含子文件夹）。\n重复存档会跳过，槽位不足会提示。\n支持本机与云盘，读取时可返回取消。",
                         OriginalImportBodyRect, 21);
                     preferred = NativeButton("选择文件", OriginalImportLeftButtonRect,
                         () => Pal3.Instance.StartCoroutine(PickOriginalExternalDocuments(OriginalDocumentKind.Save)));
@@ -214,7 +214,7 @@ namespace Pal3.Game.Dev
                 else
                 {
                     string selectionHint = kind == OriginalDocumentKind.Completion
-                        ? "请选择外传通关存档 pal3a98.arc。"
+                        ? "请选择外传通关存档 .arc 或 .save。"
                         : "请选择原版 .reg 或 registry.txt。";
                     NativeDialogBody($"选择系统文件。\n支持从本机存储或云盘提供方选择。\n{selectionHint}\n读取过程中可点“返回”取消。",
                         OriginalImportBodyRect, 21);
@@ -226,8 +226,8 @@ namespace Pal3.Game.Dev
             else
             {
                 string selectionHint = kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder
-                    ? "可选择一个 .arc 或文件夹（包含子文件夹），重复存档会跳过。"
-                    : kind == OriginalDocumentKind.Completion ? "请选择外传通关存档 pal3a98.arc。" : "请选择原版 .reg 或 registry.txt。";
+                    ? "可选择一个 .arc / .save 或文件夹（包含子文件夹），重复存档会跳过。"
+                    : kind == OriginalDocumentKind.Completion ? "请选择外传通关存档 .arc 或 .save。" : "请选择原版 .reg 或 registry.txt。";
                 NativeDialogBody($"选择文件来源。\n“文件 App”可浏览 iCloud Drive 和其他文件提供方；“游戏目录”可浏览已拷入游戏的文件。\n{selectionHint}\n读取过程中可点“返回”取消。",
                     OriginalImportBodyRect, 21);
                 preferred = NativeButton("文件 App", OriginalImportLeftButtonRect,
@@ -262,15 +262,15 @@ namespace Pal3.Game.Dev
             OriginalDocumentKind.SaveFolder => "正在等待选择或读取存档文件夹……",
             OriginalDocumentKind.Completion => "正在等待选择或读取通关存档……",
             OriginalDocumentKind.Unlocks => "正在等待选择或读取解锁记录……",
-            _ => "正在等待选择或读取原版存档……",
+            _ => "正在等待选择或读取存档……",
         };
 
         private static string GetOriginalReadingStatus(OriginalDocumentKind kind) => kind switch
         {
             OriginalDocumentKind.SaveFolder => "正在读取并导入存档文件夹……",
-            OriginalDocumentKind.Completion => "正在读取原版通关存档……",
+            OriginalDocumentKind.Completion => "正在读取通关存档……",
             OriginalDocumentKind.Unlocks => "正在读取原版解锁记录……",
-            _ => "正在读取并导入原版存档……",
+            _ => "正在读取并导入存档……",
         };
 
         private IEnumerator PickOriginalExternalDocuments(OriginalDocumentKind kind)
@@ -463,8 +463,8 @@ namespace Pal3.Game.Dev
         private static void ReportOriginalDocumentFailure(OriginalDocumentKind kind) =>
             Pal3.Instance.Execute(new UIDisplayNoteCommand(kind switch
             {
-                OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder => "读取失败，请选择当前作品的原版 .arc 存档，可同时选择配套 JPG。",
-                OriginalDocumentKind.Completion => "导入失败，请选择外传原版通关存档。原有记录已保留。",
+                OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder => "读取失败，请选择当前作品的 .arc 或 .save 存档，可同时选择配套 JPG。",
+                OriginalDocumentKind.Completion => "导入失败，请选择外传 .arc 或 .save 通关存档。原有记录已保留。",
                 _ => "导入失败，请选择当前作品的原版解锁记录。原有记录已保留。",
             }));
     }

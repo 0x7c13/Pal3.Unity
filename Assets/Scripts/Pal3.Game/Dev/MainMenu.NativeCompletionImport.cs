@@ -43,7 +43,7 @@ namespace Pal3.Game.Dev
                         _nativeSelectedSaveSlot = SaveManager.CompletionSaveSlotIndex;
                         _nativeSaveGroup = SaveManager.CompletionSaveSlotIndex / SaveSlotsPerGroup;
                         ReturnFromCompletionImport();
-                        Pal3.Instance.Execute(new UIDisplayNoteCommand("原版通关档已导入，可开始新的故事并选择继承。"));
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand("通关档已导入，可开始新的故事并选择继承。"));
                         return;
                     }
                 }
