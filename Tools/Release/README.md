@@ -18,11 +18,11 @@
 
 | Secret | 内容 |
 | --- | --- |
-| `UNITY_LICENSE`、`UNITY_EMAIL`、`UNITY_PASSWORD` | 沿用 PR 构建的 Unity 凭据。原生 Windows ARM64 构建通过账户激活 Unity Personal seat。 |
+| `UNITY_EMAIL`、`UNITY_PASSWORD` | GitHub runner 直接用现有 Unity 账号激活 Unity Personal seat。 |
 | `ANDROID_KEYSTORE_BASE64` | 已分发版本使用的 `pal3-distribution` JKS |
 | `ANDROID_STORE_PASSWORD`、`ANDROID_KEY_PASSWORD` | JKS 和别名的密码 |
-| `APPLE_ASC_KEY_BASE64`、`APPLE_ASC_KEY_ID`、`APPLE_ASC_ISSUER_ID` | 既有 Apple 团队 `4997CKN8MT` 的 App Store Connect 团队 API Key、Key ID 和 Issuer ID。密钥需能访问 Developer ID 云签名与 Apple 公证服务。 |
-| `MACOS_DEVELOPMENT_P12_BASE64`、`MACOS_DEVELOPMENT_P12_PASSWORD` | 本地签署 Xcode 归档用的现有 Apple Development 身份及导出密码。正式签名由 Apple 的既有 Developer ID 云证书完成。 |
+| `APPLE_ASC_KEY_BASE64`、`APPLE_ASC_KEY_ID`、`APPLE_ASC_ISSUER_ID` | 既有 Apple 团队 `4997CKN8MT` 的 App Store Connect 团队 API Key、Key ID 和 Issuer ID。密钥用于 Apple 公证服务。 |
+| `MACOS_DEVELOPER_ID_P12_BASE64`、`MACOS_DEVELOPER_ID_P12_PASSWORD` | 原团队 `4997CKN8MT` 签发的 Developer ID Application 证书、私钥与中间证书的 PKCS#12，以及对应导出密码。工作流核对证书 SHA-256、团队和应用标识。 |
 
 在首次试跑中，检查两个 macOS 包通过 Developer ID、公证票据和 Gatekeeper 校验，并用两个 Android ZIP 覆盖更新旧版。Android `versionCode` 为 `主版本 × 100000 + 次版本 × 1000 + 补丁版本`，例如 `0.83` 对应既有 `83000`，`0.84.1` 对应 `84001`。发布时用递增版本号。
 

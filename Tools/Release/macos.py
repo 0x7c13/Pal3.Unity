@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -14,6 +14,7 @@ from package import check_content, command, require, secret_file
 
 TEAM = "4997CKN8MT"
 DEVELOPER_ID = f"Developer ID Application: JIAQI LIU ({TEAM})"
+DEVELOPER_ID_SHA256 = "4e5b90c26e8f9640e543417bcdfda8e8a63594481f053c84edb3ed0535c2d6db"
 ARCHITECTURES = {"arm64", "x86_64"}
 MACHO_SIGNATURES = {bytes.fromhex(magic) for magic in
                     ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf", "bebafeca", "bfbafeca")}
@@ -23,34 +24,43 @@ def write_plist(path, value):
     path.write_bytes(plistlib.dumps(value))
 
 
+def macho_files(app):
+    for path in app.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as binary:
+                if binary.read(4) in MACHO_SIGNATURES:
+                    yield path
+
+
+def verify_signature(app, game):
+    # Both v0.83 apps accept an Apple Developer ID Application certificate for this team and bundle ID.
+    requirement = (f'anchor apple generic and identifier "com.Jackil.{game}" and '
+                   'certificate 1[field.1.2.840.113635.100.6.2.6] exists and '
+                   'certificate leaf[field.1.2.840.113635.100.6.1.13] exists and '
+                   f'certificate leaf[subject.OU] = "{TEAM}"')
+    command("codesign", "--verify", "--deep", "--strict", f"-R={requirement}", app)
+    signature = subprocess.check_output(["codesign", "-dv", "--verbose=4", app], stderr=subprocess.STDOUT, text=True)
+    require(f"Authority={DEVELOPER_ID}" in signature.splitlines() and
+            f"TeamIdentifier={TEAM}" in signature.splitlines(), "Unexpected Developer ID signing identity.")
+
+
 def verify_app(app, game, version):
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == f"com.Jackil.{game}" and
             info["CFBundleShortVersionString"] == version and info["CFBundleVersion"] == version,
             "macOS app identity or version mismatch.")
-    command("codesign", "--verify", "--deep", "--strict", app)
-    signature = subprocess.check_output(["codesign", "-dv", "--verbose=4", app], stderr=subprocess.STDOUT, text=True)
-    require(f"Authority={DEVELOPER_ID}" in signature.splitlines() and
-            f"TeamIdentifier={TEAM}" in signature.splitlines(), "Unexpected Developer ID signing identity.")
+    verify_signature(app, game)
     command("xcrun", "stapler", "validate", app)
     command("spctl", "--assess", "--type", "execute", "--verbose=2", app)
     executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
     require(executable.is_file(), "Missing macOS executable.")
-    for path in app.rglob("*"):
-        if path.is_file():
-            with path.open("rb") as binary:
-                magic = binary.read(4)
-            if path == executable or magic in MACHO_SIGNATURES:
-                architectures = command("lipo", "-archs", path, capture=True).decode().split()
-                require(set(architectures) == ARCHITECTURES, f"Not Universal: {path}")
+    for path in sorted({executable, *macho_files(app)}):
+        architectures = command("lipo", "-archs", path, capture=True).decode().split()
+        require(set(architectures) == ARCHITECTURES, f"Not Universal: {path}")
 
 
-def notarize(source, work, game):
-    for secret in ("APPLE_ASC_KEY_ID", "APPLE_ASC_ISSUER_ID", "MACOS_DEVELOPMENT_P12_PASSWORD"):
-        require(os.getenv(secret), f"Missing GitHub Actions secret: {secret}")
-    key = secret_file(work, "AuthKey.p8", "APPLE_ASC_KEY_BASE64")
-    auth = (os.environ["APPLE_ASC_KEY_ID"], os.environ["APPLE_ASC_ISSUER_ID"])
-    certificate = secret_file(work, "development.p12", "MACOS_DEVELOPMENT_P12_BASE64")
+def sign_app(source, work, game):
+    certificate = secret_file(work, "developer-id.p12", "MACOS_DEVELOPER_ID_P12_BASE64")
     keychain = work / "signing.keychain-db"
     password = secrets.token_hex(32)
     search_list = shlex.split(command("security", "list-keychains", "-d", "user", capture=True).decode())
@@ -60,48 +70,48 @@ def notarize(source, work, game):
         command("security", "unlock-keychain", "-p", password, keychain)
         command("security", "list-keychains", "-d", "user", "-s", keychain, *search_list)
         command("security", "import", certificate, "-k", keychain,
-                "-P", os.environ["MACOS_DEVELOPMENT_P12_PASSWORD"], "-T", "/usr/bin/codesign")
-        command("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", password, keychain)
+                "-P", os.environ["MACOS_DEVELOPER_ID_P12_PASSWORD"], "-T", "/usr/bin/codesign")
+        command("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", password,
+                keychain, capture=True)
+        pem = command("security", "find-certificate", "-c", DEVELOPER_ID, "-p", keychain, capture=True)
+        leaf = subprocess.run(["openssl", "x509", "-outform", "DER"], input=pem,
+                              stdout=subprocess.PIPE, check=True).stdout
+        require(hashlib.sha256(leaf).hexdigest() == DEVELOPER_ID_SHA256, "Unexpected Developer ID certificate fingerprint.")
+        identity = hashlib.sha1(leaf).hexdigest().upper()
         identities = command("security", "find-identity", "-v", "-p", "codesigning", keychain, capture=True).decode()
-        development = re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40}) "(Apple Development: [^"]+)"$', identities, re.M)
-        require(len(development) == 1, "The archive requires one valid Apple Development signing identity.")
-        identity, identity_name = development[0]
+        require(re.search(rf'^\s*\d+\)\s+{identity} "{re.escape(DEVELOPER_ID)}"$', identities, re.M),
+                "The Developer ID keychain identity is missing or untrusted.")
 
-        archive = work / f"{game}.xcarchive"
-        app = archive / "Products/Applications" / source.name
-        app.parent.mkdir(parents=True)
+        app = work / source.name
         command("ditto", source, app)
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        require(info["CFBundleIdentifier"] == f"com.Jackil.{game}", "Unexpected bundle identifier before signing.")
+        executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
         entitlement_path = work / "entitlements.plist"
         write_plist(entitlement_path, {f"com.apple.security.cs.{flag}": True for flag in
                                       ("allow-jit", "allow-unsigned-executable-memory", "disable-library-validation")})
-        command("codesign", "--force", "--deep", "--options", "runtime", "--entitlements", entitlement_path,
-                "--keychain", keychain, "--sign", identity, app)
-
-        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-        write_plist(archive / "Info.plist", {
-            "ArchiveVersion": 2,
-            "CreationDate": datetime.now(timezone.utc).replace(tzinfo=None),
-            "Name": game,
-            "SchemeName": game,
-            "ApplicationProperties": {
-                "ApplicationPath": f"Applications/{app.name}", "Architectures": sorted(ARCHITECTURES),
-                "CFBundleIdentifier": info["CFBundleIdentifier"], "CFBundleVersion": info["CFBundleVersion"],
-                "CFBundleShortVersionString": info["CFBundleShortVersionString"],
-                "SigningIdentity": identity_name, "Team": TEAM,
-            },
-        })
-        options = work / "export.plist"
-        write_plist(options, {"method": "developer-id", "destination": "export", "teamID": TEAM,
-                              "signingStyle": "automatic"})
-        exported = work / "exported"
-        command("xcodebuild", "-exportArchive", "-archivePath", archive, "-exportPath", exported,
-                "-exportOptionsPlist", options, "-allowProvisioningUpdates", "-authenticationKeyPath", key,
-                "-authenticationKeyID", auth[0], "-authenticationKeyIssuerID", auth[1])
+        sign = ("codesign", "--force", "--timestamp", "--options", "runtime", "--keychain", keychain, "--sign", identity)
+        for binary in sorted(macho_files(app)):
+            if binary != executable:
+                command(*sign, binary)
+        bundles = (path for path in app.rglob("*") if path.is_dir() and not path.is_symlink() and
+                   path.suffix in {".app", ".bundle", ".framework", ".xpc"})
+        for bundle in sorted(bundles, key=lambda path: len(path.parts), reverse=True):
+            command(*sign, bundle)
+        command(*sign, "--entitlements", entitlement_path, app)
+        verify_signature(app, game)
+        return app
     finally:
         command("security", "list-keychains", "-d", "user", "-s", *search_list)
         command("security", "delete-keychain", keychain)
 
-    app = exported / source.name
+
+def notarize(source, work, game):
+    for secret in ("APPLE_ASC_KEY_ID", "APPLE_ASC_ISSUER_ID", "MACOS_DEVELOPER_ID_P12_PASSWORD"):
+        require(os.getenv(secret), f"Missing GitHub Actions secret: {secret}")
+    key = secret_file(work, "AuthKey.p8", "APPLE_ASC_KEY_BASE64")
+    auth = (os.environ["APPLE_ASC_KEY_ID"], os.environ["APPLE_ASC_ISSUER_ID"])
+    app = sign_app(source, work, game)
     submission = work / "submission.zip"
     command("ditto", "-c", "-k", "--keepParent", app, submission)
     result_path = work / "notary.plist"
