@@ -102,7 +102,6 @@ jobs:
         if: matrix.platform.name != 'Windows_arm64'
         uses: game-ci/unity-builder@v6.0.0
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
@@ -140,8 +139,8 @@ jobs:
           APPLE_ASC_KEY_BASE64: ${{ secrets.APPLE_ASC_KEY_BASE64 }}
           APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
           APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
-          MACOS_DEVELOPMENT_P12_BASE64: ${{ secrets.MACOS_DEVELOPMENT_P12_BASE64 }}
-          MACOS_DEVELOPMENT_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPMENT_P12_PASSWORD }}
+          MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
         run: python Tools/Release/package.py package "$GAME" "$PLATFORM" "$VERSION" "build/$TARGET/player"
       - name: Verify and package Windows or Linux
         if: matrix.platform.name != 'Android' && matrix.platform.name != 'macOS_universal'
