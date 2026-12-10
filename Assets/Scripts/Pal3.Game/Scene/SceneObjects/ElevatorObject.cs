@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
     using Actor.Controllers;
+    using Camera;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -18,6 +19,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Services;
+    using GamePlay;
     using State;
 
     using Color = Core.Primitives.Color;
@@ -32,6 +34,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private TilemapTriggerController _triggerController;
 
         private readonly GameStateManager _gameStateManager;
+        private object _cameraOrbitLease;
 
         public ElevatorObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -66,45 +69,77 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            GameBoxRect tileRect = ObjectInfo.TileMapTriggerRect;
-            Vector2Int fromCenterTilePosition = new Vector2Int(
-                (tileRect.Left + tileRect.Right) / 2,
-                (tileRect.Top + tileRect.Bottom) / 2);
-            byte fromNavLayer = ObjectInfo.LayerIndex;
-            int toNavLayer = ObjectInfo.Parameters[0];
+            var camera = ServiceLocator.Instance.Get<CameraManager>();
+            var scenes = ServiceLocator.Instance.Get<SceneManager>();
+            var players = ServiceLocator.Instance.Get<PlayerActorManager>();
+            IGameEntity owner = GetGameEntity();
+            bool IsCurrentOwner() => ctx.CurrentScene != null && IsActivated && !owner.IsNullOrDisposed() &&
+                ReferenceEquals(owner, GetGameEntity()) && ReferenceEquals(ctx.CurrentScene, scenes.GetCurrentScene()) &&
+                !ctx.PlayerActorGameEntity.IsNullOrDisposed() &&
+                ReferenceEquals(ctx.PlayerActorGameEntity, ctx.CurrentScene.GetActorGameEntity(players.GetPlayerActorId()));
+            if (!IsCurrentOwner())
+                yield break;
+            // Native type39 locks movement through ObjLockInput after camera
+            // input is processed. Reuse the existing camera-only cutscene lease.
+            object lease = camera.BeginClimbCameraOrbitLease(IsCurrentOwner);
+            if (lease != null)
+                _cameraOrbitLease = lease;
+            try
+            {
+                yield return PlayerGamePlayManager.RunInteractionAsync(TravelAsync(), () => !IsCurrentOwner());
+            }
+            finally
+            {
+                camera.EndClimbCameraOrbitLease(lease);
+                if (ReferenceEquals(_cameraOrbitLease, lease))
+                    _cameraOrbitLease = null;
+            }
 
-            Tilemap tilemap = ctx.CurrentScene.GetTilemap();
+            IEnumerator TravelAsync()
+            {
+                GameBoxRect tileRect = ObjectInfo.TileMapTriggerRect;
+                Vector2Int fromCenterTilePosition = new Vector2Int(
+                    (tileRect.Left + tileRect.Right) / 2,
+                    (tileRect.Top + tileRect.Bottom) / 2);
+                byte fromNavLayer = ObjectInfo.LayerIndex;
+                int toNavLayer = ObjectInfo.Parameters[0];
 
-            Vector3 fromCenterPosition = tilemap.GetWorldPosition(fromCenterTilePosition, fromNavLayer);
-            Vector2Int toCenterTilePosition = tilemap.GetTilePosition(fromCenterPosition, toNavLayer);
-            Vector3 toCenterPosition = tilemap.GetWorldPosition(toCenterTilePosition, toNavLayer);
+                Tilemap tilemap = ctx.CurrentScene.GetTilemap();
 
-            ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
+                Vector3 fromCenterPosition = tilemap.GetWorldPosition(fromCenterTilePosition, fromNavLayer);
+                Vector2Int toCenterTilePosition = tilemap.GetTilePosition(fromCenterPosition, toNavLayer);
+                Vector3 toCenterPosition = tilemap.GetWorldPosition(toCenterTilePosition, toNavLayer);
 
-            // Move the player to the center of the elevator
-            yield return actorMovementController.MoveDirectlyToAsync(fromCenterPosition, 0, true);
+                ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
 
-            float duration = Vector3.Distance(fromCenterPosition, toCenterPosition) / ELEVATOR_SPEED;
+                // Move the player to the center of the elevator
+                yield return actorMovementController.MoveDirectlyToAsync(fromCenterPosition, 0, true);
 
-            PlaySfx("wc014");
+                float duration = Vector3.Distance(fromCenterPosition, toCenterPosition) / ELEVATOR_SPEED;
 
-            // Lifting up/down
-            yield return ctx.PlayerActorGameEntity.Transform.MoveAsync(toCenterPosition,
-                duration, AnimationCurveType.Sine);
+                PlaySfx("wc014");
 
-            actorMovementController.SetNavLayer(toNavLayer);
+                // Lifting up/down
+                yield return ctx.PlayerActorGameEntity.Transform.MoveAsync(toCenterPosition,
+                    duration, AnimationCurveType.Sine);
 
-            const float zOffset = 5f; // Move player actor outside the elevator tilemap rect
-            Vector3 finalPosition = new (toCenterPosition.x, toCenterPosition.y, toCenterPosition.z + zOffset);
-            finalPosition.y = tilemap.TryGetTile(finalPosition, toNavLayer, out var tile)
-                ? tile.GameBoxYPosition.ToUnityYPosition()
-                : finalPosition.y;
+                actorMovementController.SetNavLayer(toNavLayer);
 
-            yield return actorMovementController.MoveDirectlyToAsync(finalPosition, 0, true);
+                const float zOffset = 5f; // Move player actor outside the elevator tilemap rect
+                Vector3 finalPosition = new(toCenterPosition.x, toCenterPosition.y, toCenterPosition.z + zOffset);
+                finalPosition.y = tilemap.TryGetTile(finalPosition, toNavLayer, out var tile)
+                    ? tile.GameBoxYPosition.ToUnityYPosition()
+                    : finalPosition.y;
+
+                yield return actorMovementController.MoveDirectlyToAsync(finalPosition, 0, true);
+            }
         }
 
         public override void Deactivate()
         {
+            if (_cameraOrbitLease != null)
+                ServiceLocator.GetExisting<CameraManager>()?.EndClimbCameraOrbitLease(_cameraOrbitLease);
+            _cameraOrbitLease = null;
             if (_triggerController != null)
             {
                 _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
