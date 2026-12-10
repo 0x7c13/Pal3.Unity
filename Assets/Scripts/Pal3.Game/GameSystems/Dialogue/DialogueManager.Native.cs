@@ -210,7 +210,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (_timedDialogueIndicator == null || !_timedDialogueIndicator.gameObject.activeSelf)
                 return;
 
-            double elapsed = _reactionTimer.Elapsed.TotalSeconds;
+            double elapsed = _reactionElapsed;
             float remaining = Mathf.Max(0, LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS - (float)elapsed);
             _timedDialogueProgress.fillAmount = Mathf.Clamp01((float)elapsed / LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS);
             _timedDialogueLabel.text = remaining > 0 ? $"限时 {Mathf.CeilToInt(remaining)}秒" : "已超时";

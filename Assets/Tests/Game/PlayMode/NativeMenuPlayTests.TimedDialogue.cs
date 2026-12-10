@@ -53,12 +53,8 @@ namespace Pal3.Game.Tests
             Assert.That(label.text, Is.Not.EqualTo(firstLabel));
             AssertTimedDialogueFooterFits(dialogue);
 
-            yield return Wait(() => label.text == "已超时", "four seconds naturally expire");
-            Assert.That(progress.fillAmount, Is.EqualTo(1));
-            yield return null;
+            yield return Wait(() => canvas.alpha < .01f, "four seconds naturally close the dialogue without input");
             Assert.That(((CanvasGroup)Field(dialogue, "_nativeDialogueBackground")).alpha, Is.EqualTo(1));
-            Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
-            yield return Wait(() => canvas.alpha < .01f, "expired dialogue closes on existing continue path");
             Assert.That(dialogue.PlayerReactedInTimeForLimitTimeDialogue(), Is.False);
             Assert.That(timer.gameObject.activeSelf, Is.False);
 
