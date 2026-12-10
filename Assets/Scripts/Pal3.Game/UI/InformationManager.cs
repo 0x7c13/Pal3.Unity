@@ -57,6 +57,7 @@ namespace Pal3.Game.UI
         private int _lastCompactHeight;
 
         private Coroutine _noteAnimation;
+        private object _contextNoteOwner;
         private readonly NativeInformationView _nativeInformation;
 
         private double _heapSizeLastQueryTime;
@@ -331,11 +332,40 @@ namespace Pal3.Game.UI
             _isNoteShowingEnabled = enable;
         }
 
+        // Context help must not replace a map name, reward, or other active message.
+        internal void ShowContextNote(object owner, string text)
+        {
+            if (!_isNoteShowingEnabled || owner == null || string.IsNullOrWhiteSpace(text) ||
+                (_nativeInformation?.HasActiveMessages ?? _noteCanvasGroup.alpha > 0f))
+                return;
+
+            Execute(new UIDisplayNoteCommand(text));
+            _contextNoteOwner = owner;
+        }
+
+        internal void ClearContextNote(object owner)
+        {
+            if (owner == null || !ReferenceEquals(_contextNoteOwner, owner))
+                return;
+
+            _contextNoteOwner = null;
+            _nativeInformation?.ClearNote();
+            if (_noteAnimation != null)
+            {
+                Pal3.Instance.StopCoroutine(_noteAnimation);
+                _noteAnimation = null;
+            }
+            _noteCanvasGroup.alpha = 0f;
+            _noteText.text = string.Empty;
+        }
+
         public void Execute(UIDisplayNoteCommand command)
         {
             if (!_isNoteShowingEnabled)
                 return;
 
+            if (_contextNoteOwner != null)
+                ClearContextNote(_contextNoteOwner);
             if (_nativeInformation != null)
             {
                 _nativeInformation.Note(command.Note);
@@ -368,6 +398,8 @@ namespace Pal3.Game.UI
         {
             if (!_isNoteShowingEnabled)
                 return;
+            if (_contextNoteOwner != null)
+                ClearContextNote(_contextNoteOwner);
             if (_nativeInformation != null)
                 _nativeInformation.Head(command.Text);
             else
@@ -376,6 +408,7 @@ namespace Pal3.Game.UI
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            _contextNoteOwner = null;
             _nativeInformation?.Clear();
 #if PAL3A
             ClearNativeChestSpeech();
