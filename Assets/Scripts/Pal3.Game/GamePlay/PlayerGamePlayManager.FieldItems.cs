@@ -90,7 +90,7 @@ namespace Pal3.Game.GamePlay
         private void UpdateFieldMonsters(float deltaTime)
         {
             if (deltaTime <= 0f || _sceneManager.GetCurrentScene() is not { } scene ||
-                scene.GetSceneInfo().SceneType != SceneType.Maze || UnityEngine.Camera.main is not { } camera)
+                UnityEngine.Camera.main is not { } camera)
                 return;
 
             bool canDetect = !_progress.HasFieldEffect(FieldEffects.RepelDetection);
