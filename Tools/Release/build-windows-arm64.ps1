@@ -42,6 +42,7 @@ $installers = @(
 )
 foreach ($url in $installers) {
     $installer = Join-Path $env:RUNNER_TEMP (Split-Path $url -Leaf)
+    Write-Host "Installing $(Split-Path $installer -Leaf)"
     Invoke-WebRequest -Uri $url -OutFile $installer
     $signature = Get-AuthenticodeSignature $installer
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Unity Technologies') {
@@ -65,6 +66,7 @@ try {
         throw 'Unity Personal activation failed. Check the Unity account credentials and available seats.'
     }
     $activated = $true
+    Write-Host "Building $Game $Version for Windows ARM64"
 
     $log = Join-Path $env:RUNNER_TEMP 'pal3-unity-build.log'
     $output = Join-Path $PWD "build/StandaloneWindows64/$Game.exe"
@@ -95,3 +97,6 @@ try {
         }
     }
 }
+
+# Actions' PowerShell wrapper otherwise uses the last native command's exit code.
+exit 0

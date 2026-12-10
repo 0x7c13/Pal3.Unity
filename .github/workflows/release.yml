@@ -134,7 +134,7 @@ jobs:
         if: matrix.platform.name != 'Android' && matrix.platform.name != 'macOS_universal'
         shell: bash
         run: python Tools/Release/package.py package "$GAME" "$PLATFORM" "$VERSION" "build/$TARGET/player"
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: release-${{ matrix.game }}-${{ matrix.platform.name }}
           path: release-packages/*.zip
