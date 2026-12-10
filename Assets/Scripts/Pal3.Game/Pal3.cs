@@ -745,6 +745,7 @@ namespace Pal3.Game
 #if PAL3A
             TickScriptObjectMovements();
 #endif
+            _battleCoordinator.UpdateEncounterRecovery();
             _playerGamePlayManager.Update(_gameTimeProvider.DeltaTime);
 #if PAL3
             TickScriptObjectMovements();

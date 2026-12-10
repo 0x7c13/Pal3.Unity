@@ -114,6 +114,8 @@ namespace Pal3.Game.State
 
         public Dictionary<int, int> TreasureUses = new();
         public Dictionary<int, int> AiProfiles = new();
+        // Optional v2 extension; missing older slots start with no memory.
+        public List<SavedBattlePlayerMemory> PlayerMemory = new();
         public HashSet<int> DefeatedMonsters = new();
 #if PAL3
         public BattleModel.BattleMagicSword MagicSword = new();
@@ -125,6 +127,7 @@ namespace Pal3.Game.State
         internal bool IsValid()
         {
             if (StoryPreview || !Enum.IsDefined(typeof(EncounterOutcome), LastOutcome) ||
+                !BattlePlayerMemoryStorage.IsValid(PlayerMemory) ||
                 DefeatedMonsters == null || DefeatedMonsters.Any(id => id <= 0) ||
                 AiProfiles == null || AiProfiles.Any(profile => profile.Value is < 0 or > 63 ||
                     !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)profile.Key)) ||
@@ -151,6 +154,7 @@ namespace Pal3.Game.State
             LastOutcome = LastOutcome,
             TreasureUses = new Dictionary<int, int>(TreasureUses),
             AiProfiles = new Dictionary<int, int>(AiProfiles),
+            PlayerMemory = PlayerMemory?.Select(player => player?.Copy()).ToList(),
             DefeatedMonsters = new HashSet<int>(DefeatedMonsters),
 #if PAL3
             MagicSword = MagicSword.Copy(),

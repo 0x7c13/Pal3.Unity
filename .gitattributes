@@ -22,3 +22,6 @@
 *.csproj                text eol=crlf
 *.cs                    text eol=crlf
 *.shader                text eol=crlf
+
+# Unity writes a space after empty platform-icon m_SubKind scalars.
+ProjectSettings/ProjectSettings.asset whitespace=-blank-at-eol

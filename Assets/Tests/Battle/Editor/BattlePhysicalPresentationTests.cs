@@ -23,6 +23,7 @@ namespace Pal3.BattleEditor.Tests
             internal float AbilityWorkSeconds;
             internal int AbilityEffectGroup = -1;
             internal bool AbilityMoves;
+            internal BattleAbilityStageKind AbilityKind = BattleAbilityStageKind.Skill;
             internal Func<string, BattleSlot, BattleMovementPoint> CustomFormationHome;
 
             internal Catalog(BattleScenario scenario, bool thrown = false)
@@ -64,7 +65,7 @@ namespace Pal3.BattleEditor.Tests
 
             public AttackTiming Ability(string actor, BattleAbilityDefinition ability) => new(0, AbilityBodyTicks, new[] { 0 }, bodyAnimationTicks: AbilityBodyTicks);
 
-            public BattleAbilityStageProfile AbilityStage(string actor, BattleAbilityDefinition ability) => new(BattleAbilityStageKind.Skill,
+            public BattleAbilityStageProfile AbilityStage(string actor, BattleAbilityDefinition ability) => new(AbilityKind,
                 new BattleAbilityEffectBinding(AbilityEffectGroup, 0, 0), new BattleAbilityEffectBinding(-1, 0, 0), AbilityWorkSeconds, BattleAbilityWorkBoundary.WorkTime, AbilityBodyTicks, true,
                 AbilityMoves ? BattleMovementKind.Run : null, AbilityMoves ? BattleMovementKind.Run : null);
 
@@ -97,6 +98,7 @@ namespace Pal3.BattleEditor.Tests
             internal readonly List<BattleEffectRequest> Started = new();
             internal readonly List<long> Stopped = new();
             internal bool KeepRunning;
+            internal Action OnStart;
 
             public bool BlocksBattleTime
             {
@@ -117,6 +119,7 @@ namespace Pal3.BattleEditor.Tests
             public long Start(BattleEffectRequest request)
             {
                 Started.Add(request);
+                OnStart?.Invoke();
                 long handle = ++_nextHandle;
                 if (KeepRunning)
                     _running.Add(handle);
@@ -1038,5 +1041,6 @@ namespace Pal3.BattleEditor.Tests
             Assert.That((bool)Invoke(session, "PhysicalBodyBusy", liveA), Is.False);
             Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.MovementStarted && entry.Source == "A"), Is.EqualTo(1));
         }
+
     }
 }

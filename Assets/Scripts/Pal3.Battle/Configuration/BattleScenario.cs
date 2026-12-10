@@ -70,6 +70,7 @@ namespace Pal3.Battle
         public List<BattleParticipant> Participants = new();
         public List<BattleItem> Items = new();
         public List<BattleItem> TreasureUses = new();
+        public List<BattleRepeatCommand> RepeatCommands = new();
 
         public BattleScenario Copy()
         {
@@ -77,6 +78,7 @@ namespace Pal3.Battle
             copy.Participants = Participants?.Select(actor => actor?.Copy()).ToList();
             copy.Items = Items?.Select(item => item?.Copy()).ToList();
             copy.TreasureUses = TreasureUses?.Select(item => item?.Copy()).ToList();
+            copy.RepeatCommands = RepeatCommands?.Select(command => command?.Copy()).ToList();
             copy.Camera = Camera?.Copy();
             copy.Pal3A = Pal3A?.Copy();
             return copy;
@@ -106,6 +108,9 @@ namespace Pal3.Battle
                     errors.Add(exception.Message);
                 }
             }
+            if (RepeatCommands == null || RepeatCommands.Any(command => command == null || !command.IsValid()) ||
+                RepeatCommands.Select(command => command.ActorIdentity).Distinct().Count() != RepeatCommands.Count)
+                errors.Add("Repeat memory needs unique player identities and verified command payloads.");
             if (Money < 0 || RoundLimit < -1)
                 errors.Add("Money must be nonnegative; round limit must be -1 or nonnegative.");
             if (Camera == null || !Camera.Position.IsFinite || !Camera.Target.IsFinite ||

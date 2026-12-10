@@ -43,6 +43,10 @@ namespace Pal3.Game.Rendering.Renderer
         private uint _totalGameBoxTicks;
         private Mv3Mesh[] _meshes;
         private int _meshCount;
+        private bool _hasSampledGeometry;
+        private uint _lastGeometryTick;
+        private uint _lastGeometryEndTick;
+        private int _lastGeometryLighting;
 
         // Mv3 mesh data
         private RenderMeshComponent[] _renderMeshComponents;
@@ -632,6 +636,12 @@ namespace Pal3.Game.Rendering.Renderer
 
         private void SampleGeometry(uint tick, uint endTick)
         {
+            int lighting = _materialManager.UsesToonRendering ? 1 : _materialManager.NativeLighting != null ? 2 : 0;
+            // A fixed battle step and the render frame can request the same pose.
+            // Keep the sampled geometry; clocks, events and weapon trails advance separately.
+            if (_hasSampledGeometry && _lastGeometryTick == tick && _lastGeometryEndTick == endTick && _lastGeometryLighting == lighting)
+                return;
+            _hasSampledGeometry = false;
             // Animates the mesh
             for (int i = 0; i < _meshCount; i++)
             {
@@ -699,6 +709,10 @@ namespace Pal3.Game.Rendering.Renderer
                     _tagNodes[i].Transform.SetLocalPositionAndRotation(position, rotation);
                 }
             }
+            _lastGeometryTick = tick;
+            _lastGeometryEndTick = endTick;
+            _lastGeometryLighting = lighting;
+            _hasSampledGeometry = true;
         }
 
         public bool IsVisibleToCamera()
@@ -717,6 +731,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         public void Dispose()
         {
+            _hasSampledGeometry = false;
             if (!_hasResources)
                 return;
 

@@ -24,6 +24,20 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly InventoryManager _inventory;
         private readonly FavorManager _favor;
         private SavedBattleProgress _state = new();
+        private Dictionary<int, BattleModel.BattleRepeatCommand> _repeatCommands = new();
+        private BattleModel.Presentation.BattleHudMenuMemory _menuMemory = new();
+
+        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory
+        {
+            get => _menuMemory;
+            set => _menuMemory = new(value?.MagicCategories, value?.AbilityRows);
+        }
+
+        internal void ClearMenuMemory()
+        {
+            _menuMemory.MagicCategories.Clear();
+            _menuMemory.AbilityRows.Clear();
+        }
 
         internal BattleProgress(TeamManager team, PlayerProgressManager actors, InventoryManager inventory, FavorManager favor)
         {
@@ -46,14 +60,37 @@ namespace Pal3.Game.GameSystems.Battle
             return _actors.HasFieldEffect(PlayerProgressManager.FieldEffects.LureMoreMonsters) ? 6u : authoredCount;
         }
 
-        internal SavedBattleProgress Capture() => _state.Copy();
+        internal SavedBattleProgress Capture()
+        {
+            _state.PlayerMemory = BattlePlayerMemoryStorage.Capture(_repeatCommands, _menuMemory);
+            return _state.Copy();
+        }
 
         internal void Restore(SavedBattleProgress snapshot, bool recalculateAttributes = true)
         {
-            _state = snapshot?.Copy() ?? new SavedBattleProgress();
+            if (snapshot != null && !BattlePlayerMemoryStorage.IsValid(snapshot.PlayerMemory))
+                throw new ArgumentException("Invalid saved player battle memory.", nameof(snapshot));
+            var replacement = snapshot?.Copy() ?? new SavedBattleProgress();
+            var commands = BattlePlayerMemoryStorage.Commands(replacement.PlayerMemory);
+            var menu = BattlePlayerMemoryStorage.Menu(replacement.PlayerMemory);
 #if PAL3
-            _actors.SetMagicSwordCultivation(_state.MagicSword.Capture(), recalculateAttributes);
+            _actors.SetMagicSwordCultivation(replacement.MagicSword.Capture(), recalculateAttributes);
 #endif
+            // Publish complete replacements only after validation and construction.
+            // Missing old-v2 memory therefore clears both caches, never merges slots.
+            _state = replacement;
+            _repeatCommands = commands;
+            _menuMemory = menu;
+        }
+
+        internal void CaptureRepeatCommands(BattleModel.BattleSession session)
+        {
+            // A present player's cleared command (e.g. PAL3A field denial)
+            // replaces its old memory; players absent from this fight retain theirs.
+            foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
+                _repeatCommands.Remove(BattleData.PlayerIdentity(actor.ActorId));
+            foreach (BattleModel.BattleRepeatCommand command in session.CaptureRepeatCommands())
+                _repeatCommands[command.ActorIdentity] = command.Copy();
         }
 
         internal BattleModel.BattleScenario CreateScenario(BattleData data, BattleContext context, bool toon)
@@ -67,6 +104,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 Variant = BattleData.Variant,
                 DataFingerprint = data.Fingerprint,
+                RepeatCommands = _repeatCommands.OrderBy(entry => entry.Key).Select(entry => entry.Value.Copy()).ToList(),
                 Scene = context.BattleSceneName,
                 SceneElement = (int)context.BattleSceneElementType,
                 Music = context.BattleMusicName,

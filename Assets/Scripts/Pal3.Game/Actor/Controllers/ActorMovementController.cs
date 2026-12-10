@@ -170,7 +170,10 @@ namespace Pal3.Game.Actor.Controllers
 
         private bool IsNearOrOnTopOfPlatform()
         {
-            return _activeStandingPlatforms.Count > 0;
+            foreach (ActiveStandingPlatformInfo info in _activeStandingPlatforms)
+                if (info.Platform != null && info.Platform.AllowsStandingAt(Transform.Position, _currentLayerIndex))
+                    return true;
+            return false;
         }
 
         private bool TryGetLastEnteredStandingPlatform(out ActiveStandingPlatformInfo platformInfo)
@@ -180,7 +183,7 @@ namespace Pal3.Game.Actor.Controllers
 
             foreach (ActiveStandingPlatformInfo info in _activeStandingPlatforms)
             {
-                if (info.Platform == null)
+                if (info.Platform == null || !info.Platform.AllowsStandingAt(Transform.Position, _currentLayerIndex))
                 {
                     continue; // In case the platform is destroyed
                 }
@@ -521,6 +524,8 @@ namespace Pal3.Game.Actor.Controllers
 
                 // Move actor on to the platform if platform is higher than current position
                 Vector3 currentPosition = Transform.Position;
+                if (!standingPlatformController.AllowsStandingAt(currentPosition, _currentLayerIndex))
+                    return;
                 float targetYPosition = standingPlatformController.GetPlatformHeight(Transform.Position);
                 if (_savingPointMovementOwner == null &&
                     MathF.Abs(currentPosition.y - targetYPosition) <= _movementMaxYDifferentialCrossPlatform &&
@@ -1013,15 +1018,21 @@ namespace Pal3.Game.Actor.Controllers
 #endif
             // A native Road owner gates the whole cell, including non-standing
             // count0/even and cango0 states. A mesh hit is not that native gate.
-            if (!nativeRoadCell && IsNearOrOnTopOfPlatform())
+            // Trigger membership is only broad-phase: an adjacent NAV cell
+            // must still be allowed to enter a platform's actual footprint.
+            if (!nativeRoadCell && _activeStandingPlatforms.Count > 0)
             {
                 // Check if the new position is still on top of the nearest platform(s)
                 foreach (ActiveStandingPlatformInfo platformInfo in _activeStandingPlatforms)
                 {
+                    if (platformInfo.Platform == null)
+                        continue;
 #if PAL3A
                     if (platformInfo.Platform.HasGroundHeightOverride)
                         continue; // The actual native owner was resolved above.
 #endif
+                    if (!platformInfo.Platform.AllowsStandingAt(newPosition, _currentLayerIndex))
+                        continue;
                     float targetYPosition = platformInfo.Platform.GetPlatformHeight(Transform.Position);
 
                     // Tolerance is used to allow the actor to be able to walk
@@ -1029,8 +1040,9 @@ namespace Pal3.Game.Actor.Controllers
                     const float tolerance = 0.3f;
 
                     // Make sure actor is on top of the platform
-                    if (UnityEngineUtility.IsPointInsideCollider(platformInfo.Platform.GetCollider(),
-                            new Vector3(newPosition.x, targetYPosition, newPosition.z), tolerance) &&
+                    if ((platformInfo.Platform.StandablePositionPredicate != null ||
+                         UnityEngineUtility.IsPointInsideCollider(platformInfo.Platform.GetCollider(),
+                             new Vector3(newPosition.x, targetYPosition, newPosition.z), tolerance)) &&
                         MathF.Abs(currentPosition.y - targetYPosition) <= _movementMaxYDifferentialCrossPlatform)
                     {
                         newYPosition = targetYPosition;

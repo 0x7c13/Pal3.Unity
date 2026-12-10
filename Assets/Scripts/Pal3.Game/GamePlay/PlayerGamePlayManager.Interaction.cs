@@ -539,7 +539,7 @@ namespace Pal3.Game.GamePlay
             }
 
             // Reset facing rotation of the interacting actor if needed
-            if (shouldResetFacingAfterInteraction && targetActor.NoTurn == 0 &&
+            if (shouldResetFacingAfterInteraction && targetActor.IsActive && targetActor.NoTurn == 0 &&
                 !actorGameEntity.IsNullOrDisposed() && actorController?.GetCurrentBehaviour() != ActorBehaviourType.Hold)
             {
                 actorGameEntity.Transform.Rotation = rotationBeforeInteraction;

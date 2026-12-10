@@ -279,15 +279,28 @@ namespace Pal3.Battle
             actor.HurtUntil = checked((int)SimulationTick + Math.Max(1, duration));
             if (PushPhysicalBody(actor, dodge))
                 return;
+            RestartOrdinaryAbilityBodyAfterPush(actor);
             ActionRun run = actor.Run;
             if (run != null && !run.Casting)
             {
                 if (run.Ability != null)
                 {
+                    _abilityPresentations.TryGetValue(run.Id, out AbilityPresentationRun stage);
+                    if (stage?.UsesBodyBinding == true)
+                        return;
                     if (run.BodyElapsed < run.Timing.BodyAnimationTicks)
                     {
-                        run.BodyElapsed = 0;
-                        run.BodyRestartPending = true;
+                        bool magicBody = stage != null
+                            ? stage.Profile.Kind is BattleAbilityStageKind.Magic or BattleAbilityStageKind.ElementWheel
+                            : !IsMagicSwordAbility(run.Ability) && !run.Ability.IsItem &&
+                                (run.ElementWheel || run.Ability.IsMagic || actor.Initial.Side != BattleSide.Ally || (actor.Definition?.Identity ?? 0) < 0);
+                        if (run.StageStarted && !run.BodyRestartPending && magicBody)
+                            run.BodyElapsed = Math.Max(run.Timing.BodyAnimationTicks, stage?.Profile.BodyAnimationTicks ?? 0);
+                        else
+                        {
+                            run.BodyElapsed = 0;
+                            run.BodyRestartPending = true;
+                        }
                     }
                 }
                 else if (run.Kind is BattleAction.Attack or BattleAction.Defend)

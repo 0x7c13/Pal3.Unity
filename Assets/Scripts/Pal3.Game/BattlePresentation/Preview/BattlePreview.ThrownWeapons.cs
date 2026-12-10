@@ -37,13 +37,13 @@ namespace Pal3.BattleEditor
             Quaternion.AngleAxis(-degrees.Y, Vector3.up) * Quaternion.AngleAxis(degrees.X, Vector3.right) *
             Quaternion.AngleAxis(-degrees.Z, Vector3.forward);
 
-        private void ApplyThrownWeapons(BattleSession combat)
+        private void ApplyThrownWeapons(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors)
         {
             var retained = new HashSet<string>(StringComparer.Ordinal);
             foreach (BattleThrownWeaponSnapshot projectile in combat.ThrownWeapons)
             {
                 retained.Add(projectile.Actor);
-                BattleActorSnapshot source = combat.Actors.First(actor => actor.Id == projectile.Actor);
+                BattleActorSnapshot source = actors.First(actor => actor.Id == projectile.Actor);
                 BattleParticipant participant = combat.CaptureParticipant(projectile.Actor);
                 int weapon = participant.Equipment[0];
                 if (_thrownWeapons.TryGetValue(projectile.Actor, out ThrownWeaponView view) && view.Item != weapon)

@@ -31,6 +31,21 @@ namespace Pal3.Battle
                 return;
             _aiPort = new SessionAiPort(this);
             _ai = new BattleAi(Definitions.Variant == "PAL3A", _random, _aiPort);
+            foreach (BattleRepeatCommand command in _scenario.RepeatCommands)
+            {
+                Actor actor = ActorAtNativeIndex(command.ActorIdentity);
+                if (actor?.Definition?.Identity != command.ActorIdentity || actor.Initial.Side != BattleSide.Ally)
+                    continue;
+                _aiLastCommands[command.ActorIdentity] = new BattleAiCommand
+                {
+                    Source = command.ActorIdentity,
+                    Kind = command.Kind,
+                    AbilityId = command.AbilityId,
+                    Target = -1,
+                };
+                // NewRole stays true: native Repeat must select this encounter's
+                // recipient and range even when an old enemy slot is occupied again.
+            }
             for (int index = 5; index < 11; index++)
             {
                 _ai.Roles[index].Profile.SetEnabled(true);
@@ -42,6 +57,18 @@ namespace Pal3.Battle
             ResetAiSceneAnchor(true);
             RefreshAiSnapshot();
         }
+
+        public IReadOnlyList<BattleRepeatCommand> CaptureRepeatCommands() => _aiLastCommands
+            .Where(entry => ActorAtNativeIndex(entry.Key)?.Definition?.Identity == entry.Key)
+            .OrderBy(entry => entry.Key)
+            .Select(entry => new BattleRepeatCommand
+            {
+                ActorIdentity = entry.Key,
+                Kind = entry.Value.Kind,
+                AbilityId = entry.Value.Kind is 0x104 or 0x105 or 0x106 ? entry.Value.AbilityId : 0,
+            })
+            .Where(command => command.IsValid())
+            .ToArray();
 
         private void SetOriginalAutomatic(BattleSide side, bool enabled)
         {

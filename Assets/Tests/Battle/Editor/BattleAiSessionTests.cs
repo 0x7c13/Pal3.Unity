@@ -13,7 +13,7 @@ namespace Pal3.BattleEditor.Tests
     using Battle;
     using NUnit.Framework;
 
-    public sealed class BattleAiSessionTests
+    public sealed partial class BattleAiSessionTests
     {
         private sealed class Catalog : IBattleCatalog, IBattleAbilityTimings
         {

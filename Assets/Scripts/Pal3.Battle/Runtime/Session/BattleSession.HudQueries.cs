@@ -175,6 +175,23 @@ namespace Pal3.Battle
         public string CanChooseAction(string actorId, BattleAction action, int abilityId = 0) =>
             ValidateCommand(new BattleCommand(actorId, action, abilityId: abilityId), fromController: false, elementWheel: false, requireExplicitTarget: false);
 
+        public bool AreActiveAlliesAutomatic
+        {
+            get
+            {
+                bool any = false;
+                foreach (Actor actor in _actors)
+                {
+                    if (actor.Initial.Side != BattleSide.Ally || !actor.Alive || actor.Escaped)
+                        continue;
+                    any = true;
+                    if ((GetAiProfile(actor.Initial.InstanceId) & 32) == 0)
+                        return false;
+                }
+                return any;
+            }
+        }
+
         public bool TryGetHudActor(string actorId, out BattleHudActorInfo info)
         {
             if (actorId != null && _byId.TryGetValue(actorId, out Actor actor))

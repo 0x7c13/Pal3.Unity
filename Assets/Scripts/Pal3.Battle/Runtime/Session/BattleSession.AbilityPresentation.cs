@@ -28,7 +28,7 @@ namespace Pal3.Battle
             public bool Worked, FirstStarted, SecondStarted;
             public long FirstHandle, SecondHandle;
             public long BodyQueuedAt;
-            public bool UsesBodyBinding, BodyExecuted, BodyFinished;
+            public bool UsesBodyBinding, BodyExecuted, BodyFinished, BodyDiscardOnPush;
             public BattlePhysicalAnimation BodyRequested;
             public int? BodyNativeAction;
         }
@@ -268,8 +268,17 @@ namespace Pal3.Battle
             if (actor.Run != null && _abilityPresentations.TryGetValue(actor.Run.Id, out AbilityPresentationRun stage) &&
                 stage.UsesBodyBinding && !stage.BodyFinished)
             {
-                stage.BodyExecuted = false;
-                actor.Run.BodyElapsed = 0;
+                if (stage.BodyDiscardOnPush)
+                {
+                    stage.BodyFinished = true;
+                    actor.Run.BodyElapsed = actor.Run.Timing.BodyAnimationTicks;
+                    actor.Run.BodyRestartPending = false;
+                }
+                else
+                {
+                    stage.BodyExecuted = false;
+                    actor.Run.BodyElapsed = 0;
+                }
             }
             if (actor.Run != null && _magicSwordStages.TryGetValue(actor.Run.Id, out MagicSwordStageRun sword) &&
                 sword.UsesBodyBinding && !sword.BodyFinished)
@@ -305,6 +314,9 @@ namespace Pal3.Battle
                 }
                 if (stage.Profile.RetainsBody || stage.Profile.BodyAnimationTicks > 0)
                 {
+                    // Released ProcMagic marks its started role task as Push:
+                    // a later hurt discards this body while the spell stage continues.
+                    stage.BodyDiscardOnPush = stage.Profile.Kind is BattleAbilityStageKind.Magic or BattleAbilityStageKind.ElementWheel;
                     SetBodyBladeSeconds(actor, 0.25f);
                     if (stage.Profile.Kind != BattleAbilityStageKind.Magic)
                         ResetActorFacing(actor);

@@ -21,6 +21,15 @@ namespace Pal3.Game.Scene.SceneObjects.Common
 
         public int LayerIndex { get; private set; }
 
+        internal Func<Vector3, bool> StandablePositionPredicate
+        {
+            get; set;
+        }
+
+        internal bool AllowsStandingAt(Vector3 position, int layerIndex) =>
+            StandablePositionPredicate == null ||
+            (LayerIndex == layerIndex && StandablePositionPredicate(position));
+
         internal bool HasGroundHeightOverride => _groundHeightOverride != null || GroundHeightAtPosition != null;
 
         internal Func<Vector3, float> GroundHeightAtPosition

@@ -322,7 +322,7 @@ namespace Pal3.Game.Dev
                 new Rect(panelX + (panelW - 65f) * 0.5f, 68f, 65f, 43f));
 
             TextMeshProUGUI actorTitle = view.Text("LineupActorName", _progress.GetName(actorId),
-                new Rect(panelX + 8f, 84f, panelW - 16f, 24f), 16, NativeCyan);
+                new Rect(panelX + 8f, 91f, panelW - 16f, 24f), 16, NativeCyan);
             actorTitle.alignment = TextAlignmentOptions.Center;
             actorTitle.raycastTarget = false;
 

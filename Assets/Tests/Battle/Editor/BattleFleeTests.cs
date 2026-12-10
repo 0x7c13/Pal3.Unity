@@ -243,6 +243,40 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "A").Gauge, Is.GreaterThan(0));
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void AutomaticSummaryStopsWhenTheEnabledPartyDies(string variant)
+        {
+            BattleSession session = Session(variant, secondAlly: true);
+            session.SetAiProfile("A", 32);
+            session.SetAiProfile("B", 32);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.True);
+            Invoke(session, "ChangeHp", NativeActor(session, "A"), -1000, null, 0L, "first ally killed", false, false, false);
+            Until(session, () => !Actor(session, "A").Alive);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.True);
+            Invoke(session, "ChangeHp", NativeActor(session, "B"), -1000, null, 0L, "last ally killed", false, false, false);
+            Until(session, () => !Actor(session, "B").Alive);
+            Assert.That(session.GetAiProfile("A") & 32, Is.EqualTo(32));
+            Assert.That(session.GetAiProfile("B") & 32, Is.EqualTo(32));
+            Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void AutomaticSummaryPreservesProfilesAfterSuccessfulEscape(string variant)
+        {
+            BattleSession session = Session(variant, secondAlly: true);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "A", 6114)), Is.True);
+            session.SetAiProfile("A", 32);
+            session.SetAiProfile("B", 32);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.True);
+            Until(session, () => session.Result != null);
+            Assert.That(session.Result.Escaped, Is.True);
+            // Party escape completes the session without marking each ally escaped.
+            Assert.That(session.Actors.Where(actor => actor.Side == BattleSide.Ally).All(actor => !actor.Escaped), Is.True);
+            Assert.That(session.AreActiveAlliesAutomatic, Is.True);
+        }
+
         [TestCase("PAL3", false)]
         [TestCase("PAL3A", false)]
         [TestCase("PAL3", true)]

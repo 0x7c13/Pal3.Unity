@@ -62,6 +62,8 @@ namespace Pal3.Game.GamePlay
 
             if (hitResult.colliderGameEntity.GetComponent<StandingPlatformController>() is { } standingPlatformController)
             {
+                if (!standingPlatformController.AllowsStandingAt(hitResult.hitPoint, standingPlatformController.LayerIndex))
+                    return;
                 layerIndex = standingPlatformController.LayerIndex;
                 isPositionOnStandingPlatform = true;
             }
@@ -138,6 +140,8 @@ namespace Pal3.Game.GamePlay
                 if (colliderGameEntity.GetComponent<StandingPlatformController>() is { }
                         standingPlatformController)
                 {
+                    if (!standingPlatformController.AllowsStandingAt(hitPoint, standingPlatformController.LayerIndex))
+                        continue;
                     _validTapPoints[standingPlatformController.LayerIndex] = (hitPoint, true);
                     continue;
                 }

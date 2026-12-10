@@ -27,15 +27,15 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly BattleProgress _progress;
         private readonly GameStateManager _gameState;
 
-        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory { get; private set; } = new();
+        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory
+        {
+            get => _progress.MenuMemory;
+            private set => _progress.MenuMemory = value;
+        }
 
         internal System.Collections.Generic.Dictionary<string, int> MagicCategories => MenuMemory.MagicCategories;
 
-        internal void ClearMenuMemory()
-        {
-            MenuMemory.MagicCategories.Clear();
-            MenuMemory.AbilityRows.Clear();
-        }
+        internal void ClearMenuMemory() => _progress.ClearMenuMemory();
 
         private BattleData _data;
         private BattleAnimationCatalog _animations;
@@ -157,6 +157,10 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void ExitBattle(bool restoreOverworld = true)
         {
+            // Native LastRoleCmd is written when a manual command is accepted,
+            // independently of victory/escape/progress settlement.
+            if (Session != null)
+                _progress.CaptureRepeatCommands(Session);
 #if PAL3A
             Special.BattleTitleProgressBinding binding = _titleBinding;
             _titleBinding = null;
@@ -209,16 +213,7 @@ namespace Pal3.Game.GameSystems.Battle
                 ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
         }
 
-        internal bool AutomaticBattleEnabled
-        {
-            get
-            {
-                if (Session == null)
-                    return _settings.IsAutomaticCombatEnabled;
-                var actors = Session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally && actor.Alive && !actor.Escaped).ToArray();
-                return actors.Length > 0 && actors.All(actor => (Session.GetAiProfile(actor.Id) & 32) != 0);
-            }
-        }
+        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
         internal void SetAutomaticBattle(bool enabled)
         {
@@ -372,6 +367,9 @@ namespace Pal3.Game.GameSystems.Battle
                     return;
             }
 
+            if (Session.Status == BattleModel.BattleSessionStatus.Faulted)
+                EngineLogger.LogError($"Battle fault at tick {Session.Tick}, {_context}: {Session.Result.Reason}" +
+                    (Session.FaultException == null ? string.Empty : "\n" + Session.FaultException));
             _finishedRaised = true;
             BattleContext context = _context;
             BattleModel.BattleResult result = Session.Result;
