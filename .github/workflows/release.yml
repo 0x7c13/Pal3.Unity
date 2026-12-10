@@ -104,7 +104,7 @@ jobs:
             -pal3AndroidVersionCode ${{ needs.configure.outputs.android_code }}
           versioning: None
           containerRegistryImageVersion: '4'
-          cliVersion: v0.1.73
+          cliVersion: v0.1.77
       - name: Verify Universal macOS executable
         shell: bash
         run: |
