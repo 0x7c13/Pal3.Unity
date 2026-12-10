@@ -27,15 +27,15 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly BattleProgress _progress;
         private readonly GameStateManager _gameState;
 
-        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory { get; private set; } = new();
+        internal BattleModel.Presentation.BattleHudMenuMemory MenuMemory
+        {
+            get => _progress.MenuMemory;
+            private set => _progress.MenuMemory = value;
+        }
 
         internal System.Collections.Generic.Dictionary<string, int> MagicCategories => MenuMemory.MagicCategories;
 
-        internal void ClearMenuMemory()
-        {
-            MenuMemory.MagicCategories.Clear();
-            MenuMemory.AbilityRows.Clear();
-        }
+        internal void ClearMenuMemory() => _progress.ClearMenuMemory();
 
         private BattleData _data;
         private BattleAnimationCatalog _animations;

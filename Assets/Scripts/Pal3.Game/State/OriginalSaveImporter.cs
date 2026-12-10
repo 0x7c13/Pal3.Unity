@@ -148,7 +148,7 @@ namespace Pal3.Game.State
                     tilemap, navigation.Layers.Length));
             ReadCurrentNpcs(file[npcsOffset..], scene, tilemap, navigation.Layers.Length, save);
             ReadGlobals(file[globalsOffset..scenesOffset], save);
-            ReadOnlySpan<byte> misc = file[miscOffset..npcsOffset];
+            ReadOnlySpan<byte> misc = ReadFixedMisc(file, miscOffset, npcsOffset, navigation.Layers.Length);
             ReadScenes(file[scenesOffset..soundOffset], resources, save, misc);
             ReadMisc(misc, save);
             save.Minimap = ReadMinimap(file, navigation, pastOffset, miscOffset, npcsOffset, city, room);
@@ -156,6 +156,23 @@ namespace Pal3.Game.State
             save.LongKuiMode = locale.Slice(0x12D, 4).SequenceEqual(new byte[] { 49, 48, 54, 0 }) ? 1 : 0;
 #endif
             return save;
+        }
+
+        internal static ReadOnlySpan<byte> ReadFixedMisc(ReadOnlySpan<byte> file, int miscOffset, int npcsOffset, int layers)
+        {
+            int end = npcsOffset;
+            for (int layer = 0; layer < Math.Min(2, layers); layer++)
+            {
+                int offset = Int32(file, HeaderOffsets + 24 + layer * 4);
+                if (offset == 0)
+                    continue;
+                if (offset < miscOffset + MinimumMiscSize || offset > npcsOffset - 8)
+                    throw new InvalidDataException("Invalid original minimap offset.");
+                end = Math.Min(end, offset);
+            }
+            // Exploration masks follow ArcMsic. They cannot supply missing
+            // player records or any other optional fixed miscellaneous fields.
+            return file[miscOffset..end];
         }
 
         internal static GameSystems.Minimap.MinimapExplorationState ReadMinimap(ReadOnlySpan<byte> file,
@@ -560,6 +577,46 @@ namespace Pal3.Game.State
         }
 #endif
 
+#if PAL3
+        internal static List<SavedBattlePlayerMemory> ReadOriginalBattlePlayerMemory(ReadOnlySpan<byte> data)
+        {
+            const int playersOffset = 0x27978;
+            const int playerSize = 0x34;
+            var players = new List<SavedBattlePlayerMemory>();
+            // Short compatibility fixtures/archives do not establish native memory.
+            // Never read map-mask bytes as a truncated player record.
+            if (data.Length < playersOffset + 11 * playerSize)
+                return players;
+            for (int identity = 0; identity < 5; identity++)
+            {
+                int offset = playersOffset + identity * playerSize;
+                var player = new SavedBattlePlayerMemory { ActorIdentity = identity };
+                int page = Int32(data, offset + 0x2C);
+                // Native combat order: water/fire/thunder/wind/earth/double.
+                // This matches BattleMagicSlots.Group, not the five-spirit enum.
+                if (page is >= 0 and <= 5)
+                    player.MagicPage = page;
+                if (data[offset + 0x28] == 1 && Int32(data, offset + 8) == identity)
+                {
+                    int kind = Int32(data, offset);
+                    var command = new global::Pal3.Battle.BattleRepeatCommand
+                    {
+                        ActorIdentity = identity,
+                        Kind = kind,
+                        AbilityId = kind is 0x104 or 0x105 or 0x106 ? Int32(data, offset + 4) : 0,
+                    };
+                    if (command.IsValid())
+                        player.Repeat = command;
+                }
+                // LastRoleCmd is a repeat operation, not an archived selected row.
+                // AbilityRows is only supplied by the remake's optional extension.
+                if (player.MagicPage.HasValue || player.Repeat != null)
+                    players.Add(player);
+            }
+            return players;
+        }
+#endif
+
         private static void ReadMisc(ReadOnlySpan<byte> data, GameSaveSnapshot save)
         {
             for (int index = 0; index < WorldMapConstants.WorldMapRegions.Length; index++)
@@ -570,6 +627,7 @@ namespace Pal3.Game.State
             }
 #if PAL3
             save.TitleMiniGames = ReadOriginalTitleMiniGames(data);
+            save.Battle.PlayerMemory = ReadOriginalBattlePlayerMemory(data);
             save.Challenge = new GameSystems.Special.SceneChallengeState { WolfWins = Math.Max(0, Int32(data, 0x80)) };
             if (data.Length > 0x27970 && data[0x27970] != 0)
                 save.Variables[GameSystems.MiniGames.AppraisalsMiniGame.StartedVariable] = 1;
