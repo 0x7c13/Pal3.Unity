@@ -557,6 +557,7 @@ namespace Editor
                     roundPixels,
                     roundW,
                     roundH,
+                    AndroidAppIconImageBuilder.GetBackdropColor(expectedVariant),
                     sourcePixels,
                     sourceWidth,
                     sourceHeight);
@@ -665,6 +666,7 @@ namespace Editor
             {
                 string previewPath = RenderAfterPreviewForVariant(variant, outputDirectory);
                 paths.Add(previewPath);
+                paths.Add(Path.Combine(outputDirectory, $"motion-preview-{variant}.png"));
             }
 
             return paths.ToArray();
@@ -701,6 +703,11 @@ namespace Editor
             string outputPath = Path.Combine(outputDirectory, $"after-preview-{variant}.png");
             byte[] pngBytes = EncodePixelsToPng(sheetPixels, outWidth, outHeight);
             File.WriteAllBytes(outputPath, pngBytes);
+            Color32[] motionPixels = AndroidAppIconImageBuilder.RenderMotionPreviewSheet(
+                variant, bgPixels, fgPixels, out int motionWidth, out int motionHeight);
+            File.WriteAllBytes(
+                Path.Combine(outputDirectory, $"motion-preview-{variant}.png"),
+                EncodePixelsToPng(motionPixels, motionWidth, motionHeight));
             return outputPath;
         }
 

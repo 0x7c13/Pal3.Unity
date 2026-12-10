@@ -62,13 +62,13 @@ namespace Editor
         public const int AdaptiveViewportSize = 288;
         public const int AdaptiveSafeCircleDiameter = 264;
         public const float AdaptiveSafeCircleRadius = AdaptiveSafeCircleDiameter * 0.5f;
-        public const int AdaptiveArtworkSize = 184;
+        public const int AdaptiveArtworkSize = 312;
         public const int AdaptiveArtworkOffset = (AdaptiveCanvasSize - AdaptiveArtworkSize) / 2;
 
         public const int RoundCanvasSize = 192;
-        public const int RoundDiscDiameter = 176;
+        public const int RoundDiscDiameter = RoundCanvasSize;
         public const float RoundDiscRadius = RoundDiscDiameter * 0.5f;
-        public const int RoundArtworkSize = 112;
+        public const int RoundArtworkSize = RoundCanvasSize;
         public const int RoundArtworkOffset = (RoundCanvasSize - RoundArtworkSize) / 2;
 
         public const float MaxAllowedSourceFidelityMeanDiff = 1.5f;
@@ -117,22 +117,19 @@ namespace Editor
             ValidateSourceBuffer(sourcePixels, sourceWidth, sourceHeight);
 
             Color32[] artwork = ResampleArea(sourcePixels, sourceWidth, sourceHeight, AdaptiveArtworkSize, AdaptiveArtworkSize);
-            Color32[] canvas = new Color32[AdaptiveCanvasSize * AdaptiveCanvasSize];
-            Color32 transparentBackdrop = new Color32(backdropColor.r, backdropColor.g, backdropColor.b, 0);
-
-            for (int i = 0; i < canvas.Length; i++)
+            for (int i = 0; i < artwork.Length; i++)
             {
-                canvas[i] = transparentBackdrop;
+                artwork[i] = AlphaBlend(artwork[i], backdropColor);
             }
 
+            // Keep the artwork close to the 72dp viewport size. Transparent overscan
+            // exposes the independent background during launcher motion.
+            Color32[] canvas = new Color32[AdaptiveCanvasSize * AdaptiveCanvasSize];
             for (int y = 0; y < AdaptiveArtworkSize; y++)
             {
-                int dstRow = (AdaptiveArtworkOffset + y) * AdaptiveCanvasSize + AdaptiveArtworkOffset;
-                int srcRow = y * AdaptiveArtworkSize;
-                for (int x = 0; x < AdaptiveArtworkSize; x++)
-                {
-                    canvas[dstRow + x] = artwork[srcRow + x];
-                }
+                Array.Copy(artwork, y * AdaptiveArtworkSize, canvas,
+                    (y + AdaptiveArtworkOffset) * AdaptiveCanvasSize + AdaptiveArtworkOffset,
+                    AdaptiveArtworkSize);
             }
 
             return canvas;
@@ -518,7 +515,8 @@ namespace Editor
 
             bool fidelityValid = true;
             if (sourcePixels != null && sourceWidth > 0 && sourceHeight > 0
-                && foregroundWidth == AdaptiveCanvasSize && foregroundHeight == AdaptiveCanvasSize)
+                && foregroundWidth == AdaptiveCanvasSize && foregroundHeight == AdaptiveCanvasSize
+                && backgroundWidth == AdaptiveCanvasSize && backgroundHeight == AdaptiveCanvasSize)
             {
                 Color32[] expectedArtwork = ResampleArea(
                     sourcePixels,
@@ -526,6 +524,16 @@ namespace Editor
                     sourceHeight,
                     AdaptiveArtworkSize,
                     AdaptiveArtworkSize);
+
+                for (int y = 0; y < AdaptiveArtworkSize; y++)
+                {
+                    for (int x = 0; x < AdaptiveArtworkSize; x++)
+                    {
+                        int index = y * AdaptiveArtworkSize + x;
+                        Color32 background = backgroundPixels[(y + AdaptiveArtworkOffset) * backgroundWidth + x + AdaptiveArtworkOffset];
+                        expectedArtwork[index] = AlphaBlend(expectedArtwork[index], background);
+                    }
+                }
 
                 ComputeRegionChannelDiff(
                     foregroundPixels,
@@ -547,13 +555,12 @@ namespace Editor
                 && analysis.MinBackgroundAlpha == 255
                 && foregroundWidth == AdaptiveCanvasSize
                 && foregroundHeight == AdaptiveCanvasSize
-                && analysis.OpaqueForegroundPixels > 0
-                && analysis.TransparentForegroundPixels > 0
-                && analysis.OutsideSafeCirclePixels == 0
-                && analysis.ClippedCirclePixels == 0
-                && analysis.ClippedSquirclePixels == 0
-                && analysis.ClippedRoundedSquarePixels == 0
-                && analysis.ClippedTeardropPixels == 0
+                && analysis.OpaqueForegroundPixels == AdaptiveArtworkSize * AdaptiveArtworkSize
+                && analysis.TransparentForegroundPixels == AdaptiveCanvasSize * AdaptiveCanvasSize - AdaptiveArtworkSize * AdaptiveArtworkSize
+                && analysis.BoundsMinX == AdaptiveArtworkOffset
+                && analysis.BoundsMinY == AdaptiveArtworkOffset
+                && analysis.BoundsMaxX == AdaptiveArtworkOffset + AdaptiveArtworkSize - 1
+                && analysis.BoundsMaxY == AdaptiveArtworkOffset + AdaptiveArtworkSize - 1
                 && fidelityValid;
 
             return analysis;
@@ -563,6 +570,7 @@ namespace Editor
             Color32[] pixels,
             int width,
             int height,
+            Color32 backdropColor,
             Color32[] sourcePixels = null,
             int sourceWidth = 0,
             int sourceHeight = 0)
@@ -626,7 +634,10 @@ namespace Editor
                     for (int x = 0; x < RoundArtworkSize; x++)
                     {
                         byte alpha = pixels[row + x].a;
-                        if (alpha < analysis.MinArtworkAlpha)
+                        float dx = (x + 0.5f) - centerX;
+                        float dy = (y + 0.5f) - centerY;
+                        if (Mathf.Sqrt(dx * dx + dy * dy) <= RoundDiscRadius - 0.5f
+                            && alpha < analysis.MinArtworkAlpha)
                         {
                             analysis.MinArtworkAlpha = alpha;
                         }
@@ -642,12 +653,11 @@ namespace Editor
             if (sourcePixels != null && sourceWidth > 0 && sourceHeight > 0
                 && width == RoundCanvasSize && height == RoundCanvasSize)
             {
-                Color32[] expectedArtwork = ResampleArea(
+                Color32[] expectedArtwork = BuildRoundIconPixels(
                     sourcePixels,
                     sourceWidth,
                     sourceHeight,
-                    RoundArtworkSize,
-                    RoundArtworkSize);
+                    backdropColor);
 
                 ComputeRegionChannelDiff(
                     pixels,
@@ -694,6 +704,72 @@ namespace Editor
             }
 
             return result;
+        }
+
+        public static Color32[] RenderMotionPreviewSheet(
+            string variant,
+            Color32[] backgroundPixels,
+            Color32[] foregroundPixels,
+            out int outWidth,
+            out int outHeight)
+        {
+            ValidateSourceBuffer(backgroundPixels, AdaptiveCanvasSize, AdaptiveCanvasSize);
+            ValidateSourceBuffer(foregroundPixels, AdaptiveCanvasSize, AdaptiveCanvasSize);
+            const int columns = 4;
+            const int rows = 4;
+            outWidth = 2 * PreviewOuterMargin + columns * PreviewTileSize + (columns - 1) * PreviewTileGap;
+            outHeight = 2 * PreviewOuterMargin + PreviewHeaderHeight + rows * (PreviewTileSize + PreviewLabelHeight + PreviewRowGap);
+            Color32 sheetBg = new Color32(239, 241, 245, 255);
+            Color32 textColor = new Color32(28, 34, 44, 255);
+            Color32[] sheet = new Color32[outWidth * outHeight];
+            Array.Fill(sheet, sheetBg);
+            DrawText(sheet, outWidth, outHeight, PreviewOuterMargin, outHeight - PreviewOuterMargin, $"{variant} MOTION SIMULATION", textColor, scale: 3);
+            Vector3[] transforms =
+            {
+                new Vector3(0f, 0f, 1f),
+                new Vector3(-16f, 0f, 1f),
+                new Vector3(16f, 0f, 1f),
+                new Vector3(0f, 16f, 1f),
+                new Vector3(0f, -16f, 1f),
+                new Vector3(0f, 0f, 0.95f),
+                new Vector3(48f, 48f, 1f),
+                new Vector3(-48f, -48f, 1f),
+            };
+            string[] labels = { "CENTER", "LEFT 4DP", "RIGHT 4DP", "UP 4DP", "DOWN 4DP", "SCALE 95", "STRESS 12DP A", "STRESS 12DP B" };
+            for (int maskIndex = 0; maskIndex < 2; maskIndex++)
+            {
+                AndroidLauncherMaskKind mask = maskIndex == 0 ? AndroidLauncherMaskKind.Circle : AndroidLauncherMaskKind.Squircle;
+                for (int scenario = 0; scenario < transforms.Length; scenario++)
+                {
+                    Vector3 transform = transforms[scenario];
+                    Color32[] tile = new Color32[PreviewTileSize * PreviewTileSize];
+                    for (int y = 0; y < PreviewTileSize; y++)
+                    {
+                        float localY = (y + 0.5f) * AdaptiveViewportSize / PreviewTileSize - AdaptiveViewportSize * 0.5f;
+                        int sourceY = Mathf.FloorToInt((localY - transform.y) / transform.z + AdaptiveCanvasSize * 0.5f);
+                        for (int x = 0; x < PreviewTileSize; x++)
+                        {
+                            float localX = (x + 0.5f) * AdaptiveViewportSize / PreviewTileSize - AdaptiveViewportSize * 0.5f;
+                            int sourceX = Mathf.FloorToInt((localX - transform.x) / transform.z + AdaptiveCanvasSize * 0.5f);
+                            int bgX = Mathf.FloorToInt(localX + AdaptiveCanvasSize * 0.5f);
+                            int bgY = Mathf.FloorToInt(localY + AdaptiveCanvasSize * 0.5f);
+                            Color32 background = backgroundPixels[bgY * AdaptiveCanvasSize + bgX];
+                            tile[y * PreviewTileSize + x] = sourceX >= 0 && sourceX < AdaptiveCanvasSize && sourceY >= 0 && sourceY < AdaptiveCanvasSize
+                                ? AlphaBlend(foregroundPixels[sourceY * AdaptiveCanvasSize + sourceX], background)
+                                : background;
+                        }
+                    }
+
+                    int row = maskIndex * 2 + scenario / columns;
+                    int tileX = PreviewOuterMargin + scenario % columns * (PreviewTileSize + PreviewTileGap);
+                    int tileY = outHeight - PreviewOuterMargin - PreviewHeaderHeight - row * (PreviewTileSize + PreviewLabelHeight + PreviewRowGap) - PreviewTileSize;
+                    Color32[] masked = ApplyLauncherMaskOverBackground(tile, PreviewTileSize, mask, sheetBg);
+                    BlitOpaque(sheet, outWidth, outHeight, tileX, tileY, masked, PreviewTileSize, PreviewTileSize);
+                    DrawText(sheet, outWidth, outHeight, tileX, tileY - 6, labels[scenario], textColor, scale: 2);
+                }
+            }
+
+            return sheet;
         }
 
         public static Color32[] RenderAfterPreviewSheet(
@@ -858,7 +934,7 @@ namespace Editor
         {
             maxChannelDiff = 0f;
             double totalDiff = 0d;
-            long channelCount = (long)regionWidth * regionHeight * 3L;
+            long channelCount = (long)regionWidth * regionHeight * 4L;
 
             for (int y = 0; y < regionHeight; y++)
             {
@@ -868,16 +944,18 @@ namespace Editor
                 {
                     Color32 a = actualCanvas[actualRow + x];
                     Color32 e = expectedRegion[expectedRow + x];
-                    int dr = Math.Abs(a.r - e.r);
-                    int dg = Math.Abs(a.g - e.g);
-                    int db = Math.Abs(a.b - e.b);
-                    int localMax = Math.Max(dr, Math.Max(dg, db));
+                    // RGB under zero alpha is not visible and may be normalized by PNG tools.
+                    int dr = Math.Abs(a.r * a.a - e.r * e.a) / 255;
+                    int dg = Math.Abs(a.g * a.a - e.g * e.a) / 255;
+                    int db = Math.Abs(a.b * a.a - e.b * e.a) / 255;
+                    int da = Math.Abs(a.a - e.a);
+                    int localMax = Math.Max(da, Math.Max(dr, Math.Max(dg, db)));
                     if (localMax > maxChannelDiff)
                     {
                         maxChannelDiff = localMax;
                     }
 
-                    totalDiff += dr + dg + db;
+                    totalDiff += dr + dg + db + da;
                 }
             }
 
