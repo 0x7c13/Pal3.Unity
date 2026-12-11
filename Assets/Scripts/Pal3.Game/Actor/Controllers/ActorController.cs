@@ -13,7 +13,6 @@ namespace Pal3.Game.Actor.Controllers
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
-    using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -42,6 +41,8 @@ namespace Pal3.Game.Actor.Controllers
         private ActorActionController _actionController;
         private ActorMovementController _movementController;
         private PlayerInputActions _inputActions;
+        private ActorScaleAnimation _scale;
+        private UnityEngine.Coroutine _scaleRoutine;
 
         public bool IsActive
         {
@@ -60,11 +61,17 @@ namespace Pal3.Game.Actor.Controllers
         protected override void OnEnableGameEntity()
         {
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
+            ResumeScaleAnimation();
         }
 
         protected override void OnDisableGameEntity()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            if (_scaleRoutine != null)
+            {
+                StopCoroutine(_scaleRoutine);
+                _scaleRoutine = null;
+            }
         }
 
         public void Init(GameActor actor,
@@ -202,13 +209,34 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        private IEnumerator AnimateScaleAsync(float toScale, float duration)
+        internal void BindScale(ActorScaleAnimation scale)
         {
-            yield return CoreAnimation.EnumerateValueAsync(Transform.LocalScale.x,
-                toScale, duration, AnimationCurveType.Linear, value =>
-                {
-                    Transform.LocalScale = new Vector3(value, value, value);
-                });
+            _scale = scale;
+            ApplyScale();
+            ResumeScaleAnimation();
+        }
+
+        private void ResumeScaleAnimation()
+        {
+            if (_scale is { IsRunning: true } && _scaleRoutine == null)
+                _scaleRoutine = StartCoroutine(AnimateScaleAsync());
+        }
+
+        private IEnumerator AnimateScaleAsync()
+        {
+            while (_scale.IsRunning)
+            {
+                yield return null;
+                _scale.Advance(GameTimeProvider.Instance.DeltaTime);
+                ApplyScale();
+            }
+            _scaleRoutine = null;
+        }
+
+        private void ApplyScale()
+        {
+            float scale = _scale.Current;
+            Transform.LocalScale = new Vector3(scale, scale, scale);
         }
 
         public void Execute(ActorSetFacingCommand command)
@@ -287,8 +315,12 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorChangeScaleCommand command)
         {
-            if (command.ActorId != _actor.Id) return;
-            StartCoroutine(AnimateScaleAsync(command.Scale, 2f));
+            if (command.ActorId != _actor.Id || !float.IsFinite(command.Scale))
+                return;
+
+            _scale ??= new ActorScaleAnimation(Transform.LocalScale.x);
+            _scale.ChangeTo(command.Scale);
+            ResumeScaleAnimation();
         }
 
         public void Execute(ActorSetYPositionCommand command)

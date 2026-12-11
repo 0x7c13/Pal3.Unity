@@ -994,6 +994,11 @@ namespace Pal3.Game.Scene
                 ActorMovementMaxYDifferentialCrossPlatform,
                 GetAllActiveActorBlockingTilePositions,
                 _parent);
+            if (actor.Info.Type == ActorType.MainActor &&
+                ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actor.Id))
+            {
+                actorGameEntity.GetComponent<ActorController>().BindScale(_sceneStateManager.GetMainActorScale(actor.Id));
+            }
             _actorEntities[actor.Id] = actorGameEntity;
             actorGameEntity.GetComponent<ActorActionController>().GetSceneActors = () => _actorEntities.Values;
 #if PAL3
