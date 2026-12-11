@@ -98,9 +98,6 @@ cache allowance is 10 GB, and the matrix can exceed it. Old entries can be
 evicted; adding a cache does not guarantee a hit. Do not cache complete Docker
 images without measuring their transfer overhead first.
 
-For the platform toolchain audit, verified versions and remaining build validation,
-see [Unity 6.7 CI/CD compatibility](../docs/unity-6.7-ci-cd.md).
-
 Keep the committed project configured for PAL3. PAL3A workflows switch their own
 checkout before building. Do not add original game data to CI inputs.
 

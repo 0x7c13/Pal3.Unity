@@ -47,7 +47,6 @@ CI runs only on pull requests. Each badge shows the latest pull request build fo
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt). The project uses Unity 6.7 / URP 17.7 Forward+, with iOS 16 as the minimum iOS version.
 
-See the [Unity 6.7 upgrade notes](docs/unity-6.7-upgrade.md), [settings and upscaling implementation](docs/settings-implementation.md), and the original [graphics settings proposal](docs/upscaling-design.md) (Chinese).
   - Since the project itself does not contain any game data from the original game, you will need a copy of the original game files for The Legend of Sword and Fairy 3 or The Legend of Sword and Fairy 3 Gaiden: Wenqing Pian (Link to the game on Steam: [The Legend of Sword and Fairy 3](https://store.steampowered.com/app/1536070) and [The Legend of Sword and Fairy 3 Gaiden: Wenqing Pian](https://store.steampowered.com/app/1536080)).
 
   - Open `Scenes/Game` and press Play to run the game. Use `PAL3 / PAL3A → Resource Browser` to browse resources in Edit Mode.
