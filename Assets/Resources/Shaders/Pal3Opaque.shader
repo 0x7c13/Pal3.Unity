@@ -120,5 +120,21 @@ Shader "Pal3/Opaque"
             }
             ENDHLSL
         }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+            ColorMask RG
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex MotionVertex
+            #pragma fragment MotionFragment
+
+            #include "Assets/Resources/Shaders/Pal3MotionVectors.hlsl"
+            ENDHLSL
+        }
+
     }
 }

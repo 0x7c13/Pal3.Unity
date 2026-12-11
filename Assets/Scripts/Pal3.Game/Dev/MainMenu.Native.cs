@@ -49,6 +49,10 @@ namespace Pal3.Game.Dev
                 ResetNativeTradeScrollState();
             }
 
+            if (page is not (NativeMenuPage.Settings or NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.Dialog))
+            {
+                _settingsSaveBrowser = false;
+            }
             _nativeFrameRateButton = null;
             _nativeVSyncButton = null;
 #if PAL3A

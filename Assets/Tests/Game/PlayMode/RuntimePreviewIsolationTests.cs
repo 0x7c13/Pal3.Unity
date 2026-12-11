@@ -57,7 +57,7 @@ namespace Pal3.Game.Tests
                 settings.ToonCharacterLighting = true;
                 settings.AntiAliasing = 4;
                 preview.ApplyRuntimeSettings(settings);
-                Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(4));
+                Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(1), "Legacy MSAA preferences must not enable multisampling.");
                 Assert.That(key.shadows, Is.EqualTo(LightShadows.Soft));
                 Assert.That(observed.x, Is.GreaterThan(0f));
                 Assert.That(observed.y, Is.GreaterThan(0f));

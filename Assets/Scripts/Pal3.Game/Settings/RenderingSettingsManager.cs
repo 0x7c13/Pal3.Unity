@@ -11,18 +11,26 @@ namespace Pal3.Game.Settings
     using Core.Command;
     using Core.Utilities;
     using Engine.Display;
+    using Engine.Extensions;
     using UnityEngine;
+    using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
 
     public sealed class RenderingSettingsManager : IDisposable,
-        ICommandExecutor<SettingChangedNotification>
+        ICommandExecutor<SettingChangedNotification>, ICommandExecutor<GameStateChangedNotification>
     {
         private int _mainDisplayWidth;
         private int _mainDisplayHeight;
 
         private readonly GameSettings _gameSettings;
-        private readonly MultisampleAntiAliasing _antiAliasing;
         private readonly UniversalRenderPipelineAsset _pipeline;
+        private readonly RenderPipelineAsset _originalQualityPipeline;
+
+        public UpscalingController Upscaling
+        {
+            get;
+        }
+
         private readonly int _originalAdditionalShadowAtlasResolution;
         private readonly float _originalRenderScale;
         private bool _disposed;
@@ -32,18 +40,45 @@ namespace Pal3.Game.Settings
 
         public IDisplaySettings DisplaySettings => _display;
 
-        public RenderingSettingsManager(GameSettings gameSettings)
+        public RenderingSettingsManager(GameSettings gameSettings, UnityEngine.Camera mainCamera = null,
+            Func<bool> mainPostProcessingRequired = null)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
             _display = new DisplayController(DisplayPlatformFactory.Create());
             _focused = Application.isFocused || Application.isEditor;
             Application.focusChanged += OnFocusChanged;
 
-            _pipeline = UniversalRenderPipeline.asset;
+            _originalQualityPipeline = QualitySettings.renderPipeline;
+            _pipeline = UnityEngine.Object.Instantiate(UniversalRenderPipeline.asset);
+            _pipeline.name = "PAL3 Runtime Rendering";
+            _pipeline.hideFlags = HideFlags.DontSave;
+            for (int i = 0; i < _pipeline.upscalerOptions.Count; i++)
+            {
+                var option = _pipeline.upscalerOptions[i];
+                if (option == null)
+                    continue;
+                var clone = UnityEngine.Object.Instantiate(option);
+                clone.hideFlags = HideFlags.DontSave;
+                clone.resolutionMode = UpscalerResolutionMode.CustomScaling;
+                _pipeline.upscalerOptions[i] = clone;
+            }
+            // A backend compiled only on the target platform may have no serialized
+            // options from the authoring platform. Give it the same scale ownership.
+            foreach (var registration in UpscalerRegistry.s_RegisteredUpscalers.Values)
+            {
+                if (registration.OptionsType == null || _pipeline.upscalerOptions.Exists(option => option != null && option.GetType() == registration.OptionsType))
+                    continue;
+                var option = (UpscalerOptions)ScriptableObject.CreateInstance(registration.OptionsType);
+                option.hideFlags = HideFlags.DontSave;
+                option.resolutionMode = UpscalerResolutionMode.CustomScaling;
+                _pipeline.upscalerOptions.Add(option);
+            }
+            QualitySettings.renderPipeline = _pipeline;
+            Upscaling = new UpscalingController(gameSettings, _pipeline, mainCamera, mainPostProcessingRequired);
             _originalRenderScale = _pipeline.renderScale;
             _originalAdditionalShadowAtlasResolution = _pipeline.additionalLightsShadowmapResolution;
             ApplyShadowAtlasBudget();
-            _antiAliasing = new MultisampleAntiAliasing(_gameSettings.AntiAliasing);
+            _pipeline.msaaSampleCount = 1;
             _mainDisplayWidth = Display.main.systemWidth;
             _mainDisplayHeight = Display.main.systemHeight;
 
@@ -73,16 +108,23 @@ namespace Pal3.Game.Settings
             Application.focusChanged -= OnFocusChanged;
             _display.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
-            _antiAliasing.Dispose();
+            Upscaling.Dispose();
             if (_pipeline != null)
             {
                 _pipeline.additionalLightsShadowmapResolution = _originalAdditionalShadowAtlasResolution;
                 _pipeline.renderScale = _originalRenderScale;
+                if (QualitySettings.renderPipeline == _pipeline)
+                    QualitySettings.renderPipeline = _originalQualityPipeline;
+                foreach (var option in _pipeline.upscalerOptions)
+                    if (option != null)
+                        option.Destroy();
+                _pipeline.Destroy();
             }
         }
 
         public void Update(float deltaTime)
         {
+            Upscaling.Update();
             if (_focused && !_paused)
                 ApplyFrameRateLimit();
             // This could happen on Android foldable devices
@@ -126,18 +168,20 @@ namespace Pal3.Game.Settings
         private void ApplyResolutionScale(float scale)
         {
             // Scale the 3D scene, retaining native resolution for the overlay UI.
-            _pipeline.renderScale = scale;
+            Upscaling.Invalidate();
         }
+
+        public void Execute(GameStateChangedNotification command) => Upscaling.ResetHistory();
 
         public void Execute(SettingChangedNotification command)
         {
-            if (command.SettingName == nameof(_gameSettings.ToonFireShadowBudget))
+            if (command.SettingName is nameof(_gameSettings.Upscaling) or nameof(_gameSettings.UpscalingQuality))
+            {
+                Upscaling.Invalidate();
+            }
+            else if (command.SettingName == nameof(_gameSettings.ToonFireShadowBudget))
             {
                 ApplyShadowAtlasBudget();
-            }
-            else if (command.SettingName == nameof(_gameSettings.AntiAliasing))
-            {
-                _antiAliasing.Apply(_gameSettings.AntiAliasing);
             }
             else if (command.SettingName is nameof(_gameSettings.TargetFrameRate) or nameof(_gameSettings.VSyncCount))
             {

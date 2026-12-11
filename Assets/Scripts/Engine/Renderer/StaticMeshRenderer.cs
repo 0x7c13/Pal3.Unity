@@ -1,4 +1,4 @@
-﻿// ------------------------------------------------------------------------
+// ------------------------------------------------------------------------
 //  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
@@ -17,6 +17,7 @@ namespace Engine.Renderer
     {
         private MeshRenderer _meshRenderer;
         private MeshFilter _meshFilter;
+        private MeshVertexHistory _vertexHistory;
         private IMaterial[] _materials;
 
         protected override void OnDisableGameEntity()
@@ -79,6 +80,13 @@ namespace Engine.Renderer
             }
 
             _meshFilter.sharedMesh = mesh;
+            if (isDynamic)
+            {
+                _meshRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
+                _vertexHistory = GameEntity.AddComponent<MeshVertexHistory>();
+                _vertexHistory.hideFlags = HideFlags.DontSave;
+                _vertexHistory.Initialize(mesh);
+            }
 
             return mesh;
         }
@@ -128,6 +136,11 @@ namespace Engine.Renderer
 
         public void Dispose()
         {
+            if (_vertexHistory != null)
+            {
+                _vertexHistory.Destroy();
+                _vertexHistory = null;
+            }
             if (_meshFilter != null)
             {
                 _meshFilter.sharedMesh.Destroy();

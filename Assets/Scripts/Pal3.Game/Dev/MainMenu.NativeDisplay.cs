@@ -6,6 +6,7 @@
 namespace Pal3.Game.Dev
 {
     using UnityEngine.UI;
+    using TMPro;
 
     public sealed partial class MainMenu
     {
@@ -29,6 +30,16 @@ namespace Pal3.Game.Dev
 
         private void RefreshNativeDisplaySettings()
         {
+            if (_settingsRuntimeLabel != null)
+            {
+                _settingsRuntimeLabel.text = SettingsUpscaling.Status();
+                RefreshSettingsUpscalingValue();
+                if (_nativeFrameRateButton != null)
+                    _nativeFrameRateButton.GetComponentInChildren<TextMeshProUGUI>().text = _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧";
+                if (_nativeVSyncButton != null)
+                    _nativeVSyncButton.GetComponentInChildren<TextMeshProUGUI>().text = !_displaySettings.Capabilities.CanConfigureVSync ? "由系统管理" : _gameSettings.VSyncCount > 0 ? "开启" : "关闭";
+                return;
+            }
             if (_nativeFrameRateButton != null)
                 UpdateNativeButtonLabel(_nativeFrameRateButton, NativeFrameRateLabel());
             if (_nativeVSyncButton != null)

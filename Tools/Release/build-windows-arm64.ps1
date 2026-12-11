@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Game,
-    [Parameter(Mandatory)][string]$Version
+    [Parameter(Mandatory)][string]$Version,
+    [ValidateSet('All', 'Prepare', 'Build')][string]$Phase = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,19 +41,74 @@ $installers = @(
     "$base/Windows64EditorInstaller/UnitySetup64-$unityVersion.exe",
     "$base/TargetSupportInstaller/UnitySetup-Windows-IL2CPP-Support-for-Editor-$unityVersion.exe"
 )
-foreach ($url in $installers) {
-    $installer = Join-Path $env:RUNNER_TEMP (Split-Path $url -Leaf)
-    Write-Host "Installing $(Split-Path $installer -Leaf)"
-    Invoke-WebRequest -Uri $url -OutFile $installer
-    $signature = Get-AuthenticodeSignature $installer
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Unity Technologies') {
-        throw "Untrusted Unity installer: $installer"
+$installerDirectory = Join-Path $env:RUNNER_TEMP 'pal3-unity-installers'
+
+function Test-UnityInstaller {
+    param([string]$Path)
+
+    if (-not (Test-Path $Path -PathType Leaf)) {
+        return $false
     }
-    $exitCode = Invoke-Process $installer @('/S', "/D=$install")
-    Remove-Item $installer
-    if ($exitCode -ne 0) {
-        throw "Unity installer exited with $exitCode."
+    $signature = Get-AuthenticodeSignature $Path
+    return $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match 'CN=Unity Technologies'
+}
+
+function Write-Metric {
+    param([string]$Name, [string]$Value)
+
+    if ($env:GITHUB_OUTPUT) {
+        "$Name=$Value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
     }
+}
+
+if ($Phase -ne 'Build') {
+    $preparation = [System.Diagnostics.Stopwatch]::StartNew()
+    New-Item -ItemType Directory -Force $installerDirectory | Out-Null
+    foreach ($url in $installers) {
+        $installer = Join-Path $installerDirectory (Split-Path $url -Leaf)
+        if (-not (Test-UnityInstaller $installer)) {
+            Remove-Item $installer -Force -ErrorAction SilentlyContinue
+            $temporary = "$installer.download"
+            try {
+                Write-Host "Downloading $(Split-Path $installer -Leaf)"
+                Invoke-WebRequest -Uri $url -OutFile $temporary
+                if (-not (Test-UnityInstaller $temporary)) {
+                    throw "Untrusted Unity installer: $temporary"
+                }
+                Move-Item $temporary $installer -Force
+            } finally {
+                Remove-Item $temporary -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    $preparation.Stop()
+    Write-Metric 'preparation_seconds' ($preparation.Elapsed.TotalSeconds.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture))
+    $installerBytes = (Get-ChildItem $installerDirectory -File | Measure-Object -Property Length -Sum).Sum
+    Write-Metric 'installer_bytes' ([string]$installerBytes)
+    if ($Phase -eq 'Prepare') {
+        exit 0
+    }
+}
+
+$installation = [System.Diagnostics.Stopwatch]::StartNew()
+try {
+    foreach ($url in $installers) {
+        $installer = Join-Path $installerDirectory (Split-Path $url -Leaf)
+        if (-not (Test-UnityInstaller $installer)) {
+            throw "Missing or untrusted Unity installer: $installer"
+        }
+        Write-Host "Installing $(Split-Path $installer -Leaf)"
+        $exitCode = Invoke-Process $installer @('/S', "/D=$install")
+        Remove-Item $installer -Force
+        if ($exitCode -ne 0) {
+            throw "Unity installer exited with $exitCode."
+        }
+    }
+} finally {
+    # The optional remote cache is saved before installation. Release disk space before IL2CPP.
+    Remove-Item $installerDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    $installation.Stop()
+    Write-Metric 'installation_seconds' ($installation.Elapsed.TotalSeconds.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture))
 }
 
 $unity = Join-Path $install 'Editor/Unity.exe'

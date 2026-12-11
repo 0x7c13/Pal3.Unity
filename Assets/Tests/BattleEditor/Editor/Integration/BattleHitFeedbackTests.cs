@@ -154,16 +154,8 @@ namespace Pal3.BattleEditor.Tests
         [TestCase(2)]
         public void EnemyHitFlashBlendsIntoCameraOutputBeforeItIsComposited(int samples)
         {
-            var descriptor = new RenderTextureDescriptor(256, 256, RenderTextureFormat.Default, 24)
-            {
-                msaaSamples = samples == 0 ? 1 : samples,
-            };
-            if (SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor) != descriptor.msaaSamples)
-                Assert.Ignore($"This device does not support {samples}x MSAA for the battle target.");
-
             using BattleEditorSession editor = Editor();
             using var settings = new Game.Settings.GameSettings(new Core.Utilities.InMemoryKeyValueStore()) { AntiAliasing = samples };
-            using var antiAliasing = new Game.Settings.MultisampleAntiAliasing(samples);
             using var capture = new CaptureCameraOutput();
             BattlePreview preview = editor.Preview;
             preview.View.ApplyRuntimeSettings(settings);
@@ -176,7 +168,7 @@ namespace Pal3.BattleEditor.Tests
             HideOrdinaryMeshes(preview);
 
             RenderTexture output = preview.View.Render(256, 256);
-            Assert.That(output.antiAliasing, Is.EqualTo(descriptor.msaaSamples));
+            Assert.That(output.antiAliasing, Is.EqualTo(1), "The battle target remains single-sample with legacy MSAA preferences.");
             Color[] hit = capture.Image.GetPixels();
 
             for (int index = 0; index < 15; index++)

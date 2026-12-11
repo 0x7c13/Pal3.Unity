@@ -1805,7 +1805,7 @@ namespace Pal3.Game.Tests
 #endif
         }
 
-        private static Color32[] Capture(NativeMenuView view, string name)
+        private static Color32[] Capture(NativeMenuView view, string name, bool overlayOnly = false)
         {
             string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!string.IsNullOrEmpty(output))
@@ -1818,13 +1818,14 @@ namespace Pal3.Game.Tests
             var cameraObject = new GameObject("Menu QA camera");
             var fallbackCamera = cameraObject.AddComponent<Camera>();
             Camera sceneCamera = Camera.main;
-            Camera camera = sceneCamera != null && sceneCamera.enabled ? sceneCamera : fallbackCamera;
+            Camera camera = !overlayOnly && sceneCamera != null && sceneCamera.enabled ? sceneCamera : fallbackCamera;
             int previousMask = camera.cullingMask;
             var target = new RenderTexture(Screen.width, Screen.height, 24);
             RenderTexture active = RenderTexture.active;
             try
             {
                 fallbackCamera.enabled = false;
+                fallbackCamera.cameraType = overlayOnly ? CameraType.Preview : CameraType.Game;
                 if (camera == fallbackCamera)
                 {
                     camera.clearFlags = CameraClearFlags.SolidColor;

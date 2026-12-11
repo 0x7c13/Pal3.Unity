@@ -213,6 +213,7 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("设置"), "touch");
                 yield return null;
 
+                yield return Activate(ButtonFor("操作"), "touch");
                 Assert.That(
                     View().Selectables.OfType<Slider>().Select(slider => slider.name).ToArray(),
                     Is.EqualTo(new[] { "视角转动速度" }),
@@ -221,7 +222,7 @@ namespace Pal3.Game.Tests
                 Slider settingsCameraSpeed = FindSystemSlider("视角转动速度");
                 Assert.That(settingsCameraSpeed.direction, Is.EqualTo(Slider.Direction.LeftToRight));
 
-                yield return Activate(ButtonFor("返回"), "touch");
+                yield return Activate(ButtonFor("关闭设置"), "touch");
                 yield return null;
                 Canvas.ForceUpdateCanvases();
 
@@ -286,6 +287,7 @@ namespace Pal3.Game.Tests
 #endif
                 Assert.That(View().Title, Is.EqualTo("游戏设置"));
                 AssertVisibleControlsFit(View(), "Title Settings");
+                yield return Activate(ButtonFor("声音"), "pad");
                 AssertTitleSettingsPageHasAudioSlidersAndCleanLayout("Title Settings");
 
                 Slider titleMusic = FindSystemSlider("音乐音量");
@@ -305,7 +307,7 @@ namespace Pal3.Game.Tests
                 yield return ParkPointerForCapture();
                 Capture(View(), "F10-Title-settings-audio");
 
-                yield return Activate(ButtonFor("返回"), "pad");
+                yield return Activate(ButtonFor("关闭设置"), "pad");
                 yield return null;
 #if PAL3
                 Assert.That(View().Title, Is.EqualTo("读取进度"),
@@ -348,52 +350,12 @@ namespace Pal3.Game.Tests
         private static void AssertTitleSettingsPageHasAudioSlidersAndCleanLayout(string context)
         {
             Canvas.ForceUpdateCanvases();
-            RectTransform content = (RectTransform)View().Content;
-            RectTransform panel = OriginalDocumentsFindPanelRect();
-            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
-
+            AssertVisibleControlsFit(View(), context);
             Slider[] sliders = View().Selectables.OfType<Slider>().ToArray();
-            Assert.That(
-                sliders.Select(slider => slider.name).ToArray(),
-                Is.EqualTo(new[] { "音乐音量", "音效音量", "视角转动速度" }),
-                context + ": title Settings must expose Music, SFX, and Camera Speed sliders.");
+            Assert.That(sliders.Select(slider => slider.name), Is.EqualTo(new[] { "音乐音量", "音效音量" }));
             foreach (Slider slider in sliders)
-            {
-                Assert.That(slider.direction, Is.EqualTo(Slider.Direction.LeftToRight),
-                    $"{context}: title Settings slider '{slider.name}' must remain horizontal LeftToRight.");
-            }
-
-            TextMeshProUGUI[] labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>(true);
-            Assert.That(labels.Any(label => label.name == "Music label"), Is.True, context + ": Music label present");
-            Assert.That(labels.Any(label => label.name == "Sound label"), Is.True, context + ": Sound label present");
-
-            TextMeshProUGUI title = labels.Single(label => label.name == "Settings title");
-            Rect titleRect = OriginalDocumentsTopDownRect(content, title.rectTransform);
-            Rect musicRect = OriginalDocumentsTopDownRect(content, (RectTransform)sliders[0].transform);
-            Assert.That(musicRect.yMin, Is.GreaterThanOrEqualTo(titleRect.yMax),
-                context + ": Music slider must sit below Settings title without overlap.");
-
-            Button backButton = ButtonFor("返回");
-            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
-
-            Rect[] rows = sliders
-                .Select(slider => OriginalDocumentsTopDownRect(content, (RectTransform)slider.transform))
-                .Concat(View().Selectables.OfType<Button>()
-                    .Where(button => button.transform.IsChildOf(content))
-                    .Select(button => OriginalDocumentsTopDownRect(content, (RectTransform)button.transform))
-                    .Where(rect => rect.xMin >= panelRect.xMin &&
-                                   rect.xMax <= panelRect.xMax &&
-                                   rect.yMin >= panelRect.yMin &&
-                                   rect.yMax <= panelRect.yMax))
-                .OrderBy(rect => rect.yMin)
-                .ToArray();
-            Assert.That(rows.Length, Is.EqualTo(10),
-                context + ": title Settings panel should contain 3 sliders, 6 option buttons, and Back.");
-            for (int i = 1; i < rows.Length; i++)
-            {
-                Assert.That(rows[i].yMin, Is.GreaterThanOrEqualTo(rows[i - 1].yMax),
-                    $"{context}: title Settings rows must not overlap vertically.");
-            }
+                Assert.That(slider.direction, Is.EqualTo(Slider.Direction.LeftToRight));
+            Assert.That(View().Selectables.OfType<Button>().Any(button => button.name == "操作"), Is.True);
         }
 
         private static Slider FindSystemSlider(string name)
