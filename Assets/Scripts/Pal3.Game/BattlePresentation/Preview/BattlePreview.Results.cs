@@ -199,10 +199,7 @@ namespace Pal3.BattleEditor
                     {
                         GUI.color = faceColor;
                     }
-                    ResultSprite("face/HP-GP-MP", new Rect(66, 42, 64, 67), scale);
-                    DrawResultBar(new Rect(83, 46, 85, 12), actor.Hp, actor.MaxHp, "HP", scale);
-                    DrawResultBar(new Rect(86, 71, 85, 12), actor.Sp, actor.MaxSp, "GP", scale);
-                    DrawResultBar(new Rect(84, 97, 85, 12), actor.Mp, actor.MaxMp, "MP", scale);
+                    DrawResultVitals(actor, scale);
                     string name = _data.Database.CombatActorInfos[actor.ActorId].Name;
                     GUIStyle text = BattleHudCanvas.LabelStyle(Math.Max(1, Mathf.RoundToInt(14 * scale)),
                         Color.white, alignment: TextAnchor.MiddleCenter);
@@ -225,13 +222,28 @@ namespace Pal3.BattleEditor
             }
         }
 
+        private void DrawResultVitals(BattleActorSnapshot actor, float scale)
+        {
+            Rect hp = new(83, 46, 85, 12);
+            Rect gp = new(86, 71, 85, 12);
+            Rect mp = new(84, 97, 85, 12);
+            DrawResultBar(hp, actor.Hp, actor.MaxHp, "HP", scale);
+            DrawResultBar(gp, actor.Sp, actor.MaxSp, "GP", scale);
+            DrawResultBar(mp, actor.Mp, actor.MaxMp, "MP", scale);
+            // Native labels overlap the tracks: keep their ink above both
+            // tracks and fills, while the numerical values remain on top.
+            ResultSprite("face/HP-GP-MP", new Rect(66, 42, 64, 67), scale);
+            BattleHudCanvas.DrawVitalNumber(hp, actor.Hp, "HP", scale);
+            BattleHudCanvas.DrawVitalNumber(gp, actor.Sp, "GP", scale);
+            BattleHudCanvas.DrawVitalNumber(mp, actor.Mp, "MP", scale);
+        }
+
         private void DrawResultBar(Rect rect, int value, int maximum, string texture, float scale)
         {
             ResultSprite("face/SLOT", rect, scale);
             float fraction = maximum > 0 ? Math.Clamp(value / (float)maximum, 0, 1) : 0;
             if (fraction > 0)
                 ResultSprite("face/" + texture, BattleHudCanvas.ProgressFill(rect, fraction, true), scale);
-            BattleHudCanvas.DrawVitalNumber(rect, value, texture, scale);
         }
 
         private void DrawResultPrompt(BattleResultStep step)
