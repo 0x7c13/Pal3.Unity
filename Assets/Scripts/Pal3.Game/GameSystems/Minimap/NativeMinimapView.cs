@@ -21,12 +21,16 @@ namespace Pal3.Game.GameSystems.Minimap
         private static readonly Rect FrameBounds = new(36, 37, 182, 182);
         private static readonly Rect CompassBounds = new(4, 5, 61, 61);
         private static readonly Rect ProbeBounds = new(4, 5, 64, 64);
+        private static readonly Vector2 CompassArtworkCenter = new(29, 29);
+        private static readonly Vector2 ProbeArtworkCenter = new(30, 30);
         private static readonly Vector4 Insets = new(5, 5, 5, 10); // Left, bottom, right, top.
 #elif PAL3A
         private const float SafeLeftOffset = 4f;
         private static readonly Rect FrameBounds = new(11, 11, 220, 220);
         private static readonly Rect CompassBounds = new(2, 2, 64, 74);
         private static readonly Rect ProbeBounds = new(2, 2, 64, 74);
+        private static readonly Vector2 CompassArtworkCenter = new(32, 37);
+        private static readonly Vector2 ProbeArtworkCenter = new(32, 37);
         private static readonly Vector4 Insets = new(15, 20, 15, 30);
 #endif
         private readonly CanvasGroup _group;
@@ -104,14 +108,15 @@ namespace Pal3.Game.GameSystems.Minimap
                 // UIRenderQuadEX samples the lower-left (0, 0, width, height) sub-rect in Unity UVs.
                 Rect compassCrop = new(0f, 0f, CompassBounds.width, CompassBounds.height);
                 _compass = Picture("Native compass", @"ui\scene\map\compass.tga", compassBounds, _root, compassCrop);
-                // UIStaticEx rotates around the original integer RECT center.
-                Vector2 compassCenter = new(CompassBounds.xMax - Mathf.Floor(CompassBounds.width * .5f),
-                    CompassBounds.yMin + Mathf.Floor(CompassBounds.height * .5f));
-                compassCenter = new Vector2(compassCenter.x, 600f - compassCenter.y);
-                _compass.rectTransform.pivot = (compassCenter - compassBounds.position) / compassBounds.size;
-                _compass.rectTransform.anchoredPosition = compassCenter;
                 var probeImage = Picture("Native compass probe", @"ui\scene\map\probe0.tga", TopLeftBounds(ProbeBounds), _root);
                 MirrorDecoration(probeImage);
+                // Align the artwork's ring with the stationary probe, including PAL3A's 64x64 sprite
+                // stretched into its 64x74 control. After mirroring, source lower-left pixels map
+                // into top-left layout offsets. PAL3's ring is also off the original integer pivot.
+                Vector2 probeCenter = Vector2.Scale(ProbeArtworkCenter / probeImage.sprite.rect.size, ProbeBounds.size);
+                Vector2 compassCenter = new(ProbeBounds.x + probeCenter.x, 600f - ProbeBounds.y - probeCenter.y);
+                _compass.rectTransform.pivot = CompassArtworkCenter / compassBounds.size;
+                _compass.rectTransform.anchoredPosition = compassCenter;
                 probeImage.raycastTarget = true;
                 Probe = probeImage.gameObject.AddComponent<Button>();
                 Probe.targetGraphic = probeImage;
