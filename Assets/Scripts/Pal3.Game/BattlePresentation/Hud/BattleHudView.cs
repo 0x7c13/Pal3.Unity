@@ -339,7 +339,12 @@ namespace Pal3.BattleEditor
             if (!enabled && !disabledImage)
                 GUI.color = new Color(1, 1, 1, .4f);
             if (_navigationInput && control == _renderFocusedId)
-                GUI.color *= new Color(1, 1, 1, .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f));
+            {
+                // Native control backgrounds contain their own glyphs. Pulse tint,
+                // not opacity, so focus cannot reveal different lettering below.
+                float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
+                GUI.color *= new Color(pulse, pulse, pulse, 1f);
+            }
             Sprite(name + frame, rect);
             GUI.color = before;
             GUI.Label(rect, new GUIContent("", tooltip));
