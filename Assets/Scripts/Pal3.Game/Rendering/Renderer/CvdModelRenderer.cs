@@ -36,6 +36,8 @@ namespace Pal3.Game.Rendering.Renderer
             public readonly CvdGeometryNode Node;
             public readonly int NativeNodeIndex;
             public readonly List<(int index, RenderMeshComponent renderMesh)> Sections = new();
+            public readonly (bool positions, bool uvs)[] AnimatedChannels;
+            public readonly bool[] ToonNormalsDirty;
             public (Matrix4x4 matrix, int frameIndex, float influence) Pose;
 
             public CvdNodeRenderState(CvdGeometryNode node, int nativeNodeIndex, (Matrix4x4 matrix, int frameIndex, float influence) pose)
@@ -43,6 +45,8 @@ namespace Pal3.Game.Rendering.Renderer
                 Node = node;
                 NativeNodeIndex = nativeNodeIndex;
                 Pose = pose;
+                AnimatedChannels = new (bool, bool)[node.Mesh.MeshSections.Length];
+                ToonNormalsDirty = new bool[AnimatedChannels.Length];
             }
         }
 
@@ -206,6 +210,62 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
+        private static (bool positions, bool uvs) ClassifyAnimatedChannels(CvdMeshSection section)
+        {
+            if (section.FrameVertices.Length <= 1)
+                return (false, false);
+            CvdVertex[] first = section.FrameVertices[0];
+            bool positions = false;
+            bool uvs = false;
+            // A later frame with identical bits has the same self-Lerp result.
+            // Check numerical stability once, and stop scanning each channel as
+            // soon as it is known to animate.
+            for (int i = 0; i < first.Length; i++)
+            {
+                if (!positions)
+                {
+                    Vector3 p = first[i].GameBoxPosition.CvdPositionToUnityPosition();
+                    Vector3 midpoint = Vector3.Lerp(p, p, .5f);
+                    positions = !Same(p.x, midpoint.x) || !Same(p.y, midpoint.y) || !Same(p.z, midpoint.z);
+                }
+                if (!uvs)
+                {
+                    Vector2 uv = first[i].Uv.ToUnityVector2();
+                    Vector2 midpoint = Vector2.Lerp(uv, uv, .5f);
+                    uvs = !Same(uv.x, midpoint.x) || !Same(uv.y, midpoint.y);
+                }
+                if (positions && uvs)
+                    return (true, true);
+            }
+            for (int frameIndex = 1; frameIndex < section.FrameVertices.Length; frameIndex++)
+            {
+                CvdVertex[] frame = section.FrameVertices[frameIndex];
+                if (frame.Length != first.Length)
+                    return (true, true);
+                for (int i = 0; i < frame.Length; i++)
+                {
+                    if (!positions)
+                    {
+                        Vector3 p = frame[i].GameBoxPosition.CvdPositionToUnityPosition();
+                        Vector3 p0 = first[i].GameBoxPosition.CvdPositionToUnityPosition();
+                        positions = !Same(p.x, p0.x) || !Same(p.y, p0.y) || !Same(p.z, p0.z);
+                    }
+                    if (!uvs)
+                    {
+                        Vector2 uv = frame[i].Uv.ToUnityVector2();
+                        Vector2 uv0 = first[i].Uv.ToUnityVector2();
+                        uvs = !Same(uv.x, uv0.x) || !Same(uv.y, uv0.y);
+                    }
+                    if (positions && uvs)
+                        return (true, true);
+                }
+            }
+            return (positions, uvs);
+
+            static bool Same(float a, float b) => !float.IsNaN(a) && !float.IsInfinity(a) &&
+                BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+        }
+
         private static int GetFrameIndex(float[] keyTimes, float time)
         {
             int frameIndex = 0;
@@ -270,6 +330,9 @@ namespace Pal3.Game.Rendering.Renderer
                         continue;
 
                     int vertexCount = meshSection.FrameVertices[frameIndex].Length;
+                    // Source frames belong to this renderer lifetime. Reinitializing
+                    // an edited resource rebuilds channel classification.
+                    nodeMeshes.AnimatedChannels[i] = ClassifyAnimatedChannels(meshSection);
                     MeshDataBuffer meshDataBuffer = new(vertexCount, _materialManager.NativeLighting != null ? vertexCount : 0,
                         vertexCount, meshSection.GameBoxTriangles.Length);
                     meshSection.GameBoxTriangles.ToUnityTriangles(meshDataBuffer.TriangleBuffer);
@@ -356,7 +419,8 @@ namespace Pal3.Game.Rendering.Renderer
             float influence,
             Matrix4x4 matrix,
             bool updateUvs = true,
-            bool updateNormals = true)
+            bool updateNormals = true,
+            bool updatePositions = true)
         {
             CvdVertex[] frameVertices = meshSection.FrameVertices[frameIndex];
             if (updateNormals && meshDataBuffer.NormalBuffer?.Length > 0)
@@ -369,12 +433,15 @@ namespace Pal3.Game.Rendering.Renderer
                     meshDataBuffer.NormalBuffer[i] = frameVertices[i].GameBoxNormal.CvdPositionToUnityPosition(1);
             }
 
+            if (!updatePositions && !updateUvs)
+                return;
             if (influence < float.Epsilon)
             {
                 for (int i = 0; i < frameVertices.Length; i++)
                 {
-                    meshDataBuffer.VertexBuffer[i] = matrix.MultiplyPoint3x4(
-                        frameVertices[i].GameBoxPosition.CvdPositionToUnityPosition());
+                    if (updatePositions)
+                        meshDataBuffer.VertexBuffer[i] = matrix.MultiplyPoint3x4(
+                            frameVertices[i].GameBoxPosition.CvdPositionToUnityPosition());
                     if (updateUvs)
                         meshDataBuffer.UvBuffer[i] = frameVertices[i].Uv.ToUnityVector2();
                 }
@@ -384,10 +451,13 @@ namespace Pal3.Game.Rendering.Renderer
                 CvdVertex[] toFrameVertices = meshSection.FrameVertices[frameIndex + 1];
                 for (int i = 0; i < frameVertices.Length; i++)
                 {
-                    Vector3 lerpPosition = Vector3.Lerp(
-                        frameVertices[i].GameBoxPosition.CvdPositionToUnityPosition(),
-                        toFrameVertices[i].GameBoxPosition.CvdPositionToUnityPosition(), influence);
-                    meshDataBuffer.VertexBuffer[i] = matrix.MultiplyPoint3x4(lerpPosition);
+                    if (updatePositions)
+                    {
+                        Vector3 lerpPosition = Vector3.Lerp(
+                            frameVertices[i].GameBoxPosition.CvdPositionToUnityPosition(),
+                            toFrameVertices[i].GameBoxPosition.CvdPositionToUnityPosition(), influence);
+                        meshDataBuffer.VertexBuffer[i] = matrix.MultiplyPoint3x4(lerpPosition);
+                    }
                     if (updateUvs)
                     {
                         meshDataBuffer.UvBuffer[i] = Vector2.Lerp(frameVertices[i].Uv.ToUnityVector2(),
@@ -513,15 +583,33 @@ namespace Pal3.Game.Rendering.Renderer
                 Mesh mesh = renderMesh.Mesh;
                 MeshDataBuffer buffer = renderMesh.MeshDataBuffer;
                 CvdMeshSection source = node.Node.Mesh.MeshSections[sectionIndex];
-                UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix, vertexFrameChanged, updateNormals);
-                mesh.SetVertices(buffer.VertexBuffer);
+                var animated = node.AnimatedChannels[sectionIndex];
+                // Mixed custom managers retain their old authored/Toon normal
+                // ordering. Non-finite interpolation must retain full arithmetic.
+                bool fullUpdate = usesToon && _materialManager.NativeLighting != null ||
+                    float.IsNaN(pose.influence) || float.IsInfinity(pose.influence) ||
+                    float.IsNaN(previous.influence) || float.IsInfinity(previous.influence);
+                bool positionsChanged = fullUpdate || matrixChanged || vertexFrameChanged && animated.positions;
+                bool uvsChanged = vertexFrameChanged && (fullUpdate || animated.uvs);
+                UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix,
+                    uvsChanged, updateNormals, positionsChanged);
+                if (positionsChanged)
+                {
+                    mesh.SetVertices(buffer.VertexBuffer);
+                    node.ToonNormalsDirty[sectionIndex] = true;
+                }
                 if (_materialManager.NativeLighting != null && updateNormals)
                     mesh.SetNormals(buffer.NormalBuffer);
-                if (usesToon && (vertexFrameChanged || normalTransformChanged))
+                if (usesToon && (vertexFrameChanged || normalTransformChanged) &&
+                    (fullUpdate || node.ToonNormalsDirty[sectionIndex]))
+                {
                     mesh.RecalculateNormals();
-                if (vertexFrameChanged)
+                    node.ToonNormalsDirty[sectionIndex] = false;
+                }
+                if (uvsChanged)
                     mesh.SetUVs(0, buffer.UvBuffer);
-                mesh.RecalculateBounds();
+                if (positionsChanged)
+                    mesh.RecalculateBounds();
             }
         }
 
