@@ -52,7 +52,7 @@ namespace Pal3.Battle
             public long CreatedTick, TimelineOriginTick;
             public BattleStageHandle? StageHandle;
             public BattleStageHandle? FormStageHandle;
-            public bool SystemStarted, StageStarted, BodyRestartPending, EndRequested, ItemConsumed;
+            public bool SystemStarted, StageStarted, BodyRestartPending, EndRequested, ItemConsumed, AwaitingBodyIdle;
             public int BodyElapsed;
             public BattleAction Kind;
             public string Target;
@@ -142,7 +142,7 @@ namespace Pal3.Battle
                 if (_formationController != null)
                     return _formationController;
                 if (ActiveManualController() is { } active)
-                    return ActionBodyIdle(active) ? active.Initial.InstanceId : null;
+                    return active.Initial.InstanceId;
                 for (int i = 0; i < _actors.Count; i++)
                 {
                     Actor actor = _actors[i];
@@ -184,7 +184,8 @@ namespace Pal3.Battle
             !IsUncontrollable(actor) && !IsAiEnabled(actor);
 
         private bool IsManualControlCandidate(Actor actor) =>
-            actor.Initial.Side == BattleSide.Ally && IsPendingInputActor(actor);
+            actor.Initial.Side == BattleSide.Ally && IsPendingInputActor(actor) &&
+            _pal3AForms.GetValueOrDefault(actor.Initial.InstanceId)?.Pending != true;
 
         private Actor ActiveManualController()
         {
@@ -489,6 +490,8 @@ namespace Pal3.Battle
                 return;
             }
             if (IsActorExternallyControlled(actor.Initial.InstanceId) || AdvancePhysicalBody(actor) || IsPhysicalRun(run) || IsCoAttackRun(run))
+                return;
+            if (run?.AwaitingBodyIdle == true && !ResumeHurtSelectedCommand(actor))
                 return;
             if (AdvanceFallbackFleeBody(actor) || run?.Kind == BattleAction.Flee)
                 return;

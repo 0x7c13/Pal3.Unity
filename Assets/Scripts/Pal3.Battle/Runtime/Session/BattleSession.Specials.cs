@@ -65,7 +65,7 @@ namespace Pal3.Battle
             return _scenario.Variant != "PAL3" || ability?.Id == 4401 || !Has(target, BattleState.Invisible);
         }
 
-        private string ValidateSpecialCommand(BattleAbilityDefinition ability)
+        private string ValidateSpecialCommand(BattleAbilityDefinition ability, ActionRun reservationOwner)
         {
             if (ability.Handler == BattleSpecialHandler.RandomFormation && _catalog is not IBattleStageGeometry)
                 return "Random formation needs the original scene's formation positions.";
@@ -77,7 +77,7 @@ namespace Pal3.Battle
             for (int i = 0; i < _actors.Count; i++)
             {
                 ActionRun run = _actors[i].Run;
-                if (run is { Kind: BattleAction.Item, ItemConsumed: false } && run.Ability.Id == ability.Id)
+                if (run != reservationOwner && run is { Kind: BattleAction.Item, ItemConsumed: false } && run.Ability.Id == ability.Id)
                     reserved++;
             }
             return _treasureUses.GetValueOrDefault(ability.Id) > reserved ? null : "No independent treasure use remains.";

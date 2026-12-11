@@ -858,7 +858,7 @@ namespace Pal3.BattleEditor.Tests
                 if (Snapshot(session, "A").Pose == BattlePose.Hurt)
                 {
                     hurtSteps++;
-                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.WaitingActor, Is.EqualTo("A"));
                     Assert.That(session.PendingInputActor, Is.EqualTo("A"));
                     Assert.That(Snapshot(session, "B").Gauge, Is.EqualTo(allyBGauge));
                     Assert.That(Snapshot(session, "E").Gauge, Is.Zero);

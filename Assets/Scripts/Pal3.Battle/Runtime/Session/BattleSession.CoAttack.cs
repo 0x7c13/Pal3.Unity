@@ -235,7 +235,7 @@ namespace Pal3.Battle
             switch (step)
             {
                 case BattleCoAttackStep.GrabSource:
-                    return TryGrabStageBody(stage.Source, stage.Handle);
+                    return PhysicalBodyIdle(stage.Source) && TryGrabStageBody(stage.Source, stage.Handle);
                 case BattleCoAttackStep.Preload:
                     if (_effects is IBattleEffectPreloader preloader)
                     {

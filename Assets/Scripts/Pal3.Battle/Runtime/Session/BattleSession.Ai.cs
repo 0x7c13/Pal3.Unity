@@ -226,7 +226,7 @@ namespace Pal3.Battle
             foreach (Actor actor in _actors)
             {
                 ActionRun run = actor.Run;
-                if (run?.Ability?.IsMagic != true || run.ElementWheel || run.CreatedTick >= SimulationTick || !Has(actor, BattleState.Seal) ||
+                if (run?.Ability?.IsMagic != true || run.AwaitingBodyIdle || run.ElementWheel || run.CreatedTick >= SimulationTick || !Has(actor, BattleState.Seal) ||
                     run.SystemStarted && !run.Casting || IsCoAttackRun(run))
                     continue;
                 // Native MagicWait substitutes a combination before testing the seal state.

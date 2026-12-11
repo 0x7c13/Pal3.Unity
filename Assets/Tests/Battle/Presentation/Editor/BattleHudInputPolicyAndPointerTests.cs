@@ -221,7 +221,7 @@ namespace Pal3.BattleEditor.Tests
         [TestCase("PAL3A", "up")]
         [TestCase("PAL3", "synchronize")]
         [TestCase("PAL3A", "synchronize")]
-        public void HurtDuringTargetPressClearsCaptureWhileRetainingPendingPageAndRecoversForNewFinger(string variant, string cleanup)
+        public void HurtDuringTargetPressRetainsActivePageAndAllowsConfirmationWhileBodyWaits(string variant, string cleanup)
         {
             BattleSession session = Session(Scenario(variant), new Dictionary<string, int>
             {
@@ -246,49 +246,33 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "target:E", 1)), Is.True);
             Assert.That(presenter.CapturedPointerId, Is.EqualTo(1));
 
-            // Advance until the enemy hit puts A into hurt while A remains PendingInputActor.
-            for (int tick = 0; tick < 200 && session.WaitingActor == "A"; tick++)
-            {
+            for (int tick = 0; tick < 200 && Actor(session, "A").Pose != BattlePose.Hurt; tick++)
                 session.Step();
-            }
-
-            Assert.That(session.WaitingActor, Is.Not.EqualTo("A"));
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
             Assert.That(session.PendingInputActor, Is.EqualTo("A"));
-
             int commandsBefore = session.Inputs.Count(input => input.Kind == BattleInputKind.Command && input.Actor == "A");
             if (cleanup == "cancel")
             {
                 Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: 1)), Is.True);
-            }
-            else if (cleanup == "up")
-            {
-                Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "target:E", 1)), Is.False);
+                Assert.That(presenter.CapturedPointerId, Is.Null);
+                Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "target:E", 2)), Is.True);
+                Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "target:E", 2)), Is.True);
             }
             else
             {
-                presenter.Synchronize(session);
+                if (cleanup == "synchronize")
+                {
+                    presenter.Synchronize(session);
+                    Assert.That(presenter.Controller, Is.EqualTo("A"));
+                    Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+                    Assert.That(presenter.CapturedPointerId, Is.EqualTo(1));
+                }
+                Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "target:E", 1)), Is.True);
             }
-
             Assert.That(presenter.CapturedPointerId, Is.Null);
-            Assert.That(presenter.Controller, Is.EqualTo("A"));
-            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
-            Assert.That(presenter.Target, Is.EqualTo("E"));
-            Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.Command && input.Actor == "A"), Is.EqualTo(commandsBefore));
-
-            for (int tick = 0; tick < 200 && session.WaitingActor != "A"; tick++)
-            {
-                session.Step();
-            }
-
-            Assert.That(session.WaitingActor, Is.EqualTo("A"));
-            presenter.Synchronize(session);
-            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
-            Assert.That(presenter.Target, Is.EqualTo("E"));
-            Assert.That(presenter.CapturedPointerId, Is.Null);
-
-            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "target:E", 2)), Is.True);
-            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "target:E", 2)), Is.True);
             Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.Command && input.Actor == "A"), Is.EqualTo(commandsBefore + 1));
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
         }
 
         [TestCase("PAL3", "cancel")]
@@ -464,9 +448,9 @@ namespace Pal3.BattleEditor.Tests
                 if (Actor(session, "A").Pose == BattlePose.Hurt)
                 {
                     hurtSteps++;
-                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.WaitingActor, Is.EqualTo("A"));
                     Assert.That(session.PendingInputActor, Is.EqualTo("A"));
-                    Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
+                    Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Null);
                     Assert.That(Actor(session, "B").Gauge, Is.EqualTo(allyBGauge));
                     Assert.That(Actor(session, "E").Gauge, Is.Zero);
                     Assert.That(Actor(session, "E2").Gauge, Is.EqualTo(enemy2Gauge));
@@ -691,7 +675,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
             while (Actor(session, "A").Pose == BattlePose.Hurt)
             {
-                Assert.That(session.WaitingActor, Is.Null);
+                Assert.That(session.WaitingActor, Is.EqualTo("A"));
                 Assert.That(session.PendingInputActor, Is.EqualTo("A"));
                 Assert.That(session.Submit("B", BattleAction.Defend), Is.False);
                 Assert.That(Actor(session, "E2").CurrentAction, Is.Null);
@@ -856,12 +840,12 @@ namespace Pal3.BattleEditor.Tests
                 presenter.Synchronize(session);
                 if (Actor(session, "B").Pose == BattlePose.Hurt)
                 {
-                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.WaitingActor, Is.EqualTo("B"));
                     Assert.That(session.PendingInputActor, Is.EqualTo("B"));
                     Assert.That(session.IsInputPending("B"), Is.True);
                     Assert.That(session.IsInputPending("A"), Is.False);
                     Assert.That(session.CanSubmit("A", BattleAction.Defend), Is.Not.Null);
-                    Assert.That(session.CanSubmit("B", BattleAction.Defend), Is.Not.Null);
+                    Assert.That(session.CanSubmit("B", BattleAction.Defend), Is.Null);
                     Assert.That(presenter.Controller, Is.EqualTo("B"));
                     Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
                     Assert.That(Actor(session, "E").Gauge, Is.Zero);
