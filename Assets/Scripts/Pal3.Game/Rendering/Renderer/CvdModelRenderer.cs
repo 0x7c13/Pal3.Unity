@@ -355,10 +355,11 @@ namespace Pal3.Game.Rendering.Renderer
             int frameIndex,
             float influence,
             Matrix4x4 matrix,
-            bool updateUvs = true)
+            bool updateUvs = true,
+            bool updateNormals = true)
         {
             CvdVertex[] frameVertices = meshSection.FrameVertices[frameIndex];
-            if (meshDataBuffer.NormalBuffer?.Length > 0)
+            if (updateNormals && meshDataBuffer.NormalBuffer?.Length > 0)
             {
                 // gbIpolMesh::DrawSubSet copies the current frame's authored
                 // normals while interpolating only positions and UVs. Keep
@@ -499,6 +500,10 @@ namespace Pal3.Game.Rendering.Renderer
                 return;
             node.Pose = pose;
             bool usesToon = _materialManager.UsesToonRendering;
+            // Native authored normals depend only on the discrete vertex frame,
+            // not its position interpolation or the matrix baked into positions.
+            bool updateNormals = usesToon || _materialManager.NativeLighting == null ||
+                pose.frameIndex != previous.frameIndex;
             bool normalTransformChanged = usesToon &&
                 (!pose.matrix.GetColumn(0).Equals(previous.matrix.GetColumn(0)) ||
                  !pose.matrix.GetColumn(1).Equals(previous.matrix.GetColumn(1)) ||
@@ -508,9 +513,9 @@ namespace Pal3.Game.Rendering.Renderer
                 Mesh mesh = renderMesh.Mesh;
                 MeshDataBuffer buffer = renderMesh.MeshDataBuffer;
                 CvdMeshSection source = node.Node.Mesh.MeshSections[sectionIndex];
-                UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix, vertexFrameChanged);
+                UpdateMeshDataBuffer(buffer, source, pose.frameIndex, pose.influence, pose.matrix, vertexFrameChanged, updateNormals);
                 mesh.SetVertices(buffer.VertexBuffer);
-                if (_materialManager.NativeLighting != null)
+                if (_materialManager.NativeLighting != null && updateNormals)
                     mesh.SetNormals(buffer.NormalBuffer);
                 if (usesToon && (vertexFrameChanged || normalTransformChanged))
                     mesh.RecalculateNormals();
