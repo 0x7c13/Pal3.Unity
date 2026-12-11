@@ -51,6 +51,14 @@ namespace Pal3.BattleEditor
 
                 GUI.Label(card, new GUIContent("", $"{ActorName(actor)} · {actor.Slot} · {actor.Pose}\n精 {actor.Hp}/{actor.MaxHp} · 气 {actor.Sp}/{actor.MaxSp} · 神 {actor.Mp}/{actor.MaxMp}\n状态：" + string.Join("、", actor.States.Select(state => state.State.ToString()))));
                 RegisterControl("inspect:" + actor.Id, card);
+                if (_presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id)
+                {
+                    float faceX = _layout.IsPal3A ? 33 : sword ? 43 : 33;
+                    Rect portrait = new(card.x + faceX * scale, card.y + 14 * scale,
+                        64 * scale, (_layout.IsPal3A ? 93 : 82) * scale);
+                    RegisterControl("repeat", portrait);
+                    GUI.Label(portrait, new GUIContent("", "重复上次行动 (R)"), GUIStyle.none);
+                }
                 index++;
             }
         }
@@ -64,6 +72,13 @@ namespace Pal3.BattleEditor
                 float faceX = _layout.IsPal3A ? 33 : sword ? 43 : 33;
                 Color previous = GUI.color;
                 GUI.color *= BattleHudLayout.FaceTint(actor);
+                if (_navigationInput && _renderFocusedId == "repeat" &&
+                    _presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id &&
+                    IsRenderFocusEnabled("repeat") && _inputEnabled)
+                {
+                    float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
+                    GUI.color *= new Color(1f, .92f, .65f, pulse);
+                }
                 Sprite(_layout.StateFace(identity), new Rect(position.x + faceX, position.y + 14, 64, _layout.IsPal3A ? 93 : 82), scale);
                 GUI.color = previous;
                 DrawStateName(_layout.StateName(identity), position, sword, scale);

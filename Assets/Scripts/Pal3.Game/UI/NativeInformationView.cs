@@ -101,6 +101,10 @@ namespace Pal3.Game.UI
             return text;
         }
 
+        internal bool HasActiveMessages => _note.gameObject.activeSelf || _messages.Count != 0;
+
+        internal void ClearNote() => HideNote();
+
         internal void Note(string message)
         {
             if (string.IsNullOrWhiteSpace(message))

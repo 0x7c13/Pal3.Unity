@@ -433,7 +433,11 @@ namespace Pal3.Game.Tests
                 Button row = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "EquipRow " + weapon);
                 yield return Activate(row, input);
                 Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero, "Selecting a row must not equip");
-                yield return Activate(ButtonFor("装备"), input);
+                Button equipAction = EquipmentActionButton("装备");
+                Assert.That(equipAction.interactable, Is.True,
+                    $"Selected candidate must enable the equipment action: input={input}, focus={EventSystem.current.currentSelectedGameObject?.name}, detail={NativeLabel("EquipDetailName")}, badge={NativeLabel("EquipDetailBadge")}");
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(Get<GameResourceProvider>().GetGameItemInfos()[weapon].Name));
+                yield return Activate(equipAction, input);
                 Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon), input);
                 Assert.That(inventory.GetQuantity(weapon), Is.EqualTo(quantity - 1));
                 yield return Activate(ButtonFor("卸下"), input);
@@ -1536,7 +1540,12 @@ namespace Pal3.Game.Tests
             {
                 var pad = Gamepad.current;
                 if (pad == null || pad.native)
+                {
                     pad = InputSystem.AddDevice<Gamepad>();
+                    // Let the UI module bind the new device before its first submit.
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                }
                 yield return NavigateTo(button, pad);
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
                 yield return null;

@@ -60,6 +60,11 @@ namespace Pal3.Game.Actor.Controllers
 
         private bool _isHoldAnimationStarted = false;
 
+#if PAL3
+        private VertexAnimationActorActionController _skillCompanion;
+        private int _presentationSuppressions;
+#endif
+
         protected override void OnEnableGameEntity()
         {
             base.OnEnableGameEntity();
@@ -206,11 +211,53 @@ namespace Pal3.Game.Actor.Controllers
             _rendererBounds = _mv3ModelRenderer.GetRendererBounds();
             _meshBounds = _mv3ModelRenderer.GetMeshBounds();
 
-            _mv3ModelRenderer.SetOpacity(Opacity);
+            ApplyModelOpacity(Opacity);
             base.PerformAction(actionName, overwrite, loopCount, waiter);
+#if PAL3
+            SuppressSkillCompanion(actionType);
+#endif
         }
 
-        protected override void ApplyModelOpacity(float opacity) => _mv3ModelRenderer?.SetOpacity(opacity);
+        protected override void ApplyModelOpacity(float opacity)
+        {
+#if PAL3
+            if (_presentationSuppressions > 0)
+                opacity = 0f;
+#endif
+            _mv3ModelRenderer?.SetOpacity(opacity);
+        }
+
+#if PAL3
+        private void SuppressSkillCompanion(ActorActionType? actionType)
+        {
+            // Native Role::ShowAct hides the independent Hua Ying while model
+            // 104's skill animation supplies its own Hua Ying mesh.
+            if (_actor.Name != "104" || actionType != ActorActionType.Skill || GetSceneActors == null)
+                return;
+            foreach (IGameEntity entity in GetSceneActors())
+            {
+                if (entity.IsNullOrDisposed() ||
+                    entity.GetComponent<ActorController>()?.GetActor().Id != (int)PlayerActorId.HuaYing)
+                    continue;
+                _skillCompanion = entity.GetComponent<VertexAnimationActorActionController>();
+                if (_skillCompanion != null)
+                {
+                    _skillCompanion._presentationSuppressions++;
+                    _skillCompanion.ApplyModelOpacity(_skillCompanion.Opacity);
+                }
+                break;
+            }
+        }
+
+        private void RestoreSkillCompanion()
+        {
+            if (_skillCompanion == null)
+                return;
+            _skillCompanion._presentationSuppressions--;
+            _skillCompanion.ApplyModelOpacity(_skillCompanion.Opacity);
+            _skillCompanion = null;
+        }
+#endif
 
         protected override void ApplyAnimationTimeScale(float timeScale) => _mv3ModelRenderer?.SetAnimationTimeScale(timeScale);
 
@@ -246,6 +293,10 @@ namespace Pal3.Game.Actor.Controllers
 
         private void AnimationLoopPointReached(object mv3ModelRenderer, int loopCount)
         {
+#if PAL3
+            if (loopCount == 0 || loopCount == -2 && !_mv3ModelRenderer.IsActionInHoldState())
+                RestoreSkillCompanion();
+#endif
             if (loopCount is 0 or -2)
             {
                 _animationLoopPointWaiter?.CancelWait();
@@ -263,6 +314,9 @@ namespace Pal3.Game.Actor.Controllers
 
         internal override void DisposeCurrentAction()
         {
+#if PAL3
+            RestoreSkillCompanion();
+#endif
             _animationLoopPointWaiter?.CancelWait();
             if (_mv3ModelRenderer != null)
             {

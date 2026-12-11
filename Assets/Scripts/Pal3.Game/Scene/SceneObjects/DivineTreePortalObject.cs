@@ -20,6 +20,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Core.Abstraction;
     using Engine.Services;
     using State;
+    using UI;
     using Engine.Extensions;
 
     using Bounds = UnityEngine.Bounds;
@@ -34,6 +35,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private StandingPlatformController _platformController;
         private CancellationTokenSource _cancellationTokenSource = new ();
         private bool _isInteractionInProgress;
+        private bool _isCountdownPending;
 
         public DivineTreePortalObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -64,12 +66,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
-            if (_isInteractionInProgress) return;
+            if (_isInteractionInProgress || _isCountdownPending)
+                return;
 
+            _isCountdownPending = true;
+            var information = ServiceLocator.GetExisting<InformationManager>();
             #if PAL3
-            Pal3.Instance.Execute(new UIDisplayNoteCommand("等待三秒后，根据当前人物，会向上或向下传送哦。"));
+            information?.ShowContextNote(this, "等待三秒后，根据当前人物，会向上或向下传送哦。");
             #elif PAL3A
-            Pal3.Instance.Execute(new UIDisplayNoteCommand("等待三秒后，会开始传送哦。"));
+            information?.ShowContextNote(this, "等待三秒后，会开始传送哦。");
             #endif
             _cancellationTokenSource.Cancel();
             _cancellationTokenSource = new CancellationTokenSource();
@@ -79,6 +84,8 @@ namespace Pal3.Game.Scene.SceneObjects
         private void OnPlayerActorExited(object sender, IGameEntity playerActorGameEntity)
         {
             if (_isInteractionInProgress) return;
+            _isCountdownPending = false;
+            ServiceLocator.GetExisting<InformationManager>()?.ClearContextNote(this);
             _cancellationTokenSource.Cancel();
         }
 
@@ -97,6 +104,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (!scenes.IsOverworldSuspendedForBattle && states.GetCurrentState() != GameState.Combat)
                     elapsed += GameTimeProvider.Instance.DeltaTime;
             }
+            _isCountdownPending = false;
+            ServiceLocator.GetExisting<InformationManager>()?.ClearContextNote(this);
             _isInteractionInProgress = true;
             RequestForInteraction();
         }
@@ -170,6 +179,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            _isCountdownPending = false;
+            ServiceLocator.GetExisting<InformationManager>()?.ClearContextNote(this);
             if (!_cancellationTokenSource.IsCancellationRequested)
             {
                 _cancellationTokenSource.Cancel();

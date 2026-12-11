@@ -8,7 +8,6 @@ namespace Pal3.Game.GameSystems.Dialogue
     using System;
     using System.Collections;
     using System.Collections.Generic;
-    using System.Diagnostics;
     using System.Globalization;
     using System.Linq;
     using System.Text;
@@ -86,7 +85,8 @@ namespace Pal3.Game.GameSystems.Dialogue
         private int _lastSelectedButtonIndex;
         private readonly List<GameObject> _selectionButtons = new();
         private double _totalTimeUsedBeforeSkippingTheLastDialogue;
-        private readonly Stopwatch _reactionTimer = new ();
+        private double _reactionElapsed;
+        private bool _trackingReactionTime;
         private CancellationTokenSource _flashingAnimationCts = new ();
 
         private (PalScriptRunner Owner, DialogueRenderActorAvatarCommand Command) _pendingAvatar;
@@ -155,6 +155,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             DebugLogConsole.RemoveCommand("Dialogue.Tint");
             ClearHeadDialogues();
             ClearDialogueBodyShadows();
+            if (_timedDialogueIndicator != null)
+                UnityEngine.Object.Destroy(_timedDialogueIndicator.gameObject);
             _dialogueSkin?.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.Cutscene.Continue.performed -= SkipDialoguePerformed;
@@ -279,9 +281,12 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
+            if (_trackingReactionTime && !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused)
+                _reactionElapsed += deltaTime;
             UpdateHeadDialogues();
             UpdateDialogueLayout();
             UpdateChoiceLayout();
+            UpdateTimedDialogueIndicator();
             if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
@@ -361,7 +366,9 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             if (trackReactionTime) // Setup timer and start flashing animation
             {
-                _reactionTimer.Restart();
+                _reactionElapsed = 0;
+                _trackingReactionTime = true;
+                ShowTimedDialogueIndicator();
                 if (!_flashingAnimationCts.IsCancellationRequested)
                 {
                     _flashingAnimationCts.Cancel();
@@ -380,23 +387,36 @@ namespace Pal3.Game.GameSystems.Dialogue
                 _typingRoutine = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
                 Pal3.Instance.StartCoroutine(_typingRoutine);
 
-                yield return SkipDialogueRequestedAsync();
+                yield return SkipDialogueRequestedAsync(trackReactionTime);
+
+                if (trackReactionTime && _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)
+                    break;
 
                 if (_isDialogueRenderingAnimationInProgress)
                 {
                     _isDialogueRenderingAnimationInProgress = false;
                     Pal3.Instance.StopCoroutine(_typingRoutine);
                     RevealAllDialogueText(dialogueTextUI, dialogue);
-                    yield return SkipDialogueRequestedAsync();
+                    yield return SkipDialogueRequestedAsync(trackReactionTime);
+                    if (trackReactionTime && _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)
+                        break;
                 }
                 _typingRoutine = null;
             }
 
+            if (_typingRoutine != null)
+            {
+                Pal3.Instance.StopCoroutine(_typingRoutine);
+                _typingRoutine = null;
+            }
+            _isDialogueRenderingAnimationInProgress = false;
+
             if (trackReactionTime) // Stop flashing animation and timer
             {
                 _flashingAnimationCts.Cancel();
-                _reactionTimer.Stop();
-                _totalTimeUsedBeforeSkippingTheLastDialogue = _reactionTimer.Elapsed.TotalSeconds;
+                _trackingReactionTime = false;
+                HideTimedDialogueIndicator();
+                _totalTimeUsedBeforeSkippingTheLastDialogue = _reactionElapsed;
                 EngineLogger.LogWarning($"Reaction time: {_totalTimeUsedBeforeSkippingTheLastDialogue:0.00f}");
             }
 
@@ -464,6 +484,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void ResetUI()
         {
+            HideTimedDialogueIndicator();
             _layoutText = null;
             _pageText = null;
             _visibleCharacterCount = 0;
@@ -509,14 +530,18 @@ namespace Pal3.Game.GameSystems.Dialogue
             _selectionButtons.Clear();
         }
 
-        private IEnumerator SkipDialogueRequestedAsync()
+        private IEnumerator SkipDialogueRequestedAsync(bool trackReactionTime)
         {
-            yield return CoroutineYieldInstruction.WaitUntil(() => _isSkipDialogueRequested);
+            yield return CoroutineYieldInstruction.WaitUntil(() => !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused &&
+                (_isSkipDialogueRequested || (trackReactionTime &&
+                    _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)));
             _isSkipDialogueRequested = false;
         }
 
         private void SkipDialoguePerformed(InputAction.CallbackContext _)
         {
+            if (_gameStateManager.IsDebugging)
+                return;
             if (_heads.Count > 0)
             {
                 CloseHeadDialogue(_heads.Keys.Last());
@@ -711,7 +736,9 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             _isDialogueRenderingAnimationInProgress = false;
             _isSkipDialogueRequested = false;
-            _reactionTimer.Reset();
+            _reactionElapsed = 0;
+            _trackingReactionTime = false;
+            HideTimedDialogueIndicator();
             _flashingAnimationCts.Cancel();
             _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
             _nativeDialogueBackground.alpha = 1;
@@ -731,7 +758,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
             _dialogueRenderQueue.Clear();
             StopActiveDialogue();
-            _reactionTimer?.Reset();
+            _reactionElapsed = 0;
 
             if (!_flashingAnimationCts.IsCancellationRequested)
             {

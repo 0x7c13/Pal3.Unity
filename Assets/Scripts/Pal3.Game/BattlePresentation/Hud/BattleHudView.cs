@@ -53,7 +53,6 @@ namespace Pal3.BattleEditor
         public void Release()
         {
             ReleaseNativeScrollbar();
-            ReleaseRepeatButtonTextures();
             CancelInput();
             ReleasePointers();
             ClearHitControls();
@@ -100,7 +99,6 @@ namespace Pal3.BattleEditor
             {
                 ReleaseNativeScrollbarControl();
                 ReleaseNativeScrollbar();
-                ReleaseRepeatButtonTextures();
                 ClearHitControls();
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
@@ -142,7 +140,7 @@ namespace Pal3.BattleEditor
                     ClearHitControls();
                 }
                 _interaction = interaction;
-                _presenter.AllowRepeatControl = interaction.Touch;
+                _presenter.AllowRepeatControl = true;
                 BindBattle(combat, data, preview, changed, select, repaint);
                 bool inputEnabled = combat.Status == BattleSessionStatus.Running && !combat.IsModalPresentation && GUI.enabled && _hasInputFocus;
                 if (_inputEnabled && !inputEnabled)

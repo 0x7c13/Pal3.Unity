@@ -30,12 +30,25 @@ namespace Pal3.Game.Scene.SceneObjects
         public AutoTriggerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+#if PAL3
+            // The night quay's centre uses 313 (story refusal/night ferry),
+            // but three side trigger rectangles retain daytime ferry 287.
+            // Use the same authored night script across the entire quay.
+            if (string.Equals(sceneInfo.CityName, "q01", System.StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(sceneInfo.SceneName, "ba", System.StringComparison.OrdinalIgnoreCase) &&
+                objectInfo.Id is 53 or 54 or 56 && objectInfo.ScriptId == 287)
+            {
+                objectInfo.ScriptId = 313;
+                ObjectInfo = objectInfo;
+            }
+#endif
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -65,21 +78,23 @@ namespace Pal3.Game.Scene.SceneObjects
                 _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
             }
 
-            #if PAL3A
+#if PAL3A
             if (ObjectInfo.Parameters[2] == 1 && GraphicsEffectType == GraphicsEffectType.Portal)
             {
                 sceneObjectGameEntity.Transform.Rotation *= Quaternion.Euler(180, 0, 0);
             }
-            #endif
+#endif
 
             return sceneObjectGameEntity;
         }
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
         {
-            if (!IsInteractableBasedOnTimesCount()) return;
+            if (!IsInteractableBasedOnTimesCount())
+                return;
 
-            if (_isInteractionInProgress) return; // Prevent re-entry
+            if (_isInteractionInProgress)
+                return; // Prevent re-entry
             _isInteractionInProgress = true;
 
             RequestForInteraction();

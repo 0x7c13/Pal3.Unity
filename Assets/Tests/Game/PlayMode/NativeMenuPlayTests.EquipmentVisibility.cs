@@ -30,6 +30,107 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquippedSlotInspectionShowsWornItemWithoutSelectingOrConsumingCandidates()
+        {
+            yield return BootAndEnter();
+            MainMenu menu = Get<MainMenu>();
+            PlayerProgressManager progress = Get<PlayerProgressManager>();
+            InventoryManager inventory = Get<InventoryManager>();
+            IDictionary<int, GameItemInfo> infos = Get<GameResourceProvider>().GetGameItemInfos();
+            int[] weapons = infos.Values.Where(item => item.Type == ItemType.Weapon &&
+                progress.CanEquip(0, EquipmentSlot.Weapon, (int)item.Id)).Select(item => (int)item.Id).Take(2).ToArray();
+            Assert.That(weapons.Length, Is.EqualTo(2));
+            int worn = weapons[0];
+            int candidate = weapons[1];
+            int originalWeapon = progress.GetEquipment(0, EquipmentSlot.Weapon);
+            int originalAccessory = progress.GetEquipment(0, EquipmentSlot.Accessory2);
+            int[] affected = new[] { worn, candidate, originalWeapon, originalAccessory }.Where(id => id > 0).Distinct().ToArray();
+            var quantities = affected.ToDictionary(id => id, inventory.GetQuantity);
+
+            void SetQuantity(int id, int quantity)
+            {
+                int current = inventory.GetQuantity(id);
+                if (current > 0)
+                    Assert.That(inventory.TryTake(id, current), Is.True);
+                if (quantity > 0)
+                    Assert.That(inventory.TryAdd(id, quantity), Is.True);
+            }
+
+            try
+            {
+                Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, 0), Is.True);
+                Assert.That(progress.TryEquip(0, EquipmentSlot.Accessory2, 0), Is.True);
+                foreach (bool spareCopy in new[] { false, true })
+                {
+                    Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, 0), Is.True);
+                    SetQuantity(worn, spareCopy ? 2 : 1);
+                    SetQuantity(candidate, 1);
+                    Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, worn), Is.True);
+                    foreach (string input in new[] { "mouse", "touch", "pad" })
+                    {
+                        menu.HideMenu();
+                        Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                        menu.ShowMenu();
+                        menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, selected: candidate);
+                        yield return null;
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[candidate].Name));
+                        yield return Activate(NamedRow("EquipSlot 武器"), input);
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[worn].Name), input);
+                        Assert.That(NativeLabel("EquipDetailBadge"), Is.EqualTo("当前已装备 · 武器"));
+                        Assert.That(NativeLabel("EquipDetailDesc"), Is.Not.Empty);
+                        Assert.That(EquipmentActionButton("装备").interactable, Is.False, "Inspecting worn gear must not select a candidate.");
+                        Assert.That(EquipmentActionButton("卸下").interactable, Is.True);
+                        Assert.That(NamedRow("EquipSlot 武器").transform.Find("EquippedHighlight").GetComponent<Image>().enabled, Is.True);
+                        Assert.That(View().Content.GetComponentsInChildren<Button>().Any(button => button.name == "EquipRow " + worn), Is.EqualTo(spareCopy),
+                            "Inspection must not insert the worn copy into the bag list.");
+                        Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(worn));
+                        Assert.That(inventory.GetQuantity(worn), Is.EqualTo(spareCopy ? 1 : 0));
+                        Assert.That(inventory.GetQuantity(candidate), Is.EqualTo(1));
+
+                        Button candidateRow = NamedRow("EquipRow " + candidate);
+                        PreviewEntry(candidateRow, pointer: true);
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[candidate].Name));
+                        EndRowHover(candidateRow);
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[worn].Name), "Hover exit must restore worn inspection.");
+                        yield return Activate(candidateRow, input);
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[candidate].Name));
+                        Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("候选装备"));
+                        Assert.That(EquipmentActionButton("装备").interactable, Is.True);
+                        Assert.That(NamedRow("EquipSlot 武器").transform.Find("EquippedHighlight").GetComponent<Image>().enabled, Is.False);
+                        Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(worn));
+                        Assert.That(inventory.GetQuantity(candidate), Is.EqualTo(1), "Selecting a candidate remains read-only.");
+
+                        yield return Activate(NamedRow("EquipSlot 饰品二"), input);
+                        Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo("饰品二：空"));
+                        Assert.That(NativeLabel("EquipDetailBadge"), Is.EqualTo("当前未穿戴装备"));
+                        Assert.That(EquipmentActionButton("装备").interactable, Is.False);
+                        Assert.That(EquipmentActionButton("卸下").interactable, Is.False);
+                        Assert.That(NamedRow("EquipSlot 饰品二").transform.Find("EquippedHighlight").GetComponent<Image>().enabled, Is.True);
+                    }
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+                progress.TryEquip(0, EquipmentSlot.Weapon, 0);
+                if (originalWeapon > 0)
+                {
+                    if (inventory.GetQuantity(originalWeapon) == 0)
+                        inventory.TryAdd(originalWeapon, 1);
+                    progress.TryEquip(0, EquipmentSlot.Weapon, originalWeapon);
+                }
+                if (originalAccessory > 0)
+                {
+                    if (inventory.GetQuantity(originalAccessory) == 0)
+                        inventory.TryAdd(originalAccessory, 1);
+                    progress.TryEquip(0, EquipmentSlot.Accessory2, originalAccessory);
+                }
+                foreach (int id in affected)
+                    SetQuantity(id, quantities[id]);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator UnwearableEquipmentIsVisibleGreyedOutAndBlockedAcrossInputs()
         {
             yield return BootAndEnter();
