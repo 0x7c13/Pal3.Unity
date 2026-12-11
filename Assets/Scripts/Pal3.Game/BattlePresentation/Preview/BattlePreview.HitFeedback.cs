@@ -10,6 +10,7 @@ namespace Pal3.BattleEditor
     using System.Linq;
     using Battle;
     using Engine.Extensions;
+    using Game.Rendering.ScreenEffects;
     using UnityEngine;
     using UnityEngine.Rendering;
     using Object = UnityEngine.Object;
@@ -25,6 +26,9 @@ namespace Pal3.BattleEditor
         private GameObject _hitFlashObject, _weaponSparkObject;
         private Mesh _hitFlashMesh, _weaponSparkMesh;
         private Material _hitFlashMaterial, _weaponSparkMaterial;
+        private Pal3ScreenEffects _hitFlashScreenEffects;
+
+        private bool ShowsHitFlash => _hitFeedbackFrames.Count > 0 && _hitFeedbackOwner is { IsModalPresentation: false };
 
         public IReadOnlyList<BattleHitFlashSnapshot> HitFlashFrames => _hitFeedbackFrames;
 
@@ -100,55 +104,57 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void RenderHitFeedback(Camera camera, RenderTexture target)
+        private void PrepareHitFeedback(Camera camera)
         {
-            if (camera == null || target == null || _hitFeedbackOwner == null || _hitFeedbackOwner.IsModalPresentation)
+            if (_hitFlashScreenEffects != null)
+                _hitFlashScreenEffects.BattleHitFlash = default;
+            if (!ShowsHitFlash)
                 return;
-            if (_hitFeedbackFrames.Count > 0)
-                EnsureHitFeedbackMesh(false);
-            if (_hitFlashMesh != null)
+
+            EnsureHitFeedbackMesh(false);
+            var vertices = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var colors = new List<Color32>();
+            var indices = new List<int>();
+            foreach (BattleHitFlashSnapshot flash in _hitFeedbackFrames)
             {
-                var vertices = new List<Vector3>();
-                var uv = new List<Vector2>();
-                var colors = new List<Color32>();
-                var indices = new List<int>();
-                foreach (BattleHitFlashSnapshot flash in _hitFeedbackFrames)
-                {
-                    Vector3 P(float x, float z) => BattleAnimationCatalog.UnityPosition(new BattleMovementPoint(
-                        flash.Position.X + x, flash.Position.Y, flash.Position.Z + z));
-                    float left = flash.Frame % 4 / 4f, bottom = flash.Frame / 4 / 4f;
-                    AppendFeedbackQuad(vertices, uv, colors, indices,
-                        P(-100, 100), P(100, 100), P(100, -100), P(-100, -100),
-                        new Vector2(left, bottom), new Vector2(left + .25f, bottom + .25f), new Color32(255, 255, 255, 255));
-                }
-                UploadHitFeedback(_hitFlashMesh, _hitFlashObject, vertices, uv, colors, indices);
-                // CEffectSimple is rendered after CTrail::End, so this mesh
-                // must never participate in the ordinary scene/history pass.
-                _hitFlashObject.GetComponent<MeshRenderer>().enabled = false;
-                if (vertices.Count > 0)
-                {
-                    // CTrail::End clears the original target and depth. Its
-                    // composited target has no depth attachment; the ordinary
-                    // camera target still retains scene occlusion.
-                    _hitFlashMaterial.SetInt("_ZTest", (int)(target.depth == 0 ? CompareFunction.Always : CompareFunction.LessEqual));
-                    RenderTexture previous = RenderTexture.active;
-                    using var commands = new CommandBuffer { name = "Original post-trail hit flash" };
-                    try
-                    {
-                        commands.SetRenderTarget(target);
-                        commands.SetViewport(new Rect(0, 0, target.width, target.height));
-                        // Match URP SetCameraMatrices: this command accepts the
-                        // camera projection and performs the backend conversion.
-                        // Pre-converting it flips Metal's render texture twice.
-                        commands.SetViewProjectionMatrices(camera.worldToCameraMatrix, camera.projectionMatrix);
-                        commands.DrawMesh(_hitFlashMesh, Matrix4x4.identity, _hitFlashMaterial);
-                        Graphics.ExecuteCommandBuffer(commands);
-                    }
-                    finally
-                    {
-                        RenderTexture.active = previous;
-                    }
-                }
+                Vector3 P(float x, float z) => BattleAnimationCatalog.UnityPosition(new BattleMovementPoint(
+                    flash.Position.X + x, flash.Position.Y, flash.Position.Z + z));
+                float left = flash.Frame % 4 / 4f, bottom = flash.Frame / 4 / 4f;
+                AppendFeedbackQuad(vertices, uv, colors, indices,
+                    P(-100, 100), P(100, 100), P(100, -100), P(-100, -100),
+                    new Vector2(left, bottom), new Vector2(left + .25f, bottom + .25f), new Color32(255, 255, 255, 255));
+            }
+            UploadHitFeedback(_hitFlashMesh, vertices, uv, colors, indices);
+            _hitFlashMaterial.SetInt("_ZTest", (int)(Trail.Applies ? CompareFunction.Always : CompareFunction.LessEqual));
+            if (Trail.Applies)
+                return;
+
+            if (_hitFlashScreenEffects == null && !camera.TryGetComponent(out _hitFlashScreenEffects))
+                _hitFlashScreenEffects = camera.gameObject.AddComponent<Pal3ScreenEffects>();
+            _hitFlashScreenEffects.BattleHitFlash = (_hitFlashMesh, _hitFlashMaterial);
+        }
+
+        private void RenderTrailHitFeedback(Camera camera, RenderTexture target)
+        {
+            // CEffectSimple draws over the finished trail, whose output has no depth or MSAA.
+            if (!Trail.Applies || !ShowsHitFlash)
+                return;
+
+            RenderTexture previous = RenderTexture.active;
+            using var commands = new CommandBuffer { name = "Original post-trail hit flash" };
+            try
+            {
+                commands.SetRenderTarget(target);
+                commands.SetViewport(new Rect(0, 0, target.width, target.height));
+                // SetViewProjectionMatrices applies the backend conversion itself.
+                commands.SetViewProjectionMatrices(camera.worldToCameraMatrix, camera.projectionMatrix);
+                commands.DrawMesh(_hitFlashMesh, Matrix4x4.identity, _hitFlashMaterial);
+                Graphics.ExecuteCommandBuffer(commands);
+            }
+            finally
+            {
+                RenderTexture.active = previous;
             }
         }
 
@@ -207,7 +213,8 @@ namespace Pal3.BattleEditor
                     center - right - up, center + right - up, center + right + up, center - right + up,
                     Vector2.zero, Vector2.one, new Color32(255, 255, 255, spark.Alpha));
             }
-            UploadHitFeedback(_weaponSparkMesh, _weaponSparkObject, vertices, uv, colors, indices);
+            UploadHitFeedback(_weaponSparkMesh, vertices, uv, colors, indices);
+            _weaponSparkObject.GetComponent<MeshRenderer>().enabled = vertices.Count > 0;
         }
 
         private static void AppendFeedbackQuad(List<Vector3> vertices, List<Vector2> uv, List<Color32> colors, List<int> indices,
@@ -220,14 +227,13 @@ namespace Pal3.BattleEditor
             indices.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
         }
 
-        private static void UploadHitFeedback(Mesh mesh, GameObject root, List<Vector3> vertices, List<Vector2> uv, List<Color32> colors, List<int> indices)
+        private static void UploadHitFeedback(Mesh mesh, List<Vector3> vertices, List<Vector2> uv, List<Color32> colors, List<int> indices)
         {
             mesh.Clear();
             mesh.SetVertices(vertices);
             mesh.SetUVs(0, uv);
             mesh.SetColors(colors);
             mesh.SetTriangles(indices, 0);
-            root.GetComponent<MeshRenderer>().enabled = vertices.Count > 0;
         }
 
         private void DisposeHitFeedback()

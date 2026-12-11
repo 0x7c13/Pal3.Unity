@@ -13,6 +13,11 @@ namespace Pal3.Game.Rendering.ScreenEffects
         public bool Distortion { get; set; }
         public bool Snow { get; set; }
 
+        internal (Mesh Mesh, Material Material) BattleHitFlash
+        {
+            get; set;
+        }
+
         internal SnowRenderer ParticleSnow
         {
             get; set;
