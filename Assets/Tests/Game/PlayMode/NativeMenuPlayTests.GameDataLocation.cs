@@ -503,7 +503,7 @@ namespace Pal3.Game.Tests
                 // removing only the locator leaves the old game alive and
                 // prevents the new scene's game from initializing.
                 foreach (Pal3 runningGame in UnityEngine.Object.FindObjectsByType<Pal3>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None))
+                    FindObjectsInactive.Include))
                 {
                     UnityEngine.Object.Destroy(runningGame.gameObject);
                 }

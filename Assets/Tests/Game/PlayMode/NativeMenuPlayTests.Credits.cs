@@ -214,9 +214,9 @@ namespace Pal3.Game.Tests
                 Assert.That(autoScroll == null, Is.True);
                 Assert.That(scroll == null, Is.True);
                 Assert.That(Object.FindObjectsByType<NativeMenuAutoScroll>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+                    FindObjectsInactive.Include), Is.Empty);
                 Assert.That(Object.FindObjectsByType<NativeMenuScrollInteractionRelay>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+                    FindObjectsInactive.Include), Is.Empty);
 
                 yield return Activate(ButtonFor("制作群"), "pad");
                 Assert.That(View().Title, Is.EqualTo("制作群"));
@@ -245,9 +245,9 @@ namespace Pal3.Game.Tests
                 Assert.That(View().IsVisible, Is.False);
                 Assert.That(reopenedAutoScroll == null, Is.True);
                 Assert.That(Object.FindObjectsByType<NativeMenuAutoScroll>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+                    FindObjectsInactive.Include), Is.Empty);
                 Assert.That(Object.FindObjectsByType<NativeMenuScrollInteractionRelay>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None), Is.Empty);
+                    FindObjectsInactive.Include), Is.Empty);
             }
             finally
             {

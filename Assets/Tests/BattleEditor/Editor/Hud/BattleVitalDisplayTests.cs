@@ -116,8 +116,9 @@ namespace Pal3.BattleEditor.Tests
         private static IEnumerable<bool> VitalCardCases()
         {
             yield return false;
-            if (BattleData.Variant == "PAL3")
-                yield return true;
+#if PAL3
+            yield return true;
+#endif
         }
 
         [TestCase(true, false, false, false, true)]
