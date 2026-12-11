@@ -111,6 +111,7 @@ namespace Pal3.Game.Dev
 
         public void Dispose()
         {
+            CancelNativeMedicinePresentation();
             _displaySettings.Changed -= RefreshNativeDisplaySettings;
 #if PAL3A
             CancelNativePaperweightMenuSelection();
@@ -178,6 +179,8 @@ namespace Pal3.Game.Dev
 
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
         {
+            if (IsNativeMedicinePresenting)
+                return;
             if (_releaseOriginalSaveReadMenu is { } release)
             {
                 _originalSaveCancelFrame = Time.frameCount;
@@ -206,6 +209,8 @@ namespace Pal3.Game.Dev
 
         private void ToggleMainMenu()
         {
+            if (IsNativeMedicinePresenting)
+                return;
             if (IsServiceMenuOpen)
                 return;
 
@@ -267,6 +272,7 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+            CancelNativeMedicinePresentation();
 #if PAL3A
             CancelNativePaperweightMenuSelection();
 #endif
@@ -543,6 +549,7 @@ namespace Pal3.Game.Dev
 
         public void Execute(ResetGameStateCommand command)
         {
+            CancelNativeMedicinePresentation();
 #if PAL3A
             _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
             CancelNativePaperweightMenuSelection();

@@ -94,7 +94,13 @@ namespace Pal3.Game.GameSystems.Special
 
         internal SpecialGameplayState Capture() => _state.Copy();
 
-        internal void Restore(SpecialGameplayState state) => _state = state?.Copy() ?? new SpecialGameplayState();
+        internal void Restore(SpecialGameplayState state)
+        {
+#if PAL3
+            _menu?.Invoke()?.CancelNativeMedicineForStateChange();
+#endif
+            _state = state?.Copy() ?? new SpecialGameplayState();
+        }
 
         public void Execute(ResetGameStateCommand command)
         {
@@ -601,6 +607,17 @@ namespace Pal3.Game.GameSystems.Special
 #if PAL3
                     if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
                         return;
+#endif
+#if PAL3
+                    if (!isSmeltingEntry && medicine)
+                    {
+                        _menu().PresentNativeMedicine(() =>
+                        {
+                            bool committed = TryCraftForEntry(recipe, false, null, out bool success, out string result);
+                            return (committed, success, result);
+                        }, () => ShowCraftingView(filter, entryIndex, null, false, talk, back));
+                        return;
+                    }
 #endif
                     TryCraftForEntry(recipe, isSmeltingEntry, null, out _, out string nextFeedback);
                     ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);

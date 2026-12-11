@@ -256,6 +256,9 @@ namespace Pal3.Game.Dev
                 NativeItemIcon(selected.ProductId,
                     new Rect(infoFrame.x + (infoFrame.width - previewSize) * 0.5f, showcaseTop + 4f, previewSize, previewSize));
 
+#if PAL3
+                _medicineSparkBounds = new Rect(infoFrame.x + (infoFrame.width - 80f) * .5f, showcaseTop + previewSize * .5f - 40f, 80f, 80f);
+#endif
                 float titleY = showcaseTop + previewSize + 8f;
                 var prodTitle = _nativeView.Text("Craft product", selected.ProductName,
                     new Rect(infoFrame.x + 26f, titleY, infoFrame.width - 52f, 26f), 19, NativeAccentGold);

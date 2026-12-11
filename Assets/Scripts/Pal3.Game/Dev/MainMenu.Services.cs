@@ -133,6 +133,7 @@ namespace Pal3.Game.Dev
 
         internal WaitUntilCanceled CloseServiceMenu(bool keepWaiting = false, bool resume = true)
         {
+            CancelNativeMedicinePresentation();
             WaitUntilCanceled waiter = _serviceWaiter;
             if (waiter == null)
                 return null;
@@ -223,6 +224,7 @@ namespace Pal3.Game.Dev
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            CancelNativeMedicinePresentation();
 #if PAL3A
             _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
             CancelNativePaperweightMenuSelection();
