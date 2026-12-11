@@ -1,0 +1,101 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.67059,0.27843,0.61961,1.00000",
+          "srgb:0.25882,0.05882,0.32549,1.00000"
+        ]
+      }
+    },
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.33333,0.16863,0.38431,1.00000",
+          "srgb:0.13333,0.05098,0.18824,1.00000"
+        ]
+      },
+      "appearance": "dark"
+    }
+  ],
+  "groups": [
+    {
+      "name": "PAL3A fan remake",
+      "layers": [
+        {
+          "image-name": "RemakeBadge.png",
+          "name": "PAL3A fan remake",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.15
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
+    },
+    {
+      "name": "Blue ink calligraphy",
+      "layers": [
+        {
+          "image-name": "Calligraphy.png",
+          "name": "Blue ink calligraphy",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.18
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Orbital moon and clouds",
+      "layers": [
+        {
+          "image-name": "OrbitalMoon.png",
+          "name": "Orbital moon and clouds",
+          "glass": true,
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.76
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.76
+            }
+          ]
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}
