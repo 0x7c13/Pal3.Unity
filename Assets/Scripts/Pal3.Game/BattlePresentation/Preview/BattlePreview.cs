@@ -243,6 +243,7 @@ namespace Pal3.BattleEditor
             float horizontalFieldOfView = _scenario.Camera.Override
                 ? UnityEngine.Camera.VerticalToHorizontalFieldOfView(_scenario.Camera.FieldOfView, 4f / 3) : 50;
             Camera = new BattleCameraDirector(_data, initial, TracePosition, ApplyCameraPose, horizontalFieldOfView);
+            BindFormationCamera(combat);
             Effects.Bind(combat, Camera);
             Effects.StageAdvanced += Camera.Advance;
             Effects.StageAdvanced += Trail.Advance;
@@ -563,6 +564,7 @@ namespace Pal3.BattleEditor
             if (_disposed)
                 return;
             _disposed = true;
+            UnbindFormationCamera();
             Effects?.Dispose();
             Audio?.Dispose();
             Trail?.Dispose();

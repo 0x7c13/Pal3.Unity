@@ -16,6 +16,10 @@ namespace Pal3.Battle
 
         public string ActiveFormationController => _formationController;
 
+        // Presentation-only notification across the domain/Unity assembly boundary.
+        // Observers must not submit input or otherwise mutate this session.
+        public event Action<bool> FormationControlChanged;
+
         public string CanBeginFormation(string controller)
         {
             if (Status != BattleSessionStatus.Running)
@@ -44,6 +48,7 @@ namespace Pal3.Battle
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.BeginFormation, Actor = controller });
             Add(BattleEventKind.FormationOpened, controller);
             MarkStateChanged();
+            FormationControlChanged?.Invoke(true);
             return true;
         }
 
@@ -129,6 +134,7 @@ namespace Pal3.Battle
             Add(BattleEventKind.FormationClosed, controller,
                 detail: changed ? "changed lineup: controller gauges cleared" : "original lineup restored: no gauge cost");
             MarkStateChanged();
+            FormationControlChanged?.Invoke(false);
             return true;
         }
 
@@ -260,6 +266,7 @@ namespace Pal3.Battle
             _formationInitialSlots = null;
             ReleaseManualControlIfInvalid();
             Add(BattleEventKind.FormationClosed, owner, detail: "controller unavailable; existing lineup changes retained");
+            FormationControlChanged?.Invoke(false);
         }
 
         private static bool IsWithinHome(BattleMovementPoint position, BattleMovementPoint home)
