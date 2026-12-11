@@ -191,7 +191,7 @@ namespace Pal3.Battle
         {
             EnsureOutsideProgressCallback();
             if (Definitions?.Variant != "PAL3A" || _fiveSpiritElement == 0 ||
-                !CanRequestAiInput(actorId, out Actor actor) || !_aiLastCommands.ContainsKey(NativeActorIndex(actor)) ||
+                !CanRequestAiInput(actorId, out Actor actor, allowActivePanel: true) || !_aiLastCommands.ContainsKey(NativeActorIndex(actor)) ||
                 !Definitions.Skills.TryGetValue(abilityId, out BattleAbilityDefinition ability))
                 return false;
             var spell = new BattleCommand(actorId, BattleAction.Skill, abilityId: abilityId);
@@ -211,14 +211,14 @@ namespace Pal3.Battle
             actor.Initial.Side == BattleSide.Ally && actor.Alive && !actor.Escaped && actor.Ready && actor.Run == null &&
             ActionBodyIdle(actor) && !IsUncontrollable(actor);
 
-        private bool CanRequestAiInput(string actorId, out Actor actor)
+        private bool CanRequestAiInput(string actorId, out Actor actor, bool allowActivePanel = false)
         {
             InitializeAi();
             actor = null;
             return _ai != null && actorId != null && WaitingActor == actorId && _byId.TryGetValue(actorId, out actor) &&
                 Status == BattleSessionStatus.Running && !_resolvingOutcome && ActiveFormationController == null &&
                 actor.Initial.Side == BattleSide.Ally && actor.Alive && !actor.Escaped && actor.Ready && actor.Run == null &&
-                ActionBodyIdle(actor) && !IsUncontrollable(actor);
+                (ActionBodyIdle(actor) || allowActivePanel && ActiveManualController() == actor) && !IsUncontrollable(actor);
         }
 
         private void PrepareAiActions()
@@ -226,7 +226,7 @@ namespace Pal3.Battle
             foreach (Actor actor in _actors)
             {
                 ActionRun run = actor.Run;
-                if (run?.Ability?.IsMagic != true || run.ElementWheel || run.CreatedTick >= SimulationTick || !Has(actor, BattleState.Seal) ||
+                if (run?.Ability?.IsMagic != true || run.AwaitingBodyIdle || run.ElementWheel || run.CreatedTick >= SimulationTick || !Has(actor, BattleState.Seal) ||
                     run.SystemStarted && !run.Casting || IsCoAttackRun(run))
                     continue;
                 // Native MagicWait substitutes a combination before testing the seal state.

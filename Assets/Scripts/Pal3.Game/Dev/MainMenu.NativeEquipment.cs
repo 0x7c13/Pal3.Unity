@@ -139,6 +139,11 @@ namespace Pal3.Game.Dev
 
             List<KeyValuePair<int, int>> candidates = CollectNativeEquipmentCandidates(actorId, activeSlot);
             int equippedId = _progress.GetEquipment(actorId, activeSlot);
+#if PAL3
+            bool canUnequip = equippedId != 0 && activeSlot != EquipmentSlot.Weapon;
+#elif PAL3A
+            bool canUnequip = equippedId != 0;
+#endif
             int[] baseCurrent = _progress.GetCurrentAttributes(actorId);
 
             int? selectedCandidate = null;
@@ -283,7 +288,7 @@ namespace Pal3.Game.Dev
 
                 if (unequipActionButton != null)
                 {
-                    unequipActionButton.interactable = equippedId != 0;
+                    unequipActionButton.interactable = canUnequip;
                 }
             }
 
@@ -291,6 +296,12 @@ namespace Pal3.Game.Dev
             {
                 if (!CheckPartyMember(actor))
                 {
+                    return;
+                }
+
+                if (itemId == 0 && !canUnequip)
+                {
+                    PlayNativeSfx(NativeSfxError);
                     return;
                 }
 
@@ -335,11 +346,11 @@ namespace Pal3.Game.Dev
                 new Rect(innerX + btnHalfW + 8f, infoRect.yMax - 74f, btnHalfW, 28f),
                 () =>
                 {
-                    if (equippedId != 0)
+                    if (canUnequip)
                     {
                         PerformEquip(0);
                     }
-                }, enabled: equippedId != 0);
+                }, enabled: canUnequip);
             bool CanRestoreSelectedPreview() =>
                 showingUnequipPreview && unequipActionButton != null && unequipActionButton.IsInteractable();
 
@@ -366,7 +377,7 @@ namespace Pal3.Game.Dev
             AttachNativeRowHook(equipActionButton.gameObject, () => ApplyPreview(null, lockSelection: false));
             AttachNativeRowHook(unequipActionButton.gameObject, () =>
             {
-                if (equippedId != 0)
+                if (canUnequip)
                 {
                     ApplyPreview(null, lockSelection: false, previewUnequip: true);
                 }
@@ -399,7 +410,7 @@ namespace Pal3.Game.Dev
             // Optional X / Gamepad West unequip shortcut.
             AttachNativeWestKeyHandler(view.Content, () =>
             {
-                if (equippedId != 0)
+                if (canUnequip)
                 {
                     PerformEquip(0);
                 }

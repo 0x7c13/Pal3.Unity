@@ -24,6 +24,11 @@ namespace Pal3.BattleEditor
             get;
         }
 
+        public long ListVersion
+        {
+            get; private set;
+        }
+
         public bool HasStartedList
         {
             get; private set;
@@ -46,10 +51,15 @@ namespace Pal3.BattleEditor
                 return false;
             // Native lists retain camera ownership after stopping or finishing.
             HasStartedList = true;
+            ListVersion++;
             return true;
         }
 
-        public void StopList() => Controller.StopList();
+        public void StopList()
+        {
+            Controller.StopList();
+            ListVersion++;
+        }
 
         public void SetQuake(float amplitude, float frequency, float decay) => Controller.SetQuake(amplitude, frequency, decay);
 

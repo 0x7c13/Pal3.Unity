@@ -54,13 +54,15 @@ namespace Pal3.Battle
         // System threads prepare a stage action before ATB/state/AI and stage traversal.
         private void PrepareStageActions()
         {
+            foreach (Actor actor in _actors.Where(actor => actor.Run?.AwaitingBodyIdle == true).ToArray())
+                ResumeHurtSelectedCommand(actor);
             PrepareFleeThreads();
             if (Status != BattleSessionStatus.Running)
                 return;
             PrepareAiActions();
             PreparePhysicalThreads();
             PrepareCoAttackThreads();
-            foreach (Actor actor in _actors.Where(actor => actor.Run is { SystemStarted: false }).OrderBy(actor => actor.Run.Id))
+            foreach (Actor actor in _actors.Where(actor => actor.Run is { SystemStarted: false, AwaitingBodyIdle: false }).OrderBy(actor => actor.Run.Id))
             {
                 actor.Run.SystemStarted = true;
                 if (actor.Run.Kind == BattleAction.Flee)
@@ -72,7 +74,7 @@ namespace Pal3.Battle
             }
             foreach (Actor actor in _actors.Where(actor => actor.Run?.EndRequested == true && actor.Run.Ability == null && !IsFleeStageRun(actor.Run) && !IsCoAttackRun(actor.Run) && !IsPhysicalRun(actor.Run)).ToArray())
                 Cancel(actor, "physical stage received an end request");
-            foreach (Actor actor in _actors.Where(actor => actor.Run?.Ability != null && !IsCoAttackRun(actor.Run)).OrderBy(actor => actor.Run.Id).ToArray())
+            foreach (Actor actor in _actors.Where(actor => actor.Run?.Ability != null && !actor.Run.AwaitingBodyIdle && !IsCoAttackRun(actor.Run)).OrderBy(actor => actor.Run.Id).ToArray())
             {
                 ActionRun run = actor.Run;
                 if (run == null)

@@ -612,12 +612,12 @@ namespace Pal3.Game.Dev
 
             if (maximum > 0)
             {
-                // Quantity stepper using original Sub / Add artwork.
+                // The original Add arrow points left, while Sub points right in both games.
                 bool canDec = qty > 1;
                 bool canInc = qty < maximum;
                 NativeButton("减少 1", new Rect(panel.x + 12, panel.y + 38, 24, 34),
                     () => model.SetQuantity(qty - 1),
-                    canDec ? NativeSubBtnPrefix : NativeSubBtnDisabled, enabled: canDec);
+                    canDec ? NativeAddBtnPrefix : NativeAddBtnDisabled, enabled: canDec);
                 NativeArtLabelButton($"数量 {qty}/{maximum}",
                     new Rect(panel.x + 38, panel.y + 38, 94, 34),
                     () => ShowNativeQuantityPicker(selected.Name, qty, maximum, selected.UnitPrice,
@@ -625,7 +625,7 @@ namespace Pal3.Game.Dev
                     NativeRawBtnPrefix, NativeInk, 14);
                 NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
                     () => model.SetQuantity(qty + 1),
-                    canInc ? NativeAddBtnPrefix : NativeAddBtnDisabled, enabled: canInc);
+                    canInc ? NativeSubBtnPrefix : NativeSubBtnDisabled, enabled: canInc);
 
                 NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 78, 28),
                     () => model.SetQuantity(maximum), NativeRawBtnPrefix, NativeInk, 14,

@@ -256,6 +256,9 @@ namespace Pal3.Game.Dev
                 NativeItemIcon(selected.ProductId,
                     new Rect(infoFrame.x + (infoFrame.width - previewSize) * 0.5f, showcaseTop + 4f, previewSize, previewSize));
 
+#if PAL3
+                _medicineSparkBounds = new Rect(infoFrame.x + (infoFrame.width - 80f) * .5f, showcaseTop + previewSize * .5f - 40f, 80f, 80f);
+#endif
                 float titleY = showcaseTop + previewSize + 8f;
                 var prodTitle = _nativeView.Text("Craft product", selected.ProductName,
                     new Rect(infoFrame.x + 26f, titleY, infoFrame.width - 52f, 26f), 19, NativeAccentGold);
@@ -744,14 +747,14 @@ namespace Pal3.Game.Dev
                     {
                         _nativeSwordPurifyFocusedItemId = id;
                         model.RemoveOne(id);
-                    }, canSub ? NativeSubBtnPrefix : NativeSubBtnDisabled,
+                    }, canSub ? NativeAddBtnPrefix : NativeAddBtnDisabled,
                     enabled: canSub, parent: scroll.content);
                 Button addBtn = NativeButton($"增加 {item.Name}", new Rect(row.x + 260, row.y + 2, 40, 40),
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
                         model.AddOne(id);
-                    }, canAdd ? NativeAddBtnPrefix : NativeAddBtnDisabled,
+                    }, canAdd ? NativeSubBtnPrefix : NativeSubBtnDisabled,
                     enabled: canAdd, parent: scroll.content);
 
                 Button rowTarget = canAdd ? addBtn : canSub ? subBtn : null;

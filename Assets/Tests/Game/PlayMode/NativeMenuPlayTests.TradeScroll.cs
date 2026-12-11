@@ -15,6 +15,7 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.UI;
     using UnityEngine.TestTools;
 
@@ -108,9 +109,35 @@ namespace Pal3.Game.Tests
                 Button QuantityButton() => View().Selectables.OfType<Button>()
                     .Single(button => button.name.StartsWith("数量 ", StringComparison.Ordinal));
 
+                void AssertQuantityArrows(bool canDecrease, bool canIncrease)
+                {
+                    Button decrease = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "减少 1");
+                    Button increase = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "增加 1");
+                    Assert.That(decrease.transform.position.x, Is.LessThan(increase.transform.position.x));
+                    // These directions were verified against the original atlas pixels for both games.
+                    Assert.That(decrease.interactable, Is.EqualTo(canDecrease));
+                    Assert.That(increase.interactable, Is.EqualTo(canIncrease));
+                    Assert.That(decrease.GetComponent<Image>().sprite,
+                        Is.SameAs(View().Art.Get(@"ui\assistant\Communal\" + (canDecrease ? "Add0.tga" : "UnAdd.tga"))));
+                    Assert.That(increase.GetComponent<Image>().sprite,
+                        Is.SameAs(View().Art.Get(@"ui\assistant\Communal\" + (canIncrease ? "Sub0.tga" : "UnSub.tga"))));
+                    if (canDecrease)
+                    {
+                        Assert.That(decrease.spriteState.highlightedSprite, Is.SameAs(View().Art.Get(@"ui\assistant\Communal\Add1.tga")));
+                        Assert.That(decrease.spriteState.pressedSprite, Is.SameAs(View().Art.Get(@"ui\assistant\Communal\Add2.tga")));
+                    }
+                    if (canIncrease)
+                    {
+                        Assert.That(increase.spriteState.highlightedSprite, Is.SameAs(View().Art.Get(@"ui\assistant\Communal\Sub1.tga")));
+                        Assert.That(increase.spriteState.pressedSprite, Is.SameAs(View().Art.Get(@"ui\assistant\Communal\Sub2.tga")));
+                    }
+                }
+
                 Render();
                 yield return null;
                 AssertOffset(0);
+                AssertQuantityArrows(false, true);
+                Capture(View(), "feedback099-quantity-minimum");
                 const float middle = 600f;
                 ScrollTo(middle);
                 yield return null;
@@ -123,6 +150,7 @@ namespace Pal3.Game.Tests
 
                 yield return Activate(ButtonFor("增加 1"), "mouse");
                 Assert.That(quantity, Is.EqualTo(2));
+                AssertQuantityArrows(true, true);
                 AssertOffset(middle);
                 yield return Activate(QuantityButton(), "mouse");
                 yield return Activate(ButtonFor("+1"), "mouse");
@@ -133,6 +161,14 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("+1"), "mouse");
                 yield return Activate(ButtonFor("确定"), "touch");
                 Assert.That(quantity, Is.EqualTo(3));
+                AssertOffset(middle);
+                yield return Activate(ButtonFor("最大 99"), "mouse");
+                Assert.That(quantity, Is.EqualTo(99));
+                AssertQuantityArrows(true, false);
+                Capture(View(), "feedback099-quantity-maximum");
+                yield return Activate(ButtonFor("减少 1"), "touch");
+                Assert.That(quantity, Is.EqualTo(98));
+                AssertQuantityArrows(true, true);
                 AssertOffset(middle);
                 yield return Activate(ButtonFor("确认购买"), "mouse");
                 Assert.That(commits, Is.EqualTo(1));
@@ -177,6 +213,7 @@ namespace Pal3.Game.Tests
                 Render();
                 yield return null;
                 AssertOffset(0);
+                AssertQuantityArrows(false, true);
                 ScrollTo(middle);
                 yield return Activate(Rows()[23], "touch");
                 yield return Activate(ButtonFor("确认出售"), "mouse");
@@ -198,9 +235,18 @@ namespace Pal3.Game.Tests
                 yield return null;
                 AssertOffset(0);
 
-                Gamepad pad = Gamepad.current;
-                if (pad == null || pad.native)
-                    pad = InputSystem.AddDevice<Gamepad>();
+                // Exercise a fresh controlled pad in both variants. The UI module must bind a newly
+                // added device before its first navigation edge, just as Activate("pad") requires.
+                Gamepad pad = InputSystem.AddDevice<Gamepad>();
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                var uiInput = (UnityEngine.InputSystem.UI.InputSystemUIInputModule)EventSystem.current.currentInputModule;
+                Assert.That(uiInput.move.action.enabled, Is.True);
+                Assert.That(uiInput.move.action.controls.Any(control => control.device == pad), Is.True,
+                    "The UI navigation action must bind the fresh pad before the first D-pad edge.");
+                Assert.That(pad.dpad.ReadValue(), Is.EqualTo(Vector2.zero));
+                Debug.Log($"Trade controller probe: freshPad={pad.deviceId}, move={uiInput.move.action.ReadValue<Vector2>()}, " +
+                    $"selected={EventSystem.current.currentSelectedGameObject?.name}, target={Rows().Last().name}");
                 yield return NavigateTo(Rows().Last(), pad);
                 Assert.That(List().content.anchoredPosition.y, Is.GreaterThan(middle));
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(Rows().Last().gameObject));

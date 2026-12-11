@@ -55,7 +55,7 @@ namespace Pal3.BattleEditor
 
         public static void DrawVitalNumber(Rect track, int value, string kind, float scale = 1f)
         {
-            // CCBDisplayChain::ShowRoleState uses the current value. Both
+            // CCBDisplayChain::ShowRoleState uses the progress control display value. Both
             // state/result callers publish these offsets. Keep the native baseline
             // with larger bold, pale-colored digits and a dark outline for mobile readability.
             // Pixel2FloatY and gbNumFont::Flush make +5 the lower baseline;

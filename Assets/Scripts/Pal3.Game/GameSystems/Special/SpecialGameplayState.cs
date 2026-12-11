@@ -20,6 +20,8 @@ namespace Pal3.Game.GameSystems.Special
         public HashSet<int> CraftedBlueprints = new();
 #endif
 #if PAL3
+        public StarForestState StarForest = new();
+
         public int WishPoolMoney;
         public bool WishPoolRewardClaimed;
         public bool SwordSkillEnabled;
@@ -40,6 +42,7 @@ namespace Pal3.Game.GameSystems.Special
 #endif
             SwordPurifyingEnabled = SwordPurifyingEnabled,
 #if PAL3
+            StarForest = StarForest.Copy(),
             WishPoolMoney = WishPoolMoney,
             WishPoolRewardClaimed = WishPoolRewardClaimed,
             SwordSkillEnabled = SwordSkillEnabled,
@@ -52,6 +55,7 @@ namespace Pal3.Game.GameSystems.Special
             actor.Key is >= 0 and < 5 && actor.Value != null && actor.Value.Count <= 6 &&
             actor.Value.All(recipe => CraftingRules.MedicineIds.Contains(recipe.Key) && recipe.Value is >= 0 and <= 100))
 #if PAL3
+            && StarForest != null && StarForest.IsValid()
             && PurifiedFaces is >= 0 and <= 1023 && WishPoolMoney is >= 0 and <= 5099
             && (!WishPoolRewardClaimed || WishPoolMoney >= 5000)
 #elif PAL3A

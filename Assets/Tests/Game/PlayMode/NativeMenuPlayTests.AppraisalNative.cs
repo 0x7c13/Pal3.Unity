@@ -157,13 +157,17 @@ namespace Pal3.Game.Tests
             internal const ushort Marker = 0xF6A4;
             private readonly ScriptManager _scripts = Get<ScriptManager>();
             private readonly SceFile _file;
+            private readonly SceFile _originalFile;
             internal readonly PalScriptRunner Runner;
 
             internal AppraisalNativeScriptOwner()
             {
                 Assert.That(_scripts.GetNumberOfRunningScripts(), Is.Zero);
-                _file = (SceFile)Field(_scripts, "_currentSceFile");
-                Assert.That(_file.ScriptBlocks.ContainsKey(Id), Is.False);
+                _originalFile = (SceFile)Field(_scripts, "_currentSceFile");
+                Assert.That(_originalFile.ScriptBlocks.ContainsKey(Id), Is.False);
+                // Keep controlled test scripts out of the cached original resource, even if a nested coroutine assertion aborts cleanup.
+                _file = new SceFile(_originalFile.Indexes, _originalFile.ScriptBlocks.Values.ToArray(), _originalFile.Codepage);
+                typeof(ScriptManager).GetField("_currentSceFile", Members).SetValue(_scripts, _file);
                 Get<IUserVariableStore<ushort, int>>().Set(Marker, 0);
                 using var stream = new MemoryStream();
                 using var writer = new BinaryWriter(stream);
@@ -186,7 +190,7 @@ namespace Pal3.Game.Tests
                 }
                 catch
                 {
-                    _file.ScriptBlocks.Remove(Id);
+                    RestoreFile();
                     throw;
                 }
             }
@@ -194,7 +198,13 @@ namespace Pal3.Game.Tests
             public void Dispose()
             {
                 Call(_scripts, "ClearScripts");
-                _file.ScriptBlocks.Remove(Id);
+                RestoreFile();
+            }
+
+            private void RestoreFile()
+            {
+                if (ReferenceEquals(Field(_scripts, "_currentSceFile"), _file))
+                    typeof(ScriptManager).GetField("_currentSceFile", Members).SetValue(_scripts, _originalFile);
             }
         }
 

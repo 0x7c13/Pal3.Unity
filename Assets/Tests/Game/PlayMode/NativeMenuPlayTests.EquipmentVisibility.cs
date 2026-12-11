@@ -79,7 +79,13 @@ namespace Pal3.Game.Tests
                         Assert.That(NativeLabel("EquipDetailBadge"), Is.EqualTo("当前已装备 · 武器"));
                         Assert.That(NativeLabel("EquipDetailDesc"), Is.Not.Empty);
                         Assert.That(EquipmentActionButton("装备").interactable, Is.False, "Inspecting worn gear must not select a candidate.");
+#if PAL3
+                        Assert.That(EquipmentActionButton("卸下").interactable, Is.False, "Weapons cannot be manually removed.");
+                        PreviewEntry(EquipmentActionButton("卸下"), pointer: true);
+                        Assert.That(NativeLabel("EquipDetailBadge"), Does.Not.Contain("卸下预览"));
+#elif PAL3A
                         Assert.That(EquipmentActionButton("卸下").interactable, Is.True);
+#endif
                         Assert.That(NamedRow("EquipSlot 武器").transform.Find("EquippedHighlight").GetComponent<Image>().enabled, Is.True);
                         Assert.That(View().Content.GetComponentsInChildren<Button>().Any(button => button.name == "EquipRow " + worn), Is.EqualTo(spareCopy),
                             "Inspection must not insert the worn copy into the bag list.");

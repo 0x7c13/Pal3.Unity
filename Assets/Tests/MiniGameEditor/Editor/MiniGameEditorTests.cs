@@ -87,6 +87,18 @@ namespace Pal3.MiniGameEditor.Tests
 
 #if PAL3
         [Test, Category("LocalGameData")]
+        public void AppraisalEditorStudyCancelClosesWithoutAStoryExitWarning()
+        {
+            EventSystem events = EventSystem.current;
+            GameObject selected = events?.currentSelectedGameObject;
+            using var session = Open(MiniGameKind.Appraisal);
+            Assert.That(session.Screen.IsManual, Is.True);
+            session.Advance(0f, new MiniGameInput { Cancel = true });
+            Assert.That(session.Running, Is.False);
+            Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
+        }
+
+        [Test, Category("LocalGameData")]
         public void FlyEditorHoverMovesItsSwatterAndLeavesWithoutChangingSelection()
         {
             EventSystem events = EventSystem.current;

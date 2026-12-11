@@ -90,9 +90,9 @@ namespace Pal3.BattleEditor
                     BattleHudCanvas.LabelStyle(Mathf.Max(1, Mathf.RoundToInt(11 * scale)), Color.white));
             }
             float offset = sword ? 12 : 0;
-            DrawVital(position.x + 107 + offset, position.y + 28, actor.Hp, actor.MaxHp, "HP", scale);
-            DrawVital(position.x + 116 + offset, position.y + 54, actor.Sp, actor.MaxSp, "GP", scale);
-            DrawVital(position.x + 109 + offset, position.y + 82, actor.Mp, actor.MaxMp, "MP", scale);
+            DrawVital(position.x + 107 + offset, position.y + 28, actor.Hp, actor.MaxHp, "HP", scale, _vitalDisplay.Get(actor.Id, 0));
+            DrawVital(position.x + 116 + offset, position.y + 54, actor.Sp, actor.MaxSp, "GP", scale, _vitalDisplay.Get(actor.Id, 1));
+            DrawVital(position.x + 109 + offset, position.y + 82, actor.Mp, actor.MaxMp, "MP", scale, _vitalDisplay.Get(actor.Id, 2));
             if (sword)
             {
                 Rect bar = new(position.x + 12, position.y + 17, 30, 86);
@@ -207,14 +207,14 @@ namespace Pal3.BattleEditor
             return new StateNameGlyphBounds(minX, minY, maxX - minX + 1, maxY - minY + 1);
         }
 
-        private void DrawVital(float x, float y, int value, int maximum, string name, float scale)
+        private void DrawVital(float x, float y, int value, int maximum, string name, float scale, NativeVitalProgress display = null)
         {
             Rect track = new(x, y, 85, 12);
             Sprite("state/ProgBar", track, scale);
-            float fraction = maximum > 0 ? Mathf.Clamp01(value / (float)maximum) : 0;
+            float fraction = display?.Fraction ?? (maximum > 0 ? Mathf.Clamp01(value / (float)maximum) : 0);
             if (fraction > 0)
                 Sprite("state/ProgBar_" + name, BattleHudCanvas.ProgressFill(track, fraction, false), scale);
-            BattleHudCanvas.DrawVitalNumber(track, value, name, scale);
+            BattleHudCanvas.DrawVitalNumber(track, display?.Value ?? value, name, scale);
         }
 
         private void DrawSequence(IReadOnlyList<BattleActorSnapshot> actors)

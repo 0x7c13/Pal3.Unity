@@ -41,6 +41,9 @@ namespace Pal3.Game.Rendering.Renderer
 
         private Mv3AnimationEvent[] _events;
         private uint _totalGameBoxTicks;
+
+        internal uint AnimationDurationTicks => _totalGameBoxTicks;
+
         private Mv3Mesh[] _meshes;
         private int _meshCount;
         private bool _hasSampledGeometry;

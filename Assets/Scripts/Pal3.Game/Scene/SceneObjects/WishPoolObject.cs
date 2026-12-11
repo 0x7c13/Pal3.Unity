@@ -15,6 +15,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.DataReader.Scn;
     using Engine.Services;
     using GameSystems.Special;
+    using Script;
 
     [ScnSceneObject(SceneObjectType.WishPool)]
     public sealed class WishPoolObject : SceneObject
@@ -31,7 +32,9 @@ namespace Pal3.Game.Scene.SceneObjects
             return new UnityEngine.Bounds((a + b) * .5f, UnityEngine.Vector3.one);
         }
 
-        private static bool IsUnlocked => ServiceLocator.Instance.Get<CraftingManager>().SwordSkillEnabled;
+        // Released init.scs defines global index 9 as g_binhua. Q02 script
+        // 1101 sets it after ZiXuan's wish-pool scene, independently of flight.
+        private static bool IsUnlocked => ServiceLocator.Instance.Get<IUserVariableStore<ushort, int>>().Get(0x8009) != 0;
 
         public override bool IsDirectlyInteractable(float distance) => IsUnlocked && IsActivated && distance < 5f && IsOnPlayerNavigationLayer() &&
             !ServiceLocator.Instance.Get<CraftingManager>().WishPoolRewardClaimed;
