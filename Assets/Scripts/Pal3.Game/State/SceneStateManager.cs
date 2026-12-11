@@ -7,6 +7,7 @@ namespace Pal3.Game.State
 {
     using System;
     using System.Collections.Generic;
+    using Actor;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -312,6 +313,23 @@ namespace Pal3.Game.State
             _sceneObjectStateOverrides = new();
 
         private readonly Dictionary<(string City, string Scene, int Id), bool> _monsters = new();
+
+        private readonly Dictionary<int, ActorScaleAnimation> _mainActorScales = new();
+
+        internal ActorScaleAnimation GetMainActorScale(int actorId)
+        {
+            if (!_mainActorScales.TryGetValue(actorId, out ActorScaleAnimation scale))
+            {
+                scale = new ActorScaleAnimation(1f);
+                _mainActorScales.Add(actorId, scale);
+            }
+            return scale;
+        }
+
+        internal void RestoreMainActorScale(int actorId, float scale)
+        {
+            _mainActorScales[actorId] = new ActorScaleAnimation(scale);
+        }
 
         internal bool? NativeType17Semantics
         {
@@ -824,6 +842,7 @@ namespace Pal3.Game.State
         {
             _sceneObjectStateOverrides.Clear();
             _monsters.Clear();
+            _mainActorScales.Clear();
             NativeType17Semantics = true;
 #if PAL3
             Compatibility = LegacySaveCompatibility.None;
