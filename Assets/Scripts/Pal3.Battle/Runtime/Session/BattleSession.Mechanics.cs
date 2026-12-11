@@ -148,7 +148,7 @@ namespace Pal3.Battle
                 return "Actor is not ready.";
             if (Has(actor, BattleState.Paralysis) || Has(actor, BattleState.Sleep))
                 return "定／眠期间不能行动。";
-            if (!fromController && (Has(actor, BattleState.Chaos) || Has(actor, BattleState.Madness)))
+            if (!accepted && !fromController && (Has(actor, BattleState.Chaos) || Has(actor, BattleState.Madness)))
                 return "乱／狂期间由原版异常状态 AI 接管。";
             if (!accepted && !fromController && !IsAiEnabled(actor) && WaitingActor != command.Actor)
                 return "An earlier actor is waiting for input.";
