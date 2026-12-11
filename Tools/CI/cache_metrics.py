@@ -119,8 +119,15 @@ def report():
                             ("Windows editor installation", "EDITOR_INSTALL_SECONDS")):
         if os.getenv(variable):
             lines.append(f"| {label} (within Unity phase) | {float(os.environ[variable]):.1f} |")
-    size = sum(directory_bytes(Path(name), IMPORT_EXCLUDES) for name in IMPORT_PATHS)
-    lines.extend(["", f"Import cache subset on disk: **{size / 1024**2:.1f} MiB**."])
+    if os.getenv("CACHE_LIBRARY_SCOPE") == "full":
+        size = directory_bytes(Path("Library"))
+        lines.extend(["", f"Full Library cache on disk: **{size / 1024**2:.1f} MiB**."])
+    elif "CACHE_LIBRARY_OUTCOME" in os.environ:
+        size = sum(directory_bytes(Path(name), IMPORT_EXCLUDES) for name in IMPORT_PATHS)
+        lines.extend(["", f"Import cache subset on disk: **{size / 1024**2:.1f} MiB**."])
+    if "CACHE_NUGET_OUTCOME" in os.environ:
+        size = directory_bytes(Path.home() / ".nuget/packages")
+        lines.extend(["", f"NuGet packages on disk: **{size / 1024**2:.1f} MiB**."])
     if sys.platform == "darwin" and editor_root().exists():
         lines.append(f"Unity installation on disk: **{directory_bytes(editor_root()) / 1024**2:.1f} MiB**.")
     if os.getenv("INSTALLER_BYTES"):

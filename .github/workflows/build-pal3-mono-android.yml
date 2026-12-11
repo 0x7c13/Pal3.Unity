@@ -8,7 +8,7 @@ concurrency:
 
 jobs:
   build_pal3_mono_android:
-    name: Build PAL3 for ${{ matrix.targetPlatform }}
+    name: Build PAL3 for ${{ matrix.targetPlatform }} (Mono ARMv7)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -16,38 +16,69 @@ jobs:
         targetPlatform:
           - Android # Build an Android .apk standalone app.
     steps:
-      - uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           lfs: true
-      - uses: actions/cache@v6.1.0
+      - name: Start CI timings
+        id: cache-timings
+        run: python3 Tools/CI/cache_metrics.py mark 'Disk preparation and cache restore'
+      - name: Ensure sufficient disk space
+        run: python3 Tools/CI/android.py ensure-space
+      - name: Configure Mono ARMv7 for this PR build
+        run: python3 Tools/CI/android.py prepare
+      - name: Restore Mono Library
+        id: library-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
         with:
           path: Library
-          key: Library-v2-PAL3-${{ matrix.targetPlatform }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
+          key: Library-v3-${{ runner.os }}-${{ runner.arch }}-PAL3-Android-Mono-ARMv7-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
           restore-keys: |
-            Library-v2-PAL3-${{ matrix.targetPlatform }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+            Library-v3-${{ runner.os }}-${{ runner.arch }}-PAL3-Android-Mono-ARMv7-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+      - name: Start Unity timing
+        run: python3 Tools/CI/cache_metrics.py mark 'Unity image pull, setup and Mono build'
       - uses: game-ci/unity-builder@v6.0.0
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
+          allowDirtyBuild: true
+          customParameters: -noaudio
           targetPlatform: ${{ matrix.targetPlatform }}
           buildName: PAL3
           versioning: None
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.77
+      - name: Verify Mono ARMv7 APK
+        run: python3 Tools/CI/android.py verify build/Android/PAL3.apk
+      - name: Start cache save timing
+        run: python3 Tools/CI/cache_metrics.py mark 'Cache save and artifact upload'
+      - name: Make Library readable by the runner
+        id: library-permissions
+        continue-on-error: true
+        run: sudo chown -R "$(id -u):$(id -g)" Library
+      - name: Save Mono Library
+        id: library-save
+        if: steps.library-permissions.outcome == 'success' && steps.library-cache.outputs.cache-hit != 'true' && steps.library-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: Library
+          key: ${{ steps.library-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: PAL3-Mono-${{ matrix.targetPlatform }}
+          name: PAL3-Mono-ARMv7-${{ matrix.targetPlatform }}
           path: build/${{ matrix.targetPlatform }}
           retention-days: 14
+      - name: Report cache results and elapsed time
+        if: always() && steps.cache-timings.outcome == 'success'
+        continue-on-error: true
+        env:
+          CACHE_LIBRARY_SAVE: ${{ steps.library-save.outcome }}
+          CACHE_LIBRARY_OUTCOME: ${{ steps.library-cache.outcome }}
+          CACHE_LIBRARY_EXACT: ${{ steps.library-cache.outputs.cache-hit }}
+          CACHE_LIBRARY_MATCHED: ${{ steps.library-cache.outputs.cache-matched-key }}
+          CACHE_LIBRARY_SCOPE: full
+        run: python3 Tools/CI/cache_metrics.py report

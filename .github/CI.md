@@ -6,6 +6,18 @@ macOS, Linux, and 32-bit/64-bit Windows. The workflows run only on pull requests
 New commits cancel superseded runs for the same pull request and workflow.
 Successful desktop/Android builds upload artifacts.
 
+Android PR jobs explicitly prepare Mono with ARMv7 before starting Unity and
+verify the APK's native libraries afterward, so the job cannot silently drift
+back to IL2CPP. [Unity 6.7 supports Android Mono only on ARMv7](https://docs.unity.com/en-us/engine/6000.7/manual/programming-environment/scripting-backends/intro).
+These APKs are build-validation artifacts; they do not validate ARM64 or IL2CPP.
+The release workflow separately builds IL2CPP for both ARMv7 and ARM64 with the
+existing distribution signing and packaging checks.
+
+Android jobs check available space before cleanup. With at least 40 GiB free,
+they skip it; otherwise they remove unused host SDK directories until enough
+space is available. Unity uses the Android toolchain inside its container.
+They preserve Docker layers and swap, instead of unconditionally removing them.
+
 To build and publish a release manually, see the [release workflow guide](../Tools/Release/README.md).
 
 The README badges show each workflow's latest pull request build using
@@ -62,6 +74,13 @@ restore prefixes reuse only the same game/target/editor/package combination.
 There is no fallback to the old cross-variant `Library-` prefix. A new editor or
 package set starts with a clean cache. These caches remain disposable and are
 subject to GitHub's cache quota and eviction.
+
+Android PR caches use `Library-v3` keys with explicit host OS/architecture,
+game, Mono/ARMv7, editor and packages. They cannot restore the old IL2CPP cache.
+They save the full Library after a successful build and APK verification,
+repairing container-created file ownership first. Cache service/save failures
+remain nonblocking. The summary distinguishes exact/prefix/miss and save results,
+and times disk/cache preparation, Unity setup/build and cache/artifact upload.
 
 Release jobs have a separate `CDImports-v2` cache, enabled by the
 `cache_library` dispatch input. It stores imported artifacts/databases, package
