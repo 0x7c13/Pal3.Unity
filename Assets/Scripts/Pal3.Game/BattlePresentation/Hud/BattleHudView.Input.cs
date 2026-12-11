@@ -219,6 +219,13 @@ namespace Pal3.BattleEditor
                             _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center);
                             return Vector2.Distance(center, viewportPoint);
                         }).Select(target => target.Actor).FirstOrDefault();
+                // The original left click confirms the current target even without a body hit.
+                // Reserve the opposite half for the touch-only Back gesture.
+                if (actor == null && isTouch && TouchCanConfirmFocusedOpponent && _viewport.SafeRect.Contains(viewportPoint) &&
+                    viewportPoint.x < _viewport.SafeRect.center.x)
+                {
+                    actor = _presenter.Target;
+                }
                 id = actor == null ? null : actors.FirstOrDefault(target => target.Actor == actor).Control;
                 // The original AI flag panel still owns its native controls.
                 if (_presenter.Page == BattleHudPage.Ai)
