@@ -696,7 +696,8 @@ namespace Pal3.Game.Rendering.Renderer
             bool startFromBeginning,
             CancellationToken cancellationToken)
         {
-            double startTime = GameTimeProvider.Instance.TimeSinceStartup - (startFromBeginning ? 0 : _currentAnimationTime);
+            double startTime = GameTimeProvider.Instance.TimeSinceStartup;
+            float initialTime = startFromBeginning ? timeScale > 0f ? 0f : duration : _currentAnimationTime;
 
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -708,7 +709,7 @@ namespace Pal3.Game.Rendering.Renderer
 
                 // Calculate the elapsed time and adjust it based on the time scale.
                 float elapsed = (float)(GameTimeProvider.Instance.TimeSinceStartup - startTime);
-                float adjustedTime = timeScale > 0 ? elapsed * timeScale : (duration - elapsed) * -timeScale;
+                float adjustedTime = initialTime + elapsed * timeScale;
 
                 // Check if the animation is complete based on the time scale and either the duration or the zero-bound.
                 bool isComplete = timeScale > 0 ? adjustedTime >= duration : adjustedTime <= 0;

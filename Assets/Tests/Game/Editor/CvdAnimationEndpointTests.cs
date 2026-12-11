@@ -115,6 +115,70 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(2f, true, 1f, .3f, 0f, .2f)]
+        [TestCase(.5f, true, 1f, .3f, 0f, .05f)]
+        [TestCase(2f, false, 1f, .4f, .4f, .6f)]
+        [TestCase(.5f, false, 1f, .4f, .4f, .45f)]
+        [TestCase(-1f, false, 1f, .8f, .8f, .7f)]
+        [TestCase(-2f, false, 1f, .8f, .8f, .6f)]
+        [TestCase(-.5f, false, 1f, .4f, .4f, .35f)]
+        [TestCase(-2f, true, 1f, .3f, 1f, .8f)]
+        [TestCase(-.5f, true, 1f, .3f, 1f, .95f)]
+        [TestCase(2f, true, .5f, .3f, 0f, .2f)]
+        [TestCase(-2f, true, .5f, .3f, .5f, .3f)]
+        [TestCase(-2f, false, .5f, .4f, .4f, .2f)]
+        public void ScaledPlaybackKeepsItsDirectionalStartingPoseAndAdvancesAtTheRequestedSpeed(
+            float speed, bool restart, float durationFraction, float selectedTime, float firstTime, float nextTime)
+        {
+            FieldInfo singleton = typeof(GameTimeProvider).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic);
+            object previousClock = singleton.GetValue(null);
+            var clock = (GameTimeProvider)Activator.CreateInstance(typeof(GameTimeProvider), nonPublic: true);
+            var entity = new GameObject("CVD scaled resume");
+            var texture = new Texture2D(2, 2);
+            CvdModelRenderer renderer = null;
+            GameMaterialManager materials = null;
+            try
+            {
+                singleton.SetValue(null, clock);
+                CvdGeometryNode node = NativeCvdPlaybackStateTests.Geometry(1f);
+                node.PositionKeyInfos[1].GameBoxPosition = new GameBoxVector3(20f, 0f, 0f);
+                node.Mesh.MeshSections = new[] { Triangle() };
+                materials = new GameMaterialManager(new UnityMaterialFactory(), false);
+                renderer = entity.AddComponent<CvdModelRenderer>();
+                renderer.Init(new CvdFile(1f, new[] { node }), new TextureProvider(new UnityTexture2D(texture)), materials);
+                renderer.SetCurrentTime(selectedTime);
+                int completed = 0;
+                var execution = new Stack<IEnumerator>();
+                execution.Push(renderer.PlayAnimationAsync(speed, 1, durationFraction, restart, () => completed++));
+                Assert.That(Advance(execution), Is.True);
+                CheckPose(firstTime);
+                Assert.That(completed, Is.Zero);
+                clock.Tick(.1f);
+                Assert.That(Advance(execution), Is.True);
+                CheckPose(nextTime);
+                clock.Tick(4f);
+                Assert.That(Advance(execution), Is.False);
+                CheckPose(speed > 0f ? durationFraction : 0f);
+                Assert.That(completed, Is.EqualTo(1));
+
+                void CheckPose(float expected)
+                {
+                    Assert.That(renderer.GetCurrentAnimationTime(), Is.EqualTo(expected).Within(1e-6f));
+                    Mesh mesh = entity.GetComponentInChildren<MeshFilter>().sharedMesh;
+                    Assert.That(mesh.vertices[0].x, Is.EqualTo(-2f * expected).Within(1e-6f),
+                        "The actual mesh must retain the selected animation pose when playback starts.");
+                }
+            }
+            finally
+            {
+                renderer?.Dispose();
+                UnityEngine.Object.DestroyImmediate(entity);
+                materials?.Dispose();
+                UnityEngine.Object.DestroyImmediate(texture);
+                singleton.SetValue(null, previousClock);
+            }
+        }
+
         private static bool Advance(Stack<IEnumerator> execution)
         {
             int continuations = 0;
