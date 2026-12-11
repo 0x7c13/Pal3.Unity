@@ -744,14 +744,14 @@ namespace Pal3.Game.Dev
                     {
                         _nativeSwordPurifyFocusedItemId = id;
                         model.RemoveOne(id);
-                    }, canSub ? NativeSubBtnPrefix : NativeSubBtnDisabled,
+                    }, canSub ? NativeAddBtnPrefix : NativeAddBtnDisabled,
                     enabled: canSub, parent: scroll.content);
                 Button addBtn = NativeButton($"增加 {item.Name}", new Rect(row.x + 260, row.y + 2, 40, 40),
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
                         model.AddOne(id);
-                    }, canAdd ? NativeAddBtnPrefix : NativeAddBtnDisabled,
+                    }, canAdd ? NativeSubBtnPrefix : NativeSubBtnDisabled,
                     enabled: canAdd, parent: scroll.content);
 
                 Button rowTarget = canAdd ? addBtn : canSub ? subBtn : null;
