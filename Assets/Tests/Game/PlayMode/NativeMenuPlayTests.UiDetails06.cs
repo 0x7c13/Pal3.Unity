@@ -129,8 +129,16 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.IsVoiceOverEnabled, Is.False);
                 var info = Get<InformationManager>();
                 var debug = (TextMeshProUGUI)Field(info, "_debugInfo");
-                Button DebugButton() => View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("调试信息：", StringComparison.Ordinal));
-                yield return Activate(DebugButton(), "mouse");
+                yield return Activate(ButtonFor("游戏"), "mouse");
+                if (View().Selectables.OfType<Button>().Any(button => button.name == "进阶信息：展开"))
+                    yield return Activate(ButtonFor("进阶信息：展开"), "mouse");
+                IEnumerator SelectDebug(string label)
+                {
+                    Button button = View().Selectables.OfType<Button>().Single(b => b.name.StartsWith("运行信息显示：", StringComparison.Ordinal));
+                    yield return Activate(button, "mouse");
+                    yield return Activate(ButtonFor(label), "mouse");
+                }
+                yield return SelectDebug("简洁");
                 debug.ForceMeshUpdate();
                 Assert.That(settings.IsDebugInfoDetailed, Is.False);
                 Assert.That(debug.enabled, Is.True);
@@ -181,7 +189,7 @@ namespace Pal3.Game.Tests
                     yield return null;
                 }
                 yield return WaitForRenderSize(new Vector2Int(800, 600));
-                yield return Activate(DebugButton(), "mouse");
+                yield return SelectDebug("关闭");
                 Assert.That(debug.enabled, Is.False);
                 Assert.That(debug.text, Is.Empty);
                 // Restore through the same preference notifications after the GameView resize probes.

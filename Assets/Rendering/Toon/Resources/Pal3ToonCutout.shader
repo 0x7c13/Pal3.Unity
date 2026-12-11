@@ -97,5 +97,21 @@ Shader "Pal3/ToonCutout"
             #include "Assets/Rendering/Toon/Pal3ToonShadow.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+            ColorMask RG
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex ToonMotionVertex
+            #pragma fragment ToonMotionFragment
+            #define PAL3_TOON_CUTOUT
+            #include "Assets/Rendering/Toon/Pal3ToonMotion.hlsl"
+            ENDHLSL
+        }
+
     }
 }

@@ -14,7 +14,7 @@ namespace Pal3.Game.Settings
     /// <summary>
     /// Base class to hold all settings properties.
     /// </summary>
-    public abstract class SettingsBase : INotifyPropertyChanged
+    public abstract partial class SettingsBase : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
 
@@ -336,8 +336,14 @@ namespace Pal3.Game.Settings
             NotifyPropertyChanged(propertyName);
         }
 
-        // Neither installed game currently provides character voice playback.
-        public bool IsVoiceOverEnabled => false;
+        // Reserved preference: character voice playback is not exposed in the current UI.
+        private bool _isVoiceOverEnabled;
+
+        public bool IsVoiceOverEnabled
+        {
+            get => _isVoiceOverEnabled;
+            internal set => SetBooleanOption(ref _isVoiceOverEnabled, value);
+        }
 
         private bool _isDebugInfoDetailed = false; // Default to compact debug info
 

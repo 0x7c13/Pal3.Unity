@@ -1,0 +1,361 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using System.Linq;
+    using BattleEditor;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Dev;
+    using GameSystems.Battle;
+    using NUnit.Framework;
+    using Settings;
+    using State;
+    using TMPro;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+    using UnityEngine.Rendering.Universal;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator UpscalingCoordinatesLiveBloomAndStoryFiltersWithRenderedCameraData()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var rendering = Get<RenderingSettingsManager>();
+            var effects = Get<Effect.PostProcessing.PostProcessManager>();
+            var previousMethod = settings.Upscaling;
+            bool previousBloom = settings.BloomEnabled;
+            int previousEffect = effects.GetCurrentAppliedEffectMode();
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            var target = new RenderTexture(320, 240, 24);
+            camera.targetTexture = target;
+            try
+            {
+                foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.Basic, UpscalingMethod.FSR1,
+                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
+                {
+                    if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
+                        continue;
+                    settings.Upscaling = method;
+                    foreach (var state in new[] { (Bloom: false, Filter: -1), (Bloom: true, Filter: -1),
+                        (Bloom: false, Filter: 1), (Bloom: false, Filter: -1) })
+                    {
+                        settings.BloomEnabled = state.Bloom;
+                        Pal3.Instance.Execute(new EffectSetScreenEffectCommand(state.Filter));
+                        yield return null;
+                        yield return null;
+                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || state.Bloom || state.Filter == 1;
+                        Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.EqualTo(expected), method + " live camera flag");
+                        Assert.That((bool)Field(rendering.Upscaling, "_postProcessingObserved"), Is.EqualTo(expected), method + " submitted camera data");
+                        Assert.That(rendering.Upscaling.Status(), Does.Contain("→"), method.ToString());
+                        Debug.Log($"[UpscalingQA] Post {method} bloom={state.Bloom} filter={state.Filter} submitted={expected}");
+                    }
+                }
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                UnityEngine.Object.Destroy(target);
+                settings.Upscaling = previousMethod;
+                settings.BloomEnabled = previousBloom;
+                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(previousEffect));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator SettingsReadBrowserPreservesItsParentAndVsyncKeepsFocus()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            int sync = settings.VSyncCount;
+            bool returnedToOrigin = false;
+            menu.ShowMenu();
+            typeof(MainMenu).GetField("_nativeSettingsReturn", Members).SetValue(menu, (System.Action)(() => returnedToOrigin = true));
+            try
+            {
+                Call(menu, "ShowNativeDisplaySettings");
+                Button vsync = View().Selectables.OfType<Button>().FirstOrDefault(button => button.name.StartsWith("垂直同步："));
+                if (vsync != null && vsync.interactable)
+                {
+                    yield return Activate(vsync, "pad");
+                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject.name, Does.StartWith("垂直同步："));
+                }
+                yield return Activate(ButtonFor("数据与存档"), "pad");
+                for (int i = 0; i < 2; i++)
+                {
+                    yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
+                    yield return Activate(ButtonFor("设置"), "pad");
+                    Assert.That(View().Title, Is.EqualTo("游戏设置"));
+                    Assert.That((bool)Field(menu, "_settingsSaveBrowser"), Is.False);
+                }
+                yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
+                View().Back();
+                yield return null;
+                yield return Activate(ButtonFor("关闭设置"), "pad");
+                Assert.That(returnedToOrigin, Is.True, "Nested save-page settings must preserve the original settings destination.");
+            }
+            finally
+            {
+                settings.VSyncCount = sync;
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator BattleUpscalingRendersOffscreenWithAndWithoutOriginalTrail()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var rendering = Get<RenderingSettingsManager>();
+            var manager = Get<BattleManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var states = Get<GameStateManager>();
+            var previousMethod = settings.Upscaling;
+            var previousQuality = settings.UpscalingQuality;
+            bool previousBattles = settings.IsTurnBasedCombatEnabled;
+            bool previousAutomatic = settings.IsAutomaticCombatEnabled;
+            int previousSamples = settings.AntiAliasing;
+            var errors = new System.Collections.Generic.List<string>();
+            void Observe(string message, string stack, LogType type)
+            {
+                if (type is LogType.Error or LogType.Exception)
+                    errors.Add(message + "\n" + stack);
+            }
+            Application.logMessageReceived += Observe;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                settings.UpscalingQuality = UpscalingQuality.Quality;
+                settings.AntiAliasing = 4;
+                uint enemy = PrepareRuntimeBattleField(states);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                Assert.That(manager.Session, Is.Not.Null);
+                MuteRuntimeBattleAudio(manager);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, false);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Enemy, false);
+                var preview = (BattlePreview)Field(manager, "_view");
+                var camera = (UnityEngine.Camera)Field(preview.View, "_camera");
+                foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.FSR1, UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
+                {
+                    if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
+                        continue;
+                    settings.Upscaling = method;
+                    yield return null;
+                    foreach (bool trail in new[] { false, true })
+                    {
+                        preview.Trail.Enabled = trail;
+                        preview.Trail.Suspended = false;
+                        RenderTexture output = preview.View.Render(800, 600);
+                        var target = (RenderTexture)Field(preview.View, "_target");
+                        Assert.That(new Vector2Int(output.width, output.height), Is.EqualTo(new Vector2Int(800, 600)));
+                        Assert.That(target.antiAliasing, Is.EqualTo(1));
+                        Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing,
+                            Is.EqualTo(UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod)));
+                        Assert.That(camera.GetUniversalAdditionalCameraData().antialiasing,
+                            Is.EqualTo(rendering.Upscaling.IsTemporal ? AntialiasingMode.TemporalAntiAliasing : AntialiasingMode.None));
+                        Assert.That(rendering.Upscaling.Status(), Does.Contain("→"));
+                        Debug.Log($"[UpscalingQA] Battle {method} trail={trail}: {rendering.Upscaling.Status()}");
+                    }
+                }
+                Assert.That(errors, Is.Empty);
+            }
+            finally
+            {
+                Application.logMessageReceived -= Observe;
+                if (coordinator.HasActiveBattle)
+                    Call(coordinator, "CancelActiveBattle", true, false);
+                states.TryGoToState(GameState.Gameplay);
+                settings.Upscaling = previousMethod;
+                settings.UpscalingQuality = previousQuality;
+                settings.AntiAliasing = previousSamples;
+                settings.IsTurnBasedCombatEnabled = previousBattles;
+                settings.IsAutomaticCombatEnabled = previousAutomatic;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator UpscalingRuntimeTransitionsPreserveAntialiasingAndReportRenderedSize()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var rendering = Get<RenderingSettingsManager>();
+            var previousMethod = settings.Upscaling;
+            var previousQuality = settings.UpscalingQuality;
+            float previousScale = settings.ResolutionScale;
+            int previousSamples = settings.AntiAliasing;
+            var captureSize = new Vector2Int(1280, 720);
+            var restoreSize = SetRenderSize(captureSize);
+            var errors = new System.Collections.Generic.List<string>();
+            void Record(string message, string stack, LogType type)
+            {
+                if (type == LogType.Exception || type == LogType.Error &&
+                    (message.Contains("Shader") || message.Contains("MetalFX") || message.Contains("RenderGraph") || message.Contains("Upscal")))
+                    errors.Add(message + "\n" + stack);
+            }
+            Application.logMessageReceived += Record;
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            RenderTexture target = null;
+            try
+            {
+                yield return WaitForRenderSize(captureSize);
+                settings.UpscalingQuality = UpscalingQuality.Custom;
+                settings.ResolutionScale = 2f / 3f;
+                foreach (int samples in new[] { 4, 0, 2 })
+                {
+                    settings.AntiAliasing = samples;
+                    target = new RenderTexture(1280, 720, 24) { antiAliasing = 1 };
+                    target.Create();
+                    camera.targetTexture = target;
+                    Color32[] nativePixels = null;
+                    foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.Basic, UpscalingMethod.FSR1,
+                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal, UpscalingMethod.Automatic })
+                    {
+                        if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
+                            continue;
+                        settings.Upscaling = method;
+                        for (int frame = 0; frame < 4; frame++)
+                        {
+                            yield return null;
+                            // Render normal frames with the production single-sample target;
+                            // legacy saved MSAA values must never reactivate multisampling.
+                            Color32[] pixels = ScreenEffectsPlayTests.Read(target, "Upscaling-render-" + method + "-MSAA" + samples);
+                            if (method == UpscalingMethod.Native)
+                                nativePixels = pixels;
+                            else if (frame == 3)
+                            {
+                                int lit = 0;
+                                int missing = 0;
+                                int magenta = 0;
+                                for (int i = 0; i < pixels.Length; i++)
+                                {
+                                    if (nativePixels[i].r + nativePixels[i].g + nativePixels[i].b <= 60)
+                                        continue;
+                                    lit++;
+                                    if (pixels[i].r > 240 && pixels[i].b > 240 && pixels[i].g < 20)
+                                        magenta++;
+                                    if (pixels[i].r + pixels[i].g + pixels[i].b < 8)
+                                        missing++;
+                                }
+                                Debug.Log($"[UpscalingQA] {method}: missing={missing}/{lit}, magenta={magenta}, post={camera.GetUniversalAdditionalCameraData().renderPostProcessing}");
+                                Assert.That(camera.allowMSAA, Is.False);
+                                Assert.That(lit, Is.GreaterThan(10000), "The reference must contain a visible scene.");
+                                Assert.That((float)magenta / lit, Is.LessThan(.01f), method + ": scene must not contain invalid magenta tiles.");
+                                Assert.That((float)missing / lit, Is.LessThan(.1f), method + ": scene must not be replaced by black tiles.");
+                            }
+                        }
+                        Assert.That(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.msaaSampleCount, Is.EqualTo(1));
+                        Assert.That(settings.AntiAliasing, Is.EqualTo(samples), "Temporal rendering must not overwrite the spatial preference.");
+                        Assert.That(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.renderScale,
+                            Is.EqualTo(method == UpscalingMethod.Native ? 1f : 2f / 3f).Within(.001f));
+                        Assert.That(rendering.Upscaling.Status(), Does.Contain("→"), method.ToString());
+                        Debug.Log("[UpscalingQA] " + method + ": " + rendering.Upscaling.Status());
+                        var menu = Get<MainMenu>();
+                        menu.ShowMenu();
+                        Call(menu, "ShowNativeDisplaySettings");
+                        yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "Upscaling-" + method);
+                        menu.HideMenu();
+                    }
+                    camera.targetTexture = previousTarget;
+                    UnityEngine.Object.Destroy(target);
+                    target = null;
+                }
+                Assert.That(errors, Is.Empty);
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                UnityEngine.Object.Destroy(target);
+                Application.logMessageReceived -= Record;
+                settings.Upscaling = previousMethod;
+                settings.UpscalingQuality = previousQuality;
+                settings.ResolutionScale = previousScale;
+                settings.AntiAliasing = previousSamples;
+                settings.SaveSettings();
+                Get<MainMenu>().HideMenu();
+                restoreSize();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator SettingsExperienceCategoriesDependenciesAndBattleSwitch()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            bool battles = settings.IsTurnBasedCombatEnabled;
+            bool toon = settings.ToonRendering;
+            bool contact = settings.ToonContactShadows;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var method = settings.Upscaling;
+            var quality = settings.UpscalingQuality;
+            int samples = settings.AntiAliasing;
+            var captureSize = new Vector2Int(1280, 720);
+            var restoreSize = SetRenderSize(captureSize);
+            try
+            {
+                yield return WaitForRenderSize(captureSize);
+                settings.Upscaling = UpscalingMethod.Native;
+                menu.ShowMenu();
+                Call(menu, "ShowNativeSettings");
+                foreach (string category in new[] { "画面", "声音", "操作", "游戏", "数据与存档" })
+                {
+                    yield return Activate(ButtonFor(category), "pad");
+                    AssertVisibleControlsFit(View(), category);
+                    Assert.That(View().Selectables.OfType<Button>().Any(button => button.name.StartsWith("人物配音")), Is.False);
+                }
+                yield return Activate(ButtonFor("游戏"), "mouse");
+                settings.IsAutomaticCombatEnabled = true;
+                settings.IsTurnBasedCombatEnabled = true;
+                Call(menu, "ShowNativeSettings");
+                yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                Assert.That(settings.IsTurnBasedCombatEnabled, Is.False);
+                Assert.That(Get<BattleCoordinator>().EncountersEnabled, Is.False);
+                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "自动战斗：开启").interactable, Is.False);
+                Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
+                yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
+                yield return Activate(ButtonFor("画面"), "touch");
+                yield return Activate(ButtonFor("光影与特效"), "pad");
+                settings.ToonRendering = true;
+                Call(menu, "ShowNativeSettings");
+                yield return Activate(ButtonFor("卡通与实时光影：开启"), "pad");
+                Assert.That(settings.ToonRendering, Is.False);
+                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "接触阴影：" + (settings.ToonContactShadows ? "开启" : "关闭")).interactable, Is.False);
+                Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
+                yield return Activate(ButtonFor("显示与清晰度"), "pad");
+                yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");
+                yield return Activate(ButtonFor("声音"), "touch");
+                Assert.That(View().Selectables.OfType<Slider>().Count(), Is.EqualTo(2));
+                yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Audio");
+                yield return Activate(ButtonFor("数据与存档"), "mouse");
+                yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
+                View().Back();
+                yield return null;
+                Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Any(text => text.text == "数据与存档"), Is.True);
+            }
+            finally
+            {
+                settings.IsTurnBasedCombatEnabled = battles;
+                settings.IsAutomaticCombatEnabled = automatic;
+                settings.ToonRendering = toon;
+                settings.ToonContactShadows = contact;
+                settings.Upscaling = method;
+                settings.UpscalingQuality = quality;
+                settings.AntiAliasing = samples;
+                settings.SaveSettings();
+                menu.HideMenu();
+                restoreSize();
+            }
+        }
+    }
+}

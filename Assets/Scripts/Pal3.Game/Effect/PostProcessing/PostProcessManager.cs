@@ -171,6 +171,8 @@ namespace Pal3.Game.Effect.PostProcessing
         }
 #endif
 
+        internal bool RequiresPostProcessing => BloomEnabled || _gradingEnabled;
+
         private bool BloomEnabled => _bloom != null && _settings.BloomEnabled;
 
         private void UpdateBloom()
@@ -187,7 +189,7 @@ namespace Pal3.Game.Effect.PostProcessing
 
         private void UpdateCameraPostProcessing()
         {
-            _cameraData.renderPostProcessing = BloomEnabled || _gradingEnabled;
+            _cameraData.renderPostProcessing = RequiresPostProcessing;
         }
 
         private void RefreshVolumeStack(ScriptableRenderContext context, Camera camera)

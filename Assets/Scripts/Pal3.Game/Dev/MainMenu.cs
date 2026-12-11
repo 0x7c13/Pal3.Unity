@@ -19,6 +19,7 @@ namespace Pal3.Game.Dev
     using Core.Utilities;
     using Data;
     using Engine.Extensions;
+    using Engine.Services;
     using GameSystems.Battle;
     using GameSystems.Team;
     using GameSystems.Inventory;
@@ -47,6 +48,7 @@ namespace Pal3.Game.Dev
     {
         private readonly GameSettings _gameSettings;
         private readonly Engine.Display.IDisplaySettings _displaySettings;
+        private readonly UpscalingController _settingsUpscalingController;
         private readonly EventSystem _eventSystem;
         private readonly PlayerInputActions _playerInputActions;
         private readonly IUserVariableStore<ushort, int> _userVariableStore;
@@ -79,8 +81,13 @@ namespace Pal3.Game.Dev
             EventSystem eventSystem)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
+            _settingsInitialToon = gameSettings.ToonRendering;
+            _settingsInitialLanguage = gameSettings.Language;
             _displaySettings = Requires.IsNotNull(displaySettings, nameof(displaySettings));
             _displaySettings.Changed += RefreshNativeDisplaySettings;
+            _settingsUpscalingController = ServiceLocator.GetExisting<RenderingSettingsManager>()?.Upscaling;
+            if (_settingsUpscalingController != null)
+                _settingsUpscalingController.Changed += RefreshNativeDisplaySettings;
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _userVariableStore = Requires.IsNotNull(userVariableStore, nameof(userVariableStore));
@@ -113,6 +120,8 @@ namespace Pal3.Game.Dev
         {
             CancelNativeMedicinePresentation();
             _displaySettings.Changed -= RefreshNativeDisplaySettings;
+            if (_settingsUpscalingController != null)
+                _settingsUpscalingController.Changed -= RefreshNativeDisplaySettings;
 #if PAL3A
             CancelNativePaperweightMenuSelection();
 #endif
@@ -285,6 +294,8 @@ namespace Pal3.Game.Dev
             CancelNativeGallerySession();
             ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
+            _settingsSaveBrowser = false;
+            _settingsReadReturn = null;
             _saveManager.NativeSaveShortcutEnabled = false;
             if (IsServiceMenuOpen)
             {

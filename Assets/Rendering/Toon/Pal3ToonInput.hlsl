@@ -37,6 +37,7 @@ CBUFFER_END
 struct ToonAttributes
 {
     float4 positionOS : POSITION;
+    float4 previousPositionOS : TEXCOORD4;
     float3 normalOS : NORMAL;
     float4 color : COLOR;
     float2 uv : TEXCOORD0;

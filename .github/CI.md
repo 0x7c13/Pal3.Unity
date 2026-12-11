@@ -42,13 +42,64 @@ The workflows use checkout v7.0.1, cache v6.1.0, upload-artifact v7.0.2,
 setup-dotnet v6.1.0, and unity-builder v6.0.0 with GameCI CLI v0.1.77.
 The CD macOS runner uses the standalone Unity CLI to install the editor.
 Update and validate the GameCI CLI pin together with builder upgrades.
-Unity 6000.6 uses editor image version `4`; its images are unavailable under
-the builder's default `-3` tags. All build workflows explicitly pin this image
+Unity 6000.7 uses editor image version `4`. The registry manifests for
+`ubuntu-6000.7.0f1-{base,android,ios,mac-mono,windows-mono,linux-il2cpp}-4`
+were checked on 2026-12-11. Linux builds resolve to `linux-il2cpp` in the pinned
+CLI, even when the project's build method selects Mono; `linux-mono` is not a
+published image tag. macOS CD uses a native macOS editor, and Windows ARM64 CD
+uses the Windows installer instead of these Linux containers.
+All build workflows explicitly pin this image
 version (the CLI treats it as a rolling major number, so `4.0.0` would become
 `NaN`). `versioning: None` preserves the release version and Android version code
 from `ProjectSettings/ProjectSettings.asset`, rather than replacing them with a
 version derived from the latest Git tag. Bump the Android version code when
 preparing a new installable release.
+
+PR builds isolate `Library` caches by game, target platform, and a hash of
+`ProjectVersion.txt`, `manifest.json`, and `packages-lock.json`. The full key also
+contains the commit SHA, allowing a successful run to save refreshed imports;
+restore prefixes reuse only the same game/target/editor/package combination.
+There is no fallback to the old cross-variant `Library-` prefix. A new editor or
+package set starts with a clean cache. These caches remain disposable and are
+subject to GitHub's cache quota and eviction.
+
+Release jobs have a separate `CDImports-v2` cache, enabled by the
+`cache_library` dispatch input. It stores imported artifacts/databases, package
+sources and script assemblies. Unity 6.7's `Library/DataStore` is included with
+the artifact databases; optional `Library/Artifacts` covers other storage layouts.
+DataStore's locks and `Temp` directory are excluded from both archives and size
+accounting. The v2 prefix prevents exact hits on older incomplete import caches.
+The subset excludes Bee/native build intermediates, shader
+caches, temporary files, locks and build outputs. Keys also isolate host OS,
+architecture and scripting backend. This accelerates imports; native compilation
+still runs. Linux jobs restore runner ownership before saving. Cache saves run
+after successful builds and before signing, and upload failures do not block a
+release.
+
+`cache_unity_installation` is opt-in (default **false**). When enabled, macOS
+caches the exact version's editor directory including the Universal IL2CPP module;
+Windows ARM64 caches verified installer downloads before installation and removes
+them before building. Keys are shared between games only for these immutable
+toolchain downloads/installations, with no cross-version restore prefix. The
+current pinned CLI does not implement its advertised macOS installation cache,
+so the workflow uses explicit cache actions. No license, Hub account state,
+signing material, signed build output or user home directory is cached.
+
+The four .NET jobs cache `~/.nuget/packages` under separate job-specific keys.
+Formatter keys include the source that pins StyleCop's version. NuGet restore
+still runs on cache hits. PR caches are scoped to their PR merge ref; a fresh PR
+may start cold. Caches written by a release on a feature branch are not visible
+to main. These rules follow [GitHub's cache scope rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+
+Release and .NET jobs report exact/prefix/miss/skipped restores, elapsed phases
+and uncompressed cache-directory sizes in the job summary. Measure cold/hot runs
+before enabling the large installation cache: the repository's default shared
+cache allowance is 10 GB, and the matrix can exceed it. Old entries can be
+evicted; adding a cache does not guarantee a hit. Do not cache complete Docker
+images without measuring their transfer overhead first.
+
+For the platform toolchain audit, verified versions and remaining build validation,
+see [Unity 6.7 CI/CD compatibility](../docs/unity-6.7-ci-cd.md).
 
 Keep the committed project configured for PAL3. PAL3A workflows switch their own
 checkout before building. Do not add original game data to CI inputs.

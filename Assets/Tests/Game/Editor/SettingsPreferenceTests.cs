@@ -87,14 +87,14 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
                 Assert.That(reloaded.BloomEnabled, Is.False);
-                Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
+                Assert.That(reloaded.IsVoiceOverEnabled, Is.True, "The reserved voice preference must persist even while its UI is hidden.");
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
 
                 reloaded.ResetSettings();
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.True);
                 Assert.That(reloaded.IsDebugInfoDetailed, Is.False);
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1));
-                Assert.That(reloaded.IsVoiceOverEnabled, Is.False);
+                Assert.That(reloaded.IsVoiceOverEnabled, Is.False, "Reset must also reset the reserved voice preference.");
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(-1));
                 Assert.That(store.TryGet(nameof(GameSettings.TargetFrameRate), out int _), Is.False);
             }

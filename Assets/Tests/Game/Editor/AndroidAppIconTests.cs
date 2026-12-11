@@ -356,8 +356,9 @@ namespace Pal3.Game.Tests
                 // Simulate the exact shipped 0.82 bug: Adaptive layer 1 (Foreground) set to null.
                 PlatformIcon[] corruptedAdaptive = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, adaptiveKind);
                 Assert.That(corruptedAdaptive.Length, Is.EqualTo(6));
-                Texture2D bgLayer = corruptedAdaptive[0].GetTexture(0);
-                corruptedAdaptive[0].SetTextures(new Texture2D[] { bgLayer, null });
+                Texture2D[] corruptedLayers = corruptedAdaptive[0].GetTextures();
+                corruptedLayers[1] = null;
+                corruptedAdaptive[0].SetTextures(corruptedLayers);
                 PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, adaptiveKind, corruptedAdaptive);
 
                 Assert.That(InvokeValidate(pipelineType, "PAL3A", out object missingFgReport), Is.False);
@@ -394,11 +395,16 @@ namespace Pal3.Game.Tests
             foreach (PlatformIcon slot in slots)
             {
                 Assert.That(slot.height, Is.EqualTo(slot.width));
-                Assert.That(slot.minLayerCount, Is.LessThanOrEqualTo(2));
+                Assert.That(slot.minLayerCount, Is.LessThanOrEqualTo(3));
                 Assert.That(slot.maxLayerCount, Is.GreaterThanOrEqualTo(2));
 
                 Texture2D[] layers = slot.GetTextures();
-                Assert.That(layers.Length, Is.EqualTo(2), $"Slot {slot.width}x{slot.height} must have 2 layers.");
+                Assert.That(layers.Length, Is.EqualTo(Math.Max(2, slot.minLayerCount)),
+                    $"Slot {slot.width}x{slot.height} must include its supported adaptive layers.");
+                if (layers.Length == 3)
+                {
+                    Assert.That(layers[2], Is.Null, "The optional monochrome layer must remain unset.");
+                }
                 Assert.That(layers[0], Is.Not.Null, $"Slot {slot.width}x{slot.height} background layer must not be null.");
                 Assert.That(layers[1], Is.Not.Null, $"Slot {slot.width}x{slot.height} foreground layer must not be null.");
                 Assert.That(layers[0], Is.Not.SameAs(layers[1]), "Adaptive background and foreground layers must be distinct.");

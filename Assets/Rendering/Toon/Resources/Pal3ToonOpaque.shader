@@ -93,5 +93,21 @@ Shader "Pal3/ToonOpaque"
             #include "Assets/Rendering/Toon/Pal3ToonShadow.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+            ColorMask RG
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex ToonMotionVertex
+            #pragma fragment ToonMotionFragment
+
+            #include "Assets/Rendering/Toon/Pal3ToonMotion.hlsl"
+            ENDHLSL
+        }
+
     }
 }

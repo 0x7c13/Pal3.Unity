@@ -142,6 +142,8 @@ namespace Pal3.Game.Dev
             CancelNativeGallerySession();
             ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
+            _settingsSaveBrowser = false;
+            _settingsReadReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;
             _saveManager.NativeSaveShortcutEnabled = false;
