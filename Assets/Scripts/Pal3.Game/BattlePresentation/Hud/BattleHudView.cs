@@ -62,6 +62,7 @@ namespace Pal3.BattleEditor
             _selectedEnemyStatusIcons.Clear();
             _presenter.Synchronize(null);
             _presenter.SetFocusLayout(Array.Empty<(string, float, float)>());
+            _vitalDisplay.Detach(_battle);
             _battle = null;
             _data = null;
             _preview = null;
@@ -107,6 +108,7 @@ namespace Pal3.BattleEditor
                     ClearPreparedPointerClock();
                 _layout = new BattleHudLayout(combat.Variant);
             }
+            _vitalDisplay.Bind(combat);
             _battle = combat;
             _data = data;
             _preview = preview;

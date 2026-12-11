@@ -23,6 +23,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
+        private bool _applicationPaused;
         private BattleData _data;
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
@@ -145,6 +146,7 @@ namespace Pal3.Game.GameSystems.Battle
             _manager = manager;
             _observedDebugExitGeneration = manager.DebugExitGeneration;
             _suppressInputThroughFrame = -1;
+            _hud.UseVitalDisplay(manager.VitalDisplay);
             _hud.Presenter.AllowToolAiEditing = false;
             _hud.BindBattle(manager.Session, data, view, null, null);
             _hud.Presenter.RestoreMenuMemory(manager.MenuMemory);
@@ -311,6 +313,8 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void Update()
         {
+            _hud.AdvanceVitalDisplay(_manager?.Session, Time.unscaledDeltaTime,
+                !_applicationPaused && _manager?.CanAcceptInput == true);
             SyncGamepadBlock();
             bool canAcceptBattleInput = CanAcceptBattleInput();
             if (_manager?.CanPresent != true || _manager.CanAcceptInput)
@@ -513,8 +517,17 @@ namespace Pal3.Game.GameSystems.Battle
             return true;
         }
 
+        private void OnApplicationPause(bool paused)
+        {
+            _applicationPaused = paused;
+            _hud.SuspendVitalDisplay();
+        }
+
         private void OnApplicationFocus(bool focused)
         {
+            // Live run-in-background combat still publishes its HUD. Drop only
+            // the event transition delta; do not freeze an otherwise running UI.
+            _hud.SuspendVitalDisplay();
             if (!focused)
             {
                 _automaticToggleFinger = null;
@@ -559,7 +572,11 @@ namespace Pal3.Game.GameSystems.Battle
             enabled = false;
         }
 
-        private void OnDisable() => HideDebugPresentation();
+        private void OnDisable()
+        {
+            _hud.SuspendVitalDisplay();
+            HideDebugPresentation();
+        }
 
         private void OnDestroy() => Release();
 
