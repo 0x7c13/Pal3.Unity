@@ -193,6 +193,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneCompletionWishPoolShowsTheOriginalFairyAndReleasesItOnCancelAndClaim()
         {
             yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(0x8009, 1);
             GameScene scene = Get<SceneManager>().LoadScene("q02", "n05");
             Call(Get<ScriptManager>(), "ClearScripts");
             yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);

@@ -342,8 +342,12 @@ namespace Pal3.Game.Tests
             var pool = scene.GetAllSceneObjects().Values.OfType<WishPoolObject>().Single();
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, pool.ObjectInfo.LayerIndex));
             Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(0));
+            Get<IUserVariableStore<ushort, int>>().Set(0x8009, 0);
             Assert.That(pool.IsDirectlyInteractable(0), Is.False);
             Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+            Assert.That(pool.IsDirectlyInteractable(0), Is.False, "Flight must not unlock the Binhua side quest.");
+            Get<IUserVariableStore<ushort, int>>().Set(0x8009, 1);
+            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(0));
             Assert.That(pool.IsDirectlyInteractable(0), Is.True);
             yield return null;
         }
