@@ -84,7 +84,8 @@ namespace Pal3.Game.Tests
                 direction.y = 0f;
                 Vector3 center = (home + target) * 0.5f;
                 player.Transform.Position = target;
-                foreach (int rate in new[] { 30, 60 })
+                // A 250 ms frame exercises the native 18-unit step cap as the monster accelerates.
+                foreach (int rate in new[] { 4, 30, 60 })
                 {
                     Call(gameplay, "ResetFieldItemPresentation");
                     entity.Transform.Position = home;
