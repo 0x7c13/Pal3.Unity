@@ -152,6 +152,9 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Dispose()
         {
+#if PAL3
+            CancelStarForestDialogue();
+#endif
             DebugLogConsole.RemoveCommand("Dialogue.Tint");
             ClearHeadDialogues();
             ClearDialogueBodyShadows();
@@ -746,11 +749,17 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+#if PAL3
+            CancelStarForestDialogue(restoreGameplay: true);
+#endif
             ClearHeadDialogues();
         }
 
         public void Execute(ResetGameStateCommand command)
         {
+#if PAL3
+            CancelStarForestDialogue();
+#endif
             ClearHeadDialogues();
             _dialoguePosition = _defaultDialoguePosition;
             _dialogueCanvasGroup.transform.localPosition = _defaultDialoguePosition;
