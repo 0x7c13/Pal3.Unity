@@ -203,8 +203,10 @@ namespace Pal3.BattleEditor
                     _touchTargetArmed = null;
             }
             Vector2 point = _viewport.ToCanvas(viewportPoint);
-            bool slotsOnly = _presenter.CapturedPointerId == pointerId && _presenter.FormationActor != null && phase != BattleHudIntentKind.PointerDown;
-            string id = slotsOnly ? HitControl(point, isTouch, slotsOnly: true) : null;
+            bool slotsOnly = FormationDragActive && _presenter.CapturedPointerId == pointerId && phase != BattleHudIntentKind.PointerDown;
+            if (slotsOnly)
+                _formationDragPosition = point - _formationGrabOffset;
+            string id = slotsOnly ? FormationDropControl() : null;
             string actor = null;
             if (WorldSelectionOpen)
             {
@@ -248,7 +250,7 @@ namespace Pal3.BattleEditor
                     phase == BattleHudIntentKind.PointerMove && (!_lastPointer.HasValue || (_lastPointer.Value - viewportPoint).sqrMagnitude > .01f))
                     _pointerTarget = id == null ? null : actor;
             }
-            else
+            else if (!slotsOnly)
                 id ??= HitControl(point, isTouch, inspectMagicRows: phase == BattleHudIntentKind.PointerMove &&
                     _presenter.Page == BattleHudPage.Magic);
             if (_navigationInput && phase == BattleHudIntentKind.PointerMove)
@@ -321,6 +323,17 @@ namespace Pal3.BattleEditor
             }
             bool captured = _presenter.CapturedPointerId == pointerId;
             bool accepted = Dispatch(new BattleHudIntent(phase, id, pointerId));
+            if (accepted && phase == BattleHudIntentKind.PointerDown &&
+                _presenter.Page == BattleHudPage.Formation && _presenter.FormationActor != null &&
+                _presenter.CapturedPointerId == pointerId && _presenter.PressedControlId == "actor:" + _presenter.FormationActor)
+            {
+                var source = _hitControls.First(control => control.Id == "actor:" + _presenter.FormationActor);
+                _formationDragBattle = _battle;
+                _formationDragActor = _presenter.FormationActor;
+                _formationDragSize = source.Rect.size;
+                _formationGrabOffset = point - source.Rect.position;
+                _formationDragPosition = source.Rect.position;
+            }
             return accepted || captured;
         }
 
