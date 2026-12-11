@@ -583,6 +583,7 @@ namespace Pal3.Game.Rendering.Renderer
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     yield return PlayOneTimeAnimationInternalAsync(timeScale, duration, startFromBeginning, cancellationToken);
+                    startFromBeginning = true;
                 }
             }
             else if (loopCount > 0)
@@ -590,6 +591,7 @@ namespace Pal3.Game.Rendering.Renderer
                 while (!cancellationToken.IsCancellationRequested && --loopCount >= 0)
                 {
                     yield return PlayOneTimeAnimationInternalAsync(timeScale, duration, startFromBeginning, cancellationToken);
+                    startFromBeginning = true;
                 }
             }
 
@@ -619,6 +621,7 @@ namespace Pal3.Game.Rendering.Renderer
                 bool isComplete = timeScale > 0 ? adjustedTime >= duration : adjustedTime <= 0;
                 if (isComplete)
                 {
+                    UpdateMesh(timeScale > 0 ? duration : 0f);
                     yield break;
                 }
 
