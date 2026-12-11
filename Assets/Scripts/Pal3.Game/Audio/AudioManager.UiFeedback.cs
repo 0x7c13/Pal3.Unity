@@ -241,7 +241,9 @@ namespace Pal3.Game.Audio
                         if (_uiFeedbackDisposed ||
                             cancellationToken.IsCancellationRequested ||
                             entity.IsNullOrDisposed() ||
-                            ReadMonotonicTimeSeconds(monotonicTimeProvider) - startTime >= durationSeconds)
+                            // Wall time is a minimum lifetime, including silent/native-disabled QA.
+                            // A live DSP voice can finish later; let it end instead of truncating it.
+                            ReadMonotonicTimeSeconds(monotonicTimeProvider) - startTime >= durationSeconds && !source.isPlaying)
                         {
                             break;
                         }
