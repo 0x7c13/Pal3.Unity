@@ -41,11 +41,27 @@ namespace Pal3.BattleEditor.Tests
                 .SetValue(view, pointing ? "E2" : null);
             Assert.That(BattleHudView.PointerActors(session, presenter), Is.Not.Empty,
                 "The pending default target exists even before a pointer owns its preview.");
-            if (navigation || pointing)
+            if (navigation || pointing || touch)
                 Assert.That(view.VisiblePointerActors(session), Is.EquivalentTo(BattleHudView.PointerActors(session, presenter)));
             else
                 Assert.That(view.VisiblePointerActors(session), Is.Empty,
                     "Target portraits and health labels must wait for the same ownership as world pointers.");
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TouchRevivalNeedsAnExplicitAllyPreview(string variant)
+        {
+            BattleSession session = BattleHudTests.Session(variant);
+            var view = new BattleHudView();
+            view.BindBattle(session, null, null, null, null);
+            view.Presenter.Open(BattleHudPage.Items);
+            Assert.That(view.Presenter.ChooseAbility(6201), Is.True);
+            Assert.That(view.Presenter.Target, Is.EqualTo("B"));
+            typeof(BattleHudView).GetField("_touchPointer", Members).SetValue(view, true);
+            Assert.That(view.VisiblePointerActors(session), Is.Empty);
+            typeof(BattleHudView).GetField("_touchWorldPreview", Members).SetValue(view, "B");
+            Assert.That(view.VisiblePointerActors(session), Is.EqualTo(new[] { "B" }));
         }
 
         private sealed class MovieCatalog : IBattleCatalog, IBattleAbilityTimings
@@ -236,27 +252,26 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(clicked, Is.True, "The fallback HUD pointer sink must leave native controls their press and release.");
         }
 
-        [Test]
-        public void TakingAHitKeepsTheUnsubmittedMagicPageButRejectsPrematureSubmission()
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TakingAHitKeepsTheActiveMagicPageAndAcceptsOneCommand(string variant)
         {
-            BattleSession session = BattleHudTests.Session();
+            BattleSession session = BattleHudTests.Session(variant);
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(session);
             presenter.Open(BattleHudPage.Magic);
             presenter.SetCategory(1);
             object actor = ((IDictionary)typeof(BattleSession).GetField("_byId", Members).GetValue(session))["A"];
             actor.GetType().GetField("HurtUntil").SetValue(actor, (int)session.SimulationTick + 10);
-            Assert.That(session.WaitingActor, Is.Not.EqualTo("A"));
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
             presenter.Synchronize(session);
             Assert.That(presenter.Controller, Is.EqualTo("A"));
             Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Magic));
             Assert.That(presenter.Category, Is.EqualTo(1));
-            Assert.That(presenter.ChooseAbility(302), Is.False);
-            actor.GetType().GetField("HurtUntil").SetValue(actor, 0);
-            presenter.Synchronize(session);
-            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Magic));
             Assert.That(presenter.ChooseAbility(302), Is.True);
             Assert.That(presenter.SelectTarget("E"), Is.True);
+            Assert.That(presenter.SelectTarget("E"), Is.False);
+            Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.Command), Is.EqualTo(1));
         }
 
         [Test]
