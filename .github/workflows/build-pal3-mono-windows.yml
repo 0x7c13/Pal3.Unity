@@ -10,6 +10,10 @@ jobs:
   build_pal3_mono_windows:
     name: Build PAL3 for ${{ matrix.targetPlatform }}
     runs-on: ubuntu-latest
+    # Share one queue per target across both games and all PRs to limit Unity sign-ins.
+    concurrency:
+      group: unity-build-${{ matrix.targetPlatform }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
