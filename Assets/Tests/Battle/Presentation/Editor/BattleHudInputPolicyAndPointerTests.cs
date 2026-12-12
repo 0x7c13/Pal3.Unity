@@ -156,6 +156,56 @@ namespace Pal3.BattleEditor.Tests
         private static BattleActorSnapshot Actor(BattleSession session, string id) =>
             session.Actors.Single(actor => actor.Id == id);
 
+        [Test]
+        public void MagicCanBeConfirmedWhileEveryEnemyIsAwayAndTheCasterIsHit(
+            [Values("PAL3", "PAL3A")] string variant,
+            [Values(BattleTargetRange.OpponentSingle, BattleTargetRange.OwnAll, BattleTargetRange.OpponentAll)] BattleTargetRange range)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            scenario.Participants[0].Skills.Add(new BattleSkill { Id = 301, Level = 4, Mastered = true, NativeMagicGroup = 0, NativeMagicSlot = 0 });
+            var magic = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 301,
+                IsMagic = true,
+                SkillTypeId = range == BattleTargetRange.OwnAll ? 1 : 2,
+                ElementMask = 1,
+                ApplicableIdentities = new[] { 0, 1 },
+                Range = range
+            });
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = 0,
+                ["E"] = BattleSession.FullGauge,
+                ["E2"] = BattleSession.FullGauge
+            }, skills: new[] { magic });
+            session.Step();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var actors = (System.Collections.IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(session);
+            var submit = typeof(BattleSession).GetMethod("SubmitCommand", flags);
+            foreach (string id in new[] { "E", "E2" })
+            {
+                Assert.That(submit.Invoke(session, new object[] { new BattleCommand(id, BattleAction.Attack, "A"), true, false }), Is.True);
+                actors[id].GetType().GetField("Position").SetValue(actors[id], new BattleMovementPoint(500, 0, 0));
+                Assert.That(Actor(session, id).Position, Is.Not.EqualTo(Actor(session, id).Home));
+            }
+            typeof(BattleSession).GetMethod("PushBodyBlock", flags).Invoke(session, new object[] { actors["A"], false });
+            actors["A"].GetType().GetField("HurtUntil").SetValue(actors["A"], (int)session.SimulationTick + 8);
+            Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Hurt));
+
+            var hud = new BattleHudPresenter();
+            hud.Synchronize(session);
+            int before = session.RecordedInputCount;
+            Assert.That(hud.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "magic")), Is.True);
+            Assert.That(hud.Abilities().Single(row => row.Definition.Id == 301).Denied, Is.Null);
+            Assert.That(hud.ChooseAbility(301), Is.True);
+            Assert.That(hud.Page, Is.EqualTo(BattleHudPage.Targets));
+            Assert.That(session.RecordedInputCount, Is.EqualTo(before));
+            Assert.That(hud.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "target:" + hud.Target)), Is.True);
+            Assert.That(session.RecordedInputCount, Is.EqualTo(before + 1));
+        }
+
         [TestCase("PAL3", "cancel")]
         [TestCase("PAL3A", "cancel")]
         [TestCase("PAL3", "up")]

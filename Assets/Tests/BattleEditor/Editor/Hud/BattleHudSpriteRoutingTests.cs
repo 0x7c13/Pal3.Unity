@@ -214,7 +214,7 @@ namespace Pal3.BattleEditor.Tests
                 BattleSpiritRect rect = BattlePreview.SpiritWheelTarget(core);
                 Add("wheel:" + ids[core], image, new Vector2(rect.Right - rect.Left, rect.Bottom - rect.Top));
             }
-            Add("transform", "bs0", new Vector2(45, 37));
+            Add("transform", "bs0", new Vector2(37, 39));
 #endif
             return sprites;
         }
@@ -288,6 +288,14 @@ namespace Pal3.BattleEditor.Tests
                         canvas.Paint();
                         int[] ids = { 264, 265, 267, 266, 268 };
                         string[] required = fullElement < 0 ? ids.Select(id => "wheel:" + id).Append("transform").ToArray() : new[] { "wheel:" + ids[fullElement] };
+                        var viewport = new BattleHudViewport(area, Insets);
+                        Rect transform = Controls(canvas).Single(control => control.Id == "transform").Rect;
+                        Rect water = Controls(canvas).Single(control => control.Id == "wheel:264").Rect;
+                        Assert.That(transform.size, Is.EqualTo(new Vector2(37, 39)));
+                        Assert.That(Vector2.Distance(viewport.ToViewport(transform.position),
+                            viewport.NativeToViewport(new Vector2(718, 65))), Is.LessThan(.001f));
+                        Assert.That(Vector2.Distance(viewport.ToViewport(water.position),
+                            viewport.NativeToViewport(new Vector2(722, 20))), Is.LessThan(.001f));
                         var points = AssertPixelRouting(canvas, required);
                         if (fullElement >= 0)
                             AssertGpuVisiblePixelsRouteToTheIsolatedWheel(canvas, required[0]);

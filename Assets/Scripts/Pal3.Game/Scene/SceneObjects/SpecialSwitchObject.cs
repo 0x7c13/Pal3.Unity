@@ -51,7 +51,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 PlayerActorId.XueJian => new Vector3(1f, 0f, 1f),
                 PlayerActorId.LongKui => new Vector3(2.5f, 0f, 2.5f),
                 PlayerActorId.ZiXuan => new Vector3(0.8f, 0f, 0.8f),
-                PlayerActorId.ChangQing => new Vector3(2.3f, 0f, 2.3f),
+                // The player's capsule already supplies the clearance around
+                // timber. Inflating both neighbours seals a one-stump opening.
+                PlayerActorId.ChangQing => Vector3.zero,
                 _ => Vector3.one
             };
 

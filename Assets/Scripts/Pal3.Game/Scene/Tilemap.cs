@@ -16,6 +16,7 @@ namespace Pal3.Game.Scene
     using Engine.Logging;
     using Engine.Navigation;
 
+    using Vector2 = UnityEngine.Vector2;
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
@@ -38,6 +39,131 @@ namespace Pal3.Game.Scene
         {
             // Scene mechanisms replace tile arrays without modifying the cached NAV resource.
             _layers = (NavLayer[])navFile.Layers.Clone();
+        }
+
+        // These sets belong to this scene, never to the cached NAV resource.
+        // Only synchronous field-monster searches read them.
+        private readonly Dictionary<int, HashSet<Vector2Int>> _monsterObstacles = new();
+
+#if PAL3
+        private readonly HashSet<SceneObjects.SpecialSwitchObject> _monsterBarriers = new();
+
+        internal void SetMonsterBarrier(SceneObjects.SpecialSwitchObject special, bool active)
+        {
+            if (active)
+                _monsterBarriers.Add(special);
+            else
+                _monsterBarriers.Remove(special);
+
+            // Rebuild the union lazily. Removing one of two overlapping
+            // obstacles must leave the other's cells blocked.
+            _monsterObstacles.Remove(special.ObjectInfo.LayerIndex);
+        }
+#endif
+
+        internal HashSet<Vector2Int> GetMonsterObstacles(int layer)
+        {
+            if (_monsterObstacles.TryGetValue(layer, out var cells))
+                return cells;
+
+            cells = new HashSet<Vector2Int>();
+#if PAL3
+            foreach (var special in _monsterBarriers)
+            {
+                if (special.ObjectInfo.LayerIndex != layer || !special.IsActivated ||
+                    special.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is not { } box)
+                    continue;
+
+                // PAL3 FillMapRect expands the footprint by 1.5 NAV tiles
+                // overall. Test tile centres against the rotated box, not
+                // its enclosing world-aligned rectangle.
+                Vector3 center = box.transform.TransformPoint(box.center);
+                Vector3 half = box.size * .5f;
+                if (special.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
+                    special.GraphicsEffectType == GraphicsEffectType.PoisonFog)
+                {
+                    half.x += .45f;
+                    half.z += .45f;
+                }
+                int radius = (int)Math.Ceiling(new Vector2(half.x, half.z).magnitude / NAV_TILE_SIZE.ToUnityDistance()) + 1;
+                Vector2Int origin = GetTilePosition(center, layer);
+                var inverse = box.transform.worldToLocalMatrix;
+                for (int x = origin.x - radius; x <= origin.x + radius; x++)
+                {
+                    for (int y = origin.y - radius; y <= origin.y + radius; y++)
+                    {
+                        Vector2Int tile = new(x, y);
+                        if (!IsTilePositionInsideTileMap(tile, layer))
+                            continue;
+                        Vector3 point = GetWorldPosition(tile, layer);
+                        point.y = center.y;
+                        Vector3 local = inverse.MultiplyPoint3x4(point) - box.center;
+                        if (Math.Abs(local.x) <= half.x && Math.Abs(local.z) <= half.z)
+                            cells.Add(tile);
+                    }
+                }
+            }
+#endif
+            _monsterObstacles.Add(layer, cells);
+            return cells;
+        }
+
+        internal bool IsMonsterBarrier(Vector2Int tile, int layer) => GetMonsterObstacles(layer).Contains(tile);
+
+        internal bool IsMonsterTileWalkable(Vector2Int tile, int layer) =>
+            TryGetTile(tile, layer, out var floor) && floor.IsWalkable() && !IsMonsterBarrier(tile, layer);
+
+        internal bool HasDirectMonsterRoute(int layer, Vector3 start, Vector3 end, bool barriersOnly = false)
+        {
+            GameBoxVector3 minimum = GetLayer(layer).GameBoxMinWorldPosition;
+            Vector2 origin = ToGridPosition(start);
+            Vector2 destination = ToGridPosition(end);
+            Vector2Int current = Vector2Int.FloorToInt(origin);
+            Vector2Int target = Vector2Int.FloorToInt(destination);
+            if (!IsWalkable(current) || !IsWalkable(target))
+                return false;
+
+            // Visit every tile crossed by the ray. Sampling at fixed intervals can miss a corner.
+            Vector2 delta = destination - origin;
+            Vector2Int step = new(Math.Sign(delta.x), Math.Sign(delta.y));
+            Vector2 interval = new(1f / Math.Abs(delta.x), 1f / Math.Abs(delta.y));
+            float crossingX = FirstCrossing(origin.x, current.x, step.x, delta.x);
+            float crossingY = FirstCrossing(origin.y, current.y, step.y, delta.y);
+            while (current != target)
+            {
+                bool crossX = current.x != target.x && (current.y == target.y || crossingX <= crossingY);
+                bool crossY = current.y != target.y && (current.x == target.x || crossingY <= crossingX);
+                if (crossX && crossY &&
+                    (!IsWalkable(current + new Vector2Int(step.x, 0)) ||
+                        !IsWalkable(current + new Vector2Int(0, step.y))))
+                    return false;
+
+                if (crossX)
+                {
+                    current.x += step.x;
+                    crossingX += interval.x;
+                }
+                if (crossY)
+                {
+                    current.y += step.y;
+                    crossingY += interval.y;
+                }
+                if (!IsWalkable(current))
+                    return false;
+            }
+
+            return true;
+
+            Vector2 ToGridPosition(Vector3 world)
+            {
+                GameBoxVector3 point = world.ToGameBoxPosition();
+                return new Vector2((point.X - minimum.X) / NAV_TILE_SIZE, (point.Z - minimum.Z) / NAV_TILE_SIZE);
+            }
+
+            bool IsWalkable(Vector2Int position) => barriersOnly ? !IsMonsterBarrier(position, layer) : IsMonsterTileWalkable(position, layer);
+
+            static float FirstCrossing(float origin, int tile, int step, float delta) =>
+                step == 0 ? float.PositiveInfinity : (tile + (step > 0 ? 1 : 0) - origin) / delta;
         }
 
         public int GetLayerCount()
@@ -70,6 +196,28 @@ namespace Pal3.Game.Scene
                 (int)((gameBoxPosition.X - currentLayer.GameBoxMinWorldPosition.X) / NAV_TILE_SIZE),
                 (int)((gameBoxPosition.Z - currentLayer.GameBoxMinWorldPosition.Z) / NAV_TILE_SIZE));
         }
+
+#if PAL3
+        internal int GetPickupLayer(Vector3 position, int authoredLayer)
+        {
+            // Some SCN pickups retain a layer from a different room layout.
+            // Keep the authored layer for tables, ledges and moving platforms
+            // unless another layer has ground directly under the pickup.
+            if (_layers.Length == 1)
+                return 0;
+            if (authoredLayer >= 0 && authoredLayer < _layers.Length &&
+                TryGetTile(position, authoredLayer, out var original) && original.IsWalkable())
+                return authoredLayer;
+
+            for (int layer = 0; layer < _layers.Length; layer++)
+            {
+                if (layer != authoredLayer && TryGetTile(position, layer, out var floor) && floor.IsWalkable() &&
+                    Math.Abs(position.y - floor.GameBoxYPosition.ToUnityYPosition()) <= NAV_TILE_SIZE.ToUnityDistance())
+                    return layer;
+            }
+            return authoredLayer;
+        }
+#endif
 
         public bool TryGetTile(Vector3 position, int layerIndex, out NavTile tile)
         {

@@ -73,6 +73,14 @@ namespace Pal3.BattleEditor
             if (phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
             {
                 bool scrolling = _touchScrollPointer == pointerId;
+                if (scrolling && phase == BattleHudIntentKind.PointerUp)
+                {
+                    // Preserve continuous dragging, then leave complete rows
+                    // between the panel borders when the finger lifts.
+                    float offset = _listScroll.y - (point.y - _touchPrevious.y) / Math.Max(.001f, _touchPanelScale);
+                    _listScroll.y = Mathf.Clamp(Mathf.Round(offset / AbilityRowHeight) * AbilityRowHeight, 0, _touchScrollLimit);
+                    _repaint?.Invoke();
+                }
                 ResetTouchGesture();
                 return scrolling;
             }

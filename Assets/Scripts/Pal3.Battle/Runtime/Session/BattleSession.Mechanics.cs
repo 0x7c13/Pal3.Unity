@@ -584,7 +584,7 @@ namespace Pal3.Battle
 
         private void AdvanceGauges()
         {
-            if (IsCoAttackAtbPaused || _fleeAtbPaused)
+            if (IsCoAttackAtbPaused || _fleeAtbPaused || IsSpiritCaptureActRunning())
                 return;
             foreach (Actor actor in _actors.Where(actor => actor.Alive && !actor.Escaped && !actor.EnemyFleeing))
             {

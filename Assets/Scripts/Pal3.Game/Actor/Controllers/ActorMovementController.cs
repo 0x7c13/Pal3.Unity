@@ -726,6 +726,14 @@ namespace Pal3.Game.Actor.Controllers
 
             Vector3 newPosition = new(goalXZPosition.x, goalYPosition, goalXZPosition.y);
 
+            // Authored patrols ignore static NAV, but like pursuit and
+            // return routes must respect active mechanisms, even on long frames.
+            if (_actor.Info.Type == ActorType.CombatNpc &&
+                (!allowLayerChange || _currentPath.EndOfPathAction == EndOfPathActionType.WaitAndReverse && !HasScriptedMovement) &&
+                _tilemap.GetMonsterObstacles(_currentLayerIndex).Count > 0 &&
+                !_tilemap.HasDirectMonsterRoute(_currentLayerIndex, currentPosition, newPosition, barriersOnly: true))
+                return MovementResult.Blocked;
+
             if (_teamMovement && (!_tilemap.TryGetTile(newPosition, _currentLayerIndex, out NavTile teamTile) ||
                 !teamTile.IsWalkable()))
                 return MovementResult.Blocked;

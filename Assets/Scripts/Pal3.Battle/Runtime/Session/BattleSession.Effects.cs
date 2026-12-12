@@ -579,6 +579,7 @@ namespace Pal3.Battle
             if (after < 0)
                 throw new InvalidOperationException("Inventory cannot become negative.");
             _inventory[itemId] = after;
+            _hudInventoryHash = null;
             if (before <= 0 && after > 0)
                 _inventoryOrder.Add(itemId);
             else if (before > 0 && after == 0)

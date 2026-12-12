@@ -916,6 +916,16 @@ namespace Pal3.Game.Scene
                 sceneObject.GetGameEntity()?.SetParent(_parent, worldPositionStays: false);
             }
 
+#if PAL3
+            if (sceneObject is AutoTriggerObject && sceneObject.SceneInfo.SceneType == SceneType.InDoor &&
+                sceneObject.ObjectInfo.ScriptId != ScriptConstants.InvalidScriptId &&
+                sceneObject.ObjectInfo.ScriptId < ScriptConstants.PortalScriptIdMax &&
+                sceneObjectGameEntity.GetComponent<SceneObjects.Common.TilemapTriggerController>() is { } exit)
+            {
+                exit.IncludeIndoorThreshold(Tilemap);
+            }
+#endif
+
             // A visibility toggle does not reapply a subclass's initial state
             // offset (for example, a lifted platform). Explicit model/state
             // rebuilds use the other activation path and keep their own result.
@@ -940,6 +950,10 @@ namespace Pal3.Game.Scene
                 }
             }
 
+#if PAL3
+            if (sceneObject is SpecialSwitchObject special)
+                Tilemap?.SetMonsterBarrier(special, true);
+#endif
             _activatedSceneObjectAllocations.Add(sceneObject);
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
                 _activatedSceneObjects.Add(sceneObject.ObjectInfo.Id);
@@ -976,6 +990,10 @@ namespace Pal3.Game.Scene
                 _nextFireUpdate = 0f;
             }
 
+#if PAL3
+            if (sceneObject is SpecialSwitchObject special)
+                Tilemap?.SetMonsterBarrier(special, false);
+#endif
             sceneObject.Deactivate();
         }
 

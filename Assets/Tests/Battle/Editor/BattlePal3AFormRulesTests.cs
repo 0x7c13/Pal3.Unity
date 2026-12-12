@@ -618,6 +618,25 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void SpiritCapturePausesEnemyGaugeDuringTheActAndReleasesItOnAMiss()
+        {
+            var ability = new BattleAbilityDefinition(new BattleAbilityData { Id = 4102, Range = BattleTargetRange.OpponentAll });
+            BattleSession session = SkillSession("PAL3A", ability, boss: true);
+            object enemy = Actor(session, "E");
+            enemy.GetType().GetField("Ready").SetValue(enemy, false);
+            enemy.GetType().GetField("Gauge").SetValue(enemy, 0);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 4102)), Is.True);
+            session.Step();
+            int before = session.Actors.Single(actor => actor.Id == "E").Gauge;
+            session.Step();
+            Assert.That(session.Actors.Single(actor => actor.Id == "E").Gauge, Is.EqualTo(before));
+            for (int i = 0; i < 8; i++)
+                session.Step();
+            Assert.That(session.Actors.Single(actor => actor.Id == "E").Gauge, Is.GreaterThan(before));
+            Assert.That(session.WasSpiritCaptured("E"), Is.False);
+        }
+
+        [Test]
         public void GuardHalvesTheNativeCaptureHpRequestAndKeepsTheSpiritOrbs()
         {
             var ability = new BattleAbilityDefinition(new BattleAbilityData { Id = 4102, Range = BattleTargetRange.OpponentAll });

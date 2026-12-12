@@ -242,6 +242,34 @@ namespace Pal3.Battle
             return BattleMagicSlots.Capture(Definitions.Variant, Definitions, definition.Identity, actor.Skills);
         }
 
+        // During a drag the HUD reads the same bag on each layout and repaint.
+        // ChangeItem owns all mutations once battle initialization is complete.
+        private ulong? _hudInventoryHash;
+
+        private ulong ComputeHudInventoryHash()
+        {
+            ulong hash = 14695981039346656037UL;
+            Mix(ref hash, (ulong)_inventoryOrder.Count);
+            for (int i = 0; i < _inventoryOrder.Count; i++)
+            {
+                int id = _inventoryOrder[i];
+                Mix(ref hash, (ulong)id);
+                Mix(ref hash, (ulong)_inventory.GetValueOrDefault(id));
+            }
+            Mix(ref hash, (ulong)_inventory.Count);
+            ulong invSum = 0;
+            ulong invXor = 0;
+            foreach (KeyValuePair<int, int> pair in _inventory)
+            {
+                ulong entry = MixStandalone((ulong)pair.Key, (ulong)pair.Value, 0UL, 0UL);
+                invSum += entry;
+                invXor ^= entry;
+            }
+            Mix(ref hash, invSum);
+            Mix(ref hash, invXor);
+            return hash;
+        }
+
         public BattleHudStateStamp CaptureHudStateStamp()
         {
             ulong hash = 14695981039346656037UL;
@@ -366,24 +394,7 @@ namespace Pal3.Battle
                 if (_monsterGenerations.TryGetValue(actorId, out int generation))
                     Mix(ref hash, (ulong)generation);
             }
-            Mix(ref hash, (ulong)_inventoryOrder.Count);
-            for (int i = 0; i < _inventoryOrder.Count; i++)
-            {
-                int id = _inventoryOrder[i];
-                Mix(ref hash, (ulong)id);
-                Mix(ref hash, (ulong)_inventory.GetValueOrDefault(id));
-            }
-            Mix(ref hash, (ulong)_inventory.Count);
-            ulong invSum = 0;
-            ulong invXor = 0;
-            foreach (KeyValuePair<int, int> pair in _inventory)
-            {
-                ulong entry = MixStandalone((ulong)pair.Key, (ulong)pair.Value, 0UL, 0UL);
-                invSum += entry;
-                invXor ^= entry;
-            }
-            Mix(ref hash, invSum);
-            Mix(ref hash, invXor);
+            Mix(ref hash, _hudInventoryHash ??= ComputeHudInventoryHash());
             Mix(ref hash, (ulong)_treasureUses.Count);
             ulong treasureSum = 0;
             ulong treasureXor = 0;

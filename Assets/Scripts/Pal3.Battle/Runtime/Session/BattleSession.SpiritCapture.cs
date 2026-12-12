@@ -30,6 +30,26 @@ namespace Pal3.Battle
 
         public bool WasSpiritCaptured(string actorId) => actorId != null && _spiritCapturedActors.Contains(actorId);
 
+        // SkillAct pauses both gauges while the body and work marker run.
+        // In-flight actions keep playing. Derive ownership from the live run
+        // so cancellation or replacement cannot leave the clock suspended.
+        private bool IsSpiritCaptureActRunning()
+        {
+            if (!NangongAbilitiesEnabled)
+                return false;
+
+            foreach (Actor actor in _actors)
+            {
+                if (actor.Run is not { StageStarted: true, EndRequested: false, Ability: { Id: BattlePal3ARules.SpiritCaptureSkill } } run ||
+                    !actor.Alive || actor.Escaped || run.StageHandle is not { } handle || !_stage.IsActive(handle) || _stage.IsFinished(handle))
+                    continue;
+
+                return !_abilityPresentations.TryGetValue(run.Id, out AbilityPresentationRun stage) ||
+                    stage.Steps[(int)BattleAbilityStageStep.Act].Status != 2;
+            }
+            return false;
+        }
+
         private void CountPal3ASpiritCaptureAct(Actor actor, ActionRun run)
         {
             // PAL3A charges the usage counter when SkillAct starts the body.

@@ -35,6 +35,9 @@ namespace Pal3.BattleEditor.Tests
             public bool Touch;
             public bool Enabled = true, InputFocus = true;
             public bool DrawWorld;
+#if PAL3A
+            public bool DrawWheel;
+#endif
             public int ForeignHotControl;
             public int Downs;
             public int Repaints;
@@ -139,6 +142,10 @@ namespace Pal3.BattleEditor.Tests
                 }
                 else if (PixelOracle)
                     EditorGUI.DrawRect(Area, new Color(0, .65f, .2f));
+#if PAL3A
+                if (DrawWheel)
+                    Editor.Preview.DrawBattleOverlay(Editor.Battle, Area, SafeInsets);
+#endif
                 Matrix4x4 matrix = GUI.matrix;
                 Color color = GUI.color;
                 int savedHotControl = GUIUtility.hotControl;
@@ -246,6 +253,38 @@ namespace Pal3.BattleEditor.Tests
                 }
             LogAssert.NoUnexpectedReceived();
         }
+
+#if PAL3A
+        [TestCase(0)]
+        [TestCase(9)]
+        public void SpiritWheelPiecesAndTransformRenderTogetherOnAWideTouchScreen(int charge)
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+            var scenario = new BattleScenario
+            {
+                Variant = BattleData.Variant,
+                Scene = editor.Data.Scenes.First(),
+                DataFingerprint = editor.Data.Fingerprint,
+                Encounter = BattleEncounter.AllyAmbush
+            };
+            scenario.Participants.Add(editor.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water));
+            scenario.Participants.Add(editor.Data.CreateParticipant(7311, BattleSide.Enemy, BattleSlot.Water));
+            scenario.Pal3A.SpiritWheel.Charges = Enumerable.Repeat(charge, 5).ToArray();
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            using var canvas = new Canvas(editor)
+            {
+                Area = new Rect(30, 60, 1260, 582),
+                Touch = true,
+                DrawWheel = true,
+                DrawWorld = true
+            };
+            canvas.Paint();
+            Assert.That(BattleHudView.ElementWheelVisible(editor.Battle, canvas.View.Presenter), Is.True);
+            canvas.Capture("F113", "wheel-" + charge);
+        }
+#endif
 
         [Test]
         public void WideViewCentersTheCommandWheelAndItsPointerTargets()
@@ -555,9 +594,12 @@ namespace Pal3.BattleEditor.Tests
             Vector2 start = touchPanel.center;
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 51, start), Is.True);
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, start + new Vector2(0, -60)), Is.True);
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Items));
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, start + new Vector2(0, -60)), Is.True);
             canvas.Paint();
             Vector2 scrollAfterTouch = (Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View);
+            Assert.That(scrollAfterTouch.y % 19f, Is.EqualTo(0f).Within(.001f), "A released list must not leave two clipped rows.");
             Assert.That(scrollAfterTouch.y, Is.GreaterThan(scrollBeforeTouch), "Touch drag must scroll the virtualized item list.");
             Assert.That(canvas.View.LastDrawnAbilityRowCount, Is.InRange(1, maxVisibleRows));
 

@@ -22,6 +22,96 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OpeningOneTimberLeavesRoomForThePlayerCapsule()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, id, x, z, endX, endZ) in new[]
+            {
+                ("m02", 8, -100.3f, -62.7f, -103.1f, -57.4f),
+                ("m03", 25, 85.15f, 89.85f, 88.65f, 94.75f),
+                ("m03", 26, 82.75f, 92.75f, 87.35f, 96.65f)
+            })
+            {
+                GameScene scene = SceneStorageLoad(city, "1");
+                var log = scene.GetSceneObject(id);
+                BoxCollider timber = log.GetGameEntity().GetComponent<BoxCollider>();
+                float y = timber.transform.TransformPoint(timber.center).y;
+                Vector3 start = new(x, y, z);
+                Vector3 end = new(endX, y, endZ);
+                Physics.SyncTransforms();
+                Assert.That(Blocks(timber), Is.True, $"{city} {id} closed");
+                scene.DeactivateSceneObject(id);
+                foreach (var other in scene.GetAllSceneObjects().Values.OfType<Scene.SceneObjects.SpecialSwitchObject>().Where(o => o.IsActivated))
+                {
+                    Assert.That(Blocks(other.GetGameEntity().GetComponent<BoxCollider>()), Is.False,
+                        $"{city} opening {id} still blocked by {other.ObjectInfo.Id}");
+                }
+
+                bool Blocks(BoxCollider box)
+                {
+                    for (int step = 0; step <= 120; step++)
+                    {
+                        Vector3 point = Vector3.Lerp(start, end, step / 120f);
+                        if (Vector3.Distance(point, box.ClosestPoint(point)) < .5f)
+                            return true;
+                    }
+                    return false;
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterRoutesRespectActiveTimberAndPoisonFog()
+        {
+            yield return BootAndEnter();
+            var sight = typeof(PlayerGamePlayManager).GetMethod("HasFieldMonsterSight", BindingFlags.NonPublic | BindingFlags.Static);
+            foreach (var (city, room, id) in new[] { ("m02", "1", 8), ("m03", "1", 7), ("m16", "2", 24) })
+            {
+                GameScene scene = SceneStorageLoad(city, room);
+                var map = scene.GetTilemap();
+                BoxCollider box = scene.GetSceneObject(id).GetGameEntity().GetComponent<BoxCollider>();
+                var tile = map.GetTilePosition(box.transform.TransformPoint(box.center), 0);
+                Vector3 center = map.GetWorldPosition(tile, 0);
+                object[] args = { map, 0, center, center };
+                Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.False, $"{city} {id} blocked");
+                Assert.That((bool)sight.Invoke(null, args), Is.False);
+                scene.DeactivateSceneObject(id);
+                Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.True, $"{city} {id} cleared");
+                Assert.That((bool)sight.Invoke(null, args), Is.True);
+                scene.ActivateSceneObject(id);
+                Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator ALongMonsterStepCannotCrossAClosedTimberBetweenWalkableEndpoints()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m03", "1");
+            var map = scene.GetTilemap();
+            var npc = scene.GetActorGameEntity(20);
+            var movement = npc.GetComponent<ActorMovementController>();
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+            Vector3 start = map.GetWorldPosition(new Vector2Int(351, 41), 0);
+            Vector3 end = map.GetWorldPosition(new Vector2Int(354, 51), 0);
+            Assert.That(map.IsMonsterTileWalkable(new Vector2Int(351, 41), 0), Is.True);
+            Assert.That(map.IsMonsterTileWalkable(new Vector2Int(354, 51), 0), Is.True);
+            var sight = typeof(PlayerGamePlayManager).GetMethod("HasFieldMonsterSight", BindingFlags.NonPublic | BindingFlags.Static);
+            object[] args = { map, 0, start, end };
+            npc.Transform.Position = start;
+            Assert.That(map.HasDirectMonsterRoute(0, start, end), Is.False);
+            Assert.That(sight.Invoke(null, args), Is.False);
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end, MovementMode.Walk, 10f, 10f), Is.EqualTo(MovementResult.Blocked));
+            Assert.That(npc.Transform.Position, Is.EqualTo(start));
+
+            scene.DeactivateSceneObject(7);
+            Assert.That(map.HasDirectMonsterRoute(0, start, end), Is.True);
+            Assert.That(sight.Invoke(null, args), Is.True);
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end, MovementMode.Walk, 10f, 10f), Is.EqualTo(MovementResult.Completed));
+            Assert.That(Vector3.Distance(npc.Transform.Position, end), Is.LessThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BishanIdleMonsterUsesTheOriginalPursuitStartSpeed()
         {
             yield return BootAndEnter();
@@ -41,8 +131,6 @@ namespace Pal3.Game.Tests
             Assert.That(type.ChaseSpeedLevel, Is.EqualTo(1));
             Assert.That(enemy.IsActive, Is.True);
 
-            var directRoute = typeof(PlayerGamePlayManager).GetMethod("HasDirectMonsterRoute",
-                BindingFlags.NonPublic | BindingFlags.Static);
             Vector3 home = entity.Transform.Position;
             Vector2Int start = map.GetTilePosition(home, layer);
             Vector3 target = Vector3.zero;
@@ -59,7 +147,7 @@ namespace Pal3.Game.Tests
                     float distance = Vector2.Distance(new Vector2(home.x, home.z), new Vector2(candidate.x, candidate.z));
                     if (distance <= longest || distance < 4.9f || distance > 5.96f ||
                         Mathf.Abs(candidate.y - home.y) > 0.2f ||
-                        !(bool)directRoute.Invoke(null, new object[] { map, layer, home, candidate }))
+                        !map.HasDirectMonsterRoute(layer, home, candidate))
                         continue;
 
                     target = candidate;

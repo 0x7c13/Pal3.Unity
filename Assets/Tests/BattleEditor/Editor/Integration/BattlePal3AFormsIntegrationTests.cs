@@ -126,8 +126,21 @@ namespace Pal3.BattleEditor.Tests
             string target = _session.Battle.GetTargetCandidates(new BattleCommand(source, BattleAction.Skill, null, 4102)).First().Id;
             var command = new BattleCommand(source, BattleAction.Skill, target, 4102);
             Assert.That(_session.Battle.Submit(command), Is.True, _session.Battle.CanSubmit(command));
+            int gaugeAtAct = -1;
+            int pausedFrames = 0;
             for (int tick = 0; tick < 600 && _session.Battle.SpiritOrbs.Count == 0; tick++)
+            {
                 _session.StepBattle();
+                if (_session.Battle.Pal3AState.SpiritWheelUseCount == 0)
+                    continue;
+
+                int gauge = _session.Battle.Actors.Single(actor => actor.Id == survivor.InstanceId).Gauge;
+                if (gaugeAtAct < 0)
+                    gaugeAtAct = gauge;
+                Assert.That(gauge, Is.EqualTo(gaugeAtAct));
+                pausedFrames++;
+            }
+            Assert.That(pausedFrames, Is.GreaterThan(1));
             Assert.That(_session.Battle.SpiritOrbs.Count, Is.EqualTo(4));
             Assert.That(_session.Battle.WasSpiritCaptured(scenario.Participants[1].InstanceId), Is.True);
             Assert.That(_session.Battle.SpiritOrbs.All(orb => float.IsFinite(orb.Position.X) && float.IsFinite(orb.Position.Y)), Is.True);
@@ -141,6 +154,9 @@ namespace Pal3.BattleEditor.Tests
             for (int element = 0; element < 5; element++)
                 Assert.That(_session.Preview.View.GetTexture($"basedata.cpk\\ui\\combat\\control\\ImbibeNimbus{element}.tga").width, Is.GreaterThan(2));
             Capture("capture-wheel");
+            FinishAction(source);
+            _session.StepBattle();
+            Assert.That(_session.Battle.Actors.Single(actor => actor.Id == survivor.InstanceId).Gauge, Is.GreaterThan(gaugeAtAct));
         }
 
         private void CaptureForm(string source, string model, string name)

@@ -13,6 +13,8 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattleHudView
     {
+        private const float AbilityRowHeight = 19f;
+
         private static readonly string[] ItemTabSprites =
         {
             "control/ItemList/recover",
@@ -90,14 +92,17 @@ namespace Pal3.BattleEditor
                 RegisterControl(id, rect, SpriteTexture("control/" + image));
                 GUI.Label(rect, new GUIContent("", _battle.Definitions.Skills.TryGetValue(skill, out BattleAbilityDefinition ability) ? ability.Name + " · " + (rect.Contains(_pointer) ? _presenter.WheelReason(skill) ?? "五灵轮" : "五灵轮") : "五灵轮"));
             }
-            Vector2 center = _viewport.ToCanvas(_viewport.NativeToViewport(new Vector2(739, 28)));
-            Rect beast = new(center.x, center.y, 45, 37);
+            Rect beast = BattlePreview.BeastButton;
+            beast.position = _viewport.ToCanvas(_viewport.NativeToViewport(beast.position));
             if (_presenter.Reason(BattleAction.Transform) == null)
             {
                 SpriteButton("control/bs", beast, tooltip: "炎兽变身", disabledImage: false);
             }
             else
+            {
+                Sprite("control/unbs", beast);
                 RegisterControl("transform", beast, SpriteTexture("control/unbs"));
+            }
         }
 
         private void DrawAbilities(IReadOnlyList<BattleHudAbility> abilities)
@@ -113,7 +118,7 @@ namespace Pal3.BattleEditor
                     tooltip: tabLabels[index], selected: _presenter.Category == index);
             Rect list = BattleHudText.ListBounds(_presenter.Page, _layout.IsPal3A);
             list.position += panel.position;
-            const float rowHeight = 19;
+            const float rowHeight = AbilityRowHeight;
             // Keep complete rows inside the artwork, clear of its description strip.
             list.y += 1;
             list.height = Mathf.Floor((list.height - 2) / rowHeight) * rowHeight;
