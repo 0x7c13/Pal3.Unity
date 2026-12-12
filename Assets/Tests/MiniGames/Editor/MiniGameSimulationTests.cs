@@ -82,7 +82,8 @@ namespace Pal3.MiniGames.Tests
             for (int frame = 1; frame < 60; frame++)
                 SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
             Assert.That(state.Health, Is.EqualTo(afterImpact), "A one-second scrape must not settle the same impact sixty times.");
-            Assert.That(state.X, Is.LessThan(-4f), "Collision response continues to push away from the bank.");
+            Assert.That(state.X, Is.Zero, "Neither rebound is clear. Repeated collisions must not push the boat off the map.");
+            Assert.That(state.Z, Is.Zero);
             map.Clear = true;
             SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
             Assert.That(state.TouchingBank, Is.False);
@@ -129,6 +130,30 @@ namespace Pal3.MiniGames.Tests
         }
 
         [Test]
+        public void SailingSternScrapingAShortBankDoesNotRearmDamageAtTheTileEdge()
+        {
+            var map = new ShorelineMap { StartZ = -1 };
+            var random = new MiniGameRandom(4);
+            var state = new SailingState
+            {
+                X = -.5001f,
+                Health = 1000,
+                Speed = .68f,
+                TargetSpeed = .68f,
+                SideSpeed = -.68f,
+            };
+            // Only the stern touches the projecting tile. A longer hull would
+            // sample behind that tile and report a false gap after each rebound.
+            for (int frame = 0; frame < 12; frame++)
+            {
+                SailingSimulation.Step(ref state, 1, 1, 2, 1, map, random);
+                Assert.That(state.TouchingBank, Is.True);
+            }
+            Assert.That(state.Health, Is.InRange(884, 917));
+            Assert.That(state.Z, Is.GreaterThan(0));
+        }
+
+        [Test]
         public void SailingCollisionSinksAndNavigationReportsSegmentAndFinish()
         {
             var state = new SailingState { Health = 1, Speed = 1, TargetSpeed = 1 };
@@ -153,7 +178,7 @@ namespace Pal3.MiniGames.Tests
             var state = new SailingState { Health = 1000, Speed = 1, TargetSpeed = 1 };
             SailingSimulation.Step(ref state, 0, 2, 4, 1, map, new MiniGameRandom(41));
             (float X, float Z)[] expected = { (1, 2.05f), (-1, 2.05f), (1, -1.95f), (-1, -1.95f) };
-            Assert.That(map.Corners.Count, Is.EqualTo(blocked + 1));
+            Assert.That(map.Corners.Count, Is.GreaterThan(blocked + 1), "The rebound must also be checked.");
             for (int corner = 0; corner <= blocked; corner++)
             {
                 Assert.That(map.Corners[corner].X, Is.EqualTo(expected[corner].X).Within(.0001f));
@@ -164,10 +189,77 @@ namespace Pal3.MiniGames.Tests
             Assert.That(state.Health, Is.InRange(884, 917));
         }
 
+        [TestCase(4, -1)]
+        [TestCase(5, 1)]
+        [TestCase(6, -1)]
+        public void SailingChecksMidshipWhenTheBowAndSternAreClear(int blocked, int side)
+        {
+            var map = new Map { BlockedCorner = blocked };
+            var state = new SailingState { Speed = 1, TargetSpeed = 1, Health = 1000 };
+            SailingSimulation.Step(ref state, 0, 2, 4, 1, map, new MiniGameRandom(41));
+            Assert.That(map.Corners[blocked].Z, Is.EqualTo(.05f).Within(.0001f));
+            Assert.That(state.X, Is.EqualTo(side * .079f).Within(.0001f));
+            Assert.That(state.Z, Is.Zero);
+        }
+
+        [Test]
+        public void SailingSlidesAroundABendWhenTheFirstReboundWouldCrossTheBank()
+        {
+            var map = new BendMap();
+            var random = new MiniGameRandom(4);
+            var state = new SailingState { Speed = 1, TargetSpeed = 1, Health = 1000 };
+            for (int frame = 0; frame < 60; frame++)
+            {
+                SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+                Assert.That(state.X, Is.GreaterThanOrEqualTo(0), $"Crossed the bank on frame {frame}");
+            }
+            Assert.That(state.Z, Is.GreaterThan(1), "The boat must clear the bend without oscillating.");
+            Assert.That(state.Health, Is.InRange(884, 917));
+        }
+
+        [TestCase(1, 0, 1)]
+        [TestCase(-1, 0, -1)]
+        [TestCase(0, -1, 1)]
+        [TestCase(0, 1, -1)]
+        [TestCase(1, 1, 1)]
+        [TestCase(-1, -1, -1)]
+        public void SailingHeadOnImpactFollowsTheRudderOrCoastingDirection(int turn, int sideSpeed, int side)
+        {
+            var map = new IslandMap();
+            var random = new MiniGameRandom(4);
+            var state = new SailingState { Speed = 1, TargetSpeed = 1, SideSpeed = sideSpeed, Health = 1000 };
+            SailingSimulation.Step(ref state, turn, 1, 2, 1, map, random);
+            Assert.That(state.X, Is.EqualTo(side * .079f).Within(.0001f));
+            Assert.That(state.Z, Is.Zero);
+            SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.X, Is.EqualTo(side * .158f).Within(.0001f));
+            Assert.That(state.Health, Is.InRange(884, 917));
+        }
+
+        private sealed class IslandMap : ISailingMap
+        {
+            public bool IsClear(float x, float z) => z <= 1 || Math.Abs(x) >= 1;
+
+            public float Height(float x, float z) => 0;
+
+            public SailingStepResult Destination(float x, float z) => SailingStepResult.Travel;
+        }
+
+        private sealed class BendMap : ISailingMap
+        {
+            // Both bow corners hit the ledge. Only sliding right leads to open water.
+            public bool IsClear(float x, float z) => x >= -.5f && (z <= 1 || x >= 1);
+
+            public float Height(float x, float z) => 0;
+
+            public SailingStepResult Destination(float x, float z) => SailingStepResult.Travel;
+        }
+
         private sealed class ShorelineMap : ISailingMap
         {
-            // A real half-plane bank: unlike an always-blocked fake, rebound steps can be clear.
-            public bool IsClear(float x, float z) => x <= 0;
+            internal float? StartZ;
+
+            public bool IsClear(float x, float z) => x <= 0 || StartZ is float start && (z < start || z >= start + .6f);
 
             public float Height(float x, float z) => 0;
 

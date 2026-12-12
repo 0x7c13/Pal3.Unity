@@ -68,7 +68,8 @@ namespace Pal3.Game.GameSystems.MiniGames
         private uint _callback;
         private float _sideSpeed, _speed, _targetSpeed, _heldTurn;
         private float _accumulator;
-        private bool _running, _loading, _ready, _touchingBank, _wasDebugging;
+        private int _bankReboundDirection;
+        private bool _running, _loading, _ready, _wasDebugging;
         private PalScriptRunner _ending;
         private Action _restoreCamera;
 
@@ -151,7 +152,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 _gear = null;
                 _speed = _targetSpeed = 2.26f;
                 _sideSpeed = _accumulator = _heldTurn = 0;
-                _touchingBank = false;
+                _bankReboundDirection = 0;
                 _ship.Transform.Rotation = Quaternion.Euler(0, 180, 0);
                 Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
                 scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().SetNavLayer(0);
@@ -266,14 +267,14 @@ namespace Pal3.Game.GameSystems.MiniGames
                 Speed = _speed,
                 SideSpeed = _sideSpeed,
                 TargetSpeed = _targetSpeed,
-                TouchingBank = _touchingBank,
+                BankReboundDirection = _bankReboundDirection,
             };
             SailingStepResult result = SailingSimulation.Step(ref motion, turn, _shipSize.x, _shipSize.z, 1, _navigation, _random);
             _position = new Vector3(motion.X, motion.Y, motion.Z);
             _hp = motion.Health;
             _speed = motion.Speed;
             _sideSpeed = motion.SideSpeed;
-            _touchingBank = motion.TouchingBank;
+            _bankReboundDirection = motion.BankReboundDirection;
             if (result == SailingStepResult.Sunk)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("船体损坏，返回本次航行起点。"));
