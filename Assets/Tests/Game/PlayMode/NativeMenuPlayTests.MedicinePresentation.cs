@@ -70,6 +70,7 @@ namespace Pal3.Game.Tests
                 presentation.Advance(4.5 - presentation.Elapsed);
                 Assert.That(View().Title, Is.EqualTo("药品合成"));
                 Assert.That(sparks.Any(x => x.enabled), Is.True);
+                CaptureLayoutScreenshot(View(), "Medicine-animation");
                 presentation.Advance(1);
                 Assert.That(menu.IsNativeMedicinePresenting, Is.False);
                 Assert.That(View().Title, Is.EqualTo("合成成功"));
@@ -77,6 +78,7 @@ namespace Pal3.Game.Tests
                 // Advance above switches pages synchronously; allow the new UGUI
                 // graphics one frame to register before testing a real pointer hit.
                 yield return null;
+                CaptureLayoutScreenshot(View(), "Medicine-success");
                 Button confirm = ButtonFor("确定");
                 Assert.That(confirm.IsInteractable(), Is.True, "The inherited CanvasGroup must be restored before result confirmation.");
                 yield return Activate(confirm, "mouse");

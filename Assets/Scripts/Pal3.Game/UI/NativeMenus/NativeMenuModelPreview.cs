@@ -228,9 +228,35 @@ namespace Pal3.Game.UI.NativeMenus
             float x = 2f * 33 / NativeMenuView.LogicalWidth - 1f;
             float y = 1f - 2f * 103 / NativeMenuView.LogicalHeight;
             var center = new Vector3(halfWidth * x, -halfWidth * y, 0);
-            _preview.SetFixedOrthographicCamera(center + new Vector3(0, 0, 80), center, Vector3.up,
+            void PlaceCamera() => _preview.SetFixedOrthographicCamera(center + new Vector3(0, 0, 80), center, Vector3.up,
                 halfWidth * NativeMenuView.LogicalHeight / NativeMenuView.LogicalWidth,
                 NativeMenuView.LogicalWidth / NativeMenuView.LogicalHeight, 2.5f, 300f);
+            PlaceCamera();
+
+            // Some title meshes extend to the left of the native origin. Retain
+            // their scale and pose, and pan only enough to keep the whole badge visible.
+            Vector2 minimum = new(float.PositiveInfinity, float.PositiveInfinity);
+            Vector2 maximum = new(float.NegativeInfinity, float.NegativeInfinity);
+            foreach (Renderer renderer in _preview.Root.GetComponentsInChildren<Renderer>())
+            {
+                Bounds bounds = renderer.bounds;
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    Vector3 point = bounds.center + Vector3.Scale(bounds.extents,
+                        new Vector3((corner & 1) == 0 ? -1 : 1, (corner & 2) == 0 ? -1 : 1, (corner & 4) == 0 ? -1 : 1));
+                    Vector2 projected = _preview.ProjectReference(point, 800, 600);
+                    minimum = Vector2.Min(minimum, projected);
+                    maximum = Vector2.Max(maximum, projected);
+                }
+            }
+            if (float.IsFinite(minimum.x) && float.IsFinite(minimum.y))
+            {
+                Vector2 offset = new(Mathf.Max(0, 4 - minimum.x), Mathf.Max(0, 4 - minimum.y));
+                offset.x = Mathf.Min(offset.x, 796 - maximum.x);
+                offset.y = Mathf.Min(offset.y, 596 - maximum.y);
+                center += new Vector3(offset.x, offset.y, 0) * (2f * halfWidth / NativeMenuView.LogicalWidth);
+                PlaceCamera();
+            }
         }
 
         private void Render(Vector2Int size)

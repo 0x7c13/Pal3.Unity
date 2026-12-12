@@ -188,14 +188,14 @@ namespace Pal3.Game.Dev
             }
 
             string listArt = @"ui\GameMainUI\Magic\ListFrame.tga";
-            string rowArt = @"ui\assistant\Smelting\List_Grid.tga";
+            string rowArt = @"ui\GameMainUI\Magic\Skill_Grid.tga";
 #elif PAL3A
             float maxY = showToolbar ? 536f : 540f;
             if (!showToolbar)
                 _nativeView.Picture(@"ui\subgame\zshc\hcdb.tga", new Rect(0, 542, 800, 58));
             _nativeView.Text("Craft title", "合成与制作", new Rect(24, 8, 290, 32), 21, NativeAccentGold);
             string listArt = NativeListFramePath;
-            string rowArt = NativeBuyGridPath;
+            string rowArt = @"ui\GameMainUI\Magic\Skill_Grid.tga";
 #endif
 
             // Filter tabs along top-right (all / smelting / medicine or PAL3A filters).
@@ -292,6 +292,9 @@ namespace Pal3.Game.Dev
                     var metaText = _nativeView.Text("Craft meta", topSubtext,
                         new Rect(infoFrame.x + 26f, metaY, infoFrame.width - 52f, metaH), metaFontSize, NativeAccentCyan);
                     metaText.alignment = TextAlignmentOptions.Top;
+                    metaText.enableAutoSizing = true;
+                    metaText.fontSizeMin = 12f;
+                    metaText.fontSizeMax = metaFontSize;
                 }
 
                 // Bottom light parchment: scrollable materials list + full product description, above action button.
@@ -385,15 +388,30 @@ namespace Pal3.Game.Dev
             float scrollTop = headerY + 25f;
             float scrollBottomInset = 18f;
 #endif
-            _nativeView.Text("Recipe col name", "成品", new Rect(listFrame.x + 24, headerY, 170, 24), 15, NativeInk);
-            _nativeView.Text("Recipe col actor", "制作/状态",
-                new Rect(listFrame.x + 210, headerY, 214, 24), 15, NativeInk).alignment = TextAlignmentOptions.Right;
-
             Rect listScrollRect = new(listFrame.x + 18, scrollTop, listFrame.width - 36, listFrame.yMax - scrollBottomInset - scrollTop);
             const float rowH = 32f;
             const float rowStep = 36f;
-            float contentH = Mathf.Max(listScrollRect.height, model.Entries.Count * rowStep + 6f);
+            listScrollRect.height = Mathf.Floor(listScrollRect.height / rowStep) * rowStep;
+            float contentH = Mathf.Max(listScrollRect.height, model.Entries.Count * rowStep);
             ScrollRect listScroll = _nativeView.Scroll("Craft list", listScrollRect, contentH);
+            float rowWidth = listScroll.content.sizeDelta.x - 2f;
+#if PAL3
+            float statusDivider = rowWidth * 277.5f / 332f;
+#elif PAL3A
+            float statusDivider = rowWidth * 194.5f / 289f;
+#endif
+            float statusX = statusDivider + 4f;
+            float statusWidth = rowWidth - statusX - 4f;
+            // The PAL3 status cell is only 56 pixels wide. Keep the maker on
+            // the product side of the divider so a three-character name fits.
+            bool hasMaker = model.Entries.Any(entry => !string.IsNullOrEmpty(entry.ActorName));
+            float makerX = statusDivider - (hasMaker ? 68f : 0f);
+            _nativeView.Text("Recipe col name", "成品", new Rect(listScrollRect.x + 6, headerY, makerX - 10f, 24), 15, NativeInk);
+            if (hasMaker)
+                _nativeView.Text("Recipe col actor", "制作者", new Rect(listScrollRect.x + makerX, headerY, 64, 24), 15, NativeInk)
+                    .alignment = TextAlignmentOptions.Midline;
+            _nativeView.Text("Recipe col status", "状态", new Rect(listScrollRect.x + statusX, headerY, statusWidth, 24), 15, NativeInk)
+                .alignment = TextAlignmentOptions.Midline;
 
             Button listPreferred = null;
             for (int i = 0; i < model.Entries.Count; i++)
@@ -401,27 +419,27 @@ namespace Pal3.Game.Dev
                 int idx = i;
                 NativeCraftingEntry entry = model.Entries[i];
                 bool isSelected = idx == selIndex;
-                Rect row = new(0, 2 + i * rowStep, listScrollRect.width - 32, rowH);
+                Rect row = new(0, 2 + i * rowStep, rowWidth, rowH);
                 Button btn = NativeButton(entry.ProductName, row, () => model.SelectEntry(idx),
-                    isSelected ? NativeSelRowPath : rowArt, parent: listScroll.content);
+                    rowArt, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
+                if (isSelected)
+                    DrawNativeSolidBox(_nativeView, "Recipe selection", new Rect(0, 0, row.width, row.height), NativeRowHighlight, btn.transform);
 
                 NativeItemIcon(entry.ProductId, new Rect(6, 4, 24, 24), btn.transform);
                 _nativeView.Text("Name", entry.ProductName,
-                    new Rect(34, 4, 176, 24), 16, isSelected ? NativeLight : NativeInk, btn.transform).overflowMode = TextOverflowModes.Ellipsis;
+                    new Rect(34, 4, makerX - 38f, 24), 16, NativeInk, btn.transform).overflowMode = TextOverflowModes.Ellipsis;
 
-                string status = entry.NeedsLearning
-                    ? $"{entry.ActorName} · 未学"
-                    : entry.AlreadyCrafted
-                        ? $"{entry.ActorName} · 已制"
-                        : entry.CanCraft
-                            ? (string.IsNullOrEmpty(entry.ActorName) ? "可制作" : $"{entry.ActorName} · 可制")
-                            : (string.IsNullOrEmpty(entry.ActorName) ? "缺材料" : $"{entry.ActorName} · 不可");
+                if (!string.IsNullOrEmpty(entry.ActorName))
+                    _nativeView.Text("Recipe maker", entry.ActorName, new Rect(makerX, 4, 64, 24), 14, NativeInk, btn.transform)
+                        .alignment = TextAlignmentOptions.Midline;
+                string status = entry.NeedsLearning ? "未学" :
+                    entry.AlreadyCrafted ? "已制" : entry.CanCraft ? "可制作" :
+                    string.IsNullOrEmpty(entry.ActorName) ? "缺材料" : "不可";
                 var stText = _nativeView.Text("Status", status,
-                    new Rect(212, 4, row.width - 220, 24), 14,
-                    isSelected ? NativeLight : entry.CanCraft || entry.CanLearn ? NativeInkGood : NativeInkMuted, btn.transform);
-                stText.alignment = TextAlignmentOptions.Right;
-                stText.overflowMode = TextOverflowModes.Ellipsis;
+                    new Rect(statusX, 4, statusWidth, 24), 14,
+                    entry.CanCraft || entry.CanLearn ? NativeInkGood : NativeInkMuted, btn.transform);
+                ConfigureTradeCellLabel(stText, TextAlignmentOptions.Midline, 14f, 11f, TextOverflowModes.Ellipsis);
 
                 if (isSelected)
                     listPreferred = btn;
@@ -706,17 +724,31 @@ namespace Pal3.Game.Dev
             if (_nativeView.Picture(NativeListFramePath, listFrame) == null)
                 NativePanel(listFrame);
 
-            _nativeView.Text("Offer hdr name", "祭品名称", new Rect(listFrame.x + 22, listFrame.y + 13, 146, 24), 15, NativeInk);
-            _nativeView.Text("Offer hdr gu", "古值", new Rect(listFrame.x + 148, listFrame.y + 13, 32, 24), 15, NativeInk)
-                .alignment = TextAlignmentOptions.Right;
-            _nativeView.Text("Offer hdr sel", "数量", new Rect(listFrame.x + 182, listFrame.y + 13, 44, 24), 15, NativeInk)
-                .alignment = TextAlignmentOptions.Right;
-
-            Rect scrollRect = new(listFrame.x + 16, listFrame.y + 42, listFrame.width - 32, listFrame.height - 58);
-            const float rowH = 44f;
-            const float rowStep = 48f;
-            float contentH = Mathf.Max(scrollRect.height, model.Candidates.Count * rowStep + 6f);
+            // Sword List_Grid has dividers at native x=131,168,205. The original
+            // price column is omitted here; reserve a separate, non-overlapping arrow pair.
+            const float rowH = 36f;
+            const float rowStep = 38f;
+            Rect scrollRect = new(listFrame.x + 16, listFrame.y + 42, listFrame.width - 32, 10 * rowStep);
+            float contentH = Mathf.Max(scrollRect.height, model.Candidates.Count * rowStep);
             ScrollRect scroll = _nativeView.Scroll("Sword offerings", scrollRect, contentH);
+            float rowWidth = scroll.content.sizeDelta.x;
+            float gridWidth = rowWidth - 68f;
+            float nameDivider = gridWidth * 131f / 205f;
+            float countDivider = gridWidth * 168f / 205f;
+            float nameX = 34f;
+            float nameWidth = nameDivider - nameX - 4f;
+            float ancientX = nameDivider + 3f;
+            float ancientWidth = countDivider - ancientX - 3f;
+            float countX = countDivider + 3f;
+            float countWidth = gridWidth - countX - 3f;
+
+            _nativeView.Text("Offer hdr name", "祭品名称", new Rect(scrollRect.x + 4, listFrame.y + 13, nameDivider - 8f, 24), 15, NativeInk);
+            TextMeshProUGUI ancientHeader = _nativeView.Text("Offer hdr gu", "古值",
+                new Rect(scrollRect.x + ancientX, listFrame.y + 13, ancientWidth, 24), 14, NativeInk);
+            ConfigureTradeCellLabel(ancientHeader, TextAlignmentOptions.Midline, 14f, 12f, TextOverflowModes.Truncate);
+            TextMeshProUGUI countHeader = _nativeView.Text("Offer hdr sel", "数量",
+                new Rect(scrollRect.x + countX, listFrame.y + 13, countWidth, 24), 14, NativeInk);
+            ConfigureTradeCellLabel(countHeader, TextAlignmentOptions.Midline, 14f, 12f, TextOverflowModes.Truncate);
 
             Button focusedRowBtn = null;
             Button selectedRowBtn = null;
@@ -724,32 +756,34 @@ namespace Pal3.Game.Dev
             for (int i = 0; i < model.Candidates.Count; i++)
             {
                 NativeSwordOfferingItem item = model.Candidates[i];
-                Rect row = new(0, 2 + i * rowStep, scrollRect.width - 30, rowH);
-                _nativeView.Picture(item.Selected > 0 ? NativeSelRowPath : @"ui\GameMainUI\Sword\List_Grid.tga",
-                    row, scroll.content);
-                NativeItemIcon(item.ItemId, new Rect(row.x + 4, row.y + 8, 28, 28), scroll.content);
-                _nativeView.Text("Offer name " + i, item.Name,
-                    new Rect(row.x + 38, row.y + 10, 92, 24), 15, item.Selected > 0 ? NativeLight : NativeInk, scroll.content)
-                    .overflowMode = TextOverflowModes.Ellipsis;
-                _nativeView.Text("Offer gu " + i, item.AncientValue.ToString(),
-                    new Rect(row.x + 132, row.y + 10, 32, 24), 14, item.Selected > 0 ? NativeLight : NativeInkMuted, scroll.content)
-                    .alignment = TextAlignmentOptions.Right;
-                _nativeView.Text("Offer count " + i, $"{item.Selected}/{item.Owned}",
-                    new Rect(row.x + 166, row.y + 10, 44, 24), 14,
-                    item.Selected > 0 ? NativeLight : NativeInkMuted, scroll.content)
-                    .alignment = TextAlignmentOptions.Right;
+                Rect row = new(0, 1 + i * rowStep, rowWidth, rowH);
+                if (item.Selected > 0)
+                    DrawNativeSolidBox(_nativeView, "Offering selection " + i, new Rect(0, row.y, gridWidth, rowH),
+                        NativeRowHighlight, scroll.content);
+                _nativeView.Picture(@"ui\GameMainUI\Sword\List_Grid.tga",
+                    new Rect(0, row.y, gridWidth, rowH), scroll.content, crop: new Rect(0, 0, 205, 24));
+                NativeItemIcon(item.ItemId, new Rect(4, row.y + 6, 24, 24), scroll.content);
+                TextMeshProUGUI itemName = _nativeView.Text("Offer name " + i, item.Name,
+                    new Rect(nameX, row.y, nameWidth, rowH), 15, NativeInk, scroll.content);
+                ConfigureTradeCellLabel(itemName, TextAlignmentOptions.MidlineLeft, 15f, 13f, TextOverflowModes.Ellipsis);
+                TextMeshProUGUI ancient = _nativeView.Text("Offer gu " + i, item.AncientValue.ToString(),
+                    new Rect(ancientX, row.y, ancientWidth, rowH), 14, NativeInk, scroll.content);
+                ConfigureTradeCellLabel(ancient, TextAlignmentOptions.MidlineRight, 14f, 12f, TextOverflowModes.Truncate);
+                TextMeshProUGUI count = _nativeView.Text("Offer count " + i, $"{item.Selected}/{item.Owned}",
+                    new Rect(countX, row.y, countWidth, rowH), 14, NativeInk, scroll.content);
+                ConfigureTradeCellLabel(count, TextAlignmentOptions.MidlineRight, 14f, 10f, TextOverflowModes.Truncate);
 
                 bool canSub = item.Selected > 0;
                 bool canAdd = item.Selected < item.Owned && model.AncientTotal + item.AncientValue <= 300;
                 int id = item.ItemId;
-                Button subBtn = NativeButton($"减少 {item.Name}", new Rect(row.x + 216, row.y + 2, 40, 40),
+                Button subBtn = NativeButton($"减少 {item.Name}", new Rect(gridWidth + 4, row.y + 4, 28, 28),
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
                         model.RemoveOne(id);
                     }, canSub ? NativeAddBtnPrefix : NativeAddBtnDisabled,
                     enabled: canSub, parent: scroll.content);
-                Button addBtn = NativeButton($"增加 {item.Name}", new Rect(row.x + 260, row.y + 2, 40, 40),
+                Button addBtn = NativeButton($"增加 {item.Name}", new Rect(gridWidth + 36, row.y + 4, 28, 28),
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
@@ -795,12 +829,11 @@ namespace Pal3.Game.Dev
                   $"魔剑技：{model.CurrentSkill}\n\n" +
                   "从左侧选择古值装备作为祭品（古值总计 1～300）。";
             const float previewH = 192f;
-            float previewTextW = right.width - 78f;
-            float previewContentH = Mathf.Max(previewH, EstimateWrappedHeight(previewText, previewTextW, 17) + 12f);
             ScrollRect previewScroll = _nativeView.Scroll("Sword preview scroll",
-                new Rect(right.x + 22, right.y + 124, right.width - 44, previewH), previewContentH);
-            _nativeView.Text("Sword preview", previewText,
-                new Rect(2, 2, previewTextW, previewContentH), 17, NativeLight, previewScroll.content);
+                new Rect(right.x + 22, right.y + 124, right.width - 44, previewH), previewH, focusScrollbar: true);
+            TextMeshProUGUI previewLabel = _nativeView.Text("Sword preview", previewText,
+                new Rect(6, 4, previewScroll.content.sizeDelta.x - 12f, previewH - 8f), 17, NativeLight, previewScroll.content);
+            ResizeNativeDescription(previewLabel, previewScroll);
 
             if (!string.IsNullOrWhiteSpace(model.Feedback))
             {

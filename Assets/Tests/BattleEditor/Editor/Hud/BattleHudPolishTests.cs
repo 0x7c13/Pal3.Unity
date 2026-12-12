@@ -191,7 +191,9 @@ namespace Pal3.BattleEditor.Tests
             _canvas.Paint();
             var card = Field<List<(string Id, Rect Rect)>>("_hitControls")
                 .First(item => item.Id.StartsWith("inspect:", StringComparison.Ordinal) && item.Rect.yMin > 480);
-            Vector2 point = Field<BattleHudViewport>("_viewport").ToViewport(card.Rect.center);
+            // The controller's portrait center is an active Repeat control. Use
+            // the passive status-card corner so this test exercises inspection.
+            Vector2 point = Field<BattleHudViewport>("_viewport").ToViewport(card.Rect.max - Vector2.one * 2f);
             Assert.That(_canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 90, point), Is.EqualTo(inspectionEnabled));
             Assert.That(_canvas.InspectedActor, Is.EqualTo(inspectionEnabled ? card.Id[8..] : null));
             Assert.That(_canvas.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));

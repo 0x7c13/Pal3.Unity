@@ -343,6 +343,7 @@ namespace Pal3.Game.Tests
                 int favorBefore = favor.GetFavorByActor(1);
                 CollectionAssert.AreEqual(new[] { "music.begin:", "sound:wa032" }, scope.Events);
                 yield return EncampNativeReachWheel(screen, scope);
+                CaptureAllUiCanvases("Overlay-Encamp-wheel-actor" + actor);
                 EncampRoundState state = EncampNativeSession(screen).State;
                 yield return EncampNativeFrame(screen, 1); // Native acceleration cap5, child angle354.
                 Assert.That(state.Speed, Is.EqualTo(5));
@@ -378,6 +379,7 @@ namespace Pal3.Game.Tests
                     .Concat(Enumerable.Repeat("sound:wd001", 5)), scope.Events);
                 int[][] settled = Enumerable.Range(0, 5).Select(progress.GetCurrentAttributes).ToArray();
                 int settledFavor = favor.GetFavorByActor(1);
+                CaptureAllUiCanvases("Overlay-Encamp-result-actor" + actor);
                 var result = EncampNativeButton(screen, "Confirm encampment result");
                 Button.ButtonClickedEvent staleResult = result.onClick;
                 scope.Milliseconds += 600;
@@ -404,6 +406,13 @@ namespace Pal3.Game.Tests
                     EncampNativeAssertOwner(owner, waiter);
                 }
                 Assert.That(observedEqualityBeforeParent, Is.True);
+                foreach (var label in screen.Root.GetComponentsInChildren<TextMeshProUGUI>()
+                    .Where(label => label.name is "Jing current/max" or "Shen current/max"))
+                {
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextOverflowing || label.isTextTruncated, Is.False, label.text);
+                }
+                CaptureAllUiCanvases("Overlay-Encamp-statistics-actor" + actor);
                 Assert.That(state.CanExitStatistics, Is.True);
                 Assert.That(state.SettlementCount, Is.EqualTo(1));
                 for (int member = 0; member < 5; member++)

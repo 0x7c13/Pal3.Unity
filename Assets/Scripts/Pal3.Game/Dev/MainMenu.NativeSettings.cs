@@ -95,6 +95,7 @@ namespace Pal3.Game.Dev
                 categoryText.rectTransform.anchoredPosition = new Vector2(12, -8);
                 categoryText.rectTransform.sizeDelta = new Vector2(120, 23);
                 categoryText.fontSize = 16;
+                categoryText.fontSizeMax = 16;
                 categoryText.margin = Vector4.zero;
                 categoryText.alignment = TextAlignmentOptions.Midline;
                 var categoryHint = SettingsText("Category hint " + i, descriptions[i], new Rect(64, 184 + i * 66, 120, 16), 11,
@@ -132,6 +133,7 @@ namespace Pal3.Game.Dev
             var glyph = close.GetComponentInChildren<TextMeshProUGUI>();
             glyph.text = "×";
             glyph.fontSize = 26;
+            glyph.fontSizeMax = 26;
             glyph.margin = Vector4.zero;
             return close;
         }
@@ -173,6 +175,7 @@ namespace Pal3.Game.Dev
             button.targetGraphic.CrossFadeColor(enabled ? colors.normalColor : colors.disabledColor, 0, true, true);
             TextMeshProUGUI text = button.GetComponentInChildren<TextMeshProUGUI>();
             text.fontSize = 16;
+            text.fontSizeMax = 16;
             text.margin = new Vector4(8, 3, 8, 3);
             return button;
         }
