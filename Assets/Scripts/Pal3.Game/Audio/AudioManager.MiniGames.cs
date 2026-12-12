@@ -44,7 +44,23 @@ namespace Pal3.Game.Audio
 #endif
         }
 
-        internal IDisposable BeginMiniGameMusic(string name)
+        internal IDisposable BeginTradeMusic()
+        {
+#if PAL3
+            // Both DealUI::Create and HockShop use MSC_PI23 until the service closes.
+            const string cue = "PI23";
+#elif PAL3A
+            // PAL3A Deal UI creation (0x461dce) plays Music\P52.mp3.
+            const string cue = "P52";
+#endif
+            return _resourceProvider.FileExists(FileConstants.GetMusicFileVirtualPath(cue))
+                ? BeginTemporaryMusic(cue, _currentMusicLoopCount)
+                : null;
+        }
+
+        internal IDisposable BeginMiniGameMusic(string name) => BeginTemporaryMusic(name, -1);
+
+        private IDisposable BeginTemporaryMusic(string name, int restoreLoops)
         {
             string previousScript = _currentScriptMusic;
             CancellationToken token = BeginMusicPlayback(name);
@@ -65,7 +81,7 @@ namespace Pal3.Game.Audio
                 BeginMusicPlayback(string.Empty);
                 _musicPlayer.Stop();
                 if (!string.IsNullOrEmpty(previousScript))
-                    Execute(new PlayScriptMusicCommand(previousScript, -1));
+                    Execute(new PlayScriptMusicCommand(previousScript, restoreLoops));
                 else
                     ResumeSceneMusic();
             });

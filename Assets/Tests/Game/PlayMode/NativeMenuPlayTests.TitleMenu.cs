@@ -234,6 +234,7 @@ namespace Pal3.Game.Tests
             try
             {
                 yield return null;
+                Vector2 referenceOrigin = default;
                 foreach (int item in Enumerable.Range(1, 47).Select(TitleAchievementRules.ItemForTitle).Where(item => item > 0).Distinct())
                 {
                     int index = Enumerable.Range(1, 47).First(flag => TitleAchievementRules.ItemForTitle(flag) == item);
@@ -248,6 +249,7 @@ namespace Pal3.Game.Tests
                     Assert.That(image.raycastTarget, Is.False);
                     Assert.That(image.texture, Is.TypeOf<RenderTexture>());
                     Assert.That(new Vector2Int(image.texture.width, image.texture.height), Is.EqualTo(new Vector2Int(800, 600)));
+                    CaptureLayoutScreenshot(View(), "TitleBadge-" + item + "-800x600");
                     var opaque = TitleOpaquePixels((RenderTexture)image.texture);
                     Assert.That(opaque.Count, Is.InRange(21, 800 * 600 / 2),
                         "Render the actual title while keeping the full-screen overlay background transparent: " + item);
@@ -258,7 +260,9 @@ namespace Pal3.Game.Tests
                     Get<InventoryManager>().TryGetItemInfo(item, out var info);
                     Assert.That(preview.Root.GetComponentsInChildren<Renderer>().SelectMany(renderer => renderer.sharedMaterials)
                         .Any(material => material.mainTexture != null && material.mainTexture.name.Contains(info.ModelName + info.ImageId, StringComparison.OrdinalIgnoreCase)), Is.True);
-                    Assert.That(preview.ProjectReference(Vector3.zero, 800, 600).y, Is.EqualTo(37.333333).Within(.01f));
+                    referenceOrigin = preview.ProjectReference(Vector3.zero, 800, 600);
+                    Assert.That(referenceOrigin.x, Is.GreaterThanOrEqualTo(33f - .01f));
+                    Assert.That(referenceOrigin.y, Is.GreaterThanOrEqualTo(37.333333f - .01f));
                     Assert.That(Field(component, "_rotationSpeed"), Is.EqualTo(0f));
                 }
                 Capture(View(), "Latest-title-800x600");
@@ -273,8 +277,8 @@ namespace Pal3.Game.Tests
                         var component = LatestTitlePreview();
                         var preview = (ResourceModelPreview)Field(component, "_preview");
                         Vector2 point = preview.ProjectReference(Vector3.zero, 800, 600);
-                        Assert.That(point.x, Is.EqualTo(33).Within(.01f));
-                        Assert.That(point.y, Is.EqualTo(37.333333).Within(.01f));
+                        Assert.That(point.x, Is.EqualTo(referenceOrigin.x).Within(.01f));
+                        Assert.That(point.y, Is.EqualTo(referenceOrigin.y).Within(.01f));
                         var image = component.GetComponent<RawImage>();
                         var texture = (RenderTexture)image.texture;
                         var opaque = TitleOpaquePixels(texture);

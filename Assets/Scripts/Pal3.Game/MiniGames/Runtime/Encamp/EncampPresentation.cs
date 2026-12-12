@@ -400,6 +400,15 @@ namespace Pal3.Game.MiniGames
                 _shen = Artwork("Native Shen progress", _root, new Rect(_left + 58.5f, 167, 0, 6), view.Art(Camp + "ShenProgress.tga"));
                 _jingText = view.Text("Jing current/max", _root, new Rect(_left + 66, 116, 80, 32), string.Empty);
                 _shenText = view.Text("Shen current/max", _root, new Rect(_left + 66, 142, 80, 32), string.Empty);
+                foreach (TextMeshProUGUI value in new[] { _jingText, _shenText })
+                {
+                    value.margin = Vector4.zero;
+                    value.textWrappingMode = TextWrappingModes.NoWrap;
+                    value.enableAutoSizing = true;
+                    value.fontSizeMin = 12;
+                    value.fontSizeMax = 16;
+                    value.overflowMode = TextOverflowModes.Truncate;
+                }
             }
 
             internal void Render(EncampMemberDisplay member)

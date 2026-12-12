@@ -55,8 +55,8 @@ namespace Pal3.Game.Tests
 
                 yield return Activate(ButtonFor("设置"), "mouse");
                 yield return null;
-                Assert.That(ButtonFor("返回"), Is.Not.Null);
-                yield return Activate(ButtonFor("返回"), "pad");
+                Assert.That(ButtonFor("关闭设置"), Is.Not.Null);
+                yield return Activate(ButtonFor("关闭设置"), "pad");
                 yield return null;
                 AssertSystemLayoutInvariants(expectSaveMode: false);
             }

@@ -8,6 +8,9 @@ namespace Pal3.Game.Dev
     using System;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using UI.NativeMenus;
+    using UnityEngine;
+    using TMPro;
 
     public sealed partial class MainMenu
     {
@@ -49,8 +52,11 @@ namespace Pal3.Game.Dev
             {
                 _nativeGameOverView = true;
                 void Title() => Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-                RenderServicePage("游戏结束", "胜败乃兵家常事，请重新来过。", Title,
-                    new[] { ("返回标题", (Action)Title) });
+                NativeMenuView view = NativeBegin(NativeMenuPage.Dialog, "游戏结束", Title, navigation: false, opaqueBackdrop: true);
+                if (view.Picture(@"ui\GameOver\di.tga", new Rect(272, 0, 256, 600)) == null)
+                    view.Text("Game over", "游戏结束", new Rect(300, 240, 200, 50), 32, NativeLight)
+                        .alignment = TextAlignmentOptions.Center;
+                NativeComplete(NativeButton("返回标题", new Rect(300, 540, 200, 40), Title));
             }, waitForScript: false);
         }
 

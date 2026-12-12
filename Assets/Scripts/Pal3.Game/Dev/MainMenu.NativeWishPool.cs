@@ -45,10 +45,13 @@ namespace Pal3.Game.Dev
                     fadeDuration = .08f,
                 };
                 var text = button.GetComponentInChildren<TextMeshProUGUI>();
+                text.enableAutoSizing = false;
                 text.fontSize = 20;
-                // Native rows are as tall as the bitmap font. TMP's line metrics
-                // are taller, so allow glyphs to render without truncating the row.
-                text.overflowMode = TextOverflowModes.Overflow;
+                // Keep the native 20-pixel row pitch and glyph baseline, while
+                // giving TMP enough room for line leading above and below the ink.
+                text.rectTransform.sizeDelta += new Vector2(0, 8);
+                text.rectTransform.anchoredPosition += new Vector2(0, 4);
+                text.overflowMode = TextOverflowModes.Truncate;
                 text.textWrappingMode = TextWrappingModes.NoWrap;
                 text.color = new Color32(250, 250, 255, 255);
                 text.alignment = TextAlignmentOptions.MidlineLeft;

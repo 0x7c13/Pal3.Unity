@@ -70,6 +70,13 @@ namespace Pal3.Game.Dev
             {
                 ResetNativeTradeScrollState();
                 _nativeServicePage = page;
+                // Own music for the whole service, not individual buy/sell/checkout pages.
+                if (page is NativeMenuPage.Trade or NativeMenuPage.Pawnshop)
+                {
+                    IDisposable music = TryGetNativeService<Audio.AudioManager>()?.BeginTradeMusic();
+                    if (music != null)
+                        _serviceClosed += music.Dispose;
+                }
                 render();
                 // Gameplay interaction and UI submit share the gamepad confirm button.
                 GameObject selection = _eventSystem.currentSelectedGameObject;

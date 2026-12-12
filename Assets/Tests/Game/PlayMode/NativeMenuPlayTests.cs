@@ -745,7 +745,7 @@ namespace Pal3.Game.Tests
             Assert.That(notes.gameObject.activeInHierarchy, Is.True);
             Assert.That(notes.GetComponentInParent<Canvas>().sortingOrder, Is.GreaterThan(canvas.sortingOrder));
             Capture(View(), "Settings-input");
-            yield return Activate(ButtonFor("返回"), "pad");
+            yield return Activate(ButtonFor("关闭设置"), "pad");
             Assert.That(View().Title, Is.Not.EqualTo("游戏设置"));
             menu.HideMenu();
         }
@@ -1386,6 +1386,7 @@ namespace Pal3.Game.Tests
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
                 nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
+                nameof(TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands),
                 nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
                 nameof(VideoMusicNewCueNoneAndResetSupersedeTheOldMovieSnapshot),
                 nameof(VideoReentrancyOldExitCannotRetireTheSecondMovieOrConsumeItsMusicSnapshot),

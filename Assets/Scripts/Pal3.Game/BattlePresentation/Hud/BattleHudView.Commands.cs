@@ -141,7 +141,7 @@ namespace Pal3.BattleEditor
                 if (repaint)
                 {
                     GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
-                    GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.35f, .37f, .35f));
+                    GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.22f, .26f, .24f));
                     int firstVisible = Math.Max(0, Mathf.FloorToInt(_listScroll.y / rowHeight));
                     int lastVisibleExclusive = Math.Min(abilities.Count, Mathf.CeilToInt((_listScroll.y + list.height) / rowHeight));
                     int drawnRows = 0;
