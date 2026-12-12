@@ -19,6 +19,51 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator AppraisalModelsRenderAtDisplayResolutionAcrossZoomAndResize()
+        {
+            yield return BootAndEnter();
+            using var scope = new Pal3MiniGameSoundScope();
+            MiniGameScreen screen = Pal3MiniGameSoundsOpen(false, 913);
+            yield return Pal3MiniGameSoundsReady(screen);
+            AppraisalPresentation view = AppraisalNativeView(screen);
+            Action restore = SetRenderSize(new Vector2Int(1920, 1080));
+            try
+            {
+                yield return AppraisalNativeUiReady();
+                yield return Pal3MiniGameSoundsFrame(screen);
+                Texture overview = view.ModelsImage.texture;
+                Assert.That(new Vector2Int(overview.width, overview.height), Is.EqualTo(new Vector2Int(1440, 1080)));
+                view.StudyTargets[0].onClick.Invoke();
+                yield return Pal3MiniGameSoundsFrame(screen);
+                Assert.That(view.ModelsImage.texture, Is.SameAs(overview), "Zoom crops the full-resolution projection.");
+                Action restoreHd = SetRenderSize(new Vector2Int(3840, 2160));
+                try
+                {
+                    yield return AppraisalNativeUiReady();
+                    yield return Pal3MiniGameSoundsFrame(screen);
+                    Texture focused = view.ModelsImage.texture;
+                    Assert.That(new Vector2Int(focused.width, focused.height), Is.EqualTo(new Vector2Int(2880, 2160)));
+                    AppraisalNativeButton(screen, "Begin appraisal").onClick.Invoke();
+                    yield return Pal3MiniGameSoundsFrame(screen);
+                    Assert.That(view.ModelsImage.texture, Is.SameAs(focused));
+                    AppraisalNativeButton(screen, "Magnifier 0").onClick.Invoke();
+                    view.ComparisonTargets[0].onClick.Invoke();
+                    yield return Pal3MiniGameSoundsFrame(screen);
+                    Assert.That(AppraisalNativeSession(screen).State.Mode, Is.EqualTo(AppraisalMode.Magnified));
+                    Assert.That(view.ModelsImage.texture, Is.SameAs(focused));
+                }
+                finally
+                {
+                    restoreHd();
+                }
+            }
+            finally
+            {
+                restore();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator AppraisalZoomGiantGeometryCanZoomOutBeyondTwoAndStopsAtItsDerivedLimit()
         {
             yield return BootAndEnter();
@@ -190,7 +235,9 @@ namespace Pal3.Game.Tests
                     if (pixels[y * texture.width + x].a > 16)
                     {
                         opaque++;
-                        if (!aperture.Contains(new Vector2(x, texture.height - 1 - y)))
+                        var logicalPixel = new Vector2((x + .5f) * 800 / texture.width,
+                            (texture.height - y - .5f) * 600 / texture.height);
+                        if (!aperture.Contains(logicalPixel))
                             outside++;
                     }
             Assert.That(outside, Is.Zero, "Actual model pixels escaped the exhibit aperture.");

@@ -103,6 +103,18 @@ namespace Pal3.Game.MiniGames
             get;
         }
 
+        internal Vector2Int ModelTargetSize
+        {
+            get
+            {
+                // Zoom crops the full projection via UVs. Size it from the fitted canvas,
+                // since the visible image covers only part of it when inspecting an item.
+                Vector2 size = _root.rect.size;
+                float scale = Mathf.Clamp(_root.lossyScale.x, 1f, SystemInfo.maxTextureSize / size.x);
+                return Vector2Int.RoundToInt(size * scale);
+            }
+        }
+
         internal Button[] StudyTargets { get; } = new Button[5];
 
         internal Button[] ComparisonTargets { get; } = new Button[2];
