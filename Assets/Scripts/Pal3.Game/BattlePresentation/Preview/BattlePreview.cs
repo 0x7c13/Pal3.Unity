@@ -21,7 +21,7 @@ namespace Pal3.BattleEditor
     using ResourceBrowser;
     using UnityEngine;
 
-    // Editor-only choreography. It samples geometry and never dispatches gameplay callbacks.
+    // Shared by runtime battles and the editor. Sampling geometry never dispatches gameplay callbacks.
     public sealed partial class BattlePreview : IDisposable
     {
         private sealed class ActorView
@@ -41,6 +41,8 @@ namespace Pal3.BattleEditor
             public Quaternion Rotation;
             public float Duration;
             public bool Loop = true;
+            public BattlePoseHistory Frames;
+            public bool CastsBlobShadow;
         }
 
         private readonly List<string> _musicDiagnostics = new();
@@ -248,7 +250,7 @@ namespace Pal3.BattleEditor
             Effects.StageAdvanced += Camera.Advance;
             Effects.StageAdvanced += Trail.Advance;
             if (catalog != null)
-                Effects.StageAdvanced += (_, _) => ApplyBattle(combat, catalog);
+                Effects.StageAdvanced += (_, _) => ApplyBattleState(combat, catalog, deferGeometry: _interpolate);
             if (!_scenario.Camera.Override)
                 Camera.StartList(_scenario.Encounter == BattleEncounter.EnemyAmbush && _scenario.MotionBlur ? 20 : 0);
         }
@@ -310,6 +312,7 @@ namespace Pal3.BattleEditor
                 weaponTexture = item.ModelName + item.ImageId + ".tga";
                 weapon = ReadWeaponModel(weaponPath);
             }
+            actor.Frames = default;
             actor.Renderer = View.SetVertexModel(actor.Object, path, model, weaponPath, weapon, preserveWeaponPresentation: true, weaponTexture: weaponTexture);
             // Retired bodies can remain alive until the current physics frame ends.
             // Only the newly committed geometry owns this action's renderers.
@@ -430,14 +433,23 @@ namespace Pal3.BattleEditor
             SampleShadows();
         }
 
-        public void ApplyBattle(BattleSession combat, BattleAnimationCatalog catalog)
+        public void ApplyBattle(BattleSession combat, BattleAnimationCatalog catalog) =>
+            ApplyBattleState(combat, catalog, deferGeometry: false);
+
+        private void ApplyBattleState(BattleSession combat, BattleAnimationCatalog catalog, bool deferGeometry)
         {
             Audio.SetTime(combat.Tick * BattleSession.StepSeconds);
             Time = (float)(combat.Tick * BattleSession.StepSeconds);
             SetBladeFrameTime(combat.Tick * BattleSession.StepSeconds);
             Trail.Suspended = combat.IsModalPresentation;
             if (_environmentScene != combat.ActiveScene)
+            {
+                ResetFrames();
                 LoadEnvironment(combat.ActiveScene);
+            }
+            _appliedTick = combat.Tick;
+            _appliedVersion = combat.StateVersion;
+            CaptureCamera(combat.Tick);
             IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
             foreach (BattleActorSnapshot state in actors)
             {
@@ -452,6 +464,7 @@ namespace Pal3.BattleEditor
                 actor.Visible = clip != null && !state.Escaped && combat.CoAttackActorVisible(state.Id);
                 if (clip == null)
                 {
+                    actor.Frames = default;
                     foreach (Renderer renderer in actor.Renderers)
                         renderer.enabled = false;
 #if PAL3
@@ -485,11 +498,22 @@ namespace Pal3.BattleEditor
                 }
                 if (state.Pose == BattlePose.Dead && (actor.Actor.Vitals[0] == 0 || combat.Status != BattleSessionStatus.Running))
                     local = actor.Duration;
-                actor.Renderer.SampleAnimation(loop && actor.Duration > 0 ? local % actor.Duration : Mathf.Clamp(local, 0, actor.Duration));
+                local = loop && actor.Duration > 0 ? local % actor.Duration : Mathf.Clamp(local, 0, actor.Duration);
+                if (_interpolate)
+                {
+                    bool teleport = state.Movement?.Plan.Kind == BattleMovementKind.Teleport;
+                    int animationTick = state.NativeAnimationClip != null ? state.NativeAnimationTick :
+                        effectActor?.Clip != null ? effectActor.AnimationTick : state.PoseTick;
+                    CaptureBody(actor, combat.Tick, local, animationTick, teleport);
+                }
+                if (deferGeometry)
+                    actor.Renderer.SampleBattleAttachments(local);
+                else
+                    actor.Renderer.SampleAnimation(local);
                 actor.Renderer.SampleWeaponBlades(state.NativePresentationTick * BattleSession.StepSeconds,
                     state.NativePlaybackRate, state.WeaponTrailSeconds);
             }
-            ApplyShadows(combat, actors);
+            ApplyShadows(combat, actors, deferGeometry);
             ApplyThrownWeapons(combat, actors);
             ApplyCorpses(combat, actors);
             ApplyNumbers(combat);

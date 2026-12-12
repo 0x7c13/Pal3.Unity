@@ -62,6 +62,9 @@ namespace Pal3.Game.Settings
             _ => "普通缩放",
         };
 
+        internal static bool HasNativePresets(UpscalingMethod method) => method is
+            UpscalingMethod.DLSS or UpscalingMethod.FSR2 or UpscalingMethod.FSR3 or UpscalingMethod.FSR4;
+
         public static bool IsTemporal(UpscalingMethod method) => method is UpscalingMethod.MetalFXTemporal or
             UpscalingMethod.STP or UpscalingMethod.DLSS or UpscalingMethod.FSR2 or UpscalingMethod.FSR3 or UpscalingMethod.FSR4;
 
@@ -74,8 +77,17 @@ namespace Pal3.Game.Settings
                 UpscalingQuality.Quality => 2f / 3f,
                 UpscalingQuality.Balanced => 1f / 1.7f,
                 UpscalingQuality.Performance => .5f,
-                _ => float.IsFinite(custom) && custom is > 0 and <= 1 ? custom : .75f,
+                _ => CustomScale(custom),
             };
+
+        internal static float CustomScale(float scale)
+        {
+            if (!float.IsFinite(scale) || scale is <= 0 or > 1)
+                return .75f;
+
+            // Match URP's kRenderScaleThreshold before choosing a DLSS profile.
+            return 1f - scale < .05f ? 1f : scale;
+        }
 
         public static UpscalingMethod Resolve(UpscalingMethod requested, IReadOnlyCollection<UpscalingMethod> available,
             UpscalingPlatform platform = UpscalingPlatform.Desktop)
@@ -94,7 +106,9 @@ namespace Pal3.Game.Settings
                 return requested;
             UpscalingMethod[] priority = platform switch
             {
-                UpscalingPlatform.AppleMobile => new[] { UpscalingMethod.MetalFXTemporal, UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.FSR1 },
+                // Full-resolution temporal reconstruction can consume an entire 120 Hz frame on iOS.
+                // Keep it available by explicit choice, and keep automatic selection stable across resizes.
+                UpscalingPlatform.AppleMobile => new[] { UpscalingMethod.MetalFXSpatial },
                 UpscalingPlatform.OtherMobile => new[] { UpscalingMethod.STP, UpscalingMethod.FSR1 },
                 _ => new[] { UpscalingMethod.DLSS, UpscalingMethod.FSR4, UpscalingMethod.FSR3, UpscalingMethod.FSR2, UpscalingMethod.FSR1, UpscalingMethod.STP },
             };

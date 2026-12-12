@@ -619,8 +619,20 @@ namespace Pal3.Game.Rendering.Renderer
                 throw new InvalidOperationException("Animation model not initialized");
             if (!float.IsFinite(seconds))
                 throw new ArgumentOutOfRangeException(nameof(seconds));
-            uint tick = Mathf.Clamp(seconds, 0, (float)_totalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond).SecondsToGameBoxTick();
-            SampleGeometry(tick, _totalGameBoxTicks);
+            SampleGeometry(AnimationTick(seconds), _totalGameBoxTicks);
+        }
+
+        private uint AnimationTick(float seconds) =>
+            Mathf.Clamp(seconds, 0, (float)_totalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond).SecondsToGameBoxTick();
+
+        // PAL3A samples attachments on the fixed battle clock. Defer the more
+        // expensive vertex/normal upload until the interpolated frame is shown.
+        internal void SampleBattleAttachments(float seconds)
+        {
+            if (UseRenderBladeClock || _tagNodePolFile == null)
+                return;
+            _hasSampledGeometry = false;
+            SampleTagNodes(AnimationTick(seconds), _totalGameBoxTicks);
         }
 
         private static void FillNativeNormals(Mv3Mesh mesh, Vector3[] destination, int current, int next, float influence)
@@ -684,7 +696,15 @@ namespace Pal3.Game.Rendering.Renderer
                 meshComponent.Mesh.RecalculateBounds();
             }
 
-            // Animates the tag nodes
+            SampleTagNodes(tick, endTick);
+            _lastGeometryTick = tick;
+            _lastGeometryEndTick = endTick;
+            _lastGeometryLighting = lighting;
+            _hasSampledGeometry = true;
+        }
+
+        private void SampleTagNodes(uint tick, uint endTick)
+        {
             if (_tagNodePolFile != null)
             {
                 for (int i = 0; i < _tagNodesInfo.Length; i++)
@@ -712,10 +732,6 @@ namespace Pal3.Game.Rendering.Renderer
                     _tagNodes[i].Transform.SetLocalPositionAndRotation(position, rotation);
                 }
             }
-            _lastGeometryTick = tick;
-            _lastGeometryEndTick = endTick;
-            _lastGeometryLighting = lighting;
-            _hasSampledGeometry = true;
         }
 
         public bool IsVisibleToCamera()

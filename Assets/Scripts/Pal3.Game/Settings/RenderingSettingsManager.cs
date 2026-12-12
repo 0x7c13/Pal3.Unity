@@ -63,7 +63,7 @@ namespace Pal3.Game.Settings
                 _pipeline.upscalerOptions[i] = clone;
             }
             // A backend compiled only on the target platform may have no serialized
-            // options from the authoring platform. Give it the same scale ownership.
+            // options from the authoring platform. Keep a runtime copy for preset changes.
             foreach (var registration in UpscalerRegistry.s_RegisteredUpscalers.Values)
             {
                 if (registration.OptionsType == null || _pipeline.upscalerOptions.Exists(option => option != null && option.GetType() == registration.OptionsType))
@@ -82,15 +82,9 @@ namespace Pal3.Game.Settings
             _mainDisplayWidth = Display.main.systemWidth;
             _mainDisplayHeight = Display.main.systemHeight;
 
-            ApplyCurrentSettings(_gameSettings);
+            ApplyFrameRateLimit();
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
-        }
-
-        private void ApplyCurrentSettings(GameSettings settings)
-        {
-            ApplyFrameRateLimit();
-            ApplyResolutionScale(settings.ResolutionScale);
         }
 
         private void ApplyShadowAtlasBudget()
@@ -162,13 +156,7 @@ namespace Pal3.Game.Settings
         private void OnResolutionChanged()
         {
             _display.Invalidate();
-            ApplyResolutionScale(_gameSettings.ResolutionScale);
-        }
-
-        private void ApplyResolutionScale(float scale)
-        {
-            // Scale the 3D scene, retaining native resolution for the overlay UI.
-            Upscaling.Invalidate();
+            Upscaling.OnDisplayResized();
         }
 
         public void Execute(GameStateChangedNotification command) => Upscaling.ResetHistory();
@@ -188,9 +176,9 @@ namespace Pal3.Game.Settings
                 // Explicit preferences apply immediately; focus/pause gating only suspends periodic refreshes.
                 ApplyFrameRateLimit();
             }
-            else if (command.SettingName == nameof(_gameSettings.ResolutionScale))
+            else if (command.SettingName == nameof(_gameSettings.ResolutionScale) && _gameSettings.UpscalingQuality == UpscalingQuality.Custom)
             {
-                ApplyResolutionScale(_gameSettings.ResolutionScale);
+                Upscaling.Invalidate();
             }
         }
     }

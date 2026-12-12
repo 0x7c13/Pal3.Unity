@@ -111,6 +111,70 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator BattleSamplesMotionAndCameraBetweenSimulationSteps()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var manager = Get<BattleManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var states = Get<GameStateManager>();
+            bool previousBattles = settings.IsTurnBasedCombatEnabled;
+            bool previousAutomatic = settings.IsAutomaticCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var session = manager.Session;
+                session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, false);
+                session.SetAutomatic(global::Pal3.Battle.BattleSide.Enemy, false);
+                var preview = (BattlePreview)Field(manager, "_view");
+                Assert.That(preview.View.LimitToDisplayRefreshRate, Is.False);
+                preview.Camera.StopList();
+                preview.Camera.SetQuake(20, 3, .1f);
+                // Start between steps so float rounding at a boundary cannot shift the first tick.
+                manager.Update(.125f);
+                var actors = (IDictionary)Field(preview, "_actors");
+                string id = session.Actors.First(actor => actor.AliveFlag && actor.NativeAnimationClip != null).Id;
+                long start = session.Tick;
+                uint Pose() => (uint)Field(Field(actors[id], "Renderer"), "_lastGeometryTick");
+                uint previousPose = Pose();
+                preview.View.GetCamera(out Vector3 previousCamera, out _, out _);
+                foreach (int fps in new[] { 60, 120 })
+                {
+                    int poses = 0, cameras = 0;
+                    for (int frame = 0; frame < fps; frame++)
+                    {
+                        manager.Update(1f / fps);
+                        uint pose = Pose();
+                        preview.View.GetCamera(out Vector3 camera, out _, out _);
+                        if (pose != previousPose)
+                            poses++;
+                        if (camera != previousCamera)
+                            cameras++;
+                        previousPose = pose;
+                        previousCamera = camera;
+                    }
+                    Debug.Log($"[BattleMotionQA] {fps} Hz: {poses} body changes, {cameras} camera changes, {session.Tick - start} steps");
+                    Assert.That(session.Tick - start, Is.EqualTo(50));
+                    Assert.That(poses, Is.GreaterThanOrEqualTo(fps - 3));
+                    Assert.That(cameras, Is.GreaterThanOrEqualTo(fps - 3));
+                    start = session.Tick;
+                }
+            }
+            finally
+            {
+                if (coordinator.HasActiveBattle)
+                    Call(coordinator, "CancelActiveBattle", true, false);
+                states.TryGoToState(GameState.Gameplay);
+                settings.IsTurnBasedCombatEnabled = previousBattles;
+                settings.IsAutomaticCombatEnabled = previousAutomatic;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator BattleUpscalingRendersOffscreenWithAndWithoutOriginalTrail()
         {
             yield return BootAndEnter();
@@ -180,6 +244,92 @@ namespace Pal3.Game.Tests
                 settings.AntiAliasing = previousSamples;
                 settings.IsTurnBasedCombatEnabled = previousBattles;
                 settings.IsAutomaticCombatEnabled = previousAutomatic;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator UpscalingPresetTransitionsUseActualCameraSizesAndPreserveFallbackChoice()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var upscaling = Get<RenderingSettingsManager>().Upscaling;
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            var previousMethod = settings.Upscaling;
+            var previousQuality = settings.UpscalingQuality;
+            float previousScale = settings.ResolutionScale;
+            var target = new RenderTexture(1280, 720, 24);
+            try
+            {
+                camera.targetTexture = target;
+                foreach (var method in UpscalingPolicy.Methods)
+                {
+                    if (method is UpscalingMethod.Automatic or UpscalingMethod.Native ||
+                        !string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
+                        continue;
+                    settings.Upscaling = method;
+                    settings.ResolutionScale = .5f;
+                    foreach (var quality in new[] { UpscalingQuality.Quality, UpscalingQuality.Balanced,
+                        UpscalingQuality.Performance, UpscalingQuality.Custom, UpscalingQuality.Performance })
+                    {
+                        settings.UpscalingQuality = quality;
+                        yield return null;
+                        yield return null;
+                        Assert.That(upscaling.EffectiveMethod, Is.EqualTo(method));
+                        var asset = UniversalRenderPipeline.asset;
+                        var options = asset.upscalerOptions.Find(o => o != null && o.upscalerId == UpscalingPolicy.Id(method));
+                        bool nativePreset = UpscalingPolicy.HasNativePresets(method) && quality != UpscalingQuality.Custom;
+                        if (options != null)
+                            Assert.That(options.resolutionMode == UnityEngine.Rendering.UpscalerResolutionMode.QualityMode, Is.EqualTo(nativePreset));
+                        if (method is UpscalingMethod.DLSS or UpscalingMethod.FSR4 or UpscalingMethod.FSR1 or UpscalingMethod.Basic)
+                            Assert.That(asset.supportsCameraOpaqueTexture, Is.False);
+                        int width = (int)Field(upscaling, "_inputWidth");
+                        int height = (int)Field(upscaling, "_inputHeight");
+                        float scale = UpscalingPolicy.Scale(method, quality, .5f);
+                        Debug.Log($"[PresetQA] {method} {quality} {upscaling.Status()} opaque={asset.supportsCameraOpaqueTexture}");
+                        // SDK presets can differ from the generic ratio, e.g. DLSS Balanced
+                        // uses 58% on RTX 4090, while FSR Balanced uses 1/1.7.
+                        if (nativePreset)
+                        {
+                            Assert.That(options, Is.Not.Null);
+                            var registration = UnityEngine.Rendering.UpscalerRegistry.s_RegisteredUpscalers[UpscalingPolicy.Id(method)];
+                            var backend = (UnityEngine.Rendering.IUpscaler)System.Activator.CreateInstance(registration.UpscalerType);
+                            var info = backend.GetResolutionInfo(new Vector2Int(1280, 720), options);
+                            Assert.That(info.constraint, Is.EqualTo(UnityEngine.Rendering.UpscalerResolutionConstraint.Fixed));
+                            Assert.That(new Vector2Int(width, height), Is.EqualTo(info.qualityModeResolution));
+                            Assert.That(width / 1280f, Is.EqualTo(scale).Within(.02f), method + " " + quality);
+                        }
+                        else
+                        {
+                            Assert.That(width, Is.EqualTo(1280 * scale).Within(2), method + " " + quality);
+                            Assert.That(height, Is.EqualTo(720 * scale).Within(2), method + " " + quality);
+                        }
+                    }
+                }
+
+                // A stale capability probe can outlive the pipeline's registration.
+                if (!UnityEngine.Rendering.UpscalerRegistry.s_RegisteredUpscalers.ContainsKey(UpscalingPolicy.Id(UpscalingMethod.DLSS)))
+                {
+                    var available = (System.Collections.Generic.List<UpscalingMethod>)Field(upscaling, "_available");
+                    var fallback = UpscalingPolicy.Resolve(UpscalingMethod.Automatic, available);
+                    available.Add(UpscalingMethod.DLSS);
+                    settings.Upscaling = UpscalingMethod.DLSS;
+                    yield return null;
+                    yield return null;
+                    Assert.That(upscaling.EffectiveMethod, Is.EqualTo(fallback));
+                    Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.DLSS));
+                    Assert.That(available.Contains(UpscalingMethod.DLSS), Is.False);
+                    Assert.That(upscaling.UnavailableReason(UpscalingMethod.DLSS), Is.Not.Empty);
+                    Assert.That(upscaling.Status(), Does.Contain("已回退"));
+                }
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                UnityEngine.Object.Destroy(target);
+                settings.Upscaling = previousMethod;
+                settings.UpscalingQuality = previousQuality;
+                settings.ResolutionScale = previousScale;
             }
         }
 

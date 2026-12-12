@@ -88,6 +88,11 @@ namespace Pal3.Battle
             get; private set;
         }
 
+        // The renderer can interpolate completed steps without advancing gameplay or consuming events.
+        public double PresentationFraction => Math.Clamp(_remainder / StepSeconds, 0d, 1d);
+
+        public long StateVersion => _stateVersion;
+
         public long SimulationTick
         {
             get; private set;
@@ -867,17 +872,19 @@ namespace Pal3.Battle
             }
             else if (run?.Casting == true)
                 local = run.CastingPoseTick;
+            BattleBodyAnimationBinding binding = GetBodyBinding(actor);
             return new BattleActorSnapshot
             {
                 Id = actor.Initial.InstanceId,
                 ActorId = actor.Initial.ActorId,
                 NativeIndex = NativeActorIndex(actor),
-                NativeAnimationClip = GetBodyBinding(actor).CurrentAnimation?.Clip,
+                NativeAnimationClip = binding.CurrentAnimation?.Clip,
                 NativePresentationTick = actor.PresentationTick,
                 NativePlaybackRate = _bodyPassRates.GetValueOrDefault(actor.Initial.InstanceId, 1f),
                 WeaponTrailSeconds = CurrentBladeSeconds(actor.Initial.InstanceId),
-                NativeAnimationHalfDepth = GetBodyBinding(actor).CurrentAnimation?.HalfDepth,
-                NativeAnimationSeconds = GetBodyBinding(actor).CurrentAnimationTimeSeconds,
+                NativeAnimationHalfDepth = binding.CurrentAnimation?.HalfDepth,
+                NativeAnimationTick = binding.LocalTick,
+                NativeAnimationSeconds = binding.CurrentAnimationTimeSeconds,
                 MagicSword = CaptureMagicSword(actor),
                 Side = actor.Initial.Side,
                 Slot = actor.Slot,

@@ -226,6 +226,12 @@ namespace Pal3.Battle
             get; private set;
         }
 
+        // The task index can change one step before the new shot actually starts.
+        public long ShotVersion
+        {
+            get; private set;
+        }
+
         public bool IsRunning => CurrentList >= 0;
 
         public int CurrentList { get; private set; } = -1;
@@ -263,6 +269,7 @@ namespace Pal3.Battle
 
         public void SetPose(BattleCameraPose pose, float fieldOfView = 50)
         {
+            ShotVersion++;
             Pose = _current = pose;
             FieldOfView = fieldOfView;
         }
@@ -365,6 +372,10 @@ namespace Pal3.Battle
             BattleCameraTask task = runtime.Definition;
             if (!Has(task, BattleCameraFlags.StartCamera))
                 runtime.Start = Pose;
+            // A continuous task inherits the outgoing pose. Explicit starts
+            // and instantaneous transitions can cut to a different view.
+            if (Has(task, BattleCameraFlags.StartCamera) || runtime.Expected <= 0)
+                ShotVersion++;
             _start = runtime.Start;
             if (Has(task, BattleCameraFlags.CounterYaw))
             {

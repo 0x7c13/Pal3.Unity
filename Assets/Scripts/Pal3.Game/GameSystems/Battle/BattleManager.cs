@@ -123,6 +123,7 @@ namespace Pal3.Game.GameSystems.Battle
             try
             {
                 view.View.ApplyRuntimeSettings(_settings);
+                view.EnableFrameInterpolation();
 #if PAL3A
                 _titleBinding = _titles?.PrepareBattle((item, count) => _titleInventory.TryAdd(item, count));
                 Action<BattleModel.BattleSession, BattleModel.BattleProgressSignal> progress =
@@ -344,12 +345,15 @@ namespace Pal3.Game.GameSystems.Battle
                         ApplyResultPresentation(animate: true);
                     }
                     if (!_results.Completed)
+                    {
+                        _view.PresentFrame(_resultTime / BattleModel.BattleSession.StepSeconds);
                         return;
+                    }
                 }
                 else
                 {
                     Session.Advance(Math.Min(deltaTime, 0.25));
-                    _view.ApplyBattle(Session, _animations);
+                    _view.PresentBattle(Session, _animations);
                     if (Session.Status == BattleModel.BattleSessionStatus.Running)
                         return;
                     if (Session.Status == BattleModel.BattleSessionStatus.Completed)
