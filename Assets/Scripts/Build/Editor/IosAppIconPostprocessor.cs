@@ -1,4 +1,4 @@
-#if UNITY_IOS
+#if UNITY_EDITOR && (UNITY_EDITOR_OSX || UNITY_IOS)
 
 namespace Build.Editor
 {
