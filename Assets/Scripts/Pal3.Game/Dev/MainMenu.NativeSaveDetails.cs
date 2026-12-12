@@ -814,6 +814,10 @@ namespace Pal3.Game.Dev
                 NativeLight,
                 parent);
             locationText.alignment = TextAlignmentOptions.MidlineLeft;
+            locationText.textWrappingMode = TextWrappingModes.NoWrap;
+            locationText.enableAutoSizing = true;
+            locationText.fontSizeMin = 14f;
+            locationText.fontSizeMax = 16f;
             locationText.overflowMode = TextOverflowModes.Truncate;
 
             TextMeshProUGUI moneyText = _nativeView.Text(

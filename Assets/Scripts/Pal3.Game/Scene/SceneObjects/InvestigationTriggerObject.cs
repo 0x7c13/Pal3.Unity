@@ -16,6 +16,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Coroutine;
+    using Engine.Extensions;
 
     using Color = Core.Primitives.Color;
 
@@ -40,6 +41,20 @@ namespace Pal3.Game.Scene.SceneObjects
             }
             return sceneObjectGameEntity;
         }
+
+#if PAL3
+        public override UnityEngine.Bounds GetRendererBounds()
+        {
+            // Xuejian's bed has no mesh. Its origin is across the room from
+            // the world-space investigation box used by Q05 script 1405.
+            if (!SceneInfo.Is("q05", "n09") || ObjectInfo.Id != 3)
+                return base.GetRendererBounds();
+
+            var bounds = new UnityEngine.Bounds(ObjectInfo.GameBoxBoundsMin.ToUnityPosition(), UnityEngine.Vector3.zero);
+            bounds.Encapsulate(ObjectInfo.GameBoxBoundsMax.ToUnityPosition());
+            return bounds;
+        }
+#endif
 
         public override bool IsDirectlyInteractable(float distance)
         {

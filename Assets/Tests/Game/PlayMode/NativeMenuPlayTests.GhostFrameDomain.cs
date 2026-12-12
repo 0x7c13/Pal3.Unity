@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Actor.Controllers;
     using Camera;
     using Command;
+    using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -253,13 +254,13 @@ namespace Pal3.Game.Tests
             public void Dispose() => _team.RestoreFormation(_before);
         }
 
-        private sealed class GhostFrameDomainNotes : IDisposable, ICommandExecutor<UIDisplayNoteCommand>
+        private sealed class GhostFrameDomainNotes : IDisposable, ICommandExecutor<UIDisplayHeadMessageCommand>
         {
             internal readonly List<string> Values = new();
 
             internal GhostFrameDomainNotes() => CommandExecutorRegistry<ICommand>.Instance.Register(this);
 
-            public void Execute(UIDisplayNoteCommand command) => Values.Add(command.Note);
+            public void Execute(UIDisplayHeadMessageCommand command) => Values.Add(command.Text);
 
             public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }

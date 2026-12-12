@@ -20,6 +20,7 @@ namespace Pal3.Game.Tests
     using Dev;
 #if PAL3
     using GamePlay;
+    using GameSystems.Dialogue;
 #endif
     using GameSystems.Battle;
     using GameSystems.Inventory;
@@ -432,6 +433,94 @@ namespace Pal3.Game.Tests
 #endif
 
 #if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator XueJianBedUsesOriginalRestScriptFromTheBedside()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q05", "n09");
+            var progress = Get<PlayerProgressManager>();
+            var scripts = Get<ScriptManager>();
+            var dialogue = Get<DialogueManager>();
+            progress.Execute(new ActorSetAttributeValueCommand(0, 0, 1));
+            progress.Execute(new ActorSetAttributeValueCommand(0, 2, 1));
+            int qi = progress.GetCurrentAttributes(0)[1];
+            var bed = scene.GetSceneObject(3);
+            Assert.That(bed.ObjectInfo.ScriptId, Is.EqualTo(1405));
+            Assert.That(bed.IsDirectlyInteractable(Mathf.Sqrt(bed.GetRendererBounds().SqrDistance(
+                bed.GetGameEntity().Transform.Position))), Is.False, "The misplaced origin is not the bed.");
+            var running = (List<PalScriptRunner>)Field(scripts, "_runningScripts");
+
+            // The stool next to the flower table used to activate the bed across the room.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 12, 23));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 6));
+            yield return null;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            for (int i = 0; i < 30; i++)
+            {
+                yield return null;
+                Assert.That(running.Any(r => r.ScriptId == 1405), Is.False, "Rest started at the table.");
+            }
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 22, 12));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 4));
+            yield return null;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            for (int i = 0; i < 30 && !running.Any(r => r.ScriptId == 1405); i++)
+                yield return null;
+            Assert.That(running.Any(r => r.ScriptId == 1405), Is.True);
+            for (int i = 0; i < 1800 && running.Any(r => r.ScriptId == 1405); i++)
+            {
+                Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                yield return null;
+            }
+            Assert.That(running.Any(r => r.ScriptId == 1405), Is.False);
+            int[] max = progress.GetMaximumAttributes(0);
+            int[] cur = progress.GetCurrentAttributes(0);
+            Assert.That(cur[0], Is.EqualTo(max[0]));
+            Assert.That(cur[2], Is.EqualTo(max[2]));
+            Assert.That(cur[1], Is.EqualTo(qi));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LongMazeLocationKeepsTheBackupMarkerOnOneLine()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new ToggleMainMenuRequest());
+            yield return null;
+            var card = SaveManager.BuildSlotCardData(7, new SaveSlotStore.SlotRevision("primary", "backup"),
+                new GameSaveSnapshot { City = "M19", Scene = "4" }, DateTime.Today,
+                recoveredBackup: true, defaultLevelResolver: _ => 1);
+            Button row = View().Rect("Test save row", new Rect(0, 0, 609, 92)).gameObject.AddComponent<Button>();
+            Call(Get<MainMenu>(), "PopulateNativeSaveRow", row, MainMenu.NativeSaveMode.Load, card, true);
+            var label = row.GetComponentsInChildren<TextMeshProUGUI>().Single(text => text.name == "Location");
+            Canvas.ForceUpdateCanvases();
+            label.ForceMeshUpdate();
+            Assert.That(label.text, Is.EqualTo("灵山仙人洞水幕厅 [备份]"));
+            Assert.That(label.textInfo.lineCount, Is.EqualTo(1));
+            Assert.That(label.isTextTruncated || label.isTextOverflowing, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FormationPortraitUsesTheFramedInventoryLayout()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new ToggleMainMenuRequest());
+            yield return null;
+            Get<MainMenu>().ShowNativeFormation(PlayerActorId.JingTian);
+            yield return null;
+            CaptureLayoutScreenshot(View(), "formation-portrait");
+            Image[] pictures = View().Content.GetComponentsInChildren<Image>();
+            var frame = pictures.Single(image => image.name == "HeadBk");
+            Assert.That(pictures.Any(image => image.name == "jt_name"), Is.True);
+            var face = pictures.Single(image => image.name.StartsWith("RoleHead", StringComparison.Ordinal));
+            Assert.That(face.rectTransform.anchoredPosition - frame.rectTransform.anchoredPosition,
+                Is.EqualTo(new Vector2(25, -10)));
+            Assert.That(frame.rectTransform.sizeDelta, Is.EqualTo(new Vector2(115, 100)));
+            Assert.That(face.rectTransform.sizeDelta, Is.EqualTo(new Vector2(65, 86)));
+            Assert.That(frame.transform.GetSiblingIndex(), Is.LessThan(face.transform.GetSiblingIndex()));
+            Assert.That(face.raycastTarget || frame.raycastTarget, Is.False);
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SailingFormationBlocksLeaderChangeWhilePreservingReorderingAndOrdinaryMazeLeaderChange()
         {

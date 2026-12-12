@@ -19,6 +19,9 @@ namespace Pal3.Game.GameSystems.Team
     using Core.Utilities;
     using Engine.Core.Abstraction;
     using Engine.Logging;
+#if PAL3
+    using Engine.Services;
+#endif
     using GamePlay;
     using GameSystems.Battle;
     using Scene;
@@ -459,13 +462,16 @@ namespace Pal3.Game.GameSystems.Team
                     _formation.Remove(actor);
             }
 
-#if PAL3A
+#if PAL3
+            // PlayerMgr::PushMsg drops messages during a fade-out, even for scripted party changes.
+            if (ServiceLocator.GetExisting<Camera.CameraManager>()?.IsScreenFadedOut == true)
+                return;
+#endif
             if (notify)
             {
                 string name = _resources.GetCombatActorInfos()[ActorConstants.MainActorCombatActorIdMap[actor]].Name;
                 Pal3.Instance.Execute(new UIDisplayHeadMessageCommand($"{name}{(inTeam ? "加入" : "离开")}队伍"));
             }
-#endif
         }
 
 #if PAL3A
