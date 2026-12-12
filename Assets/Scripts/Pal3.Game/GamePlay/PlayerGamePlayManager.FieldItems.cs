@@ -34,12 +34,18 @@ namespace Pal3.Game.GamePlay
         private const float MonsterCloseDetection = 120f;
         private const float MonsterEvasionLookahead = 144f;
         private const float MonsterPursuitReplanInterval = 0.25f;
+#if PAL3
+        private const float NativeMonsterPursuitMaxStep = 18f;
+#endif
 
         private sealed class MonsterPursuit
         {
             internal Vector2Int PlayerTile;
             internal float ReplanAt;
             internal Queue<Vector3> Route;
+#if PAL3
+            internal float? IdleChaseSpeed;
+#endif
         }
 
         // Native range and speed tables from DataScript/scene.txt.
@@ -141,6 +147,9 @@ namespace Pal3.Game.GamePlay
                 float range = MonsterPursuitRanges[Math.Min((int)monster.MoveRangeLevel, 3)].ToUnityDistance();
                 float distance = towardPlayer.magnitude;
                 _pursuingMonsters.TryGetValue(id, out MonsterPursuit pursuit);
+#if PAL3
+                bool firstPursuitFrame = pursuit == null;
+#endif
                 if (_returningMonsters.TryGetValue(id, out Queue<Vector3> queuedReturn) && queuedReturn.Count == 0)
                 {
                     BeginFieldMonsterReturn(id, tilemap, layer, position, home);
@@ -151,12 +160,20 @@ namespace Pal3.Game.GamePlay
                             Vector3.Dot(entity.Transform.Forward, towardPlayer.normalized) > 0.7f &&
                             HasFieldMonsterSight(tilemap, layer, position, player))))
                 {
+#if PAL3
+                    bool startsFromRest = !evade && monster.MoveSpeedLevel == 0 &&
+                        queuedReturn == null && !movement.IsMovementInProgress();
+#endif
                     if (patrol || movement.IsMovementInProgress())
                     {
                         movement.CancelMovement();
                         entity.GetComponent<ActorActionController>()?.AdoptFieldMonsterWalkIfWalking();
                     }
                     pursuit = new MonsterPursuit();
+#if PAL3
+                    if (startsFromRest)
+                        pursuit.IdleChaseSpeed = 0f;
+#endif
                     _pursuingMonsters.Add(id, pursuit);
                     ForgetFieldMonsterReturn(id);
                 }
@@ -172,10 +189,25 @@ namespace Pal3.Game.GamePlay
                         float speed = MonsterPursuitSpeeds[Math.Min((int)monster.ChaseSpeedLevel, 2)];
                         if (!evade)
                         {
+#if PAL3
+                            if (pursuit.IdleChaseSpeed is float currentSpeed)
+                            {
+                                // PAL3 evaluates steering before entering pursuit. From the next
+                                // tick, the speed error contributes over that tick's time step.
+                                if (!firstPursuitFrame)
+                                    currentSpeed = Mathf.Lerp(currentSpeed, speed, deltaTime);
+
+                                pursuit.IdleChaseSpeed = currentSpeed;
+                                speed = Mathf.Min(currentSpeed, NativeMonsterPursuitMaxStep / deltaTime);
+                            }
+#endif
                             PursueFieldPlayer(actor, entity, movement, tilemap, playerAtMonsterHeight, speed, deltaTime, pursuit);
                         }
                         else
                         {
+#if PAL3
+                            pursuit.IdleChaseSpeed = null;
+#endif
                             pursuit.Route = null;
                             if (TryGetMonsterEvasionTarget(tilemap, layer, position, entity.Transform.Forward,
                                     playerAtMonsterHeight, out Vector3 destination))

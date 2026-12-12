@@ -16,6 +16,11 @@ namespace Pal3.BattleEditor
         private bool WorldSelectionOpen => _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection ||
             _presenter.Page == BattleHudPage.Ai && _presenter.AllowToolAiEditing;
 
+        private bool TouchCanConfirmFocusedOpponent => _presenter.Page == BattleHudPage.Targets &&
+            _presenter.Target != null && _presenter.Range is
+                BattleTargetRange.OpponentSingle or BattleTargetRange.OpponentRow or
+                BattleTargetRange.OpponentColumn or BattleTargetRange.OpponentAll;
+
         private (string Control, string Actor)[] WorldSelectionActors() => _presenter.Page switch
         {
             BattleHudPage.Targets => _presenter.Targets.Select(actor => ("target:" + actor.Id, actor.Id)).ToArray(),

@@ -1015,7 +1015,7 @@ namespace Pal3.Game.Tests
                 if (camera != null)
                 {
                     foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(
-                                 FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                                 FindObjectsInactive.Exclude))
                     {
                         if (canvas == menuCanvas || !canvas.isActiveAndEnabled ||
                             canvas.renderMode != RenderMode.ScreenSpaceOverlay)

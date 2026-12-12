@@ -505,18 +505,18 @@ namespace Pal3.BattleEditor.Tests
                         Assert.That(labelOverlapInk, Is.Zero,
                             $"Right-column count overlapped painted element label on card {cardIndex}, row {row} at {area.width}x{area.height}.");
 
-                        if (BattleData.Variant == "PAL3A")
-                        {
-                            int rightEdgeInk = CountWhiteInk(card, scale, 172f, 179f, row + 2f, row + 30f);
-                            Assert.That(rightEdgeInk, Is.Zero,
-                                $"Right-column count touched PAL3A right frame on card {cardIndex}, row {row} at {area.width}x{area.height}.");
-                        }
-                        else if (cardIndex == 0)
+#if PAL3A
+                        int rightEdgeInk = CountWhiteInk(card, scale, 172f, 179f, row + 2f, row + 30f);
+                        Assert.That(rightEdgeInk, Is.Zero,
+                            $"Right-column count touched PAL3A right frame on card {cardIndex}, row {row} at {area.width}x{area.height}.");
+#elif PAL3
+                        if (cardIndex == 0)
                         {
                             int rightEdgeInk = CountWhiteInk(card, scale, 167f, 170f, row + 2f, row + 30f);
                             Assert.That(rightEdgeInk, Is.Zero,
                                 $"Right-column count touched PAL3 right sword border on card {cardIndex}, row {row} at {area.width}x{area.height}.");
                         }
+#endif
                     }
                 }
 
