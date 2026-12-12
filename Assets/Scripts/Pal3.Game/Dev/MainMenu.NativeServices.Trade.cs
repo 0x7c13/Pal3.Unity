@@ -47,6 +47,7 @@ namespace Pal3.Game.Dev
             internal Action<int> SelectCategory;
             internal Action<int> SelectItem;
             internal Action<int> SetQuantity;
+            internal Action<int> QuantityStepped;
             internal Action<int, int> CommitSingle;
             internal Action ConfirmSale;
             internal Action<int, int> UpdateCart;
@@ -288,7 +289,6 @@ namespace Pal3.Game.Dev
 
         private NativeTradeScrollContext? _nativeTradeScrollContext;
         private float _nativeTradeScrollY;
-        private int _tradeQuantityStep;
 
         private void ResetNativeTradeScrollState()
         {
@@ -520,9 +520,7 @@ namespace Pal3.Game.Dev
             // Bottom-right transaction / quantity / cart action box (454, 424, 336, 128).
             Rect actionPanel = new(454, 424, 336, 128);
             NativePanel(actionPanel);
-            Button actionFocus = RenderTradeActionPanel(model, selected, actionPanel, out Button quantityFocus);
-            if (preserveScroll && quantityFocus != null)
-                preferred = quantityFocus;
+            Button actionFocus = RenderTradeActionPanel(model, selected, actionPanel);
 
             // Bottom bar with return button.
             if (!model.Purchase && model.ConfirmSale != null)
@@ -580,10 +578,8 @@ namespace Pal3.Game.Dev
             NativeComplete(cancel);
         }
 
-        private Button RenderTradeActionPanel(NativeTradeBrowseModel model, NativeTradeOffer selected, Rect panel,
-            out Button quantityFocus)
+        private Button RenderTradeActionPanel(NativeTradeBrowseModel model, NativeTradeOffer selected, Rect panel)
         {
-            quantityFocus = null;
             Button fallbackFocus = null;
             if (selected == null)
             {
@@ -619,48 +615,64 @@ namespace Pal3.Game.Dev
             if (maximum > 0)
             {
                 // The original Add arrow points left, while Sub points right in both games.
-                bool canDec = qty > 1;
-                bool canInc = qty < maximum;
-                // Dealer and pawnshop rebuild the browser synchronously. Scope the
-                // focus request to this step so later purchases still select the row.
-                void StepQuantity(int step)
-                {
-                    _tradeQuantityStep = step;
-                    try
-                    {
-                        model.SetQuantity(qty + step);
-                    }
-                    finally
-                    {
-                        _tradeQuantityStep = 0;
-                    }
-                }
-
-                Button decrease = NativeButton("减少 1", new Rect(panel.x + 12, panel.y + 38, 24, 34),
-                    () => StepQuantity(-1),
-                    canDec ? NativeAddBtnPrefix : NativeAddBtnDisabled, enabled: canDec);
-                Button quantity = NativeArtLabelButton($"数量 {qty}/{maximum}",
+                Button decrease = null;
+                Button increase = null;
+                Button quantity = null;
+                Button most = null;
+                TextMeshProUGUI total = null;
+                decrease = NativeButton("减少 1", new Rect(panel.x + 12, panel.y + 38, 24, 34),
+                    () => StepQuantity(-1), NativeAddBtnPrefix);
+                quantity = NativeArtLabelButton($"数量 {qty}/{maximum}",
                     new Rect(panel.x + 38, panel.y + 38, 94, 34),
                     () => ShowNativeQuantityPicker(selected.Name, qty, maximum, selected.UnitPrice,
                         model.SetQuantity, () => NativeRenderTradeBrowser(model)),
                     NativeRawBtnPrefix, NativeInk, 14);
-                Button increase = NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
-                    () => StepQuantity(1),
-                    canInc ? NativeSubBtnPrefix : NativeSubBtnDisabled, enabled: canInc);
+                increase = NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
+                    () => StepQuantity(1), NativeSubBtnPrefix);
 
-                if (_tradeQuantityStep != 0)
-                {
-                    Button arrow = _tradeQuantityStep < 0 ? decrease : increase;
-                    quantityFocus = arrow.interactable ? arrow : quantity;
-                }
-
-                NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 64, 28),
+                most = NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 64, 28),
                     () => model.SetQuantity(maximum), NativeRawBtnPrefix, NativeInk, 14,
                     enabled: qty != maximum);
 
-                TextMeshProUGUI total = _nativeView.Text("Line total", $"{lineTotal:N0} 文",
+                total = _nativeView.Text("Line total", $"{lineTotal:N0} 文",
                     new Rect(panel.x + 230, panel.y + 43, 94, 24), 15, NativeAccentCyan);
                 ConfigureTradeCellLabel(total, TextAlignmentOptions.MidlineRight, 15f, 11f, TextOverflowModes.Truncate);
+
+                void SetArrow(Button arrow, bool enabled, string prefix, string disabled)
+                {
+                    var state = arrow.spriteState;
+                    state.disabledSprite = _nativeView.Art.Get(disabled);
+                    arrow.spriteState = state;
+                    arrow.image.sprite = enabled ? _nativeView.Art.Get(prefix + "0.tga") : state.disabledSprite;
+                    arrow.interactable = enabled;
+                }
+
+                void UpdateLimits()
+                {
+                    SetArrow(decrease, qty > 1, NativeAddBtnPrefix, NativeAddBtnDisabled);
+                    SetArrow(increase, qty < maximum, NativeSubBtnPrefix, NativeSubBtnDisabled);
+                    most.interactable = qty < maximum;
+                }
+
+                // Stepping edits the pending quantity only. Transactions still recheck
+                // current inventory, funds and capacity when the player commits.
+                void StepQuantity(int step)
+                {
+                    int next = Math.Clamp(qty + step, 1, maximum);
+                    bool limitsChanged = qty == 1 || qty == maximum || next == 1 || next == maximum;
+                    model.Quantity = qty = next;
+                    model.QuantityStepped?.Invoke(qty);
+                    UpdateNativeButtonLabel(quantity, $"数量 {qty}/{maximum}");
+                    total.text = $"{(long)qty * selected.UnitPrice:N0} 文";
+                    if (limitsChanged)
+                    {
+                        UpdateLimits();
+                        Button arrow = step < 0 ? decrease : increase;
+                        _nativeView.Complete(arrow.interactable ? arrow : quantity, revealInitial: false);
+                    }
+                }
+
+                UpdateLimits();
 
                 if (selected.UsesCart)
                 {

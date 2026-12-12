@@ -155,7 +155,12 @@ namespace Pal3.ResourceBrowser
         internal static ResourceCatalog OpenBattleRuntimeData(string root, int codepage) =>
             OpenBaseData(root, codepage, default, canExport: false);
 
-        private static ResourceCatalog OpenBaseData(string root, int codepage, CancellationToken cancellation, bool canExport)
+        // Menu previews use known archive paths. Find resolves them directly via FileExists.
+        internal static ResourceCatalog OpenMenuModels(string root, int codepage) =>
+            OpenBaseData(root, codepage, default, canExport: false, enumerate: false);
+
+        private static ResourceCatalog OpenBaseData(string root, int codepage, CancellationToken cancellation, bool canExport,
+            bool enumerate = true)
         {
             var catalog = new ResourceCatalog(root, codepage, canExport);
             try
@@ -167,6 +172,9 @@ namespace Pal3.ResourceBrowser
                 if (archive == null)
                     throw new FileNotFoundException("Select the game data folder directly containing basedata/basedata.cpk.");
                 catalog.FileSystem.Mount(System.IO.Path.GetRelativePath(catalog.Root, archive), codepage);
+                if (!enumerate)
+                    return catalog;
+
                 foreach (string path in catalog.FileSystem.Search())
                 {
                     cancellation.ThrowIfCancellationRequested();

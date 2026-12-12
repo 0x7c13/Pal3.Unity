@@ -843,7 +843,8 @@ namespace Pal3.Game.Dev
             {
                 if (_partyResources != null)
                 {
-                    foreach (string stem in _partyResources.GetAvailableVideoNames())
+                    var candidates = NativeGalleryMovieSlots.SelectMany(slot => new[] { slot.Key, slot.FallbackKey });
+                    foreach (string stem in _partyResources.GetAvailableVideoNames(candidates))
                     {
                         if (!string.IsNullOrEmpty(stem) && !videos.ContainsKey(stem))
                         {

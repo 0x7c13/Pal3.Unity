@@ -32,6 +32,90 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SavePointFocusSurvivesServiceEntryAndWarmReopen()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            int group = (int)Field(menu, "_nativeSaveGroup");
+            int selected = (int)Field(menu, "_nativeSelectedSaveSlot");
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                // Use the existing hidden view. Opening a party menu changes Gameplay to UI.
+                View().Execute(new ActiveInputDeviceChangedNotification(pad));
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 4);
+                menu.GetType().GetField("_nativeSelectedSaveSlot", Members).SetValue(menu, 42);
+                for (int i = 0; i < 2; i++)
+                {
+                    Assert.That(menu.TryOpenSavingPointMenu(), Is.True);
+                    yield return WaitForSaveRows();
+                    Assert.That(EventSystem.current.currentSelectedGameObject?.name, Is.EqualTo("SaveSlot_42"));
+                    menu.CloseServiceMenu();
+                    yield return null;
+                }
+            }
+            finally
+            {
+                if (menu.IsServiceMenuOpen)
+                    menu.CloseServiceMenu();
+                InputSystem.RemoveDevice(pad);
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, group);
+                menu.GetType().GetField("_nativeSelectedSaveSlot", Members).SetValue(menu, selected);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SaveListRapidPageChangesDiscardOldResultsAndArrowsMoveOneRow()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            int group = (int)Field(menu, "_nativeSaveGroup");
+            int selected = (int)Field(menu, "_nativeSelectedSaveSlot");
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
+                var old = View().Content;
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 3);
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 4);
+                var list = View().Content.GetComponentsInChildren<ScrollRect>().Single(scroll => scroll.name == "Save slots");
+                Button[] cards = list.content.GetComponentsInChildren<Button>();
+                Assert.That(cards.All(button => !button.enabled && !button.interactable), Is.True);
+                yield return WaitForSaveRows();
+                Assert.That(old == null || !old.gameObject.activeInHierarchy, Is.True);
+                Assert.That(cards.Select(button => button.name), Is.EqualTo(Enumerable.Range(40, 10).Select(i => $"SaveSlot_{i}")));
+                Assert.That(cards.All(button => button.transform.Find("SlotNumber").GetComponent<TextMeshProUGUI>().text == button.name[9..]), Is.True);
+                float height = ((RectTransform)cards[0].transform).rect.height;
+                list.verticalNormalizedPosition = 1f;
+                yield return Activate(list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollDown"), "touch");
+                Assert.That(list.content.anchoredPosition.y, Is.EqualTo(height).Within(.5f));
+                yield return Activate(list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollUp"), "mouse");
+                Assert.That(list.content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+                menu.HideMenu();
+                menu.ShowInitView();
+                yield return null;
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
+                yield return null;
+#if PAL3
+                Rect back = GetStageRect((RectTransform)ButtonFor("返回").transform);
+                Rect settings = GetStageRect((RectTransform)ButtonFor("设置").transform);
+                Rect import = GetStageRect((RectTransform)ButtonFor("导入存档").transform);
+                Assert.That(back.xMin - settings.xMax, Is.EqualTo(8f).Within(.5f));
+                Assert.That(settings.xMin - import.xMax, Is.EqualTo(8f).Within(.5f));
+#endif
+                yield return Activate(ButtonFor("返回"), "touch");
+                yield return null;
+                Assert.That(View().Content.GetComponentsInChildren<ScrollRect>().Any(scroll => scroll.name == "Save slots"), Is.False);
+            }
+            finally
+            {
+                menu.HideMenu();
+                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, group);
+                menu.GetType().GetField("_nativeSelectedSaveSlot", Members).SetValue(menu, selected);
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UiPolishSystemSaveLoadLayoutAndAtlasIsolation()
         {
@@ -45,19 +129,19 @@ namespace Pal3.Game.Tests
                 menu.ShowMenu();
                 bool canSave = saves.CanSave();
                 Call(menu, "ShowNativeSaveSlots", false);
-                yield return null;
+                yield return WaitForSaveRows();
                 AssertSystemLayoutInvariants(expectSaveMode: canSave);
 
                 // Exercise real mouse switch to Load mode and Settings round-trip.
                 yield return Activate(ButtonFor("读取进度"), "mouse");
-                yield return null;
+                yield return WaitForSaveRows();
                 AssertSystemLayoutInvariants(expectSaveMode: false);
 
                 yield return Activate(ButtonFor("设置"), "mouse");
                 yield return null;
                 Assert.That(ButtonFor("关闭设置"), Is.Not.Null);
                 yield return Activate(ButtonFor("关闭设置"), "pad");
-                yield return null;
+                yield return WaitForSaveRows();
                 AssertSystemLayoutInvariants(expectSaveMode: false);
             }
             finally
@@ -506,6 +590,16 @@ namespace Pal3.Game.Tests
                     "Inventory with >12 items must display an active draggable scrollbar thumb.");
                 Assert.That(itemScroll.viewport.GetComponent<RectMask2D>(), Is.Not.Null,
                     "Inventory viewport must retain RectMask2D clipping for additive selection highlights.");
+
+                var icons = itemScroll.content.GetComponentsInChildren<RawImage>()
+                    .Where(image => image.name.StartsWith("Item ", StringComparison.Ordinal)).ToArray();
+                Assert.That(icons.Length, Is.GreaterThan(12));
+                yield return Wait(() => icons[0].texture != null, "first visible model thumbnail");
+                Assert.That(icons.Last().texture, Is.Null, "Off-screen thumbnails should wait for scrolling.");
+                itemScroll.verticalNormalizedPosition = 0f;
+                yield return Wait(() => icons.Last().texture != null, "last model thumbnail after scrolling");
+                itemScroll.verticalNormalizedPosition = 1f;
+                yield return null;
 
                 Button scrollDown = itemScroll.transform.Find("Scrollbar/ScrollDown").GetComponent<Button>();
                 Button scrollUp = itemScroll.transform.Find("Scrollbar/ScrollUp").GetComponent<Button>();
@@ -1196,22 +1290,31 @@ namespace Pal3.Game.Tests
             // Steering v6 Decision 1: preserve ALL FIVE full unclipped native save rows (5 x 92 = 460).
             Assert.That(viewportHeight, Is.EqualTo(5f * rowHeight).Within(1f),
                 "PAL3 must preserve all five full unclipped native save rows.");
+            Rect settings = GetStageRect((RectTransform)ButtonFor("设置").transform);
+            Assert.That(settings.xMax, Is.EqualTo(610f).Within(.5f));
+            if (!expectSaveMode)
+            {
+                Rect import = GetStageRect((RectTransform)ButtonFor("导入存档").transform);
+                Assert.That(settings.xMin - import.xMax, Is.EqualTo(8f).Within(.5f));
+            }
             string rightFrameName = "Frame";
             string musicBarName = "MusicBar";
             string[] uniformRowLabels = expectSaveMode
-                ? new[] { "上一组", "下一组", "设置", "返回" }
-                : new[] { "上一组", "下一组", "导入存档", "设置", "返回" };
+                ? new[] { "上一组", "下一组", "设置" }
+                : new[] { "上一组", "下一组", "导入存档", "设置" };
 #elif PAL3A
-            // Steering v6 Decision 1: rational calibrated 4 unclipped native-height rows (4 x 89 = 356).
-            Assert.That(viewportHeight, Is.EqualTo(4f * rowHeight).Within(1f),
-                "PAL3A save viewport must display an exact integer count (4) of unclipped save rows.");
+            Assert.That(rowHeight, Is.EqualTo(89f).Within(0.1f));
+            Assert.That(viewportHeight, Is.EqualTo(5f * rowHeight).Within(1f),
+                "PAL3A save viewport must display five unclipped save rows.");
             string rightFrameName = "frame1";
             string musicBarName = "musicbar";
             string[] uniformRowLabels = expectSaveMode
-                ? new[] { "设置", "返回" }
-                : new[] { "导入存档", "设置", "返回" };
+                ? new[] { "上一组", "下一组", "设置" }
+                : new[] { "上一组", "下一组", "导入存档", "设置" };
 #endif
 
+            Assert.That(content.GetComponentsInChildren<NativeMenuControl>(true).Any(c => c.Label == "返回"), Is.False);
+            Assert.That(ButtonFor("返回游戏").interactable, Is.True);
             Image rightFrame = content.GetComponentsInChildren<Image>(true)
                 .First(image => image.gameObject.name.Equals(rightFrameName, StringComparison.OrdinalIgnoreCase));
             Rect rightFrameRect = GetStageRect(rightFrame.rectTransform);

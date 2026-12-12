@@ -206,6 +206,7 @@ namespace Pal3.Game.GameSystems.Trading
 
                         Browse(purchase: true, category, id, 1, fallbackIndex: previousIndex);
                     },
+                    QuantityStepped = value => activeQty = value,
                     OpenCheckout = () => Checkout(category, activeId, activeQty, fallbackIndex: activeIndex),
 #elif PAL3A
                     AllowsBargaining = false,

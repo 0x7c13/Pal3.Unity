@@ -46,6 +46,7 @@ namespace Pal3.Game.Tests
                 Assert.That(allOffers.Length, Is.EqualTo(40));
                 MainMenu.NativeTradeOffer[] offers = allOffers;
                 int selected = offers[0].ItemId, quantity = 1, category = 0, commits = 0;
+                int committedQuantity = 0;
                 string shopId = "scroll-probe:dealer-one";
                 bool purchase = true;
                 bool bargaining = false;
@@ -75,13 +76,15 @@ namespace Pal3.Game.Tests
                             quantity = 1;
                             Render();
                         },
+                        QuantityStepped = value => quantity = value,
                         SetQuantity = value =>
                         {
                             quantity = value;
                             Render();
                         },
-                        CommitSingle = (_, _) =>
+                        CommitSingle = (_, amount) =>
                         {
+                            committedQuantity = amount;
                             commits++;
                             quantity = 1;
                             Render();
@@ -148,7 +151,10 @@ namespace Pal3.Game.Tests
                 Assert.That(selected, Is.EqualTo(allOffers[24].ItemId));
                 AssertOffset(middle);
 
+                var originalList = List();
                 yield return Activate(ButtonFor("增加 1"), "mouse");
+                Assert.That(List(), Is.SameAs(originalList));
+                Assert.That(QuantityButton().name, Is.EqualTo("数量 2/99"));
                 Assert.That(quantity, Is.EqualTo(2));
                 AssertQuantityArrows(true, true);
                 AssertOffset(middle);
@@ -170,8 +176,11 @@ namespace Pal3.Game.Tests
                 Assert.That(quantity, Is.EqualTo(98));
                 AssertQuantityArrows(true, true);
                 AssertOffset(middle);
+                Assert.That(View().Content.Find("Line total").GetComponent<TMPro.TextMeshProUGUI>().text,
+                    Is.EqualTo($"{98L * allOffers[24].UnitPrice:N0} 文"));
                 yield return Activate(ButtonFor("确认购买"), "mouse");
                 Assert.That(commits, Is.EqualTo(1));
+                Assert.That(committedQuantity, Is.EqualTo(98));
                 AssertOffset(middle);
                 AssertTradeGridColumns(Rows()[24]);
                 AssertTradeGridColumns(Rows()[25]);

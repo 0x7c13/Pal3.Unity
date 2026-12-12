@@ -49,7 +49,8 @@ namespace Pal3.Game.Dev
                 ResetNativeTradeScrollState();
             }
 
-            if (page is not (NativeMenuPage.Settings or NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.Dialog))
+            if (page is not (NativeMenuPage.Settings or NativeMenuPage.Save or NativeMenuPage.Load or
+                NativeMenuPage.System or NativeMenuPage.Dialog))
             {
                 _settingsSaveBrowser = false;
             }
@@ -77,6 +78,8 @@ namespace Pal3.Game.Dev
             _nativePage = page;
             _pageBack = back;
             _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView || opaqueBackdrop, darkBackdrop: darkBackdrop);
+            if (page is not (NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.System))
+                _nativeView.ReleasePreviousImages();
             _nativeView.TabRequested = null;
             _nativeView.ActorRequested = null;
             if (navigation)
@@ -229,12 +232,7 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            if (_nativeView.Art.GetItemThumbnail(model, textureOverride) is Texture texture)
-            {
-                var image = _nativeView.Rect("Item " + itemId, bounds, parent).gameObject.AddComponent<RawImage>();
-                image.texture = texture;
-                image.raycastTarget = false;
-            }
+            _nativeView.ItemThumbnail(itemId, bounds, parent, model, textureOverride);
         }
 
         private bool NativeModel(string path, Rect bounds, bool rotate = true, bool freezeAtEnd = false)

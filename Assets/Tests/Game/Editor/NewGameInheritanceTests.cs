@@ -126,6 +126,77 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void InheritancePreviewFallsBackWhenPrimaryTitleCountersAreNull()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new SaveSlotStore(root);
+                var completion = new GameSaveSnapshot
+                {
+                    City = "q01",
+                    Scene = "q01",
+                    CompletionSave = true,
+                    Money = 99,
+                    Titles = new TitleAchievementProgress()
+                };
+                Assert.IsTrue(store.Write(98, completion, _ => true));
+                completion.Titles.Counters = null;
+                Assert.IsTrue(store.Write(98, completion, _ => true));
+                Assert.IsTrue(File.Exists(store.GetSlotPath(98) + ".bak"));
+                var preview = store.ReadListPreview(98, null, new HashSet<int>(), inheritanceOnly: true);
+                Assert.IsTrue(preview.Backup);
+                Assert.AreEqual(99, preview.Entry.Money);
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void ListPreviewKeepsUsableInheritanceWhenTheImageIsBadAndRejectsUnknownItems()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new SaveSlotStore(root);
+                var ordinary = new GameSaveSnapshot { City = "q01", Scene = "q01", Money = 15 };
+                store.Write(98, ordinary, _ => true);
+                var completion = new GameSaveSnapshot
+                {
+                    City = "q01",
+                    Scene = "q01",
+                    CompletionSave = true,
+                    Money = 99,
+                    Screenshot = new byte[] { 1 },
+                };
+                store.Write(98, completion, _ => true);
+                var preview = store.ReadListPreview(98, null, new HashSet<int>());
+                Assert.That(preview.Entry.CompletionSave, Is.True);
+                Assert.That(preview.Entry.Money, Is.EqualTo(99));
+                Assert.That(preview.Entry.Screenshot, Is.Null);
+                Assert.That(preview.Backup, Is.False);
+
+                var original = new OriginalCompletionRecord { Inheritance = OriginalSaveImporter.ReadCompletionInheritance(OriginalArchive()) };
+                original.Inheritance.Items[123456] = 1;
+                var other = new SaveSlotStore(Path.Combine(root, "other"));
+                Assert.That(other.WriteOriginalCompletion(original, _ => true, other.ReadPreview(98, _ => true).Revision), Is.True);
+                File.Copy(other.GetSlotPath(98), store.GetSlotPath(98), true);
+                var recovered = store.ReadListPreview(98, preview.Revision, new HashSet<int>());
+                Assert.That(recovered.Backup, Is.True);
+                Assert.That(recovered.Entry.CompletionSave, Is.False);
+                Assert.That(recovered.Entry.Money, Is.EqualTo(15));
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void OriginalAndRemakeCompletionRecordsShareRevisionBackupAndProtection()
         {
             string root = Path.Combine(Path.GetTempPath(), "Pal3Inherit-" + Guid.NewGuid().ToString("N"));

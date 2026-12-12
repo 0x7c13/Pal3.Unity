@@ -46,6 +46,7 @@ namespace Pal3.Game.Tests
                 Assert.That(pixel.r, Is.GreaterThan(.8f));
                 Assert.That(pixel.g + pixel.b, Is.LessThan(.15f), "The menu must not appear in the saved scene image.");
                 Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
+                yield return WaitForSaveRows();
                 var thumbnail = View().Content.GetComponentsInChildren<RawImage>().Single(image =>
                     image.name == "SaveScreenshot" && image.GetComponentInParent<Button>().name == "SaveSlot_02");
                 Assert.That(thumbnail.raycastTarget, Is.False);
@@ -53,8 +54,13 @@ namespace Pal3.Game.Tests
                 Texture old = thumbnail.texture;
                 Capture(View(), "Records-save-screenshots");
                 Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+                yield return WaitForSaveRows();
+                Assert.That(View().Content.GetComponentsInChildren<RawImage>().Single(image =>
+                    image.name == "SaveScreenshot" && image.GetComponentInParent<Button>().name == "SaveSlot_02").texture,
+                    Is.SameAs(old), "Unchanged cards should reuse their decoded image.");
+                menu.HideMenu();
                 yield return null;
-                Assert.That(old == null, Is.True, "Page changes must release decoded screenshot textures.");
+                Assert.That(old == null, Is.True, "Closing the menu must release decoded screenshot textures.");
             }
             finally
             {

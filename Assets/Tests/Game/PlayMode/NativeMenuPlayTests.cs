@@ -784,6 +784,9 @@ namespace Pal3.Game.Tests
             menu.ShowMenu();
             Call(menu, "ShowNativeSystem");
             yield return null;
+            // A stationary repeated touch must not reuse the last mouse position.
+            var module = EventSystem.current.GetComponent<InputSystemUIInputModule>();
+            Assert.That(module.pointerBehavior, Is.EqualTo(UIPointerBehavior.AllPointersAsIs));
             yield return Activate(ButtonFor("设置"), "touch");
             Assert.That(View().Title, Is.EqualTo("游戏设置"));
             var canvas = View().Root.GetComponentInParent<Canvas>();
@@ -1596,8 +1599,19 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static IEnumerator WaitForSaveRows()
+        {
+            Button[] rows = View().Selectables.OfType<Button>()
+                .Where(button => button.name.StartsWith("SaveSlot_", StringComparison.Ordinal)).ToArray();
+            Assert.That(rows.Length, Is.GreaterThanOrEqualTo(5));
+            yield return Wait(() => rows.All(button => button != null && button.transform.Find("SlotNumber") != null),
+                "asynchronous save cards");
+        }
+
         private static IEnumerator Activate(Button button, string input)
         {
+            if (button != null && button.name.StartsWith("SaveSlot_", StringComparison.Ordinal))
+                yield return WaitForSaveRows();
             Assert.That(button != null && button.interactable, Is.True);
             Canvas.ForceUpdateCanvases();
             if (input == "pad")
@@ -1656,6 +1670,8 @@ namespace Pal3.Game.Tests
 
         private static IEnumerator NavigateTo(Selectable target, Gamepad pad)
         {
+            if (View()?.DeferInitialSelection == true)
+                yield return Wait(() => !View().DeferInitialSelection, "save page initial focus");
             if (EventSystem.current.currentSelectedGameObject == null)
             {
                 EventSystem.current.SetSelectedGameObject(EventSystem.current.firstSelectedGameObject);

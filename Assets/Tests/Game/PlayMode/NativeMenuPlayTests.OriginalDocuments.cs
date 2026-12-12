@@ -494,6 +494,7 @@ namespace Pal3.Game.Tests
             yield return OriginalDocumentsChooseSandbox(source.GetSlotPath(98));
             Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.True);
             Assert.That(View().Title, Is.EqualTo("读取进度"));
+            yield return WaitForSaveRows();
             Transform after = View().Content.GetComponentsInChildren<Transform>(true).Single(item => item.name == "SaveSlot_98");
             Assert.That(ReferenceEquals(before, after), Is.False, "Import must rebuild the displayed slot card.");
             Assert.That(after.GetComponentsInChildren<TMPro.TextMeshProUGUI>(true).Any(text => text.text.Contains("通关继承")), Is.True);

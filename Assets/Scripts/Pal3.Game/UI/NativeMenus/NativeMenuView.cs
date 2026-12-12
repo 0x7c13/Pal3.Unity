@@ -32,7 +32,9 @@ namespace Pal3.Game.UI.NativeMenus
         internal static readonly Color DefaultTextColor = new Color32(255, 234, 177, 255);
         internal static readonly Color DarkTextColor = new Color32(0, 31, 12, 255);
 
-        private readonly List<Texture2D> _pageImages = new();
+        // Preview bytes are immutable and reused only for identical primary/backup revisions.
+        private Dictionary<byte[], Texture2D> _pageImages = new();
+        private Dictionary<byte[], Texture2D> _previousImages = new();
 
         private const float TriggerPressThreshold = 0.55f;
         private const float TriggerReleaseThreshold = 0.30f;
@@ -56,6 +58,12 @@ namespace Pal3.Game.UI.NativeMenus
 
         private Action _back;
         private Action _releaseRightStick;
+
+        internal bool DeferInitialSelection
+        {
+            get; set;
+        }
+
         private Selectable _preferred;
         private Selectable _lastValidSelection;
         private InputDevice _lastInputDevice;
@@ -219,6 +227,7 @@ namespace Pal3.Game.UI.NativeMenus
             SystemPageRequested = null;
             Transform oldContent = Content;
             Content = null;
+            DeferInitialSelection = false;
             _preferred = null;
             _lastValidSelection = null;
 
@@ -244,6 +253,7 @@ namespace Pal3.Game.UI.NativeMenus
             _horizontalPairs.Clear();
             _selectables.Clear();
             _scrolls.Clear();
+            _pendingThumbnails.Clear();
 
             if (oldContent != null)
             {
@@ -251,15 +261,22 @@ namespace Pal3.Game.UI.NativeMenus
                 oldContent.gameObject.SetActive(false);
                 DestroyObject(oldContent.gameObject);
             }
-            foreach (Texture2D image in _pageImages)
-                SaveScreenshot.Destroy(image);
-            _pageImages.Clear();
+            ReleasePreviousImages();
+            (_pageImages, _previousImages) = (_previousImages, _pageImages);
             Art?.ReleasePageThumbnails();
+        }
+
+        internal void ReleasePreviousImages()
+        {
+            foreach (Texture2D image in _previousImages.Values)
+                SaveScreenshot.Destroy(image);
+            _previousImages.Clear();
         }
 
         internal void Hide()
         {
             Clear();
+            ReleasePreviousImages();
             _back = null;
             Title = string.Empty;
 
@@ -350,6 +367,60 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
+        private readonly List<(RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin)> _pendingThumbnails = new();
+
+        private bool _thumbnailVisibilityDirty;
+
+        internal void ItemThumbnail(int itemId, Rect bounds, Transform parent, string model, string skin)
+        {
+            RectTransform host = Rect("Item " + itemId, bounds, parent);
+            var image = host.gameObject.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            ScrollRect scroll = FindOwningScrollRect(host);
+            if (scroll == null)
+            {
+                image.texture = Art.GetItemThumbnail(model, skin);
+                image.enabled = image.texture != null;
+                return;
+            }
+
+            image.enabled = false;
+            _thumbnailVisibilityDirty = true;
+            _pendingThumbnails.Add((image, scroll, GetTopDownRectInAncestor(scroll.content, host), model, skin));
+        }
+
+        private void RenderVisibleThumbnails()
+        {
+            // Rendering an uncached model needs a camera and must stay on the Unity thread.
+            // Limit work per frame and reconsider visibility after every scroll or page change.
+            if (!_thumbnailVisibilityDirty)
+                return;
+            _thumbnailVisibilityDirty = false;
+            double deadline = Time.realtimeSinceStartupAsDouble + .003;
+            for (int i = 0; i < _pendingThumbnails.Count; i++)
+            {
+                var entry = _pendingThumbnails[i];
+                if (entry.Image == null || entry.Scroll == null)
+                {
+                    _pendingThumbnails.RemoveAt(i--);
+                    continue;
+                }
+
+                float top = entry.Scroll.content.anchoredPosition.y;
+                if (entry.Bounds.yMax <= top || entry.Bounds.yMin >= top + entry.Scroll.viewport.rect.height)
+                    continue;
+
+                _pendingThumbnails.RemoveAt(i--);
+                entry.Image.texture = Art.GetItemThumbnail(entry.Model, entry.Skin);
+                entry.Image.enabled = entry.Image.texture != null;
+                if (Time.realtimeSinceStartupAsDouble >= deadline)
+                {
+                    _thumbnailVisibilityDirty = true;
+                    break;
+                }
+            }
+        }
+
         internal void Tick()
         {
             if (_disposed || !IsVisible)
@@ -358,6 +429,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             Fit(force: false);
+            RenderVisibleThumbnails();
 
             if (!IsParentInteractive())
             {

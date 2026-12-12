@@ -116,6 +116,7 @@ namespace Pal3.Game.Tests
             yield return null;
             var waiter = (WaitUntilCanceled)Field(menu, "_serviceWaiter");
             yield return Activate(ButtonFor("保存通关进度"), "pad");
+            yield return WaitForSaveRows();
             Button[] enabled = View().Selectables.OfType<Button>().Where(button => button.interactable && button.name.StartsWith("SaveSlot_")).ToArray();
             Assert.That(enabled.Select(button => button.name), Is.EqualTo(new[] { "SaveSlot_98" }));
             foreach (Button row in View().Selectables.OfType<Button>().Where(button => !button.interactable && button.name.StartsWith("SaveSlot_")))
@@ -151,8 +152,10 @@ namespace Pal3.Game.Tests
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             menu.ShowMenu();
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            yield return WaitForSaveRows();
             Assert.That(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98").interactable, Is.False);
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Delete);
+            yield return WaitForSaveRows();
             Assert.That(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98").interactable, Is.False);
             menu.HideMenu();
         }
@@ -287,6 +290,7 @@ namespace Pal3.Game.Tests
             menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, 9);
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Delete);
             Call(menu, "DeleteSlot", 98, stale);
+            yield return WaitForSaveRows();
             Assert.That(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98").interactable, Is.False,
                 "A stale delete action must return to the protected row rather than offer a new confirmation.");
             Assert.That(File.ReadAllBytes(scope.Path98), Is.EqualTo(primary));

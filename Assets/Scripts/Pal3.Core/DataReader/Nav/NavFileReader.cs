@@ -86,7 +86,7 @@ namespace Pal3.Core.DataReader.Nav
                     DistanceToNearestObstacle = reader.ReadByte(), //---| 1
                     FloorType = (FloorType) reader.ReadByte()     //----| 2
                 };
-                _ = reader.ReadBytes(2); //-----------------------------| ^ to complete 4-byte alignment
+                _ = reader.ReadUInt16(); //-----------------------------| ^ to complete 4-byte alignment
             }
 
             return new NavLayer()

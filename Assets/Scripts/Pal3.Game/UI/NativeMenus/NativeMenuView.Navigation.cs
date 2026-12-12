@@ -138,6 +138,16 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
+            if (DeferInitialSelection)
+            {
+                if (_events != null)
+                {
+                    _events.firstSelectedGameObject = null;
+                    _events.SetSelectedGameObject(null);
+                }
+                return;
+            }
+
             Selectable initial = preferred != null && IsSelectableEligible(preferred)
                 ? preferred
                 : active.Count > 0 ? active[0].Selectable : null;
@@ -294,7 +304,8 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             Rect itemRect = GetTopDownRectInAncestor(scrollRect.content, target);
-            const float margin = 4f;
+            // Save cards exactly tile the viewport. A margin would clip the opposite row.
+            float margin = scrollRect is NativeMenuScrollRect { RowStep: > 0 } ? 0f : 4f;
             float scrollY = scrollRect.content.anchoredPosition.y;
 
             if (itemRect.yMin - margin < scrollY)
@@ -422,6 +433,9 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 return _preferred;
             }
+
+            if (DeferInitialSelection)
+                return null;
 
             for (int i = 0; i < _selectables.Count; i++)
             {

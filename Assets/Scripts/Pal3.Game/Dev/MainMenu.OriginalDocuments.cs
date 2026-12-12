@@ -382,14 +382,17 @@ namespace Pal3.Game.Dev
                         Pal3.Instance.Execute(new UIDisplayNoteCommand($"读取失败：{bytes.Error.GetBaseException().Message}"));
                     else if (bytes.Archives != null)
                     {
-                        var result = _saveManager.ImportOriginalFolder(bytes.Archives, generation);
+                        var import = ImportOriginalFolderMessage(bytes.Archives, generation, OwnsMenu);
+                        yield return new WaitUntil(() => import.IsCompleted || !OwnsMenu());
+                        if (!OwnsMenu())
+                            yield break;
                         release(false);
 #if PAL3
                         ShowNativeSaveSlots(NativeSaveMode.Load);
 #elif PAL3A
                         ShowNativeSaveSlots(_nativeCurrentSaveMode);
 #endif
-                        NativeMessage("导入存档", result.Message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+                        NativeMessage("导入存档", import.Result, () => ShowNativeSaveSlots(NativeSaveMode.Load));
                     }
                     else if (!_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot, generation, HideMenu))
                         ReportOriginalDocumentFailure(kind);
@@ -439,19 +442,48 @@ namespace Pal3.Game.Dev
             };
             _releaseOriginalSaveReadMenu = lease;
             _cancelOriginalDocuments = () => lease(false);
-            yield return new WaitUntil(() => read.IsCompleted || cancelled);
-            if (cancelled || !IsOpen || generation != _saveManager.OriginalImportGeneration)
+            bool OwnsMenu() => !cancelled && ReferenceEquals(_releaseOriginalSaveReadMenu, lease) &&
+                IsOpen && generation == _saveManager.OriginalImportGeneration;
+            try
+            {
+                yield return new WaitUntil(() => read.IsCompleted || !OwnsMenu());
+                if (!OwnsMenu())
+                    yield break;
+                OriginalDocumentBytes bytes = read.Result;
+                string message;
+                if (bytes.Error != null)
+                {
+                    message = $"读取失败：{bytes.Error.GetBaseException().Message}";
+                }
+                else
+                {
+                    var import = ImportOriginalFolderMessage(bytes.Archives, generation, OwnsMenu);
+                    yield return new WaitUntil(() => import.IsCompleted || !OwnsMenu());
+                    if (!OwnsMenu())
+                        yield break;
+                    message = import.Result;
+                }
+                lease(false);
+                NativeMessage("导入存档", message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+            }
+            finally
             {
                 lease(false);
-                yield break;
             }
-            _releaseOriginalSaveReadMenu = null;
-            _cancelOriginalDocuments = null;
-            restore();
-            OriginalDocumentBytes bytes = read.Result;
-            string message = bytes.Error != null ? $"读取失败：{bytes.Error.GetBaseException().Message}"
-                : _saveManager.ImportOriginalFolder(bytes.Archives, generation).Message;
-            NativeMessage("导入存档", message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+        }
+
+        private async Task<string> ImportOriginalFolderMessage(OriginalArchiveBytes[] archives, int generation, Func<bool> ownsMenu)
+        {
+            try
+            {
+                var result = await _saveManager.ImportOriginalFolderAsync(archives, generation, ownsMenu);
+                return result.Message;
+            }
+            catch (Exception exception)
+            {
+                EngineLogger.LogWarning($"Unable to import original saves: {exception}");
+                return $"导入失败：{exception.GetBaseException().Message}";
+            }
         }
 
         private static async Task<(byte[] Data, Exception Error)> ProjectOriginalDocumentRead(Task<OriginalDocumentBytes> read)

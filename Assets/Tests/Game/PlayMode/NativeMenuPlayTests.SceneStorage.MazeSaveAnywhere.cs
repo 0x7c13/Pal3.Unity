@@ -307,6 +307,7 @@ namespace Pal3.Game.Tests
                     .Single(control => control.Label.StartsWith("存档 ", StringComparison.Ordinal)).GetComponent<Button>();
                 yield return Activate(groupButton, "mouse");
                 yield return Activate(ButtonFor("90–99"), "mouse");
+                yield return WaitForSaveRows();
                 Button slot99Button = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
                 Assert.That(slot99Button.interactable, Is.True);
                 yield return Activate(slot99Button, "pad");

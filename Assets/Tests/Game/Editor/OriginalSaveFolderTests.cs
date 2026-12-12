@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using System;
     using System.IO;
     using System.Linq;
+    using System.Threading.Tasks;
     using NUnit.Framework;
     using State;
 
@@ -61,6 +62,25 @@ namespace Pal3.Game.Tests
             var large = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { _root });
             Assert.That(large.Error, Is.TypeOf<InvalidDataException>());
             Assert.That(large.Archives, Is.Null);
+        }
+
+        [Test]
+        public void ImportFilterSkipsUnrelatedSlotsAndOnlyAcceptsTheValidatedSource()
+        {
+            var store = new SaveSlotStore(_root);
+            store.Write(1, Save(1, "old"), Valid);
+            store.Write(1, Save(2, "new"), Valid);
+            store = new SaveSlotStore(_root);
+            Assert.That(store.ContainsOriginal(Save(3, "other"), _ => throw new Exception("Unrelated slot parsed")), Is.False);
+            Assert.That(store.ContainsOriginal(Save(1, "old"), Valid), Is.False, "A healthy primary hides its backup.");
+            Assert.That(store.ContainsOriginal(Save(1, "old"), save => save.Money == 1), Is.True);
+            Assert.That(store.ContainsOriginal(Save(100, "new"), Valid), Is.True);
+            Assert.That(store.ContainsOriginal(Save(2), Valid), Is.True);
+            var different = Save(2);
+            different.Items[6201] = 2;
+            Assert.That(store.ContainsOriginal(different, Valid), Is.False, "Matching metadata alone cannot establish a duplicate.");
+            store.Write(1, Save(3, "other"), Valid);
+            Assert.That(store.ContainsOriginal(Save(3, "other"), Valid), Is.True);
         }
 
         [Test]
@@ -146,6 +166,130 @@ namespace Pal3.Game.Tests
             Assert.That(store.GetVisibleSlotPath(SaveManager.CompletionSaveSlotIndex), Is.Null);
         }
 #endif
+
+        [Test]
+        public async Task AsyncImportKeepsPrimaryPrecedenceAndValidatesOnTheCallingThread()
+        {
+            int thread = Environment.CurrentManagedThreadId;
+            var store = new SaveSlotStore(_root);
+            store.Write(1, Save(1, "backup"), Valid);
+            store.Write(1, Save(2, "primary"), Valid);
+#if PAL3A
+            store.Write(98, Save(98, "unrelated"), Valid);
+#endif
+            bool Validate(GameSaveSnapshot snapshot)
+            {
+                Assert.That(Environment.CurrentManagedThreadId, Is.EqualTo(thread));
+                Assert.That(snapshot.Money, Is.Not.EqualTo(98));
+                return Valid(snapshot);
+            }
+
+            var archives = new[] { Save(1, "backup"), Save(2, "primary"), Save(1, "backup") };
+            var result = await store.ImportOriginalBatchAsync(archives, Validate, () => true);
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Imported, Is.EqualTo(1));
+            Assert.That(result.Duplicates, Is.EqualTo(2));
+            Assert.That(store.Read(2, Valid).Snapshot.OriginalArchiveSha256, Is.EqualTo("backup"));
+
+            result = await store.ImportOriginalBatchAsync(archives, Validate, () => true);
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Imported, Is.Zero);
+            Assert.That(result.Duplicates, Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task AsyncImportAbortsBeforePublicationOnCancellationOrSlotChange()
+        {
+            var store = new SaveSlotStore(_root);
+            bool active = true;
+            var batch = new[] { Save(1, "new") };
+            var result = await store.ImportOriginalBatchAsync(batch, _ =>
+            {
+                active = false;
+                return true;
+            }, () => active);
+            Assert.That(result.Error, Is.Not.Null);
+            Assert.That(store.GetVisibleSlotPath(1), Is.Null);
+
+            result = await store.ImportOriginalBatchAsync(batch, _ =>
+            {
+                store.Write(1, Save(3, "concurrent"), Valid);
+                return true;
+            }, () => true);
+            Assert.That(result.Error, Does.Contain("存档槽"));
+            Assert.That(store.Read(1, Valid).Snapshot.Money, Is.EqualTo(3));
+            Assert.That(store.GetVisibleSlotPath(2), Is.Null);
+        }
+
+        [Test]
+        public async Task AsyncImportHonorsBackupAfterInvalidPrimaryAndDiscardsCancelledStaging()
+        {
+            var store = new SaveSlotStore(_root);
+            string directory = Path.GetDirectoryName(store.GetSlotPath(1));
+            store.Write(1, Save(1, "backup"), Valid);
+            store.Write(1, Save(2, "primary"), Valid);
+            bool Validate(GameSaveSnapshot snapshot) => snapshot.Money == 2 ? throw new InvalidDataException() : Valid(snapshot);
+            var result = await store.ImportOriginalBatchAsync(new[] { Save(1, "backup") }, Validate, () => true);
+            Assert.That(result.Duplicates, Is.EqualTo(1));
+            Assert.That(store.GetVisibleSlotPath(2), Is.Null);
+
+            bool NoStagedFiles() => !Directory.EnumerateFiles(directory, ".import-*.tmp").Any();
+            result = await store.ImportOriginalBatchAsync(new[] { Save(3, "new") }, Valid, NoStagedFiles);
+            Assert.That(result.Error, Is.Not.Null);
+            Assert.That(NoStagedFiles(), Is.True);
+            Assert.That(store.GetVisibleSlotPath(2), Is.Null);
+        }
+
+        [Test]
+        public async Task AsyncImportRechecksDuplicateSourceBeforeReportingSkip()
+        {
+            var store = new SaveSlotStore(_root);
+            store.Write(1, Save(1, "same"), Valid);
+            var candidate = Save(1, "same");
+            bool Validate(GameSaveSnapshot value)
+            {
+                if (ReferenceEquals(value, candidate))
+                {
+                    store.Write(1, Save(2, "replacement"), Valid);
+                    store.Write(1, Save(3, "replacement2"), Valid);
+                }
+                return Valid(value);
+            }
+
+            var result = await store.ImportOriginalBatchAsync(new[] { candidate }, Validate, () => true);
+            Assert.That(result.Error, Does.Contain("存档槽"));
+            Assert.That(result.Duplicates, Is.Zero);
+            Assert.That(store.Read(1, Valid).Snapshot.Money, Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task AsyncImportRechecksPreviouslyUnrelatedHeadersBeforePublishing()
+        {
+            var store = new SaveSlotStore(_root);
+            store.Write(1, Save(2, "other"), Valid);
+            var candidate = Save(1, "new");
+            var result = await store.ImportOriginalBatchAsync(new[] { candidate }, snapshot =>
+            {
+                Assert.That(snapshot, Is.SameAs(candidate));
+                new SaveSlotStore(_root).Write(1, Save(1, "new"), Valid);
+                return true;
+            }, () => true);
+            Assert.That(result.Error, Does.Contain("存档槽"));
+            Assert.That(store.GetVisibleSlotPath(2), Is.Null);
+        }
+
+        [Test]
+        public async Task OversizedEncodedRecordPreventsPublishingEarlierRecords()
+        {
+            var store = new SaveSlotStore(_root);
+            var large = Save(2, "large");
+            large.Screenshot = new byte[SaveSlotStore.MaximumFileBytes * 3 / 4];
+            var result = await store.ImportOriginalBatchAsync(new[] { Save(1, "new"), large }, Valid, () => true);
+            Assert.That(result.Error, Is.Not.Null);
+            Assert.That(result.Imported, Is.Zero);
+            Assert.That(store.GetVisibleSlotPath(1), Is.Null);
+            Assert.That(Directory.EnumerateFiles(_root, "*.tmp", SearchOption.AllDirectories), Is.Empty);
+        }
 
         [Test]
         public void InvalidArchivePreventsAnyBatchPublicationAndCorruptSlotsStayOccupied()

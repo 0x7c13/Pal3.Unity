@@ -10,6 +10,7 @@ namespace Pal3.Game.State
     using System.IO;
     using System.Linq;
     using System.Text;
+    using System.Threading.Tasks;
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;
 
@@ -33,6 +34,8 @@ namespace Pal3.Game.State
         {
             if (first.OriginalArchiveSha256 != null && second.OriginalArchiveSha256 != null)
                 return first.OriginalArchiveSha256 == second.OriginalArchiveSha256;
+            if (first.Money != second.Money || first.City != second.City || first.Scene != second.Scene)
+                return false;
             // Serialize each legacy slot or candidate at most once per import,
             // independent of how many other archives it is compared against.
             string ProgressHash(GameSaveSnapshot save)
@@ -63,15 +66,128 @@ namespace Pal3.Game.State
             lock (SlotLock)
             {
                 var progressHashes = new Dictionary<GameSaveSnapshot, string>();
-                return ManualSnapshots(validate).Any(existing => SameOriginal(existing, snapshot, progressHashes));
+                return ManualSnapshots(new[] { snapshot }, validate).Any(existing => SameOriginal(existing, snapshot, progressHashes));
             }
         }
 
-        private IEnumerable<GameSaveSnapshot> ManualSnapshots(Func<GameSaveSnapshot, bool> validate)
+        // A negative filter only. A possible match must still pass normal snapshot
+        // validation, including the primary-before-backup rule, and SameOriginal.
+        [UnityEngine.Scripting.Preserve]
+        private sealed class ImportIdentity
         {
+            [JsonProperty] public string OriginalArchiveSha256;
+            [JsonProperty] public string City;
+            [JsonProperty] public string Scene;
+            [JsonProperty] public int Money;
+
+            internal bool CouldMatch(GameSaveSnapshot other)
+            {
+                if (other == null)
+                    return false;
+                if (OriginalArchiveSha256 != null && other.OriginalArchiveSha256 != null)
+                    return OriginalArchiveSha256 == other.OriginalArchiveSha256;
+                return Money == other.Money && City == other.City && Scene == other.Scene;
+            }
+        }
+
+        private readonly Dictionary<string, ImportIdentity> _importIdentities = new();
+
+        private void RememberIdentity(string checksum, GameSaveSnapshot saved) =>
+            RememberIdentity(checksum, new ImportIdentity
+            {
+                OriginalArchiveSha256 = saved.OriginalArchiveSha256,
+                City = saved.City,
+                Scene = saved.Scene,
+                Money = saved.Money,
+            });
+
+        private void RememberIdentity(string checksum, ImportIdentity identity)
+        {
+            if (_importIdentities.Count >= 2 * ManualSlotCount)
+                _importIdentities.Clear();
+            _importIdentities[checksum] = identity;
+        }
+
+        // A cached checksum can rule out a file, never establish a duplicate.
+        // Invalid data with the same header cannot produce a valid match either.
+        private static string ImportHeader(string path)
+        {
+            if (!File.Exists(path))
+                return null;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var binary = new BinaryReader(stream);
+                int length = HeaderPrefix.Length + HashLength + 1;
+                byte[] header = binary.ReadBytes(length);
+                return header.Length == length ? GetFileChecksum(header) : UnavailableRevision;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException)
+            {
+                return UnavailableRevision;
+            }
+        }
+
+        private bool ExcludesImport(string checksum, IReadOnlyList<GameSaveSnapshot> candidates) =>
+            checksum == null || (_importIdentities.TryGetValue(checksum, out var known) && !candidates.Any(known.CouldMatch));
+
+        private bool CouldMatchImport(string path, IReadOnlyList<GameSaveSnapshot> candidates)
+        {
+            string checksum = ImportHeader(path);
+            if (ExcludesImport(checksum, candidates))
+                return false;
+            if (checksum == UnavailableRevision || _importIdentities.ContainsKey(checksum))
+                return true;
+
+            var file = ReadVerifiedPayload(path);
+            return CouldMatchPayload(file.File, file.Payload, candidates);
+        }
+
+        private bool CouldMatchPayload(byte[] bytes, string payload, IReadOnlyList<GameSaveSnapshot> candidates)
+        {
+            if (payload == null)
+                return false;
+            string checksum = GetFileChecksum(bytes);
+            lock (SlotLock)
+            {
+                if (_importIdentities.TryGetValue(checksum, out ImportIdentity known))
+                    return candidates.Any(known.CouldMatch);
+            }
+            try
+            {
+                using var reader = new JsonTextReader(new StringReader(payload))
+                {
+                    MaxDepth = JsonSettings.MaxDepth,
+                    DateParseHandling = DateParseHandling.None,
+                };
+                var serializer = new JsonSerializer { MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
+                var identity = serializer.Deserialize<ImportIdentity>(reader);
+                if (identity == null)
+                    return true;
+                lock (SlotLock)
+                {
+                    RememberIdentity(checksum, identity);
+                }
+                return candidates.Any(identity.CouldMatch);
+            }
+            catch (Exception exception) when (exception is JsonException or OverflowException or FormatException or ArgumentException)
+            {
+                return true;
+            }
+        }
+
+        private IEnumerable<GameSaveSnapshot> ManualSnapshots(IReadOnlyList<GameSaveSnapshot> candidates,
+            Func<GameSaveSnapshot, bool> validate)
+        {
+            if (candidates.Count == 0)
+                yield break;
+
             for (int slot = 1; slot <= ManualSlotCount; slot++)
             {
                 if (!SaveManager.IsManualSaveSlot(slot))
+                    continue;
+                string path = GetSlotPath(slot);
+                if (!CouldMatchImport(path, candidates) && !CouldMatchImport(path + ".bak", candidates))
                     continue;
                 GameSaveSnapshot snapshot = ReadPreview(slot, validate).Snapshot;
                 if (snapshot != null)
@@ -86,88 +202,356 @@ namespace Pal3.Game.State
 #endif
         )
         {
-            var result = new OriginalImportResult();
             lock (SlotLock)
             {
-                var known = ManualSnapshots(validate).ToList();
-                var progressHashes = new Dictionary<GameSaveSnapshot, string>();
-                var pending = new List<GameSaveSnapshot>();
-                foreach (GameSaveSnapshot snapshot in snapshots)
-                {
-                    if (snapshot == null || !validate(snapshot))
-                    {
-                        result.Error = "存档校验失败，未导入任何存档。";
-                        return result;
-                    }
-                    GameSaveSnapshot duplicate = known.FirstOrDefault(existing => SameOriginal(existing, snapshot, progressHashes));
-                    if (duplicate != null)
-                    {
-                        if (duplicate.Screenshot == null && pending.Contains(duplicate))
-                            duplicate.Screenshot = snapshot.Screenshot;
-                        result.Duplicates++;
-                        continue;
-                    }
-                    known.Add(snapshot);
-                    pending.Add(snapshot);
-                }
+                if (snapshots.Any(snapshot => snapshot == null || !validate(snapshot)))
+                    return new OriginalImportResult { Error = "存档校验失败，未导入任何存档。" };
+                var plan = PlanImports(snapshots, ManualSnapshots(snapshots, validate).ToList());
+                return CommitImports(plan, validate, null
 #if PAL3A
-                OriginalCompletionRecord pendingCompletion = null;
-                var completionPreview = ReadCompletionPreview(save => validate(save) || CompletionSnapshotValidator?.Invoke(save) == true);
-                OriginalCompletionRecord existingCompletion = completionPreview.Original;
-                if (existingCompletion == null && completionPreview.Snapshot?.CompletionSave == true)
-                    existingCompletion = new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(completionPreview.Snapshot) };
-                foreach (OriginalCompletionRecord record in completions ?? Array.Empty<OriginalCompletionRecord>())
+                    , completions
+#endif
+                );
+            }
+        }
+
+        private sealed class ImportPlan
+        {
+            internal readonly OriginalImportResult Result = new();
+            internal readonly List<GameSaveSnapshot> Pending = new();
+        }
+
+        private static ImportPlan PlanImports(IReadOnlyList<GameSaveSnapshot> snapshots, List<GameSaveSnapshot> known,
+            HashSet<GameSaveSnapshot> duplicates = null)
+        {
+            var plan = new ImportPlan();
+            var progressHashes = new Dictionary<GameSaveSnapshot, string>();
+            foreach (GameSaveSnapshot snapshot in snapshots)
+            {
+                if (duplicates?.Contains(snapshot) == true)
                 {
-                    if (record?.IsValid() != true || CompletionValidator?.Invoke(record) == false)
+                    plan.Result.Duplicates++;
+                    continue;
+                }
+                GameSaveSnapshot duplicate = known.FirstOrDefault(existing => SameOriginal(existing, snapshot, progressHashes));
+                if (duplicate != null)
+                {
+                    if (duplicate.Screenshot == null && plan.Pending.Contains(duplicate))
+                        duplicate.Screenshot = snapshot.Screenshot;
+                    plan.Result.Duplicates++;
+                    continue;
+                }
+                known.Add(snapshot);
+                plan.Pending.Add(snapshot);
+            }
+            return plan;
+        }
+
+        // Do not retain the world state of every matching slot. MoveNext runs on a
+        // worker and hands one primary at a time to the Unity validation context.
+        private IEnumerable<(int Slot, GameSaveSnapshot Primary, string Backup)> ScanImportSlots(
+            IReadOnlyList<GameSaveSnapshot> snapshots, Dictionary<int, SlotRevision> revisions, Dictionary<int, SlotRevision> excluded)
+        {
+            if (snapshots.Count == 0)
+                yield break;
+            for (int slot = 1; slot <= ManualSlotCount; slot++)
+            {
+                if (!SaveManager.IsManualSaveSlot(slot))
+                    continue;
+                string path = GetSlotPath(slot);
+                SlotBytes primary;
+                SlotBytes backup;
+                lock (SlotLock)
+                {
+                    // Skip both files only as a pair. A matching backup still requires
+                    // full validation of the primary, even when its own header differs.
+                    string firstHeader = ImportHeader(path);
+                    string secondHeader = ImportHeader(path + ".bak");
+                    if (ExcludesImport(firstHeader, snapshots) && ExcludesImport(secondHeader, snapshots))
                     {
-                        result.Error = "通关档校验失败，未导入任何存档。";
-                        return result;
-                    }
-                    OriginalCompletionRecord knownCompletion = pendingCompletion ?? existingCompletion;
-                    if (knownCompletion != null && JToken.DeepEquals(JObject.FromObject(knownCompletion), JObject.FromObject(record)))
-                    {
-                        result.Duplicates++;
+                        excluded.Add(slot, new SlotRevision(firstHeader, secondHeader));
                         continue;
                     }
-                    if (pendingCompletion != null || completionPreview.Revision.Occupied || !completionPreview.Revision.CanVerify)
-                    {
-                        result.Error = "98 通关档位已占用或无法核对，未导入任何存档。请先通过“导入通关档”确认替换。";
-                        return result;
-                    }
-                    pendingCompletion = record;
+                    primary = ReadSlotBytes(path);
+                    backup = ReadSlotBytes(path + ".bak");
                 }
+
+                revisions.Add(slot, new SlotRevision(primary.Revision, backup.Revision));
+                if (primary.Bytes == null && backup.Bytes == null)
+                    continue;
+                string first = DecodePayload(primary.Bytes);
+                string second = DecodePayload(backup.Bytes);
+                if (CouldMatchPayload(primary.Bytes, first, snapshots) || CouldMatchPayload(backup.Bytes, second, snapshots))
+                    yield return (slot, ReadValidated(first, _ => true, out _), second);
+                else
+                    yield return default;
+            }
+        }
+
+        // Full hashes are verified off-thread. Recheck the file metadata under the
+        // writer lock to catch a publication in the final handoff to Unity.
+        private static (long Length, long Modified) ImportStamp(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1L, 0L);
+        }
+
+        private bool VerifyImportSlot(int slot, SlotRevision expected, Dictionary<string, (long, long)> stamps)
+        {
+            string path = GetSlotPath(slot);
+            string backup = path + ".bak";
+            SlotBytes primary;
+            SlotBytes secondary;
+            lock (SlotLock)
+            {
+                stamps.Add(path, ImportStamp(path));
+                stamps.Add(backup, ImportStamp(backup));
+                primary = ReadSlotBytes(path);
+                secondary = ReadSlotBytes(backup);
+            }
+            return expected.Matches(primary.Revision, secondary.Revision);
+        }
+
+        private int[] FreeImportSlots() => Enumerable.Range(1, ManualSlotCount).Where(SaveManager.IsManualSaveSlot)
+            .Where(slot => GetVisibleSlotPath(slot) == null && !Directory.Exists(GetSlotPath(slot)) &&
+                !Directory.Exists(GetSlotPath(slot) + ".bak")).ToArray();
+
+        internal async Task<OriginalImportResult> ImportOriginalBatchAsync(IReadOnlyList<GameSaveSnapshot> snapshots,
+            Func<GameSaveSnapshot, bool> validate, Func<bool> canCommit
+#if PAL3A
+            , IReadOnlyList<OriginalCompletionRecord> completions = null
 #endif
-                int[] free = Enumerable.Range(1, ManualSlotCount).Where(SaveManager.IsManualSaveSlot)
-                    .Where(slot => GetVisibleSlotPath(slot) == null && !Directory.Exists(GetSlotPath(slot)) &&
-                        !Directory.Exists(GetSlotPath(slot) + ".bak")).ToArray();
-                if (pending.Count > free.Length)
+            , Func<GameSaveSnapshot, Task<bool>> validateAsync = null)
+        {
+            Task<bool> ValidateAsync(GameSaveSnapshot save) => validateAsync != null
+                ? validateAsync(save) : Task.FromResult(ValidateRecord(save, validate));
+
+            var cancelled = new OriginalImportResult { Error = "游戏状态已变化，请重新选择存档。" };
+            var changed = new OriginalImportResult { Error = "存档槽已发生变化，请重新选择存档。" };
+            if (!canCommit())
+                return cancelled;
+            var revisions = new Dictionary<int, SlotRevision>();
+            var excluded = new Dictionary<int, SlotRevision>();
+            var duplicates = new HashSet<GameSaveSnapshot>();
+            var sources = new HashSet<int>();
+            var hashes = new Dictionary<GameSaveSnapshot, string>();
+            using (var scan = ScanImportSlots(snapshots, revisions, excluded).GetEnumerator())
+            {
+                while (await Task.Run(scan.MoveNext))
                 {
-                    result.Error = $"存档槽不足：需要 {pending.Count} 个空闲槽位，当前只有 {free.Length} 个。未导入任何存档。";
+                    if (!canCommit())
+                        return cancelled;
+                    var (slot, existing, backup) = scan.Current;
+                    if (existing == null || !await ValidateAsync(existing))
+                    {
+                        if (!canCommit())
+                            return cancelled;
+                        if (backup == null)
+                            continue;
+                        existing = await Task.Run(() => ReadValidated(backup, _ => true, out _));
+                        if (!canCommit())
+                            return cancelled;
+                        if (existing == null || !await ValidateAsync(existing))
+                            continue;
+                    }
+
+                    if (!canCommit())
+                        return cancelled;
+                    await Task.Run(() =>
+                    {
+                        foreach (GameSaveSnapshot candidate in snapshots)
+                        {
+                            if (candidate != null && !duplicates.Contains(candidate) && SameOriginal(existing, candidate, hashes))
+                            {
+                                duplicates.Add(candidate);
+                                sources.Add(slot);
+                            }
+                        }
+                        hashes.Remove(existing);
+                    });
+                    if (!canCommit())
+                        return cancelled;
+                    if (duplicates.Count == snapshots.Count)
+                        break;
+                }
+            }
+
+            foreach (var snapshot in snapshots)
+            {
+                if (!canCommit())
+                    return cancelled;
+                if (snapshot == null || !await ValidateAsync(snapshot))
+                    return new OriginalImportResult { Error = "存档校验失败，未导入任何存档。" };
+                await Task.Yield();
+            }
+
+            if (!canCommit())
+                return cancelled;
+            ImportPlan plan = await Task.Run(() => PlanImports(snapshots, new List<GameSaveSnapshot>(), duplicates));
+            if (!canCommit())
+                return cancelled;
+            // Even a skip-only result depends on the matching slots still existing.
+            // Only imports that will publish new manual saves depend on the other slots.
+            if (plan.Pending.Count == 0)
+            {
+                revisions = sources.ToDictionary(slot => slot, slot => revisions[slot]);
+                excluded.Clear();
+            }
+
+            int capacity = FreeImportSlots().Length;
+            if (plan.Pending.Count > capacity)
+                return InsufficientCapacity(plan, capacity);
+
+            // Stage one file at a time. Until the final commit these temporary files
+            // are invisible to readers and can be discarded on cancellation.
+            var staged = new List<(string Path, string Checksum)>();
+            try
+            {
+                foreach (GameSaveSnapshot pending in plan.Pending)
+                {
+                    string temporary = Path.Combine(_variantRoot, $".import-{Guid.NewGuid():N}.tmp");
+                    string checksum = await Task.Run(() =>
+                    {
+                        var record = EncodeRecord(pending);
+                        Directory.CreateDirectory(_variantRoot);
+                        Publish(temporary, record.Header, record.Payload);
+                        return record.Checksum;
+                    });
+                    staged.Add((temporary, checksum));
+                    if (!canCommit())
+                        return cancelled;
+                }
+
+                var stamps = new Dictionary<string, (long, long)>();
+                foreach (var entry in revisions)
+                {
+                    if (entry.Value.Occupied && !await Task.Run(() => VerifyImportSlot(entry.Key, entry.Value, stamps)))
+                        return changed;
+                    if (!canCommit())
+                        return cancelled;
+                }
+                lock (SlotLock)
+                {
+                    if (stamps.Any(stamp => ImportStamp(stamp.Key) != stamp.Value) ||
+                        revisions.Any(entry => !entry.Value.Occupied && GetVisibleSlotPath(entry.Key) != null))
+                        return changed;
+                    foreach (var entry in excluded)
+                    {
+                        string path = GetSlotPath(entry.Key);
+                        if (!entry.Value.Matches(ImportHeader(path), ImportHeader(path + ".bak")))
+                            return changed;
+                    }
+                    return CommitImports(plan, validate, staged
+#if PAL3A
+                        , completions
+#endif
+                    );
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                plan.Result.Error = $"导入准备失败，未导入任何存档：{exception.Message}";
+                return plan.Result;
+            }
+            finally
+            {
+                foreach (var file in staged)
+                {
+                    try
+                    {
+                        File.Delete(file.Path);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // Unpublished temporary files are never considered for loading.
+                    }
+                }
+            }
+        }
+
+        private static OriginalImportResult InsufficientCapacity(ImportPlan plan, int capacity)
+        {
+            plan.Result.Error = $"存档槽不足：需要 {plan.Pending.Count} 个空闲槽位，当前只有 {capacity} 个。未导入任何存档。";
+            return plan.Result;
+        }
+
+        private bool PublishNewImport(int slot, (string Path, string Checksum) temporary, GameSaveSnapshot snapshot)
+        {
+            string path = GetSlotPath(slot);
+            using var writer = OpenWriterLock(path);
+            if (File.Exists(path) || File.Exists(path + ".bak") || Directory.Exists(path) || Directory.Exists(path + ".bak"))
+                return false;
+            File.Move(temporary.Path, path);
+            RememberIdentity(temporary.Checksum, snapshot);
+            _unsavedRestoreFailures.Remove(slot);
+            return true;
+        }
+
+        private OriginalImportResult CommitImports(ImportPlan plan, Func<GameSaveSnapshot, bool> validate, List<(string Path, string Checksum)> staged
+#if PAL3A
+            , IReadOnlyList<OriginalCompletionRecord> completions
+#endif
+        )
+        {
+            var result = plan.Result;
+            var pending = plan.Pending;
+#if PAL3A
+            OriginalCompletionRecord pendingCompletion = null;
+            var completionPreview = completions is { Count: > 0 }
+                ? ReadCompletionPreview(save => CompletionSnapshotValidator?.Invoke(save) == true || validate(save))
+                : default;
+            OriginalCompletionRecord existingCompletion = completionPreview.Original;
+            if (existingCompletion == null && completionPreview.Snapshot?.CompletionSave == true)
+                existingCompletion = new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(completionPreview.Snapshot) };
+            foreach (OriginalCompletionRecord record in completions ?? Array.Empty<OriginalCompletionRecord>())
+            {
+                if (record?.IsValid() != true || CompletionValidator?.Invoke(record) == false)
+                {
+                    result.Error = "通关档校验失败，未导入任何存档。";
                     return result;
                 }
-                try
+                OriginalCompletionRecord knownCompletion = pendingCompletion ?? existingCompletion;
+                if (knownCompletion != null && JToken.DeepEquals(JObject.FromObject(knownCompletion), JObject.FromObject(record)))
                 {
-#if PAL3A
-                    if (pendingCompletion != null)
-                    {
-                        if (!WriteOriginalCompletion(pendingCompletion, validate, completionPreview.Revision))
-                            throw new IOException("通关档位已发生变化。");
-                        result.ImportedCompletion = true;
-                        result.Imported++;
-                    }
+                    result.Duplicates++;
+                    continue;
+                }
+                if (pendingCompletion != null || completionPreview.Revision.Occupied || !completionPreview.Revision.CanVerify)
+                {
+                    result.Error = "98 通关档位已占用或无法核对，未导入任何存档。请先通过“导入通关档”确认替换。";
+                    return result;
+                }
+                pendingCompletion = record;
+            }
 #endif
-                    for (int index = 0; index < pending.Count; index++)
-                    {
-                        if (!Write(free[index], pending[index], validate, replaceExisting: false))
-                            throw new IOException("存档槽已发生变化。");
-                        result.Imported++;
-                        result.ImportedSnapshots.Add(pending[index]);
-                    }
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            int[] free = FreeImportSlots();
+            if (pending.Count > free.Length)
+                return InsufficientCapacity(plan, free.Length);
+            try
+            {
+#if PAL3A
+                if (pendingCompletion != null)
                 {
-                    result.Error = $"已导入 {result.Imported} 个，跳过 {result.Duplicates} 个重复存档；其余导入失败：{exception.Message}";
+                    if (!WriteOriginalCompletion(pendingCompletion, validate, completionPreview.Revision))
+                        throw new IOException("通关档位已发生变化。");
+                    result.ImportedCompletion = true;
+                    result.Imported++;
                 }
+#endif
+                for (int index = 0; index < pending.Count; index++)
+                {
+                    bool written = staged == null
+                        ? Write(free[index], pending[index], validate, replaceExisting: false)
+                        : PublishNewImport(free[index], staged[index], pending[index]);
+                    if (!written)
+                        throw new IOException("存档槽已发生变化。");
+                    result.Imported++;
+                    result.ImportedSnapshots.Add(pending[index]);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                result.Error = $"已导入 {result.Imported} 个，跳过 {result.Duplicates} 个重复存档；其余导入失败：{exception.Message}";
             }
             return result;
         }

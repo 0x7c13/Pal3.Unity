@@ -219,8 +219,9 @@ namespace Pal3.Game.Tests
                 snapshot.Screenshot = null;
                 store.Write(1, snapshot, Valid);
                 menu.ShowMenu();
-                Call(menu, "ShowNativeSaveSlots", true);
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
                 yield return null;
+                yield return WaitForSaveRows();
                 Button slot = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_01");
                 Assert.That(slot.GetComponentsInChildren<TextMeshProUGUI>().Any(text => text.text == "暂无截图"), Is.True);
                 Assert.That(slot.GetComponentsInChildren<RawImage>(), Is.Empty);

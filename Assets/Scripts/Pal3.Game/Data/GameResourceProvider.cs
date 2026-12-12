@@ -555,7 +555,7 @@ namespace Pal3.Game.Data
                 TryFindBinkVideoInArchives(videoName, out _);
         }
 
-        public HashSet<string> GetAvailableVideoNames()
+        public HashSet<string> GetAvailableVideoNames(IEnumerable<string> archiveCandidates = null)
         {
             HashSet<string> videos = new(StringComparer.OrdinalIgnoreCase);
 
@@ -577,6 +577,19 @@ namespace Pal3.Game.Data
                         videos.Add(stem);
                     }
                 }
+            }
+
+            // The gallery knows its complete movie list. Resolve those paths via the CPK
+            // index without reading the filenames of every mounted scene and sound archive.
+            if (archiveCandidates != null)
+            {
+                foreach (string stem in archiveCandidates)
+                {
+                    if (!string.IsNullOrEmpty(stem) && !videos.Contains(stem) && TryFindBinkVideoInArchives(stem, out _))
+                        videos.Add(stem);
+                }
+
+                return videos;
             }
 
             foreach (string virtualPath in _fileSystem.Search(".bik"))

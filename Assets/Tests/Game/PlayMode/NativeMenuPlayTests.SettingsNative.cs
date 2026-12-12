@@ -105,7 +105,7 @@ namespace Pal3.Game.Tests
                         menu.HideMenu();
                         Assert.That(saves.SaveGameStateToSlot(1), Is.True);
                         menu.ShowMenu();
-                        Call(menu, "ShowNativeSaveSlots", true);
+                        Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
                         yield return null;
                         Slider systemMusic = View().Selectables.OfType<Slider>().Single(slider => slider.name == "音乐");
                         Slider systemSfx = View().Selectables.OfType<Slider>().Single(slider => slider.name == "音效");
@@ -117,6 +117,7 @@ namespace Pal3.Game.Tests
                             "Original System menu sfx slider must remain functional.");
                         systemMusic.value = previousMusic;
                         systemSfx.value = previousSfx;
+                        yield return WaitForSaveRows();
                         Button slotOne = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_01");
                         RawImage shot = slotOne.GetComponentInChildren<RawImage>();
                         Assert.That(shot, Is.Not.Null);
