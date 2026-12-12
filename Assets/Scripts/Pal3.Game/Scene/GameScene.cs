@@ -953,6 +953,7 @@ namespace Pal3.Game.Scene
 #if PAL3
             if (sceneObject is SpecialSwitchObject special)
                 Tilemap?.SetMonsterBarrier(special, true);
+            Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
             _activatedSceneObjectAllocations.Add(sceneObject);
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
@@ -993,6 +994,7 @@ namespace Pal3.Game.Scene
 #if PAL3
             if (sceneObject is SpecialSwitchObject special)
                 Tilemap?.SetMonsterBarrier(special, false);
+            Tilemap?.SetPlayerBarrier(sceneObject, false);
 #endif
             sceneObject.Deactivate();
         }

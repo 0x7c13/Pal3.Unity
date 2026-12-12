@@ -6,6 +6,9 @@
 namespace Pal3.Game.UI
 {
     using System;
+#if PAL3
+    using Core.Contract.Enums;
+#endif
     using Data;
     using Engine.Services;
     using NativeMenus;
@@ -348,6 +351,22 @@ namespace Pal3.Game.UI
             image.fillOrigin = 0;
             return image;
         }
+
+#if PAL3
+        internal void SetLeaderPoison(ActorCombatStateType? poison)
+        {
+            // UISceneFace applies CB_COLOR_* to every button state, independently of portrait changes.
+            MenuButton.targetGraphic.color = poison switch
+            {
+                ActorCombatStateType.PoisonWind => new Color32(82, 182, 107, 255),
+                ActorCombatStateType.PoisonThunder => new Color32(164, 102, 234, 255),
+                ActorCombatStateType.PoisonWater => new Color32(57, 154, 173, 255),
+                ActorCombatStateType.PoisonFire => new Color32(222, 117, 49, 255),
+                ActorCombatStateType.PoisonEarth => new Color32(214, 174, 90, 255),
+                _ => Color.white,
+            };
+        }
+#endif
 
         internal void SetVitals(int health, int maximumHealth, int magic, int maximumMagic)
         {

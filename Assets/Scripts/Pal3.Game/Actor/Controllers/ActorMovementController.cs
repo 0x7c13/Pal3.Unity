@@ -71,6 +71,9 @@ namespace Pal3.Game.Actor.Controllers
 
         private GameActor _actor;
         private Tilemap _tilemap;
+#if PAL3
+        private Func<Vector3, bool> _hasIntermediateGround;
+#endif
         private ActorActionController _actionController;
         private int _currentLayerIndex = 0;
 
@@ -726,6 +729,16 @@ namespace Pal3.Game.Actor.Controllers
 
             Vector3 newPosition = new(goalXZPosition.x, goalYPosition, goalXZPosition.y);
 
+            if (!ignoreObstacle && _actor.Info.Type == ActorType.MainActor)
+            {
+                if (!_tilemap.TryResolvePlayerStep(_currentLayerIndex, currentPosition, newPosition, out var destination,
+                        _hasIntermediateGround ??= HasIntermediateGround,
+                        stopAtRockTriggers: !_teamMovement && !HasScriptedMovement && navigationCheck == null))
+                    return MovementResult.Blocked;
+                newPosition = destination;
+                goalXZPosition = new Vector2(newPosition.x, newPosition.z);
+            }
+
             // Authored patrols ignore static NAV, but like pursuit and
             // return routes must respect active mechanisms, even on long frames.
             if (_actor.Info.Type == ActorType.CombatNpc &&
@@ -1043,6 +1056,11 @@ namespace Pal3.Game.Actor.Controllers
             groundY = map.GetGroundHeight(layer, position) + 2f / 20f;
             return true;
         }
+#endif
+
+#if PAL3
+        private bool HasIntermediateGround(Vector3 point) =>
+            CanGotoPosition(Transform.Position, point, allowLayerChange: false, out _);
 #endif
 
         private bool CanGotoPosition(Vector3 currentPosition, Vector3 newPosition, bool allowLayerChange,

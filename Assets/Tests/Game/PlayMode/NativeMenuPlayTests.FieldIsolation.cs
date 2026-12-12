@@ -52,6 +52,38 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldLeaderFaceTracksTerrainPoisonAndRecovery()
+        {
+            yield return BootAndEnter();
+            SceneStorageLoad("m18", "1");
+            var team = Get<GameSystems.Team.TeamManager>();
+            team.AddActor(Core.Contract.Enums.PlayerActorId.LongKui);
+            Pal3.Instance.Execute(new ActorActivateCommand(2, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 114, 123));
+            yield return null;
+            var progress = Get<GameSystems.Team.PlayerProgressManager>();
+            var hud = Get<UI.TouchControlUIManager>();
+            var view = (UI.FieldControlView)Field(hud, "_view");
+            var face = view.MenuButton.targetGraphic;
+            Get<PlayerGamePlayManager>().Update(0f);
+            hud.Update();
+            Assert.That(progress.GetFieldPoison(2), Is.EqualTo(Core.Contract.Enums.ActorCombatStateType.PoisonWater));
+            Assert.That((Color32)face.color, Is.EqualTo(new Color32(57, 154, 173, 255)));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            hud.Update();
+            Assert.That(face.color, Is.EqualTo(Color.white));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
+            hud.Update();
+            Assert.That((Color32)face.color, Is.EqualTo(new Color32(57, 154, 173, 255)));
+            var saved = progress.CaptureProgress();
+            saved[2].SetFieldPoison(null);
+            progress.RestoreProgress(saved);
+            hud.Update();
+            Assert.That(face.color, Is.EqualTo(Color.white));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SailingMenuExemptsOnlyItsOwnControlLockAndPausesTheBoat()
         {
             yield return BootAndEnter();

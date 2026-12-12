@@ -59,6 +59,201 @@ namespace Pal3.Game.Scene
             // obstacles must leave the other's cells blocked.
             _monsterObstacles.Remove(special.ObjectInfo.LayerIndex);
         }
+
+        private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
+        private readonly Dictionary<int, PlayerObstacles> _playerObstacles = new();
+
+        private sealed class PlayerObstacles
+        {
+            internal readonly HashSet<Vector2Int> Cells = new();
+            internal readonly HashSet<Vector2Int> Solid = new();
+            internal readonly HashSet<Vector2Int> RockTriggers = new();
+            internal int? FlowerCenterRow;
+            internal Dictionary<Vector2Int, int> ExitDistances;
+        }
+
+        internal void SetPlayerBarrier(SceneObjects.SceneObject obstacle, bool active)
+        {
+            if (active)
+            {
+                // M16-2 script 1502 swaps two type-25 models. Unlike the standable
+                // type-37 flowers, both block their own footprint (param[0] == 0).
+                bool blocks = obstacle switch
+                {
+                    SceneObjects.FallableObstacleObject => obstacle.SceneInfo.Is("m18", "2"),
+                    SceneObjects.SpecialSwitchObject => obstacle.SceneInfo.Is("m16", "1") &&
+                        obstacle.GraphicsEffectType == GraphicsEffectType.PoisonFog,
+                    SceneObjects.GeneralSceneObject => obstacle.SceneInfo.Is("m16", "2") &&
+                        obstacle.ObjectInfo.Id is 6 or 27 && obstacle.ObjectInfo.Parameters[0] == 0,
+                    _ => false
+                };
+                if (blocks)
+                    _playerBarriers.Add(obstacle);
+                else if (!_playerBarriers.Remove(obstacle))
+                    return;
+            }
+            else if (!_playerBarriers.Remove(obstacle))
+                return;
+            _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
+        }
+
+        internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
+            Func<Vector3, bool> hasGround = null, bool stopAtRockTriggers = false)
+        {
+            destination = end;
+            if (_playerBarriers.Count == 0)
+                return true;
+
+            if (!_playerObstacles.TryGetValue(layer, out var obstacles))
+            {
+                obstacles = new PlayerObstacles();
+                foreach (var obstacle in _playerBarriers)
+                {
+                    if (obstacle.ObjectInfo.LayerIndex != layer || !obstacle.IsActivated)
+                        continue;
+                    if (obstacle is SceneObjects.FallableObstacleObject && obstacle.ObjectInfo.Times != 0)
+                    {
+                        var rect = obstacle.ObjectInfo.TileMapTriggerRect;
+                        for (int x = rect.Left; x <= rect.Right; x++)
+                        {
+                            for (int y = rect.Top; y <= rect.Bottom; y++)
+                                obstacles.RockTriggers.Add(new Vector2Int(x, y));
+                        }
+                    }
+                    else if (obstacle is SceneObjects.GeneralSceneObject && obstacle.GetPolyModelRenderer() is { } model)
+                    {
+                        var transform = (UnityEngine.Transform)obstacle.GetGameEntity().Transform.NativeObject;
+                        AddBarrierCells(obstacles.Cells, layer, transform, model.GetMeshBounds(),
+                            pad: true, sealEdges: true);
+                        if (obstacle.ObjectInfo.Id == 6)
+                            obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
+                    }
+                    else if (obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is { enabled: true } box)
+                        AddBarrierCells(obstacles.Cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
+                            pad: true, sealEdges: true, solid: obstacles.Solid);
+                }
+                _playerObstacles.Add(layer, obstacles);
+            }
+
+            var cells = obstacles.Cells;
+            var triggers = stopAtRockTriggers && obstacles.RockTriggers.Count > 0 ? obstacles.RockTriggers : null;
+            if (cells.Count == 0 && triggers == null)
+                return true;
+
+            Vector2Int from = GetTilePosition(start, layer);
+            Vector2Int to = GetTilePosition(end, layer);
+            if (from == to)
+                return true;
+            if (obstacles.FlowerCenterRow is int row && (cells.Contains(from) || cells.Contains(to)))
+            {
+                // M16-2 has two approaches to the large flower. The treasure branch
+                // meets it north of the centre, the entrance path to the south.
+                // Pre-fix saves on the branch or under the petals can only exit south.
+                if ((!cells.Contains(from) && from.y >= row) || (!cells.Contains(to) && to.y < row))
+                    return false;
+                cells = null;
+            }
+            else if (cells.Contains(from))
+            {
+                // Old saves can start inside a footprint. Only allow steps towards
+                // a nearest free NAV cell, never a shortcut through the barrier.
+                if ((from - to).sqrMagnitude > 2 || !CanExitThrough(to))
+                    return false;
+                if (from.x != to.x && from.y != to.y &&
+                    (!CanExitThrough(new Vector2Int(from.x, to.y)) || !CanExitThrough(new Vector2Int(to.x, from.y))))
+                    return false;
+                if (!cells.Contains(to))
+                    return true;
+                obstacles.ExitDistances ??= BuildExitDistances(layer, obstacles);
+                return obstacles.ExitDistances.GetValueOrDefault(to, int.MaxValue) <
+                    obstacles.ExitDistances.GetValueOrDefault(from, int.MaxValue);
+
+                bool CanExitThrough(Vector2Int tile) => !obstacles.Solid.Contains(tile) &&
+                    TryGetTile(tile, layer, out var floor) && floor.IsWalkable();
+            }
+
+            // A slow frame can skip the void beside a barrier or land on a
+            // flower across a gap. A standing platform still counts as ground.
+            return HasDirectRoute(layer, start, ref destination, cells, barriersOnly: true,
+                intermediateGround: (from - to).sqrMagnitude > 2 ? hasGround : null, stopTiles: triggers);
+        }
+
+        private Dictionary<Vector2Int, int> BuildExitDistances(int layer, PlayerObstacles obstacles)
+        {
+            // Flood inwards from every walkable exit once, only for legacy positions.
+            var distances = new Dictionary<Vector2Int, int>();
+            var queue = new Queue<Vector2Int>();
+            foreach (Vector2Int tile in obstacles.Cells)
+            {
+                if (!IsOpen(tile))
+                    continue;
+                foreach (Vector2Int step in CardinalSteps)
+                {
+                    Vector2Int next = tile + step;
+                    if (obstacles.Cells.Contains(next) || !IsOpen(next))
+                        continue;
+                    distances.Add(tile, 1);
+                    queue.Enqueue(tile);
+                    break;
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                Vector2Int tile = queue.Dequeue();
+                foreach (Vector2Int step in CardinalSteps)
+                {
+                    Vector2Int next = tile + step;
+                    if (!obstacles.Cells.Contains(next) || distances.ContainsKey(next) || !IsOpen(next))
+                        continue;
+                    distances.Add(next, distances[tile] + 1);
+                    queue.Enqueue(next);
+                }
+            }
+            return distances;
+
+            bool IsOpen(Vector2Int tile) => !obstacles.Solid.Contains(tile) &&
+                TryGetTile(tile, layer, out var floor) && floor.IsWalkable();
+        }
+
+        private void AddBarrierCells(HashSet<Vector2Int> cells, int layer, UnityEngine.Transform transform, UnityEngine.Bounds box,
+            bool pad, bool sealEdges = false, HashSet<Vector2Int> solid = null)
+        {
+            // PAL3 FillMapRect expands the footprint by 1.5 NAV tiles
+            // overall. Test tile centres against the rotated box, not
+            // its enclosing world-aligned rectangle.
+            Vector3 center = transform.TransformPoint(box.center);
+            Vector3 half = box.size * .5f;
+            if (pad)
+            {
+                half.x += .45f;
+                half.z += .45f;
+            }
+            int radius = (int)Math.Ceiling(new Vector2(half.x, half.z).magnitude / NAV_TILE_SIZE.ToUnityDistance()) + 1;
+            Vector2Int origin = GetTilePosition(center, layer);
+            var inverse = transform.worldToLocalMatrix;
+            for (int x = origin.x - radius; x <= origin.x + radius; x++)
+            {
+                for (int y = origin.y - radius; y <= origin.y + radius; y++)
+                {
+                    Vector2Int tile = new(x, y);
+                    if (!IsTilePositionInsideTileMap(tile, layer))
+                        continue;
+                    Vector3 point = GetWorldPosition(tile, layer);
+                    point.y = center.y;
+                    Vector3 local = inverse.MultiplyPoint3x4(point) - box.center;
+                    if (solid != null && Math.Abs(local.x) <= box.extents.x && Math.Abs(local.z) <= box.extents.z)
+                        solid.Add(tile);
+
+                    // Native NAV excludes dist=1. Keep edge walking elsewhere,
+                    // but include wall cells touching a sealed passage.
+                    float edge = sealEdges && GetTile(tile, layer).DistanceToNearestObstacle == 1
+                        ? NAV_TILE_SIZE.ToUnityDistance() * .5f : 0f;
+                    if (Math.Abs(local.x) <= half.x + edge && Math.Abs(local.z) <= half.z + edge)
+                        cells.Add(tile);
+                }
+            }
+        }
 #endif
 
         internal HashSet<Vector2Int> GetMonsterObstacles(int layer)
@@ -74,34 +269,9 @@ namespace Pal3.Game.Scene
                     special.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is not { } box)
                     continue;
 
-                // PAL3 FillMapRect expands the footprint by 1.5 NAV tiles
-                // overall. Test tile centres against the rotated box, not
-                // its enclosing world-aligned rectangle.
-                Vector3 center = box.transform.TransformPoint(box.center);
-                Vector3 half = box.size * .5f;
-                if (special.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
-                    special.GraphicsEffectType == GraphicsEffectType.PoisonFog)
-                {
-                    half.x += .45f;
-                    half.z += .45f;
-                }
-                int radius = (int)Math.Ceiling(new Vector2(half.x, half.z).magnitude / NAV_TILE_SIZE.ToUnityDistance()) + 1;
-                Vector2Int origin = GetTilePosition(center, layer);
-                var inverse = box.transform.worldToLocalMatrix;
-                for (int x = origin.x - radius; x <= origin.x + radius; x++)
-                {
-                    for (int y = origin.y - radius; y <= origin.y + radius; y++)
-                    {
-                        Vector2Int tile = new(x, y);
-                        if (!IsTilePositionInsideTileMap(tile, layer))
-                            continue;
-                        Vector3 point = GetWorldPosition(tile, layer);
-                        point.y = center.y;
-                        Vector3 local = inverse.MultiplyPoint3x4(point) - box.center;
-                        if (Math.Abs(local.x) <= half.x && Math.Abs(local.z) <= half.z)
-                            cells.Add(tile);
-                    }
-                }
+                AddBarrierCells(cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
+                    pad: special.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
+                         special.GraphicsEffectType == GraphicsEffectType.PoisonFog);
             }
 #endif
             _monsterObstacles.Add(layer, cells);
@@ -113,7 +283,11 @@ namespace Pal3.Game.Scene
         internal bool IsMonsterTileWalkable(Vector2Int tile, int layer) =>
             TryGetTile(tile, layer, out var floor) && floor.IsWalkable() && !IsMonsterBarrier(tile, layer);
 
-        internal bool HasDirectMonsterRoute(int layer, Vector3 start, Vector3 end, bool barriersOnly = false)
+        internal bool HasDirectMonsterRoute(int layer, Vector3 start, Vector3 end, bool barriersOnly = false) =>
+            HasDirectRoute(layer, start, ref end, GetMonsterObstacles(layer), barriersOnly);
+
+        private bool HasDirectRoute(int layer, Vector3 start, ref Vector3 end, HashSet<Vector2Int> obstacles, bool barriersOnly,
+            Func<Vector3, bool> intermediateGround = null, HashSet<Vector2Int> stopTiles = null)
         {
             GameBoxVector3 minimum = GetLayer(layer).GameBoxMinWorldPosition;
             Vector2 origin = ToGridPosition(start);
@@ -138,6 +312,7 @@ namespace Pal3.Game.Scene
                         !IsWalkable(current + new Vector2Int(0, step.y))))
                     return false;
 
+                float entry = crossX ? crossingX : crossingY;
                 if (crossX)
                 {
                     current.x += step.x;
@@ -148,8 +323,18 @@ namespace Pal3.Game.Scene
                     current.y += step.y;
                     crossingY += interval.y;
                 }
-                if (!IsWalkable(current))
+                if (!IsWalkable(current) || (intermediateGround != null && current != target &&
+                    !intermediateGround(GetWorldPosition(current, layer))))
                     return false;
+
+                // Only the final player tile sends a trigger notification. Stop
+                // inside the first crossed trigger, along the actual input ray.
+                if (current != target && stopTiles != null && stopTiles.Contains(current))
+                {
+                    float exit = Math.Min(crossingX, crossingY);
+                    end = Vector3.Lerp(start, end, (entry + exit) * .5f);
+                    return true;
+                }
             }
 
             return true;
@@ -160,7 +345,8 @@ namespace Pal3.Game.Scene
                 return new Vector2((point.X - minimum.X) / NAV_TILE_SIZE, (point.Z - minimum.Z) / NAV_TILE_SIZE);
             }
 
-            bool IsWalkable(Vector2Int position) => barriersOnly ? !IsMonsterBarrier(position, layer) : IsMonsterTileWalkable(position, layer);
+            bool IsWalkable(Vector2Int position) => (obstacles == null || !obstacles.Contains(position)) &&
+                (barriersOnly || TryGetTile(position, layer, out var floor) && floor.IsWalkable());
 
             static float FirstCrossing(float origin, int tile, int step, float delta) =>
                 step == 0 ? float.PositiveInfinity : (tile + (step > 0 ? 1 : 0) - origin) / delta;
