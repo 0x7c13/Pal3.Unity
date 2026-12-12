@@ -71,10 +71,15 @@ namespace Pal3.Battle.Presentation
         private readonly List<Number> _numbers = new();
         private readonly Dictionary<string, Stack> _stacks = new(StringComparer.Ordinal);
         private readonly string _guName;
+        private readonly string _moneyUnit;
         private int _eventCursor;
         private long _tick;
 
-        public BattleNumberProjection(string guName = "蛊") => _guName = guName;
+        public BattleNumberProjection(string guName = "蛊", string moneyUnit = "文钱")
+        {
+            _guName = guName;
+            _moneyUnit = moneyUnit;
+        }
 
         public void Synchronize(IReadOnlyList<BattleEvent> events, long simulationTick)
         {
@@ -118,9 +123,12 @@ namespace Pal3.Battle.Presentation
                 double ratio = entry.DurationSeconds > 0 ? Math.Min(1, elapsed / entry.DurationSeconds) : 1;
                 byte alpha = (byte)Math.Clamp(Round((float)((1 - ratio) * 255)), 0, 255);
                 int rise = Round((float)(entry.NumberIsMiss ? ratio * 32 : elapsed * 30));
-                bool cost = entry.Resource == 16;
-                string text = entry.NumberIsMiss ? "MISS" : (cost ? _guName + " " : string.Empty) +
-                    entry.RequestedDelta.ToString(CultureInfo.InvariantCulture);
+                bool cost = entry.Resource is 10 or 16;
+                string text = entry.NumberIsMiss ? "MISS" : entry.RequestedDelta.ToString(CultureInfo.InvariantCulture);
+                if (entry.Resource == 10)
+                    text += _moneyUnit;
+                else if (entry.Resource == 16)
+                    text = _guName + " " + text;
                 uint color = entry.NumberIsMiss || cost ? 0x32ffffu : entry.Resource switch
                 {
                     1 => 0xfbe0a2u,

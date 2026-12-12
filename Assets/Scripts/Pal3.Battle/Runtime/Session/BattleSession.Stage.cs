@@ -245,7 +245,7 @@ namespace Pal3.Battle
                 int offset = _random.Next() % 32;
                 // Freeze the native anchor at activation. Repainting and replay
                 // must not resample an actor which has since moved or vanished.
-                BattleMovementPoint anchor = miss || resource == 16 ? actor.Home : actor.Position;
+                BattleMovementPoint anchor = miss || resource is 10 or 16 ? actor.Home : actor.Position;
                 _events.Add(new BattleEvent
                 {
                     Tick = Tick,
@@ -264,7 +264,10 @@ namespace Pal3.Battle
                     Detail = miss ? "native miss" : "native resource number"
                 });
             }, blockBody || dodgeBody ? _ => PushBodyBlock(actor, dodgeBody) : null);
-            return _stage.TryAdd(actor.Initial.InstanceId, miss ? "miss number" : "resource number", number, BattleStageScheduler.TimeAt(SimulationTick), out _);
+            // ChangeMoney schedules ShowCost without a source command. The payer
+            // anchors the number but owns no task that would prevent formation changes.
+            string owner = resource == 10 ? string.Empty : actor.Initial.InstanceId;
+            return _stage.TryAdd(owner, miss ? "miss number" : "resource number", number, BattleStageScheduler.TimeAt(SimulationTick), out _);
         }
 
         private void PushBodyBlock(Actor actor, bool dodge = false)

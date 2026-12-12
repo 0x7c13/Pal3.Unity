@@ -62,8 +62,9 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        [Test]
-        public void OriginalGlyphInkIsActuallyDrawnAtTheWorldProjectionInAllFourViewports()
+        [TestCase(0)]
+        [TestCase(10)]
+        public void OriginalGlyphInkIsActuallyDrawnAtTheWorldProjectionInAllFourViewports(int resource)
         {
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT") ??
                 Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data", BattleData.Variant));
@@ -92,8 +93,8 @@ namespace Pal3.BattleEditor.Tests
             Set(nameof(BattleEvent.Kind), BattleEventKind.NumberShown);
             Set(nameof(BattleEvent.Target), scenario.Participants[0].InstanceId);
             Set(nameof(BattleEvent.RequestedDelta), -123);
-            Set(nameof(BattleEvent.Resource), 0);
-            Set(nameof(BattleEvent.DurationSeconds), 2f);
+            Set(nameof(BattleEvent.Resource), resource);
+            Set(nameof(BattleEvent.DurationSeconds), resource == 10 ? 3f : 2f);
             Set(nameof(BattleEvent.NumberPosition), new BattleMovementPoint(0, 0, 0));
             Set(nameof(BattleEvent.NumberOffset), 16);
             events.Add(number);
@@ -103,7 +104,8 @@ namespace Pal3.BattleEditor.Tests
                 canvas.Area = new Rect(new Vector2(30, 60), size);
                 canvas.Paint();
                 Assert.That(canvas.Restored, Is.True, "Number drawing must restore the caller's GUI state.");
-                AssertGlyphPixels(canvas);
+                Assert.That(editor.Preview.NumberFrames.Single().Text, Is.EqualTo(resource == 10 ? "-123文钱" : "-123"));
+                AssertGlyphPixels(canvas, number);
             }
             var cache = (Dictionary<char, Texture2D>)typeof(BattlePreview).GetField("_numberGlyphs", BindingFlags.Instance | BindingFlags.NonPublic)
                 .GetValue(editor.Preview);
@@ -163,7 +165,7 @@ namespace Pal3.BattleEditor.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
-        private static void AssertGlyphPixels(Canvas canvas, BattleEvent activation = null)
+        private static void AssertGlyphPixels(Canvas canvas, BattleEvent activation)
         {
             RenderTexture buffer = canvas.RenderTarget;
             Assert.That(buffer, Is.Not.Null);
@@ -171,10 +173,12 @@ namespace Pal3.BattleEditor.Tests
             // The independent camera centers the anchor. The first stack raises
             // the glyphs by ten points and the native glyph height is twenty.
             var context = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
-            float elapsed = activation == null ? 0 : Math.Max(0, BattleStageScheduler.TimeAt(canvas.Editor.Battle.SimulationTick) - activation.NumberStartedTime);
-            int offset = activation == null ? 0 : activation.NumberOffset - 16;
+            bool money = activation.Resource == 10;
+            float elapsed = Math.Max(0, BattleStageScheduler.TimeAt(canvas.Editor.Battle.SimulationTick) - activation.NumberStartedTime);
+            int offset = activation.NumberOffset - (money ? 32 : 16);
             int rise = (int)Math.Round(elapsed * 30, MidpointRounding.ToEven);
-            int width = activation == null ? 40 : activation.RequestedDelta.ToString(System.Globalization.CultureInfo.InvariantCulture).Length * 10;
+            int digitsWidth = activation.RequestedDelta.ToString(System.Globalization.CultureInfo.InvariantCulture).Length * 10;
+            int width = digitsWidth + (money ? 40 : 0);
             Vector2 start = canvas.Area.center + new Vector2(offset, -10 - rise) * context.Scale;
             Rect expected = new(Vector2.Scale(start, density), Vector2.Scale(new Vector2(width, 20) * context.Scale, density));
             Rect area = new(Vector2.Scale(canvas.Area.position, density), Vector2.Scale(canvas.Area.size, density));
@@ -186,20 +190,24 @@ namespace Pal3.BattleEditor.Tests
                 texture.ReadPixels(new Rect(0, 0, buffer.width, buffer.height), 0, 0);
                 texture.Apply();
                 Color32[] pixels = texture.GetPixels32();
-                int ink = 0, outside = 0;
+                int ink = 0, outside = 0, unitInk = 0;
                 Rect tolerance = Rect.MinMaxRect(expected.xMin - 2, expected.yMin - 2, expected.xMax + 2, expected.yMax + 2);
                 for (int y = Math.Max(0, (int)area.yMin); y < Math.Min(buffer.height, area.yMax); y++)
                     for (int x = Math.Max(0, (int)area.xMin); x < Math.Min(buffer.width, area.xMax); x++)
                     {
                         Color32 pixel = pixels[(buffer.height - 1 - y) * buffer.width + x];
-                        if (pixel.b < 140 || pixel.r > 120 || pixel.g > 120)
+                        if (pixel.b < 140 || pixel.r > 120 || (money ? pixel.g < 140 : pixel.g > 120))
                             continue;
                         ink++;
+                        if (money && x >= expected.xMin + digitsWidth * context.Scale * density.x)
+                            unitInk++;
                         if (!tolerance.Contains(new Vector2(x, y)))
                             outside++;
                     }
                 Assert.That(ink, Is.GreaterThan(20), "The production draw path must render native TFT glyph ink.");
-                Assert.That(outside, Is.Zero, "Actual glyph pixels drifted away from the projected 10-pixel cells: " + expected);
+                if (money)
+                    Assert.That(unitInk, Is.GreaterThan(20), "The Chinese currency suffix must be visible.");
+                Assert.That(outside, Is.Zero, "Actual glyph pixels drifted away from the projected cells: " + expected);
             }
             finally
             {

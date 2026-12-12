@@ -41,7 +41,9 @@ namespace Pal3.BattleEditor
             if (_numberOwner != combat)
             {
                 _numberOwner = combat;
-                _numbers = new BattleNumberProjection(_data.Resources.Codepage == 950 ? "蠱" : "蛊");
+                _numbers = _data.Resources.Codepage == 950
+                    ? new BattleNumberProjection("蠱", "文錢")
+                    : new BattleNumberProjection();
             }
             if (combat.Status != BattleSessionStatus.Running)
             {
