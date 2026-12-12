@@ -241,7 +241,7 @@ namespace Pal3.Game.Scene
 #if PAL3A
                 _currentGameScene.RestoreCheckpointObjects = restoreCheckpointObjects;
 #endif
-                _currentGameScene.Load(scnFile, _currentSceneRoot);
+                _currentGameScene.Load(scnFile, _currentSceneRoot, CurrentSceneAddress);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
             }
             catch
