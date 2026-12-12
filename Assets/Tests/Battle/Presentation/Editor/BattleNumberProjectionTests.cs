@@ -118,6 +118,23 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(frame.Color, Is.EqualTo(0x32ffff));
         }
 
+        [TestCase("文钱")]
+        [TestCase("文錢")]
+        public void MoneyCostKeepsItsSignUnitAndNativeOffsetAndFadesOverThreeSeconds(string unit)
+        {
+            var projection = new BattleNumberProjection(moneyUnit: unit);
+            var events = new[] { Number(-101, 10, 3f) };
+            projection.Synchronize(events, 75);
+            BattleNumberFrame frame = projection.Sample().Single();
+            Assert.That(frame.Text, Is.EqualTo("-101" + unit));
+            Assert.That(frame.Color, Is.EqualTo(0x32ffff));
+            Assert.That(frame.OffsetX, Is.EqualTo(-1));
+            Assert.That(frame.OffsetY, Is.EqualTo(-35));
+            Assert.That(frame.Alpha, Is.EqualTo(128));
+            projection.Synchronize(events, 151);
+            Assert.That(projection.Sample(), Is.Empty);
+        }
+
         [Test]
         public void SimultaneousNumbersStackAndBatchedSteppingPreservesTheirOrder()
         {

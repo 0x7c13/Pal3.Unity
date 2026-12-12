@@ -201,6 +201,10 @@ namespace Pal3.BattleEditor.Tests
             Steps(session);
             Assert.That(Actor(session, "A").Hp, Is.EqualTo(460));
             Assert.That(session.Money, Is.EqualTo(moneyAfter));
+            Steps(session, 1);
+            var costs = session.Events.Where(entry => entry.Kind == BattleEventKind.NumberShown && entry.Resource == 10);
+            Assert.That(costs.Select(entry => entry.RequestedDelta),
+                Is.EqualTo(moneyAfter == 120 ? Array.Empty<int>() : new[] { moneyAfter - 120 }));
         }
 
         [TestCase("PAL3")]
@@ -218,6 +222,11 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", ability.Id)), Is.True);
             Steps(session);
             Assert.That(session.Money, Is.Zero);
+            Steps(session, 1);
+            BattleEvent cost = session.Events.Single(entry => entry.Kind == BattleEventKind.NumberShown && entry.Resource == 10);
+            Assert.That(cost.Target, Is.EqualTo("A"));
+            Assert.That(cost.RequestedDelta, Is.EqualTo(-3000));
+            Assert.That(cost.DurationSeconds, Is.EqualTo(3f));
         }
 
         [TestCase("PAL3", 1000)]
@@ -362,6 +371,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.StealPools.Single(pool => pool.Actor == "E").Money, Is.EqualTo(58));
             Assert.That(session.StealPools.Single(pool => pool.Actor == "E").ItemCount, Is.EqualTo(5));
             Assert.That(session.StealPools.Single(pool => pool.Actor == "E2").Money, Is.EqualTo(100));
+            Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.NumberShown && entry.Resource == 10), Is.False);
             Assert.That(session.Events.Last().RandomState, Is.EqualTo(3357800067u));
             BattleSession replay = BattleReplay.Play(new BattleSetup(scenario), new Catalog(), session.Inputs, session.Tick, new ReadyRules(), definitions);
             Assert.That(replay.Money, Is.EqualTo(session.Money));
@@ -435,16 +445,50 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(payment, Is.EqualTo(paid));
         }
 
-        [Test]
-        public void MoneyShieldPreventsHpAndSleepChangesButThePhysicalSecondSlotInterruptPrecedesPayment()
+        [TestCase(1000)]
+        [TestCase(10)]
+        [TestCase(0)]
+        public void MoneyShieldShowsOnlyTheAmountPaidAndAnyUncoveredDamage(int money)
+        {
+            BattleSession session = AttackCastingActorWithMoneyShield(money, 1);
+            Steps(session, 3);
+            BattleEvent[] numbers = session.Events.Where(entry => entry.Kind == BattleEventKind.NumberShown).ToArray();
+            Assert.That(numbers.All(entry => entry.Target == "A"), Is.True);
+            int paid = money - session.Money;
+            Assert.That(numbers.Where(entry => entry.Resource == 10).Select(entry => entry.RequestedDelta),
+                Is.EqualTo(money > 0 ? new[] { -paid } : Array.Empty<int>()));
+            if (money == 1000)
+            {
+                Assert.That(paid, Is.Positive);
+                Assert.That(Actor(session, "A").Hp, Is.EqualTo(1));
+                Assert.That(numbers.Single().DurationSeconds, Is.EqualTo(3f));
+            }
+            else
+            {
+                Assert.That(session.Money, Is.Zero);
+                Assert.That(Actor(session, "A").Hp, Is.Zero);
+                BattleEvent hit = session.Events.Single(entry => entry.Kind == BattleEventKind.Hit);
+                Assert.That(numbers.Single(entry => entry.Resource == 0).RequestedDelta, Is.EqualTo(hit.RequestedDelta + paid));
+            }
+        }
+
+        private static BattleSession AttackCastingActorWithMoneyShield(int money, int hp)
         {
             BattleScenario scenario = Scenario();
-            scenario.Money = 1000;
+            scenario.Money = money;
+            scenario.Participants[0].Vitals[0] = hp;
             var ability = new BattleAbilityData { Id = 301, IsMagic = true, Range = BattleTargetRange.OpponentSingle };
             Learn(scenario.Participants[0], 301, 1);
             BattleSession session = Session(scenario, new[] { ability }, new BattleActorData { InstanceId = "A", Identity = 0, MoneyShield = true });
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301)), Is.True);
             Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "A")), Is.True);
+            return session;
+        }
+
+        [Test]
+        public void MoneyShieldPreventsHpAndSleepChangesButThePhysicalSecondSlotInterruptPrecedesPayment()
+        {
+            BattleSession session = AttackCastingActorWithMoneyShield(1000, 500);
             Steps(session);
             Assert.That(Actor(session, "A").Hp, Is.EqualTo(500));
             Assert.That(Actor(session, "A").CurrentAction, Is.Null);

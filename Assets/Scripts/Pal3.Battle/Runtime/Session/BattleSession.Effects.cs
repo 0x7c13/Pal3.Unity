@@ -382,6 +382,8 @@ namespace Pal3.Battle
             int actual = ResourceValue(actor, resource) - before;
             MarkStateChanged();
             AddResource(source, actor, actionId, resource, before, ResourceValue(actor, resource), requested, reason);
+            if (resource == 10 && actual < 0)
+                QueueNumber(actor, resource, actual, 3f, false);
             // Only a successfully registered displayed GP/MP number clamps the native return value.
             bool displayed = resource is 1 or 2 && requested != 0 && showNumber && QueueNumber(actor, resource, actual, 2.5f, false);
             return resource is 1 or 2 ? displayed ? actual : delta : actual;

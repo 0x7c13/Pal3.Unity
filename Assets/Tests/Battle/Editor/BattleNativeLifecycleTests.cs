@@ -277,6 +277,26 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
+        public void MoneyCostNumberUsesThePayerAsItsAnchorWithoutBlockingFormation(string variant)
+        {
+            BattleScenario scenario = Scenario(variant, true);
+            scenario.Money = 100;
+            BattleSession session = Session(scenario, out _, ready: new[] { "C" });
+            object payer = NativeActor(session, "A");
+            payer.GetType().GetField("Position").SetValue(payer, new BattleMovementPoint(123, 0, 456));
+            Assert.That(WriteResource(session, "A", 10, -30), Is.EqualTo(-30));
+            Steps(session, 1);
+            BattleEvent number = session.Events.Single(entry => entry.Kind == BattleEventKind.NumberShown);
+            Assert.That(number.Target, Is.EqualTo("A"));
+            Assert.That(number.RequestedDelta, Is.EqualTo(-30));
+            Assert.That(number.NumberPosition.X, Is.EqualTo(Actor(session, "A").Home.X));
+            Assert.That(number.NumberPosition.Z, Is.EqualTo(Actor(session, "A").Home.Z));
+            Assert.That(session.CanBeginFormation("C"), Is.Null);
+            Assert.That(session.BeginFormation("C"), Is.True);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
         public void AFullHpRecoveryNumberKeepsFormationLockedUntilItsStageDeletion(string variant)
         {
             BattleSession session = Session(Scenario(variant, true), out _, ready: new[] { "C" });
