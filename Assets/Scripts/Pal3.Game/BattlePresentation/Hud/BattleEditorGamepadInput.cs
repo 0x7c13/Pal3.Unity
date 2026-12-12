@@ -61,7 +61,7 @@ namespace Pal3.BattleEditor
 
         private PendingIntent PointingReset(Gamepad device)
         {
-            return new PendingIntent(device, new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Point,
+            return new PendingIntent(device, new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.ResetPointing,
                 BattleHudDirection.Neutral, false, ++_eventSequence * 2,
                 BattleHudDirection.Neutral), _suspensionVersion);
         }
@@ -253,16 +253,18 @@ namespace Pal3.BattleEditor
                 return true;
             if (intent.IsRepeat && _pointingDevice != device)
                 return false;
-            if (intent.Kind != BattleEditorGamepadIntentKind.Point || direction != BattleHudDirection.Neutral)
+            // A release ends held input but leaves the selection with its owner.
+            // Only a reset of that device should move the wheel back to Attack.
+            if (intent.Kind == BattleEditorGamepadIntentKind.ResetPointing)
             {
-                _pointingDevice = device;
+                if (_pointingDevice != device)
+                    return false;
+                _pointingDevice = null;
                 return true;
             }
-            // Releases and device resets only clear the controller that is
-            // currently pointing. Another controller may have taken over.
-            if (_pointingDevice != device)
-                return false;
-            _pointingDevice = null;
+            if (intent.Kind == BattleEditorGamepadIntentKind.Point && direction == BattleHudDirection.Neutral)
+                return _pointingDevice == device;
+            _pointingDevice = device;
             return true;
         }
 

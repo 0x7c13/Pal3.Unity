@@ -849,7 +849,7 @@ namespace Pal3.BattleEditor.Tests
             BattleSession reverse = BindBattle();
             inputs = reverse.Inputs.Count;
             yield return SendBatchInWindow(down, neutral, confirm, neutral);
-            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Targets), "Releasing Down returns the command wheel to Attack before the later A.");
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Items), "Releasing Down keeps Items selected for the later A.");
             Assert.That(reverse.Inputs.Count, Is.EqualTo(inputs));
             BindBattle();
             yield return SendBatchInWindow(confirm, neutral, cancel, neutral);
@@ -882,9 +882,13 @@ namespace Pal3.BattleEditor.Tests
                         yield return EditorInputUpdate();
                     Assert.That(_gamepad.dpad.ReadValue(), Is.EqualTo(Vector2.zero));
                     yield return SendDelta(_gamepad.leftStick.y, 1);
-                    Assert.That(intents.Count, Is.EqualTo(2), "A partial delta after reset must use the real neutral baseline rather than cached DpadRight.");
-                    Assert.That(intents[1].Direction, Is.EqualTo(BattleHudDirection.Up));
-                    Assert.That(intents[1].IsRepeat, Is.False);
+                    Assert.That(intents.Count, Is.EqualTo(3));
+                    Assert.That(intents[1].Kind, Is.EqualTo(BattleEditorGamepadIntentKind.ResetPointing));
+                    Assert.That(intents[1].Direction, Is.EqualTo(BattleHudDirection.Neutral));
+                    Assert.That(intents[2].Kind, Is.EqualTo(BattleEditorGamepadIntentKind.Navigate));
+                    Assert.That(intents[2].Direction, Is.EqualTo(BattleHudDirection.Up),
+                        "A partial delta after reset must use the real neutral baseline rather than cached DpadRight.");
+                    Assert.That(intents[2].IsRepeat, Is.False);
                 }
         }
 
@@ -919,7 +923,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [UnityTest]
-        public IEnumerator NativeNeutralConfirmAndHeldConfirmUseTheirOwnEventSnapshotsWithoutAWindow()
+        public IEnumerator NativeReleasedAndHeldConfirmBothOpenSelectedCommandWithoutAWindow()
         {
             BattleSession battle = BattleHudTests.Session();
             var hud = new BattleHudView();
@@ -938,8 +942,7 @@ namespace Pal3.BattleEditor.Tests
             InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
             InputSystem.QueueStateEvent(_gamepad, new GamepadState());
             yield return EditorInputUpdate();
-            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Targets));
-            Assert.That(hud.Presenter.Command.Action, Is.EqualTo(BattleAction.Attack));
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Skills));
             hud.Presenter.Back();
             InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadUp).WithButton(GamepadButton.South));
             InputSystem.QueueStateEvent(_gamepad, new GamepadState());
@@ -1099,7 +1102,7 @@ namespace Pal3.BattleEditor.Tests
             yield return Send(new GamepadState());
             Assert.That(hud.Presenter.FocusedId, Is.EqualTo("defend"), "A's release must not clear B's direction.");
             yield return Send(new GamepadState(), _otherGamepad);
-            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("attack"));
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("defend"), "Releasing B keeps the last selected command.");
         }
     }
 }

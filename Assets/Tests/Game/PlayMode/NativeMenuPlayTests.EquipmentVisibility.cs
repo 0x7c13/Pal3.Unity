@@ -23,12 +23,55 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.InputSystem.UI;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GamepadEquipmentSlotsLinkBothDirectionsAfterNavigationRefresh()
+        {
+            yield return BootAndEnter();
+            MainMenu menu = Get<MainMenu>();
+            menu.ShowMenu();
+            menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Clothing, inspectEquipped: true);
+            yield return null;
+            foreach (var pair in new[] { ("武器", "鞋子"), ("头部", "饰品一"), ("衣服", "饰品二") })
+            {
+                var left = NamedRow("EquipSlot " + pair.Item1);
+                var right = NamedRow("EquipSlot " + pair.Item2);
+                Assert.That(left.navigation.selectOnRight, Is.SameAs(right), pair.Item1);
+                Assert.That(right.navigation.selectOnLeft, Is.SameAs(left), pair.Item2);
+                View().RefreshNavigation();
+                Assert.That(left.navigation.selectOnRight, Is.SameAs(right));
+                Assert.That(right.navigation.selectOnLeft, Is.SameAs(left));
+            }
+
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                EventSystem.current.SetSelectedGameObject(NamedRow("EquipSlot 衣服").gameObject);
+                foreach (var key in new[] { GamepadButton.DpadRight, GamepadButton.DpadLeft })
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(key));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                    string slot = key == GamepadButton.DpadRight ? "饰品二" : "衣服";
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(NamedRow("EquipSlot " + slot).gameObject));
+                }
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(pad);
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator EquippedSlotInspectionShowsWornItemWithoutSelectingOrConsumingCandidates()
         {
@@ -98,7 +141,10 @@ namespace Pal3.Game.Tests
                         Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[candidate].Name));
                         EndRowHover(candidateRow);
                         Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[worn].Name), "Hover exit must restore worn inspection.");
-                        yield return Activate(candidateRow, input);
+                        if (input == "pad")
+                            yield return NavigateTo(candidateRow, Gamepad.current);
+                        else
+                            yield return Activate(candidateRow, input);
                         Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(infos[candidate].Name));
                         Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("候选装备"));
                         Assert.That(EquipmentActionButton("装备").interactable, Is.True);

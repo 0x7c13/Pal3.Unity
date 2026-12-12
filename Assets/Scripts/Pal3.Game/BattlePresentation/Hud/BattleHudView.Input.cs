@@ -426,11 +426,15 @@ namespace Pal3.BattleEditor
 
         public bool SendGamepadIntent(BattleEditorGamepadIntent input)
         {
-            BattleHudDirection? pointingDirection = input.PointingDirection;
-            _gamepadPointingDirection = pointingDirection;
+            // A centered stick has no new selection. Keep the visible command
+            // even when the release and Confirm arrive in the same update.
+            _gamepadPointingDirection = input.PointingDirection == BattleHudDirection.Neutral ? null : input.PointingDirection;
             BattleHudIntent? intent = input.Kind switch
             {
-                BattleEditorGamepadIntentKind.Point when _presenter.Page == BattleHudPage.Commands => new BattleHudIntent(BattleHudIntentKind.Navigate, direction: input.Direction),
+                BattleEditorGamepadIntentKind.ResetPointing when _presenter.Page == BattleHudPage.Commands =>
+                    new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Neutral),
+                BattleEditorGamepadIntentKind.Point when _presenter.Page == BattleHudPage.Commands && input.Direction != BattleHudDirection.Neutral =>
+                    new BattleHudIntent(BattleHudIntentKind.Navigate, direction: input.Direction),
                 BattleEditorGamepadIntentKind.Navigate => new BattleHudIntent(BattleHudIntentKind.Navigate, direction: input.Direction),
                 BattleEditorGamepadIntentKind.Confirm => new BattleHudIntent(BattleHudIntentKind.Confirm),
                 BattleEditorGamepadIntentKind.Cancel => new BattleHudIntent(BattleHudIntentKind.Back),
@@ -441,22 +445,12 @@ namespace Pal3.BattleEditor
                 _ => null
             };
             BattleHudPage before = _presenter.Page;
-            if (intent?.Kind == BattleHudIntentKind.Confirm && before == BattleHudPage.Commands &&
-                pointingDirection.HasValue && (pointingDirection != BattleHudDirection.Neutral || CommandRingFocused()))
+            if (intent?.Kind == BattleHudIntentKind.Confirm && before == BattleHudPage.Commands)
                 ApplyGamepadPointing();
             bool accepted = intent.HasValue && Dispatch(intent.Value);
             if (before != BattleHudPage.Commands && _presenter.Page == BattleHudPage.Commands)
                 ApplyGamepadPointing();
             return accepted;
-        }
-
-        private bool CommandRingFocused()
-        {
-            string focus = _presenter.FocusedId;
-            foreach (BattleHudFocus item in _presenter.FocusItems())
-                if (item.Id == focus)
-                    return item.Column is >= 0 and <= 2 && item.Row is >= 0 and <= 2;
-            return false;
         }
 
         private void ApplyGamepadPointing()
