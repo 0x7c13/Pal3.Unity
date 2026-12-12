@@ -20,6 +20,26 @@
   ],
   "groups": [
     {
+      "name": "Three",
+      "layers": [
+        {
+          "image-name": "Three.png",
+          "name": "Three",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
       "name": "Blue ink calligraphy",
       "layers": [
         {
@@ -27,7 +47,7 @@
           "name": "Blue ink calligraphy",
           "position": {
             "scale": 1,
-            "translation-in-points": [0, 66]
+            "translation-in-points": [-29, -5]
           },
           "glass": true
         }
@@ -44,11 +64,11 @@
       }
     },
     {
-      "name": "Frost moon and magnolia",
+      "name": "Frost moon and blossoms",
       "layers": [
         {
           "image-name": "FrostMoon.png",
-          "name": "Frost moon and magnolia",
+          "name": "Frost moon and blossoms",
           "glass": true,
           "opacity-specializations": [
             {

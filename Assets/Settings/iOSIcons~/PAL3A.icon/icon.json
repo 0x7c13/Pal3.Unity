@@ -3,16 +3,16 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.67059,0.27843,0.61961,1.00000",
-          "srgb:0.25882,0.05882,0.32549,1.00000"
+          "srgb:0.94902,0.55686,0.77255,1.00000",
+          "srgb:0.67843,0.23922,0.49020,1.00000"
         ]
       }
     },
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.33333,0.16863,0.38431,1.00000",
-          "srgb:0.13333,0.05098,0.18824,1.00000"
+          "srgb:0.58431,0.16078,0.47059,1.00000",
+          "srgb:0.23529,0.02353,0.19608,1.00000"
         ]
       },
       "appearance": "dark"
@@ -20,15 +20,11 @@
   ],
   "groups": [
     {
-      "name": "Blue ink calligraphy",
+      "name": "Blue ink calligraphy and red seal",
       "layers": [
         {
           "image-name": "Calligraphy.png",
-          "name": "Blue ink calligraphy",
-          "position": {
-            "scale": 1,
-            "translation-in-points": [0, 66]
-          },
+          "name": "Blue ink calligraphy and red seal",
           "glass": true
         }
       ],
@@ -44,11 +40,11 @@
       }
     },
     {
-      "name": "Orbital moon and clouds",
+      "name": "Pearl crescent and clouds",
       "layers": [
         {
           "image-name": "OrbitalMoon.png",
-          "name": "Orbital moon and clouds",
+          "name": "Pearl crescent and clouds",
           "glass": true,
           "opacity-specializations": [
             {
