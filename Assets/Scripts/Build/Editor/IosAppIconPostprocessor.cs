@@ -5,6 +5,7 @@ namespace Build.Editor
     using System.IO;
     using Pal3.Game.Constants;
     using UnityEditor;
+    using UnityEditor.Build;
     using UnityEditor.Callbacks;
     using UnityEditor.iOS.Xcode;
     using UnityEngine;
@@ -19,6 +20,11 @@ namespace Build.Editor
             if (target != BuildTarget.iOS) return;
 
             string source = Path.Combine(Application.dataPath, "Settings", "iOSIcons~", GameConstants.AppName + ".icon");
+            if (!File.Exists(Path.Combine(source, "icon.json")))
+            {
+                throw new BuildFailedException($"Missing Icon Composer manifest for {GameConstants.AppName} in {source}");
+            }
+
             string destination = Path.Combine(exportPath, IconPath);
             Directory.CreateDirectory(Path.GetDirectoryName(destination));
             FileUtil.ReplaceDirectory(source, destination);
@@ -35,10 +41,16 @@ namespace Build.Editor
             }
             project.SetBuildProperty(app, "ASSETCATALOG_COMPILER_APPICON_NAME", "AppIcon");
 
-            // Unity 6 exports an unknown extension as "file". Xcode needs the
-            // Icon Composer type to pass this package to its asset compiler.
+            // Unity 6.7 writes .icon as a generic file and exposes no file type setter.
+            // Only change this package's reference so Xcode compiles it as an app icon.
             string reference = icon + " /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = ";
-            string contents = project.WriteToString().Replace(reference + "file;", reference + "folder.iconcomposer.icon;");
+            string iconReference = reference + "folder.iconcomposer.icon;";
+            string contents = project.WriteToString().Replace(reference + "file;", iconReference);
+            if (!contents.Contains(iconReference))
+            {
+                throw new BuildFailedException($"Could not register {IconPath} as an Icon Composer resource in {projectPath}");
+            }
+
             File.WriteAllText(projectPath, contents);
         }
     }
