@@ -256,6 +256,45 @@ namespace Pal3.Game.Scene
             return reachable;
         }
 
+        internal bool TryGetWalkableEdge(Vector3 position, int layerIndex, out Vector3 recovered)
+        {
+            // Stay on the near side of even a one-tile wall. Preserve the coordinate
+            // along the wall and step just inside the adjacent tile to avoid rounding.
+            float halfTile = NAV_TILE_SIZE.ToUnityDistance() * 0.5f;
+            float inset = halfTile - 0.01f;
+            float bestSquared = halfTile * halfTile;
+            Vector2Int origin = GetTilePosition(position, layerIndex);
+            recovered = position;
+            bool found = false;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    Vector2Int neighbor = origin + new Vector2Int(dx, dy);
+                    if (!TryGetTile(neighbor, layerIndex, out var tile) || !tile.IsWalkable())
+                        continue;
+
+                    Vector3 center = GetWorldPosition(neighbor, layerIndex);
+                    if (MathF.Abs(center.y - position.y) > 0.2f)
+                        continue;
+
+                    Vector3 candidate = new(
+                        Math.Clamp(position.x, center.x - inset, center.x + inset),
+                        center.y,
+                        Math.Clamp(position.z, center.z - inset, center.z + inset));
+                    float squared = (candidate - position).sqrMagnitude;
+                    if (squared >= bestSquared)
+                        continue;
+
+                    recovered = candidate;
+                    bestSquared = squared;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
         // Get a walkable tile right next to the tile if any.
         public bool TryGetAdjacentWalkableTile(Vector2Int position, int layerIndex, out Vector2Int nearestWalkableTile)
         {

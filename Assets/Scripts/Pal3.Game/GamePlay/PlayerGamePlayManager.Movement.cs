@@ -192,6 +192,7 @@ namespace Pal3.Game.GamePlay
         /// <returns>MovementResult</returns>
         private MovementResult PlayerActorMoveTowards(Vector3 inputDirection, MovementMode movementMode, float deltaTime)
         {
+            _playerActorMovementController.RecoverPlayerAtNavEdge();
             Vector3 playerActorPosition = _playerActorGameEntity.Transform.Position;
 
             float maxDistanceDelta = _playerActor.GetMovementSpeed(movementMode) * deltaTime;

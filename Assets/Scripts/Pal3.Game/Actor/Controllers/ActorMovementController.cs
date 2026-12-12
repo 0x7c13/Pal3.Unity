@@ -90,6 +90,8 @@ namespace Pal3.Game.Actor.Controllers
         private readonly HashSet<ActiveColliderInfo> _activeColliders = new();
         private readonly HashSet<ActiveStandingPlatformInfo> _activeStandingPlatforms = new();
 
+        private Vector3? _positionBeforePhysics;
+
         private float _movementMaxYDifferential;
         private float _movementMaxYDifferentialCrossLayer;
         private float _movementMaxYDifferentialCrossPlatform;
@@ -398,6 +400,8 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnFixedUpdateGameEntity(float fixedDeltaTime)
         {
+            _positionBeforePhysics = null;
+
             // Sanity cleanup
             if (_activeColliders.Count > 0)
             {
@@ -460,24 +464,33 @@ namespace Pal3.Game.Actor.Controllers
                     }
                 }
             }
+
+            if (_actor?.Info.Type == ActorType.MainActor && !_spaceMovement &&
+                _actionController.GetRigidBody() is { isKinematic: false })
+                _positionBeforePhysics = Transform.Position;
         }
 
         protected override void OnCollisionEnterGameEntity(IGameEntity otherGameEntity)
         {
             Vector3 currentActorPosition = Transform.Position;
-            Vector2Int currentTilePosition = _tilemap.GetTilePosition(currentActorPosition, _currentLayerIndex);
 
             Vector3 actorPosition;
-            if (IsNearOrOnTopOfPlatform())
+            if (IsNearOrOnTopOfPlatform() ||
+                (_tilemap.TryGetTile(currentActorPosition, _currentLayerIndex, out NavTile tile) && tile.IsWalkable()))
             {
                 actorPosition = currentActorPosition;
             }
-            else if (_tilemap.TryGetTile(currentActorPosition, _currentLayerIndex, out NavTile tile) && tile.IsWalkable())
+            else if (_positionBeforePhysics is { } before &&
+                _tilemap.TryGetTile(before, _currentLayerIndex, out var previous) && previous.IsWalkable())
             {
-                actorPosition = currentActorPosition;
+                // A contact battle can make the body kinematic and remove the enemy
+                // before the next fixed update. Undo the solver's displacement now.
+                actorPosition = before;
+                Transform.Position = before;
             }
             else
             {
+                Vector2Int currentTilePosition = _tilemap.GetTilePosition(currentActorPosition, _currentLayerIndex);
                 actorPosition =
                     _tilemap.TryGetAdjacentWalkableTile(currentTilePosition,
                         _currentLayerIndex,
@@ -592,6 +605,28 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        // Older checkpoints may already be on the wrong side of the NAV boundary.
+        // Only correct a small displacement when the player actually requests movement.
+        internal void RecoverPlayerAtNavEdge()
+        {
+            Vector3 position = Transform.Position;
+            int layer = _currentLayerIndex;
+            if (!_tilemap.TryGetTile(position, layer, out var tile) || tile.DistanceToNearestObstacle != 0 ||
+                tile.IsObstacle || tile.FloorType == FloorType.Jumpable || IsDuringCollision() ||
+                IsNearOrOnTopOfPlatform() || _tilemap.IsPositionInsidePortalArea(position, layer) ||
+                (_tilemap.GetLayerCount() > 1 && _tilemap.IsPositionInsidePortalArea(position, (layer + 1) % 2)))
+                return;
+
+            if (!_tilemap.TryGetWalkableEdge(position, layer, out Vector3 recovered))
+                return;
+#if PAL3A
+            if (TryGetNativeRoadDestination(position, layer, out _, out _) ||
+                TryGetNativeRoadDestination(recovered, layer, out _, out _))
+                return;
+#endif
+            Transform.Position = recovered;
+        }
+
         public void MoveToTapPoint(Dictionary<int, (Vector3 point, bool isPlatform)> tapPoints, bool isDoubleTap)
         {
             Vector3 targetPosition = Vector3.zero;
@@ -627,6 +662,7 @@ namespace Pal3.Game.Actor.Controllers
             if (_currentPath?.MovementMode == MovementMode.Run)
                 movementMode = MovementMode.Run;
 
+            RecoverPlayerAtNavEdge();
             SetupPath(new[] { targetPosition }, movementMode, EndOfPathActionType.Idle, ignoreObstacle: false);
         }
 
