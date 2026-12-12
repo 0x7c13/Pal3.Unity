@@ -37,7 +37,9 @@ namespace Pal3.BattleEditor
         {
             if (combat == null || combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running || presenter.Controller == null)
                 return Array.Empty<string>();
-            string focus = presenter.FocusedId;
+            bool usesFocus = presenter.Page == BattleHudPage.Protection ||
+                presenter.Page == BattleHudPage.Ai && presenter.AllowToolAiEditing;
+            string focus = usesFocus ? presenter.FocusedId : null;
             string selectedActor = presenter.Page == BattleHudPage.Ai
                 ? (presenter.AllowToolAiEditing
                     ? (focus?.StartsWith("ai-actor:", StringComparison.Ordinal) == true ? focus[9..] : presenter.AiActor)

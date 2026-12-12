@@ -100,7 +100,7 @@ namespace Pal3.BattleEditor
                 RegisterControl("transform", beast, SpriteTexture("control/unbs"));
         }
 
-        private void DrawAbilities()
+        private void DrawAbilities(IReadOnlyList<BattleHudAbility> abilities)
         {
             bool item = _presenter.Page == BattleHudPage.Items;
             bool magic = _presenter.Page == BattleHudPage.Magic;
@@ -111,7 +111,6 @@ namespace Pal3.BattleEditor
             for (int index = 0; index < tabSprites.Length; index++)
                 SpriteButton(tabSprites[index], new Rect(panel.x + 40 + index * 32, panel.y + 27, 32, 32),
                     tooltip: tabLabels[index], selected: _presenter.Category == index);
-            IReadOnlyList<BattleHudAbility> abilities = _presenter.Abilities();
             Rect list = BattleHudText.ListBounds(_presenter.Page, _layout.IsPal3A);
             list.position += panel.position;
             const float rowHeight = 19;
