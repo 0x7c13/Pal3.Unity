@@ -163,7 +163,8 @@ namespace Pal3.Game.MiniGames
             Vector3 target = new GameBoxVector3(0, -translationY, 0).ToUnityPosition();
             _preview.SetFixedOrthographicCamera(eye, target, Vector3.up,
                 halfWidth * .75f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit, 4f / 3, 2.5f, 300);
-            _boundImage.texture = _preview.RenderIsolated(800, 600, UnityEngine.Color.clear);
+            Vector2Int size = view.ModelTargetSize;
+            _boundImage.texture = _preview.RenderIsolated(size.x, size.y, UnityEngine.Color.clear);
         }
 
         internal static float ConstrainFocusedHalfWidth(float requested, Bounds bounds, float originY)
