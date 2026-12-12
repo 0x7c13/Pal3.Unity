@@ -212,6 +212,148 @@ namespace Pal3.Game.State
             return BuildListCard(slot, revision, entry, modified, recoveredBackup, defaultLevelResolver);
         }
 
+        private static string GetSaveLocation(string city, string scene)
+        {
+#if PAL3
+            // Use the original scene-entry notes. Scene ids are not floor numbers
+            // (the tower runs downwards), and several entrances share one floor.
+            string area = (city?.ToUpperInvariant(), scene?.ToUpperInvariant()) switch
+            {
+                ("M01", "2") => "璧山东部山洞",
+                ("M01", "3") => "璧山西部山洞",
+                ("M02", "1") => "九龙坡",
+                ("M02", "2") => "九龙坡山洞",
+                ("M02", "3") => "九龙坡小木屋壹层",
+                ("M02", "4") => "九龙坡小木屋贰层",
+                ("M06", "1") => "蓬莱码头",
+                ("M06", "2") => "蓬莱迷宫",
+                ("M06", "3") => "蓬莱地下迷宫",
+                ("M06", "4") => "蓬莱秘道",
+                ("M08", "1A") => "九顶山下层",
+                ("M08", "1B") => "九顶山上层",
+                ("M08", "2") => "九顶山山洞壹层",
+                ("M08", "3") => "九顶山山洞贰层",
+                ("M08", "4") => "九顶山山洞叁层",
+                ("M09", "1") => "霹雳堂西部",
+                ("M09", "2") => "霹雳堂东部",
+                ("M09", "3") => "霹雳堂地牢",
+                ("M10", "1") => "古藤林西北部",
+                ("M10", "2") => "古藤林东北部",
+                ("M10", "3") => "古藤林东南部",
+                ("M10", "4") => "古藤林风清台",
+                ("M10", "5") => "古藤林西南部",
+                ("M11", "1") => "蜀山故道壹层",
+                ("M11", "2") => "蜀山故道贰层",
+                ("M15", "1") => "神魔之井异空间",
+                ("M15", "2") => "神魔之井正",
+                ("M15", "3") => "神魔之井反",
+                ("M15", "A") => "神魔之井甲",
+                ("M15", "A1") => "神魔之井乙",
+                ("M15", "B") => "神魔之井丙",
+                ("M15", "B1") => "神魔之井丁",
+                ("M15", "C") => "神魔之井戊",
+                ("M15", "C1") => "神魔之井己",
+                ("M15", "D") => "神魔之井庚",
+                ("M15", "D1") => "神魔之井辛",
+                ("M16", "1") => "神树壹层",
+                ("M16", "2") => "神树贰层",
+                ("M16", "3") => "神树叁层",
+                ("M16", "4") => "神树肆层",
+                ("M16", "5") => "神树伍层",
+                ("M16", "6") => "神树陆层",
+                ("M17", "1") => "锁妖塔拾层",
+                ("M17", "10") => "锁妖塔壹层",
+                ("M17", "2") => "锁妖塔玖层",
+                ("M17", "3") => "锁妖塔捌层",
+                ("M17", "4") => "锁妖塔柒层",
+                ("M17", "5") => "锁妖塔陆层",
+                ("M17", "6") => "锁妖塔伍层",
+                ("M17", "7") => "锁妖塔肆层",
+                ("M17", "8") => "锁妖塔叁层",
+                ("M17", "9") => "锁妖塔贰层",
+                ("M18", "2") => "草海虫洞",
+                ("M19", "1") => "灵山仙人洞壹层",
+                ("M19", "2") => "灵山仙人洞贰层",
+                ("M19", "3") => "灵山仙人洞叁层",
+                ("M19", "4") => "灵山仙人洞水幕厅",
+                ("M20", "1") => "熔岩地狱壹层",
+                ("M20", "2") => "熔岩地狱贰层",
+                ("M20", "3") => "熔岩地狱叁层",
+                ("M20", "4") => "熔岩地狱肆层",
+                ("M20", "5") => "熔岩地狱火鬼殿",
+                ("M21", "1") => "黄泉路壹层",
+                ("M21", "2") => "黄泉路贰层",
+                ("M21", "3") => "黄泉路叁层",
+                ("M21", "4") => "黄泉路肆层",
+                ("M21", "5") => "黄泉路伍层",
+                ("M21", "6") => "黄泉路陆层",
+                ("M21", "7") => "黄泉路柒层",
+                ("M21", "8") => "黄泉路捌层",
+                ("M21", "9") => "黄泉路玖层",
+                ("M22", "1") => "冰风谷东部",
+                ("M22", "3") => "冰风谷东部",
+                ("M22", "4") => "冰风谷西部",
+                ("M22", "5") => "冰风谷入口",
+                ("M23", "1") => "海底城壹层",
+                ("M23", "2") => "海底城贰层",
+                ("M23", "3") => "海底城叁层",
+                ("M23", "4") => "海底城肆层",
+                ("M23", "5") => "海底城伍层",
+                ("M24", "1") => "剑冢上层西部",
+                ("M24", "2") => "剑冢上层东北部",
+                ("M24", "3") => "剑冢上层东南部",
+                ("M24", "4") => "剑冢上层南部",
+                ("M24", "5") => "剑冢下层西部",
+                ("M24", "6") => "剑冢下层东部",
+                ("M25", "1") => "新仙界壹层",
+                ("M25", "2") => "新仙界贰层",
+                ("M25", "3") => "新仙界叁层",
+
+                // Only identify districts and floors distinguished by the save's scene key.
+                // Shushan's front and rear mountains share a scene, so keep the city name there.
+                ("Q01", "B" or "BA") => "渝州北部",
+                ("Q01", "D") => "渝州东部",
+                ("Q01", "DA") => "渝州东南",
+                ("Q01", "S") => "渝州上层",
+                ("Q01", "X" or "XA") => "渝州西南",
+                ("Q01", "BN07") => "渝州豪华民居壹楼",
+                ("Q01", "BN08") => "渝州豪华民居贰楼",
+                ("Q01", "1" or "2" or "3" or "4") => "渝州新安当",
+                ("Q01", "Y" or "YA") => "渝州永安当",
+                ("Q01", "YN07") => "永安当厨房地下室",
+                ("Q01", "YN11") => "永安当大仓库壹层",
+                ("Q01", "YN12") => "永安当大仓库贰层",
+                ("Q01", "YN13") => "永安当大仓库叁层",
+                ("Q01", "YN14") => "永安当小仓库壹层",
+                ("Q01", "YN15") => "永安当小仓库贰层",
+                ("Q02", "N07") => "宾化仓库壹楼",
+                ("Q02", "N08") => "宾化仓库贰楼",
+                ("Q03", "N03") => "虎踞镖局壹楼大厅",
+                ("Q03", "N04") => "虎踞镖局贰楼卧室",
+                ("Q03", "N05") => "虎踞镖局贰楼客厅",
+                ("Q05", "N20") => "唐家堡地下室",
+                ("Q05", "N21") => "唐家堡地道",
+                ("Q09", "F" or "FA") => "雷州刺史府",
+                ("Q09", "CN09") => "临风楼壹楼大厅",
+                ("Q09", "CN10") => "临风楼贰楼大厅",
+                ("Q09", "CN11") => "临风楼贰楼包厢",
+                ("Q09", "FN07") => "雷州静心楼壹楼",
+                ("Q09", "FN08") => "雷州静心楼贰楼",
+                ("Q13", "N12") => "酆都地下冶炼石室",
+                ("Q14", "N02") => "鬼界赵无延家壹楼",
+                ("Q14", "N03") => "鬼界赵无延家贰楼",
+                ("Q16", "N06") => "安溪听潮居大厅",
+                ("Q16", "N07") => "听潮居贰楼走廊",
+                _ => null,
+            };
+            if (area != null)
+                return area;
+#endif
+            return SceneConstants.SceneCpkNameInfos.FirstOrDefault(entry =>
+                string.Equals(entry.cpkName, city + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
+                ?? $"{city}/{scene}";
+        }
+
         private static SaveSlotCardData BuildListCard(
             int slot,
             SaveSlotStore.SlotRevision revision,
@@ -227,10 +369,7 @@ namespace Pal3.Game.State
                     party: Array.Empty<SavedPartyMemberPreview>());
             }
 
-            string location = SceneConstants.SceneCpkNameInfos.FirstOrDefault(scene =>
-                string.Equals(scene.cpkName, snapshot.City + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
-                ?? $"{snapshot.City}/{snapshot.Scene}";
-
+            string location = GetSaveLocation(snapshot.City, snapshot.Scene);
             int? leaderLevel = ResolveSavedActorLevel(snapshot, snapshot.Player, defaultLevelResolver);
 
             var members = new List<SavedPartyMemberPreview>(5);

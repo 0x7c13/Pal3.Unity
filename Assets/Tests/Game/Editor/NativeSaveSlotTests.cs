@@ -334,6 +334,44 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+#if PAL3
+        [TestCase("m16", "5", "神树伍层")]
+        [TestCase("M17", "1", "锁妖塔拾层")]
+        [TestCase("m17", "3", "锁妖塔捌层")]
+        [TestCase("M17", "10", "锁妖塔壹层")]
+        [TestCase("m10", "1", "古藤林西北部")]
+        [TestCase("M10", "5", "古藤林西南部")]
+        [TestCase("M08", "1b", "九顶山上层")]
+        [TestCase("m15", "c1", "神魔之井己")]
+        [TestCase("M19", "4", "灵山仙人洞水幕厅")]
+        [TestCase("m16", "unknown", "神树")]
+        [TestCase("q01", "b", "渝州北部")]
+        [TestCase("Q01", "BA", "渝州北部")]
+        [TestCase("Q01", "S", "渝州上层")]
+        [TestCase("q01", "xa", "渝州西南")]
+        [TestCase("Q01", "YN11", "永安当大仓库壹层")]
+        [TestCase("q01", "yn12", "永安当大仓库贰层")]
+        [TestCase("Q01", "YN13", "永安当大仓库叁层")]
+        [TestCase("Q01", "YN15", "永安当小仓库贰层")]
+        [TestCase("Q02", "N08", "宾化仓库贰楼")]
+        [TestCase("Q03", "N05", "虎踞镖局贰楼客厅")]
+        [TestCase("Q08", "Q08F", "蜀山派")]
+        [TestCase("Q09", "FA", "雷州刺史府")]
+        [TestCase("Q09", "CN11", "临风楼贰楼包厢")]
+        [TestCase("Q14", "N03", "鬼界赵无延家贰楼")]
+        [TestCase("Q16", "N07", "听潮居贰楼走廊")]
+        [TestCase("q01", "yn09a", "渝州")]
+        [TestCase("custom", "Room", "custom/Room")]
+        public void SlotLocationUsesSavedAreaInListAndConfirmation(string city, string scene, string expected)
+        {
+            var snapshot = new GameSaveSnapshot { City = city, Scene = scene };
+            var card = SaveManager.BuildSlotCardData(7, new SaveSlotStore.SlotRevision("primary", null),
+                snapshot, DateTime.Today, recoveredBackup: true, defaultLevelResolver: _ => 1);
+            Assert.That(card.Location, Is.EqualTo(expected));
+            Assert.That(MainMenu.FormatNativeSlotConfirmSummary(card), Does.Contain(expected));
+        }
+#endif
+
         [Test]
         public void SlotCardDataUsesOnlyPersistedSnapshotPartyMoneyAndTimestamp()
         {

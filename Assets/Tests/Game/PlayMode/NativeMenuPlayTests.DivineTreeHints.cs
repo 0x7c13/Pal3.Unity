@@ -62,6 +62,63 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TeamCommandsDuringFadeChangeMembershipWithoutQueueingMessages()
+        {
+            yield return BootAndEnter();
+            var team = Get<GameSystems.Team.TeamManager>();
+            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            var messages = (IList)Field(native, "_messages");
+            var curtain = (UnityEngine.UI.Image)Field(Get<global::Pal3.Game.Camera.CameraManager>(), "_curtainImage");
+            team.AddActor(Core.Contract.Enums.PlayerActorId.ChangQing);
+            team.AddActor(Core.Contract.Enums.PlayerActorId.XueJian);
+            native.Clear();
+
+            // M15 script 1001 removes both actors between fade-out and fade-in.
+            Pal3.Instance.Execute(new CameraFadeOutCommand());
+            yield return Wait(() => curtain.color.a > .99f, "fade out");
+            Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(4, 0));
+            Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(1, 0));
+            Assert.That(team.IsActorInTeam(Core.Contract.Enums.PlayerActorId.ChangQing), Is.False);
+            Assert.That(team.IsActorInTeam(Core.Contract.Enums.PlayerActorId.XueJian), Is.False);
+            Assert.That(messages.Count, Is.Zero);
+
+            Pal3.Instance.Execute(new CameraFadeInCommand());
+            yield return Wait(() => curtain.color.a < .01f, "fade in");
+            Assert.That(messages.Count, Is.Zero);
+            Pal3.Instance.Execute(new TeamSetMembershipCommand(1, 1));
+            Assert.That(messages.Count, Is.EqualTo(1));
+            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo("雪见加入队伍"));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TeamCommandsStackHeadMessagesInScriptOrder()
+        {
+            yield return BootAndEnter();
+            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            native.Clear();
+
+            var team = Get<GameSystems.Team.TeamManager>();
+            team.AddActor(Core.Contract.Enums.PlayerActorId.ChangQing);
+            Assert.That(((IList)Field(native, "_messages")).Count, Is.Zero);
+
+            // Q08 script 123 replaces Changqing with Zixuan in consecutive instructions.
+            Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(4, 0));
+            Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(3, 1));
+            Pal3.Instance.Execute(new TeamSetMembershipCommand(3, 1));
+
+            var messages = (IList)Field(native, "_messages");
+            Assert.That(messages.Count, Is.EqualTo(3));
+            var leave = (TextMeshProUGUI)Field(messages[0], "Text");
+            var join = (TextMeshProUGUI)Field(messages[1], "Text");
+            Assert.That(leave.text, Is.EqualTo("长卿离开队伍"));
+            Assert.That(join.text, Is.EqualTo("紫萱加入队伍"));
+            Assert.That(leave.rectTransform.anchoredPosition.y, Is.GreaterThan(join.rectTransform.anchoredPosition.y));
+            Assert.That(((TextMeshProUGUI)Field(messages[2], "Text")).text, Is.EqualTo(join.text));
+            native.Update(5f);
+            Assert.That(messages.Count, Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator DivineTreePortalHintDoesNotRestartAndOnlyClearsItsOwnMessage()
         {
             yield return BootAndEnter();
