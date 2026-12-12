@@ -815,6 +815,7 @@ namespace Pal3.Game
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3
             _sceneChallenges?.LateUpdate();
+            _sailingMiniGame?.LateUpdate();
 #endif
             if (_gameTimeProvider.IsPaused)
             {

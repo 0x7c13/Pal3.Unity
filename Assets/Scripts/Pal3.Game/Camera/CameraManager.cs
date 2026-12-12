@@ -1302,6 +1302,32 @@ namespace Pal3.Game.Camera
                 synchronous, orbit: false);
         }
 
+#if PAL3
+        internal void CoverUntilScriptFade()
+        {
+            _cameraFadeAnimationCts.Cancel();
+            _cameraFadeAnimationCts = new CancellationTokenSource();
+            _scriptFadeOwner = null;
+            _isScreenFadedOut = true;
+            _curtainImage.color = Color.black;
+            Pal3.Instance.StartCoroutine(ReleaseInterruptedCover(_sceneVersion, _cameraFadeAnimationCts.Token));
+        }
+
+        private IEnumerator ReleaseInterruptedCover(int sceneVersion, CancellationToken token)
+        {
+            // The next fade takes ownership by canceling this token. Only uncover
+            // here if the cutscene ended or was interrupted before that happened.
+            while (!token.IsCancellationRequested && sceneVersion == _sceneVersion && _scripts.GetNumberOfRunningScripts() > 0)
+                yield return null;
+
+            if (!token.IsCancellationRequested)
+            {
+                _isScreenFadedOut = false;
+                _curtainImage.color = Color.clear;
+            }
+        }
+#endif
+
         internal IEnumerator FadeForRest(bool fadeIn, out CancellationToken cancellationToken)
         {
             _cameraFadeAnimationCts.Cancel();

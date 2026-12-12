@@ -540,20 +540,39 @@ namespace Pal3.Game.GameSystems.Battle
 
         public void Execute(BattleActorCollideWithPlayerActorNotification command)
         {
+#if PAL3
+            // The hidden field actor still has a collider. Only the boat may initiate contact.
+            if (Engine.Services.ServiceLocator.GetExisting<MiniGames.SailingMiniGame>()?.IsRunning == true)
+                return;
+#endif
+            StartContactEncounter(command.CombatActorId, command.PlayerActorId, sailing: false);
+        }
+
+#if PAL3
+        internal void StartSailingEncounter(int enemyId) => StartContactEncounter(enemyId, 0, sailing: true);
+#endif
+
+        private void StartContactEncounter(int enemyId, int playerId, bool sailing)
+        {
             if (_activeBattle != null || _gameStateManager.GetCurrentState() != GameState.Gameplay)
                 return;
 
             GameScene scene = _sceneManager.GetCurrentScene();
-            GameActor actor = scene?.GetActor(command.CombatActorId);
-            if (actor?.Info.Type != ActorType.CombatNpc || !actor.IsActive || command.PlayerActorId != _playerActorManager.GetPlayerActorId() ||
-                ReferenceEquals(scene, _failedEncounterScene) && _failedEncounterActors.ContainsKey(command.CombatActorId))
+            GameActor actor = scene?.GetActor(enemyId);
+            if (actor?.Info.Type != ActorType.CombatNpc || !actor.IsActive || playerId != _playerActorManager.GetPlayerActorId() ||
+                ReferenceEquals(scene, _failedEncounterScene) && _failedEncounterActors.ContainsKey(enemyId))
                 return;
-            ITransform player = scene.GetActorGameEntity(command.PlayerActorId).Transform;
-            ITransform enemy = scene.GetActorGameEntity(command.CombatActorId).Transform;
-            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+
             _battleContextBuilder.ResetContext();
-            _battleContextBuilder.WithMeetType(CalculateMeetType(player, enemy));
-            _battleContextBuilder.CurrentContext.MazeActorId = command.CombatActorId;
+            // Boat encounters always use a normal opening, regardless of the proxy's facing.
+            if (!sailing)
+            {
+                ITransform player = scene.GetActorGameEntity(playerId).Transform;
+                ITransform enemy = scene.GetActorGameEntity(enemyId).Transform;
+                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+                _battleContextBuilder.WithMeetType(CalculateMeetType(player, enemy));
+            }
+            _battleContextBuilder.CurrentContext.MazeActorId = enemyId;
             uint monsterCount = _battleManager.Progress.GetContactEncounterCount(actor.Info.NumberOfMonsters);
             Execute(new CombatEnterNormalFightCommand(monsterCount,
                 actor.Info.MonsterIds[0], actor.Info.MonsterIds[1], actor.Info.MonsterIds[2]));
