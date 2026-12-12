@@ -330,6 +330,44 @@ namespace Pal3.MiniGameEditor.Tests
             }
         }
 
+        [TestCase(400, -1, 1200, SailingStepResult.Travel)]
+        [TestCase(540, 1, 1800, SailingStepResult.Finished)]
+        [Category("LocalGameData")]
+        public void SailingFinalSeaBendKeepsTheHullInWaterAndAllowsForwardProgress(
+            int start, int rudder, int limit, SailingStepResult expected)
+        {
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+            using var session = Open(MiniGameKind.Sailing);
+            var round = (SailingPreviewSession)session.Screen.Tick.Target;
+            typeof(SailingPreviewSession).GetMethod("Load", members).Invoke(round, new object[] { 4 });
+            var map = (SailingMap)typeof(SailingPreviewSession).GetField("_map", members).GetValue(round);
+            var size = (Vector3)typeof(SailingPreviewSession).GetField("_size", members).GetValue(round);
+            var random = new MiniGameRandom(4);
+            SailingState state = round.State;
+
+            // M05/3 at native speed. A short left turn used to cross the bank at row 244.
+            // A later right turn hit both bow corners at row 214 and forced the boat left.
+            var result = SailingStepResult.Travel;
+            for (int frame = 0; frame < limit && result == SailingStepResult.Travel; frame++)
+            {
+                float turn = frame >= start && frame < start + 20 ? rudder : 0;
+                result = SailingSimulation.Step(ref state, turn, size.x, size.z, 1, map, random);
+                if (frame == 750 && rudder > 0)
+                    Assert.That(state.X, Is.GreaterThan(10), "Right rudder must take the right side of the island.");
+                Assert.That(map.IsClear(state.X, state.Z), Is.True, $"Boat left the water on frame {frame}");
+                for (int corner = 0; corner < 4; corner++)
+                {
+                    float x = state.X + ((corner & 1) == 0 ? size.x : -size.x) / 2;
+                    float z = state.Z + (corner < 2 ? size.z : -size.z) / 2;
+                    Assert.That(map.IsClear(x, z), Is.True, $"Corner {corner} hit land on frame {frame}");
+                }
+            }
+            Assert.That(result, Is.EqualTo(expected));
+            Assert.That(state.Z, Is.GreaterThan(120), "The boat must advance beyond the bend.");
+            if (rudder < 0)
+                Assert.That(state.Health, Is.InRange(884, 917), "One continuous scrape costs one impact.");
+        }
+
         [Test, Category("LocalGameData")]
         public void SailingPreviewCollectsRealSingleUseChestFootprintsAndKeepsThemCollectedAfterReload()
         {

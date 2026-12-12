@@ -25,7 +25,9 @@ namespace Pal3.MiniGames
     {
         public float X, Y, Z, Speed, SideSpeed, TargetSpeed;
         public int Health;
-        public bool TouchingBank;
+        public int BankReboundDirection;
+
+        public bool TouchingBank => BankReboundDirection != 0;
     }
 
     // One native 60 Hz step, shared by live scenes and the detached workbench.
@@ -42,35 +44,35 @@ namespace Pal3.MiniGames
             state.Speed = MoveTowards(state.Speed, state.TargetSpeed, .018f);
             state.SideSpeed = Math.Clamp(state.SideSpeed - Math.Clamp(turn, -1, 1) * .058f * 1.96f, -state.Speed, state.Speed);
             float x = state.X - state.SideSpeed / 20 * speedScale, z = state.Z + state.Speed / 20 * speedScale;
-            float away = 0;
-            // Native corner order: front-right, front-left, rear-right, rear-left.
-            for (int corner = 0; corner < 4; corner++)
-            {
-                float dx = (corner & 1) == 0 ? width / 2 : -width / 2;
-                float dz = corner < 2 ? length / 2 : -length / 2;
-                if (!map.IsClear(x + dx, z + dz))
-                {
-                    away = -Math.Sign(dx);
-                    break;
-                }
-            }
+            int preferred = state.TouchingBank ? state.BankReboundDirection :
+                Math.Sign(turn != 0 ? turn : -state.SideSpeed);
+            int away = ReboundDirection(map, x, z, width, length, preferred);
             if (away != 0)
             {
                 // A continuous scrape is one impact, not sixty damage awards per second.
                 if (!state.TouchingBank)
                     state.Health = Math.Max(0, state.Health - random.Range(83, 117));
-                state.TouchingBank = true;
-                state.X += away * BankReboundDistance;
+
+                // At a bend the first blocked corner can push the hull through the bank.
+                // Slide the other way if possible, otherwise keep the last safe position.
+                float rebound = away * BankReboundDistance;
+                if (ReboundDirection(map, state.X + rebound, state.Z, width, length) == 0)
+                {
+                    state.X += rebound;
+                }
+                else if (ReboundDirection(map, state.X - rebound, state.Z, width, length) == 0)
+                {
+                    state.X -= rebound;
+                    away = -away;
+                }
+                state.BankReboundDirection = away;
                 if (state.Health == 0)
                     return SailingStepResult.Sunk;
             }
             else
             {
-                // The rebound can make the next exact footprint clear for a frame while
-                // lateral drift still scrapes the same bank. Release only after the hull
-                // plus a margin wider than that rebound has genuinely cleared the shore.
                 if (state.TouchingBank && HasBankClearance(map, x, z, width, length))
-                    state.TouchingBank = false;
+                    state.BankReboundDirection = 0;
                 state.X = x;
                 state.Z = z;
             }
@@ -82,14 +84,38 @@ namespace Pal3.MiniGames
 
         private static bool HasBankClearance(ISailingMap map, float x, float z, float width, float length)
         {
-            for (int corner = 0; corner < 4; corner++)
-            {
-                float dx = (corner & 1) == 0 ? width / 2 + BankReleaseMargin : -width / 2 - BankReleaseMargin;
-                float dz = corner < 2 ? length / 2 + BankReleaseMargin : -length / 2 - BankReleaseMargin;
-                if (!map.IsClear(x + dx, z + dz))
-                    return false;
-            }
-            return true;
+            // Expanding the hull can move a corner past a short bank while it still
+            // scrapes the side. Check the margin around each original sample instead.
+            // Its full span is smaller than one navigation tile.
+            float left = x - BankReleaseMargin, right = x + BankReleaseMargin;
+            float rear = z - BankReleaseMargin, front = z + BankReleaseMargin;
+            return ReboundDirection(map, left, front, width, length) == 0 &&
+                ReboundDirection(map, right, front, width, length) == 0 &&
+                ReboundDirection(map, left, rear, width, length) == 0 &&
+                ReboundDirection(map, right, rear, width, length) == 0;
+        }
+
+        private static int ReboundDirection(ISailingMap map, float x, float z, float width, float length,
+            int preferred = 0)
+        {
+            float right = x + width / 2, left = x - width / 2;
+            float front = z + length / 2, rear = z - length / 2;
+            // If both bow corners hit together, use the rudder or existing drift
+            // to choose a side. Keep sliding that way until clear of the bank.
+            if (!map.IsClear(right, front))
+                return preferred > 0 && !map.IsClear(left, front) ? 1 : -1;
+            if (!map.IsClear(left, front))
+                return 1;
+            if (!map.IsClear(right, rear))
+                return -1;
+            if (!map.IsClear(left, rear))
+                return 1;
+            // Short obstacles in M04/1 can fit between the bow and stern.
+            if (!map.IsClear(right, z))
+                return -1;
+            if (!map.IsClear(left, z))
+                return 1;
+            return map.IsClear(x, z) ? 0 : -1;
         }
 
         private static float MoveTowards(float value, float target, float delta) =>
