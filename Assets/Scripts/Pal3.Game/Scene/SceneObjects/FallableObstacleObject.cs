@@ -87,6 +87,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 FALLING_DURATION);
 
             SaveCurrentPosition();
+            ctx.CurrentScene.GetTilemap().SetPlayerBarrier(this, true);
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
         }

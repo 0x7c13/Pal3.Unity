@@ -97,7 +97,11 @@ namespace Pal3.Game.UI
                 if (identity == 5)
                     identity = 2;
 #endif
-                if (_progress.TryGetActor(identity, out _))
+                bool hasActor = _progress.TryGetActor(identity, out _);
+#if PAL3
+                _view.SetLeaderPoison(hasActor ? _progress.GetFieldPoison(identity) : null);
+#endif
+                if (hasActor)
                 {
                     int[] values = _progress.GetCurrentAttributes(identity);
                     int[] maximum = _progress.GetMaximumAttributes(identity);

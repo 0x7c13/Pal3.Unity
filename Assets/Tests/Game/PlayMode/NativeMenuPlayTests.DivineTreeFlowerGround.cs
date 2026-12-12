@@ -28,6 +28,83 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator DivineTreeSecondFloorBranchRequiresFourthFloorSwitch()
+        {
+            yield return BootAndEnter();
+            for (int visit = 0; visit < 3; visit++)
+            {
+                int state = visit % 2;
+                if (visit > 0)
+                {
+                    GameScene fourth = SceneStorageLoad("m16", "4");
+                    var master = fourth.GetSceneObject(22);
+                    yield return master.InteractAsync(new InteractionContext
+                    {
+                        CurrentScene = fourth,
+                        InitObjectId = 22,
+                        PlayerActorGameEntity = fourth.GetActorGameEntity(0)
+                    });
+                    Assert.That(master.ObjectInfo.SwitchState, Is.EqualTo(state));
+                }
+
+                GameScene scene = SceneStorageLoad("m16", "2");
+                Assert.That(scene.GetScriptSwitchState("4", 22), Is.EqualTo(state));
+                var map = scene.GetTilemap();
+                var actor = scene.GetActorGameEntity(0);
+                actor.Transform.Position = map.GetWorldPosition(new Vector2Int(52, 207), 0);
+                Assert.That(Get<Script.ScriptManager>().AddScript(1502), Is.True);
+                yield return Wait(() => scene.GetSceneObject(6).IsActivated == (state == 0) &&
+                    scene.GetSceneObject(27).IsActivated == (state == 1), "second floor flower selection");
+
+                Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 186)), Is.EqualTo(state == 1),
+                    $"Fourth floor switch {state}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator DivineTreeSecondFloorOldSaveCanReturnWithoutOpeningTheShortcut()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = SceneStorageLoad("m16", "2");
+            // Recreate the position a pre-fix save could contain on the chest side.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 51, 181));
+            var scripts = Get<Script.ScriptManager>();
+            Assert.That(scripts.AddScript(1502), Is.True);
+            yield return Wait(() => scene.GetSceneObject(6).IsActivated && !scene.GetSceneObject(27).IsActivated &&
+                scripts.GetNumberOfRunningScripts() == 0, "closed branch");
+
+            var saves = Get<State.SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "restore the chest-side save");
+            scene = Get<SceneManager>().GetCurrentScene();
+            var moves = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(51, 181)));
+            Assert.That(WalkDivineTreeBranch(scene, (46, 186), (42, 186)), Is.True);
+            Assert.That(WalkDivineTreeBranch(scene, (46, 186), (51, 181)), Is.False,
+                "A save under the petals must not allow walking back to the chest.");
+            Assert.That(WalkDivineTreeBranch(scene, (42, 186), (42, 192), (52, 207)), Is.True);
+            Assert.That(scene.GetScriptSwitchState("4", 22), Is.Zero);
+            Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 186)), Is.False);
+        }
+
+        private static bool WalkDivineTreeBranch(GameScene scene, params (int x, int y)[] path)
+        {
+            var moves = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            foreach (var (x, y) in path)
+            {
+                Vector3 target = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0);
+                MovementResult result = MovementResult.InProgress;
+                for (int step = 0; step < 150 && result == MovementResult.InProgress; step++)
+                    result = moves.MoveTowards(target, MovementMode.Run, false, .12f, Mathf.PI);
+                if (result != MovementResult.Completed)
+                    return false;
+            }
+            return true;
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator DivineTreeFlowerCannotWalkAcrossBoxCornerVoidOutsideNativeCircle()
         {
             yield return BootAndEnter();

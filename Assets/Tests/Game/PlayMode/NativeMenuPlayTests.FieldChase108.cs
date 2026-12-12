@@ -6,10 +6,13 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Reflection;
     using Actor;
     using Actor.Controllers;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
     using Engine.Extensions;
@@ -21,6 +24,96 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator GrassSeaFallenRockBlocksTheWallAfterLeaderChangeAndReload()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m18", "2");
+            var map = scene.GetTilemap();
+            Vector3 start = map.GetWorldPosition(new Vector2Int(149, 45), 0);
+            Vector3 end = map.GetWorldPosition(new Vector2Int(165, 45), 0);
+            Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.True);
+            // One slow frame would land at (144,38), skipping trigger columns 141..143.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 140, 38));
+            yield return null;
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Vector3 goal = map.GetWorldPosition(new Vector2Int(165, 38), 0);
+            movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (goal, false) }, true);
+            Call(movement, "OnUpdateGameEntity", .24f);
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(141, 38)));
+            Get<PlayerGamePlayManager>().Update(.24f);
+            yield return new WaitForSeconds(2.2f);
+            Assert.That(scene.GetSceneObject(26).ObjectInfo.Times, Is.Zero);
+            Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
+
+            Vector3 fringe = map.GetWorldPosition(new Vector2Int(151, 45), 0);
+            Vector3 inside = map.GetWorldPosition(new Vector2Int(152, 45), 0);
+            Assert.That(map.TryResolvePlayerStep(0, fringe, inside, out _), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, inside, fringe, out _), Is.True);
+            Assert.That(map.TryResolvePlayerStep(0, fringe, end, out _), Is.False);
+            Vector3 wall = map.GetWorldPosition(new Vector2Int(155, 31), 0);
+            Vector3 retreat = map.GetWorldPosition(new Vector2Int(156, 31), 0);
+            Assert.That(map.TryResolvePlayerStep(0, wall, retreat, out _), Is.True,
+                "The shortest exit along the wall must not be routed through the solid rock.");
+
+            Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.LongKui);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 149, 45));
+            yield return null;
+            var players = Get<PlayerActorManager>();
+            for (int change = 0; change < 8; change++)
+            {
+                int previous = players.GetPlayerActorId();
+                Pal3.Instance.Execute(new SwitchPlayerActorRequest());
+                int id = players.GetPlayerActorId();
+                Assert.That(id, Is.Not.EqualTo(previous));
+                var moves = scene.GetActorGameEntity(id).GetComponent<ActorMovementController>();
+                for (int step = 0; step < 18; step++)
+                    moves.MoveTowards(end, MovementMode.Run, false, .12f, Mathf.PI);
+                yield return new WaitForFixedUpdate();
+                Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(150, 45)));
+                Assert.That(moves.MoveTowards(end, MovementMode.Run, false, 12f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+            }
+
+            SceneStorageLoad("m18", "1");
+            scene = SceneStorageLoad("m18", "2");
+            Assert.That(scene.GetTilemap().TryResolvePlayerStep(0, end, start, out _), Is.False);
+            scene.DeactivateSceneObject(26);
+            Assert.That(scene.GetTilemap().TryResolvePlayerStep(0, end, start, out _), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator DivineTreePoisonFogClosesBranchEdgeUntilCleared()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m16", "1");
+            var map = scene.GetTilemap();
+            Vector3 start = map.GetWorldPosition(new Vector2Int(104, 105), 0);
+            Vector3 end = map.GetWorldPosition(new Vector2Int(115, 105), 0);
+            var actor = scene.GetActorGameEntity(0);
+            var moves = actor.GetComponent<ActorMovementController>();
+            actor.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 78), 0);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            Vector3 flower = map.GetWorldPosition(new Vector2Int(110, 80), 0);
+            flower.y = scene.GetSceneObject(10).GetGameEntity().Transform.Position.y - .05f;
+            Assert.That(moves.MoveTowards(flower, MovementMode.Run, false, 3f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+            actor.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 104), 0);
+            Vector3 across = map.GetWorldPosition(new Vector2Int(110, 104), 0);
+            Assert.That(moves.MoveTowards(across, MovementMode.Run, false, 3f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+
+            actor.Transform.Position = start;
+            for (int step = 0; step < 80; step++)
+            {
+                if (moves.MoveTowardsOnCurrentLayer(end, MovementMode.Run, .12f, Mathf.PI) != MovementResult.InProgress)
+                    break;
+            }
+            Assert.That(moves.GetTilePosition().x, Is.LessThan(106));
+            scene.DeactivateSceneObject(32);
+            Assert.That(moves.MoveTowardsOnCurrentLayer(end, MovementMode.Run, 10f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            scene.ActivateSceneObject(32);
+            Assert.That(map.TryResolvePlayerStep(0, end, start, out _), Is.False);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator OpeningOneTimberLeavesRoomForThePlayerCapsule()
         {
