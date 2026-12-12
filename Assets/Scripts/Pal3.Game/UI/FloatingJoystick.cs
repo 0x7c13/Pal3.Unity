@@ -74,9 +74,11 @@ namespace Pal3.Game.UI
             if (!_inputEnabled || _pointer != eventData.pointerId ||
                 !RectTransformUtility.ScreenPointToLocalPointInRectangle(_area, eventData.position, _camera, out var point))
                 return;
-            Vector2 displacement = Vector2.ClampMagnitude(point - _origin, MovementRange);
-            UpdateVisual(displacement);
-            SendValueToControl(displacement / MovementRange);
+            // Keep the original thumb travel for full input. The painted
+            // ring is inset from the edge of its transparent sprite.
+            Vector2 input = Vector2.ClampMagnitude(point - _origin, MovementRange) / MovementRange;
+            UpdateVisual(input * (_base.rect.width * FloatingJoystickSkin.RadiusToWidth));
+            SendValueToControl(input);
         }
 
         public void OnPointerUp(PointerEventData eventData)

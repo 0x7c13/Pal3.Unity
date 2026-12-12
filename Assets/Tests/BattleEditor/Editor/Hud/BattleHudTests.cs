@@ -565,7 +565,7 @@ namespace Pal3.BattleEditor.Tests
         public void SpiritWheelPiecesShareOneUniformRightAnchoredMapping(int width, int height)
         {
             var context = new BattleHudViewport(new Rect(29, 43, width, height), new Vector4(16, 12, 16, 18));
-            Vector2 water = new(722, 48), fire = new(732, 22);
+            Vector2 water = new(722, 20), fire = new(732, 22);
             Assert.That(Vector2.Distance(context.NativeToViewport(fire) - context.NativeToViewport(water), (fire - water) * context.Scale), Is.LessThan(.001));
             Assert.That(context.NativeToViewport(new Vector2(800, 0)), Is.EqualTo(new Vector2(context.SafeRect.xMax, context.SafeRect.y)));
         }

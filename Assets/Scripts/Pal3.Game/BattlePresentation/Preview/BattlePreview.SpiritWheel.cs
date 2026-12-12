@@ -11,12 +11,13 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattlePreview
     {
-        // Editor layout uses a stable 800x600 canvas. These released button
-        // bounds retain the original wheel's core/UI element ordering. Water's
-        // animated top is fixed at 28 for this authoring view.
+        // The original wheel is right anchored at (710, 20). The first
+        // segment starts at the top of the backdrop, above the beast button.
+        internal static readonly Rect BeastButton = new(718, 65, 37, 39);
+
         public static BattleSpiritRect SpiritWheelTarget(int coreElement) => coreElement switch
         {
-            0 => new BattleSpiritRect(722, 48, 750, 93),
+            0 => new BattleSpiritRect(722, 20, 750, 65),
             1 => new BattleSpiritRect(732, 22, 764, 71),
             2 => new BattleSpiritRect(753, 54, 799, 86),
             3 => new BattleSpiritRect(742, 32, 788, 78),
@@ -90,7 +91,6 @@ namespace Pal3.BattleEditor
                         GUI.color = previous;
                     }
                 }
-                Sprite("unbs", 739, 28, 45, 37);
             }
             foreach (BattleSpiritOrbSnapshot orb in combat.SpiritOrbs)
             {

@@ -277,7 +277,7 @@ namespace Pal3.Game.GamePlay
         {
             int layer = movement.GetCurrentLayerIndex();
             Vector3 position = entity.Transform.Position;
-            if (HasDirectMonsterRoute(tilemap, layer, position, player) &&
+            if (tilemap.HasDirectMonsterRoute(layer, position, player) &&
                 MoveFieldMonster(actor, entity, movement, player, speed, deltaTime) != MovementResult.Blocked)
             {
                 pursuit.Route = null;
@@ -350,7 +350,7 @@ namespace Pal3.Game.GamePlay
                 Vector3 offset = heading * (lookahead / divisor);
                 float bestDistance = (position - player).sqrMagnitude;
                 destination = position + offset;
-                if (offset.sqrMagnitude > 0f && HasDirectMonsterRoute(tilemap, layer, position, destination))
+                if (offset.sqrMagnitude > 0f && tilemap.HasDirectMonsterRoute(layer, position, destination))
                     return true;
 
                 destination = position;
@@ -361,7 +361,7 @@ namespace Pal3.Game.GamePlay
 
                     Vector3 candidate = position + Quaternion.AngleAxis(angle, Vector3.up) * offset;
                     float distance = (candidate - player).sqrMagnitude;
-                    if (distance <= bestDistance || !HasDirectMonsterRoute(tilemap, layer, position, candidate))
+                    if (distance <= bestDistance || !tilemap.HasDirectMonsterRoute(layer, position, candidate))
                         continue;
 
                     bestDistance = distance;
@@ -387,7 +387,7 @@ namespace Pal3.Game.GamePlay
             int stepX = Math.Sign(target.x - current.x);
             int stepY = Math.Sign(target.y - current.y);
             int error = dx - dy;
-            while (tilemap.TryGetTile(current, layer, out var floor) && floor.IsWalkable())
+            while (tilemap.IsMonsterTileWalkable(current, layer))
             {
                 if (current == target)
                     return true;
@@ -413,10 +413,15 @@ namespace Pal3.Game.GamePlay
             var route = new Queue<Vector3>();
             Vector2Int from = tilemap.GetTilePosition(position, layer);
             Vector2Int to = tilemap.GetTilePosition(destination, layer);
+            // The pathfinder clears endpoint obstacles. Do not let that
+            // exception turn a closed switch into a reachable destination.
+            if (tilemap.IsMonsterBarrier(from, layer) || tilemap.IsMonsterBarrier(to, layer))
+                return route;
+
             if (from != to)
             {
                 Vector2Int[] tiles = tilemap.FindPathToTilePositionThreadSafe(from, to, layer,
-                    new HashSet<Vector2Int>(), requireReachable: true);
+                    tilemap.GetMonsterObstacles(layer), requireReachable: true);
                 if (tiles.Length == 0)
                     return route;
 
@@ -432,60 +437,6 @@ namespace Pal3.Game.GamePlay
                 route.Enqueue(destination);
             }
             return route;
-        }
-
-        private static bool HasDirectMonsterRoute(Tilemap tilemap, int layer, Vector3 start, Vector3 end)
-        {
-            GameBoxVector3 minimum = tilemap.GetLayer(layer).GameBoxMinWorldPosition;
-            Vector2 origin = ToGridPosition(start);
-            Vector2 destination = ToGridPosition(end);
-            Vector2Int current = Vector2Int.FloorToInt(origin);
-            Vector2Int target = Vector2Int.FloorToInt(destination);
-            if (!IsWalkable(current) || !IsWalkable(target))
-                return false;
-
-            // Visit every tile crossed by the ray. Sampling at fixed intervals can miss a corner.
-            Vector2 delta = destination - origin;
-            Vector2Int step = new(Math.Sign(delta.x), Math.Sign(delta.y));
-            Vector2 interval = new(1f / Math.Abs(delta.x), 1f / Math.Abs(delta.y));
-            float crossingX = FirstCrossing(origin.x, current.x, step.x, delta.x);
-            float crossingY = FirstCrossing(origin.y, current.y, step.y, delta.y);
-            while (current != target)
-            {
-                bool crossX = current.x != target.x && (current.y == target.y || crossingX <= crossingY);
-                bool crossY = current.y != target.y && (current.x == target.x || crossingY <= crossingX);
-                if (crossX && crossY &&
-                    (!IsWalkable(current + new Vector2Int(step.x, 0)) ||
-                        !IsWalkable(current + new Vector2Int(0, step.y))))
-                    return false;
-
-                if (crossX)
-                {
-                    current.x += step.x;
-                    crossingX += interval.x;
-                }
-                if (crossY)
-                {
-                    current.y += step.y;
-                    crossingY += interval.y;
-                }
-                if (!IsWalkable(current))
-                    return false;
-            }
-
-            return true;
-
-            Vector2 ToGridPosition(Vector3 world)
-            {
-                const float tileSize = 12f;
-                GameBoxVector3 point = world.ToGameBoxPosition();
-                return new Vector2((point.X - minimum.X) / tileSize, (point.Z - minimum.Z) / tileSize);
-            }
-
-            bool IsWalkable(Vector2Int position) => tilemap.TryGetTile(position, layer, out var tile) && tile.IsWalkable();
-
-            static float FirstCrossing(float origin, int tile, int step, float delta) =>
-                step == 0 ? float.PositiveInfinity : (tile + (step > 0 ? 1 : 0) - origin) / delta;
         }
 
         private static bool IsInsideFieldView(UnityEngine.Camera camera, Vector3 point)

@@ -13,6 +13,10 @@ namespace Pal3.Game.UI
 
     internal sealed class FloatingJoystickSkin : IDisposable
     {
+        private const int RingSize = 256;
+        private const float RingRadius = 118f;
+        internal const float RadiusToWidth = RingRadius / RingSize;
+
         private readonly List<Sprite> _sprites = new();
 
         internal Sprite Ring
@@ -43,15 +47,15 @@ namespace Pal3.Game.UI
 
         internal FloatingJoystickSkin(NativeMenuArt art)
         {
-            Ring = Create("Floating jade ring", 256, 256, (x, y) =>
+            Ring = Create("Floating jade ring", RingSize, RingSize, (x, y) =>
             {
-                Vector2 p = new Vector2(x + .5f, y + .5f) - Vector2.one * 128;
+                Vector2 p = new Vector2(x + .5f, y + .5f) - Vector2.one * (RingSize * .5f);
                 float radius = p.magnitude;
-                float outer = Mathf.Clamp01(1.6f - Mathf.Abs(radius - 118)) * .72f;
-                float inner = Mathf.Clamp01(1f - Mathf.Abs(radius - 109)) * .18f;
-                float glow = Mathf.Exp(-Mathf.Pow((radius - 118) / 5f, 2)) * .08f;
+                float outer = Mathf.Clamp01(1.6f - Mathf.Abs(radius - RingRadius)) * .72f;
+                float inner = Mathf.Clamp01(1f - Mathf.Abs(radius - (RingRadius - 9))) * .18f;
+                float glow = Mathf.Exp(-Mathf.Pow((radius - RingRadius) / 5f, 2)) * .08f;
                 float tick = Mathf.Clamp01(1.2f - Mathf.Min(Mathf.Abs(p.x), Mathf.Abs(p.y))) *
-                    Mathf.Clamp01(1f - Mathf.Abs(radius - 116) / 5f) * .9f;
+                    Mathf.Clamp01(1f - Mathf.Abs(radius - (RingRadius - 2)) / 5f) * .9f;
                 float origin = Mathf.Clamp01(3f - Mathf.Abs(p.x) - Mathf.Abs(p.y)) * .45f;
                 float sheen = Mathf.Clamp01((p.y - p.x) / 230f + .25f);
                 Color color = Color.Lerp(Accent, new Color32(243, 223, 171, 255),

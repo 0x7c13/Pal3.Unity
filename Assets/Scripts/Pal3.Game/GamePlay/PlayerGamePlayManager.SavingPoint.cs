@@ -97,7 +97,10 @@ namespace Pal3.Game.GamePlay
             if (!point.IsActivated || !SavingPointInteractionRules.CanSelect(player.Transform.Position,
                     entity.Transform.Position, layer, point.ObjectInfo.LayerIndex, point.ObjectInfo.Times))
                 yield break;
-#if PAL3A
+#if PAL3
+            if (!HasFieldInteractionFloor(scene, player.Transform.Position, point, layer))
+                yield break;
+#elif PAL3A
             if (!CanApproachSavingPointOnStraightLine(scene, point, player.Transform.Position, layer))
                 yield break;
 #endif

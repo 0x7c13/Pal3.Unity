@@ -29,6 +29,7 @@ namespace Pal3.Game.GamePlay
 
     using Quaternion = UnityEngine.Quaternion;
     using Vector2 = UnityEngine.Vector2;
+    using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
     public partial class PlayerGamePlayManager :
@@ -287,6 +288,9 @@ namespace Pal3.Game.GamePlay
             float nearestInteractableFacingAngle = 181f;
             IEnumerator interactionRoutine = null;
 
+#if PAL3
+            bool investigating = false;
+#endif
             foreach (int sceneObjectId in
                      _sceneManager.GetCurrentScene().GetAllActivatedSceneObjects())
             {
@@ -305,14 +309,42 @@ namespace Pal3.Game.GamePlay
 #endif
                     || !sceneObject.IsDirectlyInteractable(distanceToActor))
                     continue;
+#if PAL3
+                if (!CanReachFieldObject(sceneObject, currentLayerIndex))
+                    continue;
+#endif
                 if (facingAngle < nearestInteractableFacingAngle)
                 {
+#if PAL3
+                    investigating = sceneObject.ObjectInfo.Type == SceneObjectType.VirtualInvestigationTrigger;
+#endif
                     //Debug.DrawLine(actorCenterPosition, closetPointOnObject, Color.white, 1000);
                     nearestInteractableFacingAngle = facingAngle;
                     interactionRoutine = InteractWithSceneObjectAsync(sceneObject, startedByPlayer: true);
                 }
             }
 
+#if PAL3
+            // A virtual investigation box (such as the bed in QN08) may
+            // surround the player and win every angle comparison at zero.
+            if (investigating && SelectNativeInteractionActor() is { } speaker)
+            {
+                var actor = speaker.Entity.GetComponent<ActorController>().GetActor();
+                // Nearby party members pass native selection even to the side.
+                // Only the normal forward cone takes priority over an object.
+                Vector3 toward = speaker.Entity.Transform.Position - _playerActorGameEntity.Transform.Position;
+                toward.y = 0f;
+                Vector3 forward = actorFacingDirection;
+                forward.y = 0f;
+                if (actor.Info.Type != ActorType.CombatNpc && actor.GetScriptId() != ScriptConstants.InvalidScriptId &&
+                    speaker.Entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == currentLayerIndex &&
+                    Vector3.Dot(forward.normalized, toward.normalized) > .87f)
+                {
+                    InteractWithSelectedNativeActor(speaker);
+                    return;
+                }
+            }
+#endif
             if (TrySelectNativeSpaceSavingPoint(out SceneObject savingPoint))
             {
                 var actor = SelectNativeInteractionActor();
@@ -378,6 +410,57 @@ namespace Pal3.Game.GamePlay
             }
         }
 
+#if PAL3
+        private bool CanReachFieldObject(SceneObject target, int layer)
+        {
+            Vector3 player = _playerActorGameEntity.Transform.Position;
+            // Both banks share NAV layer zero. The sluice model reaches
+            // down the cliff, but its handle is on the upper bank.
+            if (target is SwitchObject && target.SceneInfo.Is("m01", "1") && target.ObjectInfo.Id == 9)
+                return player.y >= target.GetGameEntity().Transform.Position.y - 1.8f;
+
+            if (target is not CollectableObject || target.ObjectInfo.Parameters[1] == 1)
+                return true;
+
+            GameScene scene = _sceneManager.GetCurrentScene();
+            Vector3 position = target.GetGameEntity().Transform.Position;
+            return scene.GetTilemap().GetPickupLayer(position, target.ObjectInfo.LayerIndex) == layer &&
+                HasFieldInteractionFloor(scene, player, target, layer);
+        }
+
+        private static bool HasFieldInteractionFloor(GameScene scene, Vector3 player, SceneObject target, int layer)
+        {
+            if (scene.GetSceneInfo().SceneType != SceneType.Maze)
+                return true;
+
+            Tilemap map = scene.GetTilemap();
+            var from = map.GetTilePosition(player, layer);
+            Vector3 position = target.GetGameEntity().Transform.Position;
+            var to = map.GetTilePosition(position, layer);
+            // Tower VI's suspended item is two tiles outside its aisle.
+            // Test the approach to its ledge instead of the empty anchor.
+            if (target.SceneInfo.Is("m17", "5") && target.ObjectInfo.Id == 9 && to == new Vector2Int(196, 37))
+                to = new Vector2Int(196, 39);
+
+            // Preserve standing platforms and items placed on scenery.
+            // A distance-one NAV margin is still a walkable floor.
+            if (!map.TryGetTile(from, layer, out var start) || !start.IsWalkable() ||
+                !map.TryGetTile(to, layer, out var end) || !end.IsWalkable())
+                return true;
+
+            bool CanGo(int x, int y) => map.TryGetTile(new Vector2Int(x, y), layer, out var tile) && tile.IsWalkable();
+
+            if (SavingPointInteractionRules.IsStraightLineClear(from, to, CanGo))
+                return true;
+
+            // At a grid tie the reverse trace samples the other edge of the
+            // same line. Keep the forward check for distant saving point approaches.
+            bool allowReverse = target is CollectableObject ||
+                (target is SavingPointObject && SavingPointInteractionRules.IsWithinFinalDistance(player, position));
+            return allowReverse && SavingPointInteractionRules.IsStraightLineClear(to, from, CanGo);
+        }
+#endif
+
         private readonly List<SavingPointInteractionRules.SpaceCandidate> _nativeSpaceCandidates = new();
 
         private bool TrySelectNativeSpaceSavingPoint(out SceneObject selected)
@@ -417,6 +500,11 @@ namespace Pal3.Game.GamePlay
 #endif
             if (_nativeSpaceCandidates[index].Info.Type != SceneObjectType.SavingPoint)
                 return false;
+#if PAL3
+            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is SavingPointObject point &&
+                !HasFieldInteractionFloor(scene, _playerActorGameEntity.Transform.Position, point, point.ObjectInfo.LayerIndex))
+                return false;
+#endif
             if (SavingPointInteractionRules.PassesSavingPointSpaceRange(lastDistance))
                 selected = scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) as SavingPointObject;
             return true;

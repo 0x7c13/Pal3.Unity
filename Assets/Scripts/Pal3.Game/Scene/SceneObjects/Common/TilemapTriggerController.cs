@@ -24,7 +24,10 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         private double _effectiveTime;
 
         private bool _wasTriggered;
-        private bool _isScriptRunningInProgress;
+#if PAL3
+        private GameBoxRect? _indoorThreshold;
+        private bool _approachingThreshold;
+#endif
 
         protected override void OnEnableGameEntity()
         {
@@ -48,13 +51,55 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _effectiveTime = effectiveTime;
         }
 
+#if PAL3
+        internal void IncludeIndoorThreshold(Tilemap map)
+        {
+            if (map == null || _layerIndex < 0 || _layerIndex >= map.GetLayerCount())
+                return;
+            var layer = map.GetLayer(_layerIndex);
+            // Only a doorway flush with a single outer edge has an
+            // unambiguous inside. Keep the jambs and transfer delay intact.
+            GameBoxRect rect = _tileMapTriggerRect;
+            if (rect.Top > 0 && rect.Bottom < layer.Height - 1 && rect.Right - rect.Left <= 3)
+            {
+                if (rect.Left == 0 && rect.Right < layer.Width - 2)
+                    _indoorThreshold = new GameBoxRect(rect.Right + 1, rect.Top, rect.Right + 1, rect.Bottom);
+                else if (rect.Right == layer.Width - 1 && rect.Left > 1)
+                    _indoorThreshold = new GameBoxRect(rect.Left - 1, rect.Top, rect.Left - 1, rect.Bottom);
+            }
+            else if (rect.Left > 0 && rect.Right < layer.Width - 1 && rect.Bottom - rect.Top <= 3)
+            {
+                if (rect.Top == 0 && rect.Bottom < layer.Height - 2)
+                    _indoorThreshold = new GameBoxRect(rect.Left, rect.Bottom + 1, rect.Right, rect.Bottom + 1);
+                else if (rect.Bottom == layer.Height - 1 && rect.Top > 1)
+                    _indoorThreshold = new GameBoxRect(rect.Left, rect.Top - 1, rect.Right, rect.Top - 1);
+            }
+        }
+#endif
+
         public void Execute(PlayerActorTilePositionUpdatedNotification notification)
         {
+#if PAL3
+            // Several arrival scripts place the party on the threshold itself.
+            // Arm the extra strip only after seeing a position inside the room.
+            bool onThreshold = _indoorThreshold is { } threshold &&
+                threshold.IsPointInsideRect(notification.TileXPosition, notification.TileYPosition);
+            if (_indoorThreshold.HasValue)
+            {
+                if (notification.LayerIndex != _layerIndex || (notification.MovedByScript && onThreshold))
+                    _approachingThreshold = false;
+                else if (!onThreshold)
+                    _approachingThreshold = !_tileMapTriggerRect.IsPointInsideRect(notification.TileXPosition, notification.TileYPosition);
+            }
+#endif
             if (notification.LayerIndex != _layerIndex || notification.MovedByScript) return;
 
             bool isInsideTriggerArea = _tileMapTriggerRect.IsPointInsideRect(notification.TileXPosition,
                 notification.TileYPosition);
 
+#if PAL3
+            isInsideTriggerArea |= onThreshold && _approachingThreshold;
+#endif
             if (!isInsideTriggerArea)
             {
                 if (_wasTriggered)
