@@ -78,6 +78,9 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             int sync = settings.VSyncCount;
             bool returnedToOrigin = false;
+            var group = typeof(MainMenu).GetField("_nativeSaveGroup", Members);
+            object previousGroup = group.GetValue(menu);
+            group.SetValue(menu, 0);
             menu.ShowMenu();
             typeof(MainMenu).GetField("_nativeSettingsReturn", Members).SetValue(menu, (System.Action)(() => returnedToOrigin = true));
             try
@@ -93,7 +96,15 @@ namespace Pal3.Game.Tests
                 for (int i = 0; i < 2; i++)
                 {
                     yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
-                    yield return Activate(ButtonFor("设置"), "pad");
+#if PAL3A
+                    if (i == 1)
+                    {
+                        yield return Activate(ButtonFor("删除进度"), "touch");
+                        yield return Activate(ButtonFor("下一组"), "touch");
+                    }
+#endif
+                    Assert.That(View().Selectables.Any(button => button.name == "设置"), Is.False);
+                    yield return Activate(ButtonFor("返回"), i == 0 ? "pad" : "touch");
                     Assert.That(View().Title, Is.EqualTo("游戏设置"));
                     Assert.That((bool)Field(menu, "_settingsSaveBrowser"), Is.False);
                 }
@@ -106,6 +117,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 settings.VSyncCount = sync;
+                group.SetValue(menu, previousGroup);
                 menu.HideMenu();
             }
         }

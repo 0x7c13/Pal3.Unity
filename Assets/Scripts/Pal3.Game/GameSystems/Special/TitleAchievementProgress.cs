@@ -25,7 +25,7 @@ namespace Pal3.Game.GameSystems.Special
         {
             MainFlags = MainFlags,
             CombinedAttackFlags = CombinedAttackFlags,
-            Counters = (int[])Counters.Clone(),
+            Counters = (int[])Counters?.Clone(),
             LatestTitleIndex = LatestTitleIndex,
             GoldenStatue = GoldenStatue,
         };

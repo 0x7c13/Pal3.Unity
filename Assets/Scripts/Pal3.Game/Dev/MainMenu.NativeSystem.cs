@@ -70,16 +70,10 @@ namespace Pal3.Game.Dev
                     _gameSettings.SaveSettings();
                     Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
                 })), SystemArt + "ExitGame");
-            NativeButton("设置", NativeSaveSettingsRect, () => ShowSettingsFromSavePage(returnToPage));
         }
 
         private void ShowSettingsFromSavePage(Action returnToPage)
         {
-            if (_settingsSaveBrowser)
-            {
-                ReturnToSettingsFromSaves();
-                return;
-            }
             _nativeSettingsReturn = returnToPage;
             ShowNativeSettings();
         }

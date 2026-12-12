@@ -29,6 +29,7 @@ namespace Pal3.Game.Dev
         private float _inheritancePromptReadyAt;
         private InputAction _inheritanceSpace;
         private Button _inheritanceLoadButton;
+        private SaveManager.SaveSlotCardData _inheritanceCard;
 
         private void CancelInheritancePrompt()
         {
@@ -301,14 +302,17 @@ namespace Pal3.Game.Dev
                 }, () => ShowNativeSaveSlots(NativeSaveMode.Inherit));
         }
 
-        private void LoadSelectedInheritance() => ConfirmInheritedSlot(_saveManager.GetSlotCardData(_nativeSelectedSaveSlot));
+        private void LoadSelectedInheritance()
+        {
+            if (CanLoadSelectedInheritance())
+                ConfirmInheritedSlot(_inheritanceCard);
+        }
 
         private bool CanLoadSelectedInheritance()
         {
             if (_nativeSelectedSaveSlot != SaveManager.CompletionSaveSlotIndex)
                 return false;
-            var card = _saveManager.GetSlotCardData(_nativeSelectedSaveSlot);
-            return card.Readable && card.CompletionSave;
+            return _inheritanceCard.Readable && _inheritanceCard.CompletionSave;
         }
 
         private static bool IsInheritanceException(Exception exception) => exception is IOException or InvalidDataException or

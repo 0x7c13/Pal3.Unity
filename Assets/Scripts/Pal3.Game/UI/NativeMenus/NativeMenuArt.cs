@@ -43,7 +43,7 @@ namespace Pal3.Game.UI.NativeMenus
                     throw new ObjectDisposedException(nameof(NativeMenuArt));
                 }
 
-                return _models ??= ResourceCatalog.OpenBattleRuntimeData(_dataRoot, _codepage);
+                return _models ??= ResourceCatalog.OpenMenuModels(_dataRoot, _codepage);
             }
         }
 

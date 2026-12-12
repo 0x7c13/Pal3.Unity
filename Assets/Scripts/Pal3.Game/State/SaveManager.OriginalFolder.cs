@@ -7,39 +7,63 @@ namespace Pal3.Game.State
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading.Tasks;
     using Engine.Logging;
     using Engine.Services;
 
     public sealed partial class SaveManager
     {
-        internal SaveSlotStore.OriginalImportResult ImportOriginalFolder(OriginalArchiveBytes[] archives, int generation)
+        internal async Task<SaveSlotStore.OriginalImportResult> ImportOriginalFolderAsync(
+            OriginalArchiveBytes[] archives, int generation, Func<bool> ownsMenu)
         {
-            if (_isRestoring || generation != _loadGeneration || !CanLoadFromCurrentLocation)
-                return new SaveSlotStore.OriginalImportResult { Error = "游戏状态已变化，请重新选择存档。" };
+            bool CanImport() => ownsMenu() && !_isRestoring && generation == _loadGeneration && CanLoadFromCurrentLocation;
+            var cancelled = new SaveSlotStore.OriginalImportResult { Error = "游戏状态已变化，请重新选择存档。" };
             var snapshots = new List<GameSaveSnapshot>();
 #if PAL3A
             var completions = new List<OriginalCompletionRecord>();
 #endif
             foreach (OriginalArchiveBytes archive in archives)
             {
+                // ARC conversion and validation consult live scene and inventory resources.
+                // Keep those on the Unity context and never process a whole folder in one frame.
+                await Task.Yield();
+                if (!CanImport())
+                    return cancelled;
                 try
                 {
-#if PAL3A
-                    if (_slots.ReadImportedCompletion(archive.Data) is { } sharedCompletion)
+                    byte[] data = archive.Data;
+                    bool original = data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0;
+                    GameSaveSnapshot snapshot = null;
+                    if (!original)
                     {
-                        completions.Add(sharedCompletion);
-                        continue;
+                        snapshot = await Task.Run(() => SaveSlotStore.ReadImportedSnapshot(data, _ => true));
+                        if (!CanImport())
+                            return cancelled;
+#if PAL3A
+                        if (snapshot == null && await Task.Run(() => SaveSlotStore.ReadSharedCompletion(data)) is { } shared)
+                        {
+                            completions.Add(shared);
+                            continue;
+                        }
+                        if (ValidateCompletionSource(snapshot))
+                        {
+                            completions.Add(new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(snapshot) });
+                            continue;
+                        }
+#endif
+                        if (snapshot == null || !await ValidateImportSnapshotAsync(snapshot, CanImport))
+                            throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
+                        snapshot.OriginalArchiveSha256 = null;
                     }
+#if PAL3A
                     if (string.Equals(archive.Name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase))
                     {
-                        completions.Add(ParseOriginalCompletion(archive.Data));
+                        completions.Add(ParseOriginalCompletion(data));
                         continue;
                     }
 #endif
-                    GameSaveSnapshot snapshot = ReadImportSnapshot(archive.Data);
+                    snapshot ??= ReadImportSnapshot(data);
                     snapshot.Screenshot = archive.Screenshot ?? snapshot.Screenshot;
-                    if (!ValidateSnapshot(snapshot))
-                        throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
                     snapshots.Add(snapshot);
                 }
                 catch (Exception exception) when (IsSaveException(exception) || exception is System.Collections.Generic.KeyNotFoundException)
@@ -48,11 +72,11 @@ namespace Pal3.Game.State
                     return new SaveSlotStore.OriginalImportResult { Error = $"无法导入 {archive.Name}，请确认是当前作品的有效 .arc 或 .save 存档。未导入任何存档。" };
                 }
             }
-            var result = _slots.ImportOriginalBatch(snapshots, ValidateSnapshot
+            var result = await _slots.ImportOriginalBatchAsync(snapshots, ValidateSnapshot, CanImport
 #if PAL3A
                 , completions
 #endif
-            );
+                , validateAsync: save => ValidateImportSnapshotAsync(save, CanImport));
 #if PAL3
             if (result.Imported > 0)
                 foreach (GameSaveSnapshot snapshot in result.ImportedSnapshots)

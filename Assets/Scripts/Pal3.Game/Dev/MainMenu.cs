@@ -390,6 +390,8 @@ namespace Pal3.Game.Dev
 
         private void SelectFirstButtonForEventSystem()
         {
+            if (_nativeView?.DeferInitialSelection == true)
+                return;
             Button firstButton = _nativeView?.Selectables.OfType<Button>()
                 .FirstOrDefault(button => button != null && button.interactable);
             _eventSystem.firstSelectedGameObject = firstButton?.gameObject;
@@ -552,10 +554,34 @@ namespace Pal3.Game.Dev
             ShowInitView();
         }
 
+        private bool _itemPreviewWarmed;
+
         public void Execute(ScenePostLoadingNotification command)
         {
-            if (!_isInInitView)
-                _saveManager.EnableAutoSaveAfterSceneLoad();
+            if (_isInInitView)
+                return;
+
+            _saveManager.EnableAutoSaveAfterSceneLoad();
+            if (_itemPreviewWarmed || _nativeView?.Art == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return;
+
+            // Pay the first isolated camera draw during scene loading. The starter
+            // medicine's thumbnail remains available for the first inventory page.
+            _itemPreviewWarmed = true;
+            try
+            {
+                if (_inventory.TryGetItemInfo(6201, out var item) && !string.IsNullOrEmpty(item.ModelName))
+                {
+                    string model = FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                    if (_partyResources.FileExists(model))
+                        _nativeView.Art.GetItemThumbnail(model, item.ModelName + item.ImageId + ".tga");
+                }
+            }
+            catch (Exception exception)
+            {
+                // Optional preview failures must not abort the scene or its entry script.
+                Engine.Logging.EngineLogger.LogWarning($"Unable to prepare menu previews: {exception.Message}");
+            }
         }
 
         public void Execute(ResetGameStateCommand command)

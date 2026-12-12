@@ -53,6 +53,10 @@ namespace Pal3.Game.State
                 replaceExisting: true, expectedRevision, allowOverwriteCorrupt: false);
         }
 
+        internal static OriginalCompletionRecord ReadSharedCompletion(byte[] bytes) =>
+            bytes == null || bytes.Length > MaximumFileBytes ? null :
+                ReadValidatedRecord<OriginalCompletionRecord>(DecodePayload(bytes), record => record?.IsValid() == true, out _);
+
         internal OriginalCompletionRecord ReadImportedCompletion(byte[] bytes)
         {
             if (bytes == null || bytes.Length > MaximumFileBytes)

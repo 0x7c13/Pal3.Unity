@@ -6,8 +6,10 @@
 namespace Pal3.Game.Dev
 {
     using System;
+    using System.Collections;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Threading.Tasks;
     using Core.Command.SceCommands;
     using State;
     using TMPro;
@@ -42,10 +44,6 @@ namespace Pal3.Game.Dev
         private static readonly Color NativeSaveDisabledTint = new(0.55f, 0.55f, 0.55f, 0.85f);
 
 #if PAL3
-        // Original SystemUI.cpp:107-115 leaves BottomBar.tga (40,500,583,35) open across y=504..530 (h=26),
-        // letting modern pagination and utility controls sit cleanly below all 5 full native save rows (y=40..500).
-        private static readonly Rect NativeSaveSettingsRect = new(450, 504, 76, 26);
-
         private static readonly string[] Pal3SavePortraitPrefixes =
         {
             "jt",
@@ -55,7 +53,7 @@ namespace Pal3.Game.Dev
             "cq",
         };
 #elif PAL3A
-        private static readonly Rect NativeSaveSettingsRect = new(432, 452, 90, 28);
+        private Rect NativeSaveSettingsRect => new(HasNativeToolbarSession && !_settingsSaveBrowser ? 516 : 434, 24, 74, 28);
 #endif
 
         private int _nativeSaveGroup;
@@ -144,6 +142,7 @@ namespace Pal3.Game.Dev
             bool completion = mode == NativeSaveMode.Completion && _completionSaveActive;
             bool inherit = mode == NativeSaveMode.Inherit;
             _inheritanceLoadButton = null;
+            _inheritanceCard = default;
             if (mode == NativeSaveMode.Completion && !completion)
             {
                 ShowNativeSystem();
@@ -242,10 +241,10 @@ namespace Pal3.Game.Dev
             const float rowWidth = 609f;
             const float rowHeight = 92f;
 #elif PAL3A
-            _nativeView.Picture(SystemArt + "topbar.tga", new Rect(6, 2, 586, 22));
-            DrawNativeSaveGroupNavigation(mode, 32);
+            _nativeView.Picture(SystemArt + "topbar.tga", new Rect(6, 2, 586, 19));
+            DrawNativeSaveGroupNavigation(mode, 24);
 
-            _nativeView.Picture(SystemArt + "bc.tga", new Rect(632, 60, 5, 440));
+            _nativeView.Picture(SystemArt + "bc.tga", new Rect(632, 55, 5, 445));
             _nativeView.Picture(SystemArt + "bottombar.tga", new Rect(6, 500, 632, 28));
 
             NativeSavePushButton(
@@ -287,76 +286,35 @@ namespace Pal3.Game.Dev
                 activeArtPath: SystemArt + "scjd2.tga",
                 disabledArtPath: SystemArt + "scjd3.tga");
 
-            // Calibrated modern PAL3A viewport: 4 unclipped native-height rows above the dedicated utility row.
-            Rect listBounds = new(6, 68, 621, 356);
+            Rect listBounds = new(6, 55, 621, 445);
             const float rowWidth = 597f;
             const float rowHeight = 89f;
 #endif
 
             int[] slots = GetVisibleSaveSlots(mode, _nativeSaveGroup);
             ScrollRect list = _nativeView.Scroll("Save slots", listBounds, slots.Length * rowHeight);
-            Button preferred = null;
-            Button firstEnabled = null;
-            string rowArtPrefix = GetSaveRowArtPrefix();
-
-            for (int i = 0; i < slots.Length; i++)
+            ((NativeMenuScrollRect)list).RowStep = rowHeight;
+            var rows = new Button[slots.Length];
+            var actions = new Action[slots.Length];
+            for (int i = 0; i < rows.Length; i++)
             {
+                int index = i;
                 int slot = slots[i];
-                SaveManager.SaveSlotCardData card = _saveManager.GetSlotCardData(slot);
-                bool enabled = mode switch
-                {
-                    NativeSaveMode.Save => canSaveMode && SaveManager.IsManualSaveSlot(slot) &&
-                        card.Revision.CanVerify && (!card.Revision.Occupied || card.Readable),
-#if PAL3A
-                    NativeSaveMode.Completion => canSaveMode && slot == SaveManager.CompletionSaveSlotIndex &&
-                        card.Revision.CanVerify && (!card.Revision.Occupied || card.Readable),
-                    NativeSaveMode.Inherit => card.Readable,
-#endif
-                    NativeSaveMode.Load => card.Readable && !card.CompletionSave,
-                    NativeSaveMode.Delete => card.Readable && !card.CompletionSave && card.Revision.CanVerify,
-                    _ => false,
-                };
-
-                float y = i * rowHeight;
-                Action select = BuildSlotRowAction(mode, card);
-                Button button = NativeButton(
-                    string.Empty,
-                    new Rect(0f, y, rowWidth, rowHeight),
-                    select,
-                    rowArtPrefix,
-                    enabled,
-                    list.content);
-                button.gameObject.name = slot == SaveManager.AutoSaveSlotIndex
-                    ? "SaveSlot_Auto"
-                    : $"SaveSlot_{slot:00}";
+                Button row = NativeButton(string.Empty, new Rect(0, i * rowHeight, rowWidth, rowHeight),
+                    () => actions[index]?.Invoke(), GetSaveRowArtPrefix(), parent: list.content);
+                row.name = slot == SaveManager.AutoSaveSlotIndex ? "SaveSlot_Auto" : $"SaveSlot_{slot:00}";
+                // A pointer press on a pending row must not turn into a click when its data arrives.
+                row.enabled = false;
+                row.interactable = false;
+                rows[i] = row;
 #if PAL3A
                 if (inherit)
-                    button.gameObject.AddComponent<InheritanceRowSelection>().SelectedByKeyboard = () => UpdateInheritanceSelection(slot);
+                    row.gameObject.AddComponent<InheritanceRowSelection>().SelectedByKeyboard = () => UpdateInheritanceSelection(slot);
 #endif
-
-                if (enabled)
-                {
-                    firstEnabled ??= button;
-                    if (slot == _nativeSelectedSaveSlot)
-                    {
-                        preferred = button;
-                    }
-                }
-
-                NativeSaveMode rowMode = mode;
-#if PAL3A
-                if (completion)
-                    rowMode = NativeSaveMode.Save;
-#endif
-                PopulateNativeSaveRow(button, rowMode, card, enabled);
             }
 
-            preferred ??= firstEnabled;
-            if (preferred != null)
-            {
-                NativeMenuView.RevealInScroll(list, (RectTransform)preferred.transform);
-            }
-
+            bool showBack = _isInInitView || !HasNativeToolbarSession || _settingsSaveBrowser;
+            Action returnToPage = () => ShowNativeSaveSlots(mode);
             if (!_isInInitView)
             {
                 Action exit = null;
@@ -364,40 +322,199 @@ namespace Pal3.Game.Dev
                 if (completion)
                     exit = ConfirmCompletionExit;
 #endif
-                NativeSystemControls(() => ShowNativeSaveSlots(mode), exit);
+                NativeSystemControls(returnToPage, exit);
             }
 #if PAL3
+            // Keep the visible actions together at the right end of BottomBar.tga.
+            float right = 610f;
+            Rect TakeFooterButton(float width)
+            {
+                var bounds = new Rect(right - width, 504, width, 26);
+                right = bounds.xMin - 8f;
+                return bounds;
+            }
+
+            Rect backBounds = showBack ? TakeFooterButton(76) : default;
+            Rect settingsBounds = !_settingsSaveBrowser ? TakeFooterButton(76) : default;
             if (mode == NativeSaveMode.Load)
-            {
-                NativeButton("导入存档", new Rect(320, 504, 122, 26), ShowOriginalSavePicker);
-            }
+                NativeButton("导入存档", TakeFooterButton(122), ShowOriginalSavePicker);
 
-            if (_isInInitView)
-            {
-                NativeButton("设置", NativeSaveSettingsRect, () => ShowSettingsFromSavePage(() => ShowNativeSaveSlots(mode)));
-            }
+            if (!_settingsSaveBrowser)
+                NativeButton("设置", settingsBounds, () => ShowSettingsFromSavePage(returnToPage));
 
-            NativeButton("返回", new Rect(534, 504, 76, 26), NativeSystemBack);
+            if (showBack)
+                NativeButton("返回", backBounds, NativeSystemBack);
 #elif PAL3A
+            if (!_isInInitView && !_settingsSaveBrowser)
+                NativeButton("设置", NativeSaveSettingsRect, () => ShowSettingsFromSavePage(returnToPage));
+
             if (mode == NativeSaveMode.Load)
             {
-                NativeButton("导入存档", new Rect(12, 452, 108, 28), ShowOriginalSavePicker);
+                NativeButton("导入存档", new Rect(318, 24, 108, 28), ShowOriginalSavePicker);
             }
 
             if (_isInInitView && (mode == NativeSaveMode.Load || inherit))
             {
-                NativeButton("导入通关档", new Rect(128, 452, 156, 28), ShowOriginalCompletionPicker);
+                NativeButton("导入通关档", new Rect(434, 24, 108, 28), ShowOriginalCompletionPicker);
             }
 
-            NativeButton(inherit ? "不继承" : "返回", new Rect(530, 452, 90, 28), back);
+            if (inherit || completion || showBack)
+                NativeButton(inherit ? "不继承" : "返回", new Rect(_isInInitView ? 550 : 516, 24, 74, 28), back);
 #endif
             if (_isInInitView)
                 CenterNativeSavePanel(firstPanelChild);
-            NativeComplete(preferred);
+            // With disabled placeholders the first active button is an unrelated action
+            // (e.g. Previous group). Do not route a second Submit to it during loading.
+            _nativeView.DeferInitialSelection = true;
+            NativeComplete();
+            Pal3.Instance.StartCoroutine(FillSaveRows(mode, canSaveMode, list, slots, rows, actions));
 #if PAL3A
             if (inherit)
                 EnableInheritanceSpace();
 #endif
+        }
+
+        private IEnumerator FillSaveRows(NativeSaveMode mode, bool canSaveMode, ScrollRect list, int[] slots,
+            Button[] rows, Action[] actions)
+        {
+            Transform page = _nativeView.Content;
+            var move = _eventSystem.GetComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>()?.move?.action;
+            int selected = Array.IndexOf(slots, _nativeSelectedSaveSlot);
+            const int visible = 5;
+            int start = Math.Max(0, selected - visible + 1);
+            float rowHeight = ((RectTransform)rows[0].transform).sizeDelta.y;
+            list.content.anchoredPosition = new Vector2(0, start * rowHeight);
+            float showPendingAt = Time.realtimeSinceStartup + .1f;
+            var pending = new TextMeshProUGUI[rows.Length];
+
+            // Prioritize the preferred card, then the visible window. Only immutable data crosses threads.
+            var order = new int[slots.Length];
+            for (int i = 0; i < slots.Length; i++)
+                order[i] = (start + i) % slots.Length;
+            if (selected > start)
+                (order[0], order[selected - start]) = (selected, start);
+
+            bool InheritanceOnly(int slot)
+            {
+#if PAL3A
+                return mode == NativeSaveMode.Inherit && slot == SaveManager.CompletionSaveSlotIndex;
+#elif PAL3
+                return false;
+#endif
+            }
+
+            var cancellation = list.destroyCancellationToken;
+            for (int offset = 0; offset < slots.Length; offset += visible)
+            {
+                var batch = new Task<SaveSlotStore.ListPreview>[Math.Min(visible, slots.Length - offset)];
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    int slot = slots[order[offset + i]];
+                    batch[i] = _saveManager.ReadListCardAsync(slot, cancellation, InheritanceOnly(slot));
+                }
+
+                int next = 0;
+                while (next < batch.Length)
+                {
+                    yield return null;
+                    if (page == null || _nativeView?.Content != page)
+                        yield break;
+                    if (Time.realtimeSinceStartup >= showPendingAt)
+                    {
+                        showPendingAt = float.PositiveInfinity;
+                        for (int i = 0; i < rows.Length; i++)
+                        {
+                            if (!rows[i].enabled)
+                            {
+                                string label = slots[i] == SaveManager.AutoSaveSlotIndex ? "自动" : $"{slots[i]:00}";
+                                pending[i] = _nativeView.Text("Pending", $"{label}  读取中…",
+                                    new Rect(96, 27, 360, 34), 15, NativeSaveSubtle, rows[i].transform);
+                            }
+                        }
+                    }
+
+                    if (!_mainMenuCanvasGroup.interactable)
+                        continue;
+                    if (_nativeView.DeferInitialSelection && (_eventSystem.currentSelectedGameObject != null ||
+                        Mathf.Abs(list.content.anchoredPosition.y - start * rowHeight) >= 0.5f ||
+                        move != null && move.ReadValue<Vector2>().sqrMagnitude > 0.25f))
+                    {
+                        _nativeView.DeferInitialSelection = false;
+                        _nativeView.RefreshNavigation();
+                    }
+                    if (!batch[next].IsCompleted)
+                        continue;
+
+                    Button preferred = null;
+                    while (next < batch.Length && batch[next].IsCompleted)
+                    {
+                        int index = order[offset + next];
+                        var work = batch[next++];
+                        if (work.IsCanceled)
+                            yield break;
+                        int slot = slots[index];
+                        if (work.IsFaulted)
+                            Debug.LogException(work.Exception);
+                        var result = work.IsFaulted ? SaveSlotStore.UnavailableListPreview : work.Result;
+                        SaveManager.SaveSlotCardData card = _saveManager.ResolveListCard(slot, result, InheritanceOnly(slot));
+#if PAL3A
+                        if (mode == NativeSaveMode.Inherit && slot == SaveManager.CompletionSaveSlotIndex)
+                        {
+                            _inheritanceCard = card;
+                            _inheritanceLoadButton.interactable = CanLoadSelectedInheritance();
+                        }
+#endif
+                        Button row = rows[index];
+                        bool enabled = IsSaveRowEnabled(mode, canSaveMode, card);
+                        if (pending[index] != null)
+                            pending[index].gameObject.SetActive(false);
+                        row.interactable = enabled;
+                        row.enabled = true;
+                        if (enabled)
+                        {
+                            actions[index] = BuildSlotRowAction(mode, card);
+                            if (preferred == null || index == selected)
+                                preferred = row;
+                        }
+
+                        NativeSaveMode rowMode = mode;
+#if PAL3A
+                        if (mode == NativeSaveMode.Completion)
+                            rowMode = NativeSaveMode.Save;
+#endif
+                        PopulateNativeSaveRow(row, rowMode, card, enabled);
+                    }
+
+                    if (_nativeView.DeferInitialSelection && (preferred != null || offset + next == slots.Length))
+                    {
+                        _nativeView.DeferInitialSelection = false;
+                        _nativeView.Complete(preferred);
+                    }
+                    else
+                    {
+                        _nativeView.RefreshNavigation();
+                    }
+                }
+            }
+            _nativeView.ReleasePreviousImages();
+        }
+
+        private static bool IsSaveRowEnabled(NativeSaveMode mode, bool canSaveMode, SaveManager.SaveSlotCardData card)
+        {
+            int slot = card.Slot;
+            return mode switch
+            {
+                NativeSaveMode.Save => canSaveMode && SaveManager.IsManualSaveSlot(slot) &&
+                    card.Revision.CanVerify && (!card.Revision.Occupied || card.Readable),
+#if PAL3A
+                NativeSaveMode.Completion => canSaveMode && slot == SaveManager.CompletionSaveSlotIndex &&
+                    card.Revision.CanVerify && (!card.Revision.Occupied || card.Readable),
+                NativeSaveMode.Inherit => card.Readable,
+#endif
+                NativeSaveMode.Load => card.Readable && !card.CompletionSave,
+                NativeSaveMode.Delete => card.Readable && !card.CompletionSave && card.Revision.CanVerify,
+                _ => false,
+            };
         }
 
         private void CenterNativeSavePanel(int firstChild)
@@ -441,11 +558,11 @@ namespace Pal3.Game.Dev
             NativeButton("下一组", new Rect(238, y, 66, 26),
                 () => ChangeNativeSaveGroup(mode, _nativeSaveGroup + 1), enabled: _nativeSaveGroup < SaveGroupCount - 1);
 #elif PAL3A
-            NativeButton("上一组", new Rect(12, y, 96, 28),
+            NativeButton("上一组", new Rect(12, y, 76, 28),
                 () => ChangeNativeSaveGroup(mode, _nativeSaveGroup - 1), enabled: _nativeSaveGroup > 0);
-            NativeButton($"存档 {first:00}–{last:00}", new Rect(116, y, 400, 28),
+            NativeButton($"存档 {first:00}–{last:00}", new Rect(96, y, 130, 28),
                 () => ShowNativeSaveGroupPicker(mode));
-            NativeButton("下一组", new Rect(524, y, 96, 28),
+            NativeButton("下一组", new Rect(234, y, 76, 28),
                 () => ChangeNativeSaveGroup(mode, _nativeSaveGroup + 1), enabled: _nativeSaveGroup < SaveGroupCount - 1);
 #endif
         }
@@ -482,13 +599,26 @@ namespace Pal3.Game.Dev
         private Action BuildSlotRowAction(NativeSaveMode mode, SaveManager.SaveSlotCardData card)
         {
             int slot = card.Slot;
-            SaveSlotStore.SlotRevision revision = card.Revision;
-            string confirmSummary = FormatNativeSlotConfirmSummary(card);
-
-            // Capture the exact revision read for this card so stale external edits require re-confirmation.
+            // Bind the confirmation to the displayed primary/backup. The operation performs
+            // full validation once, against the exact bytes it will use.
+            SaveSlotStore.SlotRevision revision = card.Revision.ForSelection(card.RecoveredBackup);
             return () =>
             {
                 _nativeSelectedSaveSlot = slot;
+#if PAL3A
+                if (slot == SaveManager.CompletionSaveSlotIndex && mode != NativeSaveMode.Inherit && revision.Occupied)
+                {
+                    var verified = _saveManager.GetSlotCardData(slot);
+                    if (!revision.Matches(verified.Revision) || !verified.Readable ||
+                        verified.RecoveredBackup != card.RecoveredBackup || verified.CompletionSave != card.CompletionSave)
+                    {
+                        ShowNativeSaveSlots(mode);
+                        Pal3.Instance.Execute(new UIDisplayNoteCommand("存档位已变化，请重新选择"));
+                        return;
+                    }
+                }
+#endif
+                string confirmSummary = FormatNativeSlotConfirmSummary(card);
                 switch (mode)
                 {
 #if PAL3A

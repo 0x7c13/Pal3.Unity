@@ -80,10 +80,16 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal RawImage Screenshot(byte[] bytes, Rect bounds, Transform parent)
         {
-            Texture2D texture = SaveScreenshot.Decode(bytes);
-            if (texture == null)
+            if (bytes == null)
                 return null;
-            _pageImages.Add(texture);
+            if (!_pageImages.TryGetValue(bytes, out Texture2D texture))
+            {
+                if (!_previousImages.Remove(bytes, out texture))
+                    texture = SaveScreenshot.Decode(bytes);
+                if (texture == null)
+                    return null;
+                _pageImages.Add(bytes, texture);
+            }
             RawImage image = Rect("SaveScreenshot", bounds, parent).gameObject.AddComponent<RawImage>();
             image.texture = texture;
             image.raycastTarget = false;
@@ -469,6 +475,7 @@ namespace Pal3.Game.UI.NativeMenus
                 _alwaysShowScrollbarTracks.Add(scrollRect);
             }
 
+            scrollRect.onValueChanged.AddListener(_ => _thumbnailVisibilityDirty = true);
             _scrolls.Add(scrollRect);
             return scrollRect;
         }
@@ -790,7 +797,8 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
-            float step = Mathf.Max(36f, viewportHeight * 0.25f);
+            float step = scrollRect is NativeMenuScrollRect { RowStep: > 0 } native
+                ? native.RowStep : Mathf.Max(36f, viewportHeight * 0.25f);
             float nextY = Mathf.Clamp(scrollRect.content.anchoredPosition.y + direction * step, 0f, maxScroll);
             scrollRect.StopMovement();
             scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, nextY);

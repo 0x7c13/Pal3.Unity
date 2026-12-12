@@ -190,6 +190,39 @@ namespace Pal3.Game.Tests
             return snapshot;
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InheritanceRepeatedSubmitWhileLoadingDoesNotChangeGroup()
+        {
+            yield return BootAndEnter();
+            using var scope = new InheritanceMenuScope(this);
+            SeedRemakeInheritance();
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            yield return null;
+            View().Execute(new ActiveInputDeviceChangedNotification(Keyboard.current));
+            ButtonFor("新的故事").onClick.Invoke();
+            yield return ReadyInheritanceChoice();
+
+            // Keep the worker waiting while the input gate reopens.
+            object sync = typeof(SaveSlotStore).GetField("SlotLock", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            System.Threading.Monitor.Enter(sync);
+            try
+            {
+                EventSystem.current.SetSelectedGameObject(ButtonFor("继承通关进度").gameObject);
+                yield return InheritanceKey(Key.Enter);
+                yield return ReadyInheritanceChoice();
+                Assert.That(View().Selectables.OfType<Button>().Single(b => b.name == "SaveSlot_98").enabled, Is.False);
+                yield return InheritanceKey(Key.Enter);
+                Assert.That(Field(menu, "_nativeSaveGroup"), Is.EqualTo(9));
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(sync);
+            }
+            yield return WaitForSaveRows();
+            Assert.That(EventSystem.current.currentSelectedGameObject?.name, Is.EqualTo("SaveSlot_98"));
+        }
+
         private static IEnumerator ReadyInheritanceChoice() =>
             Wait(() => ((CanvasGroup)Field(Get<MainMenu>(), "_mainMenuCanvasGroup")).interactable, "native600ms inheritance input gate");
 
@@ -231,6 +264,27 @@ namespace Pal3.Game.Tests
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承通关进度"), "pad");
             Assert.That(View().Title, Is.EqualTo("继承通关进度"));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InheritanceUsesCompletionBackupBehindOrdinaryPrimary()
+        {
+            yield return BootAndEnter();
+            using var scope = new InheritanceMenuScope(this);
+            var ordinary = SeedRemakeInheritance();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            ordinary.CompletionSave = false;
+            ordinary.Money = 5;
+            Assert.That(slots.Write(98, ordinary, _ => true), Is.True);
+            Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.False);
+            yield return OpenInheritanceFilePage();
+            yield return WaitForSaveRows();
+            Assert.That(ButtonFor("读取进度").interactable, Is.True);
+            yield return Activate(ButtonFor("读取进度"), "pad");
+            yield return ReadyInheritanceChoice();
+            Assert.That(ButtonFor("继承并开始"), Is.Not.Null);
+            Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.False);
         }
 
         [UnityTest, Category("LocalGameData")]

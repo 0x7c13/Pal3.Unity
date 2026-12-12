@@ -10,6 +10,8 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Threading;
+    using System.Threading.Tasks;
     using Actor;
     using Actor.Controllers;
     using Command.Extensions;
@@ -121,7 +123,9 @@ namespace Pal3.Game.State
             return (card.Revision, (card.Location, card.LeaderLevel, card.Modified, card.RecoveredBackup));
         }
 
-        internal SaveSlotCardData GetSlotCardData(int slot)
+        internal SaveSlotCardData GetSlotCardData(int slot) => _listCards[slot] = ReadValidatedCard(slot);
+
+        private SaveSlotCardData ReadValidatedCard(int slot)
         {
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
@@ -146,10 +150,72 @@ namespace Pal3.Game.State
                 actorId => _playerProgress.CreateInitialProgress(actorId).Level);
         }
 
+        private readonly SaveSlotCardData[] _listCards = new SaveSlotCardData[SaveSlotStore.ManualSlotCount + 1];
+
+        private readonly SemaphoreSlim _listReaders = new(3);
+
+        internal Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
+        {
+            var revision = _listCards[slot].Revision;
+            HashSet<int> itemIds = null;
+#if PAL3A
+            if (slot == CompletionSaveSlotIndex)
+                itemIds = new HashSet<int>(_resources.GetGameItemInfos().Keys);
+#endif
+            return Task.Run(async () =>
+            {
+                await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    return _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly);
+                }
+                finally
+                {
+                    _listReaders.Release();
+                }
+            }, cancellation);
+        }
+
+        internal SaveSlotCardData ResolveListCard(int slot, SaveSlotStore.ListPreview preview, bool inheritanceOnly)
+        {
+            if (inheritanceOnly)
+                return CreateListCard(slot, preview);
+
+            SaveSlotCardData cached = _listCards[slot];
+            if (preview.Revision.CanVerify && preview.Revision.Matches(cached.Revision))
+                return cached;
+
+            return _listCards[slot] = CreateListCard(slot, preview);
+        }
+
+        private SaveSlotCardData CreateListCard(int slot, SaveSlotStore.ListPreview preview)
+        {
+#if PAL3A
+            if (preview.Entry?.CompletionLabel != null)
+                return new SaveSlotCardData(slot, preview.Revision, true, preview.Backup,
+                    preview.Entry.CompletionLabel, preview.Entry.Money, preview.Modified, -1, null, null, completionSave: true);
+#endif
+            return BuildListCard(slot, preview.Revision, preview.Entry, preview.Modified,
+                preview.Backup, actorId => _playerProgress.CreateInitialProgress(actorId).Level);
+        }
+
         internal static SaveSlotCardData BuildSlotCardData(
             int slot,
             SaveSlotStore.SlotRevision revision,
             GameSaveSnapshot snapshot,
+            DateTime modified,
+            bool recoveredBackup,
+            Func<int, int> defaultLevelResolver)
+        {
+            var entry = SaveSlotStore.ListEntry.FromSnapshot(snapshot);
+            return BuildListCard(slot, revision, entry, modified, recoveredBackup, defaultLevelResolver);
+        }
+
+        private static SaveSlotCardData BuildListCard(
+            int slot,
+            SaveSlotStore.SlotRevision revision,
+            SaveSlotStore.ListEntry snapshot,
             DateTime modified,
             bool recoveredBackup,
             Func<int, int> defaultLevelResolver)
@@ -205,11 +271,11 @@ namespace Pal3.Game.State
         }
 
         private static int? ResolveSavedActorLevel(
-            GameSaveSnapshot snapshot,
+            SaveSlotStore.ListEntry snapshot,
             int actorId,
             Func<int, int> defaultLevelResolver)
         {
-            if (snapshot.Progress != null && snapshot.Progress.TryGetValue(actorId, out var progress))
+            if (snapshot.Progress != null && snapshot.Progress.TryGetValue(actorId, out var progress) && progress != null)
                 return progress.Level;
 
             if (defaultLevelResolver != null &&
@@ -413,6 +479,8 @@ namespace Pal3.Game.State
             var (snapshot, recoveredBackup, primaryChecksum, readBackup, changed) =
                 _slots.ReadForLoad(slotIndex, ValidateSnapshot, expectedRevision);
             slotChanged = changed;
+            if (changed)
+                GetSlotCardData(slotIndex);
             if (snapshot == null)
                 return false;
 #if PAL3A
@@ -700,6 +768,48 @@ namespace Pal3.Game.State
 
         private bool ValidateSnapshot(GameSaveSnapshot save)
         {
+            try
+            {
+                return ValidateSnapshotState(save) && ValidateSceneEntries(save).All(valid => valid);
+            }
+            catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
+            {
+                EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
+                return false;
+            }
+        }
+
+        // A late save can reference hundreds of maps. Loading the first NAV for
+        // each map is expensive and must stay on Unity's resource context.
+        private async Task<bool> ValidateImportSnapshotAsync(GameSaveSnapshot save, Func<bool> canImport)
+        {
+            try
+            {
+                var budget = System.Diagnostics.Stopwatch.StartNew();
+                if (!ValidateSnapshotState(save))
+                    return false;
+                foreach (bool valid in ValidateSceneEntries(save))
+                {
+                    if (!valid)
+                        return false;
+                    if (budget.ElapsedMilliseconds < 4)
+                        continue;
+                    await Task.Yield();
+                    if (!canImport())
+                        return false;
+                    budget.Restart();
+                }
+                return true;
+            }
+            catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
+            {
+                EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
+                return false;
+            }
+        }
+
+        private bool ValidateSnapshotState(GameSaveSnapshot save)
+        {
             if (save == null || save.Version != GameSaveSnapshot.CurrentVersion ||
                 save.NativeType17Semantics == false ||
                 save.NativeType17Semantics == true && save.KeepSceneEntryObjectChanges != true ||
@@ -762,49 +872,45 @@ namespace Pal3.Game.State
                 return false;
 #endif
 
-            try
-            {
-                ScnFile scene = _resources.GetGameResourceFile<ScnFile>(
-                    FileConstants.GetScnFileVirtualPath(save.City, save.Scene));
-                NavFile navigation = _resources.GetGameResourceFile<NavFile>(
-                    FileConstants.GetNavFileVirtualPath(scene.SceneInfo.CityName, scene.SceneInfo.Model));
-                _resources.GetGameResourceFile<SceFile>(FileConstants.GetSceneSceFileVirtualPath(save.City));
+            ScnFile scene = _resources.GetGameResourceFile<ScnFile>(
+                FileConstants.GetScnFileVirtualPath(save.City, save.Scene));
+            NavFile navigation = _resources.GetGameResourceFile<NavFile>(
+                FileConstants.GetNavFileVirtualPath(scene.SceneInfo.CityName, scene.SceneInfo.Model));
+            _resources.GetGameResourceFile<SceFile>(FileConstants.GetSceneSceFileVirtualPath(save.City));
 
-                var actorIds = new HashSet<int>(scene.NpcInfos.Select(npc => (int)npc.Id));
-                actorIds.UnionWith(Enum.GetValues(typeof(PlayerActorId)).Cast<PlayerActorId>().Select(id => (int)id));
+            var actorIds = new HashSet<int>(scene.NpcInfos.Select(npc => (int)npc.Id));
+            actorIds.UnionWith(Enum.GetValues(typeof(PlayerActorId)).Cast<PlayerActorId>().Select(id => (int)id));
 #if PAL3A
-                actorIds.UnionWith(Enum.GetValues(typeof(FengYaSongActorId)).Cast<FengYaSongActorId>().Select(id => (int)id));
+            actorIds.UnionWith(Enum.GetValues(typeof(FengYaSongActorId)).Cast<FengYaSongActorId>().Select(id => (int)id));
 #endif
-                if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
-                    !IsValidActor(item.Key, item.Value, navigation.Layers.Length)))
-                    return false;
-
-                var map = new Tilemap(navigation);
-                if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
-                    return false;
-
-                return ValidateWorld(save.World, save.NativeType17Semantics == true) && ValidateMonsters(save.Monsters);
-            }
-            catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
-            {
-                EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
+            if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
+                !IsValidActor(item.Key, item.Value, navigation.Layers.Length)))
                 return false;
-            }
+
+            var map = new Tilemap(navigation);
+            if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
+                return false;
+
+            return save.World != null && save.Monsters != null;
         }
 
-        private bool ValidateWorld(List<SavedSceneObject> world, bool nativeType17)
+        // Shared by synchronous load validation and frame-budgeted folder imports.
+        // Both consumers stop on the first invalid record.
+        private IEnumerable<bool> ValidateSceneEntries(GameSaveSnapshot save)
         {
-            if (world == null)
-                return false;
+            bool nativeType17 = save.NativeType17Semantics == true;
             var ids = new HashSet<(string, string, int)>();
-            foreach (SavedSceneObject item in world)
+            foreach (SavedSceneObject item in save.World)
             {
                 if (item == null || !IsResourceName(item.City) || !IsResourceName(item.Scene) ||
                     !ids.Add((item.City.ToLowerInvariant(), item.Scene.ToLowerInvariant(), item.Id)) ||
                     item.State == null || !Finite(item.State.GameBoxYRotation) ||
                     (item.State.GameBoxPosition is { } position &&
                         (!Finite(position.X) || !Finite(position.Y) || !Finite(position.Z))))
-                    return false;
+                {
+                    yield return false;
+                    yield break;
+                }
 
                 ScnFile scene = _resources.GetGameResourceFile<ScnFile>(
                     FileConstants.GetScnFileVirtualPath(item.City, item.Scene));
@@ -814,30 +920,33 @@ namespace Pal3.Game.State
                     nativeType17 && scene.ObjectInfos[objectIndex].Type == SceneObjectType.StaticOrAnimated &&
                         !item.State.HasNativeType17State ||
                     !ValidateObjectState(scene, scene.ObjectInfos[objectIndex], item.State))
-                    return false;
+                {
+                    yield return false;
+                    yield break;
+                }
+                yield return true;
             }
-            return true;
-        }
 
-        private bool ValidateMonsters(List<SavedSceneMonster> monsters)
-        {
-            if (monsters == null)
-                return false;
-
-            var ids = new HashSet<(string, string, int)>();
-            foreach (SavedSceneMonster item in monsters)
+            ids.Clear();
+            foreach (SavedSceneMonster item in save.Monsters)
             {
                 if (item == null || !IsResourceName(item.City) || !IsResourceName(item.Scene) ||
                     !ids.Add((item.City.ToLowerInvariant(), item.Scene.ToLowerInvariant(), item.Id)))
-                    return false;
+                {
+                    yield return false;
+                    yield break;
+                }
 
                 ScnFile scene = _resources.GetGameResourceFile<ScnFile>(
                     FileConstants.GetScnFileVirtualPath(item.City, item.Scene));
                 if (!Array.Exists(scene.NpcInfos, npc => npc.Id == item.Id &&
                         npc.Type == ActorType.CombatNpc && npc.MonsterCanRespawn == 0))
-                    return false;
+                {
+                    yield return false;
+                    yield break;
+                }
+                yield return true;
             }
-            return true;
         }
 
         private bool ValidateObjectState(ScnFile scene, ScnObjectInfo info, SceneObjectStateOverride state)
@@ -1010,7 +1119,7 @@ namespace Pal3.Game.State
 #endif
         }
 
-        private static bool IsResourceName(string name) =>
+        internal static bool IsResourceName(string name) =>
             name is { Length: > 0 and <= 64 } && name.All(character =>
                 character is >= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '_' or '-');
 

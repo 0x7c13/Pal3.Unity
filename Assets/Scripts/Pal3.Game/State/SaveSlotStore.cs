@@ -21,11 +21,21 @@ namespace Pal3.Game.State
             private readonly string _primary;
             private readonly string _backup;
 
-            internal SlotRevision(string primary, string backup)
+            private readonly bool? _previewBackup;
+
+            internal SlotRevision(string primary, string backup, bool? previewBackup = null)
             {
                 _primary = primary;
                 _backup = backup;
+                _previewBackup = previewBackup;
             }
+
+            // A projected list entry can pass the checksum but fail world validation. Never act
+            // on a different file than the one shown, even if both file hashes still match.
+            internal SlotRevision ForSelection(bool backup) => Occupied ? new SlotRevision(_primary, _backup, backup) : this;
+
+            internal bool AcceptsSource(bool primaryValid, bool backupValid) =>
+                !_previewBackup.HasValue || (_previewBackup.Value ? !primaryValid && backupValid : primaryValid);
 
             internal bool Occupied => _primary != null || _backup != null;
 
@@ -143,9 +153,15 @@ namespace Pal3.Game.State
                     return (null, false, null, null, false);
 #endif
                 if (snapshot != null)
+                {
+                    if (!expectedRevision.AcceptsSource(true, false))
+                        return (null, false, null, null, true);
                     return (snapshot, false, GetFileChecksum(primary.Bytes), ReadApprovedBackup, false);
+                }
 
                 snapshot = ReadApprovedBackup();
+                if (!expectedRevision.AcceptsSource(false, snapshot != null))
+                    return (null, false, null, null, true);
                 return (snapshot, snapshot != null, null, null, false);
 
                 GameSaveSnapshot ReadApprovedBackup()
@@ -180,9 +196,34 @@ namespace Pal3.Game.State
 
         private static (byte[] Bytes, string Revision, DateTime Modified) ReadSlotFile(string path)
         {
+            var file = ReadSlotBytes(path);
+            return (file.Bytes, file.Revision, file.Modified);
+        }
+
+        private readonly struct SlotBytes
+        {
+            internal readonly byte[] Bytes;
+            private readonly DateTime _utc;
+            private readonly bool _unavailable;
+
+            internal SlotBytes(byte[] bytes, DateTime utc)
+            {
+                Bytes = bytes;
+                _utc = utc;
+                _unavailable = bytes == null;
+            }
+
+            internal DateTime Modified => Bytes == null ? default : _utc.ToLocalTime();
+
+            internal string Revision => Bytes == null ? _unavailable ? UnavailableRevision : null
+                : $"{GetHash(Bytes)}:{_utc.Ticks}";
+        }
+
+        private static SlotBytes ReadSlotBytes(string path)
+        {
             if (Directory.Exists(path))
             {
-                return (null, UnavailableRevision, default);
+                return new SlotBytes(null, default);
             }
 
             if (!File.Exists(path))
@@ -194,7 +235,7 @@ namespace Pal3.Game.State
             {
                 DateTime modified = File.GetLastWriteTimeUtc(path);
                 byte[] bytes = ReadBounded(path);
-                return (bytes, $"{GetHash(bytes)}:{modified.Ticks}", modified.ToLocalTime());
+                return new SlotBytes(bytes, modified);
             }
             catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -203,7 +244,7 @@ namespace Pal3.Game.State
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 // Presence is enough to prevent an unconfirmed write, but it cannot identify a file for replacement.
-                return (null, UnavailableRevision, default);
+                return new SlotBytes(null, default);
             }
         }
 
@@ -247,14 +288,19 @@ namespace Pal3.Game.State
             return WriteRecord(slot, snapshot, validate, replaceExisting, expectedRevision, allowOverwriteCorrupt, onPrimaryOpened);
         }
 
+        private static (byte[] Header, byte[] Payload, string Checksum) EncodeRecord(object record)
+        {
+            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(record, Formatting.Indented, JsonSettings));
+            if (payload.Length + HeaderPrefix.Length + HashLength + 1 > MaximumFileBytes)
+                throw new InvalidDataException("Save exceeds the file size limit.");
+            string checksum = GetHash(payload);
+            return (Utf8.GetBytes(HeaderPrefix + checksum + "\n"), payload, checksum);
+        }
+
         private bool WriteRecord(int slot, object record, Func<GameSaveSnapshot, bool> validate,
             bool replaceExisting, SlotRevision expectedRevision, bool allowOverwriteCorrupt, Action onPrimaryOpened = null)
         {
-            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(record, Formatting.Indented, JsonSettings));
-            byte[] header = Utf8.GetBytes(HeaderPrefix + GetHash(payload) + "\n");
-            if (payload.Length + header.Length > MaximumFileBytes)
-                throw new InvalidDataException("Save exceeds the file size limit.");
-
+            var (header, payload, checksum) = EncodeRecord(record);
             lock (SlotLock)
             {
                 string path = GetSlotPath(slot);
@@ -264,39 +310,45 @@ namespace Pal3.Game.State
                 if (!replaceExisting && (File.Exists(path) || File.Exists(backup)))
                     return false;
 
-                // Check both files under the same lock that protects backup and primary publication.
+                // Validate the same bytes that passed the revision check.
+                var primary = ReadSlotBytes(path);
+                var secondary = ReadSlotBytes(backup);
                 if (expectedRevision != null &&
-                    (!expectedRevision.CanVerify ||
-                    !expectedRevision.Matches(ReadSlotFile(path).Revision, ReadSlotFile(backup).Revision)))
+                    (!expectedRevision.CanVerify || !expectedRevision.Matches(primary.Revision, secondary.Revision)))
                     return false;
 
-                var primaryFile = ReadVerifiedPayload(path);
-                var backupFile = ReadVerifiedPayload(backup);
-                bool primaryValid = ReadValidated(primaryFile.Payload, validate, out bool newerPrimary) != null;
-                bool backupValid = ReadValidated(backupFile.Payload, validate, out bool newerBackup) != null;
+                string primaryPayload = DecodePayload(primary.Bytes);
+                string backupPayload = DecodePayload(secondary.Bytes);
+                bool primaryValid = ReadValidated(primaryPayload, validate, out bool newerPrimary) != null;
+                bool backupValid = ReadValidated(backupPayload, validate, out bool newerBackup) != null;
 #if PAL3A
                 if (slot == SaveManager.CompletionSaveSlotIndex)
                 {
                     if (!primaryValid && CompletionSnapshotValidator != null)
-                        primaryValid = ReadValidated(primaryFile.Payload, CompletionSnapshotValidator, out _) != null;
+                        primaryValid = ReadValidated(primaryPayload, CompletionSnapshotValidator, out _) != null;
                     if (!backupValid && CompletionSnapshotValidator != null)
-                        backupValid = ReadValidated(backupFile.Payload, CompletionSnapshotValidator, out _) != null;
-                    primaryValid |= ReadOriginalCompletion(primaryFile.Payload) != null;
-                    backupValid |= ReadOriginalCompletion(backupFile.Payload) != null;
+                        backupValid = ReadValidated(backupPayload, CompletionSnapshotValidator, out _) != null;
+                    primaryValid |= ReadOriginalCompletion(primaryPayload) != null;
+                    backupValid |= ReadOriginalCompletion(backupPayload) != null;
                 }
 #endif
                 if (newerPrimary || newerBackup)
                     throw new InvalidDataException("Cannot replace a save written by a newer version.");
+
+                if (expectedRevision?.AcceptsSource(primaryValid, backupValid) == false)
+                    return false;
 
                 if (!allowOverwriteCorrupt && !primaryValid && !backupValid &&
                     (File.Exists(path) || File.Exists(backup)))
                     throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
                 // Keep the backup if the primary failed validation or scene restoration.
-                if (primaryValid && !ShouldPreserveBackup(slot, path, primaryFile.File))
-                    Publish(backup, primaryFile.File, Array.Empty<byte>());
+                if (primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes))
+                    Publish(backup, primary.Bytes, Array.Empty<byte>());
 
                 Publish(path, header, payload, onPrimaryOpened);
+                if (record is GameSaveSnapshot saved)
+                    RememberIdentity(checksum, saved);
                 _unsavedRestoreFailures.Remove(slot);
                 return true;
             }
@@ -340,6 +392,8 @@ namespace Pal3.Game.State
                     (IsProtectedCompletion(primaryPayload, primarySnapshot) || IsProtectedCompletion(backupPayload, backupSnapshot)))
                     return DeleteOutcome.ProtectedCompletion;
 #endif
+                if (!expectedRevision.AcceptsSource(primarySnapshot != null, backupSnapshot != null))
+                    return DeleteOutcome.SlotChanged;
                 if (primarySnapshot == null && backupSnapshot == null)
                     return DeleteOutcome.ProtectedCorrupt;
 
@@ -562,9 +616,8 @@ namespace Pal3.Game.State
             try
             {
                 string header = Utf8.GetString(bytes, 0, headerLength);
-                byte[] payload = bytes[headerLength..];
-                if (string.Equals(header, HeaderPrefix + GetHash(payload) + "\n", StringComparison.Ordinal))
-                    return Utf8.GetString(payload);
+                if (string.Equals(header, HeaderPrefix + GetHash(bytes, headerLength) + "\n", StringComparison.Ordinal))
+                    return Utf8.GetString(bytes, headerLength, bytes.Length - headerLength);
             }
             catch (DecoderFallbackException)
             {
@@ -615,6 +668,19 @@ namespace Pal3.Game.State
         private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion) =>
             ReadValidatedRecord(payload, validate, out newerVersion);
 
+        private static bool ValidateRecord<T>(T snapshot, Func<T, bool> validate)
+        {
+            try
+            {
+                return validate(snapshot);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
+                JsonException or DecoderFallbackException or OverflowException)
+            {
+                return false;
+            }
+        }
+
         private static T ReadValidatedRecord<T>(string payload, Func<T, bool> validate, out bool newerVersion) where T : class
         {
             newerVersion = HasNewerVersion(payload);
@@ -636,7 +702,7 @@ namespace Pal3.Game.State
                     return null;
 
                 var snapshot = token.ToObject<T>(JsonSerializer.Create(JsonSettings));
-                if (!validate(snapshot))
+                if (!ValidateRecord(snapshot, validate))
                     return null;
 
                 return snapshot;
@@ -648,10 +714,10 @@ namespace Pal3.Game.State
             }
         }
 
-        private static string GetHash(byte[] bytes)
+        private static string GetHash(byte[] bytes, int offset = 0)
         {
             using var sha256 = SHA256.Create();
-            return BitConverter.ToString(sha256.ComputeHash(bytes)).Replace("-", string.Empty);
+            return BitConverter.ToString(sha256.ComputeHash(bytes, offset, bytes.Length - offset)).Replace("-", string.Empty);
         }
     }
 }

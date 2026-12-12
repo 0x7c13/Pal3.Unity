@@ -40,6 +40,64 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ProjectedPrimaryCannotAuthorizeOperationsOnValidatedBackup()
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(1, save, IsCurrentVariant);
+            save.Money = 18;
+            store.Write(1, save, IsCurrentVariant);
+            var preview = store.ReadListPreview(1, null);
+            Assert.That(preview.Entry.Money, Is.EqualTo(18));
+            var selected = preview.Revision.ForSelection(preview.Backup);
+            bool Validate(GameSaveSnapshot value) => value.Money != 18;
+            Assert.That(store.ReadForLoad(1, Validate, selected).SlotChanged, Is.True);
+            Assert.That(store.Delete(1, Validate, selected), Is.EqualTo(SaveSlotStore.DeleteOutcome.SlotChanged));
+            save.Money = 19;
+            Assert.That(store.Write(1, save, Validate, expectedRevision: selected), Is.False);
+
+            var verified = store.ReadPreview(1, Validate);
+            Assert.That(verified.Revision.Matches(selected), Is.True);
+            Assert.That(verified.RecoveredBackup, Is.True);
+            var approved = verified.Revision.ForSelection(verified.RecoveredBackup);
+            Assert.That(store.ReadForLoad(1, Validate, approved).Snapshot.Money, Is.EqualTo(17));
+            Assert.That(store.Delete(1, Validate, approved), Is.EqualTo(SaveSlotStore.DeleteOutcome.Deleted));
+        }
+
+        [Test]
+        public void ListPreviewTracksBothFilesEvenWhenSizeAndTimestampAreUnchanged()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            snapshot.Progress[0] = new PlayerProgressManager.ActorProgress { Level = 25 };
+            store.Write(1, snapshot, IsCurrentVariant);
+            var first = store.ReadListPreview(1, null);
+            Assert.That(first.Entry.Progress[0].Level, Is.EqualTo(25));
+            Assert.That(first.Revision.Matches(store.ReadPreview(1, IsCurrentVariant).Revision), Is.True);
+            Assert.That(store.ReadListPreview(1, first.Revision).Entry, Is.Null, "Reuse the existing card.");
+
+            string path = store.GetSlotPath(1);
+            DateTime timestamp = File.GetLastWriteTimeUtc(path);
+            snapshot.Money = 42;
+            store.Write(2, snapshot, IsCurrentVariant);
+            File.Copy(store.GetSlotPath(2), path, true);
+            File.SetLastWriteTimeUtc(path, timestamp);
+            var replaced = store.ReadListPreview(1, first.Revision);
+            Assert.That(replaced.Entry.Money, Is.EqualTo(42));
+            File.Copy(path, path + ".bak");
+            var backed = store.ReadListPreview(1, replaced.Revision);
+            Assert.That(backed.Revision.Matches(replaced.Revision), Is.False);
+            File.WriteAllText(path, "invalid");
+            var recovered = store.ReadListPreview(1, backed.Revision);
+            Assert.That(recovered.Backup, Is.True);
+            Assert.That(recovered.Entry.Money, Is.EqualTo(42));
+            File.Delete(path + ".bak");
+            var damaged = store.ReadListPreview(1, recovered.Revision);
+            Assert.That(damaged.Entry, Is.Null);
+            Assert.That(damaged.Revision.Occupied, Is.True);
+        }
+
+        [Test]
         public void NinetyNineManualSlotsKeepLegacyPathsAndRoundTripTheLastSlot()
         {
             var store = new SaveSlotStore(_root);

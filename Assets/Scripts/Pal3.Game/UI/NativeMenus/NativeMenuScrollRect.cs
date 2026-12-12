@@ -11,6 +11,11 @@ namespace Pal3.Game.UI.NativeMenus
     // The native jewel is a fixed-size thumb, rather than a stretched page indicator.
     internal sealed class NativeMenuScrollRect : ScrollRect
     {
+        internal float RowStep
+        {
+            get; set;
+        }
+
         protected override void LateUpdate()
         {
             base.LateUpdate();
