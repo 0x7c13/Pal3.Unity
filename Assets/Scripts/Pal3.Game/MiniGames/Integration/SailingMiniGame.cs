@@ -28,6 +28,7 @@ namespace Pal3.Game.GameSystems.MiniGames
     using GamePlay;
     using Rendering.Renderer;
     using Scene;
+    using Scene.SceneObjects;
     using Script;
     using State;
     using TMPro;
@@ -52,7 +53,9 @@ namespace Pal3.Game.GameSystems.MiniGames
         private readonly PlayerActorManager _player;
         private readonly TMP_FontAsset _font;
         private readonly Guid _controlLock = Guid.NewGuid();
-        private readonly HashSet<int> _chests = new();
+        private readonly NativeActorInteractionGeometry _geometry;
+        private readonly Dictionary<int, float> _enemyRadii = new();
+        private readonly List<Renderer> _playerRenderers = new();
         private readonly Dictionary<Renderer, bool> _hiddenPlayerRenderers = new();
         private readonly MiniGameRandom _random = new(Guid.NewGuid().GetHashCode());
         private SailingMap _navigation;
@@ -82,6 +85,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             ScriptManager scripts, PlayerActorManager player, TMP_FontAsset font)
         {
             _resources = resources;
+            _geometry = new NativeActorInteractionGeometry(resources);
             _scenes = scenes;
             _states = states;
             _scripts = scripts;
@@ -130,7 +134,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 RestorePlayerRenderers();
                 ClearShip();
                 _segment = segment;
-                _chests.Clear();
+                _enemyRadii.Clear();
                 Pal3.Instance.Execute(new SceneLoadCommand(Segments[segment].City, Segments[segment].Room));
                 var scene = _scenes.GetCurrentScene();
                 _navigation = new SailingMap(scene.GetTilemap());
@@ -172,15 +176,17 @@ namespace Pal3.Game.GameSystems.MiniGames
         {
             if (_hud != null)
                 MiniGameScreen.FitToSafeArea(_hudRoot, (RectTransform)_hud.transform);
-            if (_ending != null && !_scripts.IsRunnerActive(_ending))
+            if (_ending != null)
             {
-                _ending = null;
+                if (_scripts.IsRunnerActive(_ending))
+                    return;
+                Stop();
                 if (_states.GetCurrentState() == GameState.Cutscene)
                     _states.TryGoToState(GameState.Gameplay);
+                return;
             }
             if (!_running || _loading)
                 return;
-            HidePlayerRenderers();
             if (!_ready)
             {
                 if (_scripts.GetNumberOfRunningScripts() != 0)
@@ -287,10 +293,17 @@ namespace Pal3.Game.GameSystems.MiniGames
             scene.GetActorGameEntity(0).Transform.Position = _position;
             if (result == SailingStepResult.Finished)
             {
-                uint callback = _callback;
-                Stop();
-                if (callback != 0 && _scripts.TryAddScript(callback, false, out _ending))
-                    _states.TryGoToState(GameState.Cutscene);
+                if (_callback == 0 || !_scripts.TryAddScript(_callback, false, out _ending))
+                {
+                    Stop();
+                    return;
+                }
+
+                // The docking script may fade out before changing scenes. Keep the boat
+                // and its camera in place until scene leave or completion of the script.
+                _ready = false;
+                UpdateHudVisibility();
+                _states.TryGoToState(GameState.Cutscene);
                 return;
             }
             if (result == SailingStepResult.Transfer && _segment < Segments.Length - 1)
@@ -299,30 +312,54 @@ namespace Pal3.Game.GameSystems.MiniGames
                 return;
             }
             Vector2Int tilePosition = map.GetTilePosition(_position, 0);
-            // River chests publish an object-map footprint, not a TileMapTriggerRect.
-            // Eligibility must stay read-only; the real interaction consumes Times once.
+            CollectChest(scene, tilePosition);
+            CheckEncounter(scene);
+        }
+
+        private static void CollectChest(GameScene scene, Vector2Int tile)
+        {
+            // Native boat contact collects a small chest without starting a field interaction.
             var objects = ServiceLocator.Instance.Get<Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
-            if (objects?.TryGetObjectOwnerId(0, tilePosition.x, tilePosition.y, out int owner) == true &&
-                scene.GetSceneObject(owner) is { IsActivated: true } chest &&
-                chest.ObjectInfo.Type is SceneObjectType.Chest or SceneObjectType.RareChest &&
-                chest.ObjectInfo.Times != 0 && _chests.Add(owner))
-            {
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(owner));
+            if (objects?.TryGetObjectOwnerId(0, tile.x, tile.y, out int owner) != true ||
+                scene.GetSceneObject(owner) is not ChestObject { IsActivated: true } chest ||
+                !chest.IsInteractableBasedOnTimesCount())
                 return;
-            }
+
+            int[] rewards = chest.ObjectInfo.Parameters;
+            chest.ChangeAndSaveActivationState(false);
+            if (rewards[0] != 0)
+                Pal3.Instance.Execute(new InventoryAddItemCommand(rewards[0], 1));
+            if (rewards[2] != 0)
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(rewards[2]));
+        }
+
+        private void CheckEncounter(GameScene scene)
+        {
             foreach (var enemy in scene.GetAllActors().Values)
             {
                 if (enemy.Info.Type != ActorType.CombatNpc || !enemy.IsActive)
                     continue;
                 var entity = scene.GetActorGameEntity(enemy.Id);
+                var action = entity.GetComponent<ActorActionController>();
+                if (!_enemyRadii.TryGetValue(enemy.Id, out float radius))
+                {
+                    if (!_geometry.TryGetBounds(enemy, action, initial: true, out var initial))
+                        continue;
+                    radius = initial.Radius;
+                    _enemyRadii.Add(enemy.Id, radius);
+                }
+
+                // CheckNPCFight tests a band around half the hull length in the XZ plane.
                 Vector3 offset = entity.Transform.Position - _position;
                 offset.y = 0;
-                if (offset.magnitude < _shipSize.z / 2 + Math.Max(entity.GetComponent<ActorActionController>().GetRendererBounds().extents.x, entity.GetComponent<ActorActionController>().GetRendererBounds().extents.z))
-                {
-                    scene.GetActorGameEntity(0).Transform.Position = _position;
-                    Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, 0));
-                    return;
-                }
+                if (Mathf.Abs(offset.magnitude - _shipSize.z / 2) >= radius ||
+                    !_geometry.TryGetBounds(enemy, action, initial: false, out var bounds) ||
+                    !NativeActorInteractionGeometry.IsInCameraView(bounds, entity,
+                        ServiceLocator.Instance.Get<CameraManager>().GetInteractionFrustumPlanes()))
+                    continue;
+
+                ServiceLocator.Instance.Get<Battle.BattleCoordinator>().StartSailingEncounter(enemy.Id);
+                return;
             }
         }
 
@@ -420,14 +457,17 @@ namespace Pal3.Game.GameSystems.MiniGames
             return button;
         }
 
-        private void HidePlayerRenderers()
+        internal void LateUpdate()
         {
-            // Scene-entry and chest scripts can rebuild/reactivate the position proxy after
-            // LoadSegment. Retain its entity for scripts/minimap, but only draw the boat.
+            if (!_running || _loading)
+                return;
+            // Scripts and action changes can rebuild the proxy mesh after the sailing step.
+            // Keep the entity for the minimap, but hide even newly created meshes before rendering.
             var actor = _scenes.GetCurrentScene()?.GetActorGameEntity(0);
             if (actor?.NativeObject is not GameObject root)
                 return;
-            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+            root.GetComponentsInChildren(true, _playerRenderers);
+            foreach (Renderer renderer in _playerRenderers)
             {
                 if (!_hiddenPlayerRenderers.ContainsKey(renderer))
                     _hiddenPlayerRenderers.Add(renderer, renderer.enabled);
@@ -441,6 +481,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 if (pair.Key != null)
                     pair.Key.enabled = pair.Value;
             _hiddenPlayerRenderers.Clear();
+            _playerRenderers.Clear();
         }
 
         private void RestoreCamera()
@@ -495,8 +536,21 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
-            if (!_loading)
-                Stop();
+            if (_loading)
+                return;
+
+            if (_segment == Segments.Length - 1 && _scripts.IsExecutingSceneLoad(_ending))
+                _scenes.SceneLoadFinished += OnSeaDockLoaded;
+            Stop();
+        }
+
+        private void OnSeaDockLoaded(bool loaded)
+        {
+            _scenes.SceneLoadFinished -= OnSeaDockLoaded;
+            // M05 loads Penglai without fading out. M06 script 1601 positions
+            // the dock camera only after moving the boat, then fades in.
+            if (loaded && _scenes.GetCurrentScene()?.GetSceneInfo().Is("m06", "1") == true)
+                ServiceLocator.Instance.Get<CameraManager>().CoverUntilScriptFade();
         }
 
         public void Execute(ResetGameStateCommand command) => Stop();

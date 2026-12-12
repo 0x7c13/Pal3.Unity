@@ -10,14 +10,18 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Command.Extensions;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Dev;
     using Engine.Core.Abstraction;
+    using GameSystems.Battle;
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using GameSystems.Minimap;
+    using GameSystems.Team;
     using Scene.SceneObjects;
     using Script;
+    using Settings;
     using State;
     using UI;
     using NUnit.Framework;
@@ -25,8 +29,9 @@ namespace Pal3.Game.Tests
     using UnityEngine.Events;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem.UI;
-    using UnityEngine.UI;
+    using UnityEngine.Rendering;
     using UnityEngine.TestTools;
+    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -114,7 +119,27 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
                 var actor = (GameObject)scene.GetActorGameEntity(0).NativeObject;
                 Assert.That(actor.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(0));
-                sailing.Update(0);
+                bool observed = false;
+                bool visible = false;
+                void ObserveCamera(ScriptableRenderContext context, UnityEngine.Camera camera)
+                {
+                    if (camera.cameraType != CameraType.Game)
+                        return;
+                    observed = true;
+                    visible |= actor.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled);
+                }
+
+                RenderPipelineManager.beginCameraRendering += ObserveCamera;
+                try
+                {
+                    yield return null;
+                }
+                finally
+                {
+                    RenderPipelineManager.beginCameraRendering -= ObserveCamera;
+                }
+                Assert.That(observed, Is.True);
+                Assert.That(visible, Is.False, "The reactivated proxy must be hidden before the first camera pass.");
                 Assert.That(actor.GetComponentsInChildren<Renderer>(true).All(renderer => !renderer.enabled), Is.True,
                     "Scene reactivation must not draw JingTian over the river boat.");
                 var boat = (GameObject)((IGameEntity)Field(sailing, "_ship")).NativeObject;
@@ -235,8 +260,7 @@ namespace Pal3.Game.Tests
             try
             {
                 sailing.Execute(new MiniGameStartSailingCommand(0, 0));
-                Call(scripts, "ClearScripts");
-                sailing.Update(0);
+                yield return Wait(() => sailing.CanOpenMenu, "river ready");
                 var scene = Get<Scene.SceneManager>().GetCurrentScene();
                 var chests = scene.GetAllSceneObjects().Values.OfType<ChestObject>().Where(chest => chest.IsActivated).ToArray();
                 Assert.That(chests, Is.Not.Empty);
@@ -247,28 +271,23 @@ namespace Pal3.Game.Tests
                     "An unrelated sailing step must not consume any distant chest.");
                 var selectedChest = chests.First();
                 Assert.That(selectedChest.ObjectInfo.TileMapTriggerRect.IsEmpty, Is.True, "These real chest records have no rectangular trigger.");
-                var tiles = scene.GetTilemap();
-                var layer = tiles.GetLayer(0);
-                var owners = Get<MinimapManager>().GetInteractionNavigationMap(scene);
-                Vector2Int? target = null;
-                for (int y = 0; y < layer.Height && target == null; y++)
-                    for (int x = 0; x < layer.Width; x++)
-                        if (owners.TryGetObjectOwnerId(0, x, y, out int owner) && owner == selectedChest.ObjectInfo.Id)
-                        {
-                            target = new Vector2Int(x, y);
-                            break;
-                        }
-                Assert.That(target.HasValue, Is.True, "The native object map must contain the rendered chest footprint.");
                 var inventory = Get<InventoryManager>();
-                int item = selectedChest.ObjectInfo.Parameters.Take(4).First(id => id != 0);
+                int item = selectedChest.ObjectInfo.Parameters[0];
                 int before = inventory.GetQuantity(item);
-                Vector3 position = tiles.GetWorldPosition(target.Value, 0) + Vector3.up * (58f / 20);
+                Vector3 position = SailingChestPosition(scene, selectedChest);
                 typeof(SailingMiniGame).GetField("_position", Members).SetValue(sailing, position);
                 typeof(SailingMiniGame).GetField("_speed", Members).SetValue(sailing, 0f);
                 typeof(SailingMiniGame).GetField("_targetSpeed", Members).SetValue(sailing, 0f);
-                Call(sailing, "Step", 0f);
-                yield return Wait(() => !selectedChest.IsActivated, "river chest reward animation");
-                Assert.That(inventory.GetQuantity(item), Is.GreaterThan(before));
+                Call(sailing, "UpdateCamera");
+                sailing.Update(1f / 60);
+                Assert.That(selectedChest.IsActivated, Is.False);
+                Assert.That(sailing.CanOpenMenu, Is.True, "Picking up a chest must not interrupt sailing.");
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1));
+                var actor = (GameObject)scene.GetActorGameEntity(0).NativeObject;
+                Assert.That(actor.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.False);
+                yield return null;
+                Assert.That(actor.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.False);
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1));
                 Assert.That(selectedChest.ObjectInfo.Times, Is.Zero, "Only the actual collection consumes the chest once.");
             }
             finally
@@ -276,6 +295,201 @@ namespace Pal3.Game.Tests
                 Call(sailing, "Stop");
                 Call(scripts, "ClearScripts");
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        private static Vector3 SailingChestPosition(Scene.GameScene scene, ChestObject chest)
+        {
+            var tiles = scene.GetTilemap();
+            var layer = tiles.GetLayer(0);
+            var owners = Get<MinimapManager>().GetInteractionNavigationMap(scene);
+            for (int y = 0; y < layer.Height; y++)
+            {
+                for (int x = 0; x < layer.Width; x++)
+                {
+                    if (owners.TryGetObjectOwnerId(0, x, y, out int owner) && owner == chest.ObjectInfo.Id)
+                        return tiles.GetWorldPosition(new Vector2Int(x, y), 0) + Vector3.up * (58f / 20);
+                }
+            }
+            throw new AssertionException("Missing river chest footprint.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingRiverMoneyChestAndDockingKeepTheBoatVisibleUntilSceneChange()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scenes = Get<Scene.SceneManager>();
+            var story = Get<IUserVariableStore<ushort, int>>();
+            int previous = story.Get(ScriptConstants.MainStoryVariableId);
+            try
+            {
+                story.Set(ScriptConstants.MainStoryVariableId, 20800);
+                sailing.Execute(new MiniGameStartSailingCommand(0, 1001));
+                yield return Wait(() => sailing.CanOpenMenu, "river ready");
+                Call(sailing, "LoadSegment", 1);
+                yield return Wait(() => sailing.CanOpenMenu, "second river ready");
+                var scene = scenes.GetCurrentScene();
+                var chest = scene.GetAllSceneObjects().Values.OfType<ChestObject>()
+                    .Single(c => c.IsActivated && c.ObjectInfo.Parameters[2] == 160);
+                var inventory = Get<InventoryManager>();
+                int before = inventory.GetTotalMoney();
+                typeof(SailingMiniGame).GetField("_position", Members).SetValue(sailing, SailingChestPosition(scene, chest));
+                Call(sailing, "Step", 0f);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before + 160));
+                Assert.That(chest.IsActivated, Is.False);
+                Assert.That(sailing.CanOpenMenu, Is.True);
+
+                PositionAtSailingExit(sailing, scene);
+                var boat = (GameObject)((IGameEntity)Field(sailing, "_ship")).NativeObject;
+                sailing.Update(1f / 60);
+                Assert.That(sailing.CanOpenMenu, Is.False);
+                yield return null;
+                Assert.That(boat != null && boat.GetComponentsInChildren<Renderer>().Any(r => r.enabled), Is.True,
+                    "The boat must survive the first frame of the docking fade.");
+                yield return Wait(() => scenes.GetCurrentScene() != scene, "river docking script");
+                Assert.That(scenes.GetCurrentScene().GetSceneInfo().IsCity("q03"), Is.True);
+                Assert.That(sailing.IsRunning, Is.False);
+                Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerActorControlEnabled(), Is.True);
+            }
+            finally
+            {
+                Call(sailing, "Stop");
+                Call(Get<ScriptManager>(), "ClearScripts");
+                story.Set(ScriptConstants.MainStoryVariableId, previous);
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        private static void PositionAtSailingExit(SailingMiniGame sailing, Scene.GameScene scene)
+        {
+            var tiles = scene.GetTilemap();
+            var layer = tiles.GetLayer(0);
+            int exit = System.Array.FindIndex(layer.Tiles, t => t.FloorType == FloorType.Snow && t.DistanceToNearestObstacle > 2);
+            Assert.That(exit, Is.GreaterThanOrEqualTo(0));
+            Vector3 position = tiles.GetWorldPosition(new Vector2Int(exit % layer.Width, exit / layer.Width), 0) + Vector3.up * 2.9f;
+            typeof(SailingMiniGame).GetField("_position", Members).SetValue(sailing, position);
+            typeof(SailingMiniGame).GetField("_speed", Members).SetValue(sailing, 0f);
+            typeof(SailingMiniGame).GetField("_targetSpeed", Members).SetValue(sailing, 0f);
+            Call(sailing, "UpdateCamera");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingSeaLandingStaysCoveredUntilTheDockCameraIsReady()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scenes = Get<Scene.SceneManager>();
+            var story = Get<IUserVariableStore<ushort, int>>();
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            var curtain = (Image)Field(camera, "_curtainImage");
+            int previous = story.Get(ScriptConstants.MainStoryVariableId);
+            try
+            {
+                story.Set(ScriptConstants.MainStoryVariableId, 21100);
+                camera.Execute(new CameraFollowPlayerCommand(0));
+                sailing.Execute(new MiniGameStartSailingCommand(1, 1001));
+                yield return Wait(() => sailing.CanOpenMenu, "sea ready");
+                Call(sailing, "LoadSegment", 4);
+                yield return Wait(() => sailing.CanOpenMenu, "final sea segment ready");
+                var scene = scenes.GetCurrentScene();
+                PositionAtSailingExit(sailing, scene);
+                Vector3 seaCamera = camera.GetCameraTransform().Position;
+                sailing.Update(1f / 60);
+                yield return Wait(() => scenes.GetCurrentScene() != scene, "sea docking script");
+                Assert.That(scenes.GetCurrentScene().GetSceneInfo().Is("m06", "1"), Is.True);
+                Assert.That(curtain.color.a, Is.EqualTo(1f), "Hide the old sea view from the first frame in Penglai.");
+                yield return Wait(() => curtain.color.a < 1f, "Penglai fade-in");
+                Assert.That(Vector3.Distance(camera.GetCameraTransform().Position, seaCamera), Is.GreaterThan(1f));
+                yield return Wait(() => curtain.color.a == 0f, "visible dock");
+            }
+            finally
+            {
+                Call(sailing, "Stop");
+                Call(Get<ScriptManager>(), "ClearScripts");
+                story.Set(ScriptConstants.MainStoryVariableId, previous);
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator SailingContactStartsNormalCombatAndResumesAtTheSamePosition()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var manager = Get<BattleManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var settings = Get<GameSettings>();
+            var progress = Get<PlayerProgressManager>();
+            var saved = progress.CaptureProgress();
+            var battleProgress = manager.Progress.Capture();
+            var inventory = Get<InventoryManager>();
+            var items = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                progress.Execute(new PlayerSetProgressCommand(0, 80, 0));
+                Pal3.Instance.Execute(new ActorSetAttributeToFullCommand(0, (int)ActorAttributeType.Hp));
+                sailing.Execute(new MiniGameStartSailingCommand(0, 0));
+                yield return Wait(() => sailing.CanOpenMenu, "river ready");
+                var scene = Get<Scene.SceneManager>().GetCurrentScene();
+                var enemy = scene.GetAllActors().Values.First(e => e.Info.Type == ActorType.CombatNpc && e.IsActive);
+                var target = scene.GetActorGameEntity(enemy.Id);
+                var player = scene.GetActorGameEntity(0);
+                var actor = (GameObject)player.NativeObject;
+                float halfLength = ((Vector3)Field(sailing, "_shipSize")).z / 2;
+                Vector3 position = target.Transform.Position - Vector3.forward * halfLength;
+                position.y = ((Vector3)Field(sailing, "_position")).y;
+                typeof(SailingMiniGame).GetField("_position", Members).SetValue(sailing, position);
+                typeof(SailingMiniGame).GetField("_hp", Members).SetValue(sailing, 730);
+                Call(sailing, "UpdateCamera");
+                player.Transform.Rotation = target.Transform.Rotation = Quaternion.identity;
+                coordinator.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, 0));
+                Assert.That(coordinator.HasActiveBattle, Is.False, "Field collisions must not bypass the ship test.");
+                sailing.Update(1f / 60);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Combat));
+                var context = (BattleContext)Field(coordinator, "_activeBattle");
+                Assert.That(context.MazeActorId, Is.EqualTo(enemy.Id));
+                Assert.That(context.MeetType, Is.EqualTo(MeetType.RunningIntoEachOther));
+                Assert.That(context.IsScriptTriggeredBattle, Is.False);
+                Vector3 contact = (Vector3)Field(sailing, "_position");
+                var session = manager.Session;
+                session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
+                for (int frame = 0; frame < 1200 && coordinator.HasActiveBattle; frame++)
+                {
+                    Assert.That(manager.ShowingGameOver, Is.False);
+                    if (manager.Results != null)
+                        manager.SkipResultStep();
+                    manager.Update(.25f);
+                    if (frame % 4 == 0 && coordinator.HasActiveBattle)
+                        yield return null;
+                }
+                Assert.That(coordinator.HasActiveBattle, Is.False);
+                Assert.That(session.Result.Winner, Is.EqualTo(global::Pal3.Battle.BattleSide.Ally));
+                Assert.That(enemy.IsActive, Is.False);
+                Assert.That(sailing.CanOpenMenu, Is.True);
+                Assert.That(sailing.Segment, Is.Zero);
+                Assert.That(sailing.ShipHealth, Is.EqualTo(730));
+                Assert.That((Vector3)Field(sailing, "_position"), Is.EqualTo(contact));
+                sailing.Update(1f / 60);
+                Assert.That(((Vector3)Field(sailing, "_position")).z, Is.GreaterThan(contact.z));
+                yield return null;
+                Assert.That(actor.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.False);
+                Assert.That(coordinator.HasActiveBattle, Is.False);
+            }
+            finally
+            {
+                if (coordinator.HasActiveBattle)
+                    Call(coordinator, "CancelActiveBattle", true, false);
+                Call(sailing, "Stop");
+                Call(Get<ScriptManager>(), "ClearScripts");
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                progress.RestoreProgress(saved);
+                manager.Progress.Restore(battleProgress);
+                inventory.RestoreInventory(money, items);
+                settings.IsTurnBasedCombatEnabled = combat;
             }
         }
     }
