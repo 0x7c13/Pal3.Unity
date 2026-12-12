@@ -145,7 +145,7 @@ namespace Pal3.BattleEditor.Tests
         [TestCase(-1, -1, "formation")]
         [TestCase(0, -1, "items")]
         [TestCase(1, -1, "flee")]
-        public void CurrentDpadAndStickDirectionSelectEachSectorAndNeutralReturnsToAttack(int x, int y, string expected)
+        public void DpadAndStickKeepEachSectorSelectedAfterRelease(int x, int y, string expected)
         {
             foreach (string variant in new[] { "PAL3", "PAL3A" })
                 foreach (bool dpad in new[] { false, true })
@@ -159,7 +159,7 @@ namespace Pal3.BattleEditor.Tests
                     Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo(expected), "Select from the wheel center, independently of the previous selection.");
                     route.Sample(default);
                     route.Flush();
-                    Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("attack"));
+                    Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo(expected));
                     Assert.That(route.Events.Last().Kind, Is.EqualTo(BattleEditorGamepadIntentKind.Point));
                     Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Neutral));
                     Assert.That(route.Battle.Inputs.Count, Is.EqualTo(inputs));
@@ -167,7 +167,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void NeutralAndConfirmInOneUpdateUseTheCurrentCenterBeforeConfirming()
+        public void ReleaseAndConfirmInOneUpdateKeepTheSelectedCommand()
         {
             foreach (bool sameEvent in new[] { false, true })
             {
@@ -179,8 +179,7 @@ namespace Pal3.BattleEditor.Tests
                     route.Sample(default);
                 route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.Confirm));
                 route.Flush();
-                Assert.That(route.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Targets));
-                Assert.That(route.Hud.Presenter.Command.Action, Is.EqualTo(BattleAction.Attack));
+                Assert.That(route.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Skills));
                 Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Neutral));
             }
         }
@@ -266,7 +265,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void DpadReleaseFallsBackToHeldStickBeforeReturningToCenter()
+        public void DpadReleaseFallsBackToHeldStickAndKeepsItsSelection()
         {
             var route = new InputRoute();
             route.Sample(new BattleEditorGamepadSnapshot(1, 0, dpadY: 1));
@@ -277,7 +276,26 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("defend"));
             route.Sample(default);
             route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("defend"));
+        }
+
+        [TestCase(BattleEditorGamepadButtons.Primary)]
+        [TestCase(BattleEditorGamepadButtons.Cancel)]
+        public void ReturnToAttackAfterReleasingTheStick(BattleEditorGamepadButtons button)
+        {
+            var route = new InputRoute();
+            route.Sample(new BattleEditorGamepadSnapshot(-1, 0));
+            route.Flush();
+            route.Sample(default);
+            route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("magic"));
+            route.Sample(new BattleEditorGamepadSnapshot(buttons: button));
+            route.Flush();
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("attack"));
+            route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.Confirm));
+            route.Flush();
+            Assert.That(route.Hud.Presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            Assert.That(route.Hud.Presenter.Command.Action, Is.EqualTo(BattleAction.Attack));
         }
 
         [Test]
@@ -359,7 +377,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Up));
             route.Sample(new BattleEditorGamepadSnapshot(0, .34f));
             route.Flush();
-            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("attack"));
+            Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Neutral));
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("skills"));
         }
 
         [Test]

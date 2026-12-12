@@ -104,6 +104,7 @@ All implementation code, shaders, and build resources are included in this repos
 ## Controls
   - Mouse and keyboard: Left mouse button to click and control character movement (arrow keys can also be used), A/D to control camera rotation, Spacebar to interact with nearby items or NPCs (also used as the jump button when available), M key to toggle the big map, U key or ESC key to open the story selection menu, Tab key to switch characters (in the maze).
   - Gamepad: Left joystick to control character movement, right joystick to control camera rotation, use gamepad south button to interact, menu and select buttons corresponding to the map and story selection menu, LB/RB to switch to the previous/next character (in the maze).
+  - Use the bottom face button (Xbox A / Switch B) to confirm and the right face button (Xbox B / Switch A) to go back. Confirm an item or equipment row to use or equip it. In battle, release the stick or D-pad and confirm the highlighted command. The left face button selects Attack and the top face button repeats the previous action.
   - Touchscreen: Only enabled on handheld devices with a touch screen, virtual joystick for movement, interaction button for interaction.
 
 ## Project State and Roadmap

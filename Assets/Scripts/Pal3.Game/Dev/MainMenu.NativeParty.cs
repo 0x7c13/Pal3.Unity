@@ -967,7 +967,7 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private bool CanActivateNativeRowDoubleClick()
+        private bool CanActivateNativeRow()
         {
             return IsOpen &&
                 _nativeView != null &&
@@ -982,14 +982,15 @@ namespace Pal3.Game.Dev
 
         private void AttachNativeRowHook(GameObject target, Action onHover,
             Action onSelect = null, Action onHoverExit = null, Action onMouseDoubleClick = null,
-            Action onDeselect = null)
+            Action onDeselect = null, Action onSubmit = null)
         {
             NativeMenuRowHook hook = target.AddComponent<NativeMenuRowHook>();
             hook.OnHover = onHover;
             hook.OnFocus = onSelect ?? onHover;
             hook.OnHoverExit = onHoverExit;
             hook.OnMouseDoubleClick = onMouseDoubleClick;
-            hook.CanDoubleClick = CanActivateNativeRowDoubleClick;
+            hook.SubmitAction = onSubmit;
+            hook.CanActivate = CanActivateNativeRow;
             hook.OnFocusExit = onDeselect;
         }
 
@@ -1020,14 +1021,16 @@ namespace Pal3.Game.Dev
             IPointerExitHandler,
             ISelectHandler,
             IDeselectHandler,
-            IPointerClickHandler
+            IPointerClickHandler,
+            ISubmitHandler
         {
             public Action OnHover;
             public Action OnFocus;
             public Action OnHoverExit;
             public Action OnFocusExit;
             public Action OnMouseDoubleClick;
-            public Func<bool> CanDoubleClick;
+            public Action SubmitAction;
+            public Func<bool> CanActivate;
 
             public void OnPointerEnter(PointerEventData eventData) => OnHover?.Invoke();
 
@@ -1041,25 +1044,30 @@ namespace Pal3.Game.Dev
 
             public void OnDeselect(BaseEventData eventData) => OnFocusExit?.Invoke();
 
+            public void OnSubmit(BaseEventData eventData)
+            {
+                if (!eventData.used && eventData.selectedObject == gameObject)
+                    Activate(SubmitAction);
+            }
+
             public void OnPointerClick(PointerEventData eventData)
             {
-                if (OnMouseDoubleClick == null)
-                {
-                    return;
-                }
-
-                if (eventData is not ExtendedPointerEventData
+                if (eventData is ExtendedPointerEventData
                     { device: Mouse, button: PointerEventData.InputButton.Left, clickCount: >= 2 })
-                {
+                    Activate(OnMouseDoubleClick);
+            }
+
+            private void Activate(Action action)
+            {
+                if (action == null)
                     return;
-                }
 
                 if (!isActiveAndEnabled || !gameObject.activeInHierarchy)
                 {
                     return;
                 }
 
-                if (CanDoubleClick != null && !CanDoubleClick())
+                if (CanActivate != null && !CanActivate())
                 {
                     return;
                 }
@@ -1075,7 +1083,7 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                OnMouseDoubleClick.Invoke();
+                action();
             }
 
             private bool AreAncestorCanvasGroupsInteractable()

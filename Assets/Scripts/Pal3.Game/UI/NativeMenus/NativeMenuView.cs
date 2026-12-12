@@ -241,6 +241,7 @@ namespace Pal3.Game.UI.NativeMenus
                 }
             }
 
+            _horizontalPairs.Clear();
             _selectables.Clear();
             _scrolls.Clear();
 

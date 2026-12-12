@@ -251,6 +251,30 @@ namespace Pal3.Game.Tests
                 Assert.That(List().content.anchoredPosition.y, Is.GreaterThan(middle));
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(Rows().Last().gameObject));
                 Capture(View(), "F04-trade-controller-scroll");
+
+                purchase = true;
+                selected = offers.Last().ItemId;
+                quantity = 97;
+                Render();
+                yield return null;
+                float savedOffset = List().content.anchoredPosition.y;
+                yield return Activate(ButtonFor("增加 1"), "pad");
+                Assert.That(quantity, Is.EqualTo(98));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(ButtonFor("增加 1").gameObject));
+                yield return Activate(ButtonFor("增加 1"), "pad");
+                Assert.That(quantity, Is.EqualTo(99));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(QuantityButton().gameObject));
+                yield return Activate(ButtonFor("减少 1"), "pad");
+                Assert.That(quantity, Is.EqualTo(98));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(ButtonFor("减少 1").gameObject));
+                AssertOffset(savedOffset);
+                quantity = 2;
+                Render();
+                yield return null;
+                yield return Activate(ButtonFor("减少 1"), "pad");
+                Assert.That(quantity, Is.EqualTo(1));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(QuantityButton().gameObject));
+                Assert.That(commits, Is.EqualTo(2));
             }
             finally
             {

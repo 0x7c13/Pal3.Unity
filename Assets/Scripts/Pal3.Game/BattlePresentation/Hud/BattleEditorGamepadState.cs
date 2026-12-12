@@ -11,7 +11,7 @@ namespace Pal3.BattleEditor
 
     public enum BattleEditorGamepadIntentKind
     {
-        Navigate, Confirm, Cancel, PreviousSection, NextSection, Primary, Repeat, Transport, Point
+        Navigate, Confirm, Cancel, PreviousSection, NextSection, Primary, Repeat, Transport, Point, ResetPointing
     }
 
     public readonly struct BattleEditorGamepadIntent
@@ -185,7 +185,7 @@ namespace Pal3.BattleEditor
             if (_pointingArmed && sampledDirection != previousDirection)
             {
                 // Axis components may coalesce, but a release preserves the
-                // preceding list step and immediately points the wheel home.
+                // preceding step and ends held navigation without choosing Attack.
                 if (wasNeutral || !sampledDirection.HasValue)
                     SealNavigation();
                 BattleEditorGamepadIntentKind kind = _navigationArmed && sampledDirection.HasValue

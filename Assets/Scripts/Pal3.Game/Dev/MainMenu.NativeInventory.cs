@@ -344,6 +344,16 @@ namespace Pal3.Game.Dev
                         {
                             UpdateInventoryDetail(itemId, lockSelection: true);
                             TriggerInventoryUse(itemId);
+                        },
+                        onSubmit: () =>
+                        {
+#if PAL3A
+                            // Placing a paperweight is a separate puzzle confirmation.
+                            if (category == 4 && paperweightSelection != null)
+                                return;
+#endif
+                            if (CanUseNativeInventoryItem(itemId, out _))
+                                TriggerInventoryUse(itemId);
                         });
 
                     if (activeItemId == itemId || preferred == null)

@@ -438,13 +438,14 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Preview is read-only");
                 Button row = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "EquipRow " + equipment);
-                yield return Activate(row, input);
-                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Selecting a row must not equip");
+                if (input != "pad")
+                    yield return Activate(row, input);
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Preview must not equip");
                 Button equipAction = EquipmentActionButton("装备");
                 Assert.That(equipAction.interactable, Is.True,
                     $"Selected candidate must enable the equipment action: input={input}, focus={EventSystem.current.currentSelectedGameObject?.name}, detail={NativeLabel("EquipDetailName")}, badge={NativeLabel("EquipDetailBadge")}");
                 Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(Get<GameResourceProvider>().GetGameItemInfos()[equipment].Name));
-                yield return Activate(equipAction, input);
+                yield return Activate(input == "pad" ? row : equipAction, input);
                 Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment), input);
                 Assert.That(inventory.GetQuantity(equipment), Is.EqualTo(quantity - 1));
                 yield return Activate(ButtonFor("卸下"), input);
@@ -700,6 +701,57 @@ namespace Pal3.Game.Tests
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
         }
 
+        private static int SingleTargetHealingMedicine(PlayerProgressManager progress)
+        {
+            return Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Healing && item.TargetRangeType == TargetRangeType.FirstPartySingle)
+                .Select(item => (int)item.Id).First(id => progress.TryGetFieldItem(id, out var item) &&
+                    item.AttributeImpacts.TryGetValue(ActorAttributeType.Hp, out var effect) && effect.Value > 0);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GamepadMedicineSubmitOpensTargetsAndConsumesOnlyOnConfirmation()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var inventory = Get<InventoryManager>();
+            Pal3.Instance.Execute(new ActorSetAttributeValueCommand(0, 0, 1));
+            int medicine = SingleTargetHealingMedicine(progress);
+            Assert.That(inventory.TryAdd(medicine, 2), Is.True);
+            int quantity = inventory.GetQuantity(medicine);
+            menu.ShowMenu();
+            menu.ShowNativeInventory(selected: medicine);
+            yield return null;
+            // Use the actual iOS Switch layout. Its B label is the south button.
+            var pad = (Gamepad)InputSystem.AddDevice("SwitchProGamepadiOS");
+            try
+            {
+                yield return null;
+                EventSystem.current.SetSelectedGameObject(NamedRow("ItemRow " + medicine).gameObject);
+                foreach (float value in new[] { 1f, 0f })
+                {
+                    using (StateEvent.From(pad, out InputEventPtr state))
+                    {
+                        pad.buttonSouth.WriteValueIntoEvent(value, state);
+                        InputSystem.QueueEvent(state);
+                    }
+                    yield return null;
+                }
+                yield return null;
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(pad);
+            }
+            Assert.That(View().Title, Is.EqualTo(Get<GameResourceProvider>().GetGameItemInfos()[medicine].Name));
+            Assert.That(inventory.GetQuantity(medicine), Is.EqualTo(quantity));
+            yield return Activate(ButtonFor(progress.GetName(0)), "pad");
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.GreaterThan(1));
+            Assert.That(inventory.GetQuantity(medicine), Is.EqualTo(quantity - 1));
+            menu.HideMenu();
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MedicineUsesNativePortraitTargetsAndConsumesOneItem()
         {
@@ -708,10 +760,7 @@ namespace Pal3.Game.Tests
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
             Pal3.Instance.Execute(new ActorSetAttributeValueCommand(0, 0, 1));
-            int medicine = Get<GameResourceProvider>().GetGameItemInfos().Values
-                .Where(item => item.Type == ItemType.Healing && item.TargetRangeType == TargetRangeType.FirstPartySingle)
-                .Select(item => (int)item.Id).First(id => progress.TryGetFieldItem(id, out var item) &&
-                    item.AttributeImpacts.TryGetValue(ActorAttributeType.Hp, out var effect) && effect.Value > 0);
+            int medicine = SingleTargetHealingMedicine(progress);
             inventory.TryAdd(medicine, 2);
             int quantity = inventory.GetQuantity(medicine);
             menu.ShowMenu();

@@ -36,7 +36,13 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
+        private readonly List<(Selectable Left, Selectable Right)> _horizontalPairs = new();
         private bool _suppressControlReveal;
+
+        internal void LinkHorizontal(Selectable left, Selectable right)
+        {
+            _horizontalPairs.Add((left, right));
+        }
 
         internal void Complete(Button preferred = null, bool selectInitial = true, bool revealInitial = true)
         {
@@ -104,6 +110,20 @@ namespace Pal3.Game.UI.NativeMenus
                 };
 
                 node.Selectable.navigation = navigation;
+            }
+
+            // Reapply row pairs after each rebuild, including changes to action availability.
+            foreach (var (left, right) in _horizontalPairs)
+            {
+                if (!IsSelectableEligible(left) || !IsSelectableEligible(right))
+                    continue;
+
+                Navigation leftNav = left.navigation;
+                leftNav.selectOnRight = right;
+                left.navigation = leftNav;
+                Navigation rightNav = right.navigation;
+                rightNav.selectOnLeft = left;
+                right.navigation = rightNav;
             }
 
             if (!selectInitial)

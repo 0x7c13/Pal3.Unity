@@ -452,7 +452,7 @@ namespace Pal3.Game.Dev
                     bool canEquip = _progress.CanEquip(actorId, activeSlot, itemId);
                     float rowY = i * listLayout.RowStride;
 
-                    // Click/Tap/Gamepad-A selects and updates comparison; explicit Equip button or mouse double-click equips when eligible.
+                    // Pointer clicks and navigation preview. Submit and double-click equip the focused candidate.
                     Button row = CreateNativeListRow(
                         view,
                         scroll.content,
@@ -476,7 +476,8 @@ namespace Pal3.Game.Dev
                         () => ApplyPreview(itemId, lockSelection: false),
                         onSelect: () => ApplyPreview(itemId, lockSelection: true),
                         onHoverExit: () => ApplyPreview(null, lockSelection: false),
-                        onMouseDoubleClick: () => PerformEquip(itemId));
+                        onMouseDoubleClick: () => PerformEquip(itemId),
+                        onSubmit: () => PerformEquip(itemId));
 
                     if (selectedCandidate == itemId || preferred == null)
                     {
@@ -520,6 +521,7 @@ namespace Pal3.Game.Dev
 #elif PAL3A
             const float startX = 338f;
 #endif
+            var leftSlots = new Button[3];
             for (int i = 0; i < 6; i++)
             {
                 EquipmentSlot slot = (EquipmentSlot)i;
@@ -536,6 +538,11 @@ namespace Pal3.Game.Dev
                     ShowNativeEquipment(actor, slot, 0, null, inspectEquipped: true);
                 }, @"ui\GameMainUI\Equip\Equip_Ctrl");
                 slotBtn.gameObject.name = "EquipSlot " + EquipmentLabels[i];
+                if (column == 0)
+                    leftSlots[row] = slotBtn;
+                else
+                    view.LinkHorizontal(leftSlots[row], slotBtn);
+
                 Image highlight = DrawNativeSolidBox(view, "EquippedHighlight", new Rect(0f, 0f, bounds.width, bounds.height),
                     NativeRowHighlight, slotBtn.transform);
                 highlight.enabled = false;

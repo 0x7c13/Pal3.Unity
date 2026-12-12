@@ -1417,8 +1417,7 @@ namespace Pal3.Game.Tests
 
         private static IEnumerator PaperweightGamepadRadialConfirm(Gamepad pad, GamepadButton direction)
         {
-            // On BattleHudPage.Commands, releasing D-pad to neutral resets focus to "attack".
-            // Hold the radial direction while pressing Confirm, then release both to neutral.
+            // Exercise simultaneous direction and Confirm alongside the release-first wheel tests.
             InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(direction));
             yield return null;
             InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(direction).WithButton(GamepadButton.South));

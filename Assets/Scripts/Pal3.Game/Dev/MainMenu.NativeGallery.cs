@@ -676,7 +676,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("FooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "GalleryFooter",
-                $"可用动画 {availableCount}/{NativeGalleryMovieSlots.Length} · 点击或确认播放 · 播放中按 Esc/点击/A 跳过 · LB/RB 切页 · Esc/B/右键返回",
+                $"可用动画 {availableCount}/{NativeGalleryMovieSlots.Length} · 确认播放 · Esc/点击/手柄下方键跳过 · LB/RB 切页 · Esc/右键/手柄右侧键返回",
                 new Rect(52f, 564f, 670f, 22f),
                 13,
                 NativeLight);
@@ -1143,7 +1143,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("ArtbookFooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "ArtbookFooter",
-                "原版仙剑图目（xjtm.txt）· LT/RT 切换大类 · LB/RB 切页 · Esc/B/右键返回标题",
+                "原版仙剑图目（xjtm.txt）· LT/RT 切换大类 · LB/RB 切页 · Esc/右键/手柄右侧键返回标题",
                 new Rect(38f, 562f, 680f, 22f),
                 13,
                 NativeLight);
@@ -1636,7 +1636,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("MusicFooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "MusicFooter",
-                "离开鉴赏页时将自动恢复标题主题曲 · LB/RB 切页 · Esc/B/右键返回",
+                "离开鉴赏页时将自动恢复标题主题曲 · LB/RB 切页 · Esc/右键/手柄右侧键返回",
                 new Rect(46f, 562f, 674f, 22f),
                 13,
                 NativeLight);
@@ -1973,7 +1973,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("ArtworkFooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "ArtworkFooter",
-                $"第 {_nativeGallerySelectedArtwork + 1}/{artworks.Count} 张 · LT/RT 切换图片 · LB/RB 切页 · Esc/B/右键返回",
+                $"第 {_nativeGallerySelectedArtwork + 1}/{artworks.Count} 张 · LT/RT 切换图片 · LB/RB 切页 · Esc/右键/手柄右侧键返回",
                 new Rect(44f, 562f, 676f, 22f),
                 13,
                 NativeLight);
@@ -2236,7 +2236,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("HelpFooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "HelpFooter",
-                "支持键鼠 / 手柄 / 触屏混合输入 · LT/RT 切换目录 · LB/RB 切页 · Esc/B/右键返回",
+                "支持键鼠 / 手柄 / 触屏混合输入 · LT/RT 切换目录 · LB/RB 切页 · Esc/右键/手柄右侧键返回",
                 new Rect(46f, 562f, 674f, 22f),
                 13,
                 NativeLight);
@@ -2260,24 +2260,25 @@ namespace Pal3.Game.Dev
                     "· A / D：旋转镜头方向。\n" +
                     "· Space（空格）：交互调查、继续剧情对话。\n" +
                     "· Tab：切换带队角色。\n" +
-                    "· 战斗中 R：重复当前角色上次操作；自动战斗在系统设置中开启，战斗中可通过画面左上按钮（或 Esc / 右键 / 手柄 B）关闭。\n" +
+                    "· 战斗中 R：重复当前角色上次操作；自动战斗在系统设置中开启，战斗中可通过画面左上按钮（或 Esc / 右键 / 手柄右侧键）关闭。\n" +
                     "· M：打开或关闭御剑大地图。\n" +
                     "· Esc / U：呼出主菜单。\n\n" +
                     "【手柄】\n" +
                     "· 左摇杆：控制角色移动；右摇杆：旋转镜头。\n" +
-                    "· A（确认键）：交互调查与剧情推进。\n" +
-                    "· LB / RB：切换带队角色。\n" +
+                    "· 下方键（Xbox A / NS B）交互、确认或推进对话。右侧键（Xbox B / NS A）返回。\n" +
+                    "· LB / RB 切换带队角色，战斗中切换指令。\n" +
+                    "· 战斗时用左摇杆或十字键选择指令，松开后按确认。左侧键回到「击」，上方键重复上次行动。\n" +
                     "· Start / Select：打开大地图或主菜单。",
                 1 =>
                     "【原生菜单导航】\n" +
                     "· 鼠标点击或触屏点按：直接选择栏目与条目；列表支持滚轮与拖曳滚动。\n" +
                     "· 键盘方向键 / 手柄十字键与摇杆：在按钮、列表与滑块间移动焦点。\n" +
-                    "· Enter / 手柄 A：确认执行当前选项。\n" +
-                    "· Esc / 鼠标右键 / 手柄 B：返回上一级界面或关闭菜单。\n" +
+                    "· Enter 或手柄下方键确认。选中道具或可穿戴装备后，按确认即可使用或穿戴。\n" +
+                    "· Esc、鼠标右键或手柄右侧键返回。\n" +
                     "· 手柄 LB / RB：快速切换顶部或底部大类页签。\n" +
                     "· 手柄 LT / RT：快速切换角色、原画或目录分组。\n\n" +
                     "【过场动画与配乐鉴赏】\n" +
-                    "· 过场动画播放期间，按 Esc、触屏点击或手柄 A 可跳过并返回鉴赏页。\n" +
+                    "· 过场动画播放期间，按 Esc、点按屏幕或按手柄下方键可跳过并返回鉴赏页。\n" +
                     "· 试听配乐后返回标题界面时，将自动恢复标题主题曲。\n" +
                     "· 过场回忆随剧情解锁，记录跨存档保留；播放还需要安装对应过场资源。",
                 _ =>
