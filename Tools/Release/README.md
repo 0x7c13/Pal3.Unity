@@ -10,7 +10,7 @@
 | macOS | `PAL3_v0.84_macOS_universal.zip` | Apple Silicon 和 Intel |
 | Android | `PAL3_v0.84_Android.zip` | 同一 APK 支持 ARMv7 和 ARM64 |
 
-问情篇使用 `PAL3A` 前缀。两作合计 10 个 ZIP。各包都附带 `LICENSE`，Android 也附带安装说明。首次启动时使用玩家本地的原版游戏数据。
+问情篇使用 `PAL3A` 前缀。两作合计 10 个 ZIP，所有发布构建均使用 IL2CPP。Windows x64 和 ARM64 在 Windows runner 上分别使用对应的 MSVC 工具链，Linux x86-64 使用 GameCI 的 linux-il2cpp 镜像。各包都附带 `LICENSE`，Android 也附带安装说明。首次启动时使用玩家本地的原版游戏数据。
 
 ## 首次配置
 
@@ -32,10 +32,10 @@
 
 `cache_library` 默认开启，复用各作品／宿主系统与架构／平台／后端／Unity 与包版本组合的导入资源和脚本程序集。更换版本或依赖会冷启动；原生编译中间产物不在这份缓存中。关闭该项可排查导入缓存问题。
 
-`cache_unity_installation` 默认关闭。开启后，macOS 复用完整 Editor 与 Universal IL2CPP 模块，Windows ARM64 复用官方安装包下载；每次仍检查安装完整性或安装包 Authenticode 签名。Windows 安装包在安装前保存，安装后立即删除以释放构建磁盘空间。两个作品可以共享同一宿主／架构／版本与模块组合的工具链缓存，项目导入缓存仍独立。
+`cache_unity_installation` 默认关闭。开启后，macOS 复用完整 Editor 与 Universal IL2CPP 模块，Windows x64 和 ARM64 共用官方安装包下载缓存；每次仍检查安装完整性或安装包 Authenticode 签名。Windows 安装包在安装前保存，安装后立即删除以释放构建磁盘空间。两个作品可以共享同一宿主／架构／版本与模块组合的工具链缓存，项目导入缓存仍独立。
 
 先查看每个 job 的 **Cache and build timings** 汇总，再决定是否开启大型安装缓存。汇总区分精确／前缀命中、未命中和跳过，列出阶段耗时与未压缩目录大小；缓存上传耗时也会计入相应阶段。仓库默认缓存额度为所有分支共享的 10 GB，启用所有缓存不能保证全部条目常驻，需观察实际命中率与净耗时。功能分支试跑写入的缓存不能反向提供给 main；下一次在 main 发布可能仍需冷启动。
 
 缓存保存与正式签名分开执行，上传失败不会阻止发布。缓存中不保存许可证、签名密钥、临时钥匙串或安装包产物。缓存 key 不可变：若某个安装缓存损坏，流程会修复当前运行，但不会覆盖旧 key；在 Actions 缓存页面删除对应条目，或升级 key 前缀后再运行。
 
-Windows ARM64 脚本支持 `-Phase Prepare`（下载与验签）、`-Phase Build`（安装、清理、激活与构建）；不传 Phase 时仍按原入口完整执行。下载准备阶段不读取 Unity 账号密码。
+Windows 脚本 `build-windows.ps1` 通过 `-Platform Windows_x64` 或 `-Platform Windows_arm64` 选择目标，支持 `-Phase Prepare`（下载与验签）、`-Phase Build`（安装、清理、激活与构建）；不传 Phase 时仍按原入口完整执行。下载准备阶段不读取 Unity 账号密码。

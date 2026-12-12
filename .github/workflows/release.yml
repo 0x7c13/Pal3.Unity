@@ -74,13 +74,12 @@ jobs:
       fail-fast: false
       matrix:
         game: [PAL3, PAL3A]
-        # Keep backend in sync with Editor.ContinuousReleaseBuild.Build.
         platform:
-          - { name: Windows_x64, target: StandaloneWindows64, runner: ubuntu-24.04, backend: mono }
-          - { name: Windows_arm64, target: StandaloneWindows64, runner: windows-2022, backend: il2cpp }
-          - { name: Linux_x86_x64, target: StandaloneLinux64, runner: ubuntu-24.04, backend: mono }
-          - { name: macOS_universal, target: StandaloneOSX, runner: macos-26, backend: il2cpp }
-          - { name: Android, target: Android, runner: ubuntu-24.04, backend: il2cpp }
+          - { name: Windows_x64, target: StandaloneWindows64, runner: windows-2022 }
+          - { name: Windows_arm64, target: StandaloneWindows64, runner: windows-2022 }
+          - { name: Linux_x86_x64, target: StandaloneLinux64, runner: ubuntu-24.04 }
+          - { name: macOS_universal, target: StandaloneOSX, runner: macos-26 }
+          - { name: Android, target: Android, runner: ubuntu-24.04 }
     env:
       GAME: ${{ matrix.game }}
       PLATFORM: ${{ matrix.platform.name }}
@@ -123,9 +122,9 @@ jobs:
             Library/SourceAssetDB
             Library/PackageCache
             Library/ScriptAssemblies
-          key: CDImports-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.game }}-${{ matrix.platform.name }}-${{ matrix.platform.backend }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
+          key: CDImports-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.game }}-${{ matrix.platform.name }}-il2cpp-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
           restore-keys: |
-            CDImports-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.game }}-${{ matrix.platform.name }}-${{ matrix.platform.backend }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+            CDImports-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.game }}-${{ matrix.platform.name }}-il2cpp-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
       - name: Prepare editor cache location
         if: matrix.platform.name == 'macOS_universal' && inputs.cache_unity_installation
         shell: bash
@@ -152,7 +151,7 @@ jobs:
           fi
       - name: Restore Windows editor installers
         id: installers-cache
-        if: matrix.platform.name == 'Windows_arm64' && inputs.cache_unity_installation
+        if: runner.os == 'Windows' && inputs.cache_unity_installation
         uses: actions/cache/restore@v6.1.0
         continue-on-error: true
         with:
@@ -162,12 +161,12 @@ jobs:
         run: python Tools/CI/cache_metrics.py mark 'Unity setup and build'
       - name: Prepare and verify Windows installers
         id: windows-prepare
-        if: matrix.platform.name == 'Windows_arm64'
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: ./Tools/Release/build-windows-arm64.ps1 -Game $env:GAME -Version $env:VERSION -Phase Prepare
+        run: ./Tools/Release/build-windows.ps1 -Platform $env:PLATFORM -Game $env:GAME -Version $env:VERSION -Phase Prepare
       - name: Save verified Windows installers before installation
         id: installers-save
-        if: matrix.platform.name == 'Windows_arm64' && inputs.cache_unity_installation && steps.installers-cache.outputs.cache-hit != 'true' && steps.installers-cache.outputs.cache-primary-key != ''
+        if: runner.os == 'Windows' && inputs.cache_unity_installation && steps.installers-cache.outputs.cache-hit != 'true' && steps.installers-cache.outputs.cache-primary-key != ''
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -182,7 +181,7 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
       - name: Build with Unity
         id: unity-build
-        if: matrix.platform.name != 'Windows_arm64'
+        if: runner.os != 'Windows'
         uses: game-ci/unity-builder@v6.0.0
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -200,14 +199,14 @@ jobs:
           containerRegistryImageVersion: '4'
           # macOS uses the standalone Unity CLI to install the editor with Hub 4.
           cliVersion: v0.1.77
-      - name: Build Windows ARM64 with Unity and MSVC
+      - name: Build Windows with Unity and MSVC
         id: windows-build
-        if: matrix.platform.name == 'Windows_arm64'
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        run: ./Tools/Release/build-windows-arm64.ps1 -Game $env:GAME -Version $env:VERSION -Phase Build
+        run: ./Tools/Release/build-windows.ps1 -Platform $env:PLATFORM -Game $env:GAME -Version $env:VERSION -Phase Build
       - name: Start cache save and packaging timing
         run: python Tools/CI/cache_metrics.py mark 'Cache save and packaging'
       - name: Make imported assets readable by the runner

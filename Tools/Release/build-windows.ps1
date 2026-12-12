@@ -1,4 +1,5 @@
 param(
+    [Parameter(Mandatory)][ValidateSet('Windows_x64', 'Windows_arm64')][string]$Platform,
     [Parameter(Mandatory)][string]$Game,
     [Parameter(Mandatory)][string]$Version,
     [ValidateSet('All', 'Prepare', 'Build')][string]$Phase = 'All'
@@ -30,9 +31,10 @@ if ($projectVersion -notmatch '(?m)^m_EditorVersionWithRevision: ([0-9.]+[a-z][0
 $unityVersion = $Matches[1]
 $revision = $Matches[2]
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+$component = if ($Platform -eq 'Windows_arm64') { 'ARM64' } else { 'x86.x64' }
+$visualStudio = & $vswhere -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -property installationPath
 if (-not $visualStudio) {
-    throw 'Visual Studio C++ ARM64 tools are required.'
+    throw "Visual Studio C++ $component tools are required."
 }
 
 $install = Join-Path $env:RUNNER_TEMP 'pal3-unity'
@@ -122,21 +124,21 @@ try {
         throw 'Unity Personal activation failed. Check the Unity account credentials and available seats.'
     }
     $activated = $true
-    Write-Host "Building $Game $Version for Windows ARM64"
+    Write-Host "Building $Game $Version for $Platform"
 
     $log = Join-Path $env:RUNNER_TEMP 'pal3-unity-build.log'
     $output = Join-Path $PWD "build/StandaloneWindows64/$Game.exe"
     $exitCode = Invoke-Process $unity @(
         '-batchmode', '-nographics', '-noaudio', '-quit', '-projectPath', $PWD.Path,
         '-buildTarget', 'StandaloneWindows64', '-executeMethod', 'Editor.ContinuousReleaseBuild.Build',
-        '-customBuildName', $Game, '-customBuildPath', $output, '-pal3ReleasePlatform', 'Windows_arm64',
+        '-customBuildName', $Game, '-customBuildPath', $output, '-pal3ReleasePlatform', $Platform,
         '-pal3ReleaseVersion', $Version, '-logFile', $log
     )
     if (Test-Path $log) {
         Get-Content $log -Tail 200
     }
     if ($exitCode -ne 0) {
-        throw "Windows ARM64 build exited with $exitCode."
+        throw "$Platform build exited with $exitCode."
     }
 } finally {
     if ($activated) {

@@ -58,8 +58,9 @@ Unity 6000.7 uses editor image version `4`. The registry manifests for
 `ubuntu-6000.7.0f1-{base,android,ios,mac-mono,windows-mono,linux-il2cpp}-4`
 were checked on 2026-12-11. Linux builds resolve to `linux-il2cpp` in the pinned
 CLI, even when the project's build method selects Mono; `linux-mono` is not a
-published image tag. macOS CD uses a native macOS editor, and Windows ARM64 CD
-uses the Windows installer instead of these Linux containers.
+published image tag. All CD targets use IL2CPP. Both Windows architectures use
+the native Windows editor with the corresponding MSVC tools. macOS CD uses a
+native macOS editor.
 All build workflows explicitly pin this image
 version (the CLI treats it as a rolling major number, so `4.0.0` would become
 `NaN`). `versioning: None` preserves the release version and Android version code
@@ -97,7 +98,7 @@ release.
 
 `cache_unity_installation` is opt-in (default **false**). When enabled, macOS
 caches the exact version's editor directory including the Universal IL2CPP module;
-Windows ARM64 caches verified installer downloads before installation and removes
+Windows x64 and ARM64 share the cache of verified installer downloads and remove
 them before building. Keys are shared between games only for these immutable
 toolchain downloads/installations, with no cross-version restore prefix. The
 current pinned CLI does not implement its advertised macOS installation cache,

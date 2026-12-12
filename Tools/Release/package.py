@@ -143,17 +143,20 @@ def machine_type(path):
 def package_desktop(source, archive, game, platform):
     if platform == "Linux_x86_x64":
         expected = 62
-        binaries = (f"{game}.x86_64", "UnityPlayer.so")
+        binaries = (f"{game}.x86_64", "UnityPlayer.so", "GameAssembly.so")
         require(os.access(source / binaries[0], os.X_OK), "The Linux player must be executable.")
     else:
         expected = 0xAA64 if platform == "Windows_arm64" else 0x8664
-        binaries = (f"{game}.exe", "UnityPlayer.dll")
-        if platform == "Windows_arm64":
-            binaries += ("GameAssembly.dll",)
+        binaries = (f"{game}.exe", "UnityPlayer.dll", "GameAssembly.dll")
 
+    data = source / f"{game}_Data"
+    metadata = data / "il2cpp_data/Metadata/global-metadata.dat"
+    require(metadata.is_file() and metadata.stat().st_size > 0, f"Missing IL2CPP metadata for {platform}.")
+    require(not (source / "MonoBleedingEdge").exists() and not (data / "Managed/Pal3.Game.dll").exists(),
+            f"Unexpected Mono player files for {platform}.")
     for binary in binaries:
+        require((source / binary).is_file(), f"Missing {platform} binary: {binary}.")
         require(machine_type(source / binary) == expected, f"Wrong {platform} architecture in {binary}.")
-    require((source / f"{game}_Data").is_dir(), "Unity player data is missing.")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as release:
         release.write("LICENSE", f"{archive.stem}/LICENSE")
         for path in sorted(source.rglob("*")):
@@ -176,7 +179,11 @@ def package(args):
     elif args.platform == "macOS_universal":
         from macos import package_macos
 
-        package_macos(args.player / f"{args.game}.app", archive, args.game, args.version)
+        app = args.player / f"{args.game}.app"
+        require((app / "Contents/Frameworks/GameAssembly.dylib").is_file() and
+                (app / "Contents/Resources/Data/il2cpp_data/Metadata/global-metadata.dat").is_file(),
+                "Missing macOS IL2CPP player files.")
+        package_macos(app, archive, args.game, args.version)
     else:
         package_desktop(args.player, archive, args.game, args.platform)
 

@@ -31,24 +31,21 @@ namespace Editor
 
             BuildTarget target;
             NamedBuildTarget namedTarget = NamedBuildTarget.Standalone;
-            ScriptingImplementation backend = ScriptingImplementation.Mono2x;
             string executable = game;
 
             switch (platform)
             {
                 case "Windows_x64":
-                    target = BuildTarget.StandaloneWindows64;
-                    executable += ".exe";
-                    break;
                 case "Windows_arm64":
 #if UNITY_EDITOR_WIN
                     target = BuildTarget.StandaloneWindows64;
-                    UnityEditor.WindowsStandalone.UserBuildSettings.architecture = OSArchitecture.ARM64;
-                    backend = ScriptingImplementation.IL2CPP;
+                    UnityEditor.WindowsStandalone.UserBuildSettings.architecture = platform == "Windows_arm64"
+                        ? OSArchitecture.ARM64
+                        : OSArchitecture.x64;
                     executable += ".exe";
                     break;
 #else
-                    throw new PlatformNotSupportedException("Windows ARM64 builds require a Windows editor.");
+                    throw new PlatformNotSupportedException("Windows IL2CPP builds require a Windows editor.");
 #endif
                 case "Linux_x86_x64":
                     target = BuildTarget.StandaloneLinux64;
@@ -59,7 +56,6 @@ namespace Editor
                     target = BuildTarget.StandaloneOSX;
                     UnityEditor.OSXStandalone.UserBuildSettings.architecture = OSArchitecture.x64ARM64;
                     UnityEditor.OSXStandalone.UserBuildSettings.createXcodeProject = false;
-                    backend = ScriptingImplementation.IL2CPP;
                     PlayerSettings.macOS.buildNumber = version;
                     executable += ".app";
                     break;
@@ -69,7 +65,6 @@ namespace Editor
                 case "Android":
                     target = BuildTarget.Android;
                     namedTarget = NamedBuildTarget.Android;
-                    backend = ScriptingImplementation.IL2CPP;
                     EditorUserBuildSettings.buildAppBundle = false;
                     PlayerSettings.Android.buildApkPerCpuArchitecture = false;
                     PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARMv7 | AndroidArchitecture.ARM64;
@@ -96,7 +91,7 @@ namespace Editor
             }
 
             PlayerSettings.bundleVersion = version;
-            PlayerSettings.SetScriptingBackend(namedTarget, backend);
+            PlayerSettings.SetScriptingBackend(namedTarget, ScriptingImplementation.IL2CPP);
             EditorUserBuildSettings.development = false;
             EditorUserBuildSettings.allowDebugging = false;
             EditorUserBuildSettings.connectProfiler = false;
