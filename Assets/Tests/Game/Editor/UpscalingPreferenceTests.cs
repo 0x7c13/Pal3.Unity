@@ -79,13 +79,25 @@ namespace Pal3.Game.Tests
         }
 
         [TestCase(UpscalingPlatform.Desktop, UpscalingMethod.DLSS)]
-        [TestCase(UpscalingPlatform.AppleMobile, UpscalingMethod.MetalFXTemporal)]
+        [TestCase(UpscalingPlatform.AppleMobile, UpscalingMethod.MetalFXSpatial)]
         [TestCase(UpscalingPlatform.OtherMobile, UpscalingMethod.STP)]
         public void AutomaticSelectionUsesThePlatformPreference(UpscalingPlatform platform, UpscalingMethod expected)
         {
             Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.Automatic, UpscalingPolicy.Methods, platform), Is.EqualTo(expected));
             Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.Native, UpscalingPolicy.Methods, platform), Is.EqualTo(UpscalingMethod.Native));
             Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.MetalFXSpatial, UpscalingPolicy.Methods, platform), Is.EqualTo(UpscalingMethod.MetalFXSpatial));
+        }
+
+        [Test]
+        public void AppleMobileOnlyUsesTemporalWhenExplicitlySelected()
+        {
+            var available = new[] { UpscalingMethod.MetalFXTemporal, UpscalingMethod.STP, UpscalingMethod.FSR1 };
+            Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.Automatic, available, UpscalingPlatform.AppleMobile),
+                Is.EqualTo(UpscalingMethod.Basic));
+            Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.MetalFXTemporal, available, UpscalingPlatform.AppleMobile),
+                Is.EqualTo(UpscalingMethod.MetalFXTemporal));
+            Assert.That(UpscalingPolicy.Resolve(UpscalingMethod.DLSS, new[] { UpscalingMethod.MetalFXSpatial }, UpscalingPlatform.AppleMobile),
+                Is.EqualTo(UpscalingMethod.MetalFXSpatial));
         }
 
         [Test]
@@ -125,6 +137,16 @@ namespace Pal3.Game.Tests
             Assert.That(restarted.Upscaling, Is.EqualTo(UpscalingMethod.Automatic));
             Assert.That(restarted.UpscalingQuality, Is.EqualTo(UpscalingQuality.Quality));
             Assert.That(restarted.ResolutionScale, Is.EqualTo(.75f));
+        }
+
+        [TestCase(.95f, .95f)]
+        [TestCase(.96f, 1f)]
+        [TestCase(.99f, 1f)]
+        [TestCase(1f, 1f)]
+        public void CustomScaleMatchesUrpNearNativeResolution(float requested, float expected)
+        {
+            Assert.That(UpscalingPolicy.Scale(UpscalingMethod.DLSS, UpscalingQuality.Custom, requested), Is.EqualTo(expected));
+            Assert.That(UpscalingPolicy.Scale(UpscalingMethod.FSR2, UpscalingQuality.Custom, requested), Is.EqualTo(expected));
         }
 
         [Test]

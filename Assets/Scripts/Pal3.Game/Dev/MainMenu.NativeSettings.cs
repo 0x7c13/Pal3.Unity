@@ -9,6 +9,7 @@ namespace Pal3.Game.Dev
     using System.Collections.Generic;
     using System.Linq;
     using Constants;
+    using Engine.Display;
     using Engine.Services;
     using GameSystems.Battle;
     using Input;
@@ -219,7 +220,7 @@ namespace Pal3.Game.Dev
         }
 
         private void SettingsSlider(string title, string hint, float value, float minimum, float maximum,
-            Action<float> changed, Func<float, string> format, string valueName = null)
+            Action<float> changed, Func<float, string> format, string valueName = null, bool applyOnRelease = false)
         {
             float y = SettingsRow(title, hint);
             var label = SettingsText(valueName ?? title + " value", format(value), new Rect(574, y + 5, 174, 16), 12, SettingsValueText);
@@ -228,7 +229,14 @@ namespace Pal3.Game.Dev
             {
                 changed(next);
                 label.text = format(next);
-            }, minimum: minimum, maximum: maximum);
+            }, minimum: minimum, maximum: maximum, preview: applyOnRelease ? next => label.text = format(next) : null);
+        }
+
+        private static string FormatResolutionScale(float value)
+        {
+            float requested = Mathf.Round(value * 100) / 100f;
+            float effective = UpscalingPolicy.CustomScale(requested);
+            return requested == effective ? requested.ToString("P0") : $"{requested:P0}（实际 {effective:P0}）";
         }
 
         private void DrawSettingsGraphics()
@@ -268,8 +276,8 @@ namespace Pal3.Game.Dev
                     ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>().Select(value =>
                         (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value), string.Empty)).ToArray()));
                 if (_gameSettings.UpscalingQuality == UpscalingQuality.Custom)
-                    SettingsSlider("渲染比例", "仅缩放场景，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
-                        value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, value => value.ToString("P0"));
+                    SettingsSlider("渲染比例", "拖动松开后应用，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
+                        value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, FormatResolutionScale, applyOnRelease: true);
             }
             _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", _displaySettings.Capabilities.CanConfigureVSync ?
                 _gameSettings.VSyncCount > 0 ? "开启" : "关闭" : "由系统管理", () =>
@@ -297,6 +305,8 @@ namespace Pal3.Game.Dev
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
                 .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
+            if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
+                SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用自动或普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
 
         private void RefreshSettingsUpscalingValue()
@@ -325,7 +335,7 @@ namespace Pal3.Game.Dev
                 Button button = SettingsButton(choice.Label, new Rect(112, y, 576, 34), () =>
                 {
                     choice.Apply();
-                    SettingsUpscaling.Invalidate();
+                    // Only the settings that affect the renderer invalidate it via SettingChangedNotification.
                     SettingsUpscaling.Update();
                     _settingsFocus = title;
                     ShowNativeSettingsPage();

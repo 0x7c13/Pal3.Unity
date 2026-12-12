@@ -32,8 +32,10 @@ namespace Pal3.BattleEditor.Tests
             second.Flags &= ~BattleCameraFlags.StartCamera;
             second.End = new BattleCameraPose(new BattleMovementPoint(210, 20, 30), 2, 4, 6);
             var camera = Camera(first, second);
+            long initialShot = camera.ShotVersion;
             Assert.That(camera.StartList(0), Is.True);
             camera.Advance(.02f, .02f);
+            Assert.That(camera.ShotVersion, Is.EqualTo(initialShot + 1));
             Assert.That(camera.Pose.Position.X, Is.EqualTo(110));
             Assert.That(camera.CurrentTask, Is.Zero);
             Assert.That(camera.CurrentTaskFinished, Is.True);
@@ -44,6 +46,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(camera.Pose.Position.X, Is.EqualTo(110));
             camera.Advance(.5f, .5f);
             Assert.That(camera.Pose.Position.X, Is.EqualTo(160).Within(.0001));
+            Assert.That(camera.ShotVersion, Is.EqualTo(initialShot + 1), "A continuous task must not invalidate the previous pose.");
         }
 
         [Test]

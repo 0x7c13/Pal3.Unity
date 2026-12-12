@@ -22,6 +22,7 @@ namespace Pal3.BattleEditor
 
         public void BeginResultPresentation(BattleSession combat, BattleAnimationCatalog catalog, BattleResultPresentation result)
         {
+            ResetFrames();
             _resultBattle = combat;
             _resultStart = combat.Tick * BattleSession.StepSeconds;
             _resultStep = -1;
@@ -65,6 +66,7 @@ namespace Pal3.BattleEditor
             if (advance)
             {
                 Camera?.Advance(BattleSession.StepSeconds, BattleSession.StepSeconds);
+                CaptureCamera(result.Tick);
                 Trail.Advance(BattleSession.StepSeconds, BattleSession.StepSeconds);
                 foreach (var entry in _resultBodies)
                 {
@@ -77,7 +79,13 @@ namespace Pal3.BattleEditor
                         continue;
                     if (actor.Action != clip)
                         SetAction(actor, clip);
-                    actor.Renderer.SampleAnimation((float)binding.CurrentAnimationTimeSeconds);
+                    float local = (float)binding.CurrentAnimationTimeSeconds;
+                    if (_interpolate)
+                        CaptureBody(actor, result.Tick, local, binding.LocalTick, false);
+                    if (_interpolate && !result.Completed)
+                        actor.Renderer.SampleBattleAttachments(local);
+                    else
+                        actor.Renderer.SampleAnimation(local);
                     BattleWeaponVisibility visibility = ResultWeaponVisibility(entry.Key, binding);
                     actor.Renderer.SetWeaponVisibility(actor.Visible && visibility.Left, actor.Visible && visibility.Right);
                     actor.Renderer.SampleWeaponBlades(Time, entry.Value.PlaybackRate,

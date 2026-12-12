@@ -21,10 +21,14 @@ namespace Pal3.Game.Settings
         private readonly Dictionary<UpscalingMethod, string> _unavailable = new();
         private readonly List<UpscalingMethod> _available = new();
         private readonly Dictionary<Camera, CameraState> _cameras = new();
+        private readonly HashSet<UpscalingMethod> _reactiveMasks = new();
         private UniversalRenderPipeline _pipeline;
+        private UpscalingQuality _appliedQuality;
         private bool _dirty = true;
         private bool _disposed;
         private string _lastStatus;
+        private (UpscalingMethod Method, bool Fallback, int Width, int Height, int OutputWidth, int OutputHeight) _statusKey;
+        private string _resolutionStatus;
         private int _inputWidth;
         private int _inputHeight;
         private int _outputWidth;
@@ -81,6 +85,12 @@ namespace Pal3.Game.Settings
 
         public void Invalidate() => _dirty = true;
 
+        internal void OnDisplayResized()
+        {
+            _inputWidth = _inputHeight = 0;
+            ResetHistory();
+        }
+
         private void OnSceneReload(bool completed)
         {
             if (completed)
@@ -100,7 +110,8 @@ namespace Pal3.Game.Settings
                 return;
             if (RenderPipelineManager.currentPipeline is not UniversalRenderPipeline current)
                 return;
-            if (!ReferenceEquals(current, _pipeline))
+            bool pipelineChanged = !ReferenceEquals(current, _pipeline);
+            if (pipelineChanged)
             {
                 _pipeline = current;
                 DetectCapabilities();
@@ -108,22 +119,28 @@ namespace Pal3.Game.Settings
             }
             if (_dirty)
             {
-                _inputWidth = _inputHeight = 0;
-                EffectiveMethod = UpscalingPolicy.Resolve(_settings.Upscaling, _available,
-                    Application.isMobilePlatform ? SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal
-                        ? UpscalingPlatform.AppleMobile : UpscalingPlatform.OtherMobile : UpscalingPlatform.Desktop);
-                if (!_pipeline.SetUpscaler(UpscalingPolicy.Id(EffectiveMethod)))
+                UpscalingMethod method = SelectMethod(pipelineChanged);
+                UpscalingQuality quality = _settings.UpscalingQuality;
+                float scale = UpscalingPolicy.Scale(method, quality, _settings.ResolutionScale);
+                bool presetChanged = _appliedQuality != quality && UpscalingPolicy.HasNativePresets(method);
+                if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
-                    EffectiveMethod = UpscalingMethod.Basic;
-                    _pipeline.SetUpscaler(UpscalingPolicy.Id(EffectiveMethod));
+                    _inputWidth = _inputHeight = 0;
+                    EffectiveMethod = method;
+                    _appliedQuality = quality;
+                    string id = UpscalingPolicy.Id(method);
+                    var options = _asset.upscalerOptions.Find(option => option != null && option.upscalerId == id);
+                    UpscalingPresets.Apply(options, quality, scale);
+                    _asset.renderScale = scale;
+                    // Only a reactive mask that actually runs needs the pre-transparency color copy.
+                    _asset.supportsCameraOpaqueTexture = _reactiveMasks.Contains(method) && options != null && options.enableReactiveMaskPass;
+                    _asset.msaaSampleCount = 1;
+                    foreach (var entry in _cameras)
+                        if (entry.Key != null)
+                            ApplyCamera(entry.Key, entry.Value, reset: true);
                 }
-                _asset.renderScale = UpscalingPolicy.Scale(EffectiveMethod, _settings.UpscalingQuality, _settings.ResolutionScale);
-                _asset.supportsCameraOpaqueTexture = IsTemporal;
-                _asset.msaaSampleCount = 1;
+
                 _dirty = false;
-                foreach (var entry in _cameras)
-                    if (entry.Key != null)
-                        ApplyCamera(entry.Key, entry.Value, reset: true);
             }
             Camera main = _gameCamera != null ? _gameCamera : Camera.main;
             if (main != null)
@@ -144,9 +161,31 @@ namespace Pal3.Game.Settings
             }
         }
 
+        private UpscalingMethod SelectMethod(bool pipelineChanged)
+        {
+            UpscalingPlatform platform = Application.isMobilePlatform
+                ? SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal ? UpscalingPlatform.AppleMobile : UpscalingPlatform.OtherMobile
+                : UpscalingPlatform.Desktop;
+            UpscalingMethod method = UpscalingPolicy.Resolve(_settings.Upscaling, _available, platform);
+            if (!pipelineChanged && method == EffectiveMethod)
+                return method;
+
+            // SetUpscaler clears the active selection on failure. Re-activate the
+            // fallback even when it matches the previously effective method.
+            while (!_pipeline.SetUpscaler(UpscalingPolicy.Id(method)))
+            {
+                if (!_available.Remove(method))
+                    return UpscalingMethod.Basic;
+                _unavailable[method] = "当前渲染管线无法启用此方案";
+                method = UpscalingPolicy.Resolve(UpscalingMethod.Automatic, _available, platform);
+            }
+            return method;
+        }
+
         private void DetectCapabilities()
         {
             _available.Clear();
+            _reactiveMasks.Clear();
             _unavailable.Clear();
             foreach (UpscalingMethod method in UpscalingPolicy.Methods)
             {
@@ -162,7 +201,11 @@ namespace Pal3.Game.Settings
                 {
                     var upscaler = (IUpscaler)Activator.CreateInstance(registration.UpscalerType);
                     if (upscaler.isSupportedOnDevice)
+                    {
+                        if (upscaler.reactiveMaskSource != ReactiveMaskSource.None)
+                            _reactiveMasks.Add(method);
                         _available.Add(method);
+                    }
                     else
                         _unavailable[method] = "当前设备或图形接口不支持";
                 }
@@ -263,8 +306,15 @@ namespace Pal3.Game.Settings
                 data.renderType == CameraRenderType.Base && data.cameraStack.Count == 0 && !camera.allowDynamicResolution;
             if (!temporalRan)
                 return "当前相机未执行时域重建";
-            string fallback = _settings.Upscaling != UpscalingMethod.Automatic && _settings.Upscaling != EffectiveMethod ? "（已回退）" : string.Empty;
-            return $"{UpscalingPolicy.Label(EffectiveMethod)}{fallback} · {_inputWidth}×{_inputHeight} → {_outputWidth}×{_outputHeight}";
+            bool fallback = _settings.Upscaling != UpscalingMethod.Automatic && _settings.Upscaling != EffectiveMethod;
+            var key = (EffectiveMethod, fallback, _inputWidth, _inputHeight, _outputWidth, _outputHeight);
+            if (key != _statusKey)
+            {
+                _statusKey = key;
+                string suffix = fallback ? "（已回退）" : string.Empty;
+                _resolutionStatus = $"{UpscalingPolicy.Label(EffectiveMethod)}{suffix} · {_inputWidth}×{_inputHeight} → {_outputWidth}×{_outputHeight}";
+            }
+            return _resolutionStatus;
         }
 
         public void Dispose()

@@ -22,6 +22,7 @@ namespace Pal3.BattleEditor
             internal GameObject Object;
             internal WeaponBlade Blade;
             internal double Clock;
+            internal BattlePoseHistory Frames;
             internal bool Active;
 #if PAL3
             internal bool HasNativeFlush;
@@ -81,6 +82,11 @@ namespace Pal3.BattleEditor
                     renderer.enabled = projectile.Active;
                 double clock = source.NativePresentationTick * BattleSession.StepSeconds;
                 // The secondary POL retains BladeRecord's default time scale 1.
+                if (_interpolate)
+                {
+                    Transform transform = view.Object.transform;
+                    view.Frames.Push(combat.Tick, transform.position, transform.rotation, 0, continuous: projectile.Active);
+                }
                 view.Active = projectile.Active;
 #if PAL3A
                 view.Blade.Sample(view.Object.transform, projectile.Active, (float)Math.Max(0, clock - view.Clock), 1, .12f);

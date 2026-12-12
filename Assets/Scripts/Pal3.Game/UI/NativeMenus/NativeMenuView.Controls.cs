@@ -517,7 +517,8 @@ namespace Pal3.Game.UI.NativeMenus
             Transform parent = null,
             float minimum = 0f,
             float maximum = 1f,
-            bool wholeNumbers = false)
+            bool wholeNumbers = false,
+            Action<float> preview = null)
         {
             float width = bounds.width > 0f ? bounds.width : 180f;
             float height = bounds.height > 0f ? bounds.height : 28f;
@@ -598,6 +599,7 @@ namespace Pal3.Game.UI.NativeMenus
             slider.handleRect = handleRect;
             slider.targetGraphic = handleImage;
             slider.CanAcceptInput = () => CanActivateControl(slider);
+            slider.Preview = preview;
 
             if (thumbNormal != null && (thumbHover != null || thumbPressed != null))
             {
@@ -618,6 +620,12 @@ namespace Pal3.Game.UI.NativeMenus
                         slider.RollbackToAcceptedValue();
                     }
 
+                    return;
+                }
+
+                if (slider.IsPreviewing)
+                {
+                    preview(next);
                     return;
                 }
 
@@ -1069,6 +1077,15 @@ namespace Pal3.Game.UI.NativeMenus
 
     internal sealed class NativeMenuSlider : Slider
     {
+        private int? _previewPointer;
+
+        internal Action<float> Preview
+        {
+            get; set;
+        }
+
+        internal bool IsPreviewing => _previewPointer.HasValue;
+
         internal Func<bool> CanAcceptInput
         {
             get;
@@ -1094,11 +1111,43 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
+            if (Preview != null && eventData.button == PointerEventData.InputButton.Left)
+            {
+                if (IsPreviewing)
+                    return;
+                _previewPointer = eventData.pointerId;
+            }
+
             base.OnPointerDown(eventData);
+        }
+
+        public override void OnPointerUp(PointerEventData eventData)
+        {
+            base.OnPointerUp(eventData);
+            if (eventData.button != PointerEventData.InputButton.Left || _previewPointer != eventData.pointerId)
+                return;
+
+            _previewPointer = null;
+            if (value != AcceptedValue)
+                onValueChanged.Invoke(value);
+        }
+
+        protected override void OnDisable()
+        {
+            if (IsPreviewing)
+            {
+                _previewPointer = null;
+                RollbackToAcceptedValue();
+            }
+
+            base.OnDisable();
         }
 
         public override void OnDrag(PointerEventData eventData)
         {
+            if (Preview != null && _previewPointer != eventData.pointerId)
+                return;
+
             if (CanAcceptInput != null && !CanAcceptInput())
             {
                 return;

@@ -56,6 +56,11 @@ namespace Pal3.Battle
             get; internal set;
         }
 
+        public int NativeAnimationTick
+        {
+            get; internal set;
+        }
+
         public double NativeAnimationSeconds
         {
             get; internal set;

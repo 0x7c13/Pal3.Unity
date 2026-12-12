@@ -75,22 +75,26 @@ namespace Pal3.BattleEditor
             _shadows.End();
         }
 
-        private void ApplyShadows(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors)
+        private void ApplyShadows(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors, bool deferGeometry)
         {
             if (_shadows == null)
                 return;
-            _shadows.Begin();
+            if (!deferGeometry)
+                _shadows.Begin();
             foreach (BattleActorSnapshot actor in actors)
             {
                 float blend = actor.Movement?.Blend ?? (actor.States.Any(status => status.State == BattleState.Invisible) ? .44f : 1f);
                 BattleEffectActorSnapshot effect = combat.EffectActor(actor.Id);
                 if (effect?.HasBlend == true)
                     blend = effect.Blend;
-                if (GameBoxBattleShadow.IsVisible(BattleData.Variant == "PAL3A", true, actor.ModelAliveFlag,
-                    actor.Side == BattleSide.Ally, actor.Hp, blend))
+                ActorView view = _actors[actor.Id];
+                view.CastsBlobShadow = GameBoxBattleShadow.IsVisible(BattleData.Variant == "PAL3A", true, actor.ModelAliveFlag,
+                    actor.Side == BattleSide.Ally, actor.Hp, blend);
+                if (!deferGeometry && view.CastsBlobShadow)
                     _shadows.Add(new GameBoxBattleShadow(BattleAnimationCatalog.UnityPosition(actor.Position), _shadowRadii[actor.Id]));
             }
-            _shadows.End();
+            if (!deferGeometry)
+                _shadows.End();
         }
 
         private static void SetShadowRenderOrder(GameObject root, int order)
