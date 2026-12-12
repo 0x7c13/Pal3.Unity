@@ -221,6 +221,11 @@ namespace Pal3.Game.Scene
 
         public void Load(ScnFile scnFile, IGameEntity parent)
         {
+            Load(scnFile, parent, (scnFile.SceneInfo.CityName, scnFile.SceneInfo.SceneName));
+        }
+
+        internal void Load(ScnFile scnFile, IGameEntity parent, (string City, string Scene) address)
+        {
 #if PAL3A
             CanInitializeNativeObjectOwnership = false;
 #endif
@@ -255,7 +260,7 @@ namespace Pal3.Game.Scene
             SetupNavMesh();
             if (_usesToonRendering)
             {
-                SetupEnvironmentLighting();
+                SetupEnvironmentLighting(address);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
@@ -468,23 +473,9 @@ namespace Pal3.Game.Scene
             }
         }
 
-        private void SetupEnvironmentLighting()
+        private void SetupEnvironmentLighting((string City, string Scene) address)
         {
-            bool isNight = IsNightScene();
-            bool isIndoors = ScnFile.SceneInfo.SceneType == SceneType.InDoor;
-            Quaternion rotation = Quaternion.Euler(isIndoors ? 112f : 58f, isIndoors ? -20f : -30f, 0f);
-            Color color = isNight ? new Color(0.68f, 0.77f, 1f) : new Color(1f, 0.94f, 0.86f);
-            float intensity = isNight ? 0.7f : isIndoors ? 0.8f : 1f;
-
-            string city = ScnFile.SceneInfo.CityName;
-            var key = (city.ToLowerInvariant(), ScnFile.SceneInfo.SceneName.ToLowerInvariant());
-            if (LightingConstants.MainLightColorInfoGlobal.TryGetValue(city, out Color cityColor))
-                color = cityColor;
-            if (LightingConstants.MainLightColorInfo.TryGetValue(key, out Color sceneColor))
-                color = sceneColor;
-            if (LightingConstants.MainLightRotationInfo.TryGetValue(key, out Quaternion sceneRotation))
-                rotation = sceneRotation;
-
+            var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
