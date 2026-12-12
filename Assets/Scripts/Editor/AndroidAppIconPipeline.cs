@@ -158,7 +158,7 @@ namespace Editor
         public static string GetSourceIconAssetPath(string variant)
         {
             ValidateVariantName(variant);
-            return $"Assets/Resources/UI/game-icon-{variant}.png";
+            return $"Assets/Settings/AppIcons/game-icon-{variant}.png";
         }
 
         public static string GetAdaptiveBackgroundAssetPath(string variant)

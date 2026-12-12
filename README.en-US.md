@@ -1,7 +1,7 @@
 <p align="center">
-  <img width="128" align="center" src="Assets/Resources/UI/game-icon-PAL3.png">
+  <img width="128" align="center" src="Assets/Settings/AppIcons/game-icon-PAL3.png">
   +
-  <img width="128" align="center" src="Assets/Resources/UI/game-icon-PAL3A.png">
+  <img width="128" align="center" src="Assets/Settings/AppIcons/game-icon-PAL3A.png">
 </p>
 <h1 align="center">
   Pal3.Unity

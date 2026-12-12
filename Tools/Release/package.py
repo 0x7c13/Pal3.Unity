@@ -69,7 +69,7 @@ def prepare(game):
     text = SETTINGS.read_text(encoding="utf-8")
     require(re.search(r"^  productName: PAL3$", text, re.M), "Release checkout must be committed as PAL3.")
     if game == "PAL3A":
-        icons = [Path(f"Assets/Resources/UI/game-icon-{variant}.png.meta") for variant in GAMES]
+        icons = [Path(f"Assets/Settings/AppIcons/game-icon-{variant}.png.meta") for variant in GAMES]
         pal3_icon, pal3a_icon = [re.search(r"^guid: (\w+)$", icon.read_text(encoding="utf-8-sig"), re.M)[1]
                                 for icon in icons]
         text = re.sub(r"\bPAL3\b", "PAL3A", text).replace(pal3_icon, pal3a_icon)
