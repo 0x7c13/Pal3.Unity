@@ -20,31 +20,15 @@
   ],
   "groups": [
     {
-      "name": "PAL3 fan remake",
-      "layers": [
-        {
-          "image-name": "RemakeBadge.png",
-          "name": "PAL3 fan remake",
-          "glass": true
-        }
-      ],
-      "lighting": "individual",
-      "specular": true,
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.15
-      },
-      "translucency": {
-        "enabled": false,
-        "value": 0.0
-      }
-    },
-    {
       "name": "Blue ink calligraphy",
       "layers": [
         {
           "image-name": "Calligraphy.png",
           "name": "Blue ink calligraphy",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [0, 66]
+          },
           "glass": true
         }
       ],
