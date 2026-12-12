@@ -69,8 +69,8 @@ namespace Editor
             PlayerSettings.productName = appName;
             PlayerSettings.companyName = GameConstants.CompanyName;
 
-            string gameIconPath = $"UI/game-icon-{appName}";
-            Texture2D gameIcon = Resources.Load<Texture2D>(gameIconPath);
+            string gameIconPath = AndroidAppIconPipeline.GetSourceIconAssetPath(appName);
+            Texture2D gameIcon = AssetDatabase.LoadAssetAtPath<Texture2D>(gameIconPath);
             if (gameIcon == null) throw new Exception($"Game icon not found: {gameIconPath}");
 
             // Set app icons for all supported build targets

@@ -24,6 +24,15 @@ namespace Pal3.Game.Tests
 
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
+        public void SourceIconIsAvailableToTheEditorOutsideResources(string variant)
+        {
+            string assetPath = GetSourceIconAssetPath(variant);
+            Assert.That(assetPath, Does.Not.Contain("/Resources/").IgnoreCase);
+            Assert.That(AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath), Is.Not.Null, assetPath);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
         public void GeneratedAdaptiveAndRoundPixelsFillViewportWithDeterminismAndSourceFidelity(string variant)
         {
             Type builderType = ResolveRequiredType(ImageBuilderTypeName);
@@ -607,25 +616,15 @@ namespace Pal3.Game.Tests
             return errors != null && errors.Length > 0 ? string.Join("\n", errors) : string.Empty;
         }
 
+        private static string GetSourceIconAssetPath(string variant)
+        {
+            return InvokeStatic<string>(ResolveRequiredType(PipelineTypeName), "GetSourceIconAssetPath", variant);
+        }
+
         private static Color32[] ReadSourceIconPixels(string variant, out int width, out int height)
         {
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string fullPath = Path.Combine(projectRoot, "Assets", "Resources", "UI", $"game-icon-{variant}.png");
-            Assert.That(File.Exists(fullPath), Is.True, $"Source icon not found: {fullPath}");
-
-            byte[] bytes = File.ReadAllBytes(fullPath);
-            Texture2D temp = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false);
-            try
-            {
-                Assert.That(ImageConversion.LoadImage(temp, bytes, markNonReadable: false), Is.True);
-                width = temp.width;
-                height = temp.height;
-                return temp.GetPixels32();
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(temp);
-            }
+            string path = Path.Combine(Application.dataPath, "..", GetSourceIconAssetPath(variant));
+            return ReadPngFilePixels(path, out width, out height);
         }
 
         private static Type ResolveRequiredType(string assemblyQualifiedName)

@@ -1,0 +1,105 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.08235,0.47451,0.61569,1.00000",
+          "srgb:0.02353,0.14118,0.28235,1.00000"
+        ]
+      }
+    },
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.06275,0.24314,0.34118,1.00000",
+          "srgb:0.01961,0.08235,0.15686,1.00000"
+        ]
+      },
+      "appearance": "dark"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Three",
+      "layers": [
+        {
+          "image-name": "Three.png",
+          "name": "Three",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Blue ink calligraphy",
+      "layers": [
+        {
+          "image-name": "Calligraphy.png",
+          "name": "Blue ink calligraphy",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-29, -5]
+          },
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.18
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Frost moon and blossoms",
+      "layers": [
+        {
+          "image-name": "FrostMoon.png",
+          "name": "Frost moon and blossoms",
+          "glass": true,
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.76
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.76
+            }
+          ]
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

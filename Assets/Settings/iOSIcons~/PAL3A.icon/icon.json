@@ -1,0 +1,81 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.92157,0.55686,0.93333,1.00000",
+          "srgb:0.66667,0.23922,0.68627,1.00000"
+        ]
+      }
+    },
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.55686,0.16078,0.57647,1.00000",
+          "srgb:0.23529,0.02353,0.25098,1.00000"
+        ]
+      },
+      "appearance": "dark"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Blue ink calligraphy and red seal",
+      "layers": [
+        {
+          "image-name": "Calligraphy.png",
+          "name": "Blue ink calligraphy and red seal",
+          "glass": true
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.18
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      }
+    },
+    {
+      "name": "Pearl crescent and clouds",
+      "layers": [
+        {
+          "image-name": "OrbitalMoon.png",
+          "name": "Pearl crescent and clouds",
+          "glass": true,
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.76
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.76
+            }
+          ]
+        }
+      ],
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}
