@@ -20,7 +20,9 @@ namespace Pal3.Game.UI
         private const float HeadFadeDurationSeconds = 2.5f;
         private const float HeadStartY = 40f;
         private const float HeadLineMinHeight = 24f;
-        private const float HeadMaxTextWidth = 740f;
+        private const float MaxMessageWidth = 640f;
+        private const float MessageCenterX = -40f;
+        private const float HeadMaxTextWidth = MaxMessageWidth - HeadBackdropHorizontalPadding;
         private const float HeadBackdropHorizontalPadding = 64f;
         private const float HeadBackdropVerticalPadding = 14f;
 
@@ -116,11 +118,11 @@ namespace Pal3.Game.UI
             _noteText.text = message;
             // TMP preferred sizes already include the text's internal margins.
             float horizontalMargin = _noteText.margin.x + _noteText.margin.z;
-            Vector2 preferred = _noteText.GetPreferredValues(message, 740 - horizontalMargin, 0);
-            float width = Mathf.Clamp(preferred.x, 64, 740);
+            Vector2 preferred = _noteText.GetPreferredValues(message, MaxMessageWidth - horizontalMargin, 0);
+            float width = Mathf.Clamp(preferred.x, 64, MaxMessageWidth);
             float height = Mathf.Max(48, _noteText.GetPreferredValues(message, width - horizontalMargin, 0).y);
             _note.sizeDelta = new Vector2(width, height);
-            _note.anchoredPosition = new Vector2(0, -24);
+            _note.anchoredPosition = new Vector2(MessageCenterX, -24);
             _noteAge = 0;
             _note.gameObject.SetActive(true);
         }
@@ -156,8 +158,16 @@ namespace Pal3.Game.UI
         internal void Update(float deltaTime)
         {
             var parent = (RectTransform)_root.parent;
-            float scale = Mathf.Min(parent.rect.width / 800, parent.rect.height / 600);
+            Rect safe = Screen.safeArea;
+            float screenWidth = Mathf.Max(1f, Screen.width);
+            float screenHeight = Mathf.Max(1f, Screen.height);
+            float width = parent.rect.width * safe.width / screenWidth;
+            float height = parent.rect.height * safe.height / screenHeight;
+            float scale = Mathf.Min(width / 800f, height / 600f);
             _root.localScale = Vector3.one * scale;
+            _root.anchoredPosition = new Vector2(
+                (safe.center.x / screenWidth - .5f) * parent.rect.width,
+                (safe.center.y / screenHeight - .5f) * parent.rect.height);
             float step = Mathf.Max(0f, deltaTime);
             _noteAge += step;
             if (_noteAge >= MessageLifetimeSeconds)
@@ -240,16 +250,16 @@ namespace Pal3.Game.UI
             for (int i = 0; i < _messages.Count; i++)
             {
                 HeadMessage message = _messages[i];
-                message.Text.rectTransform.anchoredPosition = new Vector2(0f, -y);
+                message.Text.rectTransform.anchoredPosition = new Vector2(MessageCenterX, -y);
                 y += message.Height;
                 maxWidth = Mathf.Max(maxWidth, message.Width);
             }
 
             float totalHeight = y - HeadStartY;
-            float backdropWidth = Mathf.Clamp(maxWidth + HeadBackdropHorizontalPadding, 64f, 800f);
+            float backdropWidth = Mathf.Clamp(maxWidth + HeadBackdropHorizontalPadding, 64f, MaxMessageWidth);
             float backdropHeight = totalHeight + HeadBackdropVerticalPadding * 2f;
             _headBackdrop.sizeDelta = new Vector2(backdropWidth, backdropHeight);
-            _headBackdrop.anchoredPosition = new Vector2(0f, -(HeadStartY - HeadBackdropVerticalPadding));
+            _headBackdrop.anchoredPosition = new Vector2(MessageCenterX, -(HeadStartY - HeadBackdropVerticalPadding));
             _headBackdropGroup.alpha = maxAlpha;
             _headBackdrop.gameObject.SetActive(true);
         }

@@ -1,5 +1,18 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
+--- !u!114 &-662570214276805705
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292b211931834d6a820d90b37168a1e, type: 3}
+  m_Name: Upscaling Metrics
+  m_EditorClassIdentifier: Pal3.Game::Pal3.Game.Rendering.UpscalingMetricsFeature
+  m_Active: 1
 --- !u!114 &11400000
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -27,7 +40,8 @@ MonoBehaviour:
   m_RendererFeatures:
   - {fileID: 6015277420500135746}
   - {fileID: 7317615400953120047}
-  m_RendererFeatureMap: 42af5692f18e7a532f05bdd06f648d65
+  - {fileID: -662570214276805705}
+  m_RendererFeatureMap: 42af5692f18e7a532f05bdd06f648d65b7cb468be613cef6l
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
@@ -43,6 +57,8 @@ MonoBehaviour:
   m_DefaultStencilState:
     overrideStencilState: 0
     stencilReference: 0
+    stencilReadMask: 15
+    stencilWriteMask: 15
     stencilCompareFunction: 8
     passOperation: 2
     failOperation: 0
@@ -53,6 +69,7 @@ MonoBehaviour:
   m_CopyDepthMode: 1
   m_DepthAttachmentFormat: 0
   m_DepthTextureFormat: 0
+  m_ShadowmapStencil: 0
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 0
   m_TileOnlyMode: 0
@@ -97,3 +114,13 @@ MonoBehaviour:
     BlurQuality: 0
     Falloff: 60
     SampleCount: -1
+    Mode: 0
+    GTAOMinimumRadiusInPixels: 40
+    UseComputeShader: 0
+    GTAOTemporalFilterEnabled: 0
+    GTAOGhostingMitigation: 0.5
+    GTAOHistoryLength: 0.9
+    GTAODirectionCount: 2
+    GTAOStepCount: 4
+    GTAOSpatialFilter: 0
+    GTAODepthSampling: 0

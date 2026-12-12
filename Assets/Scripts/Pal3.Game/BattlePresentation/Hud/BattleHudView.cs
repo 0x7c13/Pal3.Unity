@@ -62,6 +62,7 @@ namespace Pal3.BattleEditor
             _selectedEnemyStatusIcons.Clear();
             _presenter.Synchronize(null);
             _presenter.SetFocusLayout(Array.Empty<(string, float, float)>());
+            _vitalDisplay.Detach(_battle);
             _battle = null;
             _data = null;
             _preview = null;
@@ -107,6 +108,7 @@ namespace Pal3.BattleEditor
                     ClearPreparedPointerClock();
                 _layout = new BattleHudLayout(combat.Variant);
             }
+            _vitalDisplay.Bind(combat);
             _battle = combat;
             _data = data;
             _preview = preview;
@@ -182,8 +184,9 @@ namespace Pal3.BattleEditor
                     _scrollFocus = null;
                     ResetTouchGesture();
                 }
-                _renderFocus = _presenter.FocusItems();
-                _renderFocusedId = _presenter.FocusedId;
+                var menu = _presenter.CaptureMenuView();
+                _renderFocus = menu.Focus;
+                _renderFocusedId = menu.FocusedId;
                 _pointer = _navigationInput ? new Vector2(float.NegativeInfinity, float.NegativeInfinity) : _viewport.ToCanvas(Event.current.mousePosition);
                 using (new BattleHudCanvas(_viewport))
                 {
@@ -195,7 +198,7 @@ namespace Pal3.BattleEditor
                     DrawSelectedHealth(actors);
                 }
                 if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
-                    DrawCommandPage();
+                    DrawCommandPage(menu.Abilities);
                 using (new BattleHudCanvas(_viewport))
                 {
                     if (Event.current.type == EventType.Repaint)
@@ -215,7 +218,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawCommandPage()
+        private void DrawCommandPage(IReadOnlyList<BattleHudAbility> abilities)
         {
             _pageScale = _interaction.ScaleFor(_viewport);
             _pageOffset = CommandPageOrigin(_pageScale);
@@ -234,7 +237,7 @@ namespace Pal3.BattleEditor
                         case BattleHudPage.Skills:
                         case BattleHudPage.Magic:
                         case BattleHudPage.Items:
-                            DrawAbilities();
+                            DrawAbilities(abilities);
                             break;
                         case BattleHudPage.Formation:
                             DrawFormation();
@@ -339,7 +342,12 @@ namespace Pal3.BattleEditor
             if (!enabled && !disabledImage)
                 GUI.color = new Color(1, 1, 1, .4f);
             if (_navigationInput && control == _renderFocusedId)
-                GUI.color *= new Color(1, 1, 1, .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f));
+            {
+                // Native control backgrounds contain their own glyphs. Pulse tint,
+                // not opacity, so focus cannot reveal different lettering below.
+                float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
+                GUI.color *= new Color(pulse, pulse, pulse, 1f);
+            }
             Sprite(name + frame, rect);
             GUI.color = before;
             GUI.Label(rect, new GUIContent("", tooltip));

@@ -125,7 +125,7 @@ namespace Pal3.Battle
 
         public string CanSubmit(BattleCommand command) => ValidateCommand(command, false);
 
-        private string ValidateCommand(BattleCommand command, bool fromController, bool elementWheel = false, bool requireExplicitTarget = true)
+        private string ValidateCommand(BattleCommand command, bool fromController, bool elementWheel = false, bool requireExplicitTarget = true, ActionRun acceptedRun = null, bool checkAbility = true)
         {
             if (Status != BattleSessionStatus.Running)
                 return "The battle has ended.";
@@ -139,14 +139,18 @@ namespace Pal3.Battle
                 return "Unsupported command.";
             if (command.Action is not (BattleAction.Skill or BattleAction.Item) && command.AbilityId != 0)
                 return "This action cannot carry a skill or item ID.";
-            if (command.Actor == null || !_byId.TryGetValue(command.Actor, out Actor actor) || !actor.Alive || actor.Escaped || actor.EnemyFleeing ||
-                !actor.Ready || Definitions != null && actor.ProcessedRounds < actor.Rounds || actor.Run != null || !ActionBodyIdle(actor))
+            if (command.Actor == null || !_byId.TryGetValue(command.Actor, out Actor actor) || !actor.Alive || actor.Escaped || actor.EnemyFleeing)
+                return "Actor is not ready.";
+            bool accepted = acceptedRun != null && actor.Run == acceptedRun;
+            bool activeSelection = !fromController && !elementWheel && command.Action != BattleAction.Transform && ActiveManualController() == actor;
+            if (!accepted && (!actor.Ready || actor.Run != null) || Definitions != null && actor.ProcessedRounds < actor.Rounds ||
+                !ActionBodyIdle(actor) && !activeSelection && !accepted)
                 return "Actor is not ready.";
             if (Has(actor, BattleState.Paralysis) || Has(actor, BattleState.Sleep))
                 return "定／眠期间不能行动。";
-            if (!fromController && (Has(actor, BattleState.Chaos) || Has(actor, BattleState.Madness)))
+            if (!accepted && !fromController && (Has(actor, BattleState.Chaos) || Has(actor, BattleState.Madness)))
                 return "乱／狂期间由原版异常状态 AI 接管。";
-            if (!fromController && !IsAiEnabled(actor) && WaitingActor != command.Actor)
+            if (!accepted && !fromController && !IsAiEnabled(actor) && WaitingActor != command.Actor)
                 return "An earlier actor is waiting for input.";
             BattleAbilityDefinition ability = Ability(command);
             string formDenied = elementWheel ? ValidateElementWheelController(actor, command, ability) :
@@ -159,9 +163,12 @@ namespace Pal3.Battle
                 return Definitions == null ? "The basic fixture has no escape rules." : actor.Initial.Side != BattleSide.Ally ? "Only the player party can request escape." : Has(actor, BattleState.Forbidden) ? "禁期间不能等待逃跑。" : null;
             if (command.Action is BattleAction.Skill or BattleAction.Item)
             {
-                string denied = ValidateAbility(actor, command, ability, out _, elementWheel);
-                if (denied != null)
-                    return denied;
+                if (checkAbility)
+                {
+                    string denied = ValidateAbility(actor, command, ability, out _, elementWheel);
+                    if (denied != null)
+                        return denied;
+                }
             }
             else if (command.Action != BattleAction.Attack)
                 return "Unsupported command.";
@@ -172,6 +179,8 @@ namespace Pal3.Battle
                 range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll;
             if (!fromController)
             {
+                if (accepted && !IsMagicSwordAbility(ability) && range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll or BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn)
+                    return GetTargetCandidates(command).Any(target => acceptedRun.Targets.Contains(target.Id)) ? null : "There is no legal captured target.";
                 InspectManualTargetCandidates(actor, command, ability, range, out bool hasCandidate, out bool hasAliveCandidate, out bool targetMatched);
                 if (!hasCandidate || manualGroup && !hasAliveCandidate)
                     return "There is no legal target.";
@@ -266,7 +275,7 @@ namespace Pal3.Battle
                 if (cost.Value < 0 || !Enum.IsDefined(typeof(BattleValueMode), cost.Mode) || cost.Resource is not (0 or 1 or 2 or 7 or 8 or 10 or 16))
                     return "This ability has an unsupported resource cost.";
             }
-            string specialDenied = ValidateSpecialCommand(ability);
+            string specialDenied = ValidateSpecialCommand(ability, actor.Run);
             if (specialDenied != null)
                 return specialDenied;
             if (!ability.BattleUsable)
@@ -283,7 +292,7 @@ namespace Pal3.Battle
                     for (int i = 0; i < _actors.Count; i++)
                     {
                         ActionRun otherRun = _actors[i].Run;
-                        if (otherRun is { Kind: BattleAction.Item, ItemConsumed: false } && otherRun.Ability.Id == ability.Id)
+                        if (otherRun != actor.Run && otherRun is { Kind: BattleAction.Item, ItemConsumed: false } && otherRun.Ability.Id == ability.Id)
                             reserved++;
                     }
                 }
@@ -500,6 +509,7 @@ namespace Pal3.Battle
                 Id = ++_nextAction,
                 CreatedTick = SimulationTick,
                 TimelineOriginTick = SimulationTick,
+                AwaitingBodyIdle = command.Action is not (BattleAction.Defend or BattleAction.Flee) && !ActionBodyIdle(actor),
                 Kind = command.Action,
                 Target = command.Target,
                 Targets = targets,
@@ -529,6 +539,46 @@ namespace Pal3.Battle
                     RememberAiCommand(command);
             }
             MarkStateChanged();
+            return true;
+        }
+
+        // An already active native panel accepts its command during hurt. Its
+        // body/stage entry still waits for the role's task queue to become idle;
+        // the auxiliary casting gauge retains its original independent timing.
+        private bool ResumeHurtSelectedCommand(Actor actor)
+        {
+            ActionRun run = actor.Run;
+            if (run?.AwaitingBodyIdle != true)
+                return true;
+            if (run.EndRequested)
+            {
+                Cancel(actor, "hurt-selected command received an end request");
+                return false;
+            }
+            if (IsBattleInputSuspended)
+                return false;
+            var command = new BattleCommand(actor.Initial.InstanceId, run.Kind, run.Target, run.Ability?.Id ?? 0);
+            string denied = ValidateCommand(command, false, acceptedRun: run, checkAbility: false);
+            // MagicWait substitutes a matching combination before testing Seal.
+            // Keep the original source/target checks before allowing that substitution.
+            if (denied == null && TryReplaceWithCoAttack(actor, run))
+            {
+                run.AwaitingBodyIdle = false;
+                run.TimelineOriginTick = SimulationTick;
+                return true;
+            }
+            if (!ActionBodyIdle(actor))
+                return false;
+            denied ??= ValidateCommand(command, false, acceptedRun: run);
+            if (denied != null)
+            {
+                Cancel(actor, "hurt-selected command became invalid: " + denied);
+                actor.Gauge = actor.CastGauge = 0;
+                actor.Ready = false;
+                return false;
+            }
+            run.AwaitingBodyIdle = false;
+            run.TimelineOriginTick = SimulationTick;
             return true;
         }
 

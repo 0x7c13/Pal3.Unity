@@ -6,8 +6,10 @@
 namespace Pal3.BattleEditor.Tests
 {
     using System;
+    using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Reflection;
     using Battle;
     using NUnit.Framework;
 
@@ -25,7 +27,9 @@ namespace Pal3.BattleEditor.Tests
 
             public int GuardEntry(string actor) => 1;
 
-            public int Hurt(string actor) => 0;
+            public int HurtTicks;
+
+            public int Hurt(string actor) => HurtTicks;
 
             public int SpImpact(string actor) => 0;
 
@@ -352,6 +356,30 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(setup.CreateInstance().Participants[0].MagicSword.Energy, Is.EqualTo(190));
             BattleSession replay = BattleReplay.Play(setup, catalog, session.Inputs, session.Tick, new ReadyRules(), definitions);
             Assert.That(replay.Result.MagicSwords["A"].Energy, Is.EqualTo(200));
+        }
+
+        [TestCase(2224)]
+        [TestCase(2221)]
+        public void HurtSelectedMagicSwordBuildsItsTargetsAtStageEntryAndResolves(int id)
+        {
+            BattleScenario scenario = Scenario(skill: id);
+            scenario.Participants[0].Vitals[0] = 300;
+            BattleAbilityDefinition ability = WeaponSkill(id, id == 2221 ? BattleTargetRange.OwnAll : BattleTargetRange.OpponentAll, revive: id == 2221);
+            BattleSession session = Session(scenario, ability, catalog: new Catalog { HurtTicks = 8 });
+            session.SetAutomatic(BattleSide.Enemy, false);
+            session.Step();
+            object actor = ((IDictionary)typeof(BattleSession).GetField("_byId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session))["A"];
+            typeof(BattleSession).GetMethod("PushBodyBlock", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(session, new[] { actor, (object)false });
+            Assert.That(session.Actors.Single(a => a.Id == "A").Pose, Is.EqualTo(BattlePose.Hurt));
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: id)), Is.True);
+            for (int tick = 0; tick < 7; tick++)
+                session.Step();
+            Assert.That(session.MagicSwords["A"].Energy, Is.EqualTo(200));
+            session.Step();
+            Assert.That(session.Events.Any(e => e.Kind == BattleEventKind.Cancelled && e.Source == "A"), Is.False);
+            Until(session, () => session.Events.Any(e => e.Source == "A" && e.Resource == 0 && e.ActualDelta != 0));
+            Assert.That(session.MagicSwords["A"].Energy, Is.Zero);
+            Assert.That(session.Actors.Single(a => a.Id == (id == 2221 ? "A" : "E")).Hp, id == 2221 ? Is.GreaterThan(300) : Is.LessThan(500));
         }
     }
 }

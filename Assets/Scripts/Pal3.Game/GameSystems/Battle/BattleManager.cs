@@ -35,7 +35,13 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal System.Collections.Generic.Dictionary<string, int> MagicCategories => MenuMemory.MagicCategories;
 
-        internal void ClearMenuMemory() => _progress.ClearMenuMemory();
+        internal BattleHudVitalDisplay VitalDisplay { get; } = new();
+
+        internal void ClearMenuMemory()
+        {
+            _progress.ClearMenuMemory();
+            VitalDisplay.Clear();
+        }
 
         private BattleData _data;
         private BattleAnimationCatalog _animations;
@@ -246,6 +252,7 @@ namespace Pal3.Game.GameSystems.Battle
             InvalidateTitleProgress();
 #endif
             ExitBattle(restoreOverworld: false);
+            VitalDisplay.Clear();
             _data?.Dispose();
             _data = null;
         }

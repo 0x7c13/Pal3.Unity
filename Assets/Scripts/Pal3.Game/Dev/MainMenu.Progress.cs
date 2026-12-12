@@ -17,6 +17,7 @@ namespace Pal3.Game.Dev
     using GameSystems.Inventory;
     using GameSystems.Team;
     using State;
+    using TMPro;
     using UnityEngine;
     using UnityEngine.UI;
 
@@ -114,7 +115,7 @@ namespace Pal3.Game.Dev
             {
                 PlayerActorId actor = team[i];
                 float x = 100 + step * i;
-                _nativeView.Text("Target name", _progress.GetName((int)actor), new Rect(x, 191, step - 10, 27), 19, NativeLight);
+                _nativeView.Text("Target name", _progress.GetName((int)actor), new Rect(x, 191, step - 10, 27), 19, NativeLight).alignment = TextAlignmentOptions.Center;
                 int[] current = _progress.GetCurrentAttributes((int)actor);
                 int[] maximum = _progress.GetMaximumAttributes((int)actor);
                 string portrait = $@"ui\gamemainui\communal\rolehead{NativePortraitIndex(actor)}";
@@ -124,7 +125,7 @@ namespace Pal3.Game.Dev
                 else
                     AddTarget(_progress.GetName((int)actor), actor, bounds, portrait);
                 _nativeView.Text("Target vitals", $"精 {current[0]}/{maximum[0]}\n气 {current[1]}/{maximum[1]}\n神 {current[2]}/{maximum[2]}",
-                    new Rect(x, 320, step - 10, 80), 17, NativeLight);
+                    new Rect(x, 320, step - 10, 80), 17, NativeLight).alignment = TextAlignmentOptions.Center;
             }
             if (range == TargetRangeType.FirstPartyAll)
                 AddTarget("全队", null, new Rect(155, 426, 180, 40), null);

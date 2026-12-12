@@ -160,12 +160,18 @@ namespace Pal3.BattleEditor.Tests
             int enemy = _editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(_editor.Data, id));
             scenario.Participants.Add(_editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
             scenario.Participants.Add(_editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Fire));
+            _canvas = new SelectionCanvas(_editor);
+            StartBattle(scenario);
+        }
+
+        private void StartBattle(BattleScenario scenario)
+        {
             _enemy = scenario.Participants[1].InstanceId;
             _editor.StartBattle(scenario);
             _editor.Preview.Audio.Muted = _editor.Preview.Effects.Muted = true;
-            Vector3 center = _editor.Battle.Actors.Select(actor => BattleAnimationCatalog.UnityPosition(actor.Position)).Aggregate(Vector3.zero, (sum, value) => sum + value) / 3;
+            var actors = _editor.Battle.Actors;
+            Vector3 center = actors.Select(actor => BattleAnimationCatalog.UnityPosition(actor.Position)).Aggregate(Vector3.zero, (sum, value) => sum + value) / actors.Count;
             _editor.Preview.View.SetCamera(center + new Vector3(9, 9, -14), center + Vector3.up, 50);
-            _canvas = new SelectionCanvas(_editor);
             _canvas.Hud.TakeNavigationInput(_editor.Battle);
             Assert.That(_canvas.Hud.Presenter.ChooseAction(BattleAction.Attack), Is.True);
         }
@@ -260,6 +266,93 @@ namespace Pal3.BattleEditor.Tests
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 8, target);
             Assert.That(Commands, Is.EqualTo(1), "One complete tap on the recipient casts once.");
             LogAssert.NoUnexpectedReceived();
+        }
+
+        [TestCase(2, BattleTargetRange.OpponentAll)]
+        [TestCase(2, BattleTargetRange.OpponentSingle)]
+        [TestCase(2, BattleTargetRange.None)]
+        [TestCase(1, BattleTargetRange.None)]
+        public void TouchBlankLeftConfirmsTheHighlightedOpponents(int enemyCount, BattleTargetRange spellRange)
+        {
+            if (enemyCount == 1)
+            {
+                BattleScenario scenario = _editor.CapturedScenario;
+                scenario.Participants.RemoveAt(2);
+                StartBattle(scenario);
+            }
+            BattleHudPresenter presenter = _canvas.Hud.Presenter;
+            bool spell = spellRange != BattleTargetRange.None;
+            if (spell)
+            {
+                presenter.Open(BattleHudPage.Magic);
+                int ability = _editor.Battle.Definitions.Skills.Values.Where(skill => skill.IsMagic &&
+                    skill.Range == spellRange && presenter.Reason(BattleAction.Skill, skill.Id) == null)
+                    .OrderBy(skill => skill.Id).First().Id;
+                Assert.That(presenter.ChooseAbility(ability), Is.True);
+            }
+            if (spell)
+                Assert.That(presenter.Range, Is.EqualTo(spellRange));
+            string selected = presenter.Target;
+            Assert.That(presenter.Targets.Count, Is.EqualTo(enemyCount));
+            string[] affected = presenter.Affected.Select(actor => actor.Id).ToArray();
+            Assert.That(affected, Does.Contain(selected));
+            if (spellRange == BattleTargetRange.OpponentAll)
+                Assert.That(affected, Has.Length.EqualTo(enemyCount));
+
+            _canvas.Touch = true;
+            _canvas.Paint();
+            Vector2 left = EmptyPoint(left: true);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 21, left);
+            _canvas.Paint();
+            Capture(spell ? $"spell-{spellRange}-blank-left" : $"attack-{enemyCount}-blank-left");
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets), "Blank left field must not back out of hostile target selection.");
+            Assert.That(_canvas.Hud.VisiblePointerActors(_editor.Battle), Is.EquivalentTo(affected));
+            Assert.That(Commands, Is.Zero, "A press previews and only the release commits.");
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 21, left);
+            BattleInput command = _editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command);
+            Assert.That(command.Action, Is.EqualTo(spell ? BattleAction.Skill : BattleAction.Attack));
+            Assert.That(command.Target, Is.EqualTo(spellRange == BattleTargetRange.OpponentAll ? null : selected));
+        }
+
+        [Test]
+        public void BlankTouchPreservesBackCancelDragAndMouseBehavior()
+        {
+            _canvas.Touch = true;
+            _canvas.Paint();
+            Vector2 left = EmptyPoint(left: true);
+            Vector2 right = EmptyPoint(left: false);
+            BattleHudPresenter presenter = _canvas.Hud.Presenter;
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 23, left);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerCancel, 23, left);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 24, left);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerMove, 24, right);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 24, right);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 25, right);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 25, right);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(presenter.ChooseAction(BattleAction.Attack), Is.True);
+            _canvas.Touch = false;
+            _canvas.Paint();
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 0, left);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 0, left);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(Commands, Is.Zero);
+        }
+
+        private Vector2 EmptyPoint(bool left)
+        {
+            Rect area = _canvas.Area;
+            Vector2 point = new(area.x + area.width * (left ? .15f : .85f), area.y + area.height * .2f);
+            var actors = _editor.Battle.Actors;
+            Assert.That(_editor.Preview.PickActor(point, area, actors.Select(actor => actor.Id)), Is.Null);
+            foreach (BattleActorSnapshot actor in actors)
+            {
+                if (_editor.Preview.TryActorSelectionPoint(actor.Id, area, out Vector2 center))
+                    Assert.That(Vector2.Distance(center, point), Is.GreaterThan(28));
+            }
+            return point;
         }
 
         private void Capture(string name)

@@ -42,6 +42,8 @@ namespace Pal3.Game.Tests
             var previousSfx = settings.SfxVolume;
             var previousRate = settings.TargetFrameRate;
             var previousResolution = settings.ResolutionScale;
+            var previousUpscaling = settings.Upscaling;
+            var previousUpscalingQuality = settings.UpscalingQuality;
             int[] previousDevices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             try
             {
@@ -56,6 +58,7 @@ namespace Pal3.Game.Tests
                         yield return null;
                         AssertVisibleControlsFit(View(), "Settings");
                         AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout($"Settings {size.x}x{size.y}");
+                        yield return Activate(ButtonFor("操作"), "mouse");
                         Slider speed = View().Selectables.OfType<Slider>().Single(slider => slider.name == "视角转动速度");
                         speed.value = 2;
                         Assert.That(settings.CameraRotationSpeed, Is.EqualTo(2));
@@ -63,52 +66,39 @@ namespace Pal3.Game.Tests
                         Assert.That(settings.CameraRotationSpeed, Is.EqualTo(.5f));
                         Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Single(text => text.name == "Camera speed value").text,
                             Does.Contain("0.50"));
-                        var fill = View().Content.Find("Panel backdrop/Panel fill").GetComponent<Image>();
-                        Assert.That(fill.sprite, Is.SameAs(View().Art.Get(@"ui\flex\Note8.tga")),
-                            "Fill the full panel using its unmodified original center tile.");
-                        Assert.That(fill.color, Is.EqualTo(Color.white));
-                        Assert.That(fill.enabled, Is.True);
-                        Assert.That(fill.rectTransform.offsetMin, Is.EqualTo(new Vector2(18f, 18f)));
-                        Assert.That(fill.rectTransform.offsetMax, Is.EqualTo(new Vector2(-18f, -18f)));
-                        for (int frameIndex = 0; frameIndex < 8; frameIndex++)
-                        {
-                            Image border = View().Content.Find("Panel backdrop/Frame " + frameIndex).GetComponent<Image>();
-                            Assert.That(border.sprite, Is.SameAs(View().Art.Get(@"ui\flex\Note" + frameIndex + ".tga")),
-                                "Frame border part " + frameIndex + " must keep unmodified original alpha.");
-                            Assert.That(border.enabled, Is.True);
-                        }
-
                         yield return CaptureSettingsNativeFrame(size, $"SettingsNative-{size.x}x{size.y}");
-                        yield return Activate(ButtonFor("画面与特效"), "mouse");
+                        yield return Activate(ButtonFor("画面"), "mouse");
+                        Call(menu, "ShowNativeDisplaySettings");
                         AssertVisibleControlsFit(View(), "Display settings");
                         var display = Get<RenderingSettingsManager>().DisplaySettings;
                         int[] allowed = display.AvailableRates.ToArray();
                         Assert.That(allowed[0], Is.EqualTo(-1));
                         Assert.That(allowed, Has.Member(30));
                         Assert.That(allowed, Has.Member(60));
-                        settings.TargetFrameRate = -1;
-                        Call(menu, "ShowNativeDisplaySettings");
-                        Button rate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("帧率上限：", StringComparison.Ordinal));
-                        for (int i = 0; i < allowed.Length; i++)
+                        foreach (int selected in allowed)
                         {
+                            Button rate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("帧率上限：", StringComparison.Ordinal));
                             yield return Activate(rate, "pad");
-                            Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(rate.gameObject),
-                                "Cycling FPS limit must update the button in-place without resetting focus.");
-                            Assert.That(settings.TargetFrameRate, Is.EqualTo(allowed[(i + 1) % allowed.Length]));
+                            string choice = selected < 0 ? "自动（跟随屏幕）" : selected + " 帧";
+                            for (int page = 0; !View().Selectables.OfType<Button>().Any(button => button.name == choice); page++)
+                            {
+                                Assert.That(page, Is.LessThan(10), "A selectable rate must be reachable through the paged choices.");
+                                yield return Activate(ButtonFor("下一页"), "pad");
+                            }
+                            yield return Activate(ButtonFor(choice), "pad");
+                            yield return null;
+                            Assert.That(settings.TargetFrameRate, Is.EqualTo(selected));
                             Assert.That(Application.targetFrameRate, Is.EqualTo(display.Plan.FrameRate));
                             Assert.That(QualitySettings.vSyncCount, Is.EqualTo(display.Plan.VSyncCount));
-                            Assert.That(rate.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo(rate.name));
                         }
-                        Assert.That(settings.TargetFrameRate, Is.EqualTo(-1), "The menu must allow returning to follow-display mode.");
-                        Assert.That(rate.name, Does.Contain("跟随屏幕"));
-
                         yield return CaptureSettingsNativeFrame(size, $"DisplayNative-{size.x}x{size.y}");
-                        Button resolution = ButtonFor("渲染分辨率：" + settings.ResolutionScale.ToString("P0"));
-                        yield return Activate(resolution, "pad");
-                        Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(resolution.gameObject),
-                            "Cycling resolution scale must update the button in-place without resetting focus.");
-                        Assert.That(resolution.name, Is.EqualTo("渲染分辨率：" + settings.ResolutionScale.ToString("P0")));
-                        Assert.That(resolution.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo(resolution.name));
+                        settings.Upscaling = UpscalingMethod.Basic;
+                        settings.UpscalingQuality = UpscalingQuality.Custom;
+                        Call(menu, "ShowNativeDisplaySettings");
+                        Slider resolution = View().Selectables.OfType<Slider>().Single(slider => slider.name == "渲染比例");
+                        resolution.value = .5f;
+                        yield return null;
+                        Assert.That(settings.ResolutionScale, Is.EqualTo(.5f));
                         Assert.That(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.renderScale,
                             Is.EqualTo(settings.ResolutionScale).Within(.001f));
                         var saves = Get<SaveManager>();
@@ -212,6 +202,8 @@ namespace Pal3.Game.Tests
                 settings.SfxVolume = previousSfx;
                 settings.TargetFrameRate = previousRate;
                 settings.ResolutionScale = previousResolution;
+                settings.Upscaling = previousUpscaling;
+                settings.UpscalingQuality = previousUpscalingQuality;
                 menu.HideMenu();
                 foreach (InputDevice device in InputSystem.devices.ToArray())
                     if (!device.native && !previousDevices.Contains(device.deviceId))
@@ -385,45 +377,11 @@ namespace Pal3.Game.Tests
         private static void AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout(string context)
         {
             Canvas.ForceUpdateCanvases();
-            RectTransform content = (RectTransform)View().Content;
-            RectTransform panel = OriginalDocumentsFindPanelRect();
-
-            string[] sliderNames = View().Selectables.OfType<Slider>().Select(slider => slider.name).ToArray();
-            Assert.That(sliderNames, Is.EqualTo(new[] { "视角转动速度" }),
-                context + ": extra settings page must remove duplicated music/sfx sliders and keep only camera speed.");
-            TextMeshProUGUI[] labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>(true);
-            Assert.That(labels.Any(label => label.name is "Music label" or "Sound label"), Is.False,
-                context + ": duplicated music/sfx labels must not exist on extra settings page.");
-
-            TextMeshProUGUI title = labels.Single(label => label.name == "Settings title");
-            Slider speed = View().Selectables.OfType<Slider>().Single(slider => slider.name == "视角转动速度");
-            Rect titleRect = OriginalDocumentsTopDownRect(content, title.rectTransform);
-            Rect speedRect = OriginalDocumentsTopDownRect(content, (RectTransform)speed.transform);
-            float titleToSpeedGap = speedRect.yMin - titleRect.yMax;
-            Assert.That(titleToSpeedGap, Is.InRange(4f, 24f),
-                $"{context}: camera speed must start near top right below title with no vacated gap (actual {titleToSpeedGap:F1}px).");
-
-            Button backButton = ButtonFor("返回");
-            AssertFooterBottomPadding(content, panel, (RectTransform)backButton.transform, context + " Back");
-
-            Rect panelRect = OriginalDocumentsTopDownRect(content, panel);
-            Rect[] rows = new[] { speedRect }
-                .Concat(View().Selectables.OfType<Button>()
-                    .Where(button => button.transform.IsChildOf(content))
-                    .Select(button => OriginalDocumentsTopDownRect(content, (RectTransform)button.transform))
-                    .Where(rect => rect.xMin >= panelRect.xMin &&
-                                   rect.xMax <= panelRect.xMax &&
-                                   rect.yMin >= panelRect.yMin &&
-                                   rect.yMax <= panelRect.yMax))
-                .OrderBy(rect => rect.yMin)
-                .ToArray();
-            Assert.That(rows.Length, Is.EqualTo(8),
-                context + ": extra settings panel should contain camera speed, 6 option buttons, and Back.");
-            for (int i = 1; i < rows.Length; i++)
-            {
-                Assert.That(rows[i].yMin, Is.GreaterThanOrEqualTo(rows[i - 1].yMax),
-                    $"{context}: extra settings rows must not overlap vertically.");
-            }
+            AssertVisibleControlsFit(View(), context);
+            foreach (string category in new[] { "画面", "声音", "操作", "游戏", "数据与存档" })
+                Assert.That(View().Selectables.OfType<Button>().Any(button => button.name == category), Is.True, context);
+            Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Count(label => label.name == "Settings title"), Is.EqualTo(1));
+            Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text.StartsWith("人物配音")), Is.False);
         }
 
         private static IEnumerator CaptureSettingsNativeFrame(Vector2Int size, string name)

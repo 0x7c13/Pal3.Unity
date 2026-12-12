@@ -164,7 +164,7 @@ namespace Pal3.Game.MiniGames
                 _facing = screen.Label("朝向", screen.Board, new Vector2(80, 25), Vector2.zero, 17);
                 _facing.color = Color.green;
                 _selection = screen.Label("", screen.Root, new Vector2(740, 30), new Vector2(0, -164), 17);
-                _hint = screen.Label("", screen.Board, new Vector2(740, 32), new Vector2(0, 140), 16);
+                _hint = screen.Label("", screen.Board, new Vector2(740, 52), new Vector2(0, 136), 16);
                 _propCursor = screen.Label("+", screen.Board, new Vector2(24, 24), Vector2.zero, 24);
                 _propCursor.color = Color.yellow;
                 _propCursor.gameObject.SetActive(false);

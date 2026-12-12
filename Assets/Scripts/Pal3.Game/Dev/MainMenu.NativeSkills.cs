@@ -168,7 +168,7 @@ namespace Pal3.Game.Dev
             DrawNativePicture(view, @"ui\gamemainui\communal\info.tga", infoRect);
             DrawNativePicture(view, @"ui\gamemainui\magic\xs.tga",
                 new Rect(5f, 122f, 248f, 250f),
-                preserveAspect: false);
+                preserveAspect: false, color: new Color(1f, 1f, 1f, 0.18f));
 
             DrawNativePicture(view, @"ui\gamemainui\communal\listframe.tga", new Rect(254f, 121f, 339f, 418f));
             const float tabY = 117f;
@@ -289,10 +289,10 @@ namespace Pal3.Game.Dev
             Rect effectRect = new Rect(infoRect.x + 13f, infoRect.y + 374f, 222f, 34f);
             const int effectFontSize = 14;
 
-            // Keep dynamic skill details readable over the full-strength red diagram without covering the baked right caption (x>=224).
+            // Keep dynamic skill details readable over the red diagram without covering the baked right caption (x>=224).
             DrawNativeSolidBox(view, "SkillDetailTextBackdrop",
                 new Rect(topInnerX, nameY - 3f, topInnerW, costY + costHeight - nameY + 6f),
-                new Color32(10, 14, 34, 150));
+                new Color32(10, 14, 34, 224));
 #endif
 #if PAL3
             Rect nameRect = new Rect(56f, 130f, 100f, 32f);

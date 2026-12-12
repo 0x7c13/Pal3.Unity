@@ -8,7 +8,6 @@ namespace Pal3.Game.GameSystems.Dialogue
     using TMPro;
     using UI;
     using UnityEngine;
-    using UnityEngine.UI;
 
     public sealed partial class DialogueManager
     {
@@ -20,9 +19,9 @@ namespace Pal3.Game.GameSystems.Dialogue
         private const float StandardOuterPadding = 60f;
         private const float InnerTextPaddingEm = 0.8f;
         private const float PortraitTextGutterEm = 1f;
-        private const float MaxPortraitHeightEm = 9.5f;
-        private const float MinSidePortraitHeightEm = 6f;
-        private const float MaxStackedPortraitHeightEm = 6f;
+        private const float MaxPortraitCanvasWidthEm = 8.7f;
+        private const float MinSidePortraitCanvasWidthEm = 5.5f;
+        private const float MaxStackedPortraitCanvasWidthEm = 5.5f;
         private const float MinTextColumnWidthEm = 16f;
 
         private DialogueSkin _dialogueSkin;
@@ -106,31 +105,26 @@ namespace Pal3.Game.GameSystems.Dialogue
             float bottom = safeBottom + Mathf.Lerp(32f, 40f, fontScale) + (timed ? timerHeight + 8f : 0f);
             float groupWidth = Mathf.Max(0f, availableWidth - outer * 2f);
 
-            Image portrait = _layoutText == _dialogueTextLeft ? _avatarImageLeft : _avatarImageRight;
-            float ratio = portrait.sprite != null && portrait.sprite.rect.height > 0f ?
-                portrait.sprite.rect.width / portrait.sprite.rect.height : 0.8f;
-            float maxPortraitHeight = Mathf.Min(fontSize * MaxPortraitHeightEm, content.height);
-            float minSidePortraitHeight = fontSize * MinSidePortraitHeightEm;
-            float maxSidePortraitWidth = groupWidth - inner - gutter - fontSize * MinTextColumnWidthEm;
-            float sidePortraitHeight = maxSidePortraitWidth > 0f && ratio > 0f ?
-                Mathf.Min(maxPortraitHeight, maxSidePortraitWidth / ratio) : 0f;
-            bool stacked = maxSidePortraitWidth <= 0f || sidePortraitHeight < minSidePortraitHeight;
+            Sprite portrait = (_layoutText == _dialogueTextLeft ? _avatarImageLeft : _avatarImageRight).sprite;
+            Texture2D sourceTexture = portrait != null ? portrait.texture : null;
+            bool stacked = false;
+            Vector2 portraitSize = Vector2.zero;
+            if (sourceTexture != null)
+            {
+                float maxSideWidth = groupWidth - inner - gutter - fontSize * MinTextColumnWidthEm;
+                float sideWidth = Mathf.Clamp(maxSideWidth, 0f, fontSize * MaxPortraitCanvasWidthEm);
+                stacked = sideWidth < fontSize * MinSidePortraitCanvasWidthEm;
+                float canvasWidth = stacked ?
+                    Mathf.Min(groupWidth, fontSize * MaxStackedPortraitCanvasWidthEm) : sideWidth;
 
-            float portraitHeight;
-            if (stacked)
-            {
-                float maxStackedHeight = Mathf.Min(fontSize * MaxStackedPortraitHeightEm, content.height);
-                portraitHeight = groupWidth > 0f && ratio > 0f ?
-                    Mathf.Min(maxStackedHeight, groupWidth / ratio) : 0f;
-            }
-            else
-            {
-                portraitHeight = sidePortraitHeight;
+                // Portraits are trimmed to their visible bounds. Scale from the original
+                // texture width so hair, headwear and transparent padding do not set the zoom.
+                float scale = Mathf.Min(canvasWidth / sourceTexture.width, content.height / portrait.rect.height);
+                portraitSize = portrait.rect.size * scale;
             }
 
-            float portraitWidth = portraitHeight * ratio;
             float textSide = outer + inner;
-            float portraitSpace = outer + portraitWidth + gutter;
+            float portraitSpace = outer + portraitSize.x + gutter;
             float left = safeLeft + (_layoutText == _dialogueTextLeft && !stacked ? portraitSpace : textSide);
             float right = safeRight + (_layoutText == _dialogueTextRight && !stacked ? portraitSpace : textSide);
 
@@ -171,11 +165,10 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
 
             float portraitBottom = stacked ? textTop + 16f : safeBottom;
-            if (stacked)
+            if (stacked && portraitSize.y > 0f)
             {
                 float availableStackedHeight = Mathf.Max(0f, size.y - safeTop - portraitBottom);
-                portraitHeight = Mathf.Min(portraitHeight, availableStackedHeight);
-                portraitWidth = portraitHeight * ratio;
+                portraitSize *= Mathf.Min(1f, availableStackedHeight / portraitSize.y);
             }
 
             RectTransform avatarLeft = _avatarImageLeft.rectTransform;
@@ -183,13 +176,13 @@ namespace Pal3.Game.GameSystems.Dialogue
             // This image is mirrored by the prefab.
             avatarLeft.pivot = Vector2.right;
             avatarLeft.anchoredPosition = new Vector2(safeLeft + outer, portraitBottom);
-            avatarLeft.sizeDelta = new Vector2(portraitWidth, portraitHeight);
+            avatarLeft.sizeDelta = portraitSize;
 
             RectTransform avatarRight = _avatarImageRight.rectTransform;
             avatarRight.anchorMin = avatarRight.anchorMax = Vector2.right;
             avatarRight.pivot = Vector2.right;
             avatarRight.anchoredPosition = new Vector2(-safeRight - outer, portraitBottom);
-            avatarRight.sizeDelta = avatarLeft.sizeDelta;
+            avatarRight.sizeDelta = portraitSize;
             ApplyDialogueText(_layoutText, formattedText, _visibleCharacterCount);
         }
     }

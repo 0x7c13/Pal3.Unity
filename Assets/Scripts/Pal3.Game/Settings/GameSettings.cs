@@ -89,8 +89,6 @@ namespace Pal3.Game.Settings
         {
             DebugLogConsole.AddCommand<int>("Settings.VSyncCount",
                 "设置垂直同步设定（0：关闭，1：开启，2: 开启（每2帧刷新）)", _ => VSyncCount = _);
-            DebugLogConsole.AddCommand<int>("Settings.AntiAliasing",
-                "设置抗锯齿设定（0：关闭，2：2倍抗锯齿，4：4倍抗锯齿，8：8倍抗锯齿)", _ => AntiAliasing = _);
             DebugLogConsole.AddCommand<int>("Settings.TargetFrameRate",
                 "设置帧率上限（-1：跟随屏幕，正数：帧/秒；按当前设备能力适配）", _ => TargetFrameRate = _);
             DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
@@ -104,7 +102,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<bool>("Settings.IsDebugInfoEnabled",
                 "设置调试信息显示设定（true：开启，false：关闭）", _ => IsDebugInfoEnabled = _);
             DebugLogConsole.AddCommand<bool>("Settings.IsTurnBasedCombatEnabled",
-                "设置回合制战斗开启关闭设定（true：开启，false：关闭）", _ => IsTurnBasedCombatEnabled = _);
+                "设置战斗开关（true：开启，false：自动胜利并跳过战斗）", _ => IsTurnBasedCombatEnabled = _);
             DebugLogConsole.AddCommand<string>("Settings.GameDataFolderPath",
                 "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = NormalizeDirectoryPath(_));
             DebugLogConsole.AddCommand<string>("Settings.PreferredGameDataFolderPath",
@@ -216,6 +214,7 @@ namespace Pal3.Game.Settings
 
         public void InitOrLoadSettings()
         {
+            LoadUpscalingPreferences();
             if (SettingsStore.TryGet(nameof(Language), out Language language))
             {
                 Language = language;
@@ -243,8 +242,8 @@ namespace Pal3.Game.Settings
             }
             else
             {
-                // 2x MSAA by default on desktop devices
-                AntiAliasing = UnityEngineUtility.IsDesktopDevice() ? 2 : 0;
+                // Retain the legacy key for compatibility; runtime MSAA is disabled.
+                AntiAliasing = 0;
             }
 
             TargetFrameRate = SettingsStore.TryGet(nameof(TargetFrameRate), out int targetFrameRate) && targetFrameRate > 0
@@ -300,7 +299,7 @@ namespace Pal3.Game.Settings
             ToonShadowStrength = LoadVisualStrength(nameof(ToonShadowStrength), 0.95f, 1.0f);
             ToonBakedShadowStrength = LoadVisualStrength(nameof(ToonBakedShadowStrength), 0.65f, 1.0f);
 
-            SettingsStore.DeleteKey(nameof(IsVoiceOverEnabled));
+            IsVoiceOverEnabled = SettingsStore.TryGet(nameof(IsVoiceOverEnabled), out bool voiceOver) && voiceOver;
             IsDebugInfoDetailed = SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) && detailed;
 
             IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;

@@ -53,10 +53,12 @@ namespace Pal3.ResourceBrowser
 
         private Pal3.Game.Rendering.Toon.ToonLightingProfile _toonLightingProfile = Pal3.Game.Rendering.Toon.ToonLightingProfile.Default;
         private Pal3.Game.Settings.GameSettings _runtimeSettings;
+        private Pal3.Game.Settings.UpscalingController _runtimeUpscaling;
 
         public void ApplyRuntimeSettings(Pal3.Game.Settings.GameSettings settings)
         {
             _runtimeSettings = settings;
+            _runtimeUpscaling = Engine.Services.ServiceLocator.GetExisting<Pal3.Game.Settings.RenderingSettingsManager>()?.Upscaling;
             if (_toonKey == null)
                 return;
             Pal3.Game.Rendering.Toon.ToonCameraLighting.AttachPreview(_camera, _toonLightingProfile, settings);
@@ -953,6 +955,7 @@ namespace Pal3.ResourceBrowser
             // Projection belongs to the presented image; the history viewport
             // only packs that image into its fixed native render texture.
             ConfigureCamera(width, height, FrameEffect?.Viewport ?? new Rect(0, 0, 1, 1));
+            _runtimeUpscaling?.PrepareRuntimeCamera(_camera);
             bool worldFog = RenderSettings.fog;
             try
             {
@@ -1005,7 +1008,7 @@ namespace Pal3.ResourceBrowser
 
         private void EnsureTarget(int width, int height)
         {
-            int samples = _runtimeSettings?.AntiAliasing is 2 or 4 or 8 ? _runtimeSettings.AntiAliasing : 1;
+            int samples = 1;
             var descriptor = new RenderTextureDescriptor(width, height, RenderTextureFormat.Default, 24) { msaaSamples = samples };
             samples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
             if (_target != null && _target.width == width && _target.height == height && _target.antiAliasing == samples)
@@ -1027,6 +1030,7 @@ namespace Pal3.ResourceBrowser
             }
 
             _disposed = true;
+            _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
             if (Root != null)
             {
                 DisposeEffects(Root);

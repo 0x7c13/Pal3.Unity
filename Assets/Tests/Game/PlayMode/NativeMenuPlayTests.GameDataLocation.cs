@@ -71,12 +71,14 @@ namespace Pal3.Game.Tests
                 yield return null;
                 AssertVisibleControlsFit(View(), "Settings");
                 AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout("GameData Settings 1280x720");
-                Button dataEntry = ButtonFor("游戏数据目录");
-                Assert.That(dataEntry, Is.Not.Null);
+                yield return Activate(ButtonFor("游戏"), "mouse");
                 Assert.That(
-                    View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("数据版本：", StringComparison.Ordinal)),
+                    View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("原版数据文字版本：", StringComparison.Ordinal)),
                     Is.True,
                     "Data language version button must be visible on all platforms.");
+                yield return Activate(ButtonFor("数据与存档"), "mouse");
+                Button dataEntry = ButtonFor("游戏资源：管理资源目录");
+                Assert.That(dataEntry, Is.Not.Null);
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-SettingsEntry-1280x720");
                 yield return CaptureSettingsNativeFrame(captureSize, "F10-Settings-no-audio-1280x720");
 
@@ -127,10 +129,12 @@ namespace Pal3.Game.Tests
                 AssertVisibleControlsFit(View(), "GameDataLocation");
                 RectTransform gameDataContent = (RectTransform)View().Content;
                 RectTransform gameDataPanel = OriginalDocumentsFindPanelRect();
-                Button gameDataBack = ButtonFor("返回");
+                Button gameDataBack = ButtonFor("关闭选项");
                 Button gameDataReset = View().Selectables.OfType<Button>()
                     .Single(b => b.name is "恢复默认" or "恢复内置数据");
-                AssertFooterBottomPadding(gameDataContent, gameDataPanel, (RectTransform)gameDataBack.transform, "GameData Back");
+                Rect closeRect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataBack.transform);
+                Assert.That(closeRect.yMin, Is.EqualTo(52).Within(1));
+                Assert.That(closeRect.xMax, Is.EqualTo(748).Within(1));
                 AssertFooterBottomPadding(gameDataContent, gameDataPanel, (RectTransform)gameDataReset.transform, "GameData Reset");
                 NativeMenuLoadingIndicator gameDataIndicator = OriginalDocumentsFindLoadingIndicator();
                 AssertLoadingIndicatorHasNoEnclosingFrame(gameDataIndicator, "GameData page");
@@ -139,7 +143,7 @@ namespace Pal3.Game.Tests
                     (RectTransform)View().Content.GetComponentsInChildren<ScrollRect>(true).Single().transform);
                 Rect gameDataLoadingRect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataIndicator.transform);
                 Rect gameDataRow1Rect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)ButtonFor("文件 App").transform);
-                Rect gameDataRow2Rect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataBack.transform);
+                Rect gameDataRow2Rect = OriginalDocumentsTopDownRect(gameDataContent, (RectTransform)gameDataReset.transform);
                 Assert.That(gameDataLoadingRect.yMin, Is.GreaterThanOrEqualTo(gameDataBodyRect.yMax),
                     "GameData loading indicator must not overlap body scroll rect.");
                 Assert.That(gameDataRow1Rect.yMin, Is.GreaterThanOrEqualTo(gameDataLoadingRect.yMax),
@@ -174,13 +178,13 @@ namespace Pal3.Game.Tests
                     "GameData loading status must describe import and validation.");
                 AssertLoadingIndicatorHasNoEnclosingFrame(activeLoadingIndicator, "GameData loading");
                 yield return OriginalDocumentsAssertSpinnerMovesWhilePaused(activeLoadingIndicator, "GameData loading");
-                Assert.That(ButtonFor("返回").IsInteractable(), Is.True,
+                Assert.That(ButtonFor("关闭选项").IsInteractable(), Is.True,
                     "Cancel/Back button must stay interactable while loading.");
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-GameDataLoading-1280x720");
                 yield return CaptureSettingsNativeFrame(captureSize, "F10-GameData-loading-1280x720");
 
                 // Cancel while worker is still blocked.
-                yield return Activate(ButtonFor("返回"), "touch");
+                yield return Activate(ButtonFor("关闭选项"), "touch");
                 Assert.That(View().Title, Is.EqualTo("游戏设置"));
                 releaseWorker.Set();
                 yield return Wait(() => activeRequest.Disposals == 1, "cancelled native request releases after worker exits");
@@ -288,7 +292,7 @@ namespace Pal3.Game.Tests
 
                 Pal3.Instance.StartCoroutine((IEnumerator)Call(menu, "ProcessPickedGameDataFolder", "content://com.android.externalstorage/tree/primary%3APAL3"));
                 yield return Wait(() => safEntered.IsSet, "SAF copy seam entered background worker");
-                yield return Activate(ButtonFor("返回"), "touch");
+                yield return Activate(ButtonFor("关闭选项"), "touch");
                 yield return Wait(() => safCancelled, "SAF worker observed cancellation");
                 Assert.That(settings.PreferredGameDataFolderPath, Is.Empty);
                 AssertQaAudioMuted();
@@ -499,7 +503,7 @@ namespace Pal3.Game.Tests
                 // removing only the locator leaves the old game alive and
                 // prevents the new scene's game from initializing.
                 foreach (Pal3 runningGame in UnityEngine.Object.FindObjectsByType<Pal3>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None))
+                    FindObjectsInactive.Include))
                 {
                     UnityEngine.Object.Destroy(runningGame.gameObject);
                 }

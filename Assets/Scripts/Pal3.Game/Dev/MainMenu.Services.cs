@@ -70,6 +70,13 @@ namespace Pal3.Game.Dev
             {
                 ResetNativeTradeScrollState();
                 _nativeServicePage = page;
+                // Own music for the whole service, not individual buy/sell/checkout pages.
+                if (page is NativeMenuPage.Trade or NativeMenuPage.Pawnshop)
+                {
+                    IDisposable music = TryGetNativeService<Audio.AudioManager>()?.BeginTradeMusic();
+                    if (music != null)
+                        _serviceClosed += music.Dispose;
+                }
                 render();
                 // Gameplay interaction and UI submit share the gamepad confirm button.
                 GameObject selection = _eventSystem.currentSelectedGameObject;
@@ -133,6 +140,7 @@ namespace Pal3.Game.Dev
 
         internal WaitUntilCanceled CloseServiceMenu(bool keepWaiting = false, bool resume = true)
         {
+            CancelNativeMedicinePresentation();
             WaitUntilCanceled waiter = _serviceWaiter;
             if (waiter == null)
                 return null;
@@ -141,6 +149,8 @@ namespace Pal3.Game.Dev
             CancelNativeGallerySession();
             ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
+            _settingsSaveBrowser = false;
+            _settingsReadReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;
             _saveManager.NativeSaveShortcutEnabled = false;
@@ -223,6 +233,7 @@ namespace Pal3.Game.Dev
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            CancelNativeMedicinePresentation();
 #if PAL3A
             _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
             CancelNativePaperweightMenuSelection();

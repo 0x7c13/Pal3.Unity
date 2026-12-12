@@ -23,8 +23,11 @@ namespace Pal3.BattleEditor
                 Vector2 point = origin + BattleHudLayout.FormationPosition(slot);
                 Rect drop = new(point.x, point.y, 40, 38);
                 RegisterControl("slot:" + (int)slot, drop);
-                if (_presenter.CapturedPointerId.HasValue && _presenter.FormationActor != null && drop.Contains(_pointer))
-                    BattleGui.Fill(drop, new Color(1, 1, 0, .2f));
+            }
+            if (FormationDragActive && FormationDropControl() is { } destination)
+            {
+                BattleSlot slot = (BattleSlot)int.Parse(destination[5..]);
+                BattleGui.Fill(new Rect(origin + BattleHudLayout.FormationPosition(slot), new Vector2(40, 38)), new Color(1, 1, 0, .2f));
             }
             foreach (BattleActorSnapshot actor in _battle.Actors.Where(actor => actor.Side == BattleSide.Ally))
             {
@@ -33,6 +36,8 @@ namespace Pal3.BattleEditor
                 RegisterControl("actor:" + actor.Id, rect);
                 int identity = BattleData.PlayerIdentity(actor.ActorId);
                 bool enabled = _battle.CanSwapFormation(actor.Id, actor.Slot) == null;
+                if (FormationDragActive && actor.Id == _formationDragActor)
+                    continue;
                 if (identity is >= 0 and < 5)
                 {
                     Color saved = GUI.color;
@@ -56,6 +61,21 @@ namespace Pal3.BattleEditor
                 GUI.color = saved;
             }
             TextButton(new Rect(80, 460, 100, 20), "确认阵型", controlId: "end");
+            if (FormationDragActive)
+            {
+                BattleActorSnapshot moving = _battle.Actors.First(actor => actor.Id == _formationDragActor);
+                int identity = BattleData.PlayerIdentity(moving.ActorId);
+                Rect dragged = new((_formationDragPosition - _pageOffset) / _pageScale, _formationDragSize / _pageScale);
+                Vector2 center = dragged.center;
+                dragged.size *= 1.4f;
+                dragged.center = center;
+                if (identity is >= 0 and < 5)
+                {
+                    Texture2D texture = SpriteTexture(_layout.FormationFace(identity, false));
+                    if (texture != null)
+                        GUI.DrawTextureWithTexCoords(dragged, texture, BattleHudCanvas.SpriteUv(texture, new Vector2(40, 38)), true);
+                }
+            }
         }
 
         private static readonly Rect AiPanelBounds = new(24, 316, 158, 158);

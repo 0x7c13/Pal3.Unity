@@ -299,11 +299,11 @@ namespace Pal3.Game.UI.NativeMenus
                 }
                 TextMeshProUGUI text = Text("Label", label, textBounds, fontSize, textColor, rect);
                 text.alignment = TextAlignmentOptions.Midline;
-                text.overflowMode = TextOverflowModes.Truncate;
-                if (resolved.height <= 30f)
-                {
-                    text.textWrappingMode = TextWrappingModes.NoWrap;
-                }
+                text.textWrappingMode = TextWrappingModes.NoWrap;
+                text.overflowMode = TextOverflowModes.Ellipsis;
+                text.enableAutoSizing = true;
+                text.fontSizeMin = Mathf.Min(fontSize, 14f);
+                text.fontSizeMax = fontSize;
             }
 
             if (clicked != null)

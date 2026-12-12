@@ -165,30 +165,28 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
-        public string FocusedId
+        public string FocusedId => ResolveFocusedId(FocusItems());
+
+        private string ResolveFocusedId(IReadOnlyList<BattleHudFocus> items)
         {
-            get
+            if (_focusId != null)
             {
-                IReadOnlyList<BattleHudFocus> items = FocusItems();
-                if (_focusId != null)
-                {
-                    for (int i = 0; i < items.Count; i++)
-                        if (string.Equals(items[i].Id, _focusId, StringComparison.Ordinal))
-                            return _focusId;
-                }
-                string first = null;
                 for (int i = 0; i < items.Count; i++)
-                {
-                    if (items[i].Enabled)
-                    {
-                        first = items[i].Id;
-                        break;
-                    }
-                }
-                if (first?.StartsWith("category:", StringComparison.Ordinal) == true)
-                    return Category >= 0 && Category < CategoryControlIds.Length ? CategoryControlIds[Category] : "category:" + Category;
-                return first;
+                    if (string.Equals(items[i].Id, _focusId, StringComparison.Ordinal))
+                        return _focusId;
             }
+            string first = null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].Enabled)
+                {
+                    first = items[i].Id;
+                    break;
+                }
+            }
+            if (first?.StartsWith("category:", StringComparison.Ordinal) == true)
+                return Category >= 0 && Category < CategoryControlIds.Length ? CategoryControlIds[Category] : "category:" + Category;
+            return first;
         }
 
         public int? CapturedPointerId => _pointerId;
@@ -202,11 +200,28 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
+        public (IReadOnlyList<BattleHudFocus> Focus, string FocusedId, IReadOnlyList<BattleHudAbility> Abilities) CaptureMenuView()
+        {
+            if (_session == null || Controller == null)
+                return (Array.Empty<BattleHudFocus>(), null, Array.Empty<BattleHudAbility>());
+
+            BattleHudStateStamp stamp = _session.CaptureHudStateStamp();
+            IReadOnlyList<BattleHudFocus> focus = GetFocusItems(stamp);
+            IReadOnlyList<BattleHudAbility> abilities = Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items
+                ? GetAbilities(stamp)
+                : Array.Empty<BattleHudAbility>();
+            return (focus, ResolveFocusedId(focus), abilities);
+        }
+
         public IReadOnlyList<BattleHudFocus> FocusItems()
         {
             if (_session == null || Controller == null)
                 return Array.Empty<BattleHudFocus>();
-            BattleHudStateStamp stamp = _session.CaptureHudStateStamp();
+            return GetFocusItems(_session.CaptureHudStateStamp());
+        }
+
+        private IReadOnlyList<BattleHudFocus> GetFocusItems(BattleHudStateStamp stamp)
+        {
             var key = new FocusCacheKey(_session, stamp, Controller, Page, Category, _blockedMagicCategory,
                 FormationActor, _allowToolAiEditing, _allowRepeatControl, _action, _ability);
             if (_focusCacheValid && _focusCacheKey.Equals(key))

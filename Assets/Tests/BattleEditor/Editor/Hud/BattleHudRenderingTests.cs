@@ -21,7 +21,7 @@ namespace Pal3.BattleEditor.Tests
 
     [Category("LocalGameData")]
     [Category("OffscreenGraphics")]
-    public sealed class BattleHudRenderingTests
+    public sealed partial class BattleHudRenderingTests
     {
         private sealed class Canvas : IDisposable
         {
@@ -40,6 +40,7 @@ namespace Pal3.BattleEditor.Tests
             public int Repaints;
             public bool BottomVisible, Restored;
             public bool PixelOracle;
+            public Action PaintOverlay;
             public Rect Clip;
             public string SelectedActor;
 
@@ -161,7 +162,10 @@ namespace Pal3.BattleEditor.Tests
                     BottomVisible = Clip.Contains(new Vector2(viewport.CanvasSize.x - 5, viewport.CanvasSize.y - 5));
                 }
                 if (Event.current.type == EventType.Repaint)
+                {
+                    PaintOverlay?.Invoke();
                     Repaints++;
+                }
             }
         }
 

@@ -87,8 +87,9 @@ namespace Pal3.Game.MiniGames
                     new Vector2(168, 32), new Vector2(-16, 126), 16);
                 _cost.name = "Native fly cost";
                 _cost.alignment = TextAlignmentOptions.TopLeft;
-                _cost.margin = new Vector4(8, 8, 8, 8);
-                _cost.overflowMode = TextOverflowModes.Overflow;
+                _cost.margin = new Vector4(8, 4, 8, 4);
+                _cost.textWrappingMode = TextWrappingModes.NoWrap;
+                _cost.overflowMode = TextOverflowModes.Truncate;
                 _resultLayer = MiniGameScreen.Rect("Native fly result layer", screen.Root,
                     new Vector2(800, 600), Vector2.zero);
                 var targetRect = MiniGameScreen.Rect("确认结果", _resultLayer, new Vector2(800, 600), Vector2.zero);

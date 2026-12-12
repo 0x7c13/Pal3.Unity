@@ -994,8 +994,18 @@ namespace Pal3.Game.Scene
                 ActorMovementMaxYDifferentialCrossPlatform,
                 GetAllActiveActorBlockingTilePositions,
                 _parent);
+            if (actor.Info.Type == ActorType.MainActor &&
+                ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actor.Id))
+            {
+                actorGameEntity.GetComponent<ActorController>().BindScale(_sceneStateManager.GetMainActorScale(actor.Id));
+            }
             _actorEntities[actor.Id] = actorGameEntity;
             actorGameEntity.GetComponent<ActorActionController>().GetSceneActors = () => _actorEntities.Values;
+#if PAL3
+            if (ScnFile.SceneInfo.CityName.Equals("m26", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(actor.Name, out int starName) && starName is >= 415 and <= 424)
+                actorGameEntity.AddComponent<StarForestController>().Init(this, actor, starName - 415);
+#endif
         }
 
         /// <summary>

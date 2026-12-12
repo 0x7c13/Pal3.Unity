@@ -41,13 +41,18 @@ namespace Pal3.Game.Dev
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true,
-            bool darkBackdrop = true, bool preserveTradeScroll = false)
+            bool darkBackdrop = true, bool preserveTradeScroll = false, bool opaqueBackdrop = false)
         {
+            CancelNativeMedicinePresentation();
             if (!preserveTradeScroll)
             {
                 ResetNativeTradeScrollState();
             }
 
+            if (page is not (NativeMenuPage.Settings or NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.Dialog))
+            {
+                _settingsSaveBrowser = false;
+            }
             _nativeFrameRateButton = null;
             _nativeVSyncButton = null;
 #if PAL3A
@@ -71,7 +76,7 @@ namespace Pal3.Game.Dev
                 _saveManager.NativeSaveShortcutEnabled = false;
             _nativePage = page;
             _pageBack = back;
-            _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView, darkBackdrop: darkBackdrop);
+            _nativeView.Begin(title, back, opaqueBackdrop: _isInInitView || opaqueBackdrop, darkBackdrop: darkBackdrop);
             _nativeView.TabRequested = null;
             _nativeView.ActorRequested = null;
             if (navigation)

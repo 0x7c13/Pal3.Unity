@@ -413,40 +413,47 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
-            int weapon = Get<GameResourceProvider>().GetGameItemInfos().Values
-                .Where(item => item.Type == ItemType.Weapon)
+#if PAL3
+            const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
+            const ItemType equipmentType = ItemType.Cloth;
+#elif PAL3A
+            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
+            const ItemType equipmentType = ItemType.Weapon;
+#endif
+            int equipment = Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == equipmentType)
                 .Select(item => (int)item.Id).First(id =>
                 {
                     inventory.TryAdd(id, 3);
-                    return progress.CanEquip(0, EquipmentSlot.Weapon, id);
+                    return progress.CanEquip(0, equipmentSlot, id);
                 });
             foreach (string input in new[] { "mouse", "touch", "pad" })
             {
                 menu.HideMenu();
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
-                Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, 0), Is.True);
-                int quantity = inventory.GetQuantity(weapon);
+                Assert.That(progress.TryEquip(0, equipmentSlot, 0), Is.True);
+                int quantity = inventory.GetQuantity(equipment);
                 menu.ShowMenu();
-                menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, selected: weapon);
+                menu.ShowNativeEquipment((PlayerActorId)0, equipmentSlot, selected: equipment);
                 yield return null;
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero, "Preview is read-only");
-                Button row = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "EquipRow " + weapon);
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Preview is read-only");
+                Button row = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "EquipRow " + equipment);
                 yield return Activate(row, input);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero, "Selecting a row must not equip");
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Selecting a row must not equip");
                 Button equipAction = EquipmentActionButton("装备");
                 Assert.That(equipAction.interactable, Is.True,
                     $"Selected candidate must enable the equipment action: input={input}, focus={EventSystem.current.currentSelectedGameObject?.name}, detail={NativeLabel("EquipDetailName")}, badge={NativeLabel("EquipDetailBadge")}");
-                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(Get<GameResourceProvider>().GetGameItemInfos()[weapon].Name));
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(Get<GameResourceProvider>().GetGameItemInfos()[equipment].Name));
                 yield return Activate(equipAction, input);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon), input);
-                Assert.That(inventory.GetQuantity(weapon), Is.EqualTo(quantity - 1));
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment), input);
+                Assert.That(inventory.GetQuantity(equipment), Is.EqualTo(quantity - 1));
                 yield return Activate(ButtonFor("卸下"), input);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero, input);
-                Assert.That(inventory.GetQuantity(weapon), Is.EqualTo(quantity));
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, input);
+                Assert.That(inventory.GetQuantity(equipment), Is.EqualTo(quantity));
             }
-            menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, selected: weapon);
+            menu.ShowNativeEquipment((PlayerActorId)0, equipmentSlot, selected: equipment);
             yield return null;
-            Button doubleClickRow = NamedRow("EquipRow " + weapon);
+            Button doubleClickRow = NamedRow("EquipRow " + equipment);
             var touch = Touchscreen.current ?? InputSystem.AddDevice<Touchscreen>();
             var mouse = Mouse.current ?? InputSystem.AddDevice<Mouse>();
             ExecuteEvents.Execute(doubleClickRow.gameObject, new ExtendedPointerEventData(EventSystem.current)
@@ -456,7 +463,7 @@ namespace Pal3.Game.Tests
                 button = PointerEventData.InputButton.Left,
                 clickCount = 2,
             }, ExecuteEvents.pointerClickHandler);
-            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero);
+            Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero);
             ExecuteEvents.Execute(doubleClickRow.gameObject, new ExtendedPointerEventData(EventSystem.current)
             {
                 device = mouse,
@@ -464,8 +471,8 @@ namespace Pal3.Game.Tests
                 button = PointerEventData.InputButton.Left,
                 clickCount = 2,
             }, ExecuteEvents.pointerClickHandler);
-            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
-            Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, 0), Is.True);
+            Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment));
+            Assert.That(progress.TryEquip(0, equipmentSlot, 0), Is.True);
             menu.HideMenu();
         }
 
@@ -476,16 +483,23 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
+#if PAL3
+            const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
+            const ItemType equipmentType = ItemType.Cloth;
+#elif PAL3A
+            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
+            const ItemType equipmentType = ItemType.Weapon;
+#endif
             var resources = Get<GameResourceProvider>();
             PlayerActorId actor = (PlayerActorId)0;
             int[] medicines = resources.GetGameItemInfos().Values
                 .Where(item => item.Type == ItemType.Healing && item.TargetRangeType == TargetRangeType.FirstPartySingle)
                 .Select(item => (int)item.Id).Where(id => progress.TryGetFieldItem(id, out _)).Take(2).ToArray();
-            int[] weapons = resources.GetGameItemInfos().Values.Where(item => item.Type == ItemType.Weapon)
-                .Select(item => (int)item.Id).Where(id => progress.CanEquip(0, EquipmentSlot.Weapon, id)).Take(2).ToArray();
+            int[] equipmentCandidates = resources.GetGameItemInfos().Values.Where(item => item.Type == equipmentType)
+                .Select(item => (int)item.Id).Where(id => progress.CanEquip(0, equipmentSlot, id)).Take(2).ToArray();
             Assert.That(medicines.Length, Is.EqualTo(2));
-            Assert.That(weapons.Length, Is.EqualTo(2));
-            foreach (int id in medicines.Concat(weapons))
+            Assert.That(equipmentCandidates.Length, Is.EqualTo(2));
+            foreach (int id in medicines.Concat(equipmentCandidates))
                 Assert.That(inventory.TryAdd(id, 3), Is.True);
 
             int fieldSkill = -1;
@@ -520,22 +534,22 @@ namespace Pal3.Game.Tests
                 SubmitEntry(ButtonFor("使用"), pointer);
                 Assert.That(View().Title, Is.EqualTo(resources.GetGameItemInfos()[medicine].Name));
 
-                Assert.That(progress.TryEquip(0, EquipmentSlot.Weapon, 0), Is.True);
-                menu.ShowNativeEquipment(actor, EquipmentSlot.Weapon, selected: weapons[0]);
+                Assert.That(progress.TryEquip(0, equipmentSlot, 0), Is.True);
+                menu.ShowNativeEquipment(actor, equipmentSlot, selected: equipmentCandidates[0]);
                 yield return null;
-                int weapon = weapons[pointer ? 0 : 1];
+                int equipment = equipmentCandidates[pointer ? 0 : 1];
                 if (pointer)
-                    SubmitEntry(NamedRow("EquipRow " + weapon), pointer: true);
-                Button previewWeapon = NamedRow("EquipRow " + weapons[1]);
-                PreviewEntry(previewWeapon, pointer);
-                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(resources.GetGameItemInfos()[weapons[1]].Name));
+                    SubmitEntry(NamedRow("EquipRow " + equipment), pointer: true);
+                Button previewEquipment = NamedRow("EquipRow " + equipmentCandidates[1]);
+                PreviewEntry(previewEquipment, pointer);
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(resources.GetGameItemInfos()[equipmentCandidates[1]].Name));
                 if (pointer)
-                    EndRowHover(previewWeapon);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.Zero, "Browsing must not equip items");
+                    EndRowHover(previewEquipment);
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, "Browsing must not equip items");
                 SubmitEntry(ButtonFor("装备"), pointer);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
-                int candidate = weapons[pointer ? 1 : 0];
-                menu.ShowNativeEquipment(actor, EquipmentSlot.Weapon, selected: candidate);
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment));
+                int candidate = equipmentCandidates[pointer ? 1 : 0];
+                menu.ShowNativeEquipment(actor, equipmentSlot, selected: candidate);
                 string candidateBadge = NativeLabel("EquipDetailBadge");
                 string candidateDescription = NativeLabel("EquipDetailDesc");
                 Button unequip = ButtonFor("卸下");
@@ -556,9 +570,9 @@ namespace Pal3.Game.Tests
                 Assert.That(NativeLabel("EquipDetailBadge"), Is.EqualTo(candidateBadge));
                 Assert.That(NativeLabel("EquipDetailDesc"), Is.EqualTo(candidateDescription));
                 Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(resources.GetGameItemInfos()[candidate].Name));
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment));
                 SubmitEntry(ButtonFor("装备"), pointer);
-                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(candidate));
+                Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(candidate));
 
                 menu.ShowNativeSkills(actor, selected: battleSkill);
                 View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "SkillTabAll").onClick.Invoke();
@@ -731,7 +745,7 @@ namespace Pal3.Game.Tests
             Assert.That(notes.gameObject.activeInHierarchy, Is.True);
             Assert.That(notes.GetComponentInParent<Canvas>().sortingOrder, Is.GreaterThan(canvas.sortingOrder));
             Capture(View(), "Settings-input");
-            yield return Activate(ButtonFor("返回"), "pad");
+            yield return Activate(ButtonFor("关闭设置"), "pad");
             Assert.That(View().Title, Is.Not.EqualTo("游戏设置"));
             menu.HideMenu();
         }
@@ -1372,6 +1386,7 @@ namespace Pal3.Game.Tests
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
                 nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
+                nameof(TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands),
                 nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
                 nameof(VideoMusicNewCueNoneAndResetSupersedeTheOldMovieSnapshot),
                 nameof(VideoReentrancyOldExitCannotRetireTheSecondMovieOrConsumeItsMusicSnapshot),
@@ -1791,7 +1806,7 @@ namespace Pal3.Game.Tests
 #endif
         }
 
-        private static Color32[] Capture(NativeMenuView view, string name)
+        private static Color32[] Capture(NativeMenuView view, string name, bool overlayOnly = false)
         {
             string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!string.IsNullOrEmpty(output))
@@ -1804,13 +1819,14 @@ namespace Pal3.Game.Tests
             var cameraObject = new GameObject("Menu QA camera");
             var fallbackCamera = cameraObject.AddComponent<Camera>();
             Camera sceneCamera = Camera.main;
-            Camera camera = sceneCamera != null && sceneCamera.enabled ? sceneCamera : fallbackCamera;
+            Camera camera = !overlayOnly && sceneCamera != null && sceneCamera.enabled ? sceneCamera : fallbackCamera;
             int previousMask = camera.cullingMask;
             var target = new RenderTexture(Screen.width, Screen.height, 24);
             RenderTexture active = RenderTexture.active;
             try
             {
                 fallbackCamera.enabled = false;
+                fallbackCamera.cameraType = overlayOnly ? CameraType.Preview : CameraType.Game;
                 if (camera == fallbackCamera)
                 {
                     camera.clearFlags = CameraClearFlags.SolidColor;

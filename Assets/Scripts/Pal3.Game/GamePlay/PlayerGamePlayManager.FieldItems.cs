@@ -34,12 +34,18 @@ namespace Pal3.Game.GamePlay
         private const float MonsterCloseDetection = 120f;
         private const float MonsterEvasionLookahead = 144f;
         private const float MonsterPursuitReplanInterval = 0.25f;
+#if PAL3
+        private const float NativeMonsterPursuitMaxStep = 18f;
+#endif
 
         private sealed class MonsterPursuit
         {
             internal Vector2Int PlayerTile;
             internal float ReplanAt;
             internal Queue<Vector3> Route;
+#if PAL3
+            internal float? IdleChaseSpeed;
+#endif
         }
 
         // Native range and speed tables from DataScript/scene.txt.
@@ -48,12 +54,14 @@ namespace Pal3.Game.GamePlay
         private static readonly float[] MonsterReturnSpeeds = { 0f, 30f, 50f, 100f };
         private readonly Dictionary<int, MonsterPursuit> _pursuingMonsters = new();
         private readonly Dictionary<int, Queue<Vector3>> _returningMonsters = new();
+        private readonly Dictionary<int, float> _monsterReturnReplanAt = new();
 
         private void StandDownFieldMonsters(bool overworldHidden)
         {
             if (_pursuingMonsters.Count == 0 && _returningMonsters.Count == 0)
                 return;
 
+            _monsterReturnReplanAt.Clear();
             GameScene scene = _sceneManager.GetCurrentScene();
             foreach ((int id, Queue<Vector3> route) in _returningMonsters)
             {
@@ -111,7 +119,7 @@ namespace Pal3.Game.GamePlay
                     entity.GetComponent<ActorMovementController>() is not { } movement)
                 {
                     _pursuingMonsters.Remove(id);
-                    _returningMonsters.Remove(id);
+                    ForgetFieldMonsterReturn(id);
                     continue;
                 }
 
@@ -139,6 +147,9 @@ namespace Pal3.Game.GamePlay
                 float range = MonsterPursuitRanges[Math.Min((int)monster.MoveRangeLevel, 3)].ToUnityDistance();
                 float distance = towardPlayer.magnitude;
                 _pursuingMonsters.TryGetValue(id, out MonsterPursuit pursuit);
+#if PAL3
+                bool firstPursuitFrame = pursuit == null;
+#endif
                 if (_returningMonsters.TryGetValue(id, out Queue<Vector3> queuedReturn) && queuedReturn.Count == 0)
                 {
                     BeginFieldMonsterReturn(id, tilemap, layer, position, home);
@@ -149,14 +160,22 @@ namespace Pal3.Game.GamePlay
                             Vector3.Dot(entity.Transform.Forward, towardPlayer.normalized) > 0.7f &&
                             HasFieldMonsterSight(tilemap, layer, position, player))))
                 {
+#if PAL3
+                    bool startsFromRest = !evade && monster.MoveSpeedLevel == 0 &&
+                        queuedReturn == null && !movement.IsMovementInProgress();
+#endif
                     if (patrol || movement.IsMovementInProgress())
                     {
                         movement.CancelMovement();
                         entity.GetComponent<ActorActionController>()?.AdoptFieldMonsterWalkIfWalking();
                     }
                     pursuit = new MonsterPursuit();
+#if PAL3
+                    if (startsFromRest)
+                        pursuit.IdleChaseSpeed = 0f;
+#endif
                     _pursuingMonsters.Add(id, pursuit);
-                    _returningMonsters.Remove(id);
+                    ForgetFieldMonsterReturn(id);
                 }
 
                 if (pursuit != null)
@@ -170,10 +189,25 @@ namespace Pal3.Game.GamePlay
                         float speed = MonsterPursuitSpeeds[Math.Min((int)monster.ChaseSpeedLevel, 2)];
                         if (!evade)
                         {
+#if PAL3
+                            if (pursuit.IdleChaseSpeed is float currentSpeed)
+                            {
+                                // PAL3 evaluates steering before entering pursuit. From the next
+                                // tick, the speed error contributes over that tick's time step.
+                                if (!firstPursuitFrame)
+                                    currentSpeed = Mathf.Lerp(currentSpeed, speed, deltaTime);
+
+                                pursuit.IdleChaseSpeed = currentSpeed;
+                                speed = Mathf.Min(currentSpeed, NativeMonsterPursuitMaxStep / deltaTime);
+                            }
+#endif
                             PursueFieldPlayer(actor, entity, movement, tilemap, playerAtMonsterHeight, speed, deltaTime, pursuit);
                         }
                         else
                         {
+#if PAL3
+                            pursuit.IdleChaseSpeed = null;
+#endif
                             pursuit.Route = null;
                             if (TryGetMonsterEvasionTarget(tilemap, layer, position, entity.Transform.Forward,
                                     playerAtMonsterHeight, out Vector3 destination))
@@ -194,8 +228,24 @@ namespace Pal3.Game.GamePlay
                 if (_returningMonsters.TryGetValue(id, out Queue<Vector3> waypoints))
                 {
                     float speed = MonsterReturnSpeeds[Math.Min((int)monster.MoveSpeedLevel, 3)];
-                    if (!FollowFieldMonsterRoute(actor, entity, movement, waypoints, speed, deltaTime))
-                        _returningMonsters.Remove(id);
+                    if (speed <= 0f)
+                    {
+                        SetFieldMonsterAction(entity, walking: false);
+                        ForgetFieldMonsterReturn(id);
+                    }
+                    else if (_monsterReturnReplanAt.TryGetValue(id, out float retryAt) && Time.time < retryAt)
+                    {
+                        SetFieldMonsterAction(entity, walking: false);
+                    }
+                    else
+                    {
+                        MovementResult result = FollowFieldMonsterRoute(actor, entity, movement, waypoints, speed, deltaTime,
+                            clearOnBlocked: patrol);
+                        if (result == MovementResult.Completed || patrol && result == MovementResult.Blocked)
+                            ForgetFieldMonsterReturn(id);
+                        else if (result == MovementResult.Blocked)
+                            _monsterReturnReplanAt[id] = Time.time + MonsterPursuitReplanInterval;
+                    }
                 }
                 if (patrol && !_pursuingMonsters.ContainsKey(id) && !_returningMonsters.ContainsKey(id))
                     controller.ResumeAuthoredPatrol();
@@ -206,9 +256,20 @@ namespace Pal3.Game.GamePlay
         {
             Queue<Vector3> route = GetFieldMonsterRoute(tilemap, layer, position, home);
             if (route.Count > 0)
+            {
                 _returningMonsters[id] = route;
+                _monsterReturnReplanAt.Remove(id);
+            }
             else
-                _returningMonsters.Remove(id);
+            {
+                ForgetFieldMonsterReturn(id);
+            }
+        }
+
+        private void ForgetFieldMonsterReturn(int id)
+        {
+            _returningMonsters.Remove(id);
+            _monsterReturnReplanAt.Remove(id);
         }
 
         private static void PursueFieldPlayer(GameActor actor, IGameEntity entity, ActorMovementController movement,
@@ -235,22 +296,23 @@ namespace Pal3.Game.GamePlay
             FollowFieldMonsterRoute(actor, entity, movement, pursuit.Route, speed, deltaTime);
         }
 
-        private static bool FollowFieldMonsterRoute(GameActor actor, IGameEntity entity, ActorMovementController movement,
-            Queue<Vector3> waypoints, float speed, float deltaTime)
+        private static MovementResult FollowFieldMonsterRoute(GameActor actor, IGameEntity entity, ActorMovementController movement,
+            Queue<Vector3> waypoints, float speed, float deltaTime, bool clearOnBlocked = true)
         {
             if (waypoints.Count == 0 || speed <= 0f)
             {
                 SetFieldMonsterAction(entity, walking: false);
-                return false;
+                return waypoints.Count == 0 ? MovementResult.Blocked : MovementResult.Completed;
             }
 
             MovementResult result = MoveFieldMonster(actor, entity, movement, waypoints.Peek(), speed,
                 deltaTime, walkingAfterArrival: waypoints.Count > 1);
             if (result == MovementResult.Completed)
                 waypoints.Dequeue();
-            else if (result == MovementResult.Blocked)
+            else if (result == MovementResult.Blocked && clearOnBlocked)
                 waypoints.Clear();
-            return waypoints.Count > 0;
+            return result == MovementResult.Blocked ? MovementResult.Blocked :
+                waypoints.Count == 0 ? MovementResult.Completed : MovementResult.InProgress;
         }
 
         private static MovementResult MoveFieldMonster(GameActor actor, IGameEntity entity,
@@ -436,6 +498,7 @@ namespace Pal3.Game.GamePlay
         {
             _pursuingMonsters.Clear();
             _returningMonsters.Clear();
+            _monsterReturnReplanAt.Clear();
 #if PAL3
             _seekingMouse?.Destroy();
             _seekingMouse = null;

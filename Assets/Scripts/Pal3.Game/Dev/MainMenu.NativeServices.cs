@@ -769,7 +769,11 @@ namespace Pal3.Game.Dev
                 new Rect(8, 2, Mathf.Max(8f, bounds.width - 16f), Mathf.Max(8f, bounds.height - 4f)),
                 fontSize, textColor, button.transform);
             text.alignment = alignment;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
             text.overflowMode = TextOverflowModes.Ellipsis;
+            text.enableAutoSizing = true;
+            text.fontSizeMin = Mathf.Min(fontSize, 13f);
+            text.fontSizeMax = fontSize;
             return button;
         }
 
@@ -798,14 +802,15 @@ namespace Pal3.Game.Dev
 #if PAL3
             float showcaseTop = frame.y + frame.height * 0.048f;
             float showcaseBottom = frame.y + frame.height * 0.515f;
-            float paperTop = frame.y + frame.height * 0.595f;
+            float paperTop = frame.y + frame.height * 0.605f;
+            float paperBottom = frame.y + frame.height * 0.865f;
 #elif PAL3A
             float showcaseTop = frame.y + frame.height * 0.055f;
             float showcaseBottom = frame.y + frame.height * 0.565f;
             float paperTop = frame.y + frame.height * 0.625f;
+            float paperBottom = frame.y + frame.height * 0.850f;
 #endif
             float showcaseHeight = Mathf.Max(120f, showcaseBottom - showcaseTop);
-            float paperBottom = frame.yMax - 14f;
 
             // The upper showcase window of Info.tga is pitch-black/deep-navy on both games;
             // the lower paper region is light jade (PAL3) or light ice-blue (PAL3A).
@@ -825,7 +830,7 @@ namespace Pal3.Game.Dev
 
             // Fill the dark top showcase with the 3D/2D item preview, keeping title + meta in warm light text below it.
             const float titleHeight = 24f;
-            const float metaHeight = 20f;
+            const float metaHeight = 36f;
             const float showcaseTextReserve = titleHeight + metaHeight + 14f;
             float previewSize = Mathf.Clamp(Mathf.Min(frame.width - 52f, showcaseHeight - showcaseTextReserve), 96f, 140f);
             float previewTop = showcaseTop + 4f;
@@ -839,14 +844,17 @@ namespace Pal3.Game.Dev
             nameText.overflowMode = TextOverflowModes.Ellipsis;
 
             string metaLine = $"持有：{_inventory.GetQuantity(itemId)}";
-            if (unitPrice.HasValue)
-                metaLine = $"{(purchaseMode == false ? "售价" : "单价")}：{unitPrice.Value} 文 · {metaLine}";
             if (cartQuantity is > 0)
-                metaLine += $" · 待购 {cartQuantity.Value}";
+                metaLine += $" · 待购：{cartQuantity.Value}";
+            if (unitPrice.HasValue)
+                metaLine = $"{(purchaseMode == false ? "售价" : "单价")}：{unitPrice.Value} 文\n{metaLine}";
             var metaText = _nativeView.Text("Item meta", metaLine,
                 new Rect(frame.x + 20, nameY + titleHeight + 2f, frame.width - 40, metaHeight), 13, showcaseMeta);
             metaText.alignment = TextAlignmentOptions.Center;
-            metaText.overflowMode = TextOverflowModes.Ellipsis;
+            metaText.textWrappingMode = TextWrappingModes.NoWrap;
+            metaText.enableAutoSizing = true;
+            metaText.fontSizeMin = 11f;
+            metaText.fontSizeMax = 13f;
 
             float descTop = paperTop;
             string stats = FormatItemStats(item);
@@ -865,12 +873,10 @@ namespace Pal3.Game.Dev
 
             float descHeight = Mathf.Max(56f, paperBottom - descTop);
             Rect scrollBounds = new(frame.x + 16, descTop, frame.width - 32, descHeight);
-            float viewportW = scrollBounds.width > 44f ? scrollBounds.width - 22f : scrollBounds.width;
-            float contentW = Mathf.Max(40f, viewportW - 4f);
-            float contentH = Mathf.Max(descHeight, EstimateWrappedHeight(desc, contentW, 14) + 16f);
-            ScrollRect descScroll = _nativeView.Scroll("Item desc scroll", scrollBounds, contentH, focusScrollbar: true);
-            _nativeView.Text("Item desc", desc,
-                new Rect(2, 2, contentW, contentH - 2f), 14, paperPrimary, descScroll.content);
+            ScrollRect descScroll = _nativeView.Scroll("Item desc scroll", scrollBounds, descHeight, focusScrollbar: true);
+            TextMeshProUGUI description = _nativeView.Text("Item desc", desc,
+                new Rect(2, 4, descScroll.content.sizeDelta.x - 4f, descHeight - 8f), 14, paperPrimary, descScroll.content);
+            ResizeNativeDescription(description, descScroll);
         }
 
         private void NativeRoleEquipStrip(int selectedItemId, Rect frame)

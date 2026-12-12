@@ -804,13 +804,18 @@ namespace Editor
 
             foreach (PlatformIcon icon in icons)
             {
-                if (icon.minLayerCount > 2 || icon.maxLayerCount < 2)
+                // Unity 6.7 adds an optional monochrome layer to the adaptive slots.
+                int layerCount = Math.Max(2, icon.minLayerCount);
+                if (layerCount > 3 || icon.maxLayerCount < layerCount)
                 {
                     throw new InvalidOperationException(
-                        $"Android Adaptive slot {icon.width}x{icon.height} does not support 2 layers (min={icon.minLayerCount}, max={icon.maxLayerCount}).");
+                        $"Android Adaptive slot {icon.width}x{icon.height} has unsupported layers (min={icon.minLayerCount}, max={icon.maxLayerCount}).");
                 }
 
-                icon.SetTextures(new[] { background, foreground });
+                var textures = new Texture2D[layerCount];
+                textures[0] = background;
+                textures[1] = foreground;
+                icon.SetTextures(textures);
             }
 
             PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, adaptiveKind, icons);

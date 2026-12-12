@@ -422,12 +422,19 @@ namespace Pal3.Game.State
             inventory = inventory[4..];
             save.Battle.DefeatedMonsters = ReadOriginalMonsterCatalogue(ref inventory);
 #if PAL3
+            if (inventory.Length < ActorPoseSize + 20)
+                throw new InvalidDataException("Truncated original pet/star forest record.");
             save.HuaYingMode = Int32(data, 0);
             save.Actors[(int)PlayerActorId.HuaYing] = save.HuaYingMode == 2
                 ? ReadPose(inventory[..ActorPoseSize], map, layers, flying: true)
                 : new SavedSceneActor { Active = save.HuaYingMode == 1 };
             // The native pet record does not initialize its script field.
             save.Actors[(int)PlayerActorId.HuaYing].Script = null;
+            // PlayerMgr::OnSave writes active[10], then exp[10] after the pet pose.
+            save.Special = new GameSystems.Special.SpecialGameplayState
+            {
+                StarForest = GameSystems.Special.StarForestState.FromOriginal(inventory[ActorPoseSize..]),
+            };
             foreach (int actor in new[] { 1, 2, 3, 4, 5 })
                 save.Favor.Add(actor, checked(Int32(data, 8 + actor * 4) - 20));
 
@@ -633,6 +640,7 @@ namespace Pal3.Game.State
                 save.Variables[GameSystems.MiniGames.AppraisalsMiniGame.StartedVariable] = 1;
             save.Special = new GameSystems.Special.SpecialGameplayState
             {
+                StarForest = save.Special?.StarForest ?? new GameSystems.Special.StarForestState(),
                 WishPoolMoney = Math.Clamp(Int32(data, 4), 0, 5099),
                 WishPoolRewardClaimed = Int32(data, 4) >= 5000,
                 SwordPurifyingEnabled = Int32(data, 0x4C) != 0,

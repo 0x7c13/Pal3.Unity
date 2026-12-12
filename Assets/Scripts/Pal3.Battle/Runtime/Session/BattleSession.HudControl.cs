@@ -16,7 +16,7 @@ namespace Pal3.Battle
             EnsureOutsideProgressCallback();
             if (flags is < 0 or > 63)
                 throw new ArgumentOutOfRangeException(nameof(flags));
-            if (!CanRequestAiInput(controller, out Actor actor) || IsPal3ATransformed(controller))
+            if (!CanRequestAiInput(controller, out Actor actor, allowActivePanel: true) || IsPal3ATransformed(controller))
                 return false;
             int before = GetAiProfile(controller);
             if (before == flags)

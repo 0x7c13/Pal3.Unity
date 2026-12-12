@@ -357,7 +357,7 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_renderingSettingsManager =
-                new RenderingSettingsManager(_gameSettings)
+                new RenderingSettingsManager(_gameSettings, mainCamera, () => _postProcessManager.RequiresPostProcessing)
             );
 
 #if UNITY_STANDALONE || UNITY_EDITOR

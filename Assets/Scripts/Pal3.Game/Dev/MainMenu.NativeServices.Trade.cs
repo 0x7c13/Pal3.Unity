@@ -444,6 +444,7 @@ namespace Pal3.Game.Dev
             Rect scrollBounds = new(listFrame.x + 16, scrollTop, listFrame.width - 32, listFrame.yMax - scrollBottomInset - scrollTop);
             const float rowH = 28f;
             const float rowStep = 30f;
+            scrollBounds.height = Mathf.Floor(scrollBounds.height / rowStep) * rowStep;
             const float headerH = 24f;
             NativeTradeTableLayout tableLayout = new(
                 rowOriginX: scrollBounds.x,
@@ -466,7 +467,7 @@ namespace Pal3.Game.Dev
                 tableLayout.HeaderCountRect, 15, NativeInk);
             ConfigureTradeCellLabel(colOwned, TextAlignmentOptions.MidlineRight, 15f, 9f, TextOverflowModes.Truncate);
 
-            float contentH = Mathf.Max(scrollBounds.height, model.Offers.Count * rowStep + 6f);
+            float contentH = Mathf.Max(scrollBounds.height, model.Offers.Count * rowStep);
             ScrollRect scroll = _nativeView.Scroll(NativeTradeOffersScrollName, scrollBounds, contentH);
 
             Button preferred = null;
@@ -477,7 +478,7 @@ namespace Pal3.Game.Dev
             {
                 NativeTradeOffer offer = model.Offers[i];
                 bool isSelected = offer.ItemId == selectedId;
-                Rect rowRect = new(0, 2 + i * rowStep, tableLayout.RowWidth, tableLayout.RowHeight);
+                Rect rowRect = new(0, 1 + i * rowStep, tableLayout.RowWidth, tableLayout.RowHeight);
                 Button rowBtn = NativeButton(offer.Name, rowRect, () => model.SelectItem(offer.ItemId),
                     isSelected ? NativeSelRowPath : rowGrid, parent: scroll.content);
                 SuppressButtonDefaultText(rowBtn);
@@ -612,12 +613,12 @@ namespace Pal3.Game.Dev
 
             if (maximum > 0)
             {
-                // Quantity stepper using original Sub / Add artwork.
+                // The original Add arrow points left, while Sub points right in both games.
                 bool canDec = qty > 1;
                 bool canInc = qty < maximum;
                 NativeButton("减少 1", new Rect(panel.x + 12, panel.y + 38, 24, 34),
                     () => model.SetQuantity(qty - 1),
-                    canDec ? NativeSubBtnPrefix : NativeSubBtnDisabled, enabled: canDec);
+                    canDec ? NativeAddBtnPrefix : NativeAddBtnDisabled, enabled: canDec);
                 NativeArtLabelButton($"数量 {qty}/{maximum}",
                     new Rect(panel.x + 38, panel.y + 38, 94, 34),
                     () => ShowNativeQuantityPicker(selected.Name, qty, maximum, selected.UnitPrice,
@@ -625,15 +626,15 @@ namespace Pal3.Game.Dev
                     NativeRawBtnPrefix, NativeInk, 14);
                 NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
                     () => model.SetQuantity(qty + 1),
-                    canInc ? NativeAddBtnPrefix : NativeAddBtnDisabled, enabled: canInc);
+                    canInc ? NativeSubBtnPrefix : NativeSubBtnDisabled, enabled: canInc);
 
-                NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 78, 28),
+                NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 64, 28),
                     () => model.SetQuantity(maximum), NativeRawBtnPrefix, NativeInk, 14,
                     enabled: qty != maximum);
 
-                _nativeView.Text("Line total", $"{lineTotal:N0} 文",
-                    new Rect(panel.x + 242, panel.y + 43, 82, 24), 15, NativeAccentCyan)
-                    .alignment = TextAlignmentOptions.Right;
+                TextMeshProUGUI total = _nativeView.Text("Line total", $"{lineTotal:N0} 文",
+                    new Rect(panel.x + 230, panel.y + 43, 94, 24), 15, NativeAccentCyan);
+                ConfigureTradeCellLabel(total, TextAlignmentOptions.MidlineRight, 15f, 11f, TextOverflowModes.Truncate);
 
                 if (selected.UsesCart)
                 {
@@ -716,29 +717,34 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Cart heading", $"待购清单（共 {model.Lines.Sum(line => line.Quantity)} 件）",
                 new Rect(cartFrame.x + 22, cartFrame.y + 14, cartFrame.width - 44, 26), 17, NativeInk);
 
-            Rect scrollRect = new(cartFrame.x + 18, cartFrame.y + 46, cartFrame.width - 36, 256);
+            Rect scrollRect = new(cartFrame.x + 18, cartFrame.y + 46, cartFrame.width - 36, 240);
             const float rowStep = 30f;
-            float contentH = Mathf.Max(scrollRect.height, model.Lines.Count * rowStep + 6f);
+            float contentH = Mathf.Max(scrollRect.height, model.Lines.Count * rowStep);
             ScrollRect scroll = _nativeView.Scroll("Cart lines", scrollRect, contentH);
 
+            // Retain just one rule from Buy_Grid so no divider crosses the amount.
+            const float cropLeft = 84f;
+            Rect gridCrop = new(cropLeft, 0, NativeTradeTableLayout.NativeCountDividerX - cropLeft, 24);
+            float rowWidth = scroll.content.sizeDelta.x - 2f;
+            float divider = rowWidth * (NativeTradeTableLayout.NativePriceDividerX - cropLeft) / gridCrop.width;
             for (int i = 0; i < model.Lines.Count; i++)
             {
                 NativeTradeCartLine line = model.Lines[i];
-                Rect row = new(0, 2 + i * rowStep, scrollRect.width - 30, 26);
-                _nativeView.Picture(NativeBuyGridPath, row, scroll.content);
+                Rect row = new(0, 2 + i * rowStep, rowWidth, 26);
+                _nativeView.Picture(NativeBuyGridPath, row, scroll.content, crop: gridCrop);
                 NativeItemIcon(line.ItemId, new Rect(row.x + 4, row.y + 2, 22, 22), scroll.content);
                 var lineName = _nativeView.Text("Line name " + i, $"{line.Name} × {line.Quantity}",
-                    new Rect(row.x + 30, row.y + 2, row.width - 116, 22), 15, NativeInk, scroll.content);
-                lineName.overflowMode = TextOverflowModes.Ellipsis;
-                _nativeView.Text("Line total " + i, $"{(long)line.UnitPrice * line.Quantity:N0} 文",
-                    new Rect(row.x + row.width - 84, row.y + 2, 78, 22), 14, NativeInkMuted, scroll.content)
-                    .alignment = TextAlignmentOptions.Right;
+                    new Rect(row.x + 30, row.y + 2, divider - 34, 22), 15, NativeInk, scroll.content);
+                ConfigureTradeCellLabel(lineName, TextAlignmentOptions.MidlineLeft, 15f, 11f, TextOverflowModes.Ellipsis);
+                TextMeshProUGUI lineTotal = _nativeView.Text("Line total " + i, $"{(long)line.UnitPrice * line.Quantity:N0} 文",
+                    new Rect(divider + 4f, row.y + 2, rowWidth - divider - 8f, 22), 14, NativeInkMuted, scroll.content);
+                ConfigureTradeCellLabel(lineTotal, TextAlignmentOptions.MidlineRight, 14f, 10f, TextOverflowModes.Truncate);
             }
 
             _nativeView.Text("Cart subtotal", $"原价合计：{model.Subtotal:N0} 文",
-                new Rect(cartFrame.x + 22, cartFrame.yMax - 54, cartFrame.width - 44, 22), 16, NativeInk);
+                new Rect(cartFrame.x + 22, cartFrame.yMax - 76, cartFrame.width - 44, 22), 16, NativeInk);
             _nativeView.Text("Cart cash", $"当前持有：{model.Money:N0} 文",
-                new Rect(cartFrame.x + 22, cartFrame.yMax - 30, cartFrame.width - 44, 22), 15, NativeInkMuted);
+                new Rect(cartFrame.x + 22, cartFrame.yMax - 52, cartFrame.width - 44, 22), 15, NativeInkMuted);
 
             // Right: Original PAL3 Bargain discount badges (bDK5..bDK9) & checkout actions.
             Rect bargainPanel = new(408, 48, 358, 366);
@@ -747,7 +753,7 @@ namespace Pal3.Game.Dev
                 new Rect(bargainPanel.x + 22, bargainPanel.y + 18, bargainPanel.width - 44, 30), 21, NativeAccentGold);
             _nativeView.Text("Bargain patience",
                 model.Patience > 0
-                    ? $"已议价 {model.Refusals} 次 · 店家耐心 {model.Patience} 次（超限将按原价成交）"
+                    ? $"已议价 {model.Refusals} 次 · 店家耐心 {model.Patience} 次\n超限将按原价成交"
                     : "选择折扣向店家还价，或直接按原价购买",
                 new Rect(bargainPanel.x + 22, bargainPanel.y + 50, bargainPanel.width - 44, 38), 14, NativeLight);
 

@@ -1,0 +1,440 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Dev
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Constants;
+    using Engine.Services;
+    using GameSystems.Battle;
+    using Input;
+    using Settings;
+    using TMPro;
+    using UI.NativeMenus;
+    using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.UI;
+
+    public sealed partial class MainMenu
+    {
+        private enum SettingsCategory
+        {
+            Graphics, Audio, Controls, Game, Data
+        }
+
+        private static readonly Color SettingsTextColor = NativeMenuView.DefaultTextColor;
+        private static readonly Color SettingsValueText = NativeMenuView.DefaultTextColor;
+        private static readonly Color SettingsMuted = Color.Lerp(NativeMenuView.DefaultTextColor, NativeMenuSkin.PanelColor, .25f);
+        private static readonly Color SettingsLine = new Color(1f, 234 / 255f, 177 / 255f, .28f);
+        private static readonly Color SettingsSeparator = new Color(1f, 234 / 255f, 177 / 255f, .18f);
+
+        private SettingsCategory _settingsCategory;
+        private bool _settingsEffects;
+        private string _settingsFocus;
+        private TextMeshProUGUI _settingsRuntimeLabel;
+        private Button _settingsUpscalingButton;
+        private float _settingsRow;
+        private readonly bool _settingsInitialToon;
+        private readonly Language _settingsInitialLanguage;
+        private bool _settingsSaveBrowser;
+        private Action _settingsReadReturn;
+
+        private UpscalingController SettingsUpscaling => ServiceLocator.Instance.Get<RenderingSettingsManager>().Upscaling;
+
+        private void ShowNativeSettingsPage()
+        {
+            BeginSettingsFrame();
+            DrawSettingsCategories();
+            string pending = _settingsInitialToon != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
+                _gameSettings.HasPendingGameDataFolderChange() ? "部分选项将在重新启动后生效" : "即时生效 · 关闭时保存";
+            SettingsText("Settings save status", pending, new Rect(190, 69, 470, 20), 11, SettingsMuted);
+            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
+            SettingsText("Settings section", categories[(int)_settingsCategory], new Rect(236, 138, 470, 26), 19);
+            _settingsRow = 180;
+            switch (_settingsCategory)
+            {
+                case SettingsCategory.Graphics:
+                    DrawSettingsGraphics();
+                    break;
+                case SettingsCategory.Audio:
+                    DrawSettingsAudio();
+                    break;
+                case SettingsCategory.Controls:
+                    DrawSettingsControls();
+                    break;
+                case SettingsCategory.Game:
+                    DrawSettingsGame();
+                    break;
+                case SettingsCategory.Data:
+                    DrawSettingsData();
+                    break;
+            }
+            Button focus = _nativeView.Selectables.OfType<Button>().FirstOrDefault(button => _settingsFocus != null && (button.name == _settingsFocus || button.name.StartsWith(_settingsFocus + "：", StringComparison.Ordinal)));
+            NativeComplete(focus ?? _nativeView.Selectables.OfType<Button>().First(button => button.name == categories[(int)_settingsCategory]));
+            _settingsFocus = null;
+        }
+
+        private void DrawSettingsCategories()
+        {
+            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "战斗 · 文字版本", "游戏资源 · 存档读取" };
+            for (int i = 0; i < categories.Length; i++)
+            {
+                var category = (SettingsCategory)i;
+                Button button = SettingsButton(categories[i], new Rect(52, 148 + i * 66, 144, 56), () =>
+                {
+                    _settingsCategory = category;
+                    _settingsFocus = categories[(int)category];
+                    ShowNativeSettingsPage();
+                }, selected: category == _settingsCategory);
+                var categoryText = button.GetComponentInChildren<TextMeshProUGUI>();
+                categoryText.rectTransform.anchoredPosition = new Vector2(12, -8);
+                categoryText.rectTransform.sizeDelta = new Vector2(120, 23);
+                categoryText.fontSize = 16;
+                categoryText.fontSizeMax = 16;
+                categoryText.margin = Vector4.zero;
+                categoryText.alignment = TextAlignmentOptions.Midline;
+                var categoryHint = SettingsText("Category hint " + i, descriptions[i], new Rect(64, 184 + i * 66, 120, 16), 11,
+                    NativeMenuView.DarkTextColor);
+                categoryHint.alignment = TextAlignmentOptions.Midline;
+            }
+        }
+
+        private Button BeginSettingsFrame(Action back = null, bool sidebar = true, string title = "游戏设置")
+        {
+            NativeBegin(NativeMenuPage.Settings, title, back ?? ExitNativeSettings, navigation: false);
+            _settingsRuntimeLabel = null;
+            _settingsUpscalingButton = null;
+            NativePanel(new Rect(20, 36, 760, 538));
+#if PAL3
+            var backdrop = _nativeView.Content.GetComponentsInChildren<RectTransform>().Single(rect => rect.name == "Panel backdrop");
+            var wash = new GameObject("Settings blue wash", typeof(RectTransform), typeof(Image));
+            wash.layer = backdrop.gameObject.layer;
+            var washRect = (RectTransform)wash.transform;
+            washRect.SetParent(backdrop, false);
+            washRect.anchorMin = Vector2.zero;
+            washRect.anchorMax = Vector2.one;
+            // Cover the native slices' black inner padding, leaving the thin outer stroke visible.
+            washRect.offsetMin = Vector2.one * 2f;
+            washRect.offsetMax = Vector2.one * -2f;
+            var washImage = wash.GetComponent<Image>();
+            washImage.color = new Color32(112, 168, 216, 60);
+            washImage.raycastTarget = false;
+#endif
+            SettingsFill("Settings top line", new Rect(52, 116, 696, 1), SettingsLine);
+            if (sidebar)
+                SettingsFill("Settings divider", new Rect(214, 138, 1, 390), SettingsLine);
+            SettingsText("Settings title", title, new Rect(52, 60, 620, 32), 23);
+            Button close = SettingsButton(back == null ? "关闭设置" : "关闭选项", new Rect(704, 52, 44, 44), back ?? ExitNativeSettings);
+            var glyph = close.GetComponentInChildren<TextMeshProUGUI>();
+            glyph.text = "×";
+            glyph.fontSize = 26;
+            glyph.fontSizeMax = 26;
+            glyph.margin = Vector4.zero;
+            return close;
+        }
+
+        private void ExitNativeSettings()
+        {
+            try
+            {
+                _gameSettings.SaveSettings();
+            }
+            catch (Exception exception)
+            {
+                NativeMessage("设置保存失败", "设置尚未保存，请重试。\n" + exception.GetBaseException().Message, ShowNativeSettings);
+                return;
+            }
+            _settingsRuntimeLabel = null;
+            Action destination = _nativeSettingsReturn ?? (_isInInitView ? ShowNativeTitle : NativeSystemBack);
+            destination();
+        }
+
+        private void SettingsFill(string name, Rect bounds, Color color)
+        {
+            Image image = _nativeView.Rect(name, bounds).gameObject.AddComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+        }
+
+        private TextMeshProUGUI SettingsText(string name, string text, Rect bounds, int size = 16, Color? color = null) =>
+            _nativeView.Text(name, text, bounds, size, color ?? SettingsTextColor);
+
+        private Button SettingsButton(string label, Rect bounds, Action action, bool selected = false, bool enabled = true)
+        {
+            Button button = NativeButton(label, bounds, action, enabled: enabled);
+            NativeMenuSkin.ApplyButton(button, _nativeView.Art);
+            ColorBlock colors = button.colors;
+            if (selected)
+                colors.normalColor = colors.selectedColor;
+            button.colors = colors;
+            button.targetGraphic.CrossFadeColor(enabled ? colors.normalColor : colors.disabledColor, 0, true, true);
+            TextMeshProUGUI text = button.GetComponentInChildren<TextMeshProUGUI>();
+            text.fontSize = 16;
+            text.fontSizeMax = 16;
+            text.margin = new Vector4(8, 3, 8, 3);
+            return button;
+        }
+
+        private float SettingsRow(string title, string hint)
+        {
+            float y = _settingsRow;
+            _settingsRow += 52;
+            SettingsText(title + " label", title, new Rect(236, y + 6, 300, 22), 16);
+            SettingsText(title + " hint", hint, new Rect(236, y + 30, 300, 16), 11, SettingsMuted);
+            SettingsFill(title + " separator", new Rect(236, y + 51, 512, 1), SettingsSeparator);
+            return y;
+        }
+
+        private Button SettingsValue(string title, string hint, string value, Action action, bool enabled = true)
+        {
+            float y = SettingsRow(title, hint);
+            Button button = SettingsButton(title + "：" + value, new Rect(574, y + 8, 174, 34), action, enabled: enabled);
+            button.GetComponentInChildren<TextMeshProUGUI>().text = value;
+            return button;
+        }
+
+        private void SettingsToggle(string title, string hint, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
+        {
+            Button button = null;
+            button = SettingsValue(title, hint, get() ? "开启" : "关闭", () =>
+            {
+                set(!get());
+                if (rebuild)
+                {
+                    _settingsFocus = title + "：" + (get() ? "开启" : "关闭");
+                    ShowNativeSettingsPage();
+                }
+                else
+                {
+                    button.name = title + "：" + (get() ? "开启" : "关闭");
+                    button.GetComponentInChildren<TextMeshProUGUI>().text = get() ? "开启" : "关闭";
+                    button.GetComponent<NativeMenuControl>().Label = button.name;
+                }
+            }, enabled);
+        }
+
+        private void SettingsSlider(string title, string hint, float value, float minimum, float maximum,
+            Action<float> changed, Func<float, string> format, string valueName = null)
+        {
+            float y = SettingsRow(title, hint);
+            var label = SettingsText(valueName ?? title + " value", format(value), new Rect(574, y + 5, 174, 16), 12, SettingsValueText);
+            label.alignment = TextAlignmentOptions.TopRight;
+            _nativeView.Slider(title, new Rect(574, y + 23, 174, 24), value, next =>
+            {
+                changed(next);
+                label.text = format(next);
+            }, minimum: minimum, maximum: maximum);
+        }
+
+        private void DrawSettingsGraphics()
+        {
+            SettingsButton("显示与清晰度", new Rect(236, 174, 250, 32), () =>
+            {
+                _settingsEffects = false;
+                _settingsFocus = "显示与清晰度";
+                ShowNativeSettingsPage();
+            }, selected: !_settingsEffects);
+            SettingsButton("光影与特效", new Rect(498, 174, 250, 32), () =>
+            {
+                _settingsEffects = true;
+                _settingsFocus = "光影与特效";
+                ShowNativeSettingsPage();
+            }, selected: _settingsEffects);
+            _settingsRow = 214;
+            if (_settingsEffects)
+            {
+                SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
+                bool enabled = _gameSettings.ToonRendering;
+                SettingsToggle("接触阴影", enabled ? "增强角色与地面的贴合感" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
+                SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
+                SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
+                SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);
+                SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
+                return;
+            }
+            var upscaling = SettingsUpscaling;
+            bool unavailable = !string.IsNullOrEmpty(upscaling.UnavailableReason(_gameSettings.Upscaling));
+            UpscalingMethod displayedMethod = unavailable ? upscaling.EffectiveMethod : _gameSettings.Upscaling;
+            _settingsUpscalingButton = SettingsValue("超分辨率", unavailable ? "已切换至当前设备可用的方案" : "仅列出当前设备支持的方案",
+                upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", ShowSettingsUpscalers);
+            if (_gameSettings.Upscaling != UpscalingMethod.Native)
+            {
+                SettingsValue("清晰度", "质量档控制场景比例", QualityLabel(_gameSettings.UpscalingQuality), () =>
+                    ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>().Select(value =>
+                        (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value), string.Empty)).ToArray()));
+                if (_gameSettings.UpscalingQuality == UpscalingQuality.Custom)
+                    SettingsSlider("渲染比例", "仅缩放场景，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
+                        value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, value => value.ToString("P0"));
+            }
+            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", _displaySettings.Capabilities.CanConfigureVSync ?
+                _gameSettings.VSyncCount > 0 ? "开启" : "关闭" : "由系统管理", () =>
+                {
+                    _gameSettings.VSyncCount = _gameSettings.VSyncCount > 0 ? 0 : 1;
+                    _settingsFocus = "垂直同步";
+                    ShowNativeSettingsPage();
+                }, _displaySettings.Capabilities.CanConfigureVSync);
+            _nativeFrameRateButton = SettingsValue("帧率上限", "跟随屏幕或限制最高帧率", _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
+                ShowSettingsChoices("帧率上限", _displaySettings.AvailableRates.Select(rate =>
+                    (rate < 0 ? "自动（跟随屏幕）" : rate + " 帧", (Action)(() => _gameSettings.TargetFrameRate = rate), string.Empty)).ToArray()));
+            _settingsRuntimeLabel = SettingsText("Upscaling runtime", upscaling.Status(), new Rect(236, 538, 512, 16), 11, SettingsValueText);
+        }
+
+        private static string QualityLabel(UpscalingQuality quality) => quality switch
+        {
+            UpscalingQuality.Quality => "质量",
+            UpscalingQuality.Balanced => "均衡",
+            UpscalingQuality.Performance => "性能",
+            _ => "自定义",
+        };
+
+        private void ShowSettingsUpscalers()
+        {
+            ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
+                .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
+                .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
+        }
+
+        private void RefreshSettingsUpscalingValue()
+        {
+            if (_settingsUpscalingButton == null)
+                return;
+            var upscaling = SettingsUpscaling;
+            UpscalingMethod method = string.IsNullOrEmpty(upscaling.UnavailableReason(_gameSettings.Upscaling))
+                ? _gameSettings.Upscaling : upscaling.EffectiveMethod;
+            string label = upscaling.IsReady ? UpscalingPolicy.Label(method) : "正在检测设备";
+            _settingsUpscalingButton.name = "超分辨率：" + label;
+            _settingsUpscalingButton.GetComponent<NativeMenuControl>().Label = _settingsUpscalingButton.name;
+            _settingsUpscalingButton.GetComponentInChildren<TextMeshProUGUI>().text = label;
+        }
+
+        private void ShowSettingsChoices(string title, (string Label, Action Apply, string Reason)[] choices, int page = 0)
+        {
+            _settingsFocus = title;
+            BeginSettingsFrame(ShowNativeSettings, sidebar: false, title: "游戏设置 - " + title);
+            const int pageSize = 8;
+            Button firstChoice = null;
+            for (int i = page * pageSize; i < Math.Min(choices.Length, (page + 1) * pageSize); i++)
+            {
+                var choice = choices[i];
+                float y = 164 + (i % pageSize) * 40;
+                Button button = SettingsButton(choice.Label, new Rect(112, y, 576, 34), () =>
+                {
+                    choice.Apply();
+                    SettingsUpscaling.Invalidate();
+                    SettingsUpscaling.Update();
+                    _settingsFocus = title;
+                    ShowNativeSettingsPage();
+                }, enabled: string.IsNullOrEmpty(choice.Reason));
+                if (button.interactable)
+                    firstChoice ??= button;
+                if (!string.IsNullOrEmpty(choice.Reason))
+                    SettingsText("Unavailable " + i, choice.Reason, new Rect(124, y + 39, 552, 16), 11, SettingsMuted);
+            }
+            _pageBack = ShowNativeSettings;
+            if (choices.Length > pageSize)
+            {
+                SettingsButton("上一页", new Rect(112, 506, 130, 34), () => ShowSettingsChoices(title, choices, page - 1), enabled: page > 0);
+                SettingsText("Choices page", $"{page + 1} / {(choices.Length + pageSize - 1) / pageSize}", new Rect(365, 514, 100, 20), 13);
+                SettingsButton("下一页", new Rect(558, 506, 130, 34), () => ShowSettingsChoices(title, choices, page + 1), enabled: (page + 1) * pageSize < choices.Length);
+            }
+            NativeComplete(firstChoice);
+        }
+
+        private void DrawSettingsAudio()
+        {
+            SettingsSlider("音乐音量", "场景与战斗背景音乐", _gameSettings.MusicVolume, 0, 1,
+                value => _gameSettings.MusicVolume = value, value => value <= 0 ? "静音" : value.ToString("P0"));
+            SettingsSlider("音效音量", "环境与战斗音效", _gameSettings.SfxVolume, 0, 1,
+                value => _gameSettings.SfxVolume = value, value => value <= 0 ? "静音" : value.ToString("P0"));
+            SettingsText("Audio scope", "音量为 0 即静音。", new Rect(236, 334, 512, 40), 12, SettingsMuted);
+        }
+
+        private void DrawSettingsControls()
+        {
+            SettingsSlider("视角转动速度", "调整键盘与控制器的视角转速", _gameSettings.CameraRotationSpeed, .5f, 2,
+                value => _gameSettings.CameraRotationSpeed = value, value => $"{value:0.00}×", "Camera speed value");
+            SettingsValue("按键提示", "只改变提示，不限制输入设备", PromptLabel(_gameSettings.InputPrompts), () =>
+                ShowSettingsChoices("按键提示", Enum.GetValues(typeof(InputPromptStyle)).Cast<InputPromptStyle>().Select(style =>
+                    (PromptLabel(style), (Action)(() => _gameSettings.InputPrompts = style), string.Empty)).ToArray()));
+            InputPromptStyle active = _gameSettings.InputPrompts;
+            if (active == InputPromptStyle.Automatic)
+                active = ServiceLocator.Instance.Get<InputManager>().GetLastActiveInputDevice() is Gamepad
+                    ? InputPromptStyle.Gamepad : UnityEngine.Application.isMobilePlatform ? InputPromptStyle.Touch : InputPromptStyle.Keyboard;
+            string help = active switch
+            {
+                InputPromptStyle.Gamepad => "方向键选择分类与选项\n确认键进入选项或调整滑块\n返回键回到上一级",
+                InputPromptStyle.Touch => "轻触分类切换设置\n轻触选项，拖动滑块调整\n轻触右上角 × 关闭",
+                _ => "点击分类，或用方向键选择\n点击选项或拖动滑块\nEsc 返回上一级",
+            };
+            var helpLabel = SettingsText("Controls help", help, new Rect(236, 334, 512, 120), 14, SettingsMuted);
+            helpLabel.lineSpacing = 10;
+        }
+
+        private static string PromptLabel(InputPromptStyle style) => style switch
+        {
+            InputPromptStyle.Keyboard => "键盘鼠标",
+            InputPromptStyle.Gamepad => "控制器",
+            InputPromptStyle.Touch => "触屏",
+            _ => "自动",
+        };
+
+        private void DrawSettingsGame()
+        {
+            SettingsToggle("开启战斗", "关闭后自动胜利并跳过战斗", () => _gameSettings.IsTurnBasedCombatEnabled,
+                value => _gameSettings.IsTurnBasedCombatEnabled = value, rebuild: true);
+            var battles = ServiceLocator.Instance.Get<BattleManager>();
+            SettingsToggle("自动战斗", _gameSettings.IsTurnBasedCombatEnabled ? "由队伍自动选择战斗行动" : "需先开启战斗；保留原有偏好",
+                () => battles.AutomaticBattleEnabled, battles.SetAutomaticBattle, _gameSettings.IsTurnBasedCombatEnabled);
+            SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>
+                ShowSettingsChoices("原版数据文字版本", new[]
+                {
+                    ("简体中文", (Action)(() => _gameSettings.Language = Language.SimplifiedChinese), string.Empty),
+                    ("繁体中文", (Action)(() => _gameSettings.Language = Language.TraditionalChinese), string.Empty),
+                }));
+            SettingsValue("运行信息显示", "在画面角落显示运行状态", !_gameSettings.IsDebugInfoEnabled ? "关闭" : _gameSettings.IsDebugInfoDetailed ? "详细" : "简洁", () =>
+                ShowSettingsChoices("运行信息显示", new[] { "关闭", "简洁", "详细" }.Select((label, index) =>
+                    (label, (Action)(() =>
+                    {
+                        _gameSettings.IsDebugInfoEnabled = index > 0;
+                        _gameSettings.IsDebugInfoDetailed = index == 2;
+                    }), string.Empty)).ToArray()));
+        }
+
+        private void ReturnToSettingsFromSaves()
+        {
+            _settingsSaveBrowser = false;
+            _nativeSettingsReturn = _settingsReadReturn;
+            _settingsReadReturn = null;
+            _settingsCategory = SettingsCategory.Data;
+            _settingsFocus = "原版存档";
+            ShowNativeSettingsPage();
+        }
+
+        private void DrawSettingsData()
+        {
+            var dataStatus = NativeDescription("Data status", new Rect(236, 180, 512, 158), 13, out var dataScroll);
+            dataStatus.color = SettingsMuted;
+            dataStatus.text = BuildGameDataStatusSummary();
+            ResizeNativeDescription(dataStatus, dataScroll);
+            _settingsRow = 354;
+            SettingsValue("游戏资源", "校验通过后下次重启生效；保留现有存档", "管理资源目录", () =>
+            {
+                _settingsFocus = "游戏资源";
+                ShowNativeGameDataSettings();
+            });
+            SettingsValue("原版存档", "进入读取页，选择并确认要读取的存档", "读取／导入存档", () =>
+            {
+                _settingsReadReturn = _nativeSettingsReturn;
+                _settingsSaveBrowser = true;
+                _saveManager.NativeSaveShortcutEnabled = false;
+                ShowNativeSaveSlots(load: true);
+            });
+            SettingsText("Data separation", "资源目录与存档读取相互独立，不会清除已有存档。", new Rect(236, 486, 512, 36), 12, SettingsMuted);
+        }
+    }
+}

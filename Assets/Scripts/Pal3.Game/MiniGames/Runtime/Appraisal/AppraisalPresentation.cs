@@ -22,6 +22,7 @@ namespace Pal3.Game.MiniGames
         internal Action<Vector2> Drag;
         internal Action<int> SelectStudy, SelectQueue, SelectSide, ArmMagnifier, Magnify, AdjustZoom;
         internal Action Start, StudyOverview, Confirm, Recover, Acknowledge, Claim, AbandonRewards, Cancel;
+        internal Action<bool> ExitDecision;
     }
 
     // This view projects the session's state. Model loading, timing, judgments,
@@ -77,6 +78,11 @@ namespace Pal3.Game.MiniGames
         private readonly Button _zoomIn;
         private readonly Button _zoomOut;
         private readonly Button _help;
+        private readonly RectTransform _exitConfirmation;
+        private readonly Button _continueStudy;
+        private readonly Button _exitStudy;
+        private readonly TextMeshProUGUI _continueStudyText;
+        private readonly TextMeshProUGUI _exitStudyText;
         private readonly AppraisalDragSurface _dragSurface;
         private AppraisalMode _lastMode;
         private bool _lastStudyZoomed;
@@ -243,6 +249,16 @@ namespace Pal3.Game.MiniGames
                     new Rect(357, 408, 90, 25), Yes, true, () => _actions.Claim?.Invoke());
                 _abandon = Auxiliary("放弃奖励并继续", new Rect(290, 458, 232, 48),
                     () => _actions.AbandonRewards?.Invoke(), _result);
+                _exitConfirmation = Modal("Confirm appraisal exit", _root);
+                Note(_exitConfirmation, new Rect(180, 180, 440, 220));
+                Text("退出鉴定后将继续剧情。\n确定退出吗？", _exitConfirmation,
+                    new Rect(210, 202, 380, 100));
+                _continueStudy = Auxiliary("继续观摩", new Rect(220, 328, 160, 48),
+                    () => _actions.ExitDecision?.Invoke(false), _exitConfirmation);
+                _exitStudy = Auxiliary("退出鉴定", new Rect(420, 328, 160, 48),
+                    () => _actions.ExitDecision?.Invoke(true), _exitConfirmation);
+                _continueStudyText = _continueStudy.GetComponentInChildren<TextMeshProUGUI>(true);
+                _exitStudyText = _exitStudy.GetComponentInChildren<TextMeshProUGUI>(true);
                 Refresh();
             }
             catch
@@ -444,7 +460,7 @@ namespace Pal3.Game.MiniGames
                 _actions.Cancel?.Invoke();
         }
 
-        internal void Refresh(bool overflow = false)
+        internal void Refresh(bool overflow = false, bool confirmExit = false, bool exitSelected = false)
         {
             if (_disposed || !_screen.IsOpen)
                 return;
@@ -471,8 +487,8 @@ namespace Pal3.Game.MiniGames
             _zoomSeal.gameObject.SetActive(studyingZoom);
             _zoomBackground.gameObject.SetActive(studyingZoom || magnified);
             ModelsImage.enabled = ModelsImage.texture != null;
-            ModelsImage.gameObject.SetActive(!result);
-            _study.gameObject.SetActive(study && !studyingZoom);
+            ModelsImage.gameObject.SetActive(!result && !confirmExit);
+            _study.gameObject.SetActive(study && !studyingZoom && !confirmExit);
             _comparison.gameObject.SetActive(comparing || acknowledged);
             _zoom.gameObject.SetActive(studyingZoom || magnified);
             _acknowledgement.gameObject.SetActive(acknowledged);
@@ -521,9 +537,15 @@ namespace Pal3.Game.MiniGames
                 button.gameObject.SetActive(canRotate);
             _zoomIn.gameObject.SetActive(canRotate);
             _zoomOut.gameObject.SetActive(canRotate);
-            _back.gameObject.SetActive(!acknowledged && !result);
-            _help.gameObject.SetActive(!acknowledged && !result);
+            _back.gameObject.SetActive(!acknowledged && !result && !confirmExit);
+            _help.gameObject.SetActive(!acknowledged && !result && !confirmExit);
             SetStatus(study, studyingZoom, acknowledged, result, overflow);
+            _exitConfirmation.gameObject.SetActive(confirmExit);
+            _continueStudyText.color = _exitStudyText.color = NativeMenuView.DarkTextColor;
+            _continueStudyText.fontStyle = exitSelected ? FontStyles.Normal : FontStyles.Bold;
+            _exitStudyText.fontStyle = exitSelected ? FontStyles.Bold : FontStyles.Normal;
+            if (confirmExit)
+                _screen.Status.gameObject.SetActive(false);
             _screen.Status.transform.SetAsLastSibling();
             ApplyTimerGeometry();
         }

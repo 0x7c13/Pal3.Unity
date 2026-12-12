@@ -29,6 +29,9 @@ namespace Pal3.Game.MiniGames
         private double _acknowledgementStarted;
         private bool _acknowledgementTimerArmed;
         private bool _acknowledgementReady;
+        private bool _exitRequested;
+        private bool _exitSelected;
+        private int _exitDecisionFrame = -1;
 
         internal AppraisalState State => _state;
 
@@ -70,6 +73,7 @@ namespace Pal3.Game.MiniGames
                     Claim = Claim,
                     AbandonRewards = AbandonRewards,
                     Cancel = Cancel,
+                    ExitDecision = ExitDecision,
                     AdjustZoom = AdjustZoom,
                     Drag = Drag,
                 }));
@@ -232,6 +236,11 @@ namespace Pal3.Game.MiniGames
         {
             if (!AcceptsActions)
                 return;
+            if (_exitRequested)
+            {
+                ExitDecision(false);
+                return;
+            }
             switch (_state.Mode)
             {
                 case AppraisalMode.MagnifierArmed:
@@ -242,7 +251,15 @@ namespace Pal3.Game.MiniGames
                     StudyOverview();
                     break;
                 case AppraisalMode.Study:
-                    _screen.Close();
+                    if (_screen.Context.AppraisalRewardsAllowed && !_screen.IsManual)
+                    {
+                        _exitRequested = true;
+                        _exitSelected = false;
+                        _exitDecisionFrame = _screen.InputFrame;
+                        _view.Refresh(_overflow, confirmExit: true);
+                    }
+                    else
+                        _screen.Close();
                     break;
                 case AppraisalMode.CorrectAcknowledgement:
                 case AppraisalMode.FailedAcknowledgement:
@@ -261,12 +278,32 @@ namespace Pal3.Game.MiniGames
             }
         }
 
+        private void ExitDecision(bool exit)
+        {
+            if (!AcceptsActions || !_exitRequested || exit && _exitDecisionFrame == _screen.InputFrame)
+                return;
+            _exitRequested = false;
+            _exitDecisionFrame = _screen.InputFrame;
+            if (exit)
+                _screen.Close();
+            else
+                _view.Refresh(_overflow);
+        }
+
         private void PrepareInput(float delta)
         {
             MiniGameInput input = _screen.Input;
             _suppressPrimary = input.Cancel || input.Secondary;
             int axis = input.Direction.x < -.5f ? -1 : input.Direction.x > .5f ? 1 : 0;
             int vertical = input.Direction.y < -.5f ? -1 : input.Direction.y > .5f ? 1 : 0;
+            if (_exitRequested)
+            {
+                if (axis != 0 && axis != _previousChoiceAxis)
+                    _exitSelected = axis > 0;
+                _previousChoiceAxis = axis;
+                _previousVerticalAxis = vertical;
+                return;
+            }
             if (input.Secondary)
             {
                 if (_state.Mode == AppraisalMode.Study && _state.StudyZoomed)
@@ -330,8 +367,13 @@ namespace Pal3.Game.MiniGames
 
         private void Primary()
         {
-            if (!AcceptsActions || _suppressPrimary)
+            if (!AcceptsActions || _suppressPrimary || _exitDecisionFrame == _screen.InputFrame)
                 return;
+            if (_exitRequested)
+            {
+                ExitDecision(_exitSelected);
+                return;
+            }
             switch (_state.Mode)
             {
                 case AppraisalMode.Study:
@@ -382,7 +424,7 @@ namespace Pal3.Game.MiniGames
             if (CanManipulateModel)
                 _models.Rotate(_screen.Direction + _screen.Input.Aim, delta);
             _models.Render(_view, _state, delta);
-            _view.Refresh(_overflow);
+            _view.Refresh(_overflow, _exitRequested, _exitSelected);
             _view.Animate(delta);
         }
     }

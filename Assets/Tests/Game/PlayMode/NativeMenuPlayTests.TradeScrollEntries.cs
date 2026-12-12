@@ -95,6 +95,76 @@ namespace Pal3.Game.Tests
             InsideCell(TradeScrollList().content, pageLabels.Single(text => text.name == "Col owned"), countCellLeft, width);
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var audio = Get<Audio.AudioManager>();
+            var resources = Get<GameResourceProvider>();
+            using var catalog = ResourceCatalog.OpenBattleRuntimeData(resources.DataRoot, resources.Codepage);
+            string shop = catalog.Entries.Where(entry => entry.Path.Contains("\\DealScript\\", StringComparison.OrdinalIgnoreCase) && entry.Extension == ".txt")
+                .Select(entry => entry.Path[(entry.Path.IndexOf('\\') + 1)..])
+                .First(path => ServiceScript.Read(resources, path)?.Stock.Count > 0);
+#if PAL3
+            const string cue = "PI23";
+#elif PAL3A
+            const string cue = "P52";
+#endif
+            string scene = VideoMusicSceneCue();
+            string script = VideoMusicDifferentCue(cue);
+            var output = (AudioSource)Field(audio, "_musicPlayer");
+            try
+            {
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(shop));
+                yield return null;
+                yield return null;
+                Assert.That(menu.IsServiceMenuOpen, Is.True);
+                var owner = VideoMusicOwner(audio);
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(cue));
+                Assert.That(Field(audio, "_currentMusicLoopCount"), Is.EqualTo(-1));
+                Assert.That(audio.GetCurrentScriptMusic(), Is.Empty);
+                if (UsesMutedMusicBindingProfile())
+                    yield return VideoMusicWaitForBinding(audio, output, cue);
+                yield return Activate(ButtonFor("购买"), "touch");
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return Activate(ButtonFor("出售"), "pad");
+                yield return Activate(ButtonFor("返回"), "pad");
+                Assert.That(VideoMusicOwner(audio), Is.SameAs(owner));
+                yield return Activate(ButtonFor("离开"), "pad");
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(scene));
+                if (UsesMutedMusicBindingProfile())
+                    yield return VideoMusicWaitForBinding(audio, output, scene);
+
+                Pal3.Instance.Execute(new PlayScriptMusicCommand(script, 2));
+                Get<TradingManager>().OpenCurrentDealer();
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(cue));
+                Assert.That(audio.GetCurrentScriptMusic(), Is.EqualTo(script));
+                menu.CloseServiceMenu();
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(script));
+                Assert.That(Field(audio, "_currentMusicLoopCount"), Is.EqualTo(2));
+
+                Get<TradingManager>().OpenCurrentDealer();
+                Pal3.Instance.Execute(new PlayScriptMusicCommand("NONE", -1));
+                menu.CloseServiceMenu();
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(string.Empty));
+                Assert.That(audio.GetCurrentScriptMusic(), Is.EqualTo("NONE"));
+
+#if PAL3
+                Pal3.Instance.Execute(new MiniGameStartPawnshopCommand(0));
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(cue));
+                menu.CloseServiceMenu();
+                Assert.That(Field(audio, "_currentMusicClipName"), Is.EqualTo(string.Empty));
+#endif
+                AssertQaAudioMuted();
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                Pal3.Instance.Execute(new StopScriptMusicCommand());
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator TradeActualDealerSellingOutMiddleAndLastRowsRetainsVisibleNeighbor()
         {

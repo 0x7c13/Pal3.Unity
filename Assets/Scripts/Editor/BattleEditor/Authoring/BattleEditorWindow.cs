@@ -268,6 +268,9 @@ namespace Pal3.BattleEditor
             Repaint();
         }
 
+        internal static bool VitalDisplayActive(bool playing, bool replaying, bool hasPreview, bool focused) =>
+            playing || replaying || hasPreview && focused;
+
         private void Tick()
         {
             CompleteReconnect();
@@ -278,12 +281,14 @@ namespace Pal3.BattleEditor
             {
                 Try(() => _session.Tick((float)Math.Clamp(now - _lastTime, 0, 0.1)), clearErrorOnSuccess: false);
             }
+            _hud.AdvanceVitalDisplay(_session?.Battle, (float)Math.Clamp(now - _lastTime, 0, .1),
+                VitalDisplayActive(_session?.IsPlaying == true, _session?.IsReplaying == true, _session?.Preview != null, focusedWindow == this));
             _lastTime = now;
             bool blocksHud = GamepadPresentationBlocksHud;
             if (blocksHud && !_gamepadPresentationBlocked)
                 _gamepadInput?.ResetNavigation();
             _gamepadPresentationBlocked = blocksHud;
-            if ((_session?.IsReplaying == true || _session?.IsPlaying == true || _session?.Preview != null && focusedWindow == this) &&
+            if (VitalDisplayActive(_session?.IsPlaying == true, _session?.IsReplaying == true, _session?.Preview != null, focusedWindow == this) &&
                 _repaintPacer.TryAdvance(now, DisplayFrameRate.RefreshRate))
                 Repaint();
         }

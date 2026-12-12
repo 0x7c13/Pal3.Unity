@@ -359,7 +359,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
-        public void HurtRecoveryPreventsImmediateCommandAndDefersInPlaceHitMarkers()
+        public void HurtRecoveryAcceptsActiveCommandButDefersInPlaceHitMarkers()
         {
             var setup = new BattleSetup(Scenario());
             var catalog = new Catalog { Timing = new AttackTiming(0, 20, new[] { 1, 5 }), HurtTicks = 10 };
@@ -368,7 +368,7 @@ namespace Pal3.BattleEditor.Tests
             session.Step();
             session.Step();
             Assert.That(session.Actors[0].Pose, Is.EqualTo(BattlePose.Hurt));
-            Assert.That(session.Submit("Ally", BattleAction.Attack, "Enemy"), Is.False);
+            Assert.That(session.Submit("Ally", BattleAction.Attack, "Enemy"), Is.True);
             for (int i = 0; i < 9; i++)
                 session.Step();
             Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.Hit && entry.Source == "Ally"), Is.False);
@@ -445,7 +445,7 @@ namespace Pal3.BattleEditor.Tests
                 if (ally.Pose == BattlePose.Hurt)
                 {
                     hurtSteps++;
-                    Assert.That(session.WaitingActor, Is.Null);
+                    Assert.That(session.WaitingActor, Is.EqualTo("Ally"));
                     Assert.That(session.PendingInputActor, Is.EqualTo("Ally"));
                     Assert.That(session.Actors.Single(actor => actor.Id == "Ally2").Gauge, Is.EqualTo(ally2Gauge));
                     Assert.That(session.Actors.Single(actor => actor.Id == "Enemy").Gauge, Is.Zero);

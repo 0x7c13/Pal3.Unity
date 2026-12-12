@@ -374,11 +374,7 @@ namespace Pal3.Game.Dev
 
             if (_isInInitView)
             {
-                NativeButton("设置", NativeSaveSettingsRect, () =>
-                {
-                    _nativeSettingsReturn = () => ShowNativeSaveSlots(mode);
-                    ShowNativeSettings();
-                });
+                NativeButton("设置", NativeSaveSettingsRect, () => ShowSettingsFromSavePage(() => ShowNativeSaveSlots(mode)));
             }
 
             NativeButton("返回", new Rect(534, 504, 76, 26), NativeSystemBack);

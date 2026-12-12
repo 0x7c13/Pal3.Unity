@@ -18,9 +18,23 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+      - name: Start cache timings
+        id: cache-timings
+        run: python3 Tools/CI/cache_metrics.py mark 'SDK and NuGet cache restore'
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+      - name: Restore NuGet packages
+        id: nuget-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/.nuget/packages
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-csharp-format-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/CodeStyle/CodeStyle.csproj', 'Tools/CodeStyle.Tests/CodeStyle.Tests.csproj', 'Tools/CodeStyle/FormattingProject.cs') }}
+          restore-keys: |
+            NuGet-v1-${{ runner.os }}-${{ runner.arch }}-csharp-format-${{ hashFiles('global.json') }}-
+      - name: Start checks timing
+        run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
       - name: Test formatter enforcement
         run: dotnet test Tools/CodeStyle.Tests
       - name: Verify .NET tool source formatting
@@ -31,26 +45,90 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: dotnet run --project Tools/CodeStyle -- --check --base "$BASE_REF"
+      - name: Save NuGet packages
+        id: nuget-save
+        if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+      - name: Report cache results and elapsed time
+        if: always() && steps.cache-timings.outcome == 'success'
+        continue-on-error: true
+        env:
+          CACHE_NUGET_SAVE: ${{ steps.nuget-save.outcome }}
+          CACHE_NUGET_OUTCOME: ${{ steps.nuget-cache.outcome }}
+          CACHE_NUGET_EXACT: ${{ steps.nuget-cache.outputs.cache-hit }}
+          CACHE_NUGET_MATCHED: ${{ steps.nuget-cache.outputs.cache-matched-key }}
+        run: python3 Tools/CI/cache_metrics.py report
 
   battle-rules:
     name: Battle rules (PAL3 and PAL3A)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Start cache timings
+        id: cache-timings
+        run: python3 Tools/CI/cache_metrics.py mark 'SDK and NuGet cache restore'
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+      - name: Restore NuGet packages
+        id: nuget-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/.nuget/packages
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Battle.Tests/**/*.csproj', 'Tools/Pathfinding.Tests/Pathfinding.Tests.csproj') }}
+          restore-keys: |
+            NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-
+      - name: Start checks timing
+        run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
       - name: Run engine-independent battle tests
         run: dotnet test Tools/Battle.Tests
+      - name: Run engine-independent pathfinding regressions
+        run: dotnet test Tools/Pathfinding.Tests/Pathfinding.Tests.csproj
+      - name: Save NuGet packages
+        id: nuget-save
+        if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+      - name: Report cache results and elapsed time
+        if: always() && steps.cache-timings.outcome == 'success'
+        continue-on-error: true
+        env:
+          CACHE_NUGET_SAVE: ${{ steps.nuget-save.outcome }}
+          CACHE_NUGET_OUTCOME: ${{ steps.nuget-cache.outcome }}
+          CACHE_NUGET_EXACT: ${{ steps.nuget-cache.outputs.cache-hit }}
+          CACHE_NUGET_MATCHED: ${{ steps.nuget-cache.outputs.cache-matched-key }}
+        run: python3 Tools/CI/cache_metrics.py report
 
   display-rules:
     name: Display policy and Android receipt protocol
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Start cache timings
+        id: cache-timings
+        run: python3 Tools/CI/cache_metrics.py mark 'SDK and NuGet cache restore'
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+      - name: Restore NuGet packages
+        id: nuget-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/.nuget/packages
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-display-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Display.Tests/Pal3.Display.Portable.Tests.csproj') }}
+          restore-keys: |
+            NuGet-v1-${{ runner.os }}-${{ runner.arch }}-display-rules-${{ hashFiles('global.json') }}-
+      - name: Start checks timing
+        run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -66,14 +144,62 @@ jobs:
             Assets/Plugins/Android/DisplayRequestState.java \
             Tools/Display.Tests/DisplayRequestStateTest.java
           java -cp "$receipt_classes" DisplayRequestStateTest
+      - name: Save NuGet packages
+        id: nuget-save
+        if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+      - name: Report cache results and elapsed time
+        if: always() && steps.cache-timings.outcome == 'success'
+        continue-on-error: true
+        env:
+          CACHE_NUGET_SAVE: ${{ steps.nuget-save.outcome }}
+          CACHE_NUGET_OUTCOME: ${{ steps.nuget-cache.outcome }}
+          CACHE_NUGET_EXACT: ${{ steps.nuget-cache.outputs.cache-hit }}
+          CACHE_NUGET_MATCHED: ${{ steps.nuget-cache.outputs.cache-matched-key }}
+        run: python3 Tools/CI/cache_metrics.py report
 
   bink-rules:
     name: Bink decoder unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Start cache timings
+        id: cache-timings
+        run: python3 Tools/CI/cache_metrics.py mark 'SDK and NuGet cache restore'
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+      - name: Restore NuGet packages
+        id: nuget-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/.nuget/packages
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-bink-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Bink.Tests/Pal3.Bink.Portable.Tests.csproj') }}
+          restore-keys: |
+            NuGet-v1-${{ runner.os }}-${{ runner.arch }}-bink-rules-${{ hashFiles('global.json') }}-
+      - name: Start checks timing
+        run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
       - name: Run Bink tests without original game assets
         run: dotnet test Tools/Bink.Tests/Pal3.Bink.Portable.Tests.csproj --filter 'FullyQualifiedName!~SteamPal3BinkIntegrationTests&FullyQualifiedName!~OriginalMovie'
+      - name: Save NuGet packages
+        id: nuget-save
+        if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+      - name: Report cache results and elapsed time
+        if: always() && steps.cache-timings.outcome == 'success'
+        continue-on-error: true
+        env:
+          CACHE_NUGET_SAVE: ${{ steps.nuget-save.outcome }}
+          CACHE_NUGET_OUTCOME: ${{ steps.nuget-cache.outcome }}
+          CACHE_NUGET_EXACT: ${{ steps.nuget-cache.outputs.cache-hit }}
+          CACHE_NUGET_MATCHED: ${{ steps.nuget-cache.outputs.cache-matched-key }}
+        run: python3 Tools/CI/cache_metrics.py report

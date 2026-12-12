@@ -625,6 +625,13 @@ namespace Pal3.Game.State
                 GameActor actor = scene.GetActor(id);
                 bool active = entity.GetComponent<ActorController>().IsActive;
                 var state = new SavedSceneActor { Active = active };
+                if (actor.Info.Type == ActorType.MainActor &&
+                    ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))
+                {
+                    float scale = _sceneStateManager.GetMainActorScale(id).Target;
+                    if (scale != 1f || HasLegacySmallForm(result, id))
+                        state.Scale = scale;
+                }
                 if (active && (id == result.Player ||
                     actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
                 {
@@ -981,6 +988,8 @@ namespace Pal3.Game.State
 #if PAL3A
             (!actor.WolfForm || (id == (int)PlayerActorId.NanGongHuang && actor.Active == true)) &&
 #endif
+            (!actor.Scale.HasValue || (Finite(actor.Scale) &&
+                ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))) &&
             !(actor.Layer is { } layer && (layer < 0 || layer >= layerCount)) &&
             actor.X.HasValue == actor.Z.HasValue &&
             Finite(actor.X) && Finite(actor.Y) && Finite(actor.Z) && Finite(actor.Facing);
@@ -990,6 +999,16 @@ namespace Pal3.Game.State
             tasks.All(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 64) &&
             tasks.Distinct(StringComparer.Ordinal).Count() == tasks.Length;
 #endif
+
+        private static bool HasLegacySmallForm(GameSaveSnapshot snapshot, int actorId)
+        {
+#if PAL3
+            return false;
+#elif PAL3A
+            return actorId == (int)PlayerActorId.WangPengXu &&
+                snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId) is 41300 or 41400;
+#endif
+        }
 
         private static bool IsResourceName(string name) =>
             name is { Length: > 0 and <= 64 } && name.All(character =>
@@ -1137,6 +1156,13 @@ namespace Pal3.Game.State
                 // Install archive history once, before entry scripts. Later
                 // progress/override reapplication must not undo new publications.
                 _sceneStateManager.NativeArchiveQueries.Restore(snapshot.NativeArchiveQueries);
+                foreach (PlayerActorId actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+                {
+                    int id = (int)actor;
+                    float? scale = snapshot.Actors.GetValueOrDefault(id)?.Scale;
+                    if (scale.HasValue || HasLegacySmallForm(snapshot, id))
+                        _sceneStateManager.RestoreMainActorScale(id, scale ?? 0.3f);
+                }
                 RestoreProgressState(snapshot);
                 _sceneStateManager.RestoreOverrides(snapshot.World);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);

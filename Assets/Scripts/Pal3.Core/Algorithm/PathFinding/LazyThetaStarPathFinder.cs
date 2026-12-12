@@ -21,17 +21,33 @@ namespace Pal3.Core.Algorithm.PathFinding
 
     internal class SearchNode
     {
-        public int X { get; set; }
+        public int X
+        {
+            get; set;
+        }
 
-        public int Y { get; set; }
+        public int Y
+        {
+            get; set;
+        }
 
-        public bool IsObstacle { get; set; }
+        public bool IsObstacle
+        {
+            get; set;
+        }
 
-        public SearchType SearchType { get; set; }
+        public SearchType SearchType
+        {
+            get; set;
+        }
 
-        public SearchNode Parent { get; private set; }
+        public SearchNode Parent
+        {
+            get; private set;
+        }
 
         private bool _opened;
+
         public bool Opened
         {
             get => _opened;
@@ -46,6 +62,7 @@ namespace Pal3.Core.Algorithm.PathFinding
         }
 
         private bool _closed;
+
         public bool Closed
         {
             get => _closed;
@@ -61,7 +78,10 @@ namespace Pal3.Core.Algorithm.PathFinding
 
         public float GCost { get; set; } = float.MaxValue;
 
-        public float HCost { get; set; }
+        public float HCost
+        {
+            get; set;
+        }
 
         public void SetParent(SearchNode parent, float gCost)
         {
@@ -81,6 +101,42 @@ namespace Pal3.Core.Algorithm.PathFinding
     /// </summary>
     public static class LazyThetaStarPathFinder
     {
+        private sealed class SearchGrid
+        {
+            private readonly SearchNode[,] _nodes;
+            private readonly bool[,] _obstacles;
+            private readonly float[,] _heuristics;
+
+            internal SearchGrid((int width, int height) size, (int x, int y) goal,
+                Func<(int x, int y), bool> isObstacle,
+                Func<(int x, int y), (int x, int y), int> heuristicFunc)
+            {
+                _nodes = new SearchNode[size.width, size.height];
+                _obstacles = new bool[size.width, size.height];
+                _heuristics = new float[size.width, size.height];
+                // Preserve the original eager callback order and per-cell snapshot.
+                // Only the mutable search objects are created on demand.
+                for (int x = 0; x < size.width; x++)
+                {
+                    for (int y = 0; y < size.height; y++)
+                    {
+                        _obstacles[x, y] = isObstacle((x, y));
+                        _heuristics[x, y] = heuristicFunc((x, y), goal);
+                    }
+                }
+            }
+
+            internal SearchNode this[int x, int y] => _nodes[x, y] ??= new SearchNode
+            {
+                X = x,
+                Y = y,
+                IsObstacle = _obstacles[x, y],
+                HCost = _heuristics[x, y]
+            };
+
+            internal int GetLength(int dimension) => _nodes.GetLength(dimension);
+        }
+
         public static IList<(int x, int y)> FindPath(
             (int x, int y) from,
             (int x, int y) to,
@@ -89,25 +145,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             Func<(int x, int y), (int x, int y), int> heuristicFunc,
             bool requireReachable = false)
         {
-            SearchNode[,] nodes = new SearchNode[gridSize.width, gridSize.height];
-
-            // Init
-            for (int x = 0; x < gridSize.width; x++)
-            {
-                for (int y = 0; y < gridSize.height; y++)
-                {
-                    (int x, int y) position = (x, y);
-                    var node = new SearchNode()
-                    {
-                        X = x,
-                        Y = y,
-                        IsObstacle = isObstacle(position),
-                        HCost = heuristicFunc(position, to)
-                    };
-
-                    nodes[x, y] = node;
-                }
-            }
+            var nodes = new SearchGrid(gridSize, to, isObstacle, heuristicFunc);
 
             SearchNode startNode = nodes[from.x, from.y];
             startNode.IsObstacle = false;
@@ -123,7 +161,7 @@ namespace Pal3.Core.Algorithm.PathFinding
 
         private static IList<(int x, int y)> SearchPath(SearchNode startNode,
             SearchNode endNode,
-            SearchNode[,] nodes,
+            SearchGrid nodes,
             Func<(int x, int y), (int x, int y), int> heuristicFunc,
             bool requireReachable)
         {
@@ -206,12 +244,12 @@ namespace Pal3.Core.Algorithm.PathFinding
             return path;
         }
 
-        private static bool IsPositionInsideGrid(int x, int y, SearchNode[,] nodes)
+        private static bool IsPositionInsideGrid(int x, int y, SearchGrid nodes)
         {
             return (x >= 0 && x < nodes.GetLength(0) && y >= 0 && y < nodes.GetLength(1));
         }
 
-        private static SearchNode GetNode(int x, int y, SearchNode[,] nodes)
+        private static SearchNode GetNode(int x, int y, SearchGrid nodes)
         {
             return IsPositionInsideGrid(x, y, nodes) ? nodes[x, y] : null;
         }
@@ -233,7 +271,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             SearchNode startNode,
             Func<(int x, int y), (int x, int y), int> heuristicFunc)
         {
-            SearchNode parent = (currentNode.X == startNode.X && currentNode.Y == startNode.Y)  ?
+            SearchNode parent = (currentNode.X == startNode.X && currentNode.Y == startNode.Y) ?
                 startNode : currentNode.Parent;
 
             float gCost = parent.GCost + heuristicFunc((parent.X, parent.Y), (nextNode.X, nextNode.Y));
@@ -243,7 +281,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             }
         }
 
-        private static List<SearchNode> GetNeighbors(SearchNode node, SearchNode[,] nodes, bool requireReachable)
+        private static List<SearchNode> GetNeighbors(SearchNode node, SearchGrid nodes, bool requireReachable)
         {
             List<SearchNode> result = new List<SearchNode>();
             (int x, int y) position = (node.X, node.Y);
@@ -269,11 +307,11 @@ namespace Pal3.Core.Algorithm.PathFinding
             int dx,
             int dy,
             List<SearchNode> result,
-            SearchNode[,] nodes)
+            SearchGrid nodes)
         {
             SearchNode node = GetNode(curtPosition.x + dx, curtPosition.y + dy, nodes);
 
-            if (node is {IsObstacle: false})
+            if (node is { IsObstacle: false })
             {
                 result.Add(node);
                 return true;
@@ -282,7 +320,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             return false;
         }
 
-        private static bool LineOfSight(SearchNode start, SearchNode end, SearchNode[,] nodes)
+        private static bool LineOfSight(SearchNode start, SearchNode end, SearchGrid nodes)
         {
             int x0 = start.X;
             int y0 = start.Y;
@@ -303,7 +341,7 @@ namespace Pal3.Core.Algorithm.PathFinding
                 }
 
                 SearchNode node = GetNode(x0, y0, nodes);
-                if (node is {IsObstacle: true})
+                if (node is { IsObstacle: true })
                 {
                     return false;
                 }
@@ -323,7 +361,7 @@ namespace Pal3.Core.Algorithm.PathFinding
             }
         }
 
-        private static bool HasClearSegment(SearchNode start, SearchNode end, SearchNode[,] nodes)
+        private static bool HasClearSegment(SearchNode start, SearchNode end, SearchGrid nodes)
         {
             int x = start.X;
             int y = start.Y;

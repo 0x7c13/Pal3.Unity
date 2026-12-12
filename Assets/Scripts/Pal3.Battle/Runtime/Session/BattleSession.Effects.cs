@@ -463,7 +463,10 @@ namespace Pal3.Battle
         // system pass transfers MagicWait to the spell's stage.
         private static bool CanInterruptCast(Actor actor) => actor.Run?.Casting == true ||
             actor.CastGauge == FullCastGauge && actor.Run is
-            { Kind: BattleAction.Skill, SystemStarted: true, StageHandle: null, Ability: { IsMagic: true }, ElementWheel: false };
+            { Kind: BattleAction.Skill, StageHandle: null, Ability: { IsMagic: true }, ElementWheel: false } &&
+            // A completed chant still owns MagicWait while hurt delays stage entry.
+            // Instant level-four spells have no positive cast speed to retain.
+            (actor.Run.SystemStarted || actor.Run.AwaitingBodyIdle && actor.CastSpeed > 0);
 
         private bool ApplyState(Actor target, BattleState state, bool remove, int? duration = null, bool permanent = false, Actor source = null, long actionId = 0, bool sound = true)
         {

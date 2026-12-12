@@ -193,6 +193,7 @@ namespace Pal3.Game.State
         public float? Z;
         public float? Facing;
         public int? Script;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float? Scale;
 #if PAL3A
         public int? NoTurn;
         public bool WolfForm;

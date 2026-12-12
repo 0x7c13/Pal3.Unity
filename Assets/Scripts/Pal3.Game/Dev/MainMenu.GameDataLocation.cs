@@ -26,15 +26,12 @@ namespace Pal3.Game.Dev
 
     public sealed partial class MainMenu
     {
-        private static readonly Rect GameDataPanelRect = new(90, 56, 620, 444);
-        private static readonly Rect GameDataTitleRect = new(126, 76, 548, 34);
-        private static readonly Rect GameDataBodyRect = new(126, 116, 548, 214);
-        private static readonly Rect GameDataLoadingRect = new(126, 336, 548, 36);
-        private static readonly Rect GameDataRow1FullButtonRect = new(136, 382, 528, 42);
-        private static readonly Rect GameDataRow1LeftButtonRect = new(136, 382, 248, 42);
-        private static readonly Rect GameDataRow1RightButtonRect = new(416, 382, 248, 42);
-        private static readonly Rect GameDataRow2LeftButtonRect = new(136, 437, 248, 42);
-        private static readonly Rect GameDataRow2RightButtonRect = new(416, 437, 248, 42);
+        private static readonly Rect GameDataBodyRect = new(60, 144, 680, 224);
+        private static readonly Rect GameDataLoadingRect = new(60, 384, 680, 32);
+        private static readonly Rect GameDataRow1FullButtonRect = new(60, 450, 680, 36);
+        private static readonly Rect GameDataRow1LeftButtonRect = new(60, 450, 326, 36);
+        private static readonly Rect GameDataRow1RightButtonRect = new(414, 450, 326, 36);
+        private static readonly Rect GameDataRow2LeftButtonRect = new(60, 516, 326, 36);
 
         private Func<OriginalDocumentKind, IOriginalDocumentRequest> _openGameDataDocuments =
             OriginalDocumentPicker.CreateGameDataFolderFactory();
@@ -48,40 +45,48 @@ namespace Pal3.Game.Dev
 
         private void ShowNativeGameDataSettings()
         {
-            NativeBegin(NativeMenuPage.Settings, "游戏数据目录", ShowNativeSettings, navigation: false);
-            NativePanel(GameDataPanelRect);
-            _nativeView.Text("Game data title", "游戏数据目录", GameDataTitleRect, 25, NativeLight);
-            NativeDialogBody(BuildGameDataStatusSummary(), GameDataBodyRect, 19);
+            Button backButton = BeginSettingsFrame(ShowNativeSettings, sidebar: false, title: "游戏数据目录");
+            var body = NativeDescription("Dialog body", GameDataBodyRect, 13, out var scroll);
+            body.color = SettingsMuted;
+            body.text = BuildGameDataStatusSummary();
+            ResizeNativeDescription(body, scroll);
 
             NativeMenuLoadingIndicator loadingIndicator = _nativeView.LoadingIndicator("GameDataLoading", GameDataLoadingRect);
+            loadingIndicator.StatusLabel.color = SettingsTextColor;
+            loadingIndicator.StatusLabel.fontSize = 14;
+            foreach (Image spoke in loadingIndicator.GetComponentsInChildren<Image>(true))
+            {
+                Color tint = SettingsValueText;
+                tint.a = spoke.color.a;
+                spoke.color = tint;
+            }
 
             var entryButtons = new List<Button>();
             Button preferred;
             if (_openGameDataDocuments != null)
             {
-                preferred = NativeButton("文件 App", GameDataRow1LeftButtonRect,
+                preferred = SettingsButton("文件 App", GameDataRow1LeftButtonRect,
                     () => Pal3.Instance.StartCoroutine(PickExternalGameDataFolder()));
-                Button sandboxButton = NativeButton("游戏目录", GameDataRow1RightButtonRect,
+                Button sandboxButton = SettingsButton("游戏目录", GameDataRow1RightButtonRect,
                     ShowSandboxGameDataFolderPicker);
                 entryButtons.Add(preferred);
                 entryButtons.Add(sandboxButton);
             }
             else
             {
-                preferred = NativeButton("选择数据目录", GameDataRow1FullButtonRect,
+                preferred = SettingsButton("选择数据目录", GameDataRow1FullButtonRect,
                     ShowSandboxGameDataFolderPicker);
                 entryButtons.Add(preferred);
             }
 
             string resetLabel = _gameSettings.HasEmbeddedGameData() ? "恢复内置数据" : "恢复默认";
-            Button resetButton = NativeButton(
+            Button resetButton = SettingsButton(
                 resetLabel,
                 GameDataRow2LeftButtonRect,
                 ResetGameDataLocationToAutomatic,
                 enabled: _gameSettings.CanResetGameDataFolderToAutomatic());
             entryButtons.Add(resetButton);
 
-            Button backButton = NativeButton("返回", GameDataRow2RightButtonRect, ShowNativeSettings);
             CanvasGroup cancelGroup = backButton.gameObject.AddComponent<CanvasGroup>();
             _originalDocumentCancelButton = backButton;
             _gameDataLocationPage = new OriginalImportSourcePage(
