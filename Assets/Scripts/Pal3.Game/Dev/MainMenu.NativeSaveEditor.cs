@@ -21,6 +21,8 @@ namespace Pal3.Game.Dev
 
     public sealed partial class MainMenu
     {
+        internal Func<double> EditorInputClock { get; set; } = () => Time.realtimeSinceStartupAsDouble;
+
         private SaveEditorDraft _editDraft;
 
         private GameSaveSnapshot Editing => _editDraft.Save;
@@ -41,7 +43,7 @@ namespace Pal3.Game.Dev
         {
             PlayNativeUiFeedbackSfx("wa006");
             _editSourcePage = 0;
-            ShowEditorSources();
+            LoadEditorSources(opening: true);
         }
 
         private void ReturnFromEditor()
@@ -60,24 +62,57 @@ namespace Pal3.Game.Dev
             return close;
         }
 
-        private async void ShowEditorSources()
+        private void ShowEditorSources() => LoadEditorSources(opening: false);
+
+        private async void LoadEditorSources(bool opening)
         {
             ClearSaveEditor();
             var close = BeginEditorSources();
             var owner = _nativeView.Content;
             SettingsText("Scanning", "正在查找本地存档…", new Rect(52, 126, 420, 25));
             NativeComplete(close);
+            // The scan can replace the page. Both pages share the same one-second window.
+            double readyAt = opening ? EditorInputClock() + 1.0 : 0;
+            GuardEditorInput(readyAt);
             try
             {
                 int[] slots = await Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + 1)
                     .Where(_saveManager.SaveSlotExists).OrderByDescending(_saveManager.GetSaveSlotLastWriteTime).ToArray());
-                if (OwnsEditorPage(owner))
-                    DrawEditorSources(slots);
+                if (!OwnsEditorPage(owner))
+                    return;
+                DrawEditorSources(slots);
             }
             catch (Exception error)
             {
-                if (OwnsEditorPage(owner))
-                    NativeMessage("无法读取存档列表", error.GetBaseException().Message, ReturnFromEditor);
+                if (!OwnsEditorPage(owner))
+                    return;
+                NativeMessage("无法读取存档列表", error.GetBaseException().Message, ReturnFromEditor);
+            }
+            GuardEditorInput(readyAt);
+        }
+
+        private void GuardEditorInput(double readyAt)
+        {
+            if (EditorInputClock() >= readyAt)
+                return;
+
+            Transform owner = _nativeView.Content;
+            // Route pointer-down to the backdrop so a release after unlock cannot click a button.
+            var content = owner.gameObject.AddComponent<CanvasGroup>();
+            content.blocksRaycasts = false;
+            _mainMenuCanvasGroup.interactable = false;
+            _eventSystem.SetSelectedGameObject(null);
+            Pal3.Instance.StartCoroutine(ResumeInput());
+
+            IEnumerator ResumeInput()
+            {
+                yield return new WaitUntil(() => !OwnsEditorPage(owner) || EditorInputClock() >= readyAt);
+                if (!OwnsEditorPage(owner))
+                    yield break;
+                content.blocksRaycasts = true;
+                UnityEngine.Object.Destroy(content);
+                _mainMenuCanvasGroup.interactable = true;
+                _nativeView.RefreshNavigation();
             }
         }
 

@@ -21,6 +21,7 @@ namespace Pal3.Game.Tests
     using State;
     using UI.NativeMenus;
     using UnityEngine;
+    using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
@@ -28,9 +29,11 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private static bool EditorSourcesVisible() => View().Content.GetComponentsInChildren<NativeMenuControl>()
+            .Any(control => control.Label == "打开 .arc / .save 文件");
+
         private static IEnumerator EditorSourcesReady() =>
-            Wait(() => View().Content.GetComponentsInChildren<NativeMenuControl>()
-                .Any(control => control.Label == "打开 .arc / .save 文件"), "save editor sources");
+            Wait(() => EditorSourcesVisible() && View().IsParentInteractive(), "save editor sources");
 
         private static IEnumerator EditorTask(Task task, bool invalid = false)
         {
@@ -289,6 +292,9 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return null;
+            var clock = menu.EditorInputClock;
+            double now = 0;
+            menu.EditorInputClock = () => now;
             try
             {
                 Assert.That(TitleLogo().GetComponent<Selectable>(), Is.Null);
@@ -311,6 +317,8 @@ namespace Pal3.Game.Tests
                 yield return TapLogo("mouse", 1);
                 Assert.That(View().Title, Is.EqualTo("逆天改命"));
                 Assert.That(NativeLabel("Motto"), Is.EqualTo("天命可违，因果自负。"));
+                Assert.That(View().IsParentInteractive(), Is.False);
+                now = 1;
                 yield return EditorSourcesReady();
                 AssertVisibleControlsFit(View(), "Save editor sources");
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
@@ -323,11 +331,40 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Title, Is.EqualTo("标题"));
                 yield return TapLogo("touch", 1);
                 Assert.That(View().Title, Is.EqualTo("逆天改命"));
-                yield return Activate(ButtonFor("关闭选项"), "mouse");
+                yield return Wait(EditorSourcesVisible, "list drawn during input guard");
+                var close = ButtonFor("关闭选项");
+                Assert.That(close.IsInteractable(), Is.False);
+                Canvas.ForceUpdateCanvases();
+                var rect = (RectTransform)close.transform;
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                void Touch(UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(Touchscreen.current, new TouchState { touchId = 1, phase = phase, position = point });
+
+                // An extra tap and a press held past the guard must both be discarded.
+                Touch(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Touch(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(close.IsInteractable(), Is.False);
+                now = 1.999;
+                Touch(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                yield return null;
+                Assert.That(close.IsInteractable(), Is.False, "still guarded after 999 ms");
+                now = 2;
+                yield return EditorSourcesReady();
+                Touch(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                yield return null;
+                Assert.That(View().Title, Is.EqualTo("逆天改命"));
+                Assert.That(close.IsInteractable(), Is.True);
+                Assert.That(View().Content.GetComponent<CanvasGroup>(), Is.Null);
+                yield return Activate(close, "mouse");
                 Assert.That(View().Title, Is.EqualTo("标题"));
             }
             finally
             {
+                menu.EditorInputClock = clock;
                 menu.HideMenu();
             }
         }
@@ -344,6 +381,9 @@ namespace Pal3.Game.Tests
             var left = new GamepadState().WithButton(GamepadButton.LeftShoulder);
             var right = new GamepadState().WithButton(GamepadButton.RightShoulder);
             var both = new GamepadState().WithButton(GamepadButton.LeftShoulder).WithButton(GamepadButton.RightShoulder);
+            var clock = menu.EditorInputClock;
+            double now = 0;
+            menu.EditorInputClock = () => now;
             try
             {
                 var gesture = TitleLogo().GetComponent<NativeTitleSaveEditor>();
@@ -361,16 +401,27 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(Field(gesture, "_holding"), Is.Null);
                 InputSystem.QueueStateEvent(first, both);
-                yield return new WaitForSecondsRealtime(6.3f);
-                Assert.That(View().Title, Is.EqualTo("标题"));
-                yield return new WaitForSecondsRealtime(1f);
-                Assert.That(View().Title, Is.EqualTo("逆天改命"));
+                yield return Wait(() => Field(gesture, "_holding") != null, "shoulder hold restarted");
+                double started = (double)Field(gesture, "_started");
+                yield return Wait(() => View().Title == "逆天改命", "shoulder hold unlock");
+                Assert.That(Time.unscaledTimeAsDouble - started, Is.GreaterThanOrEqualTo(7));
+                Assert.That(View().IsParentInteractive(), Is.False);
+                InputSystem.QueueStateEvent(first, both.WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(first, both);
+                yield return null;
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+                now = 1;
+                yield return EditorSourcesReady();
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(EventSystem.current.firstSelectedGameObject));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.Null);
                 yield return Activate(ButtonFor("关闭选项"), "mouse");
                 Assert.That(View().Title, Is.EqualTo("标题"));
                 Assert.That(Field(TitleLogo().GetComponent<NativeTitleSaveEditor>(), "_holding"), Is.Null);
             }
             finally
             {
+                menu.EditorInputClock = clock;
                 InputSystem.RemoveDevice(first);
                 InputSystem.RemoveDevice(second);
                 menu.HideMenu();
@@ -398,7 +449,8 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor($"存档 {slot:00}"), "touch");
                 Assert.That(View().Title, Is.EqualTo("打开存档"));
                 yield return Activate(ButtonFor("返回"), "pad");
-                yield return EditorSourcesReady();
+                yield return Wait(EditorSourcesVisible, "return to sources without a second guard");
+                Assert.That(View().IsParentInteractive(), Is.True);
                 Assert.That(Field(menu, "_editDraft"), Is.Null);
                 yield return Activate(ButtonFor($"存档 {slot:00}"), "pad");
                 Assert.That(View().Title, Is.EqualTo("打开存档"));
