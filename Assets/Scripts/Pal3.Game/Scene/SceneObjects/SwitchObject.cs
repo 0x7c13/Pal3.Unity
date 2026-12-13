@@ -94,6 +94,19 @@ namespace Pal3.Game.Scene.SceneObjects
             return sceneObjectGameEntity;
         }
 
+        internal void SyncLiftState(byte liftState)
+        {
+            if (ObjectInfo.SwitchState == liftState)
+                return;
+
+            FlipAndSaveSwitchState();
+            if (IsActivated && ModelType == SceneObjectModelType.CvdModel)
+            {
+                var renderer = GetCvdModelRenderer();
+                renderer.SetCurrentTime(liftState == 1 ? renderer.GetDefaultAnimationDuration() : 0f);
+            }
+        }
+
         public override bool IsDirectlyInteractable(float distance)
         {
             return IsActivated && !_linkPending &&
@@ -116,7 +129,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 (ObjectInfo.ScriptId != ScriptConstants.InvalidScriptId || ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID);
             if (!deferLink && !IsInteractableBasedOnTimesCount())
                 yield break;
-            _linkPending = deferLink;
+            // A carried handle animates now, but the lift commits both states on arrival.
+            bool liftControl = ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID &&
+                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is LiftingPlatformObject lift &&
+                lift.CarriesControl(this);
+            _linkPending = deferLink || liftControl;
 
             bool shouldResetCamera = false;
 
@@ -145,7 +162,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 CameraFocusOnObject(ObjectInfo.Id);
             }
 
-            if (!deferLink && !linkedGate)
+            if (!deferLink && !linkedGate && !liftControl)
                 CommitSwitch();
 
             if (ctx.StartedByPlayer &&
@@ -189,6 +206,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 () => !ReferenceEquals(owner, GetGameEntity()));
             if (!ReferenceEquals(owner, GetGameEntity()))
                 yield break;
+
+            if (liftControl)
+                _linkPending = false;
 
             // Special handling for master flower switch located in
             // the scene m16 4

@@ -139,6 +139,11 @@ namespace Pal3.Game.Scene.SceneObjects
             BindCreatedCarriedObject(scene, ownership);
         }
 
+        internal bool CarriesControl(SwitchObject control) =>
+            ObjectInfo.Parameters[1] != 0 && ObjectInfo.Parameters[2] != 0 &&
+            ObjectInfo.Parameters[2] == control.ObjectInfo.Id && control.ObjectInfo.LinkedObjectId == ObjectInfo.Id &&
+            control.ObjectInfo.Parameters[1] == 0 && control.ObjectInfo.Times == INFINITE_TIMES_COUNT;
+
         internal void BindCreatedCarriedObject(GameScene scene, MinimapManager ownership)
         {
             SceneObject carried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
@@ -147,6 +152,11 @@ namespace Pal3.Game.Scene.SceneObjects
             ownership?.BeginNativeObjectPoseUpdate(scene, carried.ObjectInfo.Id);
             try
             {
+                // The last completed stop owns the handle pose, including on older
+                // saves made after a ride was interrupted (M17/7).
+                if (carried is SwitchObject control && CarriesControl(control))
+                    control.SyncLiftState(ObjectInfo.SwitchState);
+
                 Vector3 position = carried.ScriptMovementPosition;
                 position.y = ScriptMovementPosition.y;
                 carried.SetRuntimeMovementPosition(position);

@@ -1698,6 +1698,20 @@ namespace Pal3.Game.State
                     ownership.DiscardLegacyObjectOwnership(scene, checkpoint);
                 }
             }
+#if PAL3
+            // Replaying a legacy checkpoint can replace the lift or its handle
+            // after scene creation. Rebind the final pair and its map ownership.
+            foreach (var obj in scene.GetAllSceneObjects().Values)
+            {
+                if (obj is not Scene.SceneObjects.LiftingPlatformObject lift || lift.ObjectInfo.Parameters[2] == 0)
+                    continue;
+
+                int carriedId = lift.ObjectInfo.Parameters[2];
+                if ((drift.Contains(lift.ObjectInfo.Id) || drift.Contains(carriedId)) &&
+                    scene.GetSceneObject(carriedId) is Scene.SceneObjects.SwitchObject control && lift.CarriesControl(control))
+                    lift.BindCreatedCarriedObject(scene, ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>());
+            }
+#endif
         }
 
         private static void RestoreActor(GameScene scene, int id, SavedSceneActor state)
