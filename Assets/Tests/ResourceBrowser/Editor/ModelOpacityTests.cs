@@ -161,6 +161,38 @@ namespace Pal3.ResourceBrowser.Tests
                 }
             }, Array.Empty<TagNode>());
 
+        [Test]
+        public void ConsecutivePolUploadsKeepIndependentVerticesIndicesAndUvs()
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), true);
+            using var textures = new Textures();
+            var root = new GameObject("POL upload");
+            try
+            {
+                var first = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var second = Weapon(GameBoxBlendFlag.AlphaBlend);
+                second.Meshes[0].VertexInfo.GameBoxPositions = new GameBoxVector3[] { new(30, 0, 0), new(30, 10, 0), new(30, 0, 10) };
+                second.Meshes[0].VertexInfo.Uvs[0][0] = new GameBoxVector2(.25f, .75f);
+                second.Meshes[0].Textures[0].GameBoxTriangles = new[] { 0, 1, 2, 2, 1, 0 };
+                var source = new PolFile(1, new[] { first.NodeDescriptions[0], second.NodeDescriptions[0] },
+                    new[] { first.Meshes[0], second.Meshes[0] }, Array.Empty<TagNode>());
+                root.AddComponent<PolyModelRenderer>().Render(source, textures, manager, true,
+                    textureFactory: new UnityTextureFactory(), animateWater: false);
+                Mesh[] meshes = root.GetComponentsInChildren<MeshFilter>().Select(f => f.sharedMesh).ToArray();
+                Assert.That(meshes.Length, Is.EqualTo(2));
+                Assert.That(meshes[0].vertices, Is.EqualTo(Vertices.ToUnityPositions()));
+                Assert.That(meshes[1].vertices, Is.EqualTo(second.Meshes[0].VertexInfo.GameBoxPositions.ToUnityPositions()));
+                Assert.That(meshes[0].triangles, Is.EqualTo(new[] { 2, 1, 0 }));
+                Assert.That(meshes[1].triangles, Is.EqualTo(new[] { 0, 1, 2, 2, 1, 0 }));
+                Assert.That(meshes[0].uv[0], Is.Not.EqualTo(meshes[1].uv[0]));
+                Assert.That(meshes[0].uv2, Is.EqualTo(meshes[0].uv));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [TestCase(true, true, 1)]
         [TestCase(false, true, 0)]
         [TestCase(true, false, 0)]

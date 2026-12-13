@@ -81,9 +81,11 @@ namespace Pal3.Game.Rendering.Renderer
             _textureCache = BuildTextureCache(polFile, textureProvider);
 
             var batches = new Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch>();
+            var textures = new List<(string name, ITexture2D texture)>(2);
+            var immediate = new PolMeshBatch();
             for (int i = 0; i < polFile.Meshes.Length; i++)
             {
-                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance);
+                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate);
             }
             foreach (var entry in batches)
                 RenderGeometry("POL " + entry.Key.cell, entry.Value, entry.Key.materials, appearance: entry.Key.appearance);
@@ -224,7 +226,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         private void RenderMeshInternal(PolGeometryNode meshNode, PolMesh mesh,
             Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch> batches,
-            int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance)
+            int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance,
+            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate)
         {
             Vector3[] positions = mesh.VertexInfo.GameBoxPositions.ToUnityPositions();
             Vector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals.ToUnityNormals() : null;
@@ -244,7 +247,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             for (int i = 0; i < mesh.Textures.Length; i++)
             {
-                List<(string name, ITexture2D texture)> textures = new();
+                textures.Clear();
                 foreach (string textureName in mesh.Textures[i].Material.TextureFileNames)
                 {
                     if (string.IsNullOrEmpty(textureName))
@@ -307,7 +310,7 @@ namespace Pal3.Game.Rendering.Renderer
                 bool batchable = _modelMode == PolModelMode.Game && sharedLighting && _isStaticObject && blendFlag == GameBoxBlendFlag.Opaque &&
                     !mainTexture.name.StartsWith(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, StringComparison.OrdinalIgnoreCase);
                 Vector3Int cell = default;
-                batchable &= PolMeshBatch.TryGetCell(map, positions, out cell);
+                batchable = batchable && PolMeshBatch.TryGetCell(map, positions, out cell);
                 PolMeshBatch geometry;
                 if (batchable)
                 {
@@ -323,7 +326,11 @@ namespace Pal3.Game.Rendering.Renderer
                         batches.Add(key, geometry = new PolMeshBatch());
                 }
                 else
-                    geometry = new PolMeshBatch();
+                {
+                    // Unbatched groups are uploaded synchronously inside this iteration.
+                    immediate.Clear();
+                    geometry = immediate;
+                }
 
 #if UNITY_EDITOR
                 geometry.Sources.Add(new PolMeshBatchInfoPresenter.SourceGroup
@@ -366,9 +373,8 @@ namespace Pal3.Game.Rendering.Renderer
             StaticMeshRenderer renderer = entity.AddComponent<StaticMeshRenderer>();
             _meshRenderers.Add(renderer);
             _meshEntities.Add(entity);
-            Mesh mesh = renderer.Render(geometry.Positions.ToArray(), geometry.Triangles.ToArray(),
-                geometry.Normals.Count > 0 ? geometry.Normals.ToArray() : null,
-                (0, geometry.MainUvs.ToArray()), (1, geometry.LightmapUvs.ToArray()), materials.Materials, isDynamic: false);
+            Mesh mesh = renderer.RenderStatic(geometry.Positions, geometry.Triangles, geometry.Normals,
+                geometry.MainUvs, geometry.LightmapUvs, materials.Materials);
             if (geometry.Colors.Count > 0)
                 mesh.SetColors(geometry.Colors);
             if (sourceBounds.HasValue)

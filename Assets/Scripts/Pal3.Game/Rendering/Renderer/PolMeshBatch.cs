@@ -24,6 +24,19 @@ namespace Pal3.Game.Rendering.Renderer
         internal readonly List<Dev.Presenters.PolMeshBatchInfoPresenter.SourceGroup> Sources = new();
 #endif
 
+        internal void Clear()
+        {
+            Positions.Clear();
+            Normals.Clear();
+            Colors.Clear();
+            MainUvs.Clear();
+            LightmapUvs.Clear();
+            Triangles.Clear();
+#if UNITY_EDITOR
+            Sources.Clear();
+#endif
+        }
+
         internal void Add(PolMeshIndexMap map, Vector3[] positions, Vector3[] normals,
             Vector2[] mainUvs, Vector2[] lightmapUvs, Color32[] colors = null, bool geometricNormals = false)
         {
