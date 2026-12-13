@@ -27,7 +27,10 @@ namespace Pal3.Game.Tests
     using Dev;
     using GameSystems.Inventory;
 #if PAL3
+    using GameSystems.Battle;
     using GameSystems.Special;
+    using GameSystems.Team;
+    using Scene;
 #endif
     using GameSystems.Trading;
     using global::Pal3.ResourceBrowser;
@@ -208,6 +211,178 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioSwordFacesReflectLongjingshiAvailability()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var original = crafting.Capture();
+            var progress = Get<PlayerProgressManager>();
+            var actors = progress.CaptureProgress();
+            var inventory = Get<InventoryManager>();
+            var items = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            try
+            {
+                var state = crafting.Capture();
+                state.SwordPurifyingEnabled = true;
+                state.SwordFacesKnown = true;
+                state.PurifiedFaces = 0;
+                crafting.Restore(state);
+                progress.Execute(new PlayerSetProgressCommand(0, 60, 6603));
+                inventory.RestoreInventory(money, new Dictionary<int, int>());
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa001");
+                foreach (string face in new[] { "水 · 阴面", "水 · 阳面" })
+                {
+                    yield return Activate(ButtonFor(face), "touch");
+                    sounds.ExpectOnce("wa003");
+                    Assert.That(View().Title, Is.EqualTo(face));
+                    Assert.That(View().Content.GetComponentsInChildren<Button>()
+                        .Single(button => button.name == "确认净化").interactable, Is.False);
+                    if (face == "水 · 阳面")
+                    {
+                        Assert.That(inventory.TryAdd(6408, 1), Is.True);
+                    }
+                    yield return Activate(ButtonFor("返回魔剑"), "mouse");
+                    sounds.ExpectOnce("wa001");
+                }
+
+                yield return Activate(ButtonFor("水 · 阴面"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(inventory.GetQuantity(6408), Is.EqualTo(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+                inventory.RestoreInventory(money, items);
+                progress.RestoreProgress(actors);
+                crafting.Restore(original);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioGhostCityFlightStaysDisabledWithPopupSound()
+        {
+            yield return BootAndEnter();
+            Get<SceneManager>().LoadScene("q14", "q14");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            try
+            {
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa001");
+                Transform page = View().Content;
+                Button flight = page.GetComponentsInChildren<Button>().Single(button => button.name == "御剑飞行");
+                Assert.That(flight.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)flight.transform, "mouse");
+                sounds.ExpectOnce("wa003");
+                Assert.That(View().Content, Is.SameAs(page));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioCatalogueDisabledArrowsStayOnPage()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var battle = Get<BattleManager>().Progress;
+            var original = battle.Capture();
+            Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(1));
+            try
+            {
+                var recorded = battle.Capture();
+                recorded.DefeatedMonsters.Clear();
+                recorded.DefeatedMonsters.UnionWith(Get<GameResourceProvider>().GetCombatActorInfos().Values
+                    .Where(actor => actor.Type == CombatActorType.Demon).Take(2).Select(actor => (int)actor.Id));
+                Assert.That(recorded.DefeatedMonsters.Count, Is.EqualTo(2));
+                battle.Restore(recorded, recalculateAttributes: false);
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("降妖谱"), "touch");
+                sounds.ExpectOnce("wa001");
+                foreach (var (race, label, input) in new[] { ("神", "上一页", "touch"), ("魔", "下一页", "mouse") })
+                {
+                    Button tab = View().Content.GetComponentsInChildren<Button>()
+                        .Single(button => button.name.StartsWith(race + "（", StringComparison.Ordinal));
+                    yield return Activate(tab, "mouse");
+                    sounds.ExpectOnce("wa016");
+                    if (race == "魔")
+                    {
+                        yield return Activate(ButtonFor("下一页"), "touch");
+                        sounds.ExpectOnce("wa016");
+                    }
+
+                    Transform page = View().Content;
+                    Button arrow = page.GetComponentsInChildren<Button>().Single(button => button.name == label);
+                    Assert.That(arrow.interactable, Is.False);
+                    yield return ActivatePointer((RectTransform)arrow.transform, input);
+                    sounds.ExpectOnce("wa004");
+                    Assert.That(View().Content, Is.SameAs(page));
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+                battle.Restore(original, recalculateAttributes: false);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioPawnshopInvestmentChangesAfterSpendingLastCoin()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var items = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            var pawnshop = Get<PawnshopManager>();
+            PawnshopState original = pawnshop.Capture();
+            try
+            {
+                pawnshop.Restore(new PawnshopState { Investment = 124999 });
+                inventory.RestoreInventory(1, items);
+                Pal3.Instance.Execute(new MiniGameStartPawnshopCommand(0));
+                yield return null;
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("投资"), "touch");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("确认投资 1 文"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(inventory.GetTotalMoney(), Is.Zero);
+                Assert.That(View().Title, Is.EqualTo("当铺升至 D 级"));
+                yield return Activate(ButtonFor("继续"), "touch");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("投资"), "touch");
+                sounds.ExpectOnce("wa003");
+                Assert.That(View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>()
+                    .Any(text => text.text.Contains("当前金钱不足")), Is.True);
+                Assert.That(pawnshop.Capture().Investment, Is.EqualTo(125000));
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                pawnshop.Restore(original);
+                inventory.RestoreInventory(money, items);
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MenuClickAudioSwordTabReturnsFromLegacyNotice()
         {

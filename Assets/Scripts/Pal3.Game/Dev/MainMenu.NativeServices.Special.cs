@@ -79,6 +79,7 @@ namespace Pal3.Game.Dev
             internal int PurifiedFaces;
             internal bool SwordSkillEnabled;
             internal bool CanOpenFlight;
+            internal bool FlightRestrictedByScene;
             internal Action<int> SelectFace;
             internal Action ShowLegacyNotice;
             internal Action OpenFlight;
@@ -150,7 +151,7 @@ namespace Pal3.Game.Dev
                 items.Add(("交谈", talkAction, true));
             items.Add(("离开", leaveAction, true));
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(88, 118), items);
+            Button preferred = RenderScrollFlagColumn(new Vector2(88, 118), items, bindDefaultSound: true);
 
             Rect card = new(266, 118, 452, 294);
             NativePanel(card);
@@ -634,7 +635,13 @@ namespace Pal3.Game.Dev
                 Button flightBtn = NativeButton("御剑飞行", new Rect(532, 26, 113, 72),
                     NativeClick(model.OpenFlight), @"ui\GameMainUI\Sword\yjfx", enabled: model.CanOpenFlight);
                 if (model.CanOpenFlight)
+                {
                     preferred ??= flightBtn;
+                }
+                else if (model.FlightRestrictedByScene)
+                {
+                    BindNativeDisabledSound(flightBtn, NativeSfxPopup);
+                }
             }
 
             // Longjingshi medallion (664, 24, 122, 118) with live actual inventory count.
@@ -647,6 +654,7 @@ namespace Pal3.Game.Dev
 
             // Right Five-Element Yin/Yang purification column (684, 156, 109, 386).
             _nativeView.Picture(@"ui\GameMainUI\Sword\wulingControl.tga", new Rect(684, 156, 109, 386));
+            string faceSound = model.LongjingshiCount > 0 ? NativeSfxOk : NativeSfxPopup;
             int[] rowYs = { 170, 243, 317, 391, 466 };
             for (int e = 0; e < 5; e++)
             {
@@ -673,7 +681,7 @@ namespace Pal3.Game.Dev
                     bool canPurify = model.FacesKnown && model.HasSword;
                     int face = yinFace;
                     Button btn = NativeButton($"{elemNames[e]} · 阴面", yinRect,
-                        NativeClick(() => model.SelectFace(face)),
+                        NativeClick(() => model.SelectFace(face), faceSound),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_lunar", enabled: canPurify);
                     if (canPurify)
                     {
@@ -696,7 +704,7 @@ namespace Pal3.Game.Dev
                     bool canPurify = model.FacesKnown && model.HasSword;
                     int face = yangFace;
                     Button btn = NativeButton($"{elemNames[e]} · 阳面", yangRect,
-                        NativeClick(() => model.SelectFace(face)),
+                        NativeClick(() => model.SelectFace(face), faceSound),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_Positive", enabled: canPurify);
                     if (canPurify)
                     {
@@ -1011,12 +1019,20 @@ namespace Pal3.Game.Dev
             // Original left / right page turn arrows.
             bool canPrev = currentIdx > 0;
             bool canNext = currentIdx >= 0 && currentIdx + 1 < total;
-            NativeButton("上一页", new Rect(64, 372, 22, 38),
+            Button previousPage = NativeButton("上一页", new Rect(64, 372, 22, 38),
                 NativeClick(() => model.SelectEntry(currentIdx - 1), NativeSfxPage),
                 canPrev ? jbFolder + "Pgup" : jbFolder + "UnUp.tga", enabled: canPrev);
-            NativeButton("下一页", new Rect(694, 372, 22, 38),
+            Button nextPage = NativeButton("下一页", new Rect(694, 372, 22, 38),
                 NativeClick(() => model.SelectEntry(currentIdx + 1), NativeSfxPage),
                 canNext ? jbFolder + "Pgdw" : jbFolder + "UnDw.tga", enabled: canNext);
+            if (!canPrev)
+            {
+                BindNativeDisabledSound(previousPage);
+            }
+            if (!canNext)
+            {
+                BindNativeDisabledSound(nextPage);
+            }
 
             if (!showToolbar && model.Back != null)
                 NativeServiceExitButton(model.Back);

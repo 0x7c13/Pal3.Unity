@@ -381,14 +381,14 @@ namespace Pal3.Game.Dev
             };
         }
 
-        private void BindNativeDisabledSound(Button button)
+        private void BindNativeDisabledSound(Button button, string sound = NativeSfxError)
         {
             // Original UIButton and UIPushButton report disabled clicks. Locked replay cards use UIButtonEXA and stay silent.
             button.gameObject.AddComponent<NativeDisabledButtonClick>().Clicked = () =>
             {
                 if (_nativeView.IsParentInteractive() && button.transform.IsChildOf(_nativeView.Content))
                 {
-                    PlayNativeUiFeedbackSfx(NativeSfxError);
+                    PlayNativeUiFeedbackSfx(sound);
                 }
             };
         }

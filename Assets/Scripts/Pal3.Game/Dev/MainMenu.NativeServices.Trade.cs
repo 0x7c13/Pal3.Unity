@@ -103,7 +103,7 @@ namespace Pal3.Game.Dev
                 flagItems.Add(("交谈", talkAction, true));
             flagItems.Add(("离开", leaveAction, true));
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(82, 114), flagItems);
+            Button preferred = RenderScrollFlagColumn(new Vector2(82, 114), flagItems, bindDefaultSound: true);
 
             Rect card = new(260, 114, 460, 312);
             NativePanel(card);

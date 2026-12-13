@@ -30,6 +30,7 @@ namespace Pal3.Game.GameSystems.Special
             Sword sword = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture().MagicSword;
             string skill = _skills.TryGetValue(sword.SkillId, out var info) ? info.Name : "无";
             MainMenu menu = _menu();
+            var worldMap = ServiceLocator.Instance.Get<WorldMap.WorldMapManager>();
             menu.NativeRenderSwordOverview(new MainMenu.NativeSwordOverviewModel
             {
                 AttackBonus = sword.AttackBonus,
@@ -41,7 +42,8 @@ namespace Pal3.Game.GameSystems.Special
                 FacesKnown = _state.SwordFacesKnown,
                 PurifiedFaces = _state.PurifiedFaces,
                 SwordSkillEnabled = _state.SwordSkillEnabled,
-                CanOpenFlight = ServiceLocator.Instance.Get<WorldMap.WorldMapManager>().CanTravelFromCurrentScene(notify: false),
+                CanOpenFlight = worldMap.CanTravelFromCurrentScene(out bool restrictedByScene, notify: false),
+                FlightRestrictedByScene = restrictedByScene,
                 SelectFace = face =>
                 {
                     if (_state.SwordFacesKnown && HasSword && (_state.PurifiedFaces & (1 << face)) == 0)

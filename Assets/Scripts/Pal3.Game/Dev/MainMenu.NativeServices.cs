@@ -178,7 +178,8 @@ namespace Pal3.Game.Dev
             if (back != null)
                 entries.Add(("离开", back, true));
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(68, 76), entries);
+            Button preferred = RenderScrollFlagColumn(new Vector2(68, 76), entries,
+                bindDefaultSound: _nativeServicePage is NativeMenuPage.Trade or NativeMenuPage.Pawnshop);
 
             Rect infoRect = new(246, 76, 486, Mathf.Min(420f, bottomLimit - 96f));
             NativePanel(infoRect);
@@ -219,7 +220,7 @@ namespace Pal3.Game.Dev
                 flagItems.Add(("交谈", NativeClick(talkAction), true));
             flagItems.Add(("离开", leaveAction, true));
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(88, 120), flagItems);
+            Button preferred = RenderScrollFlagColumn(new Vector2(88, 120), flagItems, bindDefaultSound: false);
 
             Rect card = new(268, 120, 446, 300);
             NativePanel(card);
@@ -300,23 +301,24 @@ namespace Pal3.Game.Dev
             NativeBegin(NativeMenuPage.Pawnshop, "新安当", model.Leave, navigation: false);
 
             var flagItems = new List<(string Label, Action Action, bool Enabled)>();
-            if (model.Invest != null)
-                flagItems.Add(("投资", model.Invest, true));
-            if (model.Exhibit != null)
-                flagItems.Add(("古董陈列", model.Exhibit, true));
-            if (model.BuyStock != null)
-                flagItems.Add(("收购死当物", model.BuyStock, true));
-            if (model.SellItems != null)
-                flagItems.Add(("出售物品", model.SellItems, true));
-            if (model.Settings != null)
-                flagItems.Add(("经营方针", model.Settings, true));
-            if (model.Talk != null)
-                flagItems.Add(("交谈", model.Talk, true));
-            if (model.Rest != null)
-                flagItems.Add(("休息", model.Rest, true));
-            flagItems.Add(("离开", model.Leave, true));
+            void AddFlag(string label, Action action, string sound = NativeSfxOk)
+            {
+                if (action != null)
+                {
+                    flagItems.Add((label, NativeClick(action, sound), true));
+                }
+            }
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(68, 72), flagItems);
+            AddFlag("投资", model.Invest, model.Money <= 0 || model.Level >= 4 ? NativeSfxPopup : NativeSfxOk);
+            AddFlag("古董陈列", model.Exhibit);
+            AddFlag("收购死当物", model.BuyStock);
+            AddFlag("出售物品", model.SellItems);
+            AddFlag("经营方针", model.Settings);
+            AddFlag("交谈", model.Talk);
+            AddFlag("休息", model.Rest);
+            AddFlag("离开", model.Leave);
+
+            Button preferred = RenderScrollFlagColumn(new Vector2(68, 72), flagItems, bindDefaultSound: false);
 
             Rect card = new(244, 72, 490, 386);
             NativePanel(card);
@@ -740,7 +742,8 @@ namespace Pal3.Game.Dev
         }
 #endif
 
-        private Button RenderScrollFlagColumn(Vector2 origin, IReadOnlyList<(string Label, Action Action, bool Enabled)> items)
+        private Button RenderScrollFlagColumn(Vector2 origin, IReadOnlyList<(string Label, Action Action, bool Enabled)> items,
+            bool bindDefaultSound)
         {
             const float btnW = 112f;
             const float btnH = 30f;
@@ -754,8 +757,7 @@ namespace Pal3.Game.Dev
                 _nativeView.Picture(@"ui\assistant\Deal\FlagM.tga", new Rect(origin.x + 4, y + 1, 104, stepH));
                 (string label, Action action, bool enabled) = items[i];
                 Button btn = NativeArtLabelButton(label, new Rect(origin.x, y, btnW, btnH),
-                    _nativeServicePage is NativeMenuPage.Trade or NativeMenuPage.Pawnshop or NativeMenuPage.Crafting
-                        ? NativeClick(action) : action,
+                    bindDefaultSound ? NativeClick(action) : action,
                     enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                     enabled ? NativeInk : NativeInkMuted, 17, TextAlignmentOptions.Center, enabled);
                 if (enabled)

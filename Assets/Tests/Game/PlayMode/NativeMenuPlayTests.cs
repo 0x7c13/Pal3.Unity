@@ -1101,6 +1101,10 @@ namespace Pal3.Game.Tests
                 .Single(control => control.Label == "御剑飞行").GetComponent<Button>();
             Assert.That(flight.interactable, Is.False);
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.EqualTo(flight.gameObject));
+            using var sounds = new OperationFeedbackSoundProbe();
+            yield return ActivatePointer((RectTransform)flight.transform, "touch");
+            sounds.ExpectOnce("wa003");
+            Assert.That(flight.interactable, Is.False);
             menu.HideMenu();
         }
 #elif PAL3A
