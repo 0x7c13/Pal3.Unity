@@ -226,6 +226,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3
             if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
             {
+                _hud.SetInitialGamepad(_gamepad?.PointingDevice);
                 _hud.TakeGamepadInput(_manager.Session);
                 return;
             }
