@@ -253,6 +253,19 @@ namespace Pal3.Game.Scene
 #endif
                 _currentGameScene.Load(scnFile, _currentSceneRoot, CurrentSceneAddress);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
+#if PAL3
+                // M17/6 script 182 resets the tower puzzle. Retire the skipped
+                // overrides once, before new interactions can save another stop.
+                // The entrance from M17/8 keeps the existing puzzle state.
+                if (saveCurrentScene && scnFile.SceneInfo.Is("m17", "7"))
+                {
+                    foreach (int id in _sceneObjectIdsToNotLoadFromSaveState)
+                    {
+                        if (id is >= 3 and <= 27)
+                            _sceneStateManager.RemoveSceneObjectStateOverride(scnFile.SceneInfo, id);
+                    }
+                }
+#endif
             }
             catch
             {

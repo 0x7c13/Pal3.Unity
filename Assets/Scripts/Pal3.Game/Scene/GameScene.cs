@@ -864,7 +864,7 @@ namespace Pal3.Game.Scene
             {
 #if PAL3
                 if (sceneObject is LiftingPlatformObject platform)
-                    platform.BindCreatedCarriedObject(this, ownership);
+                    platform.BindPlatformObjects(this, ownership);
 #elif PAL3A
                 if (sceneObject is LiftingPlatformObject platform)
                     platform.BindCreatedNativeObjects(this, ownership);
