@@ -517,6 +517,59 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorSluiceOnlyRespondsFromTheUpperBank()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m01", "1");
+            var gameplay = Get<PlayerGamePlayManager>();
+            var sluice = scene.GetSceneObject(9);
+            var water = scene.GetSceneObject(30);
+            foreach (var lower in new[] { new Vector2Int(182, 158), new Vector2Int(183, 159) })
+            {
+                FaceFieldObject(scene, 9, lower.x, lower.y);
+                yield return null;
+                Vector2 point = FrameCursorObject(scene, 9);
+                Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal), $"Lower bank {lower}");
+                typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)point);
+                Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.False);
+                Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+                Assert.That(water.IsActivated, Is.True);
+                Assert.That(sluice.ObjectInfo.Times, Is.EqualTo(1));
+            }
+
+            FaceFieldObject(scene, 9, 190, 159);
+            yield return null;
+            Vector2 upper = FrameCursorObject(scene, 9);
+            Assert.That(gameplay.GetFieldCursor(upper), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(upper);
+            yield return Wait(() => !water.IsActivated, "upper-bank click runs water release script 500");
+            Assert.That(sluice.ObjectInfo.Times, Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorSkipsAnActiveRareChestWithThreeRecordedFailures()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m02", "1");
+            var chest = scene.GetSceneObject(35);
+            var states = Get<State.SceneStateManager>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, chest.ObjectInfo.LayerIndex));
+            yield return null;
+            Vector2 point = FrameCursorObject(scene, 35);
+            states.SetRareChestFailures(scene.GetSceneInfo(), 35, 2);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+
+            // An archive can retain the model independently of its attempt counter.
+            states.SetRareChestFailures(scene.GetSceneInfo(), 35, 3);
+            Assert.That(chest.IsActivated, Is.True);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal));
+            typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)point);
+            Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.False);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorDoorRearmsOnlyAfterLeavingItsTrigger()
         {
             yield return BootAndEnter();

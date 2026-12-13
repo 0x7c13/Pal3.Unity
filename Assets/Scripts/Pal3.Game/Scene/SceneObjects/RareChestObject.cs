@@ -39,11 +39,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance)
         {
-#if PAL3A
+#if PAL3
+            return IsActivated && distance < MAX_INTERACTION_DISTANCE && !_pal3Opening &&
+                GetPal3FailureCount(ServiceLocator.Instance.Get<SceneStateManager>()) < 3;
+#elif PAL3A
             if (UsesNativeChest)
                 return IsActivated && distance < 600f / 20f && NativeChestRecord.SubState == 0 && NativeChestRecord.SubBoxState != 3;
-#endif
             return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+#endif
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() =>

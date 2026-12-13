@@ -158,6 +158,8 @@ namespace Pal3.Game.GamePlay
 #if PAL3
             if (target is PushableObject box)
                 return layer == info.LayerIndex && box.CanPushFromPointer(_playerActorGameEntity.Transform.Position);
+            if (target is SwitchObject && !CanReachFieldObject(target, layer))
+                return false;
             if (target is CollectableObject && info.Parameters[1] != 1 ||
                 info.Type is SceneObjectType.Chest or SceneObjectType.InvestigationTrigger)
                 return scene.GetTilemap().GetStaticObjectLayer(target.GetGameEntity().Transform.Position, info.LayerIndex) == layer &&
