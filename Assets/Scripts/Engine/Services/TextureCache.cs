@@ -5,7 +5,9 @@
 
 namespace Engine.Services
 {
+    using System;
     using System.Collections.Generic;
+    using System.Linq;
     using Core.Abstraction;
     using Logging;
 
@@ -14,7 +16,7 @@ namespace Engine.Services
     /// </summary>
     public sealed class TextureCache : ITextureCache
     {
-        private readonly Dictionary<string, (ITexture2D texutre, bool hasAlphaChannel)> _textureCache = new ();
+        private readonly Dictionary<string, (ITexture2D texture, bool hasAlphaChannel)> _textureCache = new();
 
         public void Add(string key, ITexture2D texture, bool hasAlphaChannel)
         {
@@ -36,7 +38,7 @@ namespace Engine.Services
         {
             key = key.ToLowerInvariant();
 
-            if (_textureCache.TryGetValue(key, out (ITexture2D texutre, bool hasAlphaChannel) textureInCache))
+            if (_textureCache.TryGetValue(key, out (ITexture2D texture, bool hasAlphaChannel) textureInCache))
             {
                 texture = textureInCache;
                 return true;
@@ -44,6 +46,15 @@ namespace Engine.Services
 
             texture = default;
             return false;
+        }
+
+        public void DisposeWhere(Func<string, bool> matches)
+        {
+            foreach (string key in _textureCache.Keys.Where(matches).ToArray())
+            {
+                _textureCache[key].texture.Destroy();
+                _textureCache.Remove(key);
+            }
         }
 
         public void DisposeAll()

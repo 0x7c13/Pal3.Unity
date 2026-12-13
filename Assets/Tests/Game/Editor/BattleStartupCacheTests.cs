@@ -16,6 +16,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Mv3;
     using BattleEditor;
     using Engine.Core.Abstraction;
+    using Engine.Core.Implementation;
     using Game.Data;
     using GameSystems.Battle;
     using ResourceBrowser;
@@ -215,6 +216,30 @@ namespace Pal3.Game.Tests
             Assert.That(SpinWait.SpinUntil(() => data.EnvironmentData != null, TimeSpan.FromSeconds(10)), Is.True);
             Assert.That(data.EnvironmentData.FindModel(path), Is.Null);
             Assert.That(data.EnvironmentData.PixelBytes, Is.Zero);
+        }
+
+        [Test]
+        public void PreparedPixelsSurviveUploadAndBorrowedBuffersStillGetAnIndependentReader()
+        {
+            byte[] bytes = { 10, 20, 30, 40 };
+            using var borrowed = new Rgba32TextureDataSource(1, 1, bytes);
+            var reader = borrowed.CreatePixelReader();
+            borrowed.Dispose();
+            bytes[0] = 50;
+            Assert.That(reader.GetPixel(0, 0).r, Is.EqualTo(10));
+
+            using var owned = Rgba32TextureDataSource.TakeOwnership(1, 1, bytes, true);
+            ITexture2D texture = PreparedEnvironment.UploadTexture(owned);
+            try
+            {
+                owned.Dispose();
+                Assert.That(((UnityEngine.Texture2D)texture.NativeObject).isReadable, Is.False);
+                Assert.That(texture.GetPixel(0, 0), Is.EqualTo((50 / 255f, 20 / 255f, 30 / 255f, 40 / 255f)));
+            }
+            finally
+            {
+                texture.Destroy();
+            }
         }
 
         [Test]

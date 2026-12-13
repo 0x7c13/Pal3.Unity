@@ -5,6 +5,7 @@
 
 namespace Engine.Services
 {
+    using System;
     using Core.Abstraction;
 
     /// <summary>
@@ -27,6 +28,9 @@ namespace Engine.Services
         /// <param name="texture">The retrieved texture, if found.</param>
         /// <returns>True if the texture was found in the cache, false otherwise.</returns>
         public bool TryGet(string key, out (ITexture2D texture, bool hasAlphaChannel) texture);
+
+        /// <summary>Dispose only the textures whose cache keys match the predicate.</summary>
+        public void DisposeWhere(Func<string, bool> matches);
 
         /// <summary>
         /// Disposes all textures in the cache.

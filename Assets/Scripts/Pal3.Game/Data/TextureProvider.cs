@@ -55,9 +55,14 @@ namespace Pal3.Game.Data
             return false;
         }
 
+        private const string WorldSuffix = "|world";
+
+        internal static bool IsWorldTextureInDirectory(string key, string directory) =>
+            key.StartsWith(directory, StringComparison.OrdinalIgnoreCase) && key.EndsWith(WorldSuffix, StringComparison.Ordinal);
+
         private string CacheKey(string path) => path + (_usage switch
         {
-            TextureUsage.World => "|world",
+            TextureUsage.World => WorldSuffix,
             TextureUsage.Sprite => "|sprite",
             TextureUsage.Skybox => "|skybox",
             _ => throw new ArgumentOutOfRangeException(nameof(_usage)),

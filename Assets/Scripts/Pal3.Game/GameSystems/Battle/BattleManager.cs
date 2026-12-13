@@ -116,6 +116,13 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void ClearEnvironments() => _data?.ClearEnvironments();
 
+        internal void ReleaseScenePreloads()
+        {
+            // Hurt and victory models are prepared only at startup and reused across battles.
+            _view?.ReleaseScenePreloads();
+            ClearEnvironments();
+        }
+
         internal void EnterBattle(BattleContext context, bool replacesScriptMusic)
         {
             if (_context != null)

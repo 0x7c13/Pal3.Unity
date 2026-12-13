@@ -21,13 +21,14 @@ namespace Engine.Core.Implementation
         private byte[] _data;
         private readonly int _length;
         private readonly bool _returnToPool;
+        private readonly bool _sharePixels;
 
         /// <summary>Borrow a buffer; the caller must keep it unchanged until upload completes.</summary>
         public Rgba32TextureDataSource(int width, int height, byte[] data, bool hasTransparency = true)
             : this(width, height, data, hasTransparency, returnToPool: false) { }
 
         private Rgba32TextureDataSource(int width, int height, byte[] data,
-            bool hasTransparency, bool returnToPool)
+            bool hasTransparency, bool returnToPool, bool sharePixels = false)
         {
             if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
             _length = checked(width * height * 4);
@@ -37,7 +38,12 @@ namespace Engine.Core.Implementation
             HasTransparency = hasTransparency;
             _data = data;
             _returnToPool = returnToPool;
+            _sharePixels = sharePixels;
         }
+
+        /// <summary>Transfer an immutable, non-pooled buffer that pixel readers may retain after disposal.</summary>
+        public static Rgba32TextureDataSource TakeOwnership(int width, int height, byte[] data,
+            bool hasTransparency) => new(width, height, data, hasTransparency, returnToPool: false, sharePixels: true);
 
         /// <summary>Transfer a rented buffer to this source, which returns it on Dispose.</summary>
         internal static Rgba32TextureDataSource TakePooledBuffer(int width, int height, byte[] data,
@@ -59,6 +65,9 @@ namespace Engine.Core.Implementation
         public ITexturePixelReader CreatePixelReader()
         {
             var data = GetMipData(0);
+            if (_sharePixels)
+                return new PixelReader(Width, Height, data.Array);
+
             var ownedPixels = new byte[data.Count];
             Buffer.BlockCopy(data.Array, data.Offset, ownedPixels, 0, data.Count);
             return new PixelReader(Width, Height, ownedPixels);

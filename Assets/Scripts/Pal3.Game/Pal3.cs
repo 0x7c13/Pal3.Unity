@@ -662,6 +662,7 @@ namespace Pal3.Game
 
             DisableInGameDebugConsoleButtonNavigation();
 
+            Application.lowMemory += OnLowMemory;
             EngineLogger.Log("Game initialized");
         }
 
@@ -889,8 +890,15 @@ namespace Pal3.Game
                 .GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
         }
 
+        private void OnLowMemory()
+        {
+            _battleManager?.ReleaseScenePreloads();
+            _gameResourceProvider?.ReleaseReloadableCaches();
+        }
+
         private void OnDisable()
         {
+            Application.lowMemory -= OnLowMemory;
             _wasCameraSuspendedByPause = false;
 #if PAL3A
             _battleManager?.InvalidateTitleProgress();
