@@ -26,6 +26,10 @@ namespace Pal3.ResourceBrowser
                     int stride = data[16] / 8;
                     int offset = 18 + data[0];
                     Require(data, checked(offset + (int)(width * height * stride)));
+                    // The decoder reads exactly width * height pixels and ignores any TGA footer.
+                    if (data[0] == 0 && (data[17] & 0xf0) == 0)
+                        return data;
+
                     // The runtime decoder expects a bottom-left origin and no image ID.
                     var normalized = new byte[checked(18 + (int)(width * height * stride))];
                     Array.Copy(data, normalized, 18);

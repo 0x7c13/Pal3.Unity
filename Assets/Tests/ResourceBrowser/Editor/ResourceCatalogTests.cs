@@ -107,6 +107,21 @@ namespace Pal3.ResourceBrowser.Tests
             Assert.Throws<InvalidDataException>(() => ResourceImageData.Prepare(".tga", tga));
         }
 
+        [TestCase(24)]
+        [TestCase(32)]
+        public void BottomLeftTgaReusesValidatedBytesIncludingOptionalFooter(int depth)
+        {
+            var tga = new byte[18 + depth / 8 + 26];
+            tga[2] = 2;
+            tga[12] = 1;
+            tga[14] = 1;
+            tga[16] = (byte)depth;
+            tga[17] = (byte)(depth == 32 ? 8 : 0);
+            Assert.That(ResourceImageData.Prepare(".tga", tga), Is.SameAs(tga));
+            tga[12] = 32;
+            Assert.Throws<InvalidDataException>(() => ResourceImageData.Prepare(".tga", tga));
+        }
+
         [Test]
         public void TgaImageIdAndTopOriginAreNormalizedWithoutChangingOriginalBytes()
         {

@@ -87,7 +87,11 @@ namespace Pal3.Game.Tests
                     for (int k = 0; k < mesh.KeyFrames.Length; k++)
                     {
                         Assert.That(mesh.KeyFrames[k].NativeNormals, Is.EqualTo(original.Meshes[i].KeyFrames[k].NativeNormals));
-                        Assert.That(mesh.KeyFrames[k].GameBoxVertices, Is.EqualTo(original.Meshes[i].KeyFrames[k].GameBoxVertices));
+                        Mv3Positions positions = mesh.KeyFrames[k].Positions;
+                        var actual = new Core.Primitives.GameBoxVector3[positions.Length];
+                        for (int vertex = 0; vertex < actual.Length; vertex++)
+                            actual[vertex] = positions[vertex];
+                        Assert.That(actual, Is.EqualTo(original.Meshes[i].KeyFrames[k].GameBoxVertices));
                     }
                 }
                 string idle = data.ActionPath(actor, data.IdleAction(actor));

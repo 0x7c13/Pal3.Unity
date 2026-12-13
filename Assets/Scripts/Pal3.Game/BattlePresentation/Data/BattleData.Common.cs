@@ -112,7 +112,7 @@ namespace Pal3.BattleEditor
             if (_disposed)
                 throw new ObjectDisposedException(nameof(BattleData));
             return _partyModels.TryGetValue(path.Replace('/', '\\'), out Mv3File model)
-                ? model : Read(path, new Mv3FileReader(includeNativeNormals));
+                ? model : new Mv3FileReader(includeNativeNormals).ReadForPlayback(Bytes(path), Resources.Codepage);
         }
 
         internal void PrepareCommonData(CancellationToken cancellation)

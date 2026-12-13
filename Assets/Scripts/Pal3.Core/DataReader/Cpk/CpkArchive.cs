@@ -224,11 +224,27 @@ namespace Pal3.Core.DataReader.Cpk
             {
                 using FileStream stream = new(_filePath, FileMode.Open, FileAccess.Read);
                 stream.Seek(entity.StartPos, SeekOrigin.Begin);
-                byte[] buffer = new byte[entity.PackedSize];
-                CoreUtility.ReadExactly(stream, buffer);
-                return entity.IsCompressed() ?
-                    DecompressDataInArchive(buffer.AsSpan(), entity.OriginSize) :
-                    buffer;
+                int length = checked((int)entity.PackedSize);
+                if (!entity.IsCompressed())
+                {
+                    var data = new byte[length];
+                    ReadPayload(stream, data, length);
+                    return data;
+                }
+
+                // Only the decompressed payload escapes. Keep oversized entries out of the pool.
+                bool pooled = length <= 1024 * 1024;
+                byte[] buffer = pooled ? ArrayPool<byte>.Shared.Rent(length) : new byte[length];
+                try
+                {
+                    ReadPayload(stream, buffer, length);
+                    return DecompressDataInArchive(buffer.AsSpan(0, length), entity.OriginSize);
+                }
+                finally
+                {
+                    if (pooled)
+                        ArrayPool<byte>.Shared.Return(buffer);
+                }
             }
         }
 
@@ -279,6 +295,19 @@ namespace Pal3.Core.DataReader.Cpk
             }
 
             return new MemoryStream(ReadAllBytes(fileVirtualPathCrcHash), writable: false);
+        }
+
+        // Mono's Stream.Read(Span<byte>) can rent another buffer as large as the payload.
+        private static void ReadPayload(FileStream stream, byte[] buffer, int length)
+        {
+            int offset = 0;
+            while (offset < length)
+            {
+                int read = stream.Read(buffer, offset, length - offset);
+                if (read == 0)
+                    throw new EndOfStreamException("Truncated archive entry.");
+                offset += read;
+            }
         }
 
         private byte[] DecompressDataInArchive(Span<byte> compressedData, uint originSize)

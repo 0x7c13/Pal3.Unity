@@ -26,7 +26,21 @@ namespace Pal3.Core.DataReader.Mv3
 
         public Mv3File Read(IBinaryReader reader, int codepage) => Read(reader, codepage, metadataOnly: false);
 
-        internal Mv3File Read(IBinaryReader reader, int codepage, bool metadataOnly)
+        /// <summary>
+        /// Takes ownership of the file bytes. Use KeyFrames[i].Positions for playback.
+        /// The ordinary reader still expands GameBoxVertices and source index buffers for tools.
+        /// </summary>
+        public Mv3File ReadForPlayback(byte[] data, int codepage)
+        {
+#if ENABLE_IL2CPP || UNITY_EDITOR
+            using var reader = new UnsafeBinaryReader(data);
+#else
+            using var reader = new SafeBinaryReader(data);
+#endif
+            return Read(reader, codepage, metadataOnly: false, BitConverter.IsLittleEndian ? data : null);
+        }
+
+        internal Mv3File Read(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback = null)
         {
             char[] header = reader.ReadChars(4);
             string headerStr = new string(header[..^1]);
@@ -78,7 +92,7 @@ namespace Pal3.Core.DataReader.Mv3
             var meshes = new List<Mv3Mesh>();
             for (int i = 0; i < numberOfMeshes; i++)
             {
-                meshes.AddRange(ReadMesh(reader, codepage, metadataOnly));
+                meshes.AddRange(ReadMesh(reader, codepage, metadataOnly, playback));
             }
 
             return new Mv3File(duration,
@@ -88,7 +102,7 @@ namespace Pal3.Core.DataReader.Mv3
                 materials);
         }
 
-        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage, bool metadataOnly)
+        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback)
         {
             string name = reader.ReadString(64, codepage);
             int numberOfVertices = reader.ReadInt32();
@@ -105,6 +119,17 @@ namespace Pal3.Core.DataReader.Mv3
             for (int i = 0; i < frames.Length; i++)
             {
                 uint gameBoxTick = reader.ReadUInt32();
+                if (playback != null)
+                {
+                    int size = checked(8 * numberOfVertices);
+                    frames[i] = new Mv3VertFrame
+                    {
+                        GameBoxTick = gameBoxTick,
+                        PackedVertices = playback.AsMemory(checked((int)reader.Position), size)
+                    };
+                    reader.Seek(size, SeekOrigin.Current);
+                    continue;
+                }
                 Mv3Vert[] vertices = new Mv3Vert[numberOfVertices];
                 for (int j = 0; j < numberOfVertices; j++)
                 {
@@ -140,12 +165,15 @@ namespace Pal3.Core.DataReader.Mv3
                 int numberOfTriangles = reader.ReadInt32();
 
                 ValidateCount(reader, numberOfTriangles, 12, "triangle");
-                Mv3IndexBuffer[] triangles = metadataOnly ? Array.Empty<Mv3IndexBuffer>() : new Mv3IndexBuffer[numberOfTriangles];
+                bool expand = !metadataOnly && playback == null;
+                Mv3IndexBuffer[] triangles = expand ? new Mv3IndexBuffer[numberOfTriangles] : Array.Empty<Mv3IndexBuffer>();
+                ReadOnlyMemory<byte> packedFaces = playback == null ? default :
+                    playback.AsMemory(checked((int)reader.Position), checked(12 * numberOfTriangles));
                 for (int j = 0; j < numberOfTriangles; j++)
                 {
-                    ushort[] positions = ReadTriangleIndices(reader, numberOfVertices, "vertex", retain: !metadataOnly);
-                    ushort[] coordinates = ReadTriangleIndices(reader, texCoords.Length, "texture coordinate", retain: !metadataOnly);
-                    if (!metadataOnly)
+                    ushort[] positions = ReadTriangleIndices(reader, numberOfVertices, "vertex", retain: expand);
+                    ushort[] coordinates = ReadTriangleIndices(reader, texCoords.Length, "texture coordinate", retain: expand);
+                    if (expand)
                         triangles[j] = new Mv3IndexBuffer { TriangleIndex = positions, TexCoordIndex = coordinates };
                 }
 
@@ -161,6 +189,7 @@ namespace Pal3.Core.DataReader.Mv3
                 {
                     MaterialId = materialId,
                     IndexBuffers = triangles,
+                    PackedFaces = packedFaces,
                     Commands = commands,
                 };
             }
@@ -214,13 +243,13 @@ namespace Pal3.Core.DataReader.Mv3
             ushort[][] nativeNormals,
             int[] vertexRepresentatives)
         {
-            Mv3IndexBuffer[] faces = attributes[0].IndexBuffers;
-            int[] triangles = new int[faces.Length * 3];
-            int positionCount = vertFrames[0].Vertices.Length;
+            Mv3Attribute faces = attributes[0];
+            int[] triangles = new int[faces.FaceCount * 3];
+            int positionCount = vertFrames[0].Source.Length;
             var sourceCorners = new int[triangles.Length];
-            for (int i = 0; i < faces.Length; i++)
+            for (int i = 0; i < faces.FaceCount; i++)
             {
-                ushort[] corners = faces[i].TriangleIndex;
+                ReadOnlySpan<ushort> corners = faces.Triangle(i);
                 sourceCorners[i * 3] = corners[0];
                 sourceCorners[i * 3 + 1] = corners[1];
                 sourceCorners[i * 3 + 2] = corners[2];
@@ -235,18 +264,19 @@ namespace Pal3.Core.DataReader.Mv3
 
             // Share render vertices across matching corners while keeping UV seams and back faces distinct.
             int corner = 0;
-            foreach (Mv3IndexBuffer face in faces)
+            for (int face = 0; face < faces.FaceCount; face++)
             {
+                ReadOnlySpan<ushort> coordinates = faces.TextureTriangle(face);
                 for (int j = 0; j < 3; j++)
                 {
                     int normalIndex = normalCorners[corner];
-                    var key = (normalIndex, uv: face.TexCoordIndex[j], source: face.TriangleIndex[j]);
+                    var key = (normalIndex, uv: coordinates[j], source: (ushort)sourceCorners[corner]);
                     if (!renderVertexByCorner.TryGetValue(key, out int renderVertex))
                     {
                         renderVertex = normalIndices.Count;
                         renderVertexByCorner.Add(key, renderVertex);
                         normalIndices.Add(normalIndex);
-                        positionIndices.Add(face.TriangleIndex[j]);
+                        positionIndices.Add(key.source);
                         uvs.Add(texCoords[key.uv]);
                     }
 
@@ -254,17 +284,26 @@ namespace Pal3.Core.DataReader.Mv3
                 }
             }
 
+            int[] remap = vertFrames[0].Vertices == null ? positionIndices.ToArray() : null;
             Mv3AnimationKeyFrame[] animationKeyFrames = new Mv3AnimationKeyFrame[vertFrames.Length];
             for (int i = 0; i < animationKeyFrames.Length; i++)
             {
                 Mv3VertFrame frame = vertFrames[i];
-                var vertices = new GameBoxVector3[normalIndices.Count];
-                ushort[] packedNormals = nativeNormals == null ? null : new ushort[vertices.Length];
-                for (int j = 0; j < vertices.Length; j++)
+                GameBoxVector3[] vertices = null;
+                if (remap == null)
                 {
-                    Mv3Vert vertex = frame.Vertices[positionIndices[j]];
-                    vertices[j] = new GameBoxVector3(vertex.X, vertex.Y, vertex.Z);
-                    if (packedNormals != null)
+                    vertices = new GameBoxVector3[normalIndices.Count];
+                    for (int j = 0; j < vertices.Length; j++)
+                    {
+                        Mv3Vert vertex = frame.Vertices[positionIndices[j]];
+                        vertices[j] = new GameBoxVector3(vertex.X, vertex.Y, vertex.Z);
+                    }
+                }
+                ushort[] packedNormals = null;
+                if (nativeNormals != null)
+                {
+                    packedNormals = new ushort[normalIndices.Count];
+                    for (int j = 0; j < packedNormals.Length; j++)
                         packedNormals[j] = nativeNormals[i][positionIndices[j]];
                 }
 
@@ -272,6 +311,8 @@ namespace Pal3.Core.DataReader.Mv3
                 {
                     GameBoxTick = frame.GameBoxTick,
                     GameBoxVertices = vertices,
+                    PackedVertices = frame.PackedVertices,
+                    PositionIndices = remap,
                     NativeNormals = packedNormals,
                 };
             }
@@ -292,7 +333,7 @@ namespace Pal3.Core.DataReader.Mv3
 
         private static int[] GetVertexRepresentatives(Mv3VertFrame[] frames, int vertexCount)
         {
-            var verticesByTrajectory = new Dictionary<int, int>(vertexCount, new VertexTrajectoryComparer(frames));
+            var verticesByTrajectory = new Dictionary<int, int>(vertexCount, new VertexTrajectoryComparer(frames, vertexCount));
             var vertexRepresentatives = new int[vertexCount];
             for (int vertex = 0; vertex < vertexCount; vertex++)
             {
@@ -307,32 +348,39 @@ namespace Pal3.Core.DataReader.Mv3
         {
             private readonly Mv3VertFrame[] _frames;
 
-            public VertexTrajectoryComparer(Mv3VertFrame[] frames) => _frames = frames;
+            private readonly int[] _hashes;
+
+            public VertexTrajectoryComparer(Mv3VertFrame[] frames, int vertexCount)
+            {
+                _frames = frames;
+                _hashes = new int[vertexCount];
+                // Read each packed frame once in vertex order. Hash matches still require exact XYZ equality.
+                foreach (Mv3VertFrame frame in frames)
+                {
+                    ReadOnlySpan<Mv3Vert> vertices = frame.Source;
+                    for (int i = 0; i < vertices.Length; i++)
+                    {
+                        Mv3Vert v = vertices[i];
+                        int xy = (ushort)v.X | (v.Y << 16);
+                        _hashes[i] = unchecked((_hashes[i] * 16777619 ^ xy) * 16777619 ^ v.Z);
+                    }
+                }
+            }
 
             public bool Equals(int a, int b)
             {
                 foreach (Mv3VertFrame frame in _frames)
                 {
-                    Mv3Vert first = frame.Vertices[a];
-                    Mv3Vert second = frame.Vertices[b];
+                    ReadOnlySpan<Mv3Vert> vertices = frame.Source;
+                    Mv3Vert first = vertices[a];
+                    Mv3Vert second = vertices[b];
                     if (first.X != second.X || first.Y != second.Y || first.Z != second.Z)
                         return false;
                 }
                 return true;
             }
 
-            public int GetHashCode(int index)
-            {
-                var hash = new HashCode();
-                foreach (Mv3VertFrame frame in _frames)
-                {
-                    Mv3Vert vertex = frame.Vertices[index];
-                    hash.Add(vertex.X);
-                    hash.Add(vertex.Y);
-                    hash.Add(vertex.Z);
-                }
-                return hash.ToHashCode();
-            }
+            public int GetHashCode(int index) => _hashes[index];
         }
 
         private static Mv3TagNode ReadTagNode(IBinaryReader reader, int codepage)
