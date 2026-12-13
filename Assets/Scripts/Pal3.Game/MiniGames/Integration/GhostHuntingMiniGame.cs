@@ -38,15 +38,21 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         internal GhostHuntProgress Capture() => _progress.Copy();
 
-        internal void Restore(GhostHuntProgress progress, bool taskCompleted)
+        internal static GhostHuntProgress ResolveProgress(GhostHuntProgress progress, bool taskCompleted)
         {
-            _progress = progress?.Copy() ?? new GhostHuntProgress();
+            var result = progress?.Copy() ?? new GhostHuntProgress();
             if (taskCompleted)
             {
                 if (progress == null)
-                    _progress.LastWonLevel = 4;
-                _progress.PrizeClaimed = true;
+                    result.LastWonLevel = 4;
+                result.PrizeClaimed = true;
             }
+            return result;
+        }
+
+        internal void Restore(GhostHuntProgress progress, bool taskCompleted)
+        {
+            _progress = ResolveProgress(progress, taskCompleted);
         }
 
         public void Execute(ResetGameStateCommand command) => _progress = new GhostHuntProgress();

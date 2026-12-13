@@ -346,7 +346,7 @@ namespace Pal3.Game.State
                 if (primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes))
                     Publish(backup, primary.Bytes, Array.Empty<byte>());
 
-                Publish(path, header, payload, onPrimaryOpened);
+                Publish(path, header, payload, onPrimaryOpened, replaceExisting);
                 if (record is GameSaveSnapshot saved)
                     RememberIdentity(checksum, saved);
                 _unsavedRestoreFailures.Remove(slot);
@@ -507,7 +507,8 @@ namespace Pal3.Game.State
 
         private static string GetFileChecksum(byte[] bytes) => Utf8.GetString(bytes, HeaderPrefix.Length, HashLength);
 
-        private static void Publish(string path, byte[] bytes, byte[] payload, Action onOpened = null)
+        private static void Publish(string path, byte[] bytes, byte[] payload, Action onOpened = null,
+            bool replaceExisting = true)
         {
             string temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
             try
@@ -524,7 +525,10 @@ namespace Pal3.Game.State
                     stream.Flush(flushToDisk: true);
                 }
 
-                if (File.Exists(path))
+                // A non-cooperating writer may have created the target during the flush.
+                if (!replaceExisting && File.Exists(path + ".bak"))
+                    throw new IOException("A backup appeared in the selected save slot.");
+                if (replaceExisting && File.Exists(path))
                     File.Replace(temporaryPath, path, null);
                 else
                     File.Move(temporaryPath, path);

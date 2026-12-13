@@ -184,9 +184,12 @@ namespace Pal3.Game.Dev
 
         private bool FileBrowserIsBusy() => SimpleFileBrowser.FileBrowser.IsOpen || _releaseOriginalSaveReadMenu != null;
 
-        private void ShowOriginalImportSources(OriginalDocumentKind kind, Action sandbox, Action back)
+        private void ShowOriginalImportSources(OriginalDocumentKind kind, Action sandbox, Action back) =>
+            ShowDocumentSources(kind, sandbox, back, null);
+
+        private void ShowDocumentSources(OriginalDocumentKind kind, Action sandbox, Action back, Action<OriginalDocumentBytes> edit)
         {
-            string title = kind switch
+            string title = edit != null ? "打开存档副本" : kind switch
             {
                 OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder => "导入存档",
                 OriginalDocumentKind.Unlocks => "导入解锁记录",
@@ -201,7 +204,14 @@ namespace Pal3.Game.Dev
             Button[] entryButtons;
             if (_originalDocumentUiStyle == OriginalDocumentUiStyle.Android)
             {
-                if (kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder)
+                if (edit != null)
+                {
+                    NativeDialogBody("选择本作的一个 .arc 或 .save 存档。不会载入游戏或覆盖原文件。", OriginalImportBodyRect, 21);
+                    preferred = NativeButton("选择文件", OriginalImportCenterButtonRect,
+                        () => Pal3.Instance.StartCoroutine(PickOriginalExternalDocuments(kind, edit)));
+                    entryButtons = new[] { preferred };
+                }
+                else if (kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder)
                 {
                     NativeDialogBody("可选单个或多个 .arc / .save（可带配套 JPG），或选择存档文件夹（包含子文件夹）。\n重复存档会跳过，槽位不足会提示。\n支持本机与云盘，读取时可返回取消。",
                         OriginalImportBodyRect, 21);
@@ -225,13 +235,13 @@ namespace Pal3.Game.Dev
             }
             else
             {
-                string selectionHint = kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder
+                string selectionHint = edit != null ? "请选择一个 .arc 或 .save 存档。" : kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder
                     ? "可选择一个 .arc / .save 或文件夹（包含子文件夹），重复存档会跳过。"
                     : kind == OriginalDocumentKind.Completion ? "请选择外传通关存档 .arc 或 .save。" : "请选择原版 .reg 或 registry.txt。";
                 NativeDialogBody($"选择文件来源。\n“文件 App”可浏览 iCloud Drive 和其他文件提供方；“游戏目录”可浏览已拷入游戏的文件。\n{selectionHint}\n读取过程中可点“返回”取消。",
                     OriginalImportBodyRect, 21);
                 preferred = NativeButton("文件 App", OriginalImportLeftButtonRect,
-                    () => Pal3.Instance.StartCoroutine(PickOriginalExternalDocuments(kind)));
+                    () => Pal3.Instance.StartCoroutine(PickOriginalExternalDocuments(kind, edit)));
                 Button sandboxButton = NativeButton("游戏目录", OriginalImportRightButtonRect, sandbox);
                 entryButtons = new[] { preferred, sandboxButton };
             }
@@ -273,11 +283,11 @@ namespace Pal3.Game.Dev
             _ => "正在读取并导入存档……",
         };
 
-        private IEnumerator PickOriginalExternalDocuments(OriginalDocumentKind kind)
+        private IEnumerator PickOriginalExternalDocuments(OriginalDocumentKind kind, Action<OriginalDocumentBytes> edit = null)
         {
             bool isSave = kind is OriginalDocumentKind.Save or OriginalDocumentKind.SaveFolder;
             if (FileBrowserIsBusy() || !IsOpen || _openOriginalDocuments == null ||
-                isSave && !CanPickOriginalSave())
+                isSave && edit == null && !CanPickOriginalSave())
                 yield break;
 #if PAL3
             if (kind == OriginalDocumentKind.Completion)
@@ -368,7 +378,7 @@ namespace Pal3.Game.Dev
                     yield break;
                 }
 
-                sourcePage?.UpdateStatus(GetOriginalReadingStatus(kind));
+                sourcePage?.UpdateStatus(edit == null ? GetOriginalReadingStatus(kind) : "正在读取存档副本……");
                 Task<OriginalDocumentBytes> read = session.StartRead();
                 if (isSave)
                 {
@@ -380,6 +390,11 @@ namespace Pal3.Game.Dev
                         EngineLogger.LogWarning($"Unable to read original document: {bytes.Error.GetBaseException().Message}");
                     if (bytes.Error != null)
                         Pal3.Instance.Execute(new UIDisplayNoteCommand($"读取失败：{bytes.Error.GetBaseException().Message}"));
+                    else if (edit != null)
+                    {
+                        release(false);
+                        edit(bytes);
+                    }
                     else if (bytes.Archives != null)
                     {
                         var import = ImportOriginalFolderMessage(bytes.Archives, generation, OwnsMenu);

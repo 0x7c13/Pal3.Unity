@@ -118,6 +118,7 @@ namespace Pal3.Game.Dev
 
         public void Dispose()
         {
+            ClearSaveEditor();
             CancelNativeMedicinePresentation();
             _displaySettings.Changed -= RefreshNativeDisplaySettings;
             if (_settingsUpscalingController != null)
@@ -218,6 +219,8 @@ namespace Pal3.Game.Dev
 
         private void ToggleMainMenu()
         {
+            if (_editDraft != null)
+                return;
             if (IsNativeMedicinePresenting)
                 return;
             if (IsServiceMenuOpen)
@@ -281,6 +284,7 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+            ClearSaveEditor();
             CancelNativeMedicinePresentation();
 #if PAL3A
             CancelNativePaperweightMenuSelection();

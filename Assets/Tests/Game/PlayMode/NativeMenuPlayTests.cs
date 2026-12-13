@@ -1613,9 +1613,9 @@ namespace Pal3.Game.Tests
             if (button != null && button.name.StartsWith("SaveSlot_", StringComparison.Ordinal))
                 yield return WaitForSaveRows();
             Assert.That(button != null && button.interactable, Is.True);
-            Canvas.ForceUpdateCanvases();
             if (input == "pad")
             {
+                Canvas.ForceUpdateCanvases();
                 var pad = Gamepad.current;
                 if (pad == null || pad.native)
                 {
@@ -1631,38 +1631,47 @@ namespace Pal3.Game.Tests
             }
             else
             {
-                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, ((RectTransform)button.transform).TransformPoint(((RectTransform)button.transform).rect.center));
-                var hits = new List<RaycastResult>();
-                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
-                Debug.Log($"Native menu probe {input} {button.name} at {point}: " + string.Join(" > ", hits.Take(6).Select(hit => hit.gameObject.name)));
-                Assert.That(hits.Count > 0 && (hits[0].gameObject == button.gameObject || hits[0].gameObject.transform.IsChildOf(button.transform)), Is.True,
-                    "Expected clickable target: " + button.name);
-                if (input == "touch")
+                yield return ActivatePointer((RectTransform)button.transform, input);
+                yield break;
+            }
+            yield return null;
+            yield return null;
+        }
+
+        private static IEnumerator ActivatePointer(RectTransform target, string input)
+        {
+            Canvas.ForceUpdateCanvases();
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(null, target.TransformPoint(target.rect.center));
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
+            Debug.Log($"Native menu probe {input} {target.name} at {point}: " + string.Join(" > ", hits.Take(6).Select(hit => hit.gameObject.name)));
+            Assert.That(hits.Count > 0 && (hits[0].gameObject == target.gameObject || hits[0].gameObject.transform.IsChildOf(target)), Is.True,
+                "Expected clickable target: " + target.name);
+            if (input == "touch")
+            {
+                var touch = Touchscreen.current;
+                if (touch == null || touch.native)
                 {
-                    var touch = Touchscreen.current;
-                    if (touch == null || touch.native)
-                    {
-                        touch = InputSystem.AddDevice<Touchscreen>();
-                        // Device changes recheck existing pointer bindings before the first touch press.
-                        yield return null;
-                    }
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    touch = InputSystem.AddDevice<Touchscreen>();
+                    // Device changes recheck existing pointer bindings before the first touch press.
                     yield return null;
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
                 }
-                else
-                {
-                    var mouse = Mouse.current;
-                    if (mouse == null || mouse.native)
-                        mouse = InputSystem.AddDevice<Mouse>();
-                    // A preceding touch can retire the mouse pointer. Send an actual
-                    // move before pressing, even when its stored position matches.
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });
-                    yield return null;
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
-                    yield return null;
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
-                }
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                yield return null;
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+            }
+            else
+            {
+                var mouse = Mouse.current;
+                if (mouse == null || mouse.native)
+                    mouse = InputSystem.AddDevice<Mouse>();
+                // A preceding touch can retire the mouse pointer. Send an actual
+                // move before pressing, even when its stored position matches.
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
             }
             yield return null;
             yield return null;

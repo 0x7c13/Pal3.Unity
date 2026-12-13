@@ -13,6 +13,11 @@ namespace Pal3.Game.State
 
     public sealed partial class SaveManager
     {
+#if PAL3A
+        private static bool IsOriginalCompletionArchive(string name) =>
+            string.Equals(name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase);
+#endif
+
         internal async Task<SaveSlotStore.OriginalImportResult> ImportOriginalFolderAsync(
             OriginalArchiveBytes[] archives, int generation, Func<bool> ownsMenu)
         {
@@ -56,7 +61,7 @@ namespace Pal3.Game.State
                         snapshot.OriginalArchiveSha256 = null;
                     }
 #if PAL3A
-                    if (string.Equals(archive.Name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase))
+                    if (IsOriginalCompletionArchive(archive.Name))
                     {
                         completions.Add(ParseOriginalCompletion(data));
                         continue;

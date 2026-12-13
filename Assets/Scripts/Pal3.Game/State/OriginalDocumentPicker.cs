@@ -87,6 +87,7 @@ namespace Pal3.Game.State
     internal sealed class OriginalDocumentBytes
     {
         internal OriginalArchiveBytes[] Archives;
+        internal string ArchiveName;
 
         internal byte[] Data
         {
@@ -196,7 +197,7 @@ namespace Pal3.Game.State
                         byte[] singleData = ReadFile(selected[0].ArchivePath, SaveSlotStore.MaximumFileBytes);
                         byte[] singleImage = selected[0].ScreenshotPath == null ? null : SaveScreenshot.ReadOptional(() =>
                             ReadFile(selected[0].ScreenshotPath, SaveScreenshot.MaximumBytes));
-                        return new OriginalDocumentBytes(singleData, singleImage);
+                        return new OriginalDocumentBytes(singleData, singleImage) { ArchiveName = Path.GetFileName(selected[0].ArchivePath) };
                     }
 
                     return new OriginalDocumentBytes(null, null) { Archives = ReadSelectedArchives(selected) };

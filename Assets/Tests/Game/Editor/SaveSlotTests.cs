@@ -332,6 +332,20 @@ namespace Pal3.Game.Tests
             Assert.That(File.Exists(store.GetSlotPath(1) + ".bak"), Is.False);
         }
 
+        [TestCase("")]
+        [TestCase(".bak")]
+        public void EmptySlotPublicationPreservesFilesCreatedDuringTheWrite(string suffix)
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            string path = store.GetSlotPath(1);
+            Assert.Catch<IOException>(() => store.Write(1, snapshot, IsCurrentVariant, replaceExisting: false,
+                onPrimaryOpened: () => File.WriteAllText(path + suffix, "other save")));
+            Assert.That(File.ReadAllText(path + suffix), Is.EqualTo("other save"));
+            Assert.That(File.Exists(path), Is.EqualTo(suffix.Length == 0));
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(path), "*.tmp"), Is.Empty);
+        }
+
         [Test]
         public void OverwriteConfirmationMatchesPrimaryAndBackupContents()
         {

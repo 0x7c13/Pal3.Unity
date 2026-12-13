@@ -33,6 +33,8 @@ namespace Pal3.Game.GameSystems.Special
     // loading a title item never reconstructs its counters or achievement bits.
     internal sealed class TitleAchievementRules
     {
+        internal const int CollectionReward = 8159;
+
         private static readonly int[] TitleItems =
         {
             0, 6601, 6604, 6605, 6606, 6607, 6608, 6609,
@@ -85,12 +87,16 @@ namespace Pal3.Game.GameSystems.Special
                 : progress.Counters[index] >= EventThreshold(index));
             if (!earned)
                 return 0;
-            if (index is >= 8 and <= 12)
-                progress.MainFlags |= 0x1FUL << 8;
-            else if (index is >= 13 and <= 17)
-                progress.MainFlags |= 0x1FUL << 13;
+            progress.MainFlags |= TitleMask(index);
             return Award(progress, index);
         }
+
+        internal static ulong TitleMask(int index) => index switch
+        {
+            >= 8 and <= 12 => 0x1FUL << 8,
+            >= 13 and <= 17 => 0x1FUL << 13,
+            _ => 1UL << index,
+        };
 
         internal static void ResetCounter(TitleAchievementProgress progress, int index)
         {
@@ -135,7 +141,7 @@ namespace Pal3.Game.GameSystems.Special
                 !(_parameters[34] > 100.0 * facts.CollectedItemKinds / facts.CollectibleItemKinds);
             Grant(44, collection);
             if (collection)
-                items.Add(8159);
+                items.Add(CollectionReward);
             Grant(45, facts.AllCrafted);
             // Native truncates to Int64, then CDQ discards the high word before
             // signed IDIV; its final threshold comparison is unsigned.
@@ -144,6 +150,18 @@ namespace Pal3.Game.GameSystems.Special
             uint nativeHours = unchecked((uint)(unchecked((int)nativeSeconds) / 3600));
             Grant(46, nativeHours >= (uint)_parameters[36]);
             Grant(47, facts.MasteredSpells >= facts.EligibleSpells);
+
+            EvaluateDerived(progress, items.Add);
+            return items;
+        }
+
+        internal static void EvaluateDerived(TitleAchievementProgress progress, Action<int> awardItem)
+        {
+            void Grant(int index, bool condition)
+            {
+                if (!HasTitle(progress, index) && condition)
+                    awardItem(Award(progress, index));
+            }
 
             // Native evaluates these after the direct rules, in ascending order;
             // one visit can grant several titles and the final one owns Latest.
@@ -158,7 +176,6 @@ namespace Pal3.Game.GameSystems.Special
 
             if (CountBits(progress.MainFlags) == 46 && !HasTitle(progress, 0) && !HasTitle(progress, 28))
                 progress.GoldenStatue = 0x10;
-            return items;
         }
 
         private static int Award(TitleAchievementProgress progress, int index)
