@@ -32,6 +32,39 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PcmFiniteSoundReusesExpiredSilentSlotButKeepsPausedDspVoice()
+        {
+            yield return BootAndEnter();
+            var audio = Get<AudioManager>();
+            Call(audio, "ClearNative2DSounds");
+            try
+            {
+                object loop = Native2DRequest(audio, "wa033", 0);
+                object first = Native2DRequest(audio, "wd001", 1);
+                yield return Native2DLoaded(loop);
+                yield return Native2DLoaded(first);
+                object policy = Field(audio, "_native2DSoundPolicy");
+                object oldPlayback = Field(first, "Playback");
+                var clip = (AudioClip)Field(first, "Clip");
+                Assert.That(AudioListener.pause, Is.True);
+                yield return new WaitForSecondsRealtime((float)Engine.DataLoader.WaveClipLoader.GetDurationSeconds(clip) + 0.1f);
+
+                object replay = Native2DRequest(audio, "wd001", 1);
+                yield return Native2DLoaded(replay);
+                object replacement = Field(replay, "Playback");
+                Assert.That(Call(policy, "IsPlaying", Field(loop, "Playback")), Is.True);
+                Assert.That(Call(policy, "IsPlaying", replacement), Is.True);
+                bool disabled = AudioSettings.GetConfiguration().sampleRate == 0;
+                Assert.That(Call(policy, "IsPlaying", oldPlayback), Is.EqualTo(!disabled));
+                Assert.That(Equals(Field(oldPlayback, "Slot"), Field(replacement, "Slot")), Is.EqualTo(disabled));
+            }
+            finally
+            {
+                Call(audio, "ClearNative2DSounds");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator EncampAudioFiveRealRecoveriesShareOneDecodeAndStealOnlyTheOldestOfFourSlots()
         {
             yield return BootAndEnter();
@@ -61,7 +94,7 @@ namespace Pal3.Game.Tests
                 // This proves decoded-resource binding and reservation order,
                 // not audible playback or DSP completion while Listener is paused.
                 Assert.That(AudioListener.pause, Is.True);
-                Assert.That(AudioListener.volume, Is.Zero);
+                AssertQaAudioMuted();
                 Assert.That(((IDictionary)Field(audio, "_native2DSoundLoads")).Count, Is.EqualTo(1));
                 Assert.That(((ICollection)Field(audio, "_native2DSoundRequests")).Count, Is.Zero);
                 Call(audio, "ChangeNative2DSoundMute", true);
@@ -116,7 +149,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Call(policy, "IsPlaying", afterReset), Is.True);
                 Assert.That(Native2DBindings(audio).Where(play => play != null), Is.EqualTo(new[] { afterReset }));
                 Assert.That(AudioListener.pause, Is.True);
-                Assert.That(AudioListener.volume, Is.Zero);
+                AssertQaAudioMuted();
             }
             finally
             {

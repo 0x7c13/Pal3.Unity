@@ -1450,8 +1450,11 @@ namespace Pal3.Game.Tests
                 nameof(VideoReentrancyOldExitCannotRetireTheSecondMovieOrConsumeItsMusicSnapshot),
 #if PAL3
                 nameof(SceneCompletionMiniGameAudioReleasesLoopsAndPreservesNewMusicCommands),
+                nameof(PcmFiniteSoundReusesExpiredSilentSlotButKeepsPausedDspVoice),
                 nameof(EncampAudioFiveRealRecoveriesShareOneDecodeAndStealOnlyTheOldestOfFourSlots),
                 nameof(EncampAudioCanceledLoadsAndStaleLoopLeasesCannotRetireTheReplacementOwner),
+#elif PAL3A
+                nameof(PcmStopInvalidatesColdLoopAndAllowsImmediateWarmReplay),
 #endif
             }.Contains(TestContext.CurrentContext.Test.MethodName), Is.True,
                 "Native audio initialization is restricted to the named silent resource-binding tests.");

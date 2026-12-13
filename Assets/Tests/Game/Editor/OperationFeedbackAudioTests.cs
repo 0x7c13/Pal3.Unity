@@ -408,10 +408,9 @@ namespace Pal3.Game.Tests
                 IGameEntity worldChild = GameEntityFactory.Create("WORLD_LOOP_TEST", cameraEntity);
                 AudioSource worldSource = worldChild.GetOrAddComponent<AudioSource>();
                 worldSource.clip = clip;
-                var playingNames = (List<string>)typeof(AudioManager)
-                    .GetField("_playingSfxSourceNames", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                    .GetValue(audio);
-                playingNames.Add("WORLD_LOOP_TEST");
+                var worldToken = (CancellationToken)typeof(AudioManager)
+                    .GetMethod("GetCameraSfxToken", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(audio, new object[] { "WORLD_LOOP_TEST" });
 
                 // Simulate a 1.6s pre-play synchronous save hitch before source.Play() near frame end.
                 now = 21.600d;
@@ -427,7 +426,7 @@ namespace Pal3.Game.Tests
                 Assert.That(warm.StartedAt, Is.EqualTo(21.600d).Within(0.0001d));
 
                 audio.Execute(new ResetGameStateCommand());
-                Assert.That(playingNames, Is.Empty);
+                Assert.That(worldToken.IsCancellationRequested, Is.True);
                 Assert.That(cameraEntity.FindChild("WORLD_LOOP_TEST"), Is.Null, "World SFX must still be destroyed on reset.");
                 Assert.That(warm.IsPlaying, Is.True);
                 Assert.That(warm.Source, Is.Not.Null);

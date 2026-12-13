@@ -34,11 +34,15 @@ namespace Engine.DataLoader
 
         private static readonly ConditionalWeakTable<AudioClip, SilentTiming> SilentDurations = new();
 
-        public static double GetDurationSeconds(AudioClip clip)
+        public static double GetDurationSeconds(AudioClip clip) => GetDurationSeconds(clip, out _);
+
+        public static double GetDurationSeconds(AudioClip clip, out bool usesSilentTiming)
         {
+            usesSilentTiming = false;
             int samples = clip.samples;
             if (samples == 0 && SilentDurations.TryGetValue(clip, out var timing))
             {
+                usesSilentTiming = true;
                 return timing.Seconds;
             }
 

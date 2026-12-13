@@ -46,6 +46,7 @@ namespace Pal3.Game.Audio
         private readonly IGameEntity[] _native2DSoundEntities = new IGameEntity[Native2DSoundPolicy.SlotCount];
         private readonly AudioSource[] _native2DSoundSources = new AudioSource[Native2DSoundPolicy.SlotCount];
         private readonly Native2DSoundPolicy.Playback[] _native2DSoundBindings = new Native2DSoundPolicy.Playback[Native2DSoundPolicy.SlotCount];
+        private readonly bool[] _native2DSoundSilentTiming = new bool[Native2DSoundPolicy.SlotCount];
         private readonly double[] _native2DSoundEnds = new double[Native2DSoundPolicy.SlotCount];
         private readonly bool[] _native2DSoundPausedBySuspension = new bool[Native2DSoundPolicy.SlotCount];
         private readonly bool[] _native2DSoundPendingPlay = new bool[Native2DSoundPolicy.SlotCount];
@@ -268,7 +269,7 @@ namespace Pal3.Game.Audio
         private void StartNative2DSoundPlayback(Native2DRequest request)
         {
             AudioClip clip = request.Clip;
-            double duration = WaveClipLoader.GetDurationSeconds(clip);
+            double duration = WaveClipLoader.GetDurationSeconds(clip, out bool silent);
             if (duration <= 0)
                 throw new InvalidOperationException("A native 2D sound requires decoded nonempty PCM timing.");
             EnsureNative2DSoundSources();
@@ -286,7 +287,10 @@ namespace Pal3.Game.Audio
                 source.mute = EffectiveNative2DSoundMute;
                 source.loop = request.Loops != 1;
                 _native2DSoundBindings[playback.Slot] = playback;
-                double started = AudioSettings.dspTime;
+                // The disabled mixer has no DSP clock. Live clips stay on DSP time even
+                // when the listener is paused or muted.
+                _native2DSoundSilentTiming[playback.Slot] = silent;
+                double started = silent ? Time.realtimeSinceStartupAsDouble : AudioSettings.dspTime;
                 _native2DSoundEnds[playback.Slot] = request.Loops == 0 ? double.PositiveInfinity :
                     started + duration * request.Loops;
                 _native2DSoundPausedBySuspension[playback.Slot] = false;
@@ -298,7 +302,7 @@ namespace Pal3.Game.Audio
                 {
                     _native2DSoundPendingPlay[playback.Slot] = false;
                     source.Play();
-                    if (request.Loops > 0)
+                    if (!silent && request.Loops > 0)
                     {
                         source.SetScheduledEndTime(_native2DSoundEnds[playback.Slot]);
                     }
@@ -314,10 +318,12 @@ namespace Pal3.Game.Audio
 
         private void RefreshNative2DSoundCompletion()
         {
-            double now = AudioSettings.dspTime;
+            double dspTime = AudioSettings.dspTime;
+            double realTime = Time.realtimeSinceStartupAsDouble;
             for (int slot = 0; slot < Native2DSoundPolicy.SlotCount; slot++)
             {
                 Native2DSoundPolicy.Playback playback = _native2DSoundBindings[slot];
+                double now = _native2DSoundSilentTiming[slot] ? realTime : dspTime;
                 if (_native2DSoundPolicy.IsPlaying(playback) && now >= _native2DSoundEnds[slot])
                 {
                     _native2DSoundPolicy.Complete(playback);
