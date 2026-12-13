@@ -335,9 +335,12 @@ namespace Pal3.Game.Script
             return TryFindCurrentSceneScript(description, out uint scriptId) && AddScript(scriptId);
         }
 
+        internal bool HasCurrentSceneScript(uint scriptId) =>
+            _currentSceFile?.ScriptBlocks.ContainsKey(scriptId) == true;
+
         internal bool TryAddCurrentSceneScript(uint scriptId)
         {
-            return _currentSceFile?.ScriptBlocks.ContainsKey(scriptId) == true && AddScript(scriptId);
+            return HasCurrentSceneScript(scriptId) && AddScript(scriptId);
         }
 
         private bool TryFindCurrentSceneScript(string description, out uint scriptId)

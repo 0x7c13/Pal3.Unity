@@ -146,6 +146,7 @@ After learning Unity for a few weeks, I've been looking for a project to practic
   - [UnitySimpleFileBrowser](https://github.com/yasirkula/UnitySimpleFileBrowser)
   - [UnityIngameDebugConsole](https://github.com/yasirkula/UnityIngameDebugConsole)
   - [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity)
+  - [NLayer](https://github.com/naudio/NLayer) ([MIT](Assets/Resources/NLayer-LICENSE.txt))
   - [ini-parser](https://github.com/rickyah/ini-parser)
   - [Json.NET](https://www.newtonsoft.com/json)
 

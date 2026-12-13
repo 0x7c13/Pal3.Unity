@@ -1,0 +1,891 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using Actor.Controllers;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Core.Contract.Constants;
+    using Engine.Core.Abstraction;
+    using Engine.Extensions;
+    using GamePlay;
+    using Input;
+    using NUnit.Framework;
+    using Scene;
+    using UI;
+    using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
+    using UnityEngine.TestTools;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorTracksStationaryMouseWithoutStartingDialogue()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var cursor = Get<CursorManager>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            Mouse mouse = InputSystem.AddDevice<Mouse>();
+            var actor = world.Scene.GetActor(world.NpcId);
+            // Batch mode has no focused window. Supply the window state while retaining
+            // the production mouse, UI raycast, world selection and cursor application.
+            FieldCursor Sample(bool allowHover = true)
+            {
+                cursor.Update(gameplay, allowHover);
+                return cursor.Current;
+            }
+
+            try
+            {
+                yield return null;
+                Vector2 point = world.PointAtNpc();
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                yield return null;
+                Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Talk));
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk),
+                    $"focus={Application.isFocused} visible={Cursor.visible} mouse={Mouse.current?.position.ReadValue()} point={point}");
+                Assert.That(Sample(allowHover: false), Is.EqualTo(FieldCursor.Normal));
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
+                var pad = InputSystem.AddDevice<Gamepad>();
+                try
+                {
+                    cursor.Execute(new ActiveInputDeviceChangedNotification(pad));
+                    Assert.That(Sample(), Is.EqualTo(FieldCursor.Normal));
+                }
+                finally
+                {
+                    cursor.Execute(new ActiveInputDeviceChangedNotification(mouse));
+                    InputSystem.RemoveDevice(pad);
+                }
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
+                Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+                Assert.That(world.Player.GetComponent<ActorMovementController>().IsMovementInProgress(), Is.False);
+                actor.ChangeScriptId(ScriptConstants.InvalidScriptId);
+                yield return null;
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Normal));
+                actor.ChangeScriptId(world.Script);
+                yield return null;
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                yield return null;
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Normal));
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                yield return null;
+                // Resuming gameplay restores camera follow. Frame the NPC under the
+                // stationary mouse again before expecting the dialogue cursor.
+                world.PutNpcBehindScreenPoint(point);
+                Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
+
+                var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+                var rect = (RectTransform)controls.MenuButton.transform;
+                Vector2 ui = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                world.PutNpcBehindScreenPoint(ui);
+                Assert.That(gameplay.GetFieldCursor(ui), Is.EqualTo(FieldCursor.Normal));
+                AssertQaAudioMuted();
+            }
+            finally
+            {
+                actor.ChangeScriptId(world.Script);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorPatrolWaitsForPlayerAndResumesAfterCancelAndDialogue()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            using var events = new NpcPointerEvents(world.Script, world.Speaker);
+            var gameplay = Get<PlayerGamePlayManager>();
+            var controller = world.Npc.GetComponent<ActorController>();
+            var patrol = world.Npc.GetComponent<ActorMovementController>();
+            var actor = controller.GetActor();
+            // Give the real dialogue NPC an ordinary back-and-forth patrol.
+            var behaviour = typeof(ActorController).GetField("_currentBehaviour", Members);
+            behaviour.SetValue(controller, Core.Contract.Enums.ActorBehaviourType.PathFollow);
+            actor.SetNoTurn(0);
+            Vector3 start = world.Npc.Transform.Position;
+            Vector3 direction = Vector3.Cross(Vector3.up, start - world.Player.Transform.Position).normalized;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            try
+            {
+                yield return null;
+                foreach (bool cancel in new[] { true, false })
+                {
+                    patrol.CancelMovement();
+                    world.Npc.Transform.Position = start;
+                    patrol.SetupPath(new[] { start, start + direction * 10f }, Core.Contract.Enums.MovementMode.Walk,
+                        Engine.Navigation.EndOfPathActionType.WaitAndReverse, ignoreObstacle: true);
+                    Vector2 point = world.PointAtNpc();
+                    Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Talk));
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                    yield return null;
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                    Assert.That(gameplay.IsApproachingNpcByPointer, Is.True);
+                    Vector3 waiting = world.Npc.Transform.Position;
+                    yield return null;
+                    yield return null;
+                    Assert.That(Vector3.Distance(world.Npc.Transform.Position, waiting), Is.LessThan(.001f),
+                        "The selected patrol must wait at the point the player is walking to.");
+                    if (cancel)
+                    {
+                        Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                        Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                        Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+                        Assert.That(events.MatchingDialogues, Is.Zero);
+                    }
+                    else
+                    {
+                        yield return Wait(() => events.MatchingDialogues > 0 || !gameplay.IsApproachingNpcByPointer,
+                            "the player reaches the waiting patrol");
+                        yield return NpcPointerFinishDialogue(events, 1);
+                        Assert.That(events.MatchingDialogues, Is.Positive);
+                    }
+                    yield return Wait(() => Vector3.Distance(world.Npc.Transform.Position, waiting) > .1f,
+                        "resume the same patrol route");
+                    Assert.That(patrol.IsMovementInProgress(), Is.True);
+                }
+            }
+            finally
+            {
+                behaviour.SetValue(controller, Core.Contract.Enums.ActorBehaviourType.None);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoubleClickDoesNotRetargetOnRelease()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var gameplay = Get<PlayerGamePlayManager>();
+            var input = Get<PlayerInputActions>().Gameplay;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            int doubles = 0;
+            int presses = 0;
+            object pending = null;
+            void ObserveDouble(InputAction.CallbackContext _) => doubles++;
+
+            void ObservePress(InputAction.CallbackContext _)
+            {
+                presses++;
+                pending = Field(gameplay, "_pointerOwner");
+            }
+
+            input.OnTap.performed += ObservePress;
+            input.OnDoubleTap.performed += ObserveDouble;
+            try
+            {
+                Vector2 npc = world.PointAtNpc();
+                Vector2 empty = npc + Vector2.right * (Screen.width * .16f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = npc });
+                yield return null;
+                Assert.That(gameplay.GetFieldCursor(npc), Is.EqualTo(FieldCursor.Talk));
+                Assert.That(gameplay.GetFieldCursor(empty), Is.EqualTo(FieldCursor.Normal));
+
+                // Both presses are on the actor. Only the final release is over empty space.
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = npc, buttons = 1 });
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = npc });
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = npc, buttons = 1 });
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = empty });
+                yield return null;
+
+                Assert.That(presses, Is.EqualTo(2));
+                Assert.That(doubles, Is.EqualTo(1));
+                Assert.That(pending, Is.Not.Null);
+                Assert.That(Field(gameplay, "_pointerOwner"), Is.SameAs(pending),
+                    "Releasing a double click must not replace the approach selected on the second press.");
+                AssertQaAudioMuted();
+            }
+            finally
+            {
+                input.OnTap.performed -= ObservePress;
+                input.OnDoubleTap.performed -= ObserveDouble;
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoubleClickRunsToPressedGround()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = InputSystem.AddDevice<Mouse>();
+            try
+            {
+                Vector3 destination = NpcPointerOwnershipGround(world);
+                Vector2 point = world.FrameLeft(destination);
+                yield return DoubleClickAndReleaseAway(mouse, point);
+                var movement = world.Player.GetComponent<ActorMovementController>();
+                var path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Run));
+                Assert.That(Vector3.ProjectOnPlane(path.GetCurrentWayPoint() - destination, Vector3.up).magnitude, Is.LessThan(.8f));
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        private static IEnumerator DoubleClickAndReleaseAway(Mouse mouse, Vector2 point, Vector2? secondPress = null)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = secondPress ?? point, buttons = 1 });
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.right * (Screen.width * .16f) });
+            yield return null;
+        }
+
+        private static Vector2 FrameCursorObject(GameScene scene, int id)
+        {
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            Camera camera = Camera.main;
+            Vector3 center = scene.GetSceneObject(id).GetRendererBounds().center;
+            camera.transform.position = center + new Vector3(4, 12, -5);
+            camera.transform.LookAt(center);
+            return camera.WorldToScreenPoint(center);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorPortalUsesCurrentMousePositionAfterInputResumes()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                Vector3 destination = NpcPointerOwnershipGround(world);
+                Vector2 ground = world.FrameLeft(destination);
+                var previous = new Vector2(Screen.width * .85f, Screen.height * .5f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = previous });
+                yield return null;
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = ground });
+                yield return null;
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                yield return null;
+                world.FrameLeft(destination);
+                // No mouse motion between regaining control and pressing the button.
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftCtrl));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = ground, buttons = 2 });
+                yield return null;
+                Assert.That(Vector3.Distance(world.Player.Transform.Position, destination), Is.LessThan(.8f));
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorPortalDoesNotPassThroughMenu()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+                var rect = (RectTransform)controls.MenuButton.transform;
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                Vector3 start = world.Player.Transform.Position;
+                Vector3 destination = NpcPointerOwnershipGround(world);
+                Call(world, "FrameAt", destination, point);
+                Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "IsPointerOverUi", point), Is.True);
+                Assert.That(Get<Engine.Services.IPhysicsManager>().TryCameraRaycastFromScreenPoint(point, out var hit), Is.True);
+                Assert.That(Vector3.Distance(hit.hitPoint, destination), Is.LessThan(.8f));
+                Assert.That(Vector3.Distance(start, destination), Is.GreaterThan(1f));
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftCtrl));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 2 });
+                yield return null;
+                Assert.That(Vector3.Distance(world.Player.Transform.Position, start), Is.LessThan(.1f));
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorPortalCancelsPendingApproach()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var gameplay = Get<PlayerGamePlayManager>();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                yield return null;
+                Vector3 destination = NpcPointerOwnershipGround(world);
+                Vector2 ground = world.FrameLeft(destination);
+                Vector2 npc = world.PointAtNpc();
+                bool pending = false;
+                void Reframe(InputAction.CallbackContext _)
+                {
+                    pending = gameplay.IsApproachingNpcByPointer;
+                    world.FrameLeft(destination);
+                }
+
+                var tap = Get<PlayerInputActions>().Gameplay.OnTap;
+                tap.performed += Reframe;
+                try
+                {
+                    // Deliver both commands before any async path search can resume.
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = npc, buttons = 1 });
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = ground });
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftCtrl));
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = ground, buttons = 2 });
+                    yield return null;
+                }
+                finally
+                {
+                    tap.performed -= Reframe;
+                }
+                Assert.That(pending, Is.True);
+                Assert.That(Vector3.Distance(world.Player.Transform.Position, destination), Is.LessThan(.8f));
+                Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+                yield return null;
+                Assert.That(world.Player.GetComponent<ActorMovementController>().IsMovementInProgress(), Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorCanBeClickedWhileStandingOnItsTriggerAfterArrival()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("q01", "x");
+            var arrival = new Vector2Int(236, 49);
+            const string destination = "xn01";
+#elif PAL3A
+            var scene = ObjectMovementLoad("q01", "q01");
+            var arrival = new Vector2Int(76, 256);
+            const string destination = "n02";
+#endif
+            var door = scene.GetSceneObject(2);
+            var trigger = door.GetGameEntity().GetComponent<Scene.SceneObjects.Common.TilemapTriggerController>();
+            int entries = 0;
+            trigger.OnPlayerActorEntered += (_, _) => entries++;
+            // Simulate a scene arrival on the target tile while automatic re-entry is suppressed.
+            trigger.Init(door.ObjectInfo.TileMapTriggerRect, door.ObjectInfo.LayerIndex,
+                Engine.Services.GameTimeProvider.Instance.RealTimeSinceStartup + 1);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, arrival.x, arrival.y));
+            Physics.SyncTransforms();
+            yield return new WaitForSecondsRealtime(1.1f);
+            Assert.That(entries, Is.Zero, "Standing still must not bounce the player back into the previous scene.");
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(arrival));
+            // Keep the gate closed until control is revoked, even on a slow test machine.
+            trigger.Init(door.ObjectInfo.TileMapTriggerRect, door.ObjectInfo.LayerIndex,
+                Engine.Services.GameTimeProvider.Instance.RealTimeSinceStartup + 30);
+            var gameplay = Get<PlayerGamePlayManager>();
+            yield return NpcPointerMouseClick(FrameCursorObject(scene, 2));
+            Assert.That(entries, Is.Zero);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.True);
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            yield return null;
+            trigger.Init(door.ObjectInfo.TileMapTriggerRect, door.ObjectInfo.LayerIndex);
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            yield return null;
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+            Assert.That(entries, Is.Zero, "A canceled click must not fire when the entry delay expires.");
+
+            Vector2 point = FrameCursorObject(scene, 2);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(point);
+            Assert.That(entries, Is.EqualTo(1), "Clicking the same tile must recheck the selected door exactly once.");
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("q01", destination) == true,
+                "same-tile click runs the real transfer script");
+            Assert.That(entries, Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorRoutesAroundCornerAndTriggersTransfer()
+        {
+            return RunFieldCursorDoor(doubleClick: false);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorDoubleClickRunsAndCanBeCancelled()
+        {
+            return RunFieldCursorDoor(doubleClick: true);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorSecondPressOnMenuDoesNotAccelerate()
+        {
+            return RunFieldCursorDoor(doubleClick: true, menuPress: true);
+        }
+
+        private IEnumerator RunFieldCursorDoor(bool doubleClick, bool menuPress = false)
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("q01", "x");
+            var start = new Vector2Int(230, 58);
+            const string destination = "xn01";
+#elif PAL3A
+            var scene = ObjectMovementLoad("q01", "q01");
+            var start = new Vector2Int(83, 261);
+            const string destination = "n02";
+#endif
+            var door = scene.GetSceneObject(2);
+            var gameplay = Get<PlayerGamePlayManager>();
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, start.x, start.y));
+            Physics.SyncTransforms();
+            // The native door trigger ignores the first second after scene entry.
+            yield return new WaitForSecondsRealtime(1.1f);
+            Vector2 point = FrameCursorObject(scene, 2);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(start));
+            if (doubleClick)
+            {
+                var mouse = InputSystem.AddDevice<Mouse>();
+                try
+                {
+                    Vector2? secondPress = null;
+                    if (menuPress)
+                    {
+                        var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+                        var rect = (RectTransform)controls.MenuButton.transform;
+                        secondPress = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                        Assert.That((bool)Call(gameplay, "IsPointerOverUi", secondPress.Value), Is.True);
+                    }
+                    yield return DoubleClickAndReleaseAway(mouse, point, secondPress);
+                    yield return Wait(() => movement.IsMovementInProgress(), "start the door route");
+                    var action = scene.GetActorGameEntity(0).GetComponent<ActorActionController>();
+                    var mode = menuPress ? Core.Contract.Enums.MovementMode.Walk : Core.Contract.Enums.MovementMode.Run;
+                    Assert.That(action.GetCurrentAction(), Is.EqualTo(scene.GetActor(0).GetMovementAction(mode)).IgnoreCase);
+                    Assert.That(gameplay.IsApproachingNpcByPointer, Is.True);
+                    Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                    yield return null;
+                    Assert.That(movement.IsMovementInProgress(), Is.False);
+                    Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+                    Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene));
+                }
+                finally
+                {
+                    InputSystem.RemoveDevice(mouse);
+                }
+                yield break;
+            }
+
+            yield return NpcPointerMouseClick(point);
+            yield return Wait(() => !ReferenceEquals(scene, Get<SceneManager>().GetCurrentScene()) ||
+                !gameplay.IsApproachingNpcByPointer && !movement.IsMovementInProgress(), "finish the door route");
+            if (ReferenceEquals(scene, Get<SceneManager>().GetCurrentScene()))
+            {
+                var end = movement.GetTilePosition();
+                Assert.That(door.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(end.x, end.y), Is.True,
+                    $"Clicking the door must route around the wall, stopped at {end}.");
+            }
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene() is { } next && !ReferenceEquals(scene, next),
+                "the real door trigger runs the authored scene transfer");
+            Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("q01", destination), Is.True);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+            AssertQaAudioMuted();
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorRearmsOnlyAfterLeavingItsTrigger()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q01", "x");
+            var door = scene.GetSceneObject(2);
+            // Keep the actual door and animation but suppress its scene transfer.
+            var info = door.ObjectInfo;
+            info.ScriptId = ScriptConstants.InvalidScriptId;
+            door.ObjectInfo = info;
+            var trigger = door.GetGameEntity().GetComponent<Scene.SceneObjects.Common.TilemapTriggerController>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 230, 58));
+            yield return null;
+            // The animation moves the visible leaves away from the authored hit box.
+            // Sample the same ray before entry, while latched and after leaving.
+            Vector2 point = FrameCursorObject(scene, 2);
+            var camera = Camera.main;
+            var position = camera.transform.position;
+            var rotation = camera.transform.rotation;
+            FieldCursor SampleDoor()
+            {
+                Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+                camera.transform.SetPositionAndRotation(position, rotation);
+                return gameplay.GetFieldCursor(point);
+            }
+
+            Assert.That(SampleDoor(), Is.EqualTo(FieldCursor.Check), "door before entry");
+            trigger.Init(info.TileMapTriggerRect, info.LayerIndex);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 236, 49));
+            yield return Wait(() => trigger.WasTriggered && NaturalOpeningCanControl() &&
+                !(bool)Field(door, "_isInteractionInProgress"), "finish a door interaction without a scene transfer");
+            Assert.That(SampleDoor(), Is.EqualTo(FieldCursor.Normal), "door while still on its trigger");
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 230, 58));
+            yield return Wait(() => !trigger.WasTriggered, "leaving the trigger rearms the door");
+            Assert.That(SampleDoor(), Is.EqualTo(FieldCursor.Check), "door after leaving");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorWithoutWalkableTriggerDoesNotConsumeClick()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q08", "q08f");
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 127, 401));
+            yield return null;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var point = FrameCursorObject(scene, 8);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal));
+            typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)point);
+            Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorOpensChestOnActualFloor()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "2");
+            var chest = scene.GetSceneObject(64);
+            Assert.That(chest.ObjectInfo.LayerIndex, Is.EqualTo(1));
+            FaceFieldObject(scene, 64, 258, 82);
+            yield return null;
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetCurrentLayerIndex(), Is.Zero);
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int before = inventory.GetQuantity(84111);
+            var point = FrameCursorObject(scene, 64);
+            Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(point);
+            yield return Wait(() => !chest.IsActivated, "open the real layer-zero chest");
+            Assert.That(inventory.GetQuantity(84111), Is.EqualTo(before + 1));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorInvestigatesOnActualFloor()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q08", "q08f");
+            Assert.That(scene.GetSceneObject(19).ObjectInfo.LayerIndex, Is.Zero);
+            FaceFieldObject(scene, 19, 127, 401, 1);
+            yield return null;
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetCurrentLayerIndex(), Is.EqualTo(1));
+            var point = FrameCursorObject(scene, 19);
+            Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorKeepsBoxTopWalkable()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m24", "3");
+            var box = scene.GetSceneObject(15).GetGameEntity();
+            var platform = box.GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var player = scene.GetActorGameEntity(0);
+            yield return null;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var point = FrameCursorObject(scene, 15);
+            Vector3 ground = box.Transform.Position + 4f * Vector3.left;
+            player.Transform.Position = ground;
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            player.Transform.Position = new Vector3(ground.x, platform.GetPlatformHeight(), ground.z);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal),
+                "At deck height the player walks on the box instead of pushing it.");
+            typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)point);
+            Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.False);
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorOpensSaveMenuOnActualFloor()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "4");
+            var point = scene.GetSceneObject(30);
+            Assert.That(point.ObjectInfo.LayerIndex, Is.Zero);
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 85, 227));
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            yield return null;
+            var camera = Camera.main;
+            Vector3 center = point.GetGameEntity().Transform.Position + Vector3.up * .4f;
+            camera.transform.position = center + new Vector3(6, 7, -9);
+            camera.transform.LookAt(center);
+            Vector2 screen = camera.WorldToScreenPoint(center);
+            var gameplay = Get<PlayerGamePlayManager>();
+            Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(screen);
+            yield return Wait(() => !gameplay.IsApproachingSavingPoint, "finish the upper-floor approach");
+            Assert.That(Get<Dev.MainMenu>().IsOpen, Is.True);
+            Assert.That(Get<State.SaveManager>().NativeSystemSaveEnabled, Is.True);
+            Assert.That(point.ObjectInfo.LayerIndex, Is.Zero);
+            Get<Dev.MainMenu>().CloseServiceMenu();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorChecksTheFrontOfTheRareChest()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            using var world = new RareChestWorldScope();
+            var scene = ObjectMovementLoad("m09", "1");
+            var chest = scene.GetSceneObject(11);
+            Assert.That(chest.UsesNativeChest && chest.IsActivated, Is.True);
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(1, chest.ObjectInfo.LayerIndex));
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            var camera = Camera.main;
+            Vector3 center = chest.GetRendererBounds().center;
+            camera.transform.position = center + new Vector3(6, 7, -9);
+            camera.transform.LookAt(center);
+            Vector2 point = camera.WorldToScreenPoint(center);
+            var gameplay = Get<PlayerGamePlayManager>();
+            var player = scene.GetActorGameEntity(1);
+            // A real height step separates the two sides of the M09/1 chest.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 293, 277));
+            Assert.That(chest.TryFindNativeChestApproach(scene, player, out _), Is.False);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 278, 277));
+            Assert.That(chest.TryFindNativeChestApproach(scene, player, out _), Is.True);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            Assert.That(chest.HasNativeChestAction, Is.False);
+            Assert.That(chest.NativeChestRecord.SubState, Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorApproachesLiftSwitchAcrossTheDeck() => RunFieldCursorLift(false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDescendsFromCarriedSwitchTile() => RunFieldCursorLift(true);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorApproachesLiftSwitchFromCorridor() => RunFieldCursorLift(false, fromCorridor: true);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDescendsFromLiftRim() => RunFieldCursorLift(true, atRim: true);
+
+        private IEnumerator RunFieldCursorLift(bool descendBesideSwitch, bool fromCorridor = false, bool atRim = false)
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "4");
+            var rider = scene.GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId());
+            var movement = rider.GetComponent<ActorMovementController>();
+            var deck = scene.GetSceneObject(8).GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var carried = scene.GetSceneObject(14);
+            var gameplay = Get<PlayerGamePlayManager>();
+            foreach (int layer in new[] { 0, 1 })
+            {
+                Vector3 start = scene.GetTilemap().GetWorldPosition(new Vector2Int(320, 278), layer);
+                start.y = deck.GetPlatformHeight();
+                if (fromCorridor && layer == 1)
+                    start = scene.GetTilemap().GetWorldPosition(new Vector2Int(307, 274), layer);
+                bool besideSwitch = descendBesideSwitch && layer == 1;
+                if (besideSwitch)
+                {
+                    // Approach from the side, as the switch blocks the direct path.
+                    var end = atRim ? new Vector2Int(316, 262) : new Vector2Int(318, 265);
+                    foreach (var tile in new[] { new Vector2Int(316, 273), new Vector2Int(316, 265), end })
+                    {
+                        var goal = scene.GetTilemap().GetWorldPosition(tile, layer);
+                        for (int i = 0; i < 55; i++)
+                        {
+                            goal.y = movement.GetWorldPosition().y;
+                            if (Vector3.Distance(goal, movement.GetWorldPosition()) < .01f)
+                                break;
+                            movement.MoveTowards(goal, Core.Contract.Enums.MovementMode.Walk, false, .125f, 1f);
+                            Physics.SyncTransforms();
+                            yield return new WaitForFixedUpdate();
+                        }
+                    }
+                    var map = Get<GameSystems.Minimap.MinimapManager>().GetInteractionObjectMap(scene);
+                    var at = movement.GetTilePosition();
+                    Assert.That(at, Is.EqualTo(end));
+                    Assert.That(map.TryGetObjectOwnerId(layer, at.x, at.y, out int owner), Is.EqualTo(!atRim));
+                    if (!atRim)
+                        Assert.That(owner, Is.EqualTo(14));
+                }
+                else
+                {
+                    rider.Transform.Position = start;
+                }
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                yield return null;
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(layer));
+                Assert.That(carried.ObjectInfo.LayerIndex, Is.EqualTo(layer));
+                Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+                var camera = Camera.main;
+                Vector3 center = carried.GetRendererBounds().center;
+                camera.transform.position = center + new Vector3(6, 7, -9);
+                camera.transform.LookAt(center);
+                Vector2 point = new(Screen.width * .3f, Screen.height * .5f);
+                float depth = camera.WorldToScreenPoint(center).z;
+                camera.transform.position += center - camera.ScreenToWorldPoint(new Vector3(point.x, point.y, depth));
+                Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+                yield return NpcPointerMouseClick(point);
+                yield return Wait(() => !gameplay.IsApproachingNpcByPointer, "finish the approach on the lift");
+                if (!besideSwitch)
+                    Assert.That(Vector3.ProjectOnPlane(rider.Transform.Position - start, Vector3.up).magnitude, Is.GreaterThan(.3f));
+                yield return Wait(() => carried.ObjectInfo.LayerIndex != layer &&
+                    Get<State.GameStateManager>().GetCurrentState() == State.GameState.Gameplay, "operate the carried switch");
+                yield return new WaitForFixedUpdate();
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1 - layer));
+                Assert.That(deck.LayerIndex, Is.EqualTo(1 - layer));
+                Assert.That(rider.Transform.Position.y, Is.EqualTo(deck.GetPlatformHeight()).Within(.05f));
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorChecksSwitchWithoutActivatingIt()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m01", "1");
+            var source = scene.GetSceneObject(9);
+            FaceFieldObject(scene, 9, 190, 159);
+            yield return null;
+            Vector3 center = source.GetRendererBounds().center;
+#elif PAL3A
+            using var coldProcess = new ThreePhaseColdProcessScope();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            ThreePhaseProcess.RestoreCycle(-1);
+            var scene = ThreePhaseLoad("3");
+            yield return ThreePhaseSettleEntry();
+            var source = ThreePhaseSource(scene, 10);
+            ThreePhasePositionPlayer(scene, source);
+            Assert.That(source.TryGetNativeRawBox(out var box), Is.True);
+            var rotation = new Core.Primitives.GameBoxVector3(source.ObjectInfo.GameBoxXRotation,
+                source.ObjectInfo.GameBoxYRotation, source.ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
+            Vector3 center = source.ScriptMovementPosition + rotation *
+                new Core.Primitives.GameBoxVector3(box.Transform.m03, box.Transform.m13, box.Transform.m23).ToUnityPosition();
+#endif
+            var camera = Camera.main;
+            camera.transform.position = center + new Vector3(6, 7, -9);
+            camera.transform.LookAt(center);
+            Vector2 point = camera.WorldToScreenPoint(center);
+            var before = source.ObjectInfo;
+            Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            Assert.That(source.ObjectInfo.Times, Is.EqualTo(before.Times));
+            Assert.That(source.ObjectInfo.SwitchState, Is.EqualTo(before.SwitchState));
+#if PAL3A
+            Assert.That(source.HasNativeThreePhaseActions, Is.False);
+#endif
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorClickApproachesAndCollectsThePointedItem()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m01", "1");
+            var item = scene.GetSceneObject(16);
+#elif PAL3A
+            var scene = ObjectMovementLoad("m03", "1");
+            var item = scene.GetSceneObject(38);
+#endif
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int id = item.ObjectInfo.Parameters[0];
+            int before = inventory.GetQuantity(id);
+            int layer = item.ObjectInfo.LayerIndex;
+            var map = scene.GetTilemap();
+            Vector3 target = item.GetRendererBounds().center;
+            var tile = map.GetTilePosition(target, layer);
+            var player = scene.GetActorGameEntity(0);
+            bool found = false;
+            for (int x = -12; x <= 12 && !found; x++)
+            {
+                for (int y = -12; y <= 12; y++)
+                {
+                    Vector2Int start = tile + new Vector2Int(x, y);
+                    if (!map.TryGetTile(start, layer, out var nav) || nav.DistanceToNearestObstacle <= 1 || nav.IsObstacle ||
+                        !SavingPointInteractionRules.IsStraightLineClear(start, tile,
+                            (a, b) => map.TryGetTile(new Vector2Int(a, b), layer, out var floor) && floor.IsWalkable()))
+                        continue;
+                    var position = map.GetWorldPosition(start, layer);
+                    if (Vector3.Distance(position, target) is < 6f or > 9f)
+                        continue;
+                    player.Transform.Position = position;
+                    found = true;
+                    break;
+                }
+            }
+            Assert.That(found, Is.True);
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            yield return null;
+            var camera = Camera.main;
+            camera.transform.position = target + new Vector3(6, 7, -9);
+            camera.transform.LookAt(target);
+            Vector2 screen = camera.WorldToScreenPoint(target);
+            var gameplay = Get<PlayerGamePlayManager>();
+            Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Check));
+            Vector3 origin = player.Transform.Position;
+            Assert.That(item.IsActivated, Is.True);
+            yield return NpcPointerMouseClick(screen);
+            yield return Wait(() => !item.IsActivated, "pointer approaches the actual SCN pickup");
+            Assert.That(Vector3.Distance(origin, player.Transform.Position), Is.GreaterThan(.3f));
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(before + 1));
+            yield return null;
+            Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Normal));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorUsesPersistentTexturesAndChecksTheSavingPointWithoutMoving()
+        {
+            yield return BootAndEnter();
+            var cursor = Get<CursorManager>();
+            GameScene scene = LoadSavingPointScene();
+            var (point, player) = PositionForSavingPoint(scene);
+            yield return null;
+            foreach (string name in new[] { "_normal", "_talk", "_check" })
+            {
+                var texture = (Texture2D)((ITexture2D)Field(cursor, name)).NativeObject;
+                Assert.That(texture != null && texture.isReadable && texture.width == 32 && texture.height == 32, Is.True, name);
+            }
+            var camera = Camera.main;
+            Vector3 target = point.GetGameEntity().Transform.Position + Vector3.up * .4f;
+            camera.transform.position = target + new Vector3(6, 7, -9);
+            camera.transform.LookAt(target);
+            Vector2 screen = camera.WorldToScreenPoint(target);
+            var gameplay = Get<PlayerGamePlayManager>();
+            Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Check));
+            Assert.That(gameplay.IsApproachingSavingPoint, Is.False);
+            Vector3 before = player.Transform.Position;
+            player.Transform.Position = before + Vector3.right * 40f;
+            Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Normal), "Outside the native save selection range");
+            player.Transform.Position = before;
+            Assert.That(player.GetComponent<ActorMovementController>().IsMovementInProgress(), Is.False);
+            AssertQaAudioMuted();
+        }
+    }
+}

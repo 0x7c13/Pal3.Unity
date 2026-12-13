@@ -350,6 +350,7 @@ namespace Pal3.BattleEditor
         {
             if (_disposed)
                 return;
+            ClearEnvironments();
             DisposeAnimationMetadata();
             _effectLinkers = null;
             _commonDefinitions = null;

@@ -8,13 +8,49 @@ namespace Pal3.BattleEditor
     using System;
     using System.Linq;
     using System.Threading;
+    using System.Threading.Tasks;
     using Battle;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
+    using ResourceBrowser;
 
     public sealed partial class BattleData
     {
+        private CancellationTokenSource _environmentCancellation;
+        private Task<PreparedEnvironment> _environment;
+
+        internal PreparedEnvironment EnvironmentData =>
+            _environment?.IsCompletedSuccessfully == true ? _environment.Result : null;
+
+        internal static string EnvironmentPath(string scene) =>
+            FileConstants.CombatSceneFolderVirtualPath + scene + "\\" + scene + ".pol";
+
+        internal void PrepareEnvironments(string[] paths)
+        {
+            ClearEnvironments();
+            if (_disposed || paths.Length == 0)
+                return;
+
+            _environmentCancellation = new CancellationTokenSource();
+            CancellationToken token = _environmentCancellation.Token;
+            ResourceCatalog catalog = Resources;
+            // Publish only through this task. A retired scene can never overwrite the new one.
+            _environment = Task.Run(() => PreparedEnvironment.Read(catalog, paths, token), token);
+            // Speculative failures use the normal loader if the player actually enters this battle.
+            _ = _environment.ContinueWith(task => _ = task.Exception,
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        internal void ClearEnvironments()
+        {
+            _environment = null;
+            _environmentCancellation?.Cancel();
+            _environmentCancellation?.Dispose();
+            _environmentCancellation = null;
+        }
+
         private EffectLinkerFile _effectLinkers;
         private BattleDefinitions _commonDefinitions;
 

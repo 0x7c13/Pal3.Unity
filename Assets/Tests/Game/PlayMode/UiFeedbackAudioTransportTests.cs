@@ -54,7 +54,7 @@ namespace Pal3.Game.Tests
 #endif
                 Assert.That(Directory.Exists(root), Is.True);
                 string path = Path.Combine(root, "snd", name + extension);
-                yield return AudioClipLoader.LoadAudioClipAsync(path, AudioType.WAV, false, loaded => clip = loaded);
+                yield return AudioClipLoader.LoadAudioClipAsync(path, AudioType.WAV, true, loaded => clip = loaded);
                 Assert.That(clip, Is.Not.Null);
                 Assert.That(clip.samples, Is.EqualTo(33792));
                 Assert.That(clip.frequency, Is.EqualTo(22050));

@@ -33,7 +33,7 @@ namespace Pal3.Game.GamePlay
         }
 
         private readonly GameResourceProvider _resources;
-        private readonly Dictionary<string, RawBounds> _bounds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(string Model, string Action), RawBounds> _bounds = new();
 
         internal NativeActorInteractionGeometry(GameResourceProvider resources) => _resources = resources;
 
@@ -42,10 +42,13 @@ namespace Pal3.Game.GamePlay
             string name = initial ? actor.GetIdleAction() : action.GetCurrentAction();
             if (string.IsNullOrEmpty(name) || !actor.HasAction(name))
                 name = actor.GetIdleAction();
+            var key = (actor.Name, name);
+            if (_bounds.TryGetValue(key, out bounds))
+                return true;
+            if (!actor.HasAction(name))
+                return false;
             string path = actor.AnimationType == ActorAnimationType.Vertex
                 ? actor.GetActionFilePath(name) : actor.GetMeshFilePath(name);
-            if (_bounds.TryGetValue(path, out bounds))
-                return true;
             if (!_resources.FileExists(path))
                 return false;
             Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
@@ -73,7 +76,7 @@ namespace Pal3.Game.GamePlay
             if (!float.IsFinite(min.x) || !float.IsFinite(max.x))
                 return false;
             bounds = new RawBounds(min, max);
-            _bounds[path] = bounds;
+            _bounds[key] = bounds;
             return true;
         }
 

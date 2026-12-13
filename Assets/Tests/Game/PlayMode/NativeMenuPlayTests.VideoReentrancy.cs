@@ -124,8 +124,8 @@ namespace Pal3.Game.Tests
             Assert.That(Get<GameResourceProvider>().FileExists(FileConstants.GetMusicFileVirtualPath(cue)), Is.True);
             Pal3.Instance.Execute(new PlayScriptMusicCommand(cue, 0));
             yield return VideoMusicObserveBindingWait(audio, output, cue,
-                () => VideoReentrancyCachedMusic(cue) != null &&
-                    ReferenceEquals(output.clip, VideoReentrancyCachedMusic(cue)), "actual installed MP3 binds before reentrant video setup");
+                () => VideoMusicStreamClip(cue) != null &&
+                    ReferenceEquals(output.clip, VideoMusicStreamClip(cue)), "actual installed MP3 binds before reentrant video setup");
             AudioClip clip = output.clip;
             Assert.That(clip.samples, Is.GreaterThan(0));
             Assert.That(clip.channels, Is.GreaterThan(0));
@@ -271,12 +271,5 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private static AudioClip VideoReentrancyCachedMusic(string cue)
-        {
-            GameResourceProvider resources = Get<GameResourceProvider>();
-            string path = resources.GetMusicFilePathInCacheFolder(FileConstants.GetMusicFileVirtualPath(cue));
-            var cache = (Dictionary<string, AudioClip>)Field(resources, "_audioClipCache");
-            return cache.GetValueOrDefault(path.ToLowerInvariant());
-        }
     }
 }

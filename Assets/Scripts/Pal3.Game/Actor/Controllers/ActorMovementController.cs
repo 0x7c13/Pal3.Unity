@@ -181,6 +181,13 @@ namespace Pal3.Game.Actor.Controllers
             return false;
         }
 
+#if PAL3A
+        internal bool IsRidingPlatform(StandingPlatformController platform) =>
+            platform != null && platform.LayerIndex == _currentLayerIndex &&
+            TryGetLastEnteredStandingPlatform(out var standing) && standing.Platform == platform &&
+            platform.IsPlayerOnDeck(_actor.Id, Transform.Position);
+#endif
+
         private bool TryGetLastEnteredStandingPlatform(out ActiveStandingPlatformInfo platformInfo)
         {
             platformInfo = null;
@@ -233,7 +240,9 @@ namespace Pal3.Game.Actor.Controllers
 
         public void CancelMovement()
         {
-            _npcPointerMovementOwner = null;
+            _pointerMovementOwner = null;
+            _doorMovementMode = null;
+            _waitingForPointerTalk = false;
             _savingPointMovementOwner = null;
             _movementGeneration++;
             _isWaitingToResumePath = false;
@@ -273,7 +282,7 @@ namespace Pal3.Game.Actor.Controllers
             if (_isMovementOnHold)
             {
                 _isMovementOnHold = false;
-                if (IsMovementInProgress() && !_isMovingBackwards)
+                if (!_waitingForPointerTalk && IsMovementInProgress() && !_isMovingBackwards)
                 {
                     PerformMovementAction(_currentPath.MovementMode);
                 }
@@ -287,7 +296,7 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnUpdateGameEntity(float deltaTime)
         {
-            if (_isMovementOnHold || _currentPath.IsEndOfPath())
+            if (IsMovementOnHold || _currentPath.IsEndOfPath())
                 return;
 
             if (_spaceMovement)
@@ -311,20 +320,21 @@ namespace Pal3.Game.Actor.Controllers
                 return;
             }
 
+            MovementMode mode = _doorMovementMode ?? _currentPath.MovementMode;
 #if PAL3A
             MovementResult result = MoveTowardsInternalCore(_currentPath.GetCurrentWayPoint(),
-                _currentPath.MovementMode,
+                mode,
                 _currentPath.IgnoreObstacle,
-                _actor.GetMovementSpeed(_currentPath.MovementMode) * deltaTime,
+                _actor.GetMovementSpeed(mode) * deltaTime,
                 _actor.GetRotationSpeed() * deltaTime,
                 allowLayerChange: true,
                 nativeQueuedPathPositionWrite: true,
                 preserveFacing: _isMovingBackwards);
 #elif PAL3
             MovementResult result = MoveTowardsInternal(_currentPath.GetCurrentWayPoint(),
-                _currentPath.MovementMode,
+                mode,
                 _currentPath.IgnoreObstacle,
-                _actor.GetMovementSpeed(_currentPath.MovementMode) * deltaTime,
+                _actor.GetMovementSpeed(mode) * deltaTime,
                 _actor.GetRotationSpeed() * deltaTime,
                 allowLayerChange: true,
                 preserveFacing: _isMovingBackwards);
@@ -398,6 +408,14 @@ namespace Pal3.Game.Actor.Controllers
                     Transform.Position += currentPlatformPosition - platformInfo.PlatformLastKnownPosition;
                     platformInfo.PlatformLastKnownPosition = currentPlatformPosition;
                 }
+#if PAL3
+                // A carried switch can own the tile under the rider. Follow the
+                // same platform as the physical movement, also on old saves
+                // that restored the deck height but not the player's layer.
+                if (platformInfo.Platform.LayerIndex != _currentLayerIndex &&
+                    platformInfo.Platform.ShouldTransferRiderLayer(_actor.Id, Transform.Position))
+                    SetNavLayer(platformInfo.Platform.LayerIndex);
+#endif
             }
         }
 
@@ -575,7 +593,7 @@ namespace Pal3.Game.Actor.Controllers
             return _tilemap.GetTilePosition(Transform.Position, _currentLayerIndex);
         }
 
-        public void PortalToPosition(Vector3 position, int layerIndex, bool isPositionOnStandingPlatform)
+        public bool PortalToPosition(Vector3 position, int layerIndex, bool isPositionOnStandingPlatform)
         {
             if (isPositionOnStandingPlatform)
             {
@@ -606,6 +624,10 @@ namespace Pal3.Game.Actor.Controllers
                                  $"DistanceToNearestObstacle: {tile.DistanceToNearestObstacle}, " +
                                  $"FloorKind: {tile.FloorType}");
             }
+            else
+                return false;
+
+            return true;
         }
 
         // Older checkpoints may already be on the wrong side of the NAV boundary.
@@ -1097,14 +1119,8 @@ namespace Pal3.Game.Actor.Controllers
                         continue;
                     float targetYPosition = platformInfo.Platform.GetPlatformHeight(Transform.Position);
 
-                    // Tolerance is used to allow the actor to be able to walk
-                    // on a standing platform that has a slight slope
-                    const float tolerance = 0.3f;
-
-                    // Make sure actor is on top of the platform
                     if ((platformInfo.Platform.StandablePositionPredicate != null ||
-                         UnityEngineUtility.IsPointInsideCollider(platformInfo.Platform.GetCollider(),
-                             new Vector3(newPosition.x, targetYPosition, newPosition.z), tolerance)) &&
+                         platformInfo.Platform.ContainsStandingPoint(new Vector3(newPosition.x, targetYPosition, newPosition.z))) &&
                         MathF.Abs(currentPosition.y - targetYPosition) <= _movementMaxYDifferentialCrossPlatform)
                     {
                         newYPosition = targetYPosition;
@@ -1169,7 +1185,8 @@ namespace Pal3.Game.Actor.Controllers
             // Special handling for moving between layers (Across portal area)
             if ((!nativeRoadCell || !nextNativeRoadCell) &&
                 (_tilemap.IsPositionInsidePortalArea(newPosition, _currentLayerIndex) ||
-                 _tilemap.IsPositionInsidePortalArea(newPosition, nextLayer)))
+                 _tilemap.IsPositionInsidePortalArea(newPosition, nextLayer) ||
+                 _tilemap.CanLeaveLegacyPortal(currentPosition, newPosition, _currentLayerIndex, nextLayer)))
             {
                 newYPosition = currentPosition.y;
                 return true;
@@ -1283,7 +1300,7 @@ namespace Pal3.Game.Actor.Controllers
             CancellationToken cancellationToken)
         {
             yield return CoroutineYieldInstruction.WaitForGameSeconds(RandomGenerator.Range(3f, 8f));
-            yield return CoroutineYieldInstruction.WaitUntil(() => !_isMovementOnHold);
+            yield return CoroutineYieldInstruction.WaitUntil(() => !IsMovementOnHold);
             if (!cancellationToken.IsCancellationRequested)
             {
                 _isWaitingToResumePath = false;

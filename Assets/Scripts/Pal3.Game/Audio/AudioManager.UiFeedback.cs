@@ -11,6 +11,7 @@ namespace Pal3.Game.Audio
     using System.Threading;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Engine.DataLoader;
     using Engine.Extensions;
     using UnityEngine;
 
@@ -155,7 +156,7 @@ namespace Pal3.Game.Audio
                 AudioClip loadedClip = null;
                 IEnumerator loader = clipLoader != null
                     ? clipLoader(sfxFilePath, clip => { loadedClip = clip; })
-                    : _resourceProvider.LoadAudioClipAsync(sfxFilePath, AudioType.WAV, streamAudio: false,
+                    : _resourceProvider.LoadAudioClipAsync(sfxFilePath, AudioType.WAV, streamAudio: true,
                         clip => { loadedClip = clip; });
 
                 if (loader != null)
@@ -219,9 +220,7 @@ namespace Pal3.Game.Audio
                 playback.Source = source;
                 playback.Clip = loadedClip;
 
-                double durationSeconds = loadedClip.samples > 0 && loadedClip.frequency > 0
-                    ? (double)loadedClip.samples / loadedClip.frequency
-                    : loadedClip.length;
+                double durationSeconds = WaveClipLoader.GetDurationSeconds(loadedClip);
                 playback.Duration = (float)durationSeconds;
                 playback.IsPlaying = true;
                 source.Play();

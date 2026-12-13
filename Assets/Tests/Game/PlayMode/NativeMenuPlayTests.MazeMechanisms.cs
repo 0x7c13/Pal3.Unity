@@ -1,0 +1,748 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System.Collections;
+    using System.Linq;
+    using Actor.Controllers;
+    using Command.Extensions;
+    using Core.Command.SceCommands;
+    using Core.Contract.Enums;
+    using Dev;
+    using NUnit.Framework;
+    using Scene;
+    using Scene.SceneObjects;
+    using Scene.SceneObjects.Common;
+    using Script;
+    using State;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        private static GameScene LoadMazeMechanismScene(string city, string room)
+        {
+            GameScene scene = Get<SceneManager>().LoadScene(city, room);
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            Physics.SyncTransforms();
+            return scene;
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionEmptyPortalsCannotExtendTheFloor()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, x, y) in new[] { ("m01", "3", 3, 16), ("m15", "a", 58, 32) })
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var map = scene.GetTilemap();
+                var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+                var from = new Vector2Int(x, y);
+                var edge = from + Vector2Int.down;
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                for (int step = 0; step < 8; step++)
+                    movement.MoveTowards(map.GetWorldPosition(edge, 0), MovementMode.Walk, false, .1f, 1f);
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(from), city);
+
+                // Recreate a checkpoint inside the old gap and walk back out.
+                var floor = map.GetWorldPosition(from, 0);
+                var inside = map.GetWorldPosition(edge, 0);
+                inside.y = floor.y;
+                scene.GetActorGameEntity(0).Transform.Position = inside;
+                for (int step = 0; step < 8; step++)
+                    movement.MoveTowards(floor, MovementMode.Walk, false, .1f, 1f);
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(from), city);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionFlowerStopsWhenLeavingTheRoom()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string city = "m10";
+            const int flower = 32;
+#elif PAL3A
+            const string city = "m08";
+            const int flower = 1;
+#endif
+            LoadMazeMechanismScene(city, "1");
+            LogAssert.ignoreFailingMessages = false;
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(flower));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+            var destination = LoadMazeMechanismScene("m01", "1");
+            var player = destination.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = movement.GetTilePosition();
+            yield return null;
+            yield return null;
+            yield return null;
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(start));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionEarthOrbRequiresSceneScript()
+        {
+            yield return BootAndEnter();
+            LoadMazeMechanismScene("q08", "q08f");
+            var menu = Get<MainMenu>();
+            Assert.That(Call(menu, "CanUseEarthOrb"), Is.False);
+            LoadMazeMechanismScene("m01", "1");
+            Assert.That(Call(menu, "CanUseEarthOrb"), Is.True);
+        }
+
+        private static IEnumerator StandOnMazePlatform(GameScene scene, int id)
+        {
+            var platform = scene.GetSceneObject(id).GetGameEntity();
+            var position = platform.Transform.Position;
+            position.y = platform.GetComponent<StandingPlatformController>().GetPlatformHeight();
+            scene.GetActorGameEntity(0).Transform.Position = position;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionElevatorPedalStopsWhenLeavingTheRoom()
+        {
+            yield return BootAndEnter();
+            foreach (bool duringTravel in new[] { false, true })
+            {
+                var scene = LoadMazeMechanismScene("m15", "c");
+                var pedal = scene.GetSceneObject(3);
+                var position = pedal.GetGameEntity().Transform.Position;
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+                scene.GetActorGameEntity(0).Transform.Position = position;
+                Physics.SyncTransforms();
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                if (duringTravel)
+                    yield return Wait(() => Mathf.Abs(pedal.GetGameEntity().Transform.Position.y - position.y) > 0.1f,
+                        "pedal has started moving");
+
+                var destination = LoadMazeMechanismScene("m15", "c1");
+                yield return null;
+                yield return null;
+                yield return null;
+                Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
+                Assert.That(pedal.ObjectInfo.LayerIndex, Is.EqualTo(1), "canceled ride must not commit its endpoint");
+                Assert.That(pedal.ObjectInfo.SwitchState, Is.EqualTo(1));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+
+            var returned = LoadMazeMechanismScene("m15", "c");
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            yield return StandOnMazePlatform(returned, 3);
+            var elevator = returned.GetSceneObject(3);
+            yield return Wait(() => elevator.ObjectInfo.LayerIndex == 0 &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "ride after returning");
+            Assert.That(elevator.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(elevator.GetGameEntity().GetComponent<StandingPlatformController>().LayerIndex, Is.Zero);
+            var movement = returned.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(13, 76)));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLiftingPlatformStopsWhenLeavingTheRoom()
+        {
+            yield return BootAndEnter();
+            foreach (bool duringTravel in new[] { false, true })
+            {
+                var scene = LoadMazeMechanismScene("m17", "7");
+                var lift = scene.GetSceneObject(3);
+                float initialY = lift.GetGameEntity().Transform.Position.y;
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                if (duringTravel)
+                    yield return Wait(() => Mathf.Abs(lift.GetGameEntity().Transform.Position.y - initialY) > 0.1f,
+                        "tower lift has started moving");
+
+                var destination = LoadMazeMechanismScene("m17", "9");
+                yield return null;
+                yield return null;
+                yield return null;
+                Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(lift.ObjectInfo.SwitchState, Is.Zero, "interrupted lift must not commit its destination");
+
+                var returned = LoadMazeMechanismScene("m17", "7");
+                foreach (int id in new[] { 3, 9 })
+                {
+                    var obj = returned.GetSceneObject(id);
+                    Assert.That(obj.ObjectInfo.LayerIndex, Is.Zero);
+                    Assert.That(obj.GetGameEntity().Transform.Position.y, Is.EqualTo(initialY).Within(0.01f));
+                }
+                LoadMazeMechanismScene("m17", "9");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLeavingDuringPlateDescentAllowsAnotherAttempt()
+        {
+            yield return BootAndEnter();
+            LogAssert.ignoreFailingMessages = false;
+            foreach (var (city, room, id) in new[] { ("m19", "2", 7), ("m24", "3", 9) })
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var plate = scene.GetSceneObject(id);
+                var origin = plate.GetGameEntity().Transform.Position;
+                int liftId = plate.ObjectInfo.LinkedObjectId;
+                yield return StandOnMazePlatform(scene, id);
+                yield return Wait(() => plate.GetGameEntity().Transform.Position.y < origin.y - .03f, "plate descending");
+                LoadMazeMechanismScene(city, "1");
+                yield return null;
+                yield return null;
+                yield return null;
+
+                scene = LoadMazeWithoutCombatNpcs(city, room);
+                plate = scene.GetSceneObject(id);
+                Assert.That(plate.ObjectInfo.Times, Is.EqualTo(1));
+                Assert.That(plate.GetGameEntity().Transform.Position, Is.EqualTo(origin));
+                Assert.That(scene.GetSceneObject(liftId).ObjectInfo.SwitchState, Is.Zero);
+                yield return StandOnMazePlatform(scene, id);
+                yield return Wait(() => scene.GetSceneObject(liftId).ObjectInfo.SwitchState == 1, "linked lift activated");
+                Assert.That(plate.ObjectInfo.Times, Is.Zero);
+                LoadMazeMechanismScene(city, "1");
+                yield return null;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLeavingDuringLinkedBridgeDoesNotTouchNextRoom()
+        {
+            yield return BootAndEnter();
+            LogAssert.ignoreFailingMessages = false;
+            var scene = LoadMazeWithoutCombatNpcs("m01", "1");
+            var bridge = scene.GetSceneObject(11);
+            yield return StandOnMazePlatform(scene, 10);
+            yield return Wait(() => bridge.ObjectInfo.Times == 0, "bridge has started lowering");
+            var destination = LoadMazeMechanismScene("m01", "3");
+            yield return new WaitForSecondsRealtime(3f);
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+
+            scene = LoadMazeWithoutCombatNpcs("m01", "1");
+            Assert.That(scene.GetSceneObject(10).ObjectInfo.Times, Is.Zero);
+            bridge = scene.GetSceneObject(11);
+            Assert.That(bridge.ObjectInfo.Times, Is.Zero);
+            Assert.That(bridge.GetGameEntity().GetComponent<StandingPlatformController>(), Is.Not.Null);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLinkedGateSurvivesLeavingDuringCameraMove()
+        {
+            yield return BootAndEnter();
+            LogAssert.ignoreFailingMessages = false;
+            var scene = LoadMazeWithoutCombatNpcs("m15", "2");
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(11));
+            LoadMazeMechanismScene("m15", "a");
+            yield return null;
+            yield return null;
+            scene = LoadMazeWithoutCombatNpcs("m15", "2");
+            Assert.That(scene.GetSceneObject(11).ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(10).ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(10).ObjectInfo.SwitchState, Is.Zero);
+
+            // The gate is out of sight. Leave after its camera pan has begun.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 193, 18));
+            var gate = scene.GetSceneObject(10);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(11));
+            yield return Wait(() => gate.ObjectInfo.Times == 0, "gate started moving");
+            LoadMazeMechanismScene("m15", "a");
+            yield return new WaitForSecondsRealtime(3f);
+            scene = LoadMazeWithoutCombatNpcs("m15", "2");
+            Assert.That(scene.GetSceneObject(11).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(10).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(10).ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionDrainKeepsPassageOpenWhenLeavingDuringTravel()
+        {
+            yield return BootAndEnter();
+            LogAssert.ignoreFailingMessages = false;
+            var scene = LoadMazeWithoutCombatNpcs("m09", "2");
+            var water = scene.GetSceneObject(33).GetGameEntity().Transform;
+            var initial = water.Position.y;
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(15));
+            yield return Wait(() => Mathf.Abs(water.Position.y - initial) > .02f, "water starts draining");
+            LoadMazeWithoutCombatNpcs("m09", "1");
+            yield return null;
+            yield return null;
+            scene = LoadMazeWithoutCombatNpcs("m09", "2");
+            Assert.That(scene.GetSceneObject(15).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(33).IsActivated, Is.False);
+            Assert.That(scene.GetTilemap().TryGetTile(new Vector2Int(12, 83), 0, out var floor) && floor.IsWalkable(), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionInterruptedIslandSwitchStillCountsTowardTheGate()
+        {
+            yield return BootAndEnter();
+            LogAssert.ignoreFailingMessages = false;
+            LoadMazeWithoutCombatNpcs("m11", "2");
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(9));
+            LoadMazeMechanismScene("m11", "1");
+            yield return null;
+            yield return null;
+            var scene = LoadMazeWithoutCombatNpcs("m11", "2");
+            Assert.That(scene.GetSceneObject(9).ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(9).ObjectInfo.SwitchState, Is.Zero);
+            foreach (int id in new[] { 9, 10, 11, 12 })
+            {
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay &&
+                    Get<ScriptManager>().GetNumberOfRunningScripts() == 0, "island switch " + id);
+                Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
+                Assert.That(scene.GetSceneObject(13).ObjectInfo.SwitchState, Is.EqualTo(id == 12 ? 1 : 0));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionOneUseLiftsSurviveLeavingDuringTravel()
+        {
+            yield return BootAndEnter();
+            foreach (string room in new[] { "2", "3" })
+            {
+                var scene = LoadMazeMechanismScene("m24", room);
+                if (room == "2")
+                {
+                    Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+                    Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                    LoadMazeMechanismScene("m24", "1");
+                    yield return null;
+                    yield return null;
+                    scene = LoadMazeMechanismScene("m24", room);
+                    Assert.That(scene.GetSceneObject(3).ObjectInfo.Times, Is.EqualTo(1));
+                    Assert.That(scene.GetSceneObject(3).ObjectInfo.SwitchState, Is.Zero);
+                    Assert.That(scene.GetSceneObject(4).ObjectInfo.SwitchState, Is.Zero);
+                }
+
+                // Room 2 starts with the one-use switch. Room 3 starts with the
+                // first of the two linked lifts and exits before the second moves.
+                int first = room == "2" ? 4 : 3;
+                var lift = scene.GetSceneObject(first);
+                float initialY = lift.GetGameEntity().Transform.Position.y;
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+                yield return Wait(() => Mathf.Abs(lift.GetGameEntity().Transform.Position.y - initialY) > 0.1f,
+                    "one-use lift is moving");
+                LoadMazeMechanismScene("m24", "1");
+                yield return null;
+                yield return null;
+                yield return null;
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+
+                var returned = LoadMazeMechanismScene("m24", room);
+                for (int id = first; id <= 4; id++)
+                {
+                    var restored = returned.GetSceneObject(id);
+                    Assert.That(restored.ObjectInfo.Times, Is.Zero);
+                    Assert.That(restored.ObjectInfo.SwitchState, Is.EqualTo(1));
+                    Assert.That(restored.GetGameEntity().Transform.Position.y,
+                        Is.EqualTo(restored.ObjectInfo.Parameters[0] / 20f).Within(0.01f));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(240000)]
+        public IEnumerator MazeRegressionDivineWellBridgesSurviveRepeatedMidspanLoads()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            var scenes = Get<SceneManager>();
+            var scripts = Get<ScriptManager>();
+            var scene = LoadMazeWithoutCombatNpcs("m15", "d1");
+
+            IEnumerator Trigger(int id, string room)
+            {
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                yield return null;
+                yield return Wait(() => scenes.GetCurrentScene().GetSceneInfo().Is("m15", room) &&
+                    scripts.GetNumberOfRunningScripts() == 0 &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"M15/{room} via {id}");
+                scene = scenes.GetCurrentScene();
+                yield return Wait(() => !scene.GetSceneObjects().Any(obj => obj.HasPendingScriptMovement), "well bridge motion");
+            }
+
+            IEnumerator RoundTrip(int first, int second)
+            {
+                Vector3 Position(int id) => scene.GetSceneObject(id).GetGameEntity().Transform.Position;
+
+                Vector3 left = Position(first);
+                Vector3 right = Position(second);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    Assert.That(Get<SaveManager>().CanSaveWithoutShortcut(), Is.True);
+                    Native17Save99();
+                    yield return ObjectMovementRestore99();
+                    scene = scenes.GetCurrentScene();
+                    Assert.That(Vector3.Distance(left, Position(first)), Is.LessThan(0.01f));
+                    Assert.That(Vector3.Distance(right, Position(second)), Is.LessThan(0.01f));
+                }
+            }
+
+            IEnumerator WalkTo(int y)
+            {
+                var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+                var tile = new Vector2Int(17, y);
+                var goal = scene.GetTilemap().GetWorldPosition(tile, 1);
+                for (int step = 0; step < 240; step++)
+                {
+                    goal.y = movement.GetWorldPosition().y;
+                    if (Vector3.Distance(goal, movement.GetWorldPosition()) < 0.01f)
+                        break;
+                    Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                    movement.MoveTowards(goal, MovementMode.Walk, false, 0.125f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(tile));
+            }
+
+            yield return Trigger(3, "d1");
+            LoadMazeWithoutCombatNpcs("m15", "b");
+            yield return Trigger(3, "c");
+            Assert.That(scene.GetScriptSwitchState("D1", 3), Is.EqualTo(1));
+            yield return WalkTo(16);
+            yield return WalkTo(60);
+            yield return RoundTrip(10, 14);
+            yield return WalkTo(27);
+            yield return WalkTo(60);
+            yield return WalkTo(95);
+
+            // D1 moves its bridges in the transition, not the scene entry.
+            // Its checkpoint must retain the moved positions.
+            yield return Trigger(9, "c");
+            LoadMazeWithoutCombatNpcs("m15", "a1");
+            yield return Trigger(4, "d1");
+            Assert.That(scene.GetScriptSwitchState("C", 9), Is.EqualTo(1));
+            yield return RoundTrip(4, 7);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionSwordBridgeExtendsOnceAndRemainsWalkable()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m24", "3");
+            var first = scene.GetSceneObject(17).GetGameEntity().Transform.Position;
+            var second = scene.GetSceneObject(10).GetGameEntity().Transform.Position;
+            yield return StandOnMazePlatform(scene, 8);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "gravity switch returns");
+            Assert.That(scene.GetSceneObject(8).ObjectInfo.Times, Is.Zero);
+            void AssertExtended()
+            {
+                Assert.That(Vector3.Distance(first, scene.GetSceneObject(17).GetGameEntity().Transform.Position),
+                    Is.EqualTo(6f).Within(0.01f));
+                Assert.That(Vector3.Distance(second, scene.GetSceneObject(10).GetGameEntity().Transform.Position),
+                    Is.EqualTo(6f).Within(0.01f));
+            }
+
+            AssertExtended();
+            LoadMazeMechanismScene("m24", "1");
+            yield return null;
+            // Contact encounters on the bridge suspend field input.
+            scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            AssertExtended();
+
+            Vector2Int[] route =
+            {
+                new(45, 98), new(55, 98), new(70, 100), new(78, 97), new(84, 95),
+                new(96, 90), new(99, 86), new(101, 85), new(107, 85),
+            };
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, route[0].x, route[0].y));
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            for (int direction = 0; direction < 2; direction++)
+            {
+                foreach (var cell in route)
+                {
+                    var goal = scene.GetTilemap().GetWorldPosition(cell, 0);
+                    for (int step = 0; step < 60; step++)
+                    {
+                        var delta = goal - movement.GetWorldPosition();
+                        delta.y = 0;
+                        if (delta.sqrMagnitude < 0.0001f)
+                            break;
+                        Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                        movement.MoveTowards(goal, MovementMode.Run, false, 0.24f, 1f);
+                        Physics.SyncTransforms();
+                        yield return new WaitForFixedUpdate();
+                    }
+                    Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                    Assert.That(movement.GetTilePosition(), Is.EqualTo(cell), $"Bridge crossing {direction}");
+                }
+                System.Array.Reverse(route);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionMouseWalksToCarriedSwitchOnBothLayers() => WalkToTowerSwitch(false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionMouseWalksToCarriedSwitchFromCorridor() => WalkToTowerSwitch(true);
+
+        private IEnumerator WalkToTowerSwitch(bool fromCorridor)
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m17", "7");
+            var rider = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            var carried = scene.GetSceneObject(9);
+            var gameplay = Get<GamePlay.PlayerGamePlayManager>();
+            foreach (int layer in new[] { 0, 1 })
+            {
+                if (fromCorridor && layer == 1)
+                {
+                    Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 307, 274));
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                    yield return null;
+                }
+                else
+                    yield return StandOnMazePlatform(scene, 3);
+                Assert.That(rider.GetCurrentLayerIndex(), Is.EqualTo(layer));
+                var start = rider.GetTilePosition();
+                Assert.That(start, Is.EqualTo(fromCorridor && layer == 1 ? new Vector2Int(307, 274) : new Vector2Int(323, 273)));
+                Assert.That(carried.ObjectInfo.SwitchState, Is.EqualTo(layer));
+
+                // Keep the real mouse click out of the right-half touch interaction area.
+                Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+                var camera = Camera.main;
+                Vector3 center = carried.GetRendererBounds().center;
+                camera.transform.position = center + new Vector3(6, 7, -9);
+                camera.transform.LookAt(center);
+                Vector2 point = new(Screen.width * .3f, Screen.height * .5f);
+                float depth = camera.WorldToScreenPoint(center).z;
+                camera.transform.position += center - camera.ScreenToWorldPoint(new Vector3(point.x, point.y, depth));
+                Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(UI.FieldCursor.Check));
+
+                yield return NpcPointerMouseClick(point);
+                yield return Wait(() => carried.ObjectInfo.SwitchState != layer &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "mouse approaches and operates the carried switch");
+                yield return new WaitForFixedUpdate();
+                Assert.That(rider.GetTilePosition(), Is.Not.EqualTo(start));
+                Assert.That(rider.GetCurrentLayerIndex(), Is.EqualTo(1 - layer));
+                Assert.That(carried.ObjectInfo.LayerIndex, Is.EqualTo(1 - layer));
+                Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionLiftingPlatformTransfersRiderAndSwitch()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            var scene = LoadMazeMechanismScene("m17", "7");
+            var startY = scene.GetSceneObject(3).GetGameEntity().Transform.Position.y;
+            var player = scene.GetActorGameEntity(0);
+            var rider = player.GetComponent<ActorMovementController>();
+
+            IEnumerator PressSwitch()
+            {
+                var target = scene.GetSceneObject(9);
+                var facing = target.GetGameEntity().Transform.Position - player.Transform.Position;
+                facing.y = 0;
+                player.Transform.Forward = facing.normalized;
+                Physics.SyncTransforms();
+                yield return null;
+                byte before = target.ObjectInfo.SwitchState;
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => target.ObjectInfo.SwitchState != before &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "tower switch and platform finish");
+                yield return new WaitForFixedUpdate();
+            }
+
+            void AssertLayer(int layer)
+            {
+                var lift = scene.GetSceneObject(3);
+                var carried = scene.GetSceneObject(9);
+                Assert.That(lift.ObjectInfo.LayerIndex, Is.EqualTo(layer));
+                Assert.That(lift.NativeMapLayer, Is.EqualTo(layer));
+                Assert.That(lift.GetGameEntity().GetComponent<StandingPlatformController>().LayerIndex, Is.EqualTo(layer));
+                Assert.That(carried.ObjectInfo.LayerIndex, Is.EqualTo(layer));
+                Assert.That(carried.NativeMapLayer, Is.EqualTo(layer));
+                Assert.That(carried.GetGameEntity().Transform.Position.y,
+                    Is.EqualTo(lift.GetGameEntity().Transform.Position.y).Within(0.01f));
+            }
+
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            yield return StandOnMazePlatform(scene, 3);
+            var atSwitch = Vector3.Lerp(player.Transform.Position,
+                scene.GetSceneObject(9).GetGameEntity().Transform.Position, 0.6f);
+            atSwitch.y = player.Transform.Position.y;
+            player.Transform.Position = atSwitch;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+
+            void AssertRider(int layer, int expectedOwner = 3)
+            {
+                AssertLayer(layer);
+                Assert.That(rider.GetCurrentLayerIndex(), Is.EqualTo(layer));
+                var tile = rider.GetTilePosition();
+                var map = Get<GameSystems.Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
+                Assert.That(map.TryGetObjectOwnerId(layer, tile.x, tile.y, out int owner) && owner == expectedOwner,
+                    Is.True, $"platform ownership at {tile} on layer {layer}, actual owner {owner}");
+                float liftY = scene.GetSceneObject(3).GetGameEntity().Transform.Position.y;
+                Assert.That(player.Transform.Position.y, Is.EqualTo(atSwitch.y + liftY - startY).Within(0.05f));
+            }
+
+            AssertRider(0);
+            yield return PressSwitch();
+            AssertRider(1);
+            Native17Save99();
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            rider = player.GetComponent<ActorMovementController>();
+            AssertRider(1);
+            yield return PressSwitch();
+            AssertRider(0);
+            Assert.That(scene.GetSceneObject(3).GetGameEntity().Transform.Position.y, Is.EqualTo(startY).Within(0.01f));
+            // Walk into the carried switch's footprint without teleporting
+            // through its collider. The lift still supports the player there.
+            foreach (var tile in new[] { new Vector2Int(325, 270), new Vector2Int(325, 266) })
+            {
+                var goal = scene.GetTilemap().GetWorldPosition(tile, 0);
+                for (int step = 0; step < 30; step++)
+                {
+                    goal.y = rider.GetWorldPosition().y;
+                    if (Vector3.Distance(goal, rider.GetWorldPosition()) < 0.01f)
+                        break;
+                    rider.MoveTowards(goal, MovementMode.Walk, false, 0.125f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+            }
+            Assert.That(rider.GetTilePosition(), Is.EqualTo(new Vector2Int(325, 268)));
+            AssertRider(0, 9);
+            yield return PressSwitch();
+            AssertRider(1, 9);
+
+            // Older saves could have the right height and switch state but
+            // no object layer overrides and a stale player layer.
+            Native17Save99();
+            var legacy = ObjectMovementRead99();
+            Assert.That(legacy.Actors[legacy.Player].Layer, Is.EqualTo(1));
+            legacy.Actors[legacy.Player].Layer = 0;
+            foreach (var entry in legacy.World)
+            {
+                if (scene.GetSceneInfo().Is(entry.City, entry.Scene) && entry.Id is 3 or 9)
+                    entry.State.LayerIndex = null;
+            }
+            var saves = Get<SaveManager>();
+            Assert.That(((SaveSlotStore)Field(saves, "_slots")).Write(99, legacy,
+                snapshot => (bool)Call(saves, "ValidateSnapshot", snapshot)), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            rider = player.GetComponent<ActorMovementController>();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            AssertRider(1, 9);
+            yield return PressSwitch();
+            AssertRider(0, 9);
+
+            yield return scene.GetSceneObject(13).InteractAsync(new InteractionContext
+            {
+                InitObjectId = 13,
+                CurrentScene = scene,
+                PlayerActorGameEntity = player,
+            });
+            Assert.That(scene.GetSceneObject(4).ObjectInfo.LayerIndex, Is.EqualTo(1));
+            Assert.That(rider.GetCurrentLayerIndex(), Is.Zero);
+            yield return PressSwitch();
+            LoadMazeMechanismScene("m17", "9");
+            yield return null;
+            scene = LoadMazeMechanismScene("m17", "7");
+            AssertLayer(1);
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLiftingPlatformStopsWhenLeavingTheRoom()
+        {
+            yield return BootAndEnter();
+            foreach (bool linked in new[] { false, true })
+            {
+                var scene = LoadMazeMechanismScene("m11", linked ? "4" : "8");
+                var lift = scene.GetSceneObject(linked ? 8 : 5);
+                if (linked)
+                {
+                    var gameplay = Get<GamePlay.PlayerGamePlayManager>();
+                    var interaction = (IEnumerator)Call(gameplay, "InteractWithSceneObjectAsync", scene.GetSceneObject(14), true);
+                    Call(gameplay, "StartInteraction", interaction);
+                }
+                else
+                {
+                    Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(5));
+                }
+                yield return Wait(() => lift.ScriptMovementSpecialState == 1, "lift is moving");
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+
+                var destination = LoadMazeMechanismScene("m05", "2");
+                yield return null;
+                yield return null;
+                Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionEmptyLaddersCannotMovePlayerToOrigin()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m05", "2");
+            Assert.That(scene.GetSceneObject(1).IsDirectlyInteractable(1f), Is.True);
+            var map = Get<GameSystems.Minimap.MinimapManager>().GetInteractionObjectMap(scene);
+            var layer = scene.GetTilemap().GetLayer(0);
+            var exploration = new GameSystems.Minimap.MinimapLayerExploration(0, layer.Width, layer.Height);
+            exploration.Reveal(236, 161);
+            exploration.Reveal(22, 299);
+            Assert.That(map.GetClimbableMarkerCenters(0, exploration), Is.Empty);
+            exploration.Reveal(157, 270);
+            Assert.That(map.GetClimbableMarkerCenters(0, exploration),
+                Is.EqualTo(new[] { new Vector2Int(134, 222) }));
+
+            foreach (int id in new[] { 2, 3 })
+            {
+                var ladder = scene.GetSceneObject(id);
+                Assert.That(ladder.IsActivated, Is.True);
+                Assert.That(ladder.IsDirectlyInteractable(1f), Is.False);
+                var player = scene.GetActorGameEntity(0);
+                var start = id == 2 ? new Vector2Int(237, 161) : new Vector2Int(21, 298);
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, start.x, start.y));
+                player.Transform.Forward = id == 2 ? Vector3.right : Vector3.left;
+                Physics.SyncTransforms();
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return null;
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                yield return ladder.InteractAsync(new InteractionContext
+                {
+                    CurrentScene = scene,
+                    InitObjectId = id,
+                    PlayerActorGameEntity = player,
+                });
+                Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(start));
+            }
+        }
+#endif
+    }
+}

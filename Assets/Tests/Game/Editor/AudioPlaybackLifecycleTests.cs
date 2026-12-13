@@ -64,7 +64,7 @@ namespace Pal3.Game.Tests
         {
             var manager = (AudioManager)FormatterServices.GetUninitializedObject(typeof(AudioManager));
             return (IEnumerator)typeof(AudioManager).GetMethod("PlayAudioClipAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(manager, new object[] { _source, _clip, count, interval, 1f, CancellationToken.None, null, false });
+                .Invoke(manager, new object[] { _source, _clip, count, interval, 1f, CancellationToken.None, false });
         }
 
         [TestCase(-1, true)]

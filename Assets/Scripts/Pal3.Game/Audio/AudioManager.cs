@@ -21,6 +21,7 @@ namespace Pal3.Game.Audio
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Coroutine;
+    using Engine.DataLoader;
     using Engine.Extensions;
     using Engine.Services;
     using GameSystems.Battle;
@@ -44,6 +45,7 @@ namespace Pal3.Game.Audio
         private readonly IGameEntity _cameraEntity;
 
         private readonly AudioSource _musicPlayer;
+        private StreamingMusic _musicStream;
         private readonly GameResourceProvider _resourceProvider;
         private readonly SceneManager _sceneManager;
         private readonly GameSettings _gameSettings;
@@ -81,6 +83,7 @@ namespace Pal3.Game.Audio
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
 
             _musicVolume = _gameSettings.MusicVolume;
+            _musicPlayer.volume = _musicVolume;
             _sfxVolume = _gameSettings.SfxVolume;
 
             GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();
@@ -108,6 +111,7 @@ namespace Pal3.Game.Audio
             _sceneAudioCts.Cancel();
             _sceneAudioCts.Dispose();
             _musicCts.Cancel();
+            ReleaseMusic();
             _musicCts.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
@@ -145,7 +149,6 @@ namespace Pal3.Game.Audio
             if (string.IsNullOrEmpty(musicName) || musicName.Equals(AudioConstants.StopMusicName))
             {
                 BeginMusicPlayback(string.Empty);
-                _musicPlayer.Stop();
                 yield break;
             }
 
@@ -157,9 +160,8 @@ namespace Pal3.Game.Audio
 
             CancellationToken token = BeginMusicPlayback(musicName);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(musicName);
-            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
 
-            yield return PlayMusicAsync(musicFileVirtualPath, musicFileCachePath, -1, token, _musicPlaybackRevision);
+            yield return PlayMusicAsync(musicFileVirtualPath, -1, token, _musicPlaybackRevision);
         }
 
         private IEnumerator PlayAudioClipAsync(AudioSource audioSource,
@@ -168,10 +170,9 @@ namespace Pal3.Game.Audio
             float interval,
             float volume,
             CancellationToken cancellationToken,
-            Func<bool> isCurrent = null,
             bool isWorldSfx = false)
         {
-            if (audioSource == null || !audioSource.isActiveAndEnabled || cancellationToken.IsCancellationRequested || isCurrent?.Invoke() == false)
+            if (audioSource == null || !audioSource.isActiveAndEnabled || cancellationToken.IsCancellationRequested)
                 yield break;
 
             if (loopCount == -1 && interval == 0f)
@@ -200,7 +201,7 @@ namespace Pal3.Game.Audio
                     _worldSfx.MarkStopped(audioSource);
                 }
 
-                while (!cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
+                while (!cancellationToken.IsCancellationRequested && audioSource != null)
                 {
                     if (!audioSource.isActiveAndEnabled || isWorldSfx && _worldSfx.IsSuspended)
                     {
@@ -209,7 +210,7 @@ namespace Pal3.Game.Audio
                     }
 
                     audioSource.PlayOneShot(audioClip, volume);
-                    yield return CoroutineYieldInstruction.WaitForSeconds(audioClip.length + interval);
+                    yield return CoroutineYieldInstruction.WaitForSeconds((float)WaveClipLoader.GetDurationSeconds(audioClip) + interval);
                 }
             }
             else
@@ -219,14 +220,14 @@ namespace Pal3.Game.Audio
                     _worldSfx.MarkStopped(audioSource);
                 }
 
-                while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null && isCurrent?.Invoke() != false)
+                while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null)
                 {
                     if (audioSource.isActiveAndEnabled && (!isWorldSfx || !_worldSfx.IsSuspended))
                     {
                         audioSource.PlayOneShot(audioClip, volume);
                     }
 
-                    yield return CoroutineYieldInstruction.WaitForSeconds(audioClip.length);
+                    yield return CoroutineYieldInstruction.WaitForSeconds((float)WaveClipLoader.GetDurationSeconds(audioClip));
                 }
             }
         }
@@ -245,7 +246,7 @@ namespace Pal3.Game.Audio
 
             AudioClip sfxAudioClip = null;
 
-            yield return _resourceProvider.LoadAudioClipAsync(sfxFilePath, AudioType.WAV, streamAudio: false,
+            yield return _resourceProvider.LoadAudioClipAsync(sfxFilePath, AudioType.WAV, streamAudio: true,
                 audioClip => { sfxAudioClip = audioClip; });
 
             if (parent.IsNullOrDisposed() ||
@@ -305,18 +306,26 @@ namespace Pal3.Game.Audio
             _currentMusicClipName = musicName;
             bool replacesRetainedTrack = ReferenceEquals(_retainedBattleMusic, _musicCts);
             _musicCts.Cancel();
+            ReleaseMusic();
             _musicCts.Dispose();
             _musicCts = new CancellationTokenSource();
             if (replacesRetainedTrack)
-            {
-                _musicPlayer.Stop();
                 _musicPlayer.volume = _musicVolume;
-            }
             return _musicCts.Token;
         }
 
+        private void ReleaseMusic()
+        {
+            if (_musicPlayer != null)
+            {
+                _musicPlayer.Stop();
+                _musicPlayer.clip = null;
+            }
+            _musicStream?.Dispose();
+            _musicStream = null;
+        }
+
         private IEnumerator PlayMusicAsync(string musicFileVirtualPath,
-            string musicFileCachePath,
             int loopCount,
             CancellationToken cancellationToken,
             int revision)
@@ -324,19 +333,51 @@ namespace Pal3.Game.Audio
             bool Current() => !cancellationToken.IsCancellationRequested && revision == _musicPlaybackRevision;
             if (!Current())
                 yield break;
-            yield return _resourceProvider.ExtractAndMoveMp3FileToCacheFolderAsync(musicFileVirtualPath, musicFileCachePath);
+
+            // Video playback keeps the same owner and restarts the existing clip.
+            StreamingMusic music = _musicStream ??= new StreamingMusic(() => _resourceProvider.OpenMusic(musicFileVirtualPath));
+            if (music.Clip != null)
+                music.PrepareSeek(0);
+            while (Current() && !music.Ready)
+                yield return null;
             if (!Current())
                 yield break;
 
-            AudioClip musicClip = null;
-            yield return _resourceProvider.LoadAudioClipAsync(musicFileCachePath, AudioType.MPEG, streamAudio: true,
-                audioClip => { musicClip = audioClip; });
-
-            if (musicClip == null || !Current())
+            try
+            {
+                _musicPlayer.clip = music.GetClip(musicFileVirtualPath);
+            }
+            catch (Exception error)
+            {
+                Engine.Logging.EngineLogger.LogException(error);
+                ReleaseMusic();
                 yield break;
+            }
+            _musicPlayer.volume = EffectiveMusicVolume;
+            _musicPlayer.loop = loopCount == -1;
+            do
+            {
+                _musicPlayer.Play();
+                // A device interruption can transiently clear isPlaying. Only a
+                // new owner, a stop or a decoder error ends an infinite cue.
+                while (Current() && music.Error == null &&
+                    (loopCount == -1 || _musicPlayer.isPlaying || AudioListener.pause))
+                    yield return null;
+                if (Current() && music.Error == null && loopCount > 1)
+                {
+                    music.PrepareSeek(0);
+                    while (Current() && !music.Ready)
+                        yield return null;
+                }
+            }
+            while (Current() && music.Error == null && --loopCount > 0);
 
-            float volume = loopCount == -1 ? EffectiveMusicVolume : _musicVolume;
-            yield return PlayAudioClipAsync(_musicPlayer, musicClip, loopCount, 0f, volume, cancellationToken, Current);
+            if (Current())
+            {
+                if (music.Error != null)
+                    Engine.Logging.EngineLogger.LogException(music.Error);
+                ReleaseMusic();
+            }
         }
 
         internal void BeginBattleMusic(bool hasSeparateTrack, bool replacesScriptMusic)
@@ -367,7 +408,7 @@ namespace Pal3.Game.Audio
             {
                 // Cancel pending playback of the same track as well as the active source.
                 _musicCts.Cancel();
-                _musicPlayer.Stop();
+                ReleaseMusic();
             }
         }
 
@@ -383,7 +424,6 @@ namespace Pal3.Game.Audio
             if (!restoreOverworld && string.IsNullOrEmpty(_currentScriptMusic))
             {
                 BeginMusicPlayback(string.Empty);
-                _musicPlayer.Stop();
             }
             _musicPlayer.mute = false;
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
@@ -540,7 +580,6 @@ namespace Pal3.Game.Audio
                 // NONE is an explicit script override that must survive scene changes and checkpoints.
                 _currentScriptMusic = AudioConstants.StopMusicName;
                 BeginMusicPlayback(string.Empty);
-                _musicPlayer.Stop();
                 return;
             }
 
@@ -559,9 +598,7 @@ namespace Pal3.Game.Audio
             _currentScriptMusic = command.MusicName;
             CancellationToken token = BeginMusicPlayback(command.MusicName, command.Loop == 0 ? -1 : command.Loop);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(command.MusicName);
-            string musicFileCachePath = _resourceProvider.GetMusicFilePathInCacheFolder(musicFileVirtualPath);
             Pal3.Instance.StartCoroutine(PlayMusicAsync(musicFileVirtualPath,
-                musicFileCachePath,
                 command.Loop == 0 ? -1 : command.Loop,
                 token, _musicPlaybackRevision));
         }
@@ -572,11 +609,6 @@ namespace Pal3.Game.Audio
         {
             if (string.IsNullOrEmpty(_currentScriptMusic))
                 return;
-
-            if (_musicPlayer.isPlaying)
-            {
-                _musicPlayer.Stop();
-            }
 
             _currentScriptMusic = string.Empty;
             BeginMusicPlayback(string.Empty);
@@ -596,7 +628,7 @@ namespace Pal3.Game.Audio
 
         public void Execute(ScenePreLoadingNotification command)
         {
-            _videoMusicRestore = null;
+            DiscardVideoMusic();
             DestroyAllSfxAudioSource();
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
             _sceneAudioCts.Cancel();
@@ -615,7 +647,7 @@ namespace Pal3.Game.Audio
 
         public void Execute(ResetGameStateCommand command)
         {
-            _videoMusicRestore = null;
+            DiscardVideoMusic();
             DestroyAllSfxAudioSource();
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
             _sceneAudioCts.Cancel();
@@ -623,7 +655,6 @@ namespace Pal3.Game.Audio
             _sceneAudioCts = new CancellationTokenSource();
             _currentScriptMusic = string.Empty;
             BeginMusicPlayback(string.Empty);
-            _musicPlayer.Stop();
         }
 
         public void Execute(GameStateChangedNotification command)
@@ -639,11 +670,7 @@ namespace Pal3.Game.Audio
             if (isVideo)
             {
                 BeginVideoMusic(command.PreviousState);
-                if (_musicPlayer.isPlaying)
-                {
-                    _musicPlayer.Stop();
-                }
-
+                _musicPlayer.Stop();
                 _musicPlayer.mute = true;
             }
 

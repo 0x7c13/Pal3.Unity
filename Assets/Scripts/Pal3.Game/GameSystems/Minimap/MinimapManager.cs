@@ -464,11 +464,12 @@ namespace Pal3.Game.GameSystems.Minimap
         public void Execute(ScenePostLoadingNotification command) => BuildCurrentMap(command.NewSceneInfo.SceneType);
 
 #if PAL3
-        internal Pal3SceneNavigationMap GetInteractionNavigationMap(GameScene scene)
+        internal Pal3SceneNavigationMap GetInteractionNavigationMap(GameScene scene, bool refresh = true)
         {
             if (!ReferenceEquals(scene, _objectMapScene) || !ReferenceEquals(scene, _sceneManager.GetCurrentScene()))
                 return null;
-            _navigationMap?.Refresh();
+            if (refresh)
+                _navigationMap?.Refresh();
             return _navigationMap;
         }
 #elif PAL3A

@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>NLayer</id>
+    <version>3.0.1</version>
+    <authors>Mark Heath, Andrew Ward</authors>
+    <license type="expression">MIT</license>
+    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
+    <icon>naudio-icon.png</icon>
+    <readme>README.md</readme>
+    <projectUrl>https://github.com/naudio/NLayer</projectUrl>
+    <description>Fully Managed MPEG 1 &amp; 2 Decoder for Layers 1, 2, &amp; 3</description>
+    <releaseNotes>- **Fixed Layer III frames being dropped or decoded as noise** when a frame's
+  main data filled the bit reservoir exactly to the end of its ring buffer
+  (issue #59). The following frame was mistaken for the start of the stream.
+  Constant-bitrate 48 kHz and 32 kHz files hit this on a fixed schedule (e.g.
+  every 2048 frames at 320 kbps); padded 44.1 kHz streams hit it occasionally.
+  Thanks @SeisaFuko for the detailed report.</releaseNotes>
+    <copyright>© Mark Heath 2026</copyright>
+    <tags>audio csharp mp3</tags>
+    <repository type="git" url="https://github.com/naudio/NLayer" commit="cdd16ea2a389b30f99d5797ad7b09224ab29e01a" />
+    <dependencies>
+      <group targetFramework="net8.0" />
+      <group targetFramework=".NETStandard2.0" />
+    </dependencies>
+  </metadata>
+</package>

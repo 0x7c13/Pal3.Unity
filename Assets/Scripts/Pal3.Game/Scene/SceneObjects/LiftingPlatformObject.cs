@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+    using System.Threading;
     using Command;
     using Command.Extensions;
     using Common;
@@ -18,6 +19,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Services;
+    using GameSystems.Minimap;
     using State;
 
     using Bounds = UnityEngine.Bounds;
@@ -55,6 +57,14 @@ namespace Pal3.Game.Scene.SceneObjects
         {
 #if PAL3
             RuntimeNonBlocking = objectInfo.Parameters[3] != 0;
+            // Older saves recorded only the switch. Establish the correct layer
+            // before the scene creates its ownership map and standing collider.
+            if (objectInfo.Parameters[1] != 0)
+            {
+                objectInfo.LayerIndex = objectInfo.SwitchState == 1 ? (byte)1 : (byte)0;
+                ObjectInfo = objectInfo;
+                NativeMapLayer = objectInfo.LayerIndex;
+            }
 #elif PAL3A
             var updatedInfo = ObjectInfo;
             updatedInfo.IsNonBlocking = unchecked((byte)(int)objectInfo.GetParameterValue(3));
@@ -97,7 +107,10 @@ namespace Pal3.Game.Scene.SceneObjects
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
 
-            #if PAL3A
+            _platformController.CarriedObjectId = ObjectInfo.Parameters[2];
+#if PAL3
+            _platformController.CarriesAcrossLayers = ObjectInfo.Parameters[1] != 0;
+#elif PAL3A
             if (bounds.size.y > 1f)
             {
                 // Add a mesh collider to block the player from walking into the object
@@ -110,7 +123,23 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 
 #if PAL3
-        internal void BindCreatedCarriedObject(GameScene scene, GameSystems.Minimap.MinimapManager ownership)
+        private CancellationTokenSource _liftLifetime;
+
+        private void CompleteLayerChange(GameScene scene, MinimapManager ownership)
+        {
+            byte layer = ObjectInfo.SwitchState == 1 ? (byte)1 : (byte)0;
+            if (layer >= scene.GetTilemap().GetLayerCount())
+                return;
+
+            int oldLayer = ObjectInfo.LayerIndex;
+            ChangeAndSaveNavLayerIndex(layer);
+            NativeMapLayer = layer;
+            _platformController.SetLayerIndex(layer);
+            ownership.TransferNativeObjectLayer(scene, ObjectInfo.Id, oldLayer, layer, layer);
+            BindCreatedCarriedObject(scene, ownership);
+        }
+
+        internal void BindCreatedCarriedObject(GameScene scene, MinimapManager ownership)
         {
             SceneObject carried = ObjectInfo.Parameters[2] == 0 ? null : scene.GetSceneObject(ObjectInfo.Parameters[2]);
             if (carried == null || ReferenceEquals(carried, this))
@@ -126,11 +155,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (oldLayer != newLayer)
                 {
                     ownership?.TransferNativeObjectLayer(scene, carried.ObjectInfo.Id, oldLayer, newLayer, oldLayer);
-                    var updatedInfo = carried.ObjectInfo;
-                    updatedInfo.LayerIndex = (byte)newLayer;
-                    carried.ObjectInfo = updatedInfo;
-                    Pal3.Instance.Execute(new SceneSaveGlobalObjectLayerIndexCommand(SceneInfo.CityName, SceneInfo.SceneName,
-                        carried.ObjectInfo.Id, (byte)newLayer));
+                    carried.NativeMapLayer = newLayer;
+                    carried.ChangeAndSaveNavLayerIndex((byte)newLayer);
                 }
             }
             finally
@@ -149,7 +175,6 @@ namespace Pal3.Game.Scene.SceneObjects
 #if PAL3A
             yield return InteractNativePlatformAsync(ctx);
 #elif PAL3
-            #if PAL3
             // Fix a bug in m22-4 where the script can interact with the platform
             // even though the platform is already activated with correct height.
             // This is to prevent the unwanted interaction triggered by the script
@@ -158,67 +183,91 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 yield break;
             }
-            #endif
 
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            if (PrepareLift(ctx) is { } animation)
+                yield return animation;
+#endif
+        }
+
+#if PAL3
+        // Commit same-layer lifts before yielding. Their trigger can be a one-use
+        // switch even when the lift itself has unlimited uses (M19/2). In M24/3
+        // both lifts must remain raised if we leave during the first animation.
+        private IEnumerator PrepareLift(InteractionContext ctx)
+        {
+            if (_platformController == null || !IsInteractableBasedOnTimesCount())
+                return null;
+
+            _liftLifetime ??= new CancellationTokenSource();
+            bool raise = ObjectInfo.SwitchState == 0;
+            bool commitOnArrival = _platformController.CarriesAcrossLayers || ObjectInfo.Parameters[2] != 0;
+            if (!commitOnArrival)
+                FlipAndSaveSwitchState();
+
+            IEnumerator linked = ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+            if (ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID &&
+                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is LiftingPlatformObject
+                { IsActivated: true, ObjectInfo: { Times: 1 } } next)
+                linked = next.PrepareLift(ctx);
+
+            return AnimateLiftAsync(ctx, raise, commitOnArrival, linked, _liftLifetime.Token);
+        }
+
+        private IEnumerator AnimateLiftAsync(InteractionContext ctx, bool raise, bool commitOnArrival,
+            IEnumerator linked, CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                yield break;
 
             ITransform liftingMechanismTransform = GetGameEntity().Transform;
             Vector3 position = liftingMechanismTransform.Position;
 
             yield return MoveCameraToLookAtPointAsync(
                 position,
-                ctx.PlayerActorGameEntity.Transform);
+                ctx.PlayerActorGameEntity.Transform,
+                cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                yield break;
 
             CameraFocusOnObject(ObjectInfo.Id);
 
             float gameBoxYPosition = ObjectInfo.Parameters[0];
 
-            float finalYPosition = (ObjectInfo.SwitchState == 0 ?
+            float finalYPosition = (raise ?
                 gameBoxYPosition : ObjectInfo.GameBoxPosition.Y).ToUnityYPosition();
             float yOffset = finalYPosition - position.y;
 
-            FlipAndSaveSwitchState();
-
             PlaySfxIfAny();
 
-            bool hasObjectOnPlatform = false;
-            IGameEntity objectOnThePlatform = null;
-            Vector3 objectOnThePlatformOriginalPosition = Vector3.zero;
-
-            // Set Y position of the object on the platform
-            if (ObjectInfo.Parameters[2] != 0)
-            {
-                objectOnThePlatform = ctx.CurrentScene.GetSceneObject(ObjectInfo.Parameters[2]).GetGameEntity();
-                if (!objectOnThePlatform.IsNullOrDisposed())
-                {
-                    hasObjectOnPlatform = true;
-                    objectOnThePlatformOriginalPosition = objectOnThePlatform.Transform.Position;
-                }
-            }
+            var carried = ObjectInfo.Parameters[2] == 0 ? null : ctx.CurrentScene.GetSceneObject(ObjectInfo.Parameters[2]);
+            IGameEntity passenger = carried?.GetGameEntity();
+            bool HasPassenger() => !passenger.IsNullOrDisposed() && ReferenceEquals(passenger, carried.GetGameEntity());
+            Vector3 passengerStart = HasPassenger() ? passenger.Transform.Position : Vector3.zero;
 
             yield return CoreAnimation.EnumerateValueAsync(0f, yOffset, LIFTING_ANIMATION_DURATION,
                 AnimationCurveType.Sine, offset =>
                 {
-                    liftingMechanismTransform.Position =
-                        new Vector3(position.x, position.y + offset, position.z);
+                    liftingMechanismTransform.Position = position + Vector3.up * offset;
+                    if (HasPassenger())
+                        passenger.Transform.Position = passengerStart + Vector3.up * offset;
+                }, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                yield break;
 
-                    if (hasObjectOnPlatform && objectOnThePlatform != null)
-                    {
-                        objectOnThePlatform.Transform.Position = new Vector3(
-                            objectOnThePlatformOriginalPosition.x,
-                            objectOnThePlatformOriginalPosition.y + offset,
-                            objectOnThePlatformOriginalPosition.z);
-                    }
-                });
+            if (commitOnArrival)
+                FlipAndSaveSwitchState();
 
             // Native cango becomes true at either endpoint, and remains true
             // during later movement, independently of the toggling switch.
             MarkNonBlocking();
 
+            if (_platformController is { CarriesAcrossLayers: true })
+                CompleteLayerChange(ctx.CurrentScene, ServiceLocator.Instance.Get<MinimapManager>());
+
             // Save position of the object on the platform if any
-            if (hasObjectOnPlatform)
+            if (HasPassenger())
             {
-                GameBoxVector3 objectGameBoxPosition = objectOnThePlatform.Transform.Position.ToGameBoxPosition();
+                GameBoxVector3 objectGameBoxPosition = passenger.Transform.Position.ToGameBoxPosition();
                 Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName,
                         SceneInfo.SceneName,
                         ObjectInfo.Parameters[2],
@@ -227,14 +276,22 @@ namespace Pal3.Game.Scene.SceneObjects
                         objectGameBoxPosition.Z));
             }
 
-            yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+            if (linked != null)
+                yield return linked;
 
-            ResetCamera();
-#endif
+            if (!cancellationToken.IsCancellationRequested)
+                ResetCamera();
         }
+#endif
 
         public override void Deactivate()
         {
+#if PAL3
+            // Destroy runs at frame end. Cancel before a new room takes the camera.
+            _liftLifetime?.Cancel();
+            _liftLifetime?.Dispose();
+            _liftLifetime = null;
+#endif
             if (_platformController != null)
             {
                 _platformController.Destroy();

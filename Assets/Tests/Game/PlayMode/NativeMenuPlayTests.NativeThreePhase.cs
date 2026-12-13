@@ -1353,6 +1353,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Call(Get<PlayerGamePlayManager>(), "SelectNativeInteractionActor", (Ray?)ray), Is.Null);
                 typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members)
                     .SetValue(Get<PlayerGamePlayManager>(), (Vector2?)tap);
+                Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(tap), Is.EqualTo(UI.FieldCursor.Normal));
                 Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "TryInteractWithTappedTarget"), Is.True);
                 Assert.That(source.HasNativeThreePhaseActions, Is.False);
                 Assert.That(source.NativeInteractionState, Is.Zero);
@@ -1362,6 +1363,7 @@ namespace Pal3.Game.Tests
                 // This controlled pre-ground-sample frame intentionally keeps
                 // renderY near the source while Role.layer has just changed.
                 fixture.Player.Transform.Position = source.ObjectInfo.GameBoxPosition.ToUnityPosition();
+                Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(tap), Is.EqualTo(UI.FieldCursor.Check));
                 Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "TryInteractWithTappedTarget"), Is.True);
                 Assert.That(source.HasNativeThreePhaseActions, Is.True);
                 scene.TickScriptObjectMovements(.001f);

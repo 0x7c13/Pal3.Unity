@@ -105,6 +105,14 @@ namespace Pal3.Game.GameSystems.Battle
             _gameState.DebugStateLeft += OnDebugStateLeft;
         }
 
+        internal void PrepareEnvironments(System.Collections.Generic.IEnumerable<string> scenes)
+        {
+            _data?.PrepareEnvironments(scenes.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(BattleData.EnvironmentPath).ToArray());
+        }
+
+        internal void ClearEnvironments() => _data?.ClearEnvironments();
+
         internal void EnterBattle(BattleContext context, bool replacesScriptMusic)
         {
             if (_context != null)

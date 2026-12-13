@@ -852,7 +852,13 @@ namespace Pal3.Game.Camera
             return _camera.orthographic ? ray : new Ray(_cameraTransform.Position, ray.direction);
         }
 
-        internal Plane[] GetInteractionFrustumPlanes() => GeometryUtility.CalculateFrustumPlanes(_camera);
+        private readonly Plane[] _interactionPlanes = new Plane[6];
+
+        internal Plane[] GetInteractionFrustumPlanes()
+        {
+            GeometryUtility.CalculateFrustumPlanes(_camera, _interactionPlanes);
+            return _interactionPlanes;
+        }
 
         public ITransform GetCameraTransform()
         {

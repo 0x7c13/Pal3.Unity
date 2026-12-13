@@ -230,6 +230,16 @@ namespace Pal3.Game.Scene
                 null, worldPositionStays: false);
             try
             {
+#if PAL3
+                // M15/C entry 1502 repositions both bridges from the D1 switch.
+                // Match the exclusions in transitions 105, 109 and 112 so loading
+                // a checkpoint cannot add that offset to an already moved bridge.
+                if (restoreCheckpointObjects && scnFile.SceneInfo.Is("m15", "c"))
+                {
+                    _sceneObjectIdsToNotLoadFromSaveState.Add(10);
+                    _sceneObjectIdsToNotLoadFromSaveState.Add(14);
+                }
+#endif
                 _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
                 _currentGameScene.Init(_resourceProvider,
                     _sceneObjectFactory,

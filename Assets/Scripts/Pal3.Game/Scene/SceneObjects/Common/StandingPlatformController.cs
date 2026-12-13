@@ -11,6 +11,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
     using Engine.Core.Implementation;
     using Engine.Extensions;
     using Engine.Services;
+    using Engine.Utilities;
     using GamePlay;
     using UnityEngine;
 
@@ -20,6 +21,29 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         public event EventHandler<IGameEntity> OnPlayerActorExited;
 
         public int LayerIndex { get; private set; }
+
+#if PAL3
+        internal bool CarriesAcrossLayers
+        {
+            get; set;
+        }
+
+        internal bool ShouldTransferRiderLayer(int actorId, Vector3 position) =>
+            CarriesAcrossLayers && IsPlayerOnDeck(actorId, position);
+#endif
+
+        internal int CarriedObjectId
+        {
+            get; set;
+        }
+
+        // The lift trigger also covers the shaft. Only accept a player at deck height.
+        internal bool IsPlayerOnDeck(int actorId, Vector3 position) =>
+            actorId == _playerActorManager.GetPlayerActorId() && MathF.Abs(position.y - GetPlatformHeight()) <= 0.05f;
+
+        // Use the same slope and edge tolerance for walking and restoring a rider.
+        internal bool ContainsStandingPoint(Vector3 point) =>
+            UnityEngineUtility.IsPointInsideCollider(_collider, point, 0.3f);
 
         internal Func<Vector3, bool> StandablePositionPredicate
         {

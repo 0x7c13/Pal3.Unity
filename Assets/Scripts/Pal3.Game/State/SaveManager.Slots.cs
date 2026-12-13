@@ -1426,7 +1426,8 @@ namespace Pal3.Game.State
 #if PAL3A
                 GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene, saveCurrentScene: false, restoreCheckpointObjects: true);
 #elif PAL3
-                GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene, saveCurrentScene: false);
+                GameScene scene = _sceneManager.LoadScene(snapshot.City, snapshot.Scene, saveCurrentScene: false,
+                    restoreCheckpointObjects: _keepSceneEntryObjectChanges);
 #endif
                 if (snapshot.KeepSceneEntryObjectChanges != true)
                 {
@@ -1592,6 +1593,11 @@ namespace Pal3.Game.State
 #endif
                 foreach ((int actor, SavedSceneActor state) in snapshot.Actors)
                     RestoreActor(scene, actor, state);
+#if PAL3A
+                foreach (var obj in scene.GetAllSceneObjects().Values)
+                    if (obj is Scene.SceneObjects.LiftingPlatformObject lift)
+                        lift.RestoreLegacyRiderLayer(scene, snapshot.Player);
+#endif
                 if (snapshot.PetFollowing is { } following)
                     scene.GetActorGameEntity(5).GetComponent<HuaYingController>().RestoreFollowing(following);
                 // Rebuild minimap fog only after world state, saved leader binding, and final actor positions are restored.

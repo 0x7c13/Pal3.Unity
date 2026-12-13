@@ -42,12 +42,20 @@ namespace Pal3.Game.Audio
             // preserve its logical token so a mini-game/battle music lease
             // remains able to restore its own parent after this interruption.
             _musicPlaybackRevision++;
+            if (!_videoMusicRestore.Restore)
+                ReleaseMusic();
+        }
+
+        private void DiscardVideoMusic()
+        {
+            if (ReferenceEquals(_videoMusicRestore?.Owner, _musicCts))
+                ReleaseMusic();
+            _videoMusicRestore = null;
         }
 
         private void EndVideoMusic(GameState newState)
         {
             VideoMusicRestore restore = _videoMusicRestore;
-            _videoMusicRestore = null;
             if (restore == null || !restore.Restore ||
                 newState is not (GameState.Gameplay or GameState.Cutscene) ||
                 !ReferenceEquals(restore.Owner, _musicCts) || _musicCts.IsCancellationRequested ||
@@ -56,15 +64,18 @@ namespace Pal3.Game.Audio
                 !string.Equals(restore.Script, _currentScriptMusic, StringComparison.Ordinal) ||
                 string.IsNullOrEmpty(restore.Music) ||
                 string.Equals(restore.Script, AudioConstants.StopMusicName, StringComparison.OrdinalIgnoreCase))
+            {
+                DiscardVideoMusic();
                 return;
+            }
 
+            _videoMusicRestore = null;
             // Both originals restart the preserved source/loop, rather than
             // resuming an elapsed audio position. New music, reset, scene and
             // title-gallery owners supersede this restore instead.
             int revision = ++_musicPlaybackRevision;
             string path = FileConstants.GetMusicFileVirtualPath(restore.Music);
-            Pal3.Instance.StartCoroutine(PlayMusicAsync(path,
-                _resourceProvider.GetMusicFilePathInCacheFolder(path), restore.Loops, _musicCts.Token, revision));
+            Pal3.Instance.StartCoroutine(PlayMusicAsync(path, restore.Loops, _musicCts.Token, revision));
         }
     }
 }

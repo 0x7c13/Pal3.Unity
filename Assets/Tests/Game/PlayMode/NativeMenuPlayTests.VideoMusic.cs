@@ -8,7 +8,6 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Collections.Generic;
-    using System.IO;
     using System.Linq;
     using System.Runtime.CompilerServices;
     using System.Threading;
@@ -54,7 +53,7 @@ namespace Pal3.Game.Tests
             output.clip = null; // Controlled output-buffer release; never create a synthetic clip.
             yield return VideoMusicSkipToGameplay(video);
             yield return VideoMusicWaitForBinding(audio, output, sceneCue);
-            Assert.That(output.clip, Is.SameAs(sceneClip), "The real cached scene MP3 must be bound again after Stop.");
+            Assert.That(output.clip, Is.SameAs(sceneClip), "The real streaming scene MP3 must be bound again after Stop.");
             VideoMusicAssertIntent(audio, sceneOwner, sceneCue, string.Empty, -1);
 
             Pal3.Instance.Execute(new PlayScriptMusicCommand(scriptCue, 0));
@@ -70,7 +69,7 @@ namespace Pal3.Game.Tests
             Assert.That(scriptToken.IsCancellationRequested, Is.False);
             VideoMusicAssertIntent(audio, scriptOwner, scriptCue, scriptCue, -1);
 
-            // Finite playback uses PlayOneShot, so this leg proves loop intent/snapshot, not two audible plays.
+            // With the listener paused, verify the finite loop intent across the movie.
             Pal3.Instance.Execute(new PlayScriptMusicCommand(scriptCue, 2));
             CancellationTokenSource finiteOwner = VideoMusicOwner(audio);
             CancellationToken finiteToken = finiteOwner.Token;
@@ -176,7 +175,7 @@ namespace Pal3.Game.Tests
                 }
                 while (frames < 3 || Time.realtimeSinceStartup < until);
                 if (lastWriter == "cue")
-                    Assert.That(expectedClip, Is.SameAs(VideoMusicCachedClip(newCue)));
+                    Assert.That(expectedClip, Is.SameAs(VideoMusicStreamClip(newCue)));
                 AssertQaAudioMuted();
             }
         }
@@ -199,8 +198,8 @@ namespace Pal3.Game.Tests
                 "Use the installed variant's actual MP3 resource: " + cue);
             yield return VideoMusicObserveBindingWait(audio, output, cue,
                 () => string.Equals((string)Field(audio, "_currentMusicClipName"), cue,
-                    StringComparison.OrdinalIgnoreCase) && VideoMusicCachedClip(cue) != null &&
-                    ReferenceEquals(output.clip, VideoMusicCachedClip(cue)), "actual music resource binds to the output: " + cue);
+                    StringComparison.OrdinalIgnoreCase) && VideoMusicStreamClip(cue) != null &&
+                    ReferenceEquals(output.clip, VideoMusicStreamClip(cue)), "actual music resource binds to the output: " + cue);
             Assert.That(output.clip.samples, Is.GreaterThan(0));
             Assert.That(output.clip.channels, Is.GreaterThan(0));
             Debug.Log("Video music real resource binding: " + cue + ", samples=" + output.clip.samples +
@@ -249,11 +248,7 @@ namespace Pal3.Game.Tests
         {
             try
             {
-                GameResourceProvider resources = Get<GameResourceProvider>();
-                string path = resources.GetMusicFilePathInCacheFolder(FileConstants.GetMusicFileVirtualPath(cue));
-                string key = path.ToLowerInvariant();
-                var cache = (Dictionary<string, AudioClip>)Field(resources, "_audioClipCache");
-                bool present = cache.TryGetValue(key, out AudioClip cached);
+                AudioClip cached = VideoMusicStreamClip(cue);
                 AudioClip bound = null;
                 string boundRead = "ok";
                 try
@@ -269,8 +264,6 @@ namespace Pal3.Game.Tests
                 var scenes = Get<SceneManager>();
                 var scene = scenes.GetCurrentScene();
                 var address = scenes.CurrentSceneAddress;
-                string[] similarKeys = cache.Keys.Where(candidate => string.Equals(candidate, key, StringComparison.OrdinalIgnoreCase) ||
-                    candidate.Replace('\\', '/').EndsWith("/" + cue + ".mp3", StringComparison.OrdinalIgnoreCase)).ToArray();
                 return "currentName=" + Field(audio, "_currentMusicClipName") +
                     " script=" + audio.GetCurrentScriptMusic() +
                     " loops=" + Field(audio, "_currentMusicLoopCount") +
@@ -280,10 +273,7 @@ namespace Pal3.Game.Tests
                     " retainedBattleOwner=" + ReferenceEquals(Field(audio, "_retainedBattleMusic"), owner) +
                     " state=" + Get<GameStateManager>().GetCurrentState() +
                     " scene=" + address + "/" + VideoMusicDiagnosticIdentity(scene) +
-                    " cachePath=" + path + " exactKey=" + key + " keyPresent=" + present +
-                    " fileExists=" + File.Exists(path) +
-                    " fileBytes=" + VideoMusicDiagnosticRead(() => new FileInfo(path).Length) +
-                    " matchingKeys=[" + string.Join(";", similarKeys) + "]" +
+                    " virtualPath=" + FileConstants.GetMusicFileVirtualPath(cue) +
                     " cached={" + VideoMusicClipDiagnostic(cached) + "}" +
                     " outputClipRead=" + boundRead +
                     " outputClip={" + (boundRead == "ok" ? VideoMusicClipDiagnostic(bound) : "unavailable") + "}" +
@@ -338,12 +328,12 @@ namespace Pal3.Game.Tests
         private static string VideoMusicDiagnosticError(Exception error) =>
             "<read-failed type=" + error.GetType().FullName + " message=" + error.Message.Replace('\r', ' ').Replace('\n', ' ') + ">";
 
-        private static AudioClip VideoMusicCachedClip(string cue)
+        private static AudioClip VideoMusicStreamClip(string cue)
         {
-            GameResourceProvider resources = Get<GameResourceProvider>();
-            string path = resources.GetMusicFilePathInCacheFolder(FileConstants.GetMusicFileVirtualPath(cue));
-            var cache = (Dictionary<string, AudioClip>)Field(resources, "_audioClipCache");
-            return cache.GetValueOrDefault(path.ToLowerInvariant());
+            var music = (StreamingMusic)Field(Get<AudioManager>(), "_musicStream");
+            AudioClip clip = music?.Clip;
+            return clip != null && string.Equals(clip.name, FileConstants.GetMusicFileVirtualPath(cue),
+                StringComparison.OrdinalIgnoreCase) ? clip : null;
         }
 
         private static string VideoMusicSceneCue()

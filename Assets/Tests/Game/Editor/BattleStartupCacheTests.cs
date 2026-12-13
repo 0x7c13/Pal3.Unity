@@ -7,9 +7,13 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.IO;
+    using System.Linq;
     using System.Threading;
     using BattleEditor;
+    using Engine.Core.Abstraction;
+    using Game.Data;
     using GameSystems.Battle;
+    using ResourceBrowser;
     using NUnit.Framework;
 
     public sealed class BattleStartupCacheTests
@@ -69,6 +73,54 @@ namespace Pal3.Game.Tests
             }
             Assert.Catch<OperationCanceledException>(() => cache.Completion.GetAwaiter().GetResult());
             Assert.Throws<ObjectDisposedException>(() => _ = prepared.EffectDefinitions);
+        }
+
+        [Test, Category("LocalGameData")]
+        public void MazePreparationPreservesTexturePixelsAndExpiresOnSceneChange()
+        {
+            using var data = BattleData.OpenRuntime(DataRoot(), 936);
+#if PAL3
+            const string scene = "Z16";
+#elif PAL3A
+            const string scene = "M01A";
+#endif
+            string path = BattleData.EnvironmentPath(scene);
+            data.PrepareEnvironments(new[] { path });
+            Assert.That(SpinWait.SpinUntil(() => data.EnvironmentData != null, TimeSpan.FromSeconds(10)), Is.True);
+            var prepared = data.EnvironmentData;
+            Assert.That(prepared.PixelBytes, Is.InRange(1, 16 * 1024 * 1024));
+            Assert.That(prepared.FindModel("unrelated.pol"), Is.Null);
+            var model = prepared.FindModel(path.ToLowerInvariant());
+            Assert.That(model, Is.Not.Null);
+            int checkedTextures = 0;
+            var names = model.Meshes.SelectMany(mesh => mesh.Textures)
+                .SelectMany(texture => texture.Material.TextureFileNames).Where(name => !string.IsNullOrEmpty(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names)
+            {
+                string original = ResourceModelPreview.CombinePath(ResourceModelPreview.DirectoryOf(path), name);
+                ResourceEntry entry = data.Resources.Find(Path.ChangeExtension(original, ".dds")) ?? data.Resources.Find(original);
+                if (entry == null || !prepared.TryGetTexture(entry.Path, out var cached))
+                    continue;
+
+                byte[] bytes = ResourceImageData.Prepare(entry.Extension, data.Resources.Read(entry));
+                using ITextureDataSource source = new TextureLoaderFactory().GetTextureLoader(entry.Extension).Load(bytes, out bool alpha);
+                var expected = new byte[source.Width * source.Height * 4];
+                source.CopyMipToRgba32(0, expected);
+                Assert.That(cached.Alpha, Is.EqualTo(alpha));
+                Assert.That(cached.Pixels.IsFullyOpaque, Is.EqualTo(source.IsFullyOpaque));
+                Assert.That(cached.Pixels.GetMipData(0).AsSpan().SequenceEqual(expected), Is.True, entry.Path);
+                checkedTextures++;
+            }
+
+            Assert.That(checkedTextures, Is.GreaterThan(0));
+            data.PrepareEnvironments(new[] { path });
+            data.ClearEnvironments();
+            Assert.That(data.EnvironmentData, Is.Null);
+            data.PrepareEnvironments(new[] { "missing.pol" });
+            Assert.That(SpinWait.SpinUntil(() => data.EnvironmentData != null, TimeSpan.FromSeconds(10)), Is.True);
+            Assert.That(data.EnvironmentData.FindModel(path), Is.Null);
+            Assert.That(data.EnvironmentData.PixelBytes, Is.Zero);
         }
 
         [Test]

@@ -85,6 +85,23 @@ namespace Pal3.Game.Tests
             Assert.That(walkable.RuntimeNonBlocking, Is.True);
         }
 
+        [Test]
+        public void OlderRaisedPlatformSaveRestoresLayerOnlyForCrossLayerLifts()
+        {
+            var saved = JsonConvert.DeserializeObject<SceneObjectStateOverride>("{\"SwitchState\":1}");
+            var scene = new ScnSceneInfo { CityName = "m17", SceneName = "7" };
+            ScnObjectInfo info = Platform();
+            info.Parameters[1] = 1;
+            var raised = new LiftingPlatformObject(saved.ApplyOverrides(info), scene);
+            Assert.That(raised.ObjectInfo.LayerIndex, Is.EqualTo(1));
+            Assert.That(raised.NativeMapLayer, Is.EqualTo(1));
+            Assert.That(raised.ObjectInfo.GameBoxPosition, Is.EqualTo(info.GameBoxPosition));
+
+            info.Parameters[1] = 0;
+            var sameLayer = new LiftingPlatformObject(saved.ApplyOverrides(info), scene);
+            Assert.That(sameLayer.ObjectInfo.LayerIndex, Is.EqualTo(info.LayerIndex));
+        }
+
         [TestCase(0)]
         [TestCase(2)]
         public void UnmappedOriginalObjectBytesDoNotInventTheStickyLatch(int mechanismState)

@@ -228,8 +228,14 @@ namespace Pal3.Game.GamePlay
         {
             centerUnity = default;
             int index = Array.FindIndex(_authored, info => info.Id == sceneObjectId);
-            if (index < 0)
-                return false;
+            return index >= 0 && TryGetInvestigationRayHitAt(index, unityRay, out centerUnity);
+        }
+
+        internal ReadOnlySpan<ScnObjectInfo> InvestigationObjects => _authored;
+
+        internal bool TryGetInvestigationRayHitAt(int index, Ray unityRay, out Vector3 centerUnity)
+        {
+            centerUnity = default;
             ObjectSnapshot state = _snapshots[index];
             if (!state.Active || state.Info.Times == 0)
                 return false;

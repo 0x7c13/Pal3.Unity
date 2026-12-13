@@ -33,6 +33,11 @@ namespace Pal3.ResourceBrowser
     {
         private const int PreviewLayer = 31;
 
+        internal PreparedEnvironment PreparedEnvironment
+        {
+            get; set;
+        }
+
         private readonly ResourceCatalog _catalog;
         private readonly Scene _scene;
         private readonly Camera _camera;
@@ -563,8 +568,7 @@ namespace Pal3.ResourceBrowser
                     return new UnityTexture2D(Texture2D.whiteTexture);
                 }
                 string original = GetTexturePath(name);
-                string dds = Path.ChangeExtension(original, ".dds");
-                ResourceEntry entry = _owner._catalog.Find(dds) ?? _owner._catalog.Find(original);
+                ResourceEntry entry = PreparedEnvironment.FindTexture(_owner._catalog, original);
                 string path = entry?.Path ?? original;
                 _owner.Dependencies[path] = entry != null;
                 if (entry == null)
@@ -574,11 +578,16 @@ namespace Pal3.ResourceBrowser
                 }
                 if (!_owner._textures.TryGetValue(path, out var cached))
                 {
-                    byte[] bytes = ResourceImageData.Prepare(entry.Extension, _owner._catalog.Read(entry));
                     ITexture2D texture;
                     bool alpha;
-                    if (entry.Extension is ".png" or ".jpg" or ".jpeg")
+                    if (_owner.PreparedEnvironment?.TryGetTexture(path, out var prepared) == true)
                     {
+                        texture = new UnityTextureFactory().CreateTexture(prepared.Pixels, TextureCreateOptions.Readable);
+                        alpha = prepared.Alpha;
+                    }
+                    else if (entry.Extension is ".png" or ".jpg" or ".jpeg")
+                    {
+                        byte[] bytes = ResourceImageData.Prepare(entry.Extension, _owner._catalog.Read(entry));
                         var native = new Texture2D(2, 2, TextureFormat.RGBA32, false);
                         if (!native.LoadImage(bytes))
                         {
@@ -590,6 +599,7 @@ namespace Pal3.ResourceBrowser
                     }
                     else
                     {
+                        byte[] bytes = ResourceImageData.Prepare(entry.Extension, _owner._catalog.Read(entry));
                         using ITextureDataSource source = new TextureLoaderFactory().GetTextureLoader(entry.Extension).Load(bytes, out alpha);
                         texture = new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
                     }

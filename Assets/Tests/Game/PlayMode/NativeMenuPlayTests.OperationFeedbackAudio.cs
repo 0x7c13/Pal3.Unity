@@ -306,6 +306,7 @@ namespace Pal3.Game.Tests
                     Assert.That(waiter.ShouldWait(), Is.True);
                     yield return Activate(ButtonFor("保存通关进度"), "pad");
                     Button slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Wait(() => slot98.enabled && slot98.interactable, "save slot 98 finishes loading");
                     yield return Activate(slot98, "pad");
 
                     // Confirm completion save and execute script 147 (GameSwitchToMainMenuCommand) on the same frame.
@@ -329,6 +330,7 @@ namespace Pal3.Game.Tests
                     yield return Activate(ButtonFor("90–99"), "touch");
 
                     Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                    yield return Wait(() => slot99.enabled && slot99.interactable, "save slot 99 finishes loading");
                     slot99.onClick.Invoke();
                     Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
                     coldPlayback = audio.ActiveUiFeedbackPlaybacks[0];
@@ -397,6 +399,7 @@ namespace Pal3.Game.Tests
                     yield return null;
                     yield return Activate(ButtonFor("保存通关进度"), "pad");
                     Button slot98 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98");
+                    yield return Wait(() => slot98.enabled && slot98.interactable, "save slot 98 finishes loading");
                     yield return Activate(slot98, "pad");
 
                     // Simulate a ~1.65s synchronous pre-play hitch in the same frame before clicking confirm.
@@ -425,6 +428,7 @@ namespace Pal3.Game.Tests
                     yield return Activate(ButtonFor("90–99"), "touch");
 
                     Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                    yield return Wait(() => slot99.enabled && slot99.interactable, "save slot 99 finishes loading");
                     // Simulate a ~1.65s synchronous pre-play hitch in the same frame before clicking save.
                     // The next frame's Time.unscaledDeltaTime includes this pre-play hitch (> wa029's ~1.533s).
                     BlockCurrentFrameForSeconds(1.65d);

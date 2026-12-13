@@ -23,7 +23,13 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         private int _layerIndex;
         private double _effectiveTime;
 
-        private bool _wasTriggered;
+        internal bool IsEntryDelayed => GameTimeProvider.Instance.RealTimeSinceStartup < _effectiveTime;
+
+        internal bool WasTriggered
+        {
+            get; private set;
+        }
+
 #if PAL3
         private GameBoxRect? _indoorThreshold;
         private bool _approachingThreshold;
@@ -102,19 +108,20 @@ namespace Pal3.Game.Scene.SceneObjects.Common
 #endif
             if (!isInsideTriggerArea)
             {
-                if (_wasTriggered)
+                if (WasTriggered)
                 {
-                    _wasTriggered = false;
+                    WasTriggered = false;
                     OnPlayerActorExited?.Invoke(this, (notification.TileXPosition, notification.TileYPosition));
                 }
                 return;
             }
 
-            if (GameTimeProvider.Instance.RealTimeSinceStartup < _effectiveTime) return;
+            if (IsEntryDelayed)
+                return;
 
-            if (!_wasTriggered)
+            if (!WasTriggered)
             {
-                _wasTriggered = true;
+                WasTriggered = true;
                 OnPlayerActorEntered?.Invoke(this, (notification.TileXPosition, notification.TileYPosition));
             }
         }

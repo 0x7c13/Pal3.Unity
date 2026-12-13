@@ -54,7 +54,8 @@ namespace Pal3.Game.Dev
 
         private bool CanUseEarthOrb()
         {
-            if (_sceneManager.GetCurrentScene()?.GetSceneInfo() is not { SceneType: SceneType.Maze } scene)
+            if (_sceneManager.GetCurrentScene()?.GetSceneInfo() is not { SceneType: SceneType.Maze } scene ||
+                !_scriptManager.HasCurrentSceneScript(EarthOrbScriptId))
                 return false;
 
             string city = scene.CityName.ToUpperInvariant();

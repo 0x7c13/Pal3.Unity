@@ -5,7 +5,6 @@
 
 namespace Pal3.Game.GamePlay
 {
-    using System.Collections.Generic;
     using Actor.Controllers;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -21,19 +20,6 @@ namespace Pal3.Game.GamePlay
     {
         private NativeActorInteractionGeometry _nativeActorGeometry;
 
-        private IEnumerable<(int Id, bool Npc)> NativeActorSelectionOrder(GameScene scene)
-        {
-            var info = scene.GetSceneInfo();
-            var source = _resourceProvider.GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath(info.CityName, info.SceneName));
-            foreach (var npc in source.NpcInfos)
-                yield return (npc.Id, true);
-            // Both native GetSelRole loops visit only the five party actors;
-            // the enum also includes the flying companion at ID 5.
-            for (int actor = 0; actor < 5; actor++)
-                if (actor != _playerActorManager.GetPlayerActorId())
-                    yield return (actor, false);
-        }
-
         private (int Id, IGameEntity Entity)? SelectNativeInteractionActor(Ray? ray = null)
         {
             GameScene scene = _sceneManager.GetCurrentScene();
@@ -45,13 +31,18 @@ namespace Pal3.Game.GamePlay
             int layer = _playerActorMovementController.GetCurrentLayerIndex();
             (int Id, IGameEntity Entity)? selected = null;
             float minimum = float.PositiveInfinity;
-            foreach (var candidate in NativeActorSelectionOrder(scene))
+            // Native GetSelRole visits SCN order, then party slots 0..4 (excluding the flying companion).
+            ScnNpcInfo[] npcs = scene.GetAuthoredNpcs();
+            for (int i = 0; i < npcs.Length + 5; i++)
             {
-                IGameEntity entity = scene.GetActorGameEntity(candidate.Id);
+                bool npc = i < npcs.Length;
+                int id = npc ? npcs[i].Id : i - npcs.Length;
+                if (!npc && id == _playerActorManager.GetPlayerActorId())
+                    continue;
+                IGameEntity entity = scene.GetActorGameEntity(id);
                 if (entity.IsNullOrDisposed() || entity.GetComponent<ActorController>() is not { IsActive: true } controller ||
                     entity.GetComponent<ActorActionController>() is not { } action ||
-                    !_nativeActorGeometry.TryGetBounds(controller.GetActor(), action, initial: false, out var bounds) ||
-                    candidate.Npc && !NativeActorInteractionGeometry.IsInCameraView(bounds, entity, planes))
+                    !_nativeActorGeometry.TryGetBounds(controller.GetActor(), action, initial: false, out var bounds))
                     continue;
                 Vector3 position = entity.Transform.Position;
                 if (ray is { } pointer)
@@ -59,7 +50,7 @@ namespace Pal3.Game.GamePlay
                     if (!NativeActorInteractionGeometry.RayHits(bounds, position, pointer))
                         continue;
                 }
-                else if (candidate.Npc)
+                else if (npc)
                 {
                     if (entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() != layer ||
                         !IsNativeNpcInSpaceView(scene, layer, player, position, forward))
@@ -68,10 +59,13 @@ namespace Pal3.Game.GamePlay
                 else if (!SavingPointInteractionRules.IsInView(player, position, forward))
                     continue;
 
+                if (npc && !NativeActorInteractionGeometry.IsInCameraView(bounds, entity, planes))
+                    continue;
+
                 float distance = Vector3.Distance(ray.HasValue ? camera : player, position);
                 if (distance < minimum)
                 {
-                    selected = (candidate.Id, entity);
+                    selected = (id, entity);
                     minimum = distance;
                 }
             }

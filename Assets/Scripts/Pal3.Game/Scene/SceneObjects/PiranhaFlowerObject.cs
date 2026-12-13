@@ -56,14 +56,23 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            #if PAL3
+            var trigger = _triggerController;
+            if (trigger == null)
+                yield break;
+
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 0));
             Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(ObjectInfo.Id));
 
             PlaySfx("wg008");
 
+            // Unloading the room cancels the animation. Its caller can still
+            // resume after a different room has taken over the player and camera.
+#if PAL3
             yield return GetCvdModelRenderer().PlayAnimationAsync(2f, 1, 0.5f, true);
+
+            if (!ReferenceEquals(trigger, _triggerController))
+                yield break;
 
             int portalToFlowerObjectId = ObjectInfo.Parameters[2];
 
@@ -80,19 +89,19 @@ namespace Pal3.Game.Scene.SceneObjects
             // Play reverse animation on portal to flower object
             yield return portalToFlowerObjectCvdModelRenderer.PlayAnimationAsync(-2f, 1, 1f, false);
 
+            if (!ReferenceEquals(trigger, _triggerController))
+                yield break;
+
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(ActorConstants.PlayerActorVirtualID,
                     ObjectInfo.Parameters[0],
                     ObjectInfo.Parameters[1]));
             ResetCamera();
-            #elif PAL3A
-            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-            Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 0));
-            Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(ObjectInfo.Id));
-
-            PlaySfx("wg008");
-
+#elif PAL3A
             yield return GetCvdModelRenderer().PlayAnimationAsync(1.9f, 1, 1f, true);
+
+            if (!ReferenceEquals(trigger, _triggerController))
+                yield break;
 
             Vector3 worldPosition = new GameBoxVector3(
                     ObjectInfo.Parameters[0],
@@ -102,7 +111,7 @@ namespace Pal3.Game.Scene.SceneObjects
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
             Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, worldPosition.x, worldPosition.z));
             ResetCamera();
-            #endif
+#endif
         }
 
         public override void Deactivate()

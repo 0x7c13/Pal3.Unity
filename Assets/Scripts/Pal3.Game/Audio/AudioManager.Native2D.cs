@@ -12,6 +12,7 @@ namespace Pal3.Game.Audio
     using System.Threading;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Engine.DataLoader;
     using Engine.Extensions;
     using UnityEngine;
 
@@ -151,7 +152,7 @@ namespace Pal3.Game.Audio
                 // Flatten this loader only, so a nested provider exception
                 // also retires its reservation instead of blocking the FIFO.
                 loaders.Push(_resourceProvider.LoadAudioClipAsync(
-                    _resourceProvider.GetSfxFilePath(load.Name), AudioType.WAV, false,
+                    _resourceProvider.GetSfxFilePath(load.Name), AudioType.WAV, true,
                     clip => { if (IsCurrentNative2DLoad(load)) load.Clip = clip; }));
                 while (loaders.Count > 0 && IsCurrentNative2DLoad(load))
                 {
@@ -267,7 +268,8 @@ namespace Pal3.Game.Audio
         private void StartNative2DSoundPlayback(Native2DRequest request)
         {
             AudioClip clip = request.Clip;
-            if (clip.samples <= 0 || clip.frequency <= 0)
+            double duration = WaveClipLoader.GetDurationSeconds(clip);
+            if (duration <= 0)
                 throw new InvalidOperationException("A native 2D sound requires decoded nonempty PCM timing.");
             EnsureNative2DSoundSources();
             Native2DSoundPolicy.Playback playback = _native2DSoundPolicy.Play(request.Name, request.Loops);
@@ -286,7 +288,7 @@ namespace Pal3.Game.Audio
                 _native2DSoundBindings[playback.Slot] = playback;
                 double started = AudioSettings.dspTime;
                 _native2DSoundEnds[playback.Slot] = request.Loops == 0 ? double.PositiveInfinity :
-                    started + (double)clip.samples / clip.frequency * request.Loops;
+                    started + duration * request.Loops;
                 _native2DSoundPausedBySuspension[playback.Slot] = false;
                 if (_worldSfx.IsSuspended)
                 {

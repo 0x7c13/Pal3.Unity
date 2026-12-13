@@ -375,6 +375,10 @@ namespace Pal3.Game.Tests
                 audio.Execute(new GameStateChangedNotification(GameState.Gameplay, GameState.VideoPlaying));
                 Assert.That(cold.Source.mute, Is.False, "World video suspension must not mute UI feedback.");
 
+                // The simulated clock does not advance a paused DSP voice.
+                // End it early to test the wall-time minimum independently.
+                // UiFeedbackAudioTransportTests covers a live voice finishing later.
+                cold.Source.Stop();
                 // Full intended clip lifetime (0.10s): alive at 0.04s and 0.08s, completes and cleans up at 0.12s.
                 now = 10.64d;
                 Assert.That(coldRoutine.MoveNext(), Is.True);
@@ -429,6 +433,7 @@ namespace Pal3.Game.Tests
                 Assert.That(warm.Source, Is.Not.Null);
                 Assert.That(warm.Source.clip, Is.SameAs(clip));
 
+                warm.Source.Stop();
                 // Next frame begins 16ms after source.Play() (total frame delta would be 1.616s > 0.1s clip).
                 now = 21.616d;
                 Assert.That(warmRoutine.MoveNext(), Is.True);
@@ -461,6 +466,7 @@ namespace Pal3.Game.Tests
                 Assert.That(defaultClock.Source, Is.Not.Null);
                 Assert.That(defaultClock.StartedAt, Is.GreaterThanOrEqualTo(afterHitch));
 
+                defaultClock.Source.Stop();
                 // Immediate resume (~few ms after Play) must stay alive despite the 0.15s pre-play hitch.
                 Assert.That(defaultClockRoutine.MoveNext(), Is.True);
                 Assert.That(defaultClock.IsPlaying, Is.True);

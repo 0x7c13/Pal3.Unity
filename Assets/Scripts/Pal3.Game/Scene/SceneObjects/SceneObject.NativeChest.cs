@@ -51,7 +51,6 @@ namespace Pal3.Game.Scene.SceneObjects
         private WaitUntilCanceled _nativeChestSkillWait;
         private bool _nativeChestApproaching;
         private Vector3 _nativeChestTarget;
-        private GameBoxVector3 _nativeChestTargetGB;
         private bool _nativeChestRewardQueued;
         private bool _nativeChestLevelQueued;
         private bool _nativeChestLevelNoteSent;
@@ -272,10 +271,16 @@ namespace Pal3.Game.Scene.SceneObjects
             return lastDistanceSquared - radiusSquared < threshold / 400f;
         }
 
-        internal bool TryFindNativeChestApproach(GameScene scene, IGameEntity player, out Vector3 target)
+        internal bool TryFindNativeChestApproach(GameScene scene, IGameEntity player, out Vector3 target) =>
+            TryFindNativeChestApproach(scene, player, out target, out _);
+
+        private bool TryFindNativeChestApproach(GameScene scene, IGameEntity player, out Vector3 target, out GameBoxVector3 targetGB)
         {
             target = default;
-            if (!UsesNativeChest || player.IsNullOrDisposed() || !IsActivated || _nativeChestBounds is not { } box)
+            targetGB = default;
+            if ((int)ObjectInfo.Type != 26 || !NativeChestOwnerIsCurrent() || !ReferenceEquals(scene, _nativeChestScene) ||
+                ObjectInfo.Times == 0 || _nativeChest.SubState != 0 || _nativeChest.SubBoxState == 3 || _nativeChestApproaching ||
+                player.IsNullOrDisposed() || !IsActivated || _nativeChestBounds is not { } box)
                 return false;
             float halfX = box.Size.x * .5f;
             double angle = (double)ObjectInfo.GameBoxYRotation * .01745329238474369d;
@@ -287,9 +292,9 @@ namespace Pal3.Game.Scene.SceneObjects
             // 428ADF spills X offset before adding centerX. Z remains in the
             // FPU through the final addition at428B12; do not spill it early.
             float offsetX = (float)(negativeCos * extent);
-            _nativeChestTargetGB = new GameBoxVector3(center.X + offsetX, center.Y,
+            targetGB = new GameBoxVector3(center.X + offsetX, center.Y,
                 (float)(center.Z + Math.Sin(angle) * extent));
-            target = _nativeChestTargetGB.ToUnityPosition();
+            target = targetGB.ToUnityPosition();
             if (Vector3.Distance(target, player.Transform.Position) >= 600f / 20f)
                 return false;
             var movement = player.GetComponent<ActorMovementController>();
@@ -310,13 +315,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal bool EnqueueNativeRareChestInteraction(InteractionContext context)
         {
-            if ((int)ObjectInfo.Type != 26 || !context.StartedByPlayer || context.InitObjectId != ObjectInfo.Id || !NativeChestOwnerIsCurrent() ||
-                !ReferenceEquals(context.CurrentScene, _nativeChestScene) || ObjectInfo.Times == 0 ||
-                _nativeChest.SubState != 0 || _nativeChest.SubBoxState == 3 || _nativeChestApproaching ||
-                !TryFindNativeChestApproach(context.CurrentScene, context.PlayerActorGameEntity, out var target))
+            if (!context.StartedByPlayer || context.InitObjectId != ObjectInfo.Id ||
+                !TryFindNativeChestApproach(context.CurrentScene, context.PlayerActorGameEntity, out var target, out var targetGB))
                 return false;
             _nativeChestTarget = target;
-            _nativeChest.SubPosition = _nativeChestTargetGB;
+            _nativeChest.SubPosition = targetGB;
             _nativeChest.SubTime = 0f;
             _nativeChestPlayer = context.PlayerActorGameEntity;
             _nativeChestMovement = _nativeChestPlayer.GetComponent<ActorMovementController>();

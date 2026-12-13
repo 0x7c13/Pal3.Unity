@@ -1020,6 +1020,10 @@ namespace Pal3.Game.State
             // Original archives serialize mechanism state separately from object properties.
             byte mechanismState = data[SceneObjectSize - 8];
 #if PAL3
+            // Restoring a mechanism's base position must not hide invalid archive coordinates.
+            if (info.Type is SceneObjectType.GravitySwitch or SceneObjectType.Pushable &&
+                (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z)))
+                throw new InvalidDataException("Invalid original mechanism position.");
             if (info.Type == SceneObjectType.RareChest)
             {
                 byte failures = data[SceneObjectSize - 7];
@@ -1055,32 +1059,53 @@ namespace Pal3.Game.State
                 case SceneObjectType.FallableObstacle when mechanismState == 2:
                     state.TimesCount = 0;
                     break;
+                case SceneObjectType.GravitySwitch when mechanismState == 3:
+                    // Completed native plates retain Times and already sit below the floor.
+                    // GravitySwitchObject.Activate lowers a spent plate from its resting height.
+                    state.TimesCount = 0;
+                    position.Y = info.GameBoxPosition.Y;
+                    state.GameBoxPosition = position;
+                    break;
                 case SceneObjectType.ElevatorDoor when mechanismState == 3 &&
                     info.Name.EndsWith(".pol", StringComparison.OrdinalIgnoreCase):
-                    string path = info.Name.StartsWith('_')
-                        ? FileConstants.GetGameObjectModelFileVirtualPath(scene, info.Name)
-                        : FileConstants.GetGameObjectModelFileVirtualPath(info.Name);
-                    PolFile door = resources.GetGameResourceFile<PolFile>(path);
-                    if (door.Meshes.Length != 0)
+                    PolFile door = resources.GetGameResourceFile<PolFile>(ObjectModelPath(scene, info.Name));
+                    if (ElevatorDoorObject.GetOpenTravelInGameBoxUnits(door) is { } travel)
                     {
-                        float height = door.Meshes.Max(mesh => mesh.GameBoxBoundsMax.Y) -
-                                       door.Meshes.Min(mesh => mesh.GameBoxBoundsMin.Y);
-                        position.Y -= height;
+                        position.Y -= travel;
                         state.GameBoxPosition = position;
                     }
                     break;
                 case SceneObjectType.Pushable when info.Parameters[0] == 2:
-                    state.BidirectionalPushableObjectState = data[SceneObjectSize - 7] switch
+                    // Native side 1 opens the first door, reached by pushing backwards.
+                    int direction = data[SceneObjectSize - 7] switch
                     {
-                        1 => 1,
-                        2 => -1,
+                        1 => -1,
+                        2 => 1,
                         _ => 0
                     };
+                    state.BidirectionalPushableObjectState = direction;
+                    if (direction != 0 && info.Name.EndsWith(".pol", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string path = ObjectModelPath(scene, info.Name);
+                        if (resources.FileExists(path))
+                        {
+                            var model = resources.GetGameResourceFile<PolFile>(path);
+                            state.GameBoxPosition = PushableObject.GetBidirectionalEndpoint(info, rotation, direction, model)
+                                ?? state.GameBoxPosition;
+                        }
+                    }
                     break;
 #endif
             }
             return state == new SceneObjectStateOverride() ? null : state;
         }
+
+#if PAL3
+        private static string ObjectModelPath(ScnSceneInfo scene, string name) =>
+            name.StartsWith('_')
+                ? FileConstants.GetGameObjectModelFileVirtualPath(scene, name)
+                : FileConstants.GetGameObjectModelFileVirtualPath(name);
+#endif
 
         private static SceneObjectStateOverride ReadNativeType17Object(ReadOnlySpan<byte> data, ScnObjectInfo info)
         {

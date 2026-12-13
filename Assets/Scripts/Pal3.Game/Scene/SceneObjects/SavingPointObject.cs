@@ -36,14 +36,25 @@ namespace Pal3.Game.Scene.SceneObjects
             get; private set;
         }
 
+        internal int GetInteractionLayer(GameScene scene)
+        {
+            // The upper saving point in PAL3A M11/4 is recorded on the empty
+            // lower floor. Keep the native allocation and save data unchanged.
+            var map = scene.GetTilemap();
+            return map.GetLayerCount() > 1
+                ? map.GetStaticObjectLayer(GetGameEntity().Transform.Position, ObjectInfo.LayerIndex)
+                : ObjectInfo.LayerIndex;
+        }
+
         public override bool IsDirectlyInteractable(float distance)
         {
-            if (!IsActivated || IsInteracting || ObjectInfo.Times == 0 || !IsOnPlayerNavigationLayer())
+            if (!IsActivated || IsInteracting || ObjectInfo.Times == 0)
                 return false;
             var scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
             int actor = ServiceLocator.Instance.Get<GamePlay.PlayerActorManager>().GetPlayerActorId();
             IGameEntity player = scene?.GetActorGameEntity(actor);
-            return player != null && GamePlay.SavingPointInteractionRules.IsNearForSpace(
+            return player != null && player.GetComponent<Actor.Controllers.ActorMovementController>().GetCurrentLayerIndex() ==
+                GetInteractionLayer(scene) && GamePlay.SavingPointInteractionRules.IsNearForSpace(
                 player.Transform.Position, GetGameEntity().Transform.Position, player.Transform.Forward);
         }
 

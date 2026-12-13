@@ -820,6 +820,7 @@ namespace Pal3.Game
             if (_gameTimeProvider.IsPaused)
             {
                 _wasCameraSuspendedByPause = true;
+                _cursorManager?.Update(_playerGamePlayManager, allowHover: false);
                 return;
             }
 
@@ -841,6 +842,7 @@ namespace Pal3.Game
                 _cameraManager.LateUpdate(deltaTime);
                 _minimapManager.LateUpdate(deltaTime);
             }
+            _cursorManager?.Update(_playerGamePlayManager, allowHover: Application.isFocused);
 #if PAL3A
             _skyboxEffects.Update(deltaTime);
 #endif

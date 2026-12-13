@@ -104,7 +104,11 @@ namespace Pal3.BattleEditor
             try
             {
                 _nativeLighting = _scenario.ToonRendering ? null : new GameBoxNativeLighting(BattleData.Variant);
-                View = new ResourceModelPreview(data.Resources, _scenario.ToonRendering, _nativeLighting) { LimitToDisplayRefreshRate = true };
+                View = new ResourceModelPreview(data.Resources, _scenario.ToonRendering, _nativeLighting)
+                {
+                    LimitToDisplayRefreshRate = true,
+                    PreparedEnvironment = data.EnvironmentData,
+                };
                 Trail = new BattleTrailPreview();
                 View.FrameEffect = Trail;
                 Audio = new BattleAudioPreview(data.Resources, View.Root.scene, manualAudioUpdate) { PlaybackEnabled = false };
@@ -153,10 +157,9 @@ namespace Pal3.BattleEditor
         private void LoadEnvironment(string scene)
         {
             BattleSceneAppearance appearance = _scenario.ToonRendering ? BattleToonLightingCatalog.ResolveScene(BattleData.Variant, scene) : null;
-            string path = FileConstants.CombatSceneFolderVirtualPath + scene + "\\" + scene;
-            string geometry = path + ".pol";
-            string lights = path + ".lgt";
-            PolFile model = _data.Read(geometry, new PolFileReader());
+            string geometry = BattleData.EnvironmentPath(scene);
+            string lights = System.IO.Path.ChangeExtension(geometry, ".lgt");
+            PolFile model = View.PreparedEnvironment?.FindModel(geometry) ?? _data.Read(geometry, new PolFileReader());
             LgtFile lightData = _nativeLighting != null && _data.Resources.Find(lights) != null ? _data.Read(lights, new LgtFileReader()) : null;
             // Both published loaders create a CVD object but never attach
             // it during combat rendering. Render the verified scene geometry.

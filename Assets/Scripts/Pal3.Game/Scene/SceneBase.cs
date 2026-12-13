@@ -56,6 +56,8 @@ namespace Pal3.Game.Scene
 
         internal SceneObject GetNativeAllocation(int ordinal) => SceneObjectAllocations[ordinal];
 
+        internal ScnNpcInfo[] GetAuthoredNpcs() => ScnFile.NpcInfos;
+
         internal ScnObjectInfo[] GetAuthoredNativeObjects() => ScnFile.ObjectInfos;
 
         private HashSet<int> _sceneObjectIdsToNotLoadFromSaveState;
@@ -300,6 +302,12 @@ namespace Pal3.Game.Scene
 #if PAL3
             if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: false } animated)
                 animated.StoryAnimationStarted = state?.StoryAnimationStarted == true;
+            if (sceneObject is ElevatorDoorObject door && state?.GameBoxPosition != null)
+                door.RestoreLegacyDoorHeight(authored);
+            if (sceneObject is GravitySwitchObject plate && state?.GameBoxPosition != null)
+                plate.RestoreLegacyDepression(authored, state);
+            if (sceneObject is PushableObject box && state != null)
+                box.RestoreLegacyEndpoint(authored, state);
 #elif PAL3A
             if ((int)sceneObject.ObjectInfo.Type is 26 or 41)
                 sceneObject.ConfigureNativeChest(state);
