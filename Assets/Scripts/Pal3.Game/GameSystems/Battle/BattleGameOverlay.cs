@@ -208,7 +208,10 @@ namespace Pal3.Game.GameSystems.Battle
             }
             if (_manager.Session.Status != global::Pal3.Battle.BattleSessionStatus.Running)
                 return;
-            if (input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.AutomaticBattleEnabled && _manager.Session.PendingInputActor == null)
+            // Start is the editor's transport button. In game it stops automatic allies
+            // without taking Cancel away from the manual controller's menu.
+            if (input.Kind == BattleEditorGamepadIntentKind.Transport && CanToggleAutomatic ||
+                input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.AutomaticBattleEnabled && _manager.Session.PendingInputActor == null)
             {
                 _manager.SetAutomaticBattle(false);
                 ReleaseAutomaticToggleHotControl();
@@ -777,7 +780,8 @@ namespace Pal3.Game.GameSystems.Battle
                     {
                         drewAutomaticToggle = allowUserInput && GUI.enabled;
                         int previousHotControl = GUIUtility.hotControl;
-                        bool pressed = GUI.Button(toggle, "关闭自动战斗", style);
+                        string label = _hud.ShowGamepadHints ? "关闭自动 (Start)" : "关闭自动战斗";
+                        bool pressed = GUI.Button(toggle, label, style);
                         if (allowUserInput)
                         {
                             if (previousHotControl == 0 && GUIUtility.hotControl != 0)

@@ -16,7 +16,7 @@ namespace Pal3.BattleEditor
             if (combat.Definitions == null)
                 return;
             GUILayout.Label("原版 AI 配置", EditorStyles.boldLabel);
-            int flags = combat.GetAiProfile(actor.Id);
+            int flags = combat.GetConfiguredAiProfile(actor.Id);
             string[] labels = { "普攻", "仙术", "特技", "物品", "万全", "自动" };
             int changed = flags;
             using (new EditorGUI.DisabledScope(combat.Status != BattleSessionStatus.Running))

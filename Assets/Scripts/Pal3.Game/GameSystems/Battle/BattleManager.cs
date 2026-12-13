@@ -256,15 +256,26 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
+        internal static int GlobalAutomaticProfile(int profile)
+        {
+            // F can leave a manual character with only item or spell permissions.
+            // Keep those preferences and guarantee an attack when no resources remain.
+            const int attack = 1;
+            const int allActions = 15;
+            const int automatic = 32;
+            return profile | automatic | ((profile & allActions) == 0 ? allActions : attack);
+        }
+
         private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)
         {
             // Stop future AI commands; an action already playing completes normally.
             foreach (var actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
             {
-                int profile = session.GetAiProfile(actor.Id);
-                if (enabled && (profile & 15) == 0)
-                    profile |= 15;
-                session.SetAiProfile(actor.Id, enabled ? profile | 32 : profile & ~32);
+                int profile = session.GetConfiguredAiProfile(actor.Id);
+                if (enabled || (profile & 32) != 0)
+                {
+                    session.SetAiProfile(actor.Id, enabled ? GlobalAutomaticProfile(profile) : profile & ~32);
+                }
             }
             session.SetAiAutoOnly(enabled);
         }

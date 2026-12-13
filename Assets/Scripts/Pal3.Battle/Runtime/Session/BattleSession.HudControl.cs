@@ -18,7 +18,7 @@ namespace Pal3.Battle
                 throw new ArgumentOutOfRangeException(nameof(flags));
             if (!CanRequestAiInput(controller, out Actor actor, allowActivePanel: true) || IsPal3ATransformed(controller))
                 return false;
-            int before = GetAiProfile(controller);
+            int before = GetConfiguredAiProfile(controller);
             if (before == flags)
                 return true;
             ApplyAiProfile(actor, flags);

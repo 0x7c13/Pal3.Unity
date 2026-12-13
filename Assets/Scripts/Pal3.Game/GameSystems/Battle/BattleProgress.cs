@@ -264,7 +264,7 @@ namespace Pal3.Game.GameSystems.Battle
 
             foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
             {
-                _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = session.GetAiProfile(actor.Id);
+                _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = session.GetConfiguredAiProfile(actor.Id);
             }
         }
 

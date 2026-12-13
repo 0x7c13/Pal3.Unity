@@ -19,6 +19,19 @@ namespace Pal3.Game.Tests
 
     public sealed class BattlePlayerMemorySaveTests
     {
+        [Test]
+        public void GlobalAutomaticProfileGuaranteesAttackWithoutGrantingExtraResources()
+        {
+            for (int flags = 0; flags < 64; flags++)
+            {
+                int effective = BattleManager.GlobalAutomaticProfile(flags);
+                Assert.That(effective & 33, Is.EqualTo(33));
+                Assert.That(effective & 16, Is.EqualTo(flags & 16));
+                Assert.That(effective & 14, Is.EqualTo((flags & 15) == 0 ? 14 : flags & 14));
+                Assert.That(BattleManager.GlobalAutomaticProfile(effective), Is.EqualTo(effective));
+            }
+        }
+
         private static SavedBattlePlayerMemory Player() => new()
         {
             ActorIdentity = 0,
