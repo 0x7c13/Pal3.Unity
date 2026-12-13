@@ -25,6 +25,10 @@
         {
           "image-name": "Three.png",
           "name": "Three",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [10, 30]
+          },
           "glass": true
         }
       ],
@@ -47,7 +51,7 @@
           "name": "Blue ink calligraphy",
           "position": {
             "scale": 1,
-            "translation-in-points": [-29, -5]
+            "translation-in-points": [-19, 25]
           },
           "glass": true
         }
@@ -69,6 +73,10 @@
         {
           "image-name": "FrostMoon.png",
           "name": "Frost moon and blossoms",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [10, 30]
+          },
           "glass": true,
           "opacity-specializations": [
             {

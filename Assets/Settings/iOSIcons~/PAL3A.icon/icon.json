@@ -25,6 +25,10 @@
         {
           "image-name": "Calligraphy.png",
           "name": "Blue ink calligraphy and red seal",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-8, 14]
+          },
           "glass": true
         }
       ],
@@ -45,6 +49,10 @@
         {
           "image-name": "OrbitalMoon.png",
           "name": "Pearl crescent and clouds",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [-8, 14]
+          },
           "glass": true,
           "opacity-specializations": [
             {
@@ -71,6 +79,22 @@
         "enabled": true,
         "value": 0.25
       }
+    },
+    {
+      "name": "Cloud wash",
+      "layers": [
+        {
+          "image-name": "CloudWash.png",
+          "name": "Cloud wash",
+          "glass": false,
+          "opacity-specializations": [
+            { "value": 0.85 },
+            { "appearance": "dark", "value": 0.60 },
+            { "appearance": "tinted", "value": 0.35 }
+          ]
+        }
+      ],
+      "specular": false
     }
   ],
   "supported-platforms": {
