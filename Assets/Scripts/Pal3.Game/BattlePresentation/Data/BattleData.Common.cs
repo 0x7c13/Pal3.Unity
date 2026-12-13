@@ -6,10 +6,13 @@
 namespace Pal3.BattleEditor
 {
     using System;
+    using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using Battle;
+    using Battle.Presentation;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
@@ -51,6 +54,8 @@ namespace Pal3.BattleEditor
             _environmentCancellation = null;
         }
 
+        internal const string NumberFontPath = "basedata.cpk\\gbdata\\unicode20.tft";
+        private Dictionary<char, byte[]> _numberGlyphs;
         private EffectLinkerFile _effectLinkers;
         private BattleDefinitions _commonDefinitions;
 
@@ -77,6 +82,29 @@ namespace Pal3.BattleEditor
 
         internal int PreparedAnimationCount => _animationMetadata.Count;
 
+        internal byte[] PreparedNumberGlyph(char character)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(BattleData));
+            return _numberGlyphs != null && _numberGlyphs.TryGetValue(character, out byte[] glyph)
+                ? (byte[])glyph.Clone() : null;
+        }
+
+        private void PrepareNumberGlyphs()
+        {
+            // Both languages of BattleNumberProjection. Editor previews and custom text still load on demand.
+            if (_numberGlyphs != null || Resources.Find(NumberFontPath) == null)
+                return;
+            try
+            {
+                _numberGlyphs = BattleNumberFont.ReadGlyphs(Bytes(NumberFontPath), "0123456789-MIS 蛊蠱文钱錢");
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or OverflowException)
+            {
+                // A damaged optional font should still fail only when the preview requests it.
+            }
+        }
+
         internal void PrepareCommonData(CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -85,6 +113,8 @@ namespace Pal3.BattleEditor
             _ = EffectLinkers;
             cancellation.ThrowIfCancellationRequested();
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
+            cancellation.ThrowIfCancellationRequested();
+            PrepareNumberGlyphs();
             // Only the reusable player metadata is retained, never full meshes or textures.
             foreach (var info in Database.CombatActorInfos.Values.Where(info => info.Type == CombatActorType.MainActor))
             {

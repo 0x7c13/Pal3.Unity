@@ -59,14 +59,12 @@ namespace Pal3.BattleEditor
             if (_numberGlyphAlpha.TryGetValue(character, out byte[] cached))
                 return cached;
 
-            if (_numberFont == null)
+            byte[] alpha = _data.PreparedNumberGlyph(character);
+            if (alpha == null)
             {
-                const string path = "basedata.cpk\\gbdata\\unicode20.tft";
-                var entry = _data.Resources.Find(path) ?? throw new FileNotFoundException("Missing original battle font: " + path);
-                _numberFont = new BattleNumberFont(_data.Resources.Read(entry));
+                _numberFont ??= new BattleNumberFont(_data.Bytes(BattleData.NumberFontPath));
+                alpha = _numberFont.GlyphAlpha(character);
             }
-
-            byte[] alpha = _numberFont.GlyphAlpha(character);
             EnsureNumberGlyphTexture(character, alpha);
             _numberGlyphAlpha.Add(character, alpha);
             return alpha;

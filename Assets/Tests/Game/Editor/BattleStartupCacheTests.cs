@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using System.Threading;
+    using Battle.Presentation;
     using BattleEditor;
     using Engine.Core.Abstraction;
     using Game.Data;
@@ -46,6 +47,25 @@ namespace Pal3.Game.Tests
             cache.Dispose();
             Assert.That(data.EffectDefinitions.EffectDefinitions.Length, Is.GreaterThan(0));
             Assert.Throws<ObjectDisposedException>(() => cache.TakeData());
+        }
+
+        [Test, Category("LocalGameData")]
+        public void PreparedNumberGlyphsMatchTheOriginalFontAndSurvivePreviewChanges()
+        {
+            using var cache = new BattleStartupCache(DataRoot(), 936, CancellationToken.None);
+            cache.Completion.GetAwaiter().GetResult();
+            using BattleData data = cache.TakeData();
+            var font = new BattleNumberFont(data.Bytes(BattleData.NumberFontPath));
+            foreach (char character in "0123456789-MISS 蛊蠱文钱錢")
+            {
+                byte[] glyph = data.PreparedNumberGlyph(character);
+                Assert.That(glyph, Is.EqualTo(font.GlyphAlpha(character)));
+                glyph[0] ^= 255;
+                Assert.That(data.PreparedNumberGlyph(character), Is.EqualTo(font.GlyphAlpha(character)));
+            }
+            Assert.That(data.PreparedNumberGlyph('A'), Is.Null);
+            data.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => data.PreparedNumberGlyph('0'));
         }
 
         [Test, Category("LocalGameData")]
