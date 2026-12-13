@@ -219,6 +219,29 @@ namespace Pal3.BattleEditor.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void OnlyAcceptedGamepadInputCancelsPendingTargetSelection(bool touch, bool cancel)
+        {
+            _canvas.Touch = touch;
+            _canvas.Paint();
+            Vector2 target = TargetPoint();
+            int pointer = touch ? 17 : 0;
+            BattleHudView hud = _canvas.Hud;
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, target);
+            Assert.That(hud.Presenter.CapturedPointerId, Is.EqualTo(pointer));
+
+            var kind = cancel ? BattleEditorGamepadIntentKind.Cancel : BattleEditorGamepadIntentKind.Primary;
+            bool accepted = hud.DispatchGamepadNavigation(_editor.Battle, new BattleEditorGamepadIntent(kind), null);
+            Assert.That(accepted, Is.EqualTo(cancel));
+            Assert.That(hud.Presenter.CapturedPointerId, Is.EqualTo(cancel ? (int?)null : pointer));
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, target);
+            Assert.That(Commands, Is.EqualTo(cancel ? 0 : 1));
+        }
+
         [Test]
         public void TouchTapConfirmsAndIdleMouseCannotOverrideNavigation()
         {

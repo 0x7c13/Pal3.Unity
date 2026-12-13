@@ -312,6 +312,10 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.CaptureParticipant("E").ActorId, Is.EqualTo(739));
             Assert.That(session.MonsterGeneration("E"), Is.EqualTo(1));
             Assert.That(session.ActiveScene, Is.EqualTo("z39"));
+            BattleEvent lethal = session.Events.Single(entry => entry.IsAttackHit && entry.Source == "A" && entry.Target == "E");
+            Assert.That(lethal.HpBefore, Is.Positive);
+            Assert.That(lethal.HpAfter, Is.Zero);
+            Assert.That(lethal.ActualDelta, Is.EqualTo(-lethal.HpBefore));
             Assert.That(session.StealPools.Single(pool => pool.Actor == "E").Money, Is.EqualTo(739));
             Assert.That(session.Events.Any(entry => entry.Source == "B" && entry.Target == "E" && entry.HpBefore == 500 && entry.HpAfter < 500), Is.True);
         }

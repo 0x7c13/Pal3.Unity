@@ -409,8 +409,6 @@ namespace Pal3.Battle
                 ApplyState(target, BattleState.Sleep, true, source: source, actionId: actionId);
             ApplyOriginalMustFailHp(target);
             HandlePal3AFormHpFloor(target, actionId);
-            if (HandleOriginalBossLethal(target, actionId))
-                return -before;
             int actual = target.Hp - before;
             if (target.Hp > 0)
                 target.Reviving = false;
@@ -433,6 +431,9 @@ namespace Pal3.Battle
                 RandomState = _random.State,
                 Detail = reason
             });
+            // Record the lethal hit before the next form reuses the same actor slot.
+            if (HandleOriginalBossLethal(target, actionId))
+                return -before;
             if (requested < 0 && IsFleeWaiting(target))
                 InterruptFleeWaiting(target, "negative HP request interrupted escape waiting");
             bool displayed = target.ModelAlive && QueueNumber(target, 0, delta > 0 ? actual : delta,

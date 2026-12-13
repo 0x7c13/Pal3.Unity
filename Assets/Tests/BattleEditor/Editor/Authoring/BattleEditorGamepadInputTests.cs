@@ -987,6 +987,23 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [UnityTest]
+        public IEnumerator OnlyAcceptedGamepadActionsTransferBattleHints()
+        {
+            BattleSession battle = BattleHudTests.Session("PAL3A");
+            var hud = new BattleHudView();
+            hud.TakeNavigationInput(battle);
+            hud.Presenter.Open(BattleHudPage.Items);
+            _otherGamepad = InputSystem.AddDevice<Gamepad>();
+            _input = new BattleEditorGamepadInput(() => true, input => hud.DispatchGamepadNavigation(battle, input, _input));
+            yield return Send(new GamepadState().WithButton(GamepadButton.Start), _otherGamepad);
+            Assert.That(hud.ShowGamepadHints, Is.False);
+            yield return Send(new GamepadState().WithButton(GamepadButton.East));
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(hud.ShowGamepadHints, Is.True);
+            Assert.That(typeof(BattleHudView).GetField("_hintGamepad", Members).GetValue(hud), Is.SameAs(_gamepad));
+        }
+
+        [UnityTest]
         public IEnumerator BackTriggerAndConfirmInOneUpdateUseTheReopenedWheel()
         {
             BattleSession battle = BattleGamepadWheelTests.ChargedSwordBattle();

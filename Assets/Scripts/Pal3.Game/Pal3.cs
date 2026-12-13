@@ -135,6 +135,7 @@ namespace Pal3.Game
         private FileSystemCacheManager _fileSystemCacheManager;
         private PlayerInputActions _inputActions;
         private InputManager _inputManager;
+        private GamepadFeedback _gamepadFeedback;
         private GameStateManager _gameStateManager;
         private SceneStateManager _sceneStateManager;
         private UserVariableManager _userVariableManager;
@@ -238,6 +239,7 @@ namespace Pal3.Game
                 new PlayerInputActions()
             );
 
+            _gamepadFeedback = new GamepadFeedback();
             ServiceLocator.Instance.Register(_inputManager =
                 new InputManager(_inputActions)
             );
@@ -669,6 +671,15 @@ namespace Pal3.Game
         private void OnApplicationPause(bool paused)
         {
             _renderingSettingsManager?.SetPaused(paused);
+            _gamepadFeedback?.SetPaused(paused);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused)
+            {
+                _gamepadFeedback?.Disable();
+            }
         }
 
         private void Start()
@@ -712,6 +723,9 @@ namespace Pal3.Game
             _gameTimeProvider.Tick(deltaTime);
 
             GameState currentState = _gameStateManager.GetCurrentState();
+            bool allowFeedback = _gameSettings.GamepadVibration && Application.isFocused &&
+                !_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene or GameState.Combat;
+            _gamepadFeedback.Update(allowFeedback, Time.realtimeSinceStartupAsDouble);
             _saveManager.TickPlayTime(deltaTime, ShouldAdvancePlayTime(currentState));
 #if PAL3
             // Native underwater updates before script commands can enable or
@@ -742,6 +756,7 @@ namespace Pal3.Game
             {
                 _battleManager.Update(deltaTime);
             }
+            _gamepadFeedback.ProcessBattle(_battleManager.Session);
 
 #if PAL3A
             TickScriptObjectMovements();
@@ -851,6 +866,11 @@ namespace Pal3.Game
 
         private void OnGameSettingsChanged(string settingName)
         {
+            if (settingName == nameof(GameSettings.GamepadVibration) && !_gameSettings.GamepadVibration)
+            {
+                _gamepadFeedback?.Disable();
+            }
+
             // Broadcast the setting change notification.
             Execute(new SettingChangedNotification(settingName));
         }
@@ -877,6 +897,15 @@ namespace Pal3.Game
             // Dispatch and execute the command
             bool success = _commandDispatcher.TryDispatchAndExecute(command);
 
+            if (success && command is CameraShakeEffectCommand shake && shake.Duration > 0 && shake.Amplitude > 0)
+            {
+                _gamepadFeedback?.Shake(shake.Duration);
+            }
+            else if (command is ActiveInputDeviceChangedNotification device)
+            {
+                _gamepadFeedback?.SelectDevice(device.Device);
+            }
+
             // Keep a diagnostic for commands whose executor failed to register.
             if (!success && Attribute.GetCustomAttribute(command.GetType(), typeof(SceCommandAttribute)) != null)
             {
@@ -899,6 +928,8 @@ namespace Pal3.Game
         private void OnDisable()
         {
             Application.lowMemory -= OnLowMemory;
+            _gamepadFeedback?.Dispose();
+            _gamepadFeedback = null;
             _wasCameraSuspendedByPause = false;
 #if PAL3A
             _battleManager?.InvalidateTitleProgress();

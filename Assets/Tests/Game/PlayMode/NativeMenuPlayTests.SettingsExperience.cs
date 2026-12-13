@@ -23,6 +23,15 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [TestCase(false, 1, 0, "由系统管理")]
+        [TestCase(true, 0, 0, "关闭")]
+        [TestCase(true, 1, 2, "开启")]
+        [TestCase(true, 1, 0, "开启（软件限帧）")]
+        public void VSyncValueReflectsActualPacing(bool configurable, int preference, int applied, string expected)
+        {
+            Assert.That(MainMenu.VSyncValue(configurable, preference, applied), Is.EqualTo(expected));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UpscalingCoordinatesLiveBloomAndStoryFiltersWithRenderedCameraData()
         {
@@ -89,6 +98,12 @@ namespace Pal3.Game.Tests
                 Button vsync = View().Selectables.OfType<Button>().FirstOrDefault(button => button.name.StartsWith("垂直同步："));
                 if (vsync != null && vsync.interactable)
                 {
+                    var label = vsync.GetComponentInChildren<TextMeshProUGUI>();
+                    string previousLabel = label.text;
+                    label.text = MainMenu.VSyncValue(true, 1, 0);
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False);
+                    label.text = previousLabel;
                     yield return Activate(vsync, "pad");
                     Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject.name, Does.StartWith("垂直同步："));
                 }
@@ -457,6 +472,7 @@ namespace Pal3.Game.Tests
             bool battles = settings.IsTurnBasedCombatEnabled;
             bool toon = settings.ToonRendering;
             bool contact = settings.ToonContactShadows;
+            bool vibration = settings.GamepadVibration;
             bool automatic = settings.IsAutomaticCombatEnabled;
             var method = settings.Upscaling;
             var quality = settings.UpscalingQuality;
@@ -475,6 +491,16 @@ namespace Pal3.Game.Tests
                     AssertVisibleControlsFit(View(), category);
                     Assert.That(View().Selectables.OfType<Button>().Any(button => button.name.StartsWith("人物配音")), Is.False);
                 }
+                yield return Activate(ButtonFor("操作"), "mouse");
+                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "开启" : "关闭")), "pad");
+                Assert.That(settings.GamepadVibration, Is.EqualTo(!vibration));
+                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "关闭" : "开启")), "mouse");
+                Assert.That(settings.GamepadVibration, Is.EqualTo(vibration));
+
+                var ao = UnityEngine.Rendering.VolumeManager.instance.stack.GetComponent<ScreenSpaceAmbientOcclusionVolumeOverride>();
+                Assert.That(ao.mode, Is.EqualTo(ScreenSpaceAmbientOcclusionMode.GTAO));
+                Assert.That(ao.useComputeShader, Is.False);
+                Assert.That(ao.temporalFilter, Is.False);
                 yield return Activate(ButtonFor("游戏"), "mouse");
                 settings.IsAutomaticCombatEnabled = true;
                 settings.IsTurnBasedCombatEnabled = true;
@@ -514,6 +540,7 @@ namespace Pal3.Game.Tests
                 settings.IsAutomaticCombatEnabled = automatic;
                 settings.ToonRendering = toon;
                 settings.ToonContactShadows = contact;
+                settings.GamepadVibration = vibration;
                 settings.Upscaling = method;
                 settings.UpscalingQuality = quality;
                 settings.AntiAliasing = samples;
