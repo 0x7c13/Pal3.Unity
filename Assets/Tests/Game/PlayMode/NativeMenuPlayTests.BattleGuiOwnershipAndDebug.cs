@@ -454,7 +454,15 @@ namespace Pal3.Game.Tests
         public IEnumerator BattleRepeatDuringGaugeWaitYieldsToCommandCycling() =>
             CheckQueuedRepeatDuringHurt(KeyCode.Tab);
 
-        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey)
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatPressedDuringHurtWaitsForTheSameAlly() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, pressDuringHurt: true);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatPressedDuringHurtYieldsToManualTargetSelection() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Return, pressDuringHurt: true);
+
+        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey, bool pressDuringHurt = false)
         {
             yield return BootAndEnter();
             var manager = Get<BattleManager>();
@@ -483,8 +491,14 @@ namespace Pal3.Game.Tests
                 Assert.That(session.WaitingActor, Is.Null);
                 Assert.That(session.HasAutomaticAlly, Is.True);
                 Assert.That(session.AreActiveAlliesAutomatic, Is.False);
-                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.R }, size);
-                gui.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.R }, size);
+                void PressRepeat()
+                {
+                    gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.R }, size);
+                    gui.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.R }, size);
+                }
+
+                if (!pressDuringHurt)
+                    PressRepeat();
                 Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
                 string NextController()
                 {
@@ -509,6 +523,12 @@ namespace Pal3.Game.Tests
                 gui.Paint(size);
                 hud.SetInputFocus(true);
                 Assert.That(hud.Presenter.SetFocus("attack"), Is.True);
+                if (pressDuringHurt)
+                {
+                    Assert.That(session.WaitingActor, Is.EqualTo(first));
+                    PressRepeat();
+                    Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                }
                 if (manualKey == KeyCode.None)
                 {
                     // A held stick is not a new choice.

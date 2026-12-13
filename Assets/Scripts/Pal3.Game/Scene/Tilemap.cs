@@ -106,9 +106,27 @@ namespace Pal3.Game.Scene
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
+        // North wall of M06/3, columns 41 through 146 on the first walkable row.
+        private static readonly UnityEngine.RectInt PenglaiWallMargin = new(41, 211, 106, 1);
+
         internal bool HasPenglaiUndergroundWall
         {
             get; set;
+        }
+
+        internal Vector2Int PreparePointerApproach(int layer, Vector2Int from, HashSet<Vector2Int> obstacles)
+        {
+            if (!HasPenglaiUndergroundWall || layer != 0)
+                return from;
+
+            foreach (Vector2Int tile in PenglaiWallMargin.allPositionsWithin)
+            {
+                obstacles.Add(tile);
+            }
+
+            // The first waypoint is the search origin. For an old save in the
+            // margin, walk away from the wall instead of back to the cell centre.
+            return PenglaiWallMargin.Contains(from) ? from + Vector2Int.up : from;
         }
 
         internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
@@ -119,10 +137,8 @@ namespace Pal3.Game.Scene
             {
                 // The north edge of row 211 coincides with the wall mesh.
                 // Keep one tile of clearance, but let old saves walk back out.
-                static bool InWallMargin(Vector2Int tile) => tile is { x: >= 41 and <= 146, y: 211 };
-
-                if (InWallMargin(GetTilePosition(end, layer)) &&
-                    (end.z <= start.z || !InWallMargin(GetTilePosition(start, layer))))
+                if (PenglaiWallMargin.Contains(GetTilePosition(end, layer)) &&
+                    (end.z <= start.z || !PenglaiWallMargin.Contains(GetTilePosition(start, layer))))
                 {
                     return false;
                 }

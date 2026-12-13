@@ -67,6 +67,41 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PenglaiUndergroundPointerApproachAvoidsWallAndEscapesLegacyPosition()
+        {
+            yield return BootAndEnter();
+            Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.ZiXuan);
+            var scene = SceneStorageLoad("m06", "3");
+            var map = scene.GetTilemap();
+            var game = Get<PlayerGamePlayManager>();
+            var target = scene.GetSceneObject(12);
+            var player = scene.GetActorGameEntity(0);
+
+            // A nearby patrol can interrupt the second approach with a battle.
+            foreach (var enemy in scene.GetAllActors().Values.Where(a => a.Info.Type == ActorType.CombatNpc && a.IsActive).ToArray())
+            {
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 0));
+            }
+
+            // From the side passage, the original straight line clips the margin.
+            player.Transform.Position = map.GetWorldPosition(new Vector2Int(147, 211), 0);
+            yield return null;
+            yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
+            Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            Assert.That(target.IsDirectlyInteractable(Vector3.Distance(center, target.GetRendererBounds().ClosestPoint(center))), Is.True);
+            Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition().y, Is.GreaterThan(211));
+
+            // A legacy save may be closer to the exit than its own tile centre.
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand((int)PlayerActorId.ZiXuan));
+            var ziXuan = scene.GetActorGameEntity((int)PlayerActorId.ZiXuan);
+            ziXuan.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 211), 0) + .15f * Vector3.forward;
+            yield return null;
+            Assert.That(target.IsActivated, Is.True);
+            yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
+            Assert.That(target.IsActivated, Is.False, "Zi Xuan should reach and clear the seal.");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GrassSeaFallenRockBlocksTheWallAfterLeaderChangeAndReload()
         {
             yield return BootAndEnter();

@@ -224,7 +224,7 @@ namespace Pal3.Game.GameSystems.Battle
                 return;
             }
 #if PAL3
-            if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.QueueRepeatWhileCharging())
+            if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
                 return;
 #endif
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
@@ -769,7 +769,7 @@ namespace Pal3.Game.GameSystems.Battle
                     input.Use();
                 }
 #if PAL3
-                else if (key && input.keyCode == KeyCode.R && _manager.QueueRepeatWhileCharging())
+                else if (key && input.keyCode == KeyCode.R && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
                 {
                     input.Use();
                 }

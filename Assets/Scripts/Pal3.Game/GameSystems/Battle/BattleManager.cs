@@ -253,15 +253,22 @@ namespace Pal3.Game.GameSystems.Battle
 
         // Native R arms one repeat for the next manual turn, not a command
         // for each ally. The session records only the actual submission.
-        internal bool QueueRepeatWhileCharging()
+        internal bool TryQueueRepeat(bool onCommandWheel)
         {
             if (!CanAcceptInput || Session.Status != BattleModel.BattleSessionStatus.Running ||
                 Session.IsModalPresentation || Session.IsCoAttackPresentationBlockingInput ||
-                Session.PendingInputActor != null || Session.AreActiveAlliesAutomatic)
+                Session.ActiveFormationController != null || Session.AreActiveAlliesAutomatic)
             {
                 return false;
             }
 
+            // A hit can block Repeat while the wheel still belongs to this ally.
+            // Never defer an immediately usable command or interrupt a submenu.
+            string actor = Session.PendingInputActor;
+            if (actor != null && (!onCommandWheel || Session.WaitingActor != actor || Session.CanRequestAiRepeat(actor)))
+                return false;
+
+            _repeatActor = actor;
             _repeatOnReady = true;
             return true;
         }
