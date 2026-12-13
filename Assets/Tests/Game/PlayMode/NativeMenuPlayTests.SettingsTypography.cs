@@ -81,6 +81,7 @@ namespace Pal3.Game.Tests
                     if (prefix == "超分辨率")
                     {
                         var upscaling = Get<RenderingSettingsManager>().Upscaling;
+                        Assert.That(View().Content.GetComponentsInChildren<Button>().Any(button => button.name.StartsWith("自动", StringComparison.Ordinal)), Is.False);
                         foreach (UpscalingMethod candidate in UpscalingPolicy.Methods)
                             if (!string.IsNullOrEmpty(upscaling.UnavailableReason(candidate)))
                                 Assert.That(View().Content.GetComponentsInChildren<Button>()
@@ -139,7 +140,7 @@ namespace Pal3.Game.Tests
                 yield return Choice("帧率上限", "13-Frame-Rate");
                 var upscaling = Get<RenderingSettingsManager>().Upscaling;
                 var unavailable = UpscalingPolicy.Methods.FirstOrDefault(candidate => !string.IsNullOrEmpty(upscaling.UnavailableReason(candidate)));
-                if (unavailable != UpscalingMethod.Automatic)
+                if (unavailable != default)
                 {
                     settings.Upscaling = unavailable;
                     upscaling.Update();

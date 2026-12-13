@@ -276,7 +276,7 @@ namespace Pal3.Game.Tests
                 camera.targetTexture = target;
                 foreach (var method in UpscalingPolicy.Methods)
                 {
-                    if (method is UpscalingMethod.Automatic or UpscalingMethod.Native ||
+                    if (method == UpscalingMethod.Native ||
                         !string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
                         continue;
                     settings.Upscaling = method;
@@ -323,12 +323,11 @@ namespace Pal3.Game.Tests
                 if (!UnityEngine.Rendering.UpscalerRegistry.s_RegisteredUpscalers.ContainsKey(UpscalingPolicy.Id(UpscalingMethod.DLSS)))
                 {
                     var available = (System.Collections.Generic.List<UpscalingMethod>)Field(upscaling, "_available");
-                    var fallback = UpscalingPolicy.Resolve(UpscalingMethod.Automatic, available);
                     available.Add(UpscalingMethod.DLSS);
                     settings.Upscaling = UpscalingMethod.DLSS;
                     yield return null;
                     yield return null;
-                    Assert.That(upscaling.EffectiveMethod, Is.EqualTo(fallback));
+                    Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.Basic));
                     Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.DLSS));
                     Assert.That(available.Contains(UpscalingMethod.DLSS), Is.False);
                     Assert.That(upscaling.UnavailableReason(UpscalingMethod.DLSS), Is.Not.Empty);
@@ -381,7 +380,7 @@ namespace Pal3.Game.Tests
                     camera.targetTexture = target;
                     Color32[] nativePixels = null;
                     foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.Basic, UpscalingMethod.FSR1,
-                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal, UpscalingMethod.Automatic })
+                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
                     {
                         if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                             continue;

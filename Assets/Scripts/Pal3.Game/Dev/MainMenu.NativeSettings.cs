@@ -312,7 +312,7 @@ namespace Pal3.Game.Dev
                 .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
-                SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用自动或普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
+                SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
 
         private void RefreshSettingsUpscalingValue()
