@@ -81,9 +81,10 @@ namespace Pal3.BattleEditor
 
         private void UpdateTargets(BattleSession battle)
         {
-            foreach (BattleActorSnapshot actor in battle.Actors)
-                if (_actors.TryGetValue(actor.Id, out NativeVitalProgress[] values))
+            foreach (var panel in _actors)
+                if (battle.TryGetHudVitals(panel.Key, out var actor))
                 {
+                    NativeVitalProgress[] values = panel.Value;
                     values[0].SetTarget(actor.Hp, actor.MaxHp);
                     values[1].SetTarget(actor.Sp, actor.MaxSp);
                     values[2].SetTarget(actor.Mp, actor.MaxMp);

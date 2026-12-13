@@ -73,6 +73,27 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void VitalQueriesMatchLiveSnapshotsWithoutAllocatingPartySnapshots()
+        {
+            BattleSession battle = Session();
+            foreach (var actor in battle.Actors)
+            {
+                Assert.That(battle.TryGetHudVitals(actor.Id, out var values), Is.True);
+                Assert.That(values, Is.EqualTo((actor.Hp, actor.MaxHp, actor.Sp, actor.MaxSp, actor.Mp, actor.MaxMp)));
+            }
+            Assert.That(battle.TryGetHudVitals(null, out _), Is.False);
+            Assert.That(battle.TryGetHudVitals("absent", out _), Is.False);
+            var display = new BattleHudVitalDisplay();
+            display.Advance(battle, 0f, true);
+            display.Advance(battle, .01f, true);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+                display.Advance(battle, .01f, true);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(allocated, Is.Zero);
+        }
+
+        [Test]
         public void HudClockIsExplicitAndPreservesPixelsAcrossBattlesButResetClearsThem()
         {
             BattleSession battle = Session();

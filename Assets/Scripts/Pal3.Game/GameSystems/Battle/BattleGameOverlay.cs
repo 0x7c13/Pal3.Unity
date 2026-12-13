@@ -655,6 +655,11 @@ namespace Pal3.Game.GameSystems.Battle
                 _hud.ReleaseOwnedGuiHotControls();
             }
 
+            // The runtime overlay uses explicit Rects throughout. Layout carries no input
+            // and paints nothing. Keep focus and hot-control cleanup above on every pass.
+            if (input.type == EventType.Layout)
+                return;
+
             int previousDepth = GUI.depth;
             GUI.depth = -1000;
             bool drewAutomaticToggle = false;
