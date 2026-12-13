@@ -71,9 +71,14 @@ namespace Pal3.Game.Dev
             var owner = _nativeView.Content;
             SettingsText("Scanning", "正在查找本地存档…", new Rect(52, 126, 420, 25));
             NativeComplete(close);
-            // The scan can replace the page. Both pages share the same one-second window.
-            double readyAt = opening ? EditorInputClock() + 1.0 : 0;
-            GuardEditorInput(readyAt);
+            // The viewport survives the transition from the scan to the list or error dialog.
+            EditorInputGuard guard = null;
+            if (opening)
+            {
+                guard = _nativeView.Viewport.gameObject.AddComponent<EditorInputGuard>();
+                guard.BlockPage(this);
+                Pal3.Instance.StartCoroutine(guard.ResumeInput(this));
+            }
             try
             {
                 int[] slots = await Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + 1)
@@ -88,31 +93,68 @@ namespace Pal3.Game.Dev
                     return;
                 NativeMessage("无法读取存档列表", error.GetBaseException().Message, ReturnFromEditor);
             }
-            GuardEditorInput(readyAt);
+            if (guard != null)
+                guard.BlockPage(this);
         }
 
-        private void GuardEditorInput(double readyAt)
+        private sealed class EditorInputGuard : MonoBehaviour
         {
-            if (EditorInputClock() >= readyAt)
-                return;
+            private CanvasGroup _page;
+            private bool _focused = true;
+            private bool _paused;
+            private double? _lastSample;
+            private double _remaining = 1.0;
 
-            Transform owner = _nativeView.Content;
-            // Route pointer-down to the backdrop so a release after unlock cannot click a button.
-            var content = owner.gameObject.AddComponent<CanvasGroup>();
-            content.blocksRaycasts = false;
-            _mainMenuCanvasGroup.interactable = false;
-            _eventSystem.SetSelectedGameObject(null);
-            Pal3.Instance.StartCoroutine(ResumeInput());
-
-            IEnumerator ResumeInput()
+            internal void BlockPage(MainMenu menu)
             {
-                yield return new WaitUntil(() => !OwnsEditorPage(owner) || EditorInputClock() >= readyAt);
-                if (!OwnsEditorPage(owner))
-                    yield break;
-                content.blocksRaycasts = true;
-                UnityEngine.Object.Destroy(content);
-                _mainMenuCanvasGroup.interactable = true;
-                _nativeView.RefreshNavigation();
+                // Destroy is deferred. A scan can finish in the same frame as the guard.
+                if (_remaining <= 0)
+                    return;
+
+                // Let the backdrop own pointer-down even if the release happens after unlock.
+                _page = menu._nativeView.Content.gameObject.AddComponent<CanvasGroup>();
+                _page.blocksRaycasts = false;
+                menu._mainMenuCanvasGroup.interactable = false;
+                menu._eventSystem.SetSelectedGameObject(null);
+            }
+
+            private void OnApplicationPause(bool paused)
+            {
+                _paused = paused;
+                if (paused)
+                    _lastSample = null;
+            }
+
+            private void OnApplicationFocus(bool focused)
+            {
+                _focused = focused;
+                if (!focused)
+                    _lastSample = null;
+            }
+
+            internal IEnumerator ResumeInput(MainMenu menu)
+            {
+                // Count only time with a visible, focused page, starting after its first frame.
+                yield return null;
+                while (_page != null && menu.OwnsEditorPage(_page.transform))
+                {
+                    if (_focused && !_paused)
+                    {
+                        double now = menu.EditorInputClock();
+                        _remaining -= now - (_lastSample ?? now);
+                        _lastSample = now;
+                        if (_remaining <= 0)
+                        {
+                            _page.blocksRaycasts = true;
+                            Destroy(_page);
+                            menu._mainMenuCanvasGroup.interactable = true;
+                            menu._nativeView.RefreshNavigation();
+                            break;
+                        }
+                    }
+                    yield return null;
+                }
+                Destroy(this);
             }
         }
 

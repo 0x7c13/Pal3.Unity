@@ -318,6 +318,7 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Title, Is.EqualTo("逆天改命"));
                 Assert.That(NativeLabel("Motto"), Is.EqualTo("天命可违，因果自负。"));
                 Assert.That(View().IsParentInteractive(), Is.False);
+                yield return null;
                 now = 1;
                 yield return EditorSourcesReady();
                 AssertVisibleControlsFit(View(), "Save editor sources");
@@ -405,14 +406,21 @@ namespace Pal3.Game.Tests
                 double started = (double)Field(gesture, "_started");
                 yield return Wait(() => View().Title == "逆天改命", "shoulder hold unlock");
                 Assert.That(Time.unscaledTimeAsDouble - started, Is.GreaterThanOrEqualTo(7));
+                yield return Wait(EditorSourcesVisible, "controller guard on the loaded list");
                 Assert.That(View().IsParentInteractive(), Is.False);
-                InputSystem.QueueStateEvent(first, both.WithButton(GamepadButton.South));
+                InputSystem.QueueStateEvent(first, both.WithButton(GamepadButton.East));
                 yield return null;
                 InputSystem.QueueStateEvent(first, both);
+                yield return null;
+                Assert.That(EditorSourcesVisible(), Is.True);
+                InputSystem.QueueStateEvent(first, both.WithButton(GamepadButton.South));
                 yield return null;
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
                 now = 1;
                 yield return EditorSourcesReady();
+                InputSystem.QueueStateEvent(first, both);
+                yield return null;
+                Assert.That(EditorSourcesVisible(), Is.True);
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(EventSystem.current.firstSelectedGameObject));
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.Null);
                 yield return Activate(ButtonFor("关闭选项"), "mouse");
@@ -468,6 +476,69 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static IEnumerator CheckEditorSlotInputGuard(MainMenu menu, int slot)
+        {
+            var clock = menu.EditorInputClock;
+            double now = 0;
+            menu.EditorInputClock = () => now;
+            try
+            {
+                yield return TapLogo("touch", 13);
+                yield return Wait(EditorSourcesVisible, "slot visible during the guard");
+                var row = ButtonFor($"存档 {slot:00}");
+                yield return null;
+                now = 0.25;
+                yield return null;
+                yield return null;
+                var viewport = View().Viewport.gameObject;
+                void Notify(string message, bool value) =>
+                    viewport.SendMessage(message, value, SendMessageOptions.DontRequireReceiver);
+                Notify("OnApplicationFocus", false);
+                Notify("OnApplicationPause", true);
+                now += 5;
+                Notify("OnApplicationPause", false);
+                yield return null;
+                yield return null;
+                Assert.That(row.IsInteractable(), Is.False, "still unfocused after resume");
+                now += 5;
+                Notify("OnApplicationFocus", true);
+                yield return null;
+                yield return null;
+                Assert.That(row.IsInteractable(), Is.False, "background time must not consume the guard");
+                foreach (var key in new[] { Key.Enter, Key.Escape })
+                {
+                    InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));
+                    yield return null;
+                    InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+                    yield return null;
+                    Assert.That(EditorSourcesVisible(), Is.True, $"ignored {key}");
+                }
+
+                Canvas.ForceUpdateCanvases();
+                var rect = (RectTransform)row.transform;
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                var mouse = Mouse.current;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                yield return null;
+                Assert.That(row.IsInteractable(), Is.False);
+                now = 11;
+                yield return null;
+                yield return null;
+                Assert.That(row.IsInteractable(), Is.True);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                yield return null;
+                Assert.That(EditorSourcesVisible(), Is.True, "releasing the guarded press must not open the slot");
+                Assert.That(Field(menu, "_editDraft"), Is.Null);
+            }
+            finally
+            {
+                menu.EditorInputClock = clock;
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator SaveEditorNavigatesWithPointerTouchKeyboardAndGamepad()
         {
@@ -486,8 +557,7 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Selectables.Any(control => control.name.Contains("存档修改器") || control.name.Contains("逆天改命")), Is.False);
                 Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
                 yield return null;
-                yield return TapLogo("touch", 13);
-                yield return EditorSourcesReady();
+                yield return CheckEditorSlotInputGuard(menu, slot);
                 yield return Activate(ButtonFor($"存档 {slot:00}"), "pad");
                 yield return Wait(() => Field(menu, "_editDraft") != null, "local slot draft");
                 Assert.That(View().Title, Is.EqualTo("逆天改命"));
