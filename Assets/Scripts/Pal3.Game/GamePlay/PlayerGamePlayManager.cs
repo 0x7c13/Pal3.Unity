@@ -241,6 +241,10 @@ namespace Pal3.Game.GamePlay
                 !_playerActorActionController.isActiveAndEnabled)
                 return;
 
+            // A click earlier in the same input update may already own the movement animation.
+            if (_playerActorMovementController != null && _playerActorMovementController.IsMovementInProgress())
+                return;
+
             string action = _playerActorActionController.GetCurrentAction();
             if (string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Walk], StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Run], StringComparison.OrdinalIgnoreCase))

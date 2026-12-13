@@ -216,6 +216,48 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorKeyReleasePreservesGroundWalk()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                Vector3 destination = NpcPointerOwnershipGround(world);
+                Vector2 point = world.FrameLeft(destination);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
+                yield return null;
+
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+
+                var movement = world.Player.GetComponent<ActorMovementController>();
+                var action = world.Player.GetComponent<ActorActionController>();
+                var player = world.Scene.GetActor(0);
+                Assert.That(movement.IsMovementInProgress(), Is.True);
+                Assert.That(action.GetCurrentAction(),
+                    Is.EqualTo(player.GetMovementAction(Core.Contract.Enums.MovementMode.Walk)).IgnoreCase);
+
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.UpArrow));
+                yield return null;
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(player.GetIdleAction()).IgnoreCase);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorDoubleClickRunsToPressedGround()
         {
             yield return BootAndEnter();
