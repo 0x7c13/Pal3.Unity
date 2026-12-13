@@ -37,9 +37,12 @@
 
 ## Release Status
 
-[![Release Status](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
+点击版本标签下载对应平台的 ZIP 包。 [发布记录](https://github.com/0x7c13/Pal3.Unity/releases) · [SHA-256 校验值](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/SHA256SUMS.txt)
 
-点击徽章可查看两作在 Windows、Linux、macOS 和 Android 上的构建与发布记录。
+| 游戏版本 | Windows x64 | Windows ARM64 | Linux x64 | macOS | Android |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| 仙剑奇侠传三 | [![PAL3 Windows x64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Windows_x64.zip) | [![PAL3 Windows ARM64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Windows_arm64.zip) | [![PAL3 Linux x64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Linux_x86_x64.zip) | [![PAL3 macOS v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_macOS_universal.zip) | [![PAL3 Android v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Android.zip) |
+| 仙剑奇侠传三外传：问情篇 | [![PAL3A Windows x64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Windows_x64.zip) | [![PAL3A Windows ARM64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Windows_arm64.zip) | [![PAL3A Linux x64 v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Linux_x86_x64.zip) | [![PAL3A macOS v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_macOS_universal.zip) | [![PAL3A Android v0.87](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Android.zip) |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本打开项目。项目使用 Unity 6.7 / URP 17.7 Forward+，iOS 最低版本为 16。

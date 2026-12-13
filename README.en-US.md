@@ -37,9 +37,12 @@ Note: The Legend of Sword and Fairy 3 and The Legend of Sword and Fairy 3 Gaiden
 
 ## Release Status
 
-[![Release Status](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
+Click a version badge to download the ZIP for your platform. [Release history](https://github.com/0x7c13/Pal3.Unity/releases) · [SHA-256 checksums](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/SHA256SUMS.txt)
 
-Click the badge to view build and release history for both games on Windows, Linux, macOS, and Android.
+| Game | Windows x64 | Windows ARM64 | Linux x64 | macOS | Android |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Sword and Fairy 3 | [![PAL3 Windows x64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Windows_x64.zip) | [![PAL3 Windows ARM64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Windows_arm64.zip) | [![PAL3 Linux x64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Linux_x86_x64.zip) | [![PAL3 macOS v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_macOS_universal.zip) | [![PAL3 Android v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3_v0.87_Android.zip) |
+| Sword and Fairy 3 Gaiden: Wenqing Pian | [![PAL3A Windows x64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Windows_x64.zip) | [![PAL3A Windows ARM64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Windows_arm64.zip) | [![PAL3A Linux x64 v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Linux_x86_x64.zip) | [![PAL3A macOS v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_macOS_universal.zip) | [![PAL3A Android v0.87](https://img.shields.io/badge/Download-v0.87-238636)](https://github.com/0x7c13/Pal3.Unity/releases/download/v0.87/PAL3A_v0.87_Android.zip) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt). The project uses Unity 6.7 / URP 17.7 Forward+, with iOS 16 as the minimum iOS version.
