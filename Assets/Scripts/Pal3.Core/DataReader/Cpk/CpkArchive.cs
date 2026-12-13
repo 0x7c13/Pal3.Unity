@@ -193,7 +193,9 @@ namespace Pal3.Core.DataReader.Cpk
         /// </summary>
         /// <param name="fileVirtualPathCrcHash">CRC32 hash of the virtualized file path inside CPK archive</param>
         /// <returns>File content in byte array</returns>
-        public byte[] ReadAllBytes(uint fileVirtualPathCrcHash)
+        public byte[] ReadAllBytes(uint fileVirtualPathCrcHash) => ReadAllBytes(fileVirtualPathCrcHash, streamCompressedInput: false);
+
+        internal byte[] ReadAllBytes(uint fileVirtualPathCrcHash, bool streamCompressedInput)
         {
             if (!_isInitialized)
             {
@@ -231,6 +233,11 @@ namespace Pal3.Core.DataReader.Cpk
                     ReadPayload(stream, data, length);
                     return data;
                 }
+
+                // Opt in only on workers with preparation time. Incremental decoding trades
+                // throughput for bounded scratch space and must not slow synchronous loads.
+                if (streamCompressedInput && length > 1024 * 1024)
+                    return LzoStreamReader.Read(stream, length, checked((int)entity.OriginSize));
 
                 // Only the decompressed payload escapes. Keep oversized entries out of the pool.
                 bool pooled = length <= 1024 * 1024;

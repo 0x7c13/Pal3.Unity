@@ -426,7 +426,10 @@ namespace Pal3.Game.Effect.Runtime
             }
         }
 
-        public IEnumerable<int> Preload(int groupId, EffectOverrides edits = null, bool battleContext = false)
+        public IEnumerable<int> Preload(int groupId, EffectOverrides edits = null, bool battleContext = false) =>
+            Preload(groupId, edits, battleContext, null);
+
+        internal IEnumerable<int> Preload(int groupId, EffectOverrides edits, bool battleContext, List<EffectTask> actions)
         {
             var seen = new HashSet<int>();
             var pending = new Stack<int>();
@@ -457,7 +460,9 @@ namespace Pal3.Game.Effect.Runtime
                             Texture(RelativeTo(d.ParticleFileName, group.Texture));
                     else if (battleContext && kind is "quad" or "grid" or "cylinder" or "meteor" or "shock" or "explosive")
                         EffectTextureMaterial(d.TextureName, d.IsAdditiveBlend, d.IsZTestIgnored, true);
-                    else if (kind is not ("audio" or "model" or "action" or "camera" or "quake" or "bink" or "time"))
+                    else if (kind == "action")
+                        actions?.AddRange(tasks);
+                    else if (kind is not ("audio" or "model" or "camera" or "quake" or "bink" or "time"))
                         Texture(d.TextureName);
                     yield return id;
                 }

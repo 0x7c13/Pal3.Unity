@@ -213,12 +213,15 @@ namespace Pal3.ResourceBrowser
             return (length, 0);
         }
 
-        public byte[] Read(ResourceEntry entry, long byteLimit = PreviewByteLimit)
+        public byte[] Read(ResourceEntry entry, long byteLimit = PreviewByteLimit) =>
+            Read(entry, byteLimit, streamCompressedInput: false);
+
+        internal byte[] Read(ResourceEntry entry, long byteLimit, bool streamCompressedInput)
         {
             var sizes = GetSizes(entry);
             if (sizes.length > byteLimit || sizes.packedLength > byteLimit)
                 throw new InvalidDataException($"This resource exceeds the {byteLimit / 1024 / 1024} MiB preview limit. Export the original file instead.");
-            return entry.IsArchived ? FileSystem.ReadAllBytes(entry.Path) : File.ReadAllBytes(entry.PhysicalPath);
+            return entry.IsArchived ? FileSystem.ReadAllBytes(entry.Path, streamCompressedInput) : File.ReadAllBytes(entry.PhysicalPath);
         }
 
         public void CheckExportDestination(string destination)

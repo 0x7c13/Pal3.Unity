@@ -102,13 +102,15 @@ namespace Pal3.Core.FileSystem
         /// </summary>
         /// <param name="fileVirtualPath">File virtual path inside CPK archive</param>
         /// <returns>Decompressed, ready-to-go file content in byte array</returns>
-        public byte[] ReadAllBytes(string fileVirtualPath)
+        public byte[] ReadAllBytes(string fileVirtualPath) => ReadAllBytes(fileVirtualPath, streamCompressedInput: false);
+
+        public byte[] ReadAllBytes(string fileVirtualPath, bool streamCompressedInput)
         {
             if (FileExistsInternal(fileVirtualPath,
                     out uint filePathCrcHash,
                     out string archiveName))
             {
-                return _cpkArchives[archiveName].ReadAllBytes(filePathCrcHash);
+                return _cpkArchives[archiveName].ReadAllBytes(filePathCrcHash, streamCompressedInput);
             }
 
             throw new FileNotFoundException(

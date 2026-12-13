@@ -70,6 +70,8 @@ namespace Pal3.Battle
         private bool _coAttackAtbPaused;
         private CoAttackStageRun _coAttackFadeOwner;
 
+        public bool HasActiveCoAttack => _coAttackStages.Count != 0;
+
         public bool IsCoAttackAtbPaused => _coAttackAtbPaused;
 
         public float CoAttackScreenOpacity
