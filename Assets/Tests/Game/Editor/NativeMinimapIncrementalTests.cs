@@ -26,6 +26,68 @@ namespace Pal3.Game.Tests
     {
         private static readonly Vector3 SamplePosition = new(-18, 0, 18);
 
+        [TestCase(64, 311)]
+        [TestCase(427, 48)]
+        public void TerrainSnapshotUsesUniqueProjectedSamplesAndDetectsRawWrites(int width, int height)
+        {
+            var layer = new NavLayer { Width = width, Height = height, Tiles = new NavTile[width * height] };
+            var mask = new MinimapLayerExploration(1, width, height);
+            var state = new MinimapTextureCreator.PaintState();
+            state.BeginPaint(layer);
+            for (int y = 0; y < 256; y++)
+                for (int x = 0; x < 256; x++)
+                    state.Sample(x, y, x * width / 256, y * height / 256, 0);
+            state.Record(mask, 1, null, 1);
+            Assert.That(state.Matches(layer, mask, 1, null, 1), Is.True);
+            Assert.That(state.Matches(layer, mask, 1, null, 2), Is.False);
+            layer.Tiles[width / 2 + height / 2 * width].DistanceToNearestObstacle = 1;
+            Assert.That(state.Matches(layer, mask, 1, null, 1), Is.False);
+        }
+
+        [Test]
+        public void StationaryTextureMatchesFullRepaintAfterQueriesConsumeObjectChanges()
+        {
+            using var fixture = new Fixture();
+            var layer = Fixture.Layer();
+            var creator = new MinimapTextureCreator(new UnityTextureFactory()) { ObjectMap = fixture.Map };
+            var exploration = new MinimapLayerExploration(0, 64, 64);
+            var texture = creator.CreateMinimapTexture(layer, exploration);
+            var reference = creator.CreateMinimapTexture(layer, exploration);
+            try
+            {
+                var native = (Texture2D)texture.NativeObject;
+                var expected = (Texture2D)reference.NativeObject;
+                void Check(int x)
+                {
+                    creator.Reveal(texture, layer, exploration, x, 30);
+                    var full = new MinimapTextureCreator(new UnityTextureFactory()) { ObjectMap = fixture.Map };
+                    full.Reveal(reference, layer, exploration.Copy(), x, 30);
+                    CollectionAssert.AreEqual(expected.GetPixels32(), native.GetPixels32());
+                }
+
+                Check(30);
+                Check(30);
+                var cyan = native.GetPixel(120, 135);
+                fixture.Road.InteractionCount = 0;
+                fixture.Map.SyncPendingChanges();
+                Assert.That(fixture.Map.SyncPendingChanges(), Is.False);
+                Check(30);
+                Assert.That(native.GetPixel(120, 135), Is.Not.EqualTo(cyan));
+                Check(48);
+                fixture.Map.WriteNativeRoadFootprint(1, clear: true, 0);
+                Check(48);
+                fixture.Road.InteractionCount = 1;
+                fixture.Map.SyncPendingChanges();
+                fixture.Map.WriteNativeRoadFootprint(1, clear: false, 0);
+                Check(48);
+            }
+            finally
+            {
+                texture.Destroy();
+                reference.Destroy();
+            }
+        }
+
         [Test]
         public void UnchangedQueriesDoNotCaptureAndSameFrameStateWritesAreImmediatelyVisible()
         {

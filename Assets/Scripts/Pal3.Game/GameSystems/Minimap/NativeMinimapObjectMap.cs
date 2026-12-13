@@ -196,6 +196,23 @@ namespace Pal3.Game.GameSystems.Minimap
             return changed;
         }
 
+        internal long PaintVersion
+        {
+            get; private set;
+        }
+
+        private void StoreSnapshot(int index, ObjectSnapshot next)
+        {
+            // Color and climbable markers can change without a new footprint.
+            ObjectSnapshot previous = _snapshots[index];
+            if (previous.Active != next.Active || previous.Info.Type != next.Info.Type ||
+                previous.Info.LayerIndex != next.Info.LayerIndex || previous.NonBlocking != next.NonBlocking ||
+                previous.InteractionCount != next.InteractionCount ||
+                ((int)next.Info.Type == 15 && !previous.Position.Equals(next.Position)))
+                PaintVersion++;
+            _snapshots[index] = next;
+        }
+
         private bool RefreshAllocation(int i)
         {
             _mutationWriter = i;
@@ -205,7 +222,7 @@ namespace Pal3.Game.GameSystems.Minimap
             bool changed = geometryChanged || previous.Active != next.Active ||
                        previous.InteractionCount != next.InteractionCount ||
                        previous.NonBlocking != next.NonBlocking;
-            _snapshots[i] = next;
+            StoreSnapshot(i, next);
             if (!_initialized)
             {
                 ObjectSnapshot created = _createFromAuthored && _authoredRestore(i) ? CreateSnapshot(i) : next;
@@ -219,7 +236,7 @@ namespace Pal3.Game.GameSystems.Minimap
                     // assignment. Re-sample that completed create state;
                     // later Archive.OnLoad is free to restore any raw byte.
                     ObjectSnapshot initialized = _capture(i);
-                    _snapshots[i] = initialized;
+                    StoreSnapshot(i, initialized);
                     ScnObjectInfo createdInfo = created.Info;
                     createdInfo.IsNonBlocking = initialized.Info.IsNonBlocking;
                     _createdSnapshots[i] = new ObjectSnapshot(createdInfo, created.Active, created.Position,
@@ -569,7 +586,7 @@ namespace Pal3.Game.GameSystems.Minimap
             FillModel(filled, projected);
             WriteFootprint(filled, index, clear: false, projectedInfo);
             _footprints[index] = filled;
-            _snapshots[index] = current;
+            StoreSnapshot(index, current);
             // An explicit special-state fill must not release a still pending
             // Common9 clear phase; both native state machines can coexist.
             if (_placementModes[index] != PlacementMode.CommonSuppressed)
@@ -585,7 +602,7 @@ namespace Pal3.Game.GameSystems.Minimap
             ObjectSnapshot current = _capture(index);
             _mutationWriter = index;
             ApplyCommonFill(index, current, clear, effectiveMapLayer);
-            _snapshots[index] = current;
+            StoreSnapshot(index, current);
             if (!clear && _placementModes[index] != PlacementMode.CommonSuppressed)
                 _placementModes[index] = PlacementMode.CommonOwned;
         }
@@ -603,7 +620,7 @@ namespace Pal3.Game.GameSystems.Minimap
             // Native49 writes at the callback's current pose. Its observer
             // lease and a parallel Common9 clear phase remain independent.
             ApplyCommonFill(index, current, clear, effectiveMapLayer);
-            _snapshots[index] = current;
+            StoreSnapshot(index, current);
             if (!clear && _placementModes[index] != PlacementMode.CommonSuppressed)
                 _placementModes[index] = PlacementMode.CommonOwned;
         }
@@ -632,7 +649,7 @@ namespace Pal3.Game.GameSystems.Minimap
                 SetNativeThreePhaseFloor(index, effectiveMapLayer, stored, 0, footprint.NativeRect.Value);
             }
             _footprints[index] = footprint;
-            _snapshots[index] = current;
+            StoreSnapshot(index, current);
             return true;
         }
 
@@ -664,7 +681,7 @@ namespace Pal3.Game.GameSystems.Minimap
             _footprints[index] = footprint;
             ScnObjectInfo writtenInfo = current.Info;
             writtenInfo.TileMapTriggerRect = nextStoredRect;
-            _snapshots[index] = MakeSnapshot(writtenInfo, current, current.Position, current.Rotation);
+            StoreSnapshot(index, MakeSnapshot(writtenInfo, current, current.Position, current.Rotation));
             // A type54 callback is independent of a still-pending Common9.
             if (_placementModes[index] != PlacementMode.CommonSuppressed)
                 _placementModes[index] = PlacementMode.CommonOwned;
@@ -731,7 +748,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (index < 0 || _poseUpdateDepth[index] == 0)
                 return;
             _poseUpdateDepth[index]--;
-            _snapshots[index] = _capture(index);
+            StoreSnapshot(index, _capture(index));
         }
 
         // This is the modern legacy-checkpoint contract, not an original archive
@@ -762,6 +779,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (checkpoint is not OwnershipCheckpoint saved || !ReferenceEquals(saved, _checkpoint))
                 return;
             _checkpoint = null;
+            PaintVersion++;
             var drift = new HashSet<int>();
             foreach (int objectId in driftObjectIds)
             {
@@ -791,18 +809,21 @@ namespace Pal3.Game.GameSystems.Minimap
                 _placementModes[index] = saved.Modes[index];
                 _poseUpdateDepth[index] = saved.PoseDepth[index];
                 _storedNativeRects[index] = saved.StoredRects[index];
-                _snapshots[index] = _capture(index);
+                StoreSnapshot(index, _capture(index));
             }
         }
 
         private void SetOwner(int layer, int at, int owner)
         {
+            if (_owners[layer][at] != owner)
+                PaintVersion++;
             _owners[layer][at] = owner;
             _checkpoint?.Mutations.Add(new CellMutation(_mutationWriter, layer, at, owner, false));
         }
 
         private void SetDistance(int layer, int at, byte distance)
         {
+            PaintVersion++;
             _distanceOverrides[layer][at] = distance;
             _checkpoint?.Mutations.Add(new CellMutation(_mutationWriter, layer, at, distance, true));
         }
@@ -844,7 +865,7 @@ namespace Pal3.Game.GameSystems.Minimap
             _mutationWriter = index;
             ObjectSnapshot state = _capture(index);
             ApplyCommonFill(index, state, clear: true, effectiveMapLayer);
-            _snapshots[index] = state;
+            StoreSnapshot(index, state);
             _placementModes[index] = PlacementMode.CommonSuppressed;
         }
 
@@ -856,7 +877,7 @@ namespace Pal3.Game.GameSystems.Minimap
             _mutationWriter = index;
             ObjectSnapshot state = _capture(index);
             ApplyCommonFill(index, state, clear: false, effectiveMapLayer);
-            _snapshots[index] = state;
+            StoreSnapshot(index, state);
             _placementModes[index] = PlacementMode.CommonOwned;
         }
 
@@ -929,7 +950,7 @@ namespace Pal3.Game.GameSystems.Minimap
                 _placementModes[index] = PlacementMode.CommonOwned;
             // A flag-only tail assignment changes query pose without allocating
             // ownership at that pose. It also must not undo a prior clear-only.
-            _snapshots[index] = current;
+            StoreSnapshot(index, current);
         }
 
         private ObjectSnapshot CreateSnapshot(int index)
