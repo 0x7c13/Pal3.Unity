@@ -163,6 +163,23 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Events.Last().RandomState, Is.EqualTo(random));
         }
 
+        [TestCase("PAL3", 1)]
+        [TestCase("PAL3A", 1)]
+        [TestCase("PAL3", 9)]
+        [TestCase("PAL3A", 9)]
+        public void NormalShortcutClearsLiveAttackButPreservesConfiguredActions(string variant, int flags)
+        {
+            BattleSession session = Create(variant).Session;
+            session.SetAiProfile("A", flags);
+            Assert.That(session.RequestAiNormal("A"), Is.True);
+            Assert.That(session.GetAiProfile("A"), Is.EqualTo(flags & ~1));
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.EqualTo(flags));
+            Assert.That(session.GetConfiguredAiProfile("B"), Is.EqualTo(session.GetAiProfile("B")));
+
+            session.SetAiProfile("A", flags & ~1);
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.EqualTo(flags & ~1));
+        }
+
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
         public void IdenticalConfirmationIsAcceptedWithoutAnInputOrMutation(string variant)

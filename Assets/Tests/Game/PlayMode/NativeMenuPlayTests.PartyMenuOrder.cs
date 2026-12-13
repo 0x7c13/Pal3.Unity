@@ -122,6 +122,23 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("全部手动（含离队角色）"), "touch");
                 Assert.That(progress.HasPersonalAutomation, Is.False);
                 Assert.That(ButtonFor("自动战斗：关闭"), Is.Not.Null);
+
+                yield return Activate(ButtonFor("自动战斗：关闭"), "pad");
+                menu.ShowNativeFormation((PlayerActorId)2);
+                yield return null;
+                yield return Activate(ButtonFor("战斗：全队自动"), "touch");
+                string ActiveStrategy() => View().Content.GetComponentsInChildren<TextMeshProUGUI>()
+                    .Single(label => label.name == "Active strategy").text;
+
+                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、仙术、特技、物品、优先救援"));
+                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(16));
+                yield return Activate(ButtonFor("个人自动：关"), "pad");
+                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、优先救援"));
+                yield return Activate(ButtonFor("使用物品：关"), "mouse");
+                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、物品、优先救援"));
+                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(57));
+                AssertVisibleControlsFit(View(), "global strategy");
+                Capture(View(), "Formation-GlobalStrategy");
             }
             finally
             {

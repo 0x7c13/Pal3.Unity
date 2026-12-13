@@ -93,13 +93,18 @@ namespace Pal3.Battle
             return _ai.Roles[NativeActorIndex(actor)].Profile.Enabled;
         }
 
-        public int GetAiProfile(string actorId)
+        public int GetAiProfile(string actorId) => ReadAiProfile(actorId, configured: false);
+
+        public int GetConfiguredAiProfile(string actorId) => ReadAiProfile(actorId, configured: true);
+
+        private int ReadAiProfile(string actorId, bool configured)
         {
             InitializeAi();
             if (_ai == null || actorId == null || !_byId.TryGetValue(actorId, out Actor actor))
                 throw new ArgumentException("A captured battle actor is required.", nameof(actorId));
             BattleAiProfile profile = _ai.Roles[NativeActorIndex(actor)].Profile;
-            return (profile.Attack ? 1 : 0) | (profile.Magic ? 2 : 0) | (profile.Skill ? 4 : 0) | (profile.Item ? 8 : 0) |
+            bool attack = configured ? profile.ConfiguredAttack : profile.Attack;
+            return (attack ? 1 : 0) | (profile.Magic ? 2 : 0) | (profile.Skill ? 4 : 0) | (profile.Item ? 8 : 0) |
                 (profile.Negative ? 16 : 0) | (profile.Enabled ? 32 : 0);
         }
 
@@ -109,7 +114,7 @@ namespace Pal3.Battle
             if (flags < 0 || flags > 63)
                 throw new ArgumentOutOfRangeException(nameof(flags));
             int current = GetAiProfile(actorId);
-            if (Status != BattleSessionStatus.Running || current == flags)
+            if (Status != BattleSessionStatus.Running || current == flags && GetConfiguredAiProfile(actorId) == flags)
                 return;
             ApplyAiProfile(_byId[actorId], flags);
             ReleaseManualControlIfInvalid();
@@ -121,7 +126,7 @@ namespace Pal3.Battle
         private void ApplyAiProfile(Actor actor, int flags)
         {
             BattleAiProfile profile = _ai.Roles[NativeActorIndex(actor)].Profile;
-            profile.Attack = (flags & 1) != 0;
+            profile.SetAttackPermission((flags & 1) != 0);
             profile.Magic = (flags & 2) != 0;
             profile.Skill = (flags & 4) != 0;
             profile.Item = (flags & 8) != 0;

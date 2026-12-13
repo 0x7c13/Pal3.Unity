@@ -442,6 +442,63 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator GlobalAutomaticBattleAttacksWithOnlyItemPermissionAndNoItems()
+        {
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = true;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                // F5 followed by F can leave the manual actor with only the item bit.
+                foreach (PlayerActorId actor in Get<GameSystems.Team.TeamManager>().GetActorsInTeam())
+                {
+                    saved.AiProfiles[(int)actor] = 8;
+                }
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var session = manager.Session;
+                Assert.That(session.Inventory, Is.Empty);
+                foreach (var actor in session.Actors.Where(actor => actor.Side == Model.BattleSide.Ally))
+                {
+                    Assert.That(session.GetAiProfile(actor.Id), Is.EqualTo(41));
+                }
+
+                bool AllyActed() => session.Events.Any(e => e.Kind == Model.BattleEventKind.Command &&
+                    e.Source.StartsWith("party:", StringComparison.Ordinal));
+
+                for (int tick = 0; tick < 2000 && !AllyActed() && session.Status == Model.BattleSessionStatus.Running; tick++)
+                {
+                    session.Step();
+                }
+                Assert.That(AllyActed(), Is.True);
+                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: true);
+                Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(saved.AiProfiles));
+                Call(Field(manager, "_overlay"), "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Transport));
+                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
+                Assert.That(session.GetAiProfile("party:0"), Is.EqualTo(8));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator MixedBattleAiSupportsExplicitStopWhileManualCommandsStayAvailable()
         {
 #if !UNITY_EDITOR
@@ -510,6 +567,14 @@ namespace Pal3.Game.Tests
 
                 manager.Progress.Restore(saved);
                 manager.Progress.ApplyAiProfiles(session);
+                Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Transport));
+                Assert.That(session.HasAutomaticAlly, Is.False);
+                Assert.That(session.PendingInputActor, Is.EqualTo(controller));
+                Assert.That(presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items));
+                Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(cleared.AiProfiles));
+
+                manager.Progress.Restore(saved);
+                manager.Progress.ApplyAiProfiles(session);
                 Assert.That(session.HasAutomaticAlly, Is.True);
                 gui.Paint(size);
                 gui.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = point }, size);
@@ -538,6 +603,22 @@ namespace Pal3.Game.Tests
                 Assert.That(after.AiProfiles[2], Is.EqualTo(16), "Temporary global permissions must not leak into the next battle.");
                 Assert.That(after.AiProfiles[3], Is.Zero);
                 Assert.That(after.AiProfiles[4], Is.EqualTo(63));
+
+                // A manual ally can attack before Start stops the other party members.
+                presenter.Back();
+                session.SetAiProfile(controller, 1);
+                session.SetAiProfile("party:0", 33);
+                // A moving target can reject the attack after the shortcut is processed.
+                int nextInput = session.RecordedInputCount;
+                session.RequestAiNormal(controller);
+                Assert.That(session.Inputs[nextInput].Kind, Is.EqualTo(Model.BattleInputKind.AiNormal));
+                Assert.That(session.GetAiProfile(controller), Is.Zero);
+                Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Transport));
+                Assert.That(session.HasAutomaticAlly, Is.False);
+                Assert.That(session.GetAiProfile(controller), Is.Zero);
+                Assert.That(session.GetConfiguredAiProfile(controller), Is.EqualTo(1));
+                manager.SetAutomaticBattle(true);
+                Assert.That(session.GetAiProfile(controller), Is.EqualTo(33));
             }
             finally
             {

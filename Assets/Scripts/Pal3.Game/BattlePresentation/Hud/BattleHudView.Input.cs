@@ -418,8 +418,9 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal string SwordTriggerLabel => _navigationInput && _inputEnabled && _hintGamepad is { added: true, enabled: true }
-            ? _hintGamepad.leftTrigger.shortDisplayName ?? "LT" : null;
+        internal bool ShowGamepadHints => _navigationInput && _inputEnabled && _hintGamepad is { added: true, enabled: true };
+
+        internal string SwordTriggerLabel => ShowGamepadHints ? _hintGamepad.leftTrigger.shortDisplayName ?? "LT" : null;
 
         internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&
             _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled);

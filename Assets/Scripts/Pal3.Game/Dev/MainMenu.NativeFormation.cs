@@ -441,9 +441,31 @@ namespace Pal3.Game.Dev
 
             int flags = progress.GetAiProfile(actor);
             bool automatic = (flags & 32) != 0;
-            string hint = _gameSettings.IsAutomaticCombatEnabled ? "全队自动已开启。可在游戏设置中切回按角色行动。" :
-                automatic ? "关闭普通攻击也会关闭该角色的自动战斗。" : "开启个人自动后，可选择允许使用的行动。";
-            view.Text("Strategy hint", hint, new Rect(158, 163, 484, 26), 15, NativeLight).alignment = TextAlignmentOptions.Center;
+            if (_gameSettings.IsAutomaticCombatEnabled)
+            {
+                int effective = BattleManager.GlobalAutomaticProfile(flags);
+                var actions = new List<string> { "普攻" };
+                if ((effective & 2) != 0)
+                    actions.Add("仙术");
+                if ((effective & 4) != 0)
+                    actions.Add("特技");
+                if ((effective & 8) != 0)
+                    actions.Add("物品");
+                if ((effective & 16) != 0)
+                    actions.Add("优先救援");
+                view.Text("Active strategy", "全队自动允许 " + string.Join("、", actions),
+                    new Rect(158, 157, 484, 24), 16, NativeLight).alignment = TextAlignmentOptions.Center;
+            }
+
+            string hint = "开启个人自动后，可调整允许使用的行动。";
+            if (automatic)
+            {
+                hint = _gameSettings.IsAutomaticCombatEnabled
+                    ? "关闭普攻会取消个人自动，全队自动将允许所有行动（含物品）。"
+                    : "关闭普攻会同时关闭个人自动、仙术、特技和物品。";
+            }
+            view.Text("Strategy hint", hint, new Rect(158, 385, 484, 26), 15, NativeLight).alignment = TextAlignmentOptions.Center;
+            view.Text("Personal strategy", "个人设置", new Rect(158, 182, 484, 24), 15, NativeLight).alignment = TextAlignmentOptions.Center;
 
             Button preferred = null;
             void Option(string name, int bit, int column, int row)

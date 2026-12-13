@@ -29,9 +29,21 @@ namespace Pal3.Battle
     {
         public bool Attack, Magic, Skill, Item, Negative, Enabled;
 
+        // Native F and repeat can temporarily use, then clear, the live Attack bit.
+        internal bool ConfiguredAttack
+        {
+            get; private set;
+        }
+
+        internal void SetAttackPermission(bool enabled)
+        {
+            ConfiguredAttack = Attack = enabled;
+        }
+
         public void SetEnabled(bool enabled)
         {
-            Attack = Magic = Skill = Item = Enabled = enabled;
+            SetAttackPermission(enabled);
+            Magic = Skill = Item = Enabled = enabled;
         }
     }
 
