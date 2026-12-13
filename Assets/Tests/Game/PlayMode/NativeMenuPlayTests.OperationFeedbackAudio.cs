@@ -755,7 +755,7 @@ namespace Pal3.Game.Tests
             using var sounds = new OperationFeedbackSoundProbe();
             try
             {
-                inventory.RestoreInventory(100000, new Dictionary<int, int>());
+                inventory.RestoreInventory(itemInfo.Price * 2, new Dictionary<int, int>());
                 Pal3.Instance.Execute(new UIShowDealerMenuCommand(propShop.Path));
                 yield return null;
                 yield return null;
@@ -768,10 +768,18 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor(itemInfo.Name), "touch");
                 Assert.That(sounds.Commands, Is.Empty);
 
+                // Only funds cap this order at two. Reaching two still plays a normal step.
+                Button increase = ButtonFor("增加 1");
+                yield return Activate(increase, "touch");
+                sounds.ExpectOnce("wa005");
+                Assert.That(increase.interactable, Is.False);
+                yield return Activate(ButtonFor("减少 1"), "mouse");
+                sounds.ExpectOnce("wa005");
+
                 // Successful single purchase dispatches exactly one wa001 and no wa006.
                 yield return Activate(ButtonFor("确认购买"), "touch");
                 Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(1));
-                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(100000 - itemInfo.Price));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(itemInfo.Price));
                 CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
                 Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
 
@@ -822,6 +830,11 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("购买"), "touch");
                 sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(equipInfo.Name), "touch");
+                Button emptyCheckout = View().Content.GetComponentsInChildren<Button>()
+                    .Single(button => button.name.StartsWith("结算待购", StringComparison.Ordinal));
+                Assert.That(emptyCheckout.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)emptyCheckout.transform, "touch");
+                sounds.ExpectOnce("wa004");
                 yield return Activate(ButtonFor("加入待购"), "touch");
                 sounds.ExpectOnce("wa001");
                 Button checkoutBtn = View().Selectables.OfType<Button>()
@@ -837,6 +850,11 @@ namespace Pal3.Game.Tests
                 yield return Activate(discount, "touch");
                 sounds.ExpectOnce("wa001");
                 Assert.That(inventory.GetQuantity(equipId), Is.Zero);
+                Button unavailable = View().Content.GetComponentsInChildren<Button>()
+                    .Single(button => button.name.StartsWith("按原价购买", StringComparison.Ordinal));
+                Assert.That(unavailable.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)unavailable.transform, "mouse");
+                sounds.ExpectOnce("wa004");
 
                 inventory.RestoreInventory(100000, new Dictionary<int, int>());
                 yield return Activate(ButtonFor("返回选购"), "touch");

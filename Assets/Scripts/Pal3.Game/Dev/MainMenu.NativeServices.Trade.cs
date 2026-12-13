@@ -24,6 +24,7 @@ namespace Pal3.Game.Dev
             internal int UnitPrice;
             internal int Owned;
             internal int MaxQuantity;
+            internal bool LimitedByMoney;
             internal int CartQuantity;
             internal bool UsesCart;
         }
@@ -635,6 +636,8 @@ namespace Pal3.Game.Dev
                     NativeRawBtnPrefix, NativeInk, 14);
                 increase = NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
                     () => StepQuantity(1), NativeSubBtnPrefix);
+                BindNativeDisabledSound(decrease);
+                BindNativeDisabledSound(increase);
 
                 most = NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 64, 28),
                     NativeClick(() => model.SetQuantity(maximum), NativeSfxQuantity), NativeRawBtnPrefix, NativeInk, 14,
@@ -665,7 +668,9 @@ namespace Pal3.Game.Dev
                 void StepQuantity(int step)
                 {
                     int next = Math.Clamp(qty + step, 1, maximum);
-                    PlayNativeUiFeedbackSfx(NativeSfxQuantity);
+                    // Original shops signal the inventory limit. Funds were checked at checkout.
+                    bool atInventoryLimit = next == maximum && !selected.LimitedByMoney;
+                    PlayNativeUiFeedbackSfx(atInventoryLimit ? NativeSfxError : NativeSfxQuantity);
                     bool limitsChanged = qty == 1 || qty == maximum || next == 1 || next == maximum;
                     model.Quantity = qty = next;
                     model.QuantityStepped?.Invoke(qty);
@@ -697,9 +702,13 @@ namespace Pal3.Game.Dev
 #if PAL3
                     bool hasCart = model.CartItemCount > 0;
                     string dickerArt = hasCart ? @"ui\assistant\Communal\bDicker" : @"ui\assistant\Communal\UnDicker.tga";
-                    NativeButton($"结算待购（{model.CartItemCount}件 · {model.CartSubtotal}文）",
+                    Button checkout = NativeButton($"结算待购（{model.CartItemCount}件 · {model.CartSubtotal}文）",
                         new Rect(panel.x + 230, panel.y + 86, 94, 28),
                         NativeClick(model.OpenCheckout), dickerArt, enabled: hasCart);
+                    if (!hasCart)
+                    {
+                        BindNativeDisabledSound(checkout);
+                    }
 #endif
                 }
                 else
@@ -819,7 +828,13 @@ namespace Pal3.Game.Dev
                 Button dkBtn = NativeButton($"{fold} 折 · {amount} 文",
                     new Rect(bx, by, 84, 50), NativeClick(() => model.MakeOffer(fold)), art, enabled: canOffer);
                 if (canOffer)
+                {
                     preferred ??= dkBtn;
+                }
+                else
+                {
+                    BindNativeDisabledSound(dkBtn);
+                }
 
                 _nativeView.Text($"DK price {fold}", $"{amount:N0} 文",
                     new Rect(bx - 6, by + 51, 96, 22), 14,
@@ -830,6 +845,11 @@ namespace Pal3.Game.Dev
                 new Rect(bargainPanel.x + 24, bargainPanel.y + 272, 310, 34),
                 model.BuyFullPrice, model.CanPayFullPrice ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                 model.CanPayFullPrice ? NativeInk : NativeInkMuted, 16, enabled: model.CanPayFullPrice);
+            if (!model.CanPayFullPrice)
+            {
+                BindNativeDisabledSound(fullPriceBtn);
+            }
+
             preferred ??= fullPriceBtn;
 
             NativeArtLabelButton("清空待购", new Rect(bargainPanel.x + 24, bargainPanel.y + 316, 148, 32),

@@ -140,14 +140,12 @@ namespace Pal3.Game.GameSystems.Trading
 #if PAL3
                     bool usesCart = purchase && shop.AllowsBargaining && shop.SellsEquipment(id);
                     int cartQty = usesCart ? order.GetValueOrDefault(id) : 0;
-                    int maximum = usesCart
-                        ? _inventory.GetShopPurchaseCapacity(id)
-                        : ComputeSingleMax(id, purchase, unitPrice, money, owned);
 #elif PAL3A
                     bool usesCart = false;
                     int cartQty = 0;
-                    int maximum = ComputeSingleMax(id, purchase, unitPrice, money, owned);
 #endif
+                    int capacity = purchase ? _inventory.GetShopPurchaseCapacity(id) : owned;
+                    int maximum = usesCart ? capacity : ComputeSingleMax(purchase, unitPrice, money, capacity);
                     offers.Add(new MainMenu.NativeTradeOffer
                     {
                         ItemId = id,
@@ -156,6 +154,7 @@ namespace Pal3.Game.GameSystems.Trading
                         UnitPrice = unitPrice,
                         Owned = owned,
                         MaxQuantity = maximum,
+                        LimitedByMoney = maximum < capacity,
                         CartQuantity = cartQty,
                         UsesCart = usesCart,
                     });
@@ -239,7 +238,8 @@ namespace Pal3.Game.GameSystems.Trading
                         }
 
                         int currentMoney = _inventory.GetTotalMoney();
-                        int maxAllowed = ComputeSingleMax(id, purchase, unitPrice.Value, currentMoney, _inventory.GetQuantity(id));
+                        int capacity = purchase ? _inventory.GetShopPurchaseCapacity(id) : _inventory.GetQuantity(id);
+                        int maxAllowed = ComputeSingleMax(purchase, unitPrice.Value, currentMoney, capacity);
                         int clampedQty = Math.Clamp(qty, 1, Math.Max(1, maxAllowed));
                         if (maxAllowed <= 0 || !_inventory.TryTrade(id, clampedQty, unitPrice.Value, purchase))
                         {
@@ -270,11 +270,9 @@ namespace Pal3.Game.GameSystems.Trading
                 });
             }
 
-            int ComputeSingleMax(int id, bool purchase, int price, int money, int owned)
+            int ComputeSingleMax(bool purchase, int price, int money, int capacity)
             {
-                int maximum = purchase
-                    ? Math.Min(money / price, _inventory.GetShopPurchaseCapacity(id))
-                    : owned;
+                int maximum = purchase ? Math.Min(money / price, capacity) : capacity;
                 if (!purchase && price > 0)
                     maximum = Math.Min(maximum, (int.MaxValue - money) / price);
                 return Math.Max(0, maximum);

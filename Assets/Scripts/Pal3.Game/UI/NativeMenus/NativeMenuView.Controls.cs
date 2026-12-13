@@ -1019,13 +1019,21 @@ namespace Pal3.Game.UI.NativeMenus
 
     // Unity skips Button.onClick for non-interactable buttons. Keep those controls
     // out of navigation and only report an actual pointer click.
-    internal sealed class NativeDisabledButtonClick : MonoBehaviour, IPointerClickHandler
+    internal sealed class NativeDisabledButtonClick : MonoBehaviour, IPointerUpHandler, IPointerClickHandler
     {
         internal Action Clicked;
+        private bool _disabledOnRelease;
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            // Button.onClick can disable the arrow before our click handler runs.
+            // Snapshot its state on release to avoid playing both sounds for one step.
+            _disabledOnRelease = TryGetComponent(out Button button) && !button.interactable;
+        }
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (eventData.button == PointerEventData.InputButton.Left && isActiveAndEnabled &&
+            if (_disabledOnRelease && eventData.button == PointerEventData.InputButton.Left && isActiveAndEnabled &&
                 TryGetComponent(out Button button) && button.enabled && !button.interactable)
             {
                 Clicked?.Invoke();

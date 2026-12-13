@@ -408,6 +408,7 @@ namespace Pal3.Game.Tests
             yield return InheritanceKey(Key.Space);
             Assert.That(View().Title, Is.EqualTo("继承通关进度"));
             yield return ReadyInheritanceChoice();
+            yield return WaitForSaveRows();
             Transform files = View().Content;
             try
             {
