@@ -180,6 +180,27 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.GetConfiguredAiProfile("A"), Is.EqualTo(flags & ~1));
         }
 
+        [Test]
+        public void SideResetClearsConfiguredAttackAfterShortcut(
+            [Values("PAL3", "PAL3A")] string variant, [Values(false, true)] bool repeat)
+        {
+            var fixture = Create(variant);
+            BattleSession session = fixture.Session;
+            session.SetAiProfile("A", 1);
+            Assert.That(repeat ? session.RequestAiRepeat("A") : session.RequestAiNormal("A"), Is.True);
+            Assert.That(session.GetAiProfile("A"), Is.Zero);
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.EqualTo(1));
+
+            int count = session.RecordedInputCount;
+            session.SetAutomatic(BattleSide.Ally, false);
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.Zero);
+            Assert.That(session.RecordedInputCount, Is.EqualTo(count + 1));
+            session.SetAutomatic(BattleSide.Ally, false);
+            Assert.That(session.RecordedInputCount, Is.EqualTo(count + 1));
+            BattleSession replay = BattleReplay.Recreate(fixture.Setup, fixture.Catalog, session);
+            Assert.That(replay.GetConfiguredAiProfile("A"), Is.Zero);
+        }
+
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
         public void IdenticalConfirmationIsAcceptedWithoutAnInputOrMutation(string variant)

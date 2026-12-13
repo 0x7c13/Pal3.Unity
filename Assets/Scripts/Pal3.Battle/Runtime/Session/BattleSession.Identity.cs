@@ -21,8 +21,8 @@ namespace Pal3.Battle
             return Enumerable.Range(first, count).All(index =>
             {
                 BattleAiProfile profile = _ai.Roles[index].Profile;
-                return profile.Enabled == enabled && profile.Attack == enabled && profile.Magic == enabled &&
-                    profile.Skill == enabled && profile.Item == enabled;
+                return profile.Enabled == enabled && profile.Attack == enabled && profile.ConfiguredAttack == enabled &&
+                    profile.Magic == enabled && profile.Skill == enabled && profile.Item == enabled;
             });
         }
 
