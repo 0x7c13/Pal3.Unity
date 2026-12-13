@@ -366,6 +366,13 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3
+        // Q12 script 1502 places the companions before the cave and world
+        // map arrival animations run. Script 1003 assumes they are still there.
+        internal bool IsGuchengAltarCompanion(int actorId) =>
+            actorId is (int)PlayerActorId.LongKui or (int)PlayerActorId.ZiXuan &&
+            GetSceneInfo().Is("q12", "q12") && GetActor(actorId) is { IsActive: true } &&
+            ServiceLocator.Instance.Get<Script.IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId) == 110600;
+
         // Q06 entry script 1501 places Long Kui at the well and assigns
         // dialogue 1253 only while the side quest needs her in the scene.
         internal bool IsLongKuiAtDeyangWell(int actorId) =>

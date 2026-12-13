@@ -579,8 +579,9 @@ namespace Pal3.Game.GamePlay
             string actionBeforeInteraction = actionController?.GetCurrentAction();
             bool restoreLoopingAction = actionController?.CurrentActionLoopCount == -1;
 
+            bool canTurn = targetActor.TurnsForInteraction;
             // Pause current path follow movement of the interacting actor
-            bool pausedMovement = targetActor.NoTurn == 0 && actorController != null &&
+            bool pausedMovement = canTurn && actorController != null &&
                 movementController != null &&
                 actorController.GetCurrentBehaviour() == ActorBehaviourType.PathFollow;
             if (pausedMovement)
@@ -595,7 +596,7 @@ namespace Pal3.Game.GamePlay
 
             // Only let target actor look at player actor when NoTurn is set to false
             // and the current behaviour is not Hold.
-            if (targetActor.NoTurn == 0 && behaviourBeforeInteraction != ActorBehaviourType.Hold)
+            if (canTurn && behaviourBeforeInteraction != ActorBehaviourType.Hold)
             {
                 actionController?.PerformAction(targetActor.GetIdleAction());
                 Pal3.Instance.Execute(new ActorLookAtActorCommand(targetActor.Id, _playerActor.Id));
@@ -603,7 +604,7 @@ namespace Pal3.Game.GamePlay
             }
 
             // Resume animation of the target actor if it is set to hold and loop action is set to 0
-            if (targetActor.NoTurn == 0 && behaviourBeforeInteraction == ActorBehaviourType.Hold &&
+            if (canTurn && behaviourBeforeInteraction == ActorBehaviourType.Hold &&
                 targetActor.Info.LoopAction == 0)
             {
                 // PerformAction internally checks if the target actor is already performing the action

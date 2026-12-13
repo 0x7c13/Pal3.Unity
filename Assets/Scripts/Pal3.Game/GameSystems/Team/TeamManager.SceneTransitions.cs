@@ -72,8 +72,8 @@ namespace Pal3.Game.GameSystems.Team
             {
 #if PAL3
                 // The arrival animation runs after the destination entry script.
-                // Do not move her back to the gate and hide her on arrival.
-                if (open && scene.IsLongKuiAtDeyangWell((int)id))
+                // Preserve companions already placed for a scene event.
+                if (open && (scene.IsLongKuiAtDeyangWell((int)id) || scene.IsGuchengAltarCompanion((int)id)))
                     continue;
 #endif
                 var entity = scene.GetActorGameEntity((int)id);

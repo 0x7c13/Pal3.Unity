@@ -87,6 +87,93 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator GuchengAltarKeepsBothCompanionsWhenCheckpointHidThem()
+        {
+            yield return BootAndEnter();
+            var team = Get<GameSystems.Team.TeamManager>();
+            team.AddActor(Core.Contract.Enums.PlayerActorId.LongKui);
+            team.AddActor(Core.Contract.Enums.PlayerActorId.ZiXuan);
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 110600);
+            SceneStorageLoad("q12", "n06");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(120), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "leaving the town elder's house");
+            AssertAltar();
+
+            // Returning via the cave runs TeamOpenOnSceneChange after Q12's entry script.
+            SceneStorageLoad("m19", "3");
+            Assert.That(scripts.AddScript(2044), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "returning via Lingshan");
+            AssertAltar();
+
+            var saves = Get<SaveManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            snapshot.Actors[2] = new SavedSceneActor { Active = false };
+            snapshot.Actors[3] = new SavedSceneActor { Active = false };
+            bool restored = false;
+            Call(saves, "RestoreWithRecovery", snapshot, (System.Action)(() => { }),
+                (System.Action)(() => restored = true), (System.Func<GameSaveSnapshot>)null, false);
+            yield return Wait(() => !saves.IsRestoring, "altar checkpoint");
+            Assert.That(restored, Is.True);
+            AssertAltar();
+
+            void AssertAltar()
+            {
+                var scene = Get<SceneManager>().GetCurrentScene();
+                Assert.That(scene.GetSceneInfo().Is("q12", "q12"), Is.True);
+                foreach (var (id, tile) in new[] { (2, new Vector2Int(239, 254)), (3, new Vector2Int(238, 243)) })
+                {
+                    var entity = scene.GetActorGameEntity(id);
+                    Assert.That(entity.GetComponent<ActorController>().IsActive, Is.True, $"actor {id}");
+                    Assert.That(entity.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(tile));
+                    Assert.That(((Transform)entity.Transform.NativeObject).GetComponentsInChildren<Renderer>().Any(r => r.enabled), Is.True);
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator AnimalSoundInteractionsKeepFacingAndWalkingAnimation()
+        {
+            yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 110600);
+            foreach (var (city, ids) in new[] { ("q11", new[] { 25, 26 }), ("q03", new[] { 38, 39 }) })
+            {
+                var scene = SceneStorageLoad(city, city);
+                yield return null;
+                foreach (int id in ids)
+                {
+                    var animal = scene.GetActorGameEntity(id);
+                    var action = animal.GetComponent<ActorActionController>();
+                    var rotation = animal.Transform.Rotation;
+                    string previous = action.GetCurrentAction();
+                    scene.GetActorGameEntity(0).Transform.Position = animal.Transform.Position + Vector3.left * 1.8f;
+                    if (id == 26)
+                    {
+                        var movement = animal.GetComponent<ActorMovementController>();
+                        Assert.That(movement.WaitForPointerTalk(animal.Transform.Position + Vector3.left * 6f), Is.True);
+                        Assert.That(Quaternion.Angle(animal.Transform.Rotation, rotation), Is.LessThan(.1f));
+                        movement.ResumeAfterPointerTalk();
+                        Assert.That(action.GetCurrentAction(), Is.EqualTo(previous));
+                    }
+
+                    var interaction = (IEnumerator)Call(Get<PlayerGamePlayManager>(), "InteractWithActorAsync", id, animal);
+                    try
+                    {
+                        Assert.That(interaction.MoveNext(), Is.True);
+                        Assert.That(Quaternion.Angle(animal.Transform.Rotation, rotation), Is.LessThan(.1f), $"{city} actor {id}");
+                        Assert.That(action.GetCurrentAction(), Is.EqualTo(previous));
+                        yield return interaction.Current;
+                        Assert.That(interaction.MoveNext(), Is.False);
+                    }
+                    finally
+                    {
+                        (interaction as System.IDisposable)?.Dispose();
+                    }
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator DeyangArrivalPreservesLongKuiAtTheWellAndRepairsHiddenSave()
         {
             yield return BootAndEnter();

@@ -185,6 +185,9 @@ namespace Pal3.Game.GameSystems.Battle
             _overworld = null;
             _context = null;
             Session = null;
+#if PAL3
+            CancelQueuedRepeat();
+#endif
             _results = null;
             _finishedRaised = false;
             _gameOverConfirmed = false;
@@ -225,6 +228,9 @@ namespace Pal3.Game.GameSystems.Battle
 
             if (_settings.IsAutomaticCombatEnabled)
             {
+#if PAL3
+                CancelQueuedRepeat();
+#endif
                 ApplyAutomaticBattle(Session, true);
             }
             else
@@ -234,6 +240,55 @@ namespace Pal3.Game.GameSystems.Battle
                 Session.SetAiAutoOnly(false);
             }
         }
+
+#if PAL3
+        private bool _repeatOnReady;
+        private string _repeatActor;
+
+        internal void CancelQueuedRepeat()
+        {
+            _repeatOnReady = false;
+            _repeatActor = null;
+        }
+
+        // Native R arms one repeat for the next manual turn, not a command
+        // for each ally. The session records only the actual submission.
+        internal bool QueueRepeatWhileCharging()
+        {
+            if (!CanAcceptInput || Session.Status != BattleModel.BattleSessionStatus.Running ||
+                Session.IsModalPresentation || Session.IsCoAttackPresentationBlockingInput ||
+                Session.PendingInputActor != null || Session.AreActiveAlliesAutomatic)
+            {
+                return false;
+            }
+
+            _repeatOnReady = true;
+            return true;
+        }
+
+        private void SubmitQueuedRepeat()
+        {
+            if (!_repeatOnReady)
+                return;
+
+            if (Session.Status != BattleModel.BattleSessionStatus.Running || Session.AreActiveAlliesAutomatic ||
+                Session.ActiveFormationController != null || _repeatActor != null && !Session.IsInputPending(_repeatActor))
+            {
+                CancelQueuedRepeat();
+                return;
+            }
+
+            // A hit can interrupt the first ready frame. Keep that ally's
+            // request only while they still own the turn.
+            _repeatActor ??= Session.WaitingActor;
+            if (Session.IsCoAttackPresentationBlockingInput || !Session.CanRequestAiRepeat(_repeatActor))
+                return;
+
+            string actor = _repeatActor;
+            CancelQueuedRepeat();
+            Session.RequestAiRepeat(actor);
+        }
+#endif
 
         internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
@@ -388,6 +443,9 @@ namespace Pal3.Game.GameSystems.Battle
                 else
                 {
                     Session.Advance(Math.Min(deltaTime, 0.25));
+#if PAL3
+                    SubmitQueuedRepeat();
+#endif
                     _view.PresentBattle(Session, _animations);
                     if (Session.Status == BattleModel.BattleSessionStatus.Running)
                         return;

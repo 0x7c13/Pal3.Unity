@@ -37,7 +37,7 @@ namespace Pal3.Game.Actor.Controllers
             _patrolRotation = Transform.Rotation;
             _actionController.PerformAction(_actor.GetIdleAction());
             player.y = Transform.Position.y;
-            if (player != Transform.Position)
+            if (_actor.TurnsForInteraction && player != Transform.Position)
                 Transform.LookAt(player);
             return true;
         }

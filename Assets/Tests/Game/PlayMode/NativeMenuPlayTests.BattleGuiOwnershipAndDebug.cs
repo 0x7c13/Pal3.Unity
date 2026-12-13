@@ -441,6 +441,91 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if PAL3 && UNITY_EDITOR
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitRunsOnceForTheNextManualAlly()
+        {
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                saved.AiProfiles.Clear();
+                saved.AiProfiles[0] = 47;
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                var session = manager.Session;
+                Call(overlay, "LateUpdate");
+                using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
+                Vector2 size = new(Screen.width, Screen.height);
+                gui.Paint(size);
+                Assert.That(session.WaitingActor, Is.Null);
+                Assert.That(session.HasAutomaticAlly, Is.True);
+                Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.R }, size);
+                gui.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.R }, size);
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                string NextController()
+                {
+                    for (int i = 0; i < 5000 && session.WaitingActor == null && session.Status == Model.BattleSessionStatus.Running; i++)
+                    {
+                        session.Step();
+                    }
+                    Assert.That(session.WaitingActor, Is.Not.Null.And.Not.EqualTo("party:0"));
+                    return session.WaitingActor;
+                }
+
+                string first = NextController();
+                // An enemy hit can start in the same tick that gives control to this ally.
+                object hurt = ((IDictionary)Field(session, "_byId"))[first];
+                Call(session, "PushBodyBlock", hurt, false);
+                hurt.GetType().GetField("HurtUntil").SetValue(hurt, checked((int)session.SimulationTick + 8));
+                Assert.That(session.CanRequestAiRepeat(first), Is.False);
+                manager.Update(0f);
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                for (int tick = 0; tick < 100 && !session.CanRequestAiRepeat(first); tick++)
+                {
+                    session.Step();
+                }
+                Assert.That(session.CanRequestAiRepeat(first), Is.True);
+                manager.Update(0f);
+                Assert.That(session.Inputs.Single(i => i.Kind == Model.BattleInputKind.AiRepeat).Actor, Is.EqualTo(first));
+                Assert.That(session.WaitingActor, Is.Null);
+                for (int press = 0; press < 2; press++)
+                {
+                    Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                }
+                string second = NextController();
+                manager.Update(0f);
+                Assert.That(session.Inputs.Where(i => i.Kind == Model.BattleInputKind.AiRepeat).Select(i => i.Actor),
+                    Is.EqualTo(new[] { first, second }));
+                string third = NextController();
+                manager.Update(0f);
+                Assert.That(session.WaitingActor, Is.EqualTo(third));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GlobalAutomaticBattleAttacksWithOnlyItemPermissionAndNoItems()
         {

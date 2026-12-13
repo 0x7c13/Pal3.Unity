@@ -106,10 +106,28 @@ namespace Pal3.Game.Scene
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
+        internal bool HasPenglaiUndergroundWall
+        {
+            get; set;
+        }
+
         internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
-            Func<Vector3, bool> hasGround = null, bool stopAtRockTriggers = false)
+            Func<Vector3, bool> hasGround = null, bool playerControlled = false)
         {
             destination = end;
+            if (HasPenglaiUndergroundWall && layer == 0 && playerControlled)
+            {
+                // The north edge of row 211 coincides with the wall mesh.
+                // Keep one tile of clearance, but let old saves walk back out.
+                static bool InWallMargin(Vector2Int tile) => tile is { x: >= 41 and <= 146, y: 211 };
+
+                if (InWallMargin(GetTilePosition(end, layer)) &&
+                    (end.z <= start.z || !InWallMargin(GetTilePosition(start, layer))))
+                {
+                    return false;
+                }
+            }
+
             if (_playerBarriers.Count == 0)
                 return true;
 
@@ -149,7 +167,7 @@ namespace Pal3.Game.Scene
             }
 
             var cells = obstacles.Cells;
-            var triggers = stopAtRockTriggers && obstacles.RockTriggers.Count > 0 ? obstacles.RockTriggers : null;
+            var triggers = playerControlled && obstacles.RockTriggers.Count > 0 ? obstacles.RockTriggers : null;
             if (cells.Count == 0 && triggers == null)
                 return true;
 

@@ -26,6 +26,9 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
         private bool _applicationPaused;
+#if PAL3
+        private bool _repeatKeyDown;
+#endif
         private BattleData _data;
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
@@ -217,6 +220,10 @@ namespace Pal3.Game.GameSystems.Battle
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
+#if PAL3
+            if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.QueueRepeatWhileCharging())
+                return;
+#endif
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
             _hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad);
         }
@@ -537,6 +544,9 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.SuspendVitalDisplay();
             if (!focused)
             {
+#if PAL3
+                _repeatKeyDown = false;
+#endif
                 _automaticToggleFinger = null;
                 ReleaseAutomaticToggleHotControl();
                 SuspendGamepad();
@@ -623,6 +633,10 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnGUI()
         {
             FlushPendingAutomaticToggleHotControl();
+#if PAL3
+            if (Event.current.rawType == EventType.KeyUp && Event.current.keyCode == KeyCode.R)
+                _repeatKeyDown = false;
+#endif
 
             var battle = _manager?.Session;
             if (battle == null || !_manager.CanPresent || _view == null)
@@ -701,6 +715,18 @@ namespace Pal3.Game.GameSystems.Battle
                 bool clicked = allowUserInput && !HasForeignGuiHotControl && _hud.AcceptGuiPointer &&
                     input.type == EventType.MouseDown && rect.Contains(input.mousePosition);
                 bool key = allowUserInput && !HasForeignGuiHotControl && BattleHudView.CanReadBattleKey(input);
+#if PAL3
+                if (key && input.keyCode == KeyCode.R)
+                {
+                    // One key edge, even if the first event skips a presentation.
+                    if (_repeatKeyDown)
+                    {
+                        input.Use();
+                        key = false;
+                    }
+                    _repeatKeyDown = true;
+                }
+#endif
                 // Ordinary cancellation belongs to the manual actor in a mixed party.
                 bool cancel = key && input.keyCode == KeyCode.Escape ||
                     guiPointer && input.type == EventType.MouseDown && input.button == 1;
@@ -735,6 +761,16 @@ namespace Pal3.Game.GameSystems.Battle
                     battle.SkipCoAttackPresentation();
                     input.Use();
                 }
+#if PAL3
+                else if (key && input.keyCode == KeyCode.R && _manager.QueueRepeatWhileCharging())
+                {
+                    input.Use();
+                }
+                else if (key && input.keyCode == KeyCode.F)
+                {
+                    _manager.CancelQueuedRepeat();
+                }
+#endif
 
                 void DrawHud()
                 {

@@ -755,7 +755,7 @@ namespace Pal3.Game.Actor.Controllers
             {
                 if (!_tilemap.TryResolvePlayerStep(_currentLayerIndex, currentPosition, newPosition, out var destination,
                         _hasIntermediateGround ??= HasIntermediateGround,
-                        stopAtRockTriggers: !_teamMovement && !HasScriptedMovement && navigationCheck == null))
+                        playerControlled: !_teamMovement && !HasScriptedMovement && navigationCheck == null))
                     return MovementResult.Blocked;
                 newPosition = destination;
                 goalXZPosition = new Vector2(newPosition.x, newPosition.z);
