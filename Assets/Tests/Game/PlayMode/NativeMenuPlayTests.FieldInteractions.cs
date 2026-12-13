@@ -136,7 +136,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             Get<IUserVariableStore<ushort, int>>().Set(32768, 110600);
-            foreach (var (city, ids) in new[] { ("q11", new[] { 25, 26 }), ("q03", new[] { 38, 39 }) })
+            foreach (var (city, ids) in new[] { ("q11", new[] { 25, 26 }), ("q03", new[] { 38, 39 }), ("q07", new[] { 29 }) })
             {
                 var scene = SceneStorageLoad(city, city);
                 yield return null;

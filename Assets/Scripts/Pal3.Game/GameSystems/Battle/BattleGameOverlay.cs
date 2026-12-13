@@ -173,6 +173,9 @@ namespace Pal3.Game.GameSystems.Battle
             Touch.onFingerUp += OnFingerUp;
             _hud.PointerTookControl += SuspendGamepad;
             _hud.KeyboardTookControl += SuspendGamepad;
+#if PAL3
+            _hud.ManualCommandSelected += manager.CancelQueuedRepeat;
+#endif
             _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad,
                 canSelectSword: _hud.CanSelectSword);
         }
@@ -581,6 +584,10 @@ namespace Pal3.Game.GameSystems.Battle
             }
             _hud.PointerTookControl -= SuspendGamepad;
             _hud.KeyboardTookControl -= SuspendGamepad;
+#if PAL3
+            if (_manager != null)
+                _hud.ManualCommandSelected -= _manager.CancelQueuedRepeat;
+#endif
             _gamepad?.Dispose();
             _gamepad = null;
             _hud.Release();

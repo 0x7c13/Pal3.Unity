@@ -355,6 +355,10 @@ namespace Pal3.BattleEditor
 
         public event Action KeyboardTookControl;
 
+#if PAL3
+        internal event Action ManualCommandSelected;
+#endif
+
         private bool _navigationInput;
         private Gamepad _hintGamepad;
         private bool _commandSelectedByButton;
@@ -483,7 +487,8 @@ namespace Pal3.BattleEditor
             BattleHudPage before = _presenter.Page;
             // A fresh direction is dispatched before Confirm, even in the same
             // event. Reapplying a held direction would undo a button selection.
-            bool accepted = intent.HasValue && Dispatch(intent.Value);
+            bool freshInput = !input.IsRepeat && !input.IsPartialDpadRelease && input.Kind != BattleEditorGamepadIntentKind.Point;
+            bool accepted = intent.HasValue && Dispatch(intent.Value, freshInput);
             _commandSelectedByButton = accepted && before == BattleHudPage.Commands && _gamepadPointingDirection.HasValue &&
                 intent?.Kind is BattleHudIntentKind.SelectSword or BattleHudIntentKind.CyclePrevious or
                 BattleHudIntentKind.CycleNext or BattleHudIntentKind.Primary;
@@ -499,7 +504,7 @@ namespace Pal3.BattleEditor
                 _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: direction));
         }
 
-        private bool Dispatch(BattleHudIntent intent)
+        private bool Dispatch(BattleHudIntent intent, bool freshInput = true)
         {
             if (!_inputEnabled)
                 return false;
@@ -515,6 +520,17 @@ namespace Pal3.BattleEditor
             string focused = _presenter.FocusedId;
             int category = _presenter.Category;
             bool accepted = _presenter.Handle(intent);
+#if PAL3
+            // A fresh choice takes priority over a repeat delayed by a hit.
+            // Hover and held-stick navigation must not clear it.
+            if (accepted && freshInput && page == BattleHudPage.Commands &&
+                (intent.Kind is BattleHudIntentKind.Confirm or BattleHudIntentKind.PointerDown or BattleHudIntentKind.Primary or
+                    BattleHudIntentKind.SelectSword or BattleHudIntentKind.Back or BattleHudIntentKind.CyclePrevious or
+                    BattleHudIntentKind.CycleNext || intent.Kind == BattleHudIntentKind.Navigate && intent.Direction != BattleHudDirection.Neutral))
+            {
+                ManualCommandSelected?.Invoke();
+            }
+#endif
             PlayInputSounds(intent, page, controller, focused, category, accepted);
             if (_battle.RecordedInputCount != before)
                 _changed?.Invoke();

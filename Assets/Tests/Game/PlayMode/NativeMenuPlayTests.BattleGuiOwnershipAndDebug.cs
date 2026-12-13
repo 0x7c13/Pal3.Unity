@@ -443,7 +443,18 @@ namespace Pal3.Game.Tests
 
 #if PAL3 && UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator BattleRepeatDuringGaugeWaitRunsOnceForTheNextManualAlly()
+        public IEnumerator BattleRepeatDuringGaugeWaitRunsOnceForTheNextManualAlly() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitYieldsToManualTargetSelection() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Return);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitYieldsToCommandCycling() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Tab);
+
+        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey)
         {
             yield return BootAndEnter();
             var manager = Get<BattleManager>();
@@ -493,12 +504,40 @@ namespace Pal3.Game.Tests
                 Assert.That(session.CanRequestAiRepeat(first), Is.False);
                 manager.Update(0f);
                 Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                var hud = (BattleHudView)Field(overlay, "_hud");
+                Call(overlay, "LateUpdate");
+                gui.Paint(size);
+                hud.SetInputFocus(true);
+                Assert.That(hud.Presenter.SetFocus("attack"), Is.True);
+                if (manualKey == KeyCode.None)
+                {
+                    // A held stick is not a new choice.
+                    hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Navigate,
+                        BattlePresentation.BattleHudDirection.Down, isRepeat: true));
+                }
+                else
+                {
+                    gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = manualKey }, size);
+                    if (manualKey == KeyCode.Return)
+                        Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Targets));
+                    else
+                        Assert.That(hud.Presenter.FocusedId, Is.Not.EqualTo("attack"));
+                }
                 for (int tick = 0; tick < 100 && !session.CanRequestAiRepeat(first); tick++)
                 {
                     session.Step();
                 }
                 Assert.That(session.CanRequestAiRepeat(first), Is.True);
                 manager.Update(0f);
+                if (manualKey != KeyCode.None)
+                {
+                    string selection = hud.Presenter.FocusedId;
+                    gui.Paint(size);
+                    Assert.That(session.WaitingActor, Is.EqualTo(first));
+                    Assert.That(hud.Presenter.FocusedId, Is.EqualTo(selection));
+                    Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                    yield break;
+                }
                 Assert.That(session.Inputs.Single(i => i.Kind == Model.BattleInputKind.AiRepeat).Actor, Is.EqualTo(first));
                 Assert.That(session.WaitingActor, Is.Null);
                 for (int press = 0; press < 2; press++)
