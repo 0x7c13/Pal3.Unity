@@ -19,6 +19,7 @@ namespace Pal3.BattleEditor
     {
         private List<(ResourceEntry Entry, long Size)> _queuedActions;
         private Task<Mv3File> _preparedAction;
+        private Task _actionReadFinished = Task.CompletedTask;
         private string _preparedPath;
         private CancellationTokenSource _actionCancellation;
 
@@ -85,14 +86,18 @@ namespace Pal3.BattleEditor
             CancellationToken token = _actionCancellation.Token;
             bool native = _nativeLighting != null;
             // Capture no view, session, mutable battle caches or Unity objects on the worker.
-            _preparedAction = Task.Run(() =>
+            // A synchronous fallback can retire a read while it is still unwinding. Chain only
+            // workers, never playback. Lazy cancellation keeps a skipped item behind its predecessor.
+            _preparedAction = _actionReadFinished.ContinueWith(_ =>
             {
-                byte[] bytes = resources.Read(candidate, ResourceCatalog.PreviewByteLimit, streamCompressedInput: true);
-                token.ThrowIfCancellationRequested();
-                return new Mv3FileReader(native).ReadForPlayback(bytes, resources.Codepage);
-            }, token);
-            _ = _preparedAction.ContinueWith(task => _ = task.Exception, CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                byte[] bytes = resources.Read(candidate, ResourceCatalog.PreviewByteLimit, streamCompressedInput: true, token);
+                return new Mv3FileReader(native).ReadForPlayback(bytes, resources.Codepage, token);
+            }, token, TaskContinuationOptions.LazyCancellation, TaskScheduler.Default);
+            // Observe failed speculative reads without keeping the last model as the queue tail.
+            _actionReadFinished = _preparedAction.ContinueWith(static task =>
+            {
+                _ = task.Exception;
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         private Mv3File TakePreparedAction(string path)

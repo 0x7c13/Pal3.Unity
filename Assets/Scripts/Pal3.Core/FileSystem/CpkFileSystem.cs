@@ -10,6 +10,7 @@ namespace Pal3.Core.FileSystem
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
     using DataReader.Cpk;
     using Utilities;
@@ -104,13 +105,13 @@ namespace Pal3.Core.FileSystem
         /// <returns>Decompressed, ready-to-go file content in byte array</returns>
         public byte[] ReadAllBytes(string fileVirtualPath) => ReadAllBytes(fileVirtualPath, streamCompressedInput: false);
 
-        public byte[] ReadAllBytes(string fileVirtualPath, bool streamCompressedInput)
+        public byte[] ReadAllBytes(string fileVirtualPath, bool streamCompressedInput, CancellationToken cancellation = default)
         {
             if (FileExistsInternal(fileVirtualPath,
                     out uint filePathCrcHash,
                     out string archiveName))
             {
-                return _cpkArchives[archiveName].ReadAllBytes(filePathCrcHash, streamCompressedInput);
+                return _cpkArchives[archiveName].ReadAllBytes(filePathCrcHash, streamCompressedInput, cancellation);
             }
 
             throw new FileNotFoundException(

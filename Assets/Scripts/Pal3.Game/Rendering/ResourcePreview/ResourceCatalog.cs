@@ -216,12 +216,13 @@ namespace Pal3.ResourceBrowser
         public byte[] Read(ResourceEntry entry, long byteLimit = PreviewByteLimit) =>
             Read(entry, byteLimit, streamCompressedInput: false);
 
-        internal byte[] Read(ResourceEntry entry, long byteLimit, bool streamCompressedInput)
+        internal byte[] Read(ResourceEntry entry, long byteLimit, bool streamCompressedInput, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
             var sizes = GetSizes(entry);
             if (sizes.length > byteLimit || sizes.packedLength > byteLimit)
                 throw new InvalidDataException($"This resource exceeds the {byteLimit / 1024 / 1024} MiB preview limit. Export the original file instead.");
-            return entry.IsArchived ? FileSystem.ReadAllBytes(entry.Path, streamCompressedInput) : File.ReadAllBytes(entry.PhysicalPath);
+            return entry.IsArchived ? FileSystem.ReadAllBytes(entry.Path, streamCompressedInput, cancellation) : File.ReadAllBytes(entry.PhysicalPath);
         }
 
         public void CheckExportDestination(string destination)

@@ -11,6 +11,7 @@ namespace Pal3.Core.DataReader.Cpk
     using System.IO;
     using System.Runtime.InteropServices;
     using System.Text;
+    using System.Threading;
     using Lzo;
     using Utilities;
 
@@ -195,8 +196,9 @@ namespace Pal3.Core.DataReader.Cpk
         /// <returns>File content in byte array</returns>
         public byte[] ReadAllBytes(uint fileVirtualPathCrcHash) => ReadAllBytes(fileVirtualPathCrcHash, streamCompressedInput: false);
 
-        internal byte[] ReadAllBytes(uint fileVirtualPathCrcHash, bool streamCompressedInput)
+        internal byte[] ReadAllBytes(uint fileVirtualPathCrcHash, bool streamCompressedInput, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (!_isInitialized)
             {
                 throw new InvalidOperationException("Initialize the archive before accessing its content");
@@ -230,21 +232,21 @@ namespace Pal3.Core.DataReader.Cpk
                 if (!entity.IsCompressed())
                 {
                     var data = new byte[length];
-                    ReadPayload(stream, data, length);
+                    ReadPayload(stream, data, length, cancellation);
                     return data;
                 }
 
                 // Opt in only on workers with preparation time. Incremental decoding trades
                 // throughput for bounded scratch space and must not slow synchronous loads.
-                if (streamCompressedInput && length > 1024 * 1024)
-                    return LzoStreamReader.Read(stream, length, checked((int)entity.OriginSize));
+                if (streamCompressedInput && (cancellation.CanBeCanceled || length > 1024 * 1024))
+                    return LzoStreamReader.Read(stream, length, checked((int)entity.OriginSize), cancellation);
 
                 // Only the decompressed payload escapes. Keep oversized entries out of the pool.
                 bool pooled = length <= 1024 * 1024;
                 byte[] buffer = pooled ? ArrayPool<byte>.Shared.Rent(length) : new byte[length];
                 try
                 {
-                    ReadPayload(stream, buffer, length);
+                    ReadPayload(stream, buffer, length, cancellation);
                     return DecompressDataInArchive(buffer.AsSpan(0, length), entity.OriginSize);
                 }
                 finally
@@ -305,12 +307,14 @@ namespace Pal3.Core.DataReader.Cpk
         }
 
         // Mono's Stream.Read(Span<byte>) can rent another buffer as large as the payload.
-        private static void ReadPayload(FileStream stream, byte[] buffer, int length)
+        private static void ReadPayload(FileStream stream, byte[] buffer, int length, CancellationToken cancellation)
         {
             int offset = 0;
             while (offset < length)
             {
-                int read = stream.Read(buffer, offset, length - offset);
+                cancellation.ThrowIfCancellationRequested();
+                int remaining = length - offset;
+                int read = stream.Read(buffer, offset, cancellation.CanBeCanceled ? Math.Min(remaining, 64 * 1024) : remaining);
                 if (read == 0)
                     throw new EndOfStreamException("Truncated archive entry.");
                 offset += read;

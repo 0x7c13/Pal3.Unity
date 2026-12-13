@@ -6,6 +6,7 @@
 namespace Pal3.Core.Tests
 {
     using System.IO;
+    using System.Threading;
     using Core.Contract.Enums;
     using Core.DataReader;
     using Core.DataReader.Gdb;
@@ -86,6 +87,8 @@ namespace Pal3.Core.Tests
             byte[] bytes = stream.ToArray();
             var reader = new Mv3FileReader(nativeNormals);
             Mv3Mesh[] expanded = ((IFileReader<Mv3File>)reader).Read(bytes, 936).Meshes;
+            Assert.Throws<System.OperationCanceledException>(() =>
+                reader.ReadForPlayback(bytes, 936, new CancellationToken(canceled: true)));
             Mv3Mesh[] packed = reader.ReadForPlayback(bytes, 936).Meshes;
             Assert.That(packed.Length, Is.EqualTo(2));
             for (int i = 0; i < packed.Length; i++)

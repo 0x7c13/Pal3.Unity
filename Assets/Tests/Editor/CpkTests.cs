@@ -9,6 +9,7 @@ namespace Pal3.Core.Tests
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Threading;
     using System.Linq;
     using System.Text;
     using DataReader.Cpk;
@@ -102,6 +103,18 @@ namespace Pal3.Core.Tests
         }
 
         [Test]
+        public void StreamedLzoStopsAtTheReadInProgressWhenCancelled()
+        {
+            using var cancellation = new CancellationTokenSource();
+            byte[] input = { 22, 72, 69, 76, 76, 79, 17, 0, 0 };
+            using var stream = new ShortReadStream(input, cancellation);
+            var error = Assert.Throws<OperationCanceledException>(() =>
+                LzoStreamReader.Read(stream, input.Length, 5, cancellation.Token));
+            Assert.That(error.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(stream.Position, Is.EqualTo(1));
+        }
+
+        [Test]
         public void StreamedLzoHandlesSplitTokensOverlappingMatchesAndEntryBoundaries()
         {
             // ABCD followed by a distance-one match of length six and a trailing literal.
@@ -160,11 +173,18 @@ namespace Pal3.Core.Tests
 
         private sealed class ShortReadStream : MemoryStream
         {
-            internal ShortReadStream(byte[] data) : base(data)
+            private readonly CancellationTokenSource _cancelOnRead;
+
+            internal ShortReadStream(byte[] data, CancellationTokenSource cancelOnRead = null) : base(data)
             {
+                _cancelOnRead = cancelOnRead;
             }
 
-            public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(count, 1));
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                _cancelOnRead?.Cancel();
+                return base.Read(buffer, offset, Math.Min(count, 1));
+            }
         }
 
         [Test]

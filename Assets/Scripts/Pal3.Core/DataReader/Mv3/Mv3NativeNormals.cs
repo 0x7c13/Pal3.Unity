@@ -6,6 +6,7 @@
 namespace Pal3.Core.DataReader.Mv3
 {
     using System;
+    using System.Threading;
     using Primitives;
 
     /// <summary>The original morph renderer repairs exported normals at each keyframe.</summary>
@@ -15,12 +16,16 @@ namespace Pal3.Core.DataReader.Mv3
         private const double LongitudeScale = 40.584509359066445;
         private const float Pi = 3.1415926535f;
 
-        public static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes)
+        public static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes) =>
+            Calculate(frames, attributes, default);
+
+        internal static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes, CancellationToken cancellation)
         {
             var result = new ushort[frames.Length][];
             GameBoxVector3[] sums = Array.Empty<GameBoxVector3>();
             for (int frame = 0; frame < frames.Length; frame++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 ReadOnlySpan<Mv3Vert> vertices = frames[frame].Source;
                 if (sums.Length != vertices.Length)
                     sums = new GameBoxVector3[vertices.Length];

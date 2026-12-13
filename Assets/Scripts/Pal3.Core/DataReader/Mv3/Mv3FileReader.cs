@@ -8,6 +8,7 @@ namespace Pal3.Core.DataReader.Mv3
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Threading;
     using Primitives;
     using Utilities;
 
@@ -30,17 +31,19 @@ namespace Pal3.Core.DataReader.Mv3
         /// Takes ownership of the file bytes. Use KeyFrames[i].Positions for playback.
         /// The ordinary reader still expands GameBoxVertices and source index buffers for tools.
         /// </summary>
-        public Mv3File ReadForPlayback(byte[] data, int codepage)
+        public Mv3File ReadForPlayback(byte[] data, int codepage, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
 #if ENABLE_IL2CPP || UNITY_EDITOR
             using var reader = new UnsafeBinaryReader(data);
 #else
             using var reader = new SafeBinaryReader(data);
 #endif
-            return Read(reader, codepage, metadataOnly: false, BitConverter.IsLittleEndian ? data : null);
+            return Read(reader, codepage, metadataOnly: false, BitConverter.IsLittleEndian ? data : null, cancellation);
         }
 
-        internal Mv3File Read(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback = null)
+        internal Mv3File Read(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback = null,
+            CancellationToken cancellation = default)
         {
             char[] header = reader.ReadChars(4);
             string headerStr = new string(header[..^1]);
@@ -78,7 +81,7 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3TagNode[] tagNodes = new Mv3TagNode[numberOfTagNodes];
             for (int i = 0; i < numberOfTagNodes; i++)
             {
-                tagNodes[i] = ReadTagNode(reader, codepage);
+                tagNodes[i] = ReadTagNode(reader, codepage, cancellation);
             }
 
             ValidateCount(reader, numberOfMaterials, 84, "material");
@@ -92,7 +95,8 @@ namespace Pal3.Core.DataReader.Mv3
             var meshes = new List<Mv3Mesh>();
             for (int i = 0; i < numberOfMeshes; i++)
             {
-                meshes.AddRange(ReadMesh(reader, codepage, metadataOnly, playback));
+                cancellation.ThrowIfCancellationRequested();
+                meshes.AddRange(ReadMesh(reader, codepage, metadataOnly, playback, cancellation));
             }
 
             return new Mv3File(duration,
@@ -102,7 +106,8 @@ namespace Pal3.Core.DataReader.Mv3
                 materials);
         }
 
-        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback)
+        private IEnumerable<Mv3Mesh> ReadMesh(IBinaryReader reader, int codepage, bool metadataOnly, byte[] playback,
+            CancellationToken cancellation)
         {
             string name = reader.ReadString(64, codepage);
             int numberOfVertices = reader.ReadInt32();
@@ -118,6 +123,7 @@ namespace Pal3.Core.DataReader.Mv3
                 reader.Seek(numberOfFrames * (4 + 8L * numberOfVertices), SeekOrigin.Current);
             for (int i = 0; i < frames.Length; i++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 uint gameBoxTick = reader.ReadUInt32();
                 if (playback != null)
                 {
@@ -161,6 +167,7 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3Attribute[] attributes = new Mv3Attribute[numberOfAttributes];
             for (int i = 0; i < numberOfAttributes; i++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 int materialId = reader.ReadInt32();
                 int numberOfTriangles = reader.ReadInt32();
 
@@ -205,12 +212,13 @@ namespace Pal3.Core.DataReader.Mv3
 
             if (attributes.Length == 0)
                 yield break;
-            int[] vertexRepresentatives = GetVertexRepresentatives(frames, numberOfVertices);
-            ushort[][] nativeNormals = _includeNativeNormals ? Mv3NativeNormals.Calculate(frames, attributes) : null;
+            int[] vertexRepresentatives = GetVertexRepresentatives(frames, numberOfVertices, cancellation);
+            ushort[][] nativeNormals = _includeNativeNormals ? Mv3NativeNormals.Calculate(frames, attributes, cancellation) : null;
             for (int i = 0; i < attributes.Length; i++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 yield return GetMv3Mesh(attributes.Length == 1 ? name : name + " / " + i, gameBoxBoundsMin,
-                    gameBoxBoundsMax, new[] { attributes[i] }, frames, texCoords, nativeNormals, vertexRepresentatives);
+                    gameBoxBoundsMax, new[] { attributes[i] }, frames, texCoords, nativeNormals, vertexRepresentatives, cancellation);
             }
         }
 
@@ -241,7 +249,8 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3VertFrame[] vertFrames,
             GameBoxVector2[] texCoords,
             ushort[][] nativeNormals,
-            int[] vertexRepresentatives)
+            int[] vertexRepresentatives,
+            CancellationToken cancellation)
         {
             Mv3Attribute faces = attributes[0];
             int[] triangles = new int[faces.FaceCount * 3];
@@ -288,6 +297,7 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3AnimationKeyFrame[] animationKeyFrames = new Mv3AnimationKeyFrame[vertFrames.Length];
             for (int i = 0; i < animationKeyFrames.Length; i++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 Mv3VertFrame frame = vertFrames[i];
                 GameBoxVector3[] vertices = null;
                 if (remap == null)
@@ -331,12 +341,14 @@ namespace Pal3.Core.DataReader.Mv3
             };
         }
 
-        private static int[] GetVertexRepresentatives(Mv3VertFrame[] frames, int vertexCount)
+        private static int[] GetVertexRepresentatives(Mv3VertFrame[] frames, int vertexCount, CancellationToken cancellation)
         {
-            var verticesByTrajectory = new Dictionary<int, int>(vertexCount, new VertexTrajectoryComparer(frames, vertexCount));
+            var verticesByTrajectory = new Dictionary<int, int>(vertexCount, new VertexTrajectoryComparer(frames, vertexCount, cancellation));
             var vertexRepresentatives = new int[vertexCount];
             for (int vertex = 0; vertex < vertexCount; vertex++)
             {
+                if ((vertex & 255) == 0)
+                    cancellation.ThrowIfCancellationRequested();
                 vertexRepresentatives[vertex] = verticesByTrajectory.TryAdd(vertex, vertex)
                     ? vertex
                     : verticesByTrajectory[vertex];
@@ -350,13 +362,14 @@ namespace Pal3.Core.DataReader.Mv3
 
             private readonly int[] _hashes;
 
-            public VertexTrajectoryComparer(Mv3VertFrame[] frames, int vertexCount)
+            public VertexTrajectoryComparer(Mv3VertFrame[] frames, int vertexCount, CancellationToken cancellation)
             {
                 _frames = frames;
                 _hashes = new int[vertexCount];
                 // Read each packed frame once in vertex order. Hash matches still require exact XYZ equality.
                 foreach (Mv3VertFrame frame in frames)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     ReadOnlySpan<Mv3Vert> vertices = frame.Source;
                     for (int i = 0; i < vertices.Length; i++)
                     {
@@ -383,7 +396,7 @@ namespace Pal3.Core.DataReader.Mv3
             public int GetHashCode(int index) => _hashes[index];
         }
 
-        private static Mv3TagNode ReadTagNode(IBinaryReader reader, int codepage)
+        private static Mv3TagNode ReadTagNode(IBinaryReader reader, int codepage, CancellationToken cancellation)
         {
             string nodeName = reader.ReadString(64, codepage);
             float flipScale = reader.ReadSingle();
@@ -393,6 +406,7 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3TagFrame[] tagFrames = new Mv3TagFrame[numberOfFrames];
             for (int i = 0; i < numberOfFrames; i++)
             {
+                cancellation.ThrowIfCancellationRequested();
                 tagFrames[i] = ReadTagFrame(reader);
             }
 

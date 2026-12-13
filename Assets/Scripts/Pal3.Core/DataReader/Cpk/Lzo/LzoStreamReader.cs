@@ -8,30 +8,34 @@ namespace Pal3.Core.DataReader.Cpk.Lzo
     using System;
     using System.Buffers;
     using System.IO;
+    using System.Threading;
 
     // Strict LZO1X for large, disk-backed CPK entries. The output itself is the lookbehind
     // dictionary. Never read ahead into the next entry, even if a token spans two reads.
     internal sealed class LzoStreamReader
     {
         private readonly Stream _stream;
+        private readonly CancellationToken _cancellation;
         private readonly byte[] _buffer;
         private int _remaining;
         private int _cursor;
         private int _end;
 
-        private LzoStreamReader(Stream stream, int length, byte[] buffer)
+        private LzoStreamReader(Stream stream, int length, byte[] buffer, CancellationToken cancellation)
         {
+            _cancellation = cancellation;
             _stream = stream;
             _remaining = length;
             _buffer = buffer;
         }
 
-        internal static byte[] Read(Stream stream, int length, int outputSize)
+        internal static byte[] Read(Stream stream, int length, int outputSize, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
             byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
             try
             {
-                return new LzoStreamReader(stream, length, buffer).Decode(outputSize);
+                return new LzoStreamReader(stream, length, buffer, cancellation).Decode(outputSize);
             }
             finally
             {
@@ -41,9 +45,11 @@ namespace Pal3.Core.DataReader.Cpk.Lzo
 
         private void Refill()
         {
+            _cancellation.ThrowIfCancellationRequested();
             if (_remaining <= 0)
                 throw new OverflowException("Input Overrun");
             _end = _stream.Read(_buffer, 0, Math.Min(_remaining, _buffer.Length));
+            _cancellation.ThrowIfCancellationRequested();
             if (_end == 0)
                 throw new EndOfStreamException("Truncated archive entry.");
             _remaining -= _end;
@@ -87,6 +93,7 @@ namespace Pal3.Core.DataReader.Cpk.Lzo
         {
             byte[] output = new byte[outputSize];
             int position = 0;
+            int nextCheck = 64 * 1024;
             int token = Next();
             // For short tokens the preceding literal count selects the instruction:
             // zero starts a literal run, 1..3 a short match, 4+ a distant match.
@@ -150,8 +157,18 @@ namespace Pal3.Core.DataReader.Cpk.Lzo
                 int end = position + count;
                 while (position < end)
                 {
-                    output[position] = output[position - distance];
-                    position++;
+                    // A single overlapping match can expand far beyond one input block.
+                    if (position >= nextCheck)
+                    {
+                        _cancellation.ThrowIfCancellationRequested();
+                        nextCheck = position + Math.Min(outputSize - position, 64 * 1024);
+                    }
+                    int limit = Math.Min(end, nextCheck);
+                    while (position < limit)
+                    {
+                        output[position] = output[position - distance];
+                        position++;
+                    }
                 }
                 preceding = trailing;
                 for (int i = 0; i < trailing; i++)

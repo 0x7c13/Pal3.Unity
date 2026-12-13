@@ -97,8 +97,9 @@ namespace Pal3.BattleEditor.Tests
         }
 
 #if PAL3A
-        [Test]
-        public void Combo509QueuesOnlyPathsUntilTheFirstModelIsUsed()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Combo509QueuesOnlyPathsUntilTheFirstModelIsUsed(bool delayFirstRead)
         {
             BattleScenario scenario = CreateScenario();
             BattleParticipant first = _session.Data.CreateParticipant(103, BattleSide.Ally, BattleSlot.Fire);
@@ -110,14 +111,35 @@ namespace Pal3.BattleEditor.Tests
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var pending = typeof(BattlePreview).GetField("_preparedAction", flags);
             var path = typeof(BattlePreview).GetField("_preparedPath", flags);
+            // Hold the previous read open without relying on thread scheduling or disk speed.
+            var gate = new TaskCompletionSource<bool>();
+            if (delayFirstRead)
+                typeof(BattlePreview).GetField("_actionReadFinished", flags).SetValue(preview, gate.Task);
+            var tick = _session.Battle.Tick;
             preview.Effects.Preload(1020);
             preview.Effects.Preload(1020);
             var queued = (ICollection)typeof(BattlePreview).GetField("_queuedActions", flags).GetValue(preview);
             Assert.That(queued.Count, Is.EqualTo(1));
             Assert.That(path.GetValue(preview), Is.EqualTo(_session.Data.ActionPath(first, "z5092")).IgnoreCase);
-            Assert.That(((Task)pending.GetValue(preview)).Wait(TimeSpan.FromSeconds(15)), Is.True);
+            var firstRead = (Task)pending.GetValue(preview);
+            if (!delayFirstRead)
+                Assert.That(firstRead.Wait(TimeSpan.FromSeconds(15)), Is.True);
             preview.PlayAction(first.InstanceId, "z5092");
             Assert.That(path.GetValue(preview), Is.EqualTo(_session.Data.ActionPath(second, "z5091")).IgnoreCase);
+            if (delayFirstRead)
+            {
+                var secondRead = (Task<Mv3File>)pending.GetValue(preview);
+                Assert.That(firstRead.IsCompleted, Is.False);
+                Assert.That(secondRead.Status, Is.EqualTo(TaskStatus.WaitingForActivation));
+                var models = (Dictionary<string, Mv3File>)typeof(BattlePreview).GetField("_models", flags).GetValue(preview);
+                string firstPath = _session.Data.ActionPath(first, "z5092");
+                Mv3File fallback = models[firstPath];
+                gate.SetResult(true);
+                Assert.That(secondRead.Wait(TimeSpan.FromSeconds(15)), Is.True);
+                Assert.That(firstRead.IsCanceled, Is.True);
+                Assert.That(models[firstPath], Is.SameAs(fallback));
+                Assert.That(_session.Battle.Tick, Is.EqualTo(tick));
+            }
             // There is no active combo in this authoring fixture. Unused work expires at presentation.
             _session.StepBattle();
             Assert.That(pending.GetValue(preview), Is.Null);
