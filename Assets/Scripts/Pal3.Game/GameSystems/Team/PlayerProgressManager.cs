@@ -101,6 +101,7 @@ namespace Pal3.Game.GameSystems.Team
         private readonly IDictionary<int, GameItemInfo> _items;
         private readonly IDictionary<int, SkillInfo> _skills;
         private readonly int[] _experienceThresholds;
+        private readonly Action<string, string> _notifySkillLearned;
         private readonly TeamManager _team;
         private readonly InventoryManager _inventory;
         private readonly Dictionary<int, ActorProgress> _progress = new();
@@ -119,6 +120,9 @@ namespace Pal3.Game.GameSystems.Team
                 resources.GetSkillInfos(), resources.GetGameResourceFile<CombatConfigFile>(
                     FileConstants.DataScriptFolderVirtualPath + "combat.ini").LevelExperienceTable)
         {
+            string learned = resources.Codepage == 950 ? "習得" : "习得";
+            _notifySkillLearned = (actor, skill) =>
+                Pal3.Instance.Execute(new UIDisplayHeadMessageCommand($"{actor}{learned}{skill}"));
         }
 
         internal PlayerProgressManager(IDictionary<int, CombatActorInfo> actors,
@@ -894,12 +898,20 @@ namespace Pal3.Game.GameSystems.Team
 
         public void Execute(ActorAddSkillCommand command)
         {
-            if (!TryGetActor(command.ActorId, out _) || !_skills.ContainsKey(command.SkillId))
+            if (!TryGetActor(command.ActorId, out CombatActorInfo actor) ||
+                !_skills.TryGetValue(command.SkillId, out SkillInfo skill))
+            {
                 return;
+            }
 
-            ActorProgress progress = Get(command.ActorId);
-            progress.SkillUses.TryAdd(command.SkillId, 0);
+            if (Get(command.ActorId).SkillUses.TryAdd(command.SkillId, 0))
+            {
+                NotifySkillLearned(actor.Name, skill.Name);
+            }
         }
+
+        internal void NotifySkillLearned(string actorName, string skillName) =>
+            _notifySkillLearned?.Invoke(actorName, skillName);
 
         public void Execute(ResetGameStateCommand command)
         {

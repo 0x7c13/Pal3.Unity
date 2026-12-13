@@ -60,7 +60,68 @@ namespace Pal3.Game.Tests
             native.Clear();
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator StorySkillsShowOneHeadMessagePerNewSkill()
+        {
+            yield return BootAndEnter();
+            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            var messages = (IList)Field(native, "_messages");
+            var progress = Get<GameSystems.Team.PlayerProgressManager>();
+            native.Clear();
+
 #if PAL3
+            // Q01 script 1806 and Q06 script 1204.
+            const string first = "景天习得绣口锦心咒";
+            const string second = "雪见习得绿波红露斩";
+            const int secondSkill = 4201;
+#elif PAL3A
+            // Q02 script 1061 and Q09 script 3008.
+            const string first = "南宫煌习得万剑诀";
+            const string second = "温慧习得乾坤一掷";
+            const int secondSkill = 4206;
+#endif
+            Pal3.Instance.Execute(new ActorAddSkillCommand(0, 4103));
+            Assert.That(messages.Count, Is.EqualTo(1));
+            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo(first));
+            Assert.That(progress.TrySetSkillUses(0, 4103, 3), Is.True);
+            Pal3.Instance.Execute(new ActorAddSkillCommand(0, 4103));
+            Pal3.Instance.Execute(new ActorAddSkillCommand(0, 99999));
+            Pal3.Instance.Execute(new ActorAddSkillCommand(99, secondSkill));
+            Assert.That(messages.Count, Is.EqualTo(1));
+            Assert.That(progress.GetSkills(0).Single(skill => skill.Id == 4103).Uses, Is.EqualTo(3));
+
+            Pal3.Instance.Execute(new ActorAddSkillCommand(1, secondSkill));
+            Assert.That(messages.Count, Is.EqualTo(2));
+            Assert.That(((TextMeshProUGUI)Field(messages[1], "Text")).text, Is.EqualTo(second));
+
+            var saved = progress.CaptureProgress();
+            native.Clear();
+            progress.RestoreProgress(saved);
+            Assert.That(messages.Count, Is.Zero);
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator StoryRecipeOnlyNotifiesAfterChoosingANewLearner()
+        {
+            yield return BootAndEnter();
+            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            var messages = (IList)Field(native, "_messages");
+            native.Clear();
+
+            // Q06 script 1208. Select the last member in the test party (Zixuan).
+            Pal3.Instance.Execute(new PlayerLearnComposeCommand(6202));
+            Assert.That(messages.Count, Is.Zero);
+            ButtonFor("学习").onClick.Invoke();
+            Assert.That(Get<Dev.MainMenu>().IsServiceMenuOpen, Is.False);
+            Assert.That(messages.Count, Is.EqualTo(1));
+            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo("紫萱习得金创药"));
+
+            Pal3.Instance.Execute(new PlayerLearnComposeCommand(6202));
+            ButtonFor("学习").onClick.Invoke();
+            Assert.That(messages.Count, Is.EqualTo(1));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator TeamCommandsDuringFadeChangeMembershipWithoutQueueingMessages()
         {
