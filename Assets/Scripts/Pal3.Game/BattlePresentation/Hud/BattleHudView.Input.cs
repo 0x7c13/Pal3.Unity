@@ -487,7 +487,8 @@ namespace Pal3.BattleEditor
             BattleHudPage before = _presenter.Page;
             // A fresh direction is dispatched before Confirm, even in the same
             // event. Reapplying a held direction would undo a button selection.
-            bool freshInput = !input.IsRepeat && !input.IsPartialDpadRelease && input.Kind != BattleEditorGamepadIntentKind.Point;
+            // Turning a stick after a button press sends Point until it recenters.
+            bool freshInput = !input.IsRepeat && !input.IsPartialDpadRelease;
             bool accepted = intent.HasValue && Dispatch(intent.Value, freshInput);
             _commandSelectedByButton = accepted && before == BattleHudPage.Commands && _gamepadPointingDirection.HasValue &&
                 intent?.Kind is BattleHudIntentKind.SelectSword or BattleHudIntentKind.CyclePrevious or

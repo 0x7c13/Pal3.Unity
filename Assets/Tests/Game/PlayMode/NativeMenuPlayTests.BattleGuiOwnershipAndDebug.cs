@@ -456,13 +456,34 @@ namespace Pal3.Game.Tests
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BattleRepeatPressedDuringHurtWaitsForTheSameAlly() =>
-            CheckQueuedRepeatDuringHurt(KeyCode.None, pressDuringHurt: true);
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.DuringHurt);
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BattleRepeatPressedDuringHurtYieldsToManualTargetSelection() =>
-            CheckQueuedRepeatDuringHurt(KeyCode.Return, pressDuringHurt: true);
+            CheckQueuedRepeatDuringHurt(KeyCode.Return, RepeatGesture.DuringHurt);
 
-        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey, bool pressDuringHurt = false)
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtYieldsToStickTurnWithoutRecentering() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.TurnStick);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtRetiresEarlierMousePress() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.MouseThenKeyboard);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtRetiresEarlierTouchPress() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.TouchThenGamepad);
+
+        private enum RepeatGesture
+        {
+            BeforeHurt,
+            DuringHurt,
+            TurnStick,
+            MouseThenKeyboard,
+            TouchThenGamepad
+        }
+
+        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey, RepeatGesture gesture = RepeatGesture.BeforeHurt)
         {
             yield return BootAndEnter();
             var manager = Get<BattleManager>();
@@ -497,7 +518,7 @@ namespace Pal3.Game.Tests
                     gui.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.R }, size);
                 }
 
-                if (!pressDuringHurt)
+                if (gesture == RepeatGesture.BeforeHurt)
                     PressRepeat();
                 Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
                 string NextController()
@@ -523,19 +544,55 @@ namespace Pal3.Game.Tests
                 gui.Paint(size);
                 hud.SetInputFocus(true);
                 Assert.That(hud.Presenter.SetFocus("attack"), Is.True);
-                if (pressDuringHurt)
+                Assert.That(session.WaitingActor, Is.EqualTo(first));
+                if (gesture == RepeatGesture.TurnStick)
                 {
-                    Assert.That(session.WaitingActor, Is.EqualTo(first));
-                    PressRepeat();
-                    Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                    var pad = new BattleEditorGamepadState();
+                    double now = 0;
+                    void Move(BattleEditorGamepadSnapshot snapshot)
+                    {
+                        pad.Sample(snapshot, true);
+                        now += .02;
+                        pad.Advance(now, true, intent => Call(overlay, "OnGamepad", intent));
+                    }
+
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1));
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1, buttons: BattleEditorGamepadButtons.Repeat));
+                    Assert.That(Field(manager, "_repeatOnReady"), Is.True);
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1));
+                    Move(new BattleEditorGamepadSnapshot(stickX: 1));
+                    Move(new BattleEditorGamepadSnapshot());
+                    Assert.That(hud.Presenter.FocusedId, Is.EqualTo("defend"));
                 }
-                if (manualKey == KeyCode.None)
+                else if (gesture is RepeatGesture.MouseThenKeyboard or RepeatGesture.TouchThenGamepad)
                 {
-                    // A held stick is not a new choice.
+                    bool touch = gesture == RepeatGesture.TouchThenGamepad;
+                    var viewport = (BattleHudViewport)Field(hud, "_viewport");
+                    var controls = (List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
+                    Vector2 point = viewport.ToViewport(controls.First(c => c.Id == "attack").Rect.center);
+                    int pointer = touch ? 1 : 0;
+                    hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerDown, pointer, point, touch);
+                    Assert.That(hud.Presenter.CapturedPointerId, Is.EqualTo(pointer));
+                    if (touch)
+                        Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                    else
+                        PressRepeat();
+                    hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerUp, pointer, point, touch);
+                    Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands));
+                }
+                else if (gesture == RepeatGesture.DuringHurt)
+                    PressRepeat();
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                bool manualChoice = manualKey != KeyCode.None || gesture == RepeatGesture.TurnStick;
+                if (!manualChoice)
+                {
+                    // Neither holding nor releasing the stick is a new choice.
                     hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Navigate,
                         BattlePresentation.BattleHudDirection.Down, isRepeat: true));
+                    hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Point,
+                        BattlePresentation.BattleHudDirection.Neutral));
                 }
-                else
+                else if (manualKey != KeyCode.None)
                 {
                     gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = manualKey }, size);
                     if (manualKey == KeyCode.Return)
@@ -549,7 +606,7 @@ namespace Pal3.Game.Tests
                 }
                 Assert.That(session.CanRequestAiRepeat(first), Is.True);
                 manager.Update(0f);
-                if (manualKey != KeyCode.None)
+                if (manualChoice)
                 {
                     string selection = hud.Presenter.FocusedId;
                     gui.Paint(size);

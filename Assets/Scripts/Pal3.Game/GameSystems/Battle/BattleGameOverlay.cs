@@ -225,7 +225,10 @@ namespace Pal3.Game.GameSystems.Battle
             }
 #if PAL3
             if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
+            {
+                _hud.TakeGamepadInput(_manager.Session);
                 return;
+            }
 #endif
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
             _hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad);
@@ -771,6 +774,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3
                 else if (key && input.keyCode == KeyCode.R && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
                 {
+                    _hud.TakeNavigationInput(battle);
                     input.Use();
                 }
                 else if (key && input.keyCode == KeyCode.F)
