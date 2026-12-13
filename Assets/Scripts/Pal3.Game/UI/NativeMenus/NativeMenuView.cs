@@ -95,6 +95,11 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal Action Back => _back;
 
+        internal bool DismissOnBackdrop
+        {
+            get; set;
+        }
+
         internal IReadOnlyList<Selectable> Selectables => _selectables;
 
         internal IReadOnlyList<ScrollRect> Scrolls => _scrolls;
@@ -245,6 +250,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void ClearControls()
         {
+            DismissOnBackdrop = false;
             SystemPageRequested = null;
             DeferInitialSelection = false;
             _preferred = null;

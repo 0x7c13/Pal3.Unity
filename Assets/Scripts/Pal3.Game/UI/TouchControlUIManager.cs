@@ -56,6 +56,7 @@ namespace Pal3.Game.UI
 #endif
             _view.InteractionArea.Clicked += Interact;
             _view.MenuButton.onClick.AddListener(OpenMenu);
+            _view.MenuButton.Held = OpenLeaderPicker;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -138,6 +139,12 @@ namespace Pal3.Game.UI
                 Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
         }
 
+        private void OpenLeaderPicker()
+        {
+            if (CanUseFieldControls && !IsTitleReplayActive)
+                Engine.Services.ServiceLocator.GetExisting<Dev.MainMenu>()?.OpenLeaderPicker(_player);
+        }
+
         private void OpenMenu()
         {
             if (CanUseFieldMenu)
@@ -186,6 +193,7 @@ namespace Pal3.Game.UI
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _view.InteractionArea.Clicked -= Interact;
             _view.MenuButton.onClick.RemoveListener(OpenMenu);
+            _view.MenuButton.Held = null;
             _view.SetVisible(false, false);
             _view.Dispose();
         }

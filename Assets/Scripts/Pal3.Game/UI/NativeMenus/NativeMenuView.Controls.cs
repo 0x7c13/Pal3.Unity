@@ -11,6 +11,7 @@ namespace Pal3.Game.UI.NativeMenus
     using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem;
     using UnityEngine.UI;
 
     internal partial class NativeMenuView
@@ -1091,11 +1092,36 @@ namespace Pal3.Game.UI.NativeMenus
         }
     }
 
-    internal sealed class NativeMenuViewDriver : MonoBehaviour
+    internal sealed class NativeMenuViewDriver : MonoBehaviour, IPointerClickHandler
     {
         internal NativeMenuView View
         {
             get; set;
+        }
+
+        private bool _backdropArmed;
+
+        private void OnDisable()
+        {
+            _backdropArmed = false;
+        }
+
+        private void LateUpdate()
+        {
+            // Switching action maps can replay a held touch as a press on the newly opened menu.
+            // Wait until the UI module has processed the release before accepting a backdrop tap.
+            if (View is not { DismissOnBackdrop: true })
+                _backdropArmed = false;
+            else if (Touchscreen.current?.primaryTouch.press.isPressed != true && Mouse.current?.leftButton.isPressed != true)
+                _backdropArmed = true;
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (_backdropArmed && eventData.button == PointerEventData.InputButton.Left &&
+                eventData.pointerPressRaycast.gameObject == gameObject && eventData.pointerCurrentRaycast.gameObject == gameObject &&
+                View is { DismissOnBackdrop: true } && View.IsParentInteractive())
+                View.Back?.Invoke();
         }
 
         private void Update()

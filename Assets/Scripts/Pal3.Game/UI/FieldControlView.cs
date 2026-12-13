@@ -107,7 +107,7 @@ namespace Pal3.Game.UI
             get;
         }
 
-        internal Button MenuButton
+        internal FieldPortraitButton MenuButton
         {
             get;
         }
@@ -164,7 +164,7 @@ namespace Pal3.Game.UI
             _roleBackground = CreateImage("Role menu", role.transform, background,
                 background != null ? background.rect.size : new Vector2(76, 90));
             _roleBackground.raycastTarget = true;
-            MenuButton = _roleBackground.gameObject.AddComponent<Button>();
+            MenuButton = _roleBackground.gameObject.AddComponent<FieldPortraitButton>();
             MenuButton.navigation = new Navigation { mode = Navigation.Mode.None };
             Image face = CreateImage("Current role", _roleBackground.transform, null, new Vector2(64, 64));
             face.rectTransform.anchorMin = face.rectTransform.anchorMax = Vector2.up;
@@ -422,6 +422,8 @@ namespace Pal3.Game.UI
             _roleCanvas.enabled = scene;
             _roleRaycaster.enabled = scene;
             MenuButton.interactable = scene;
+            if (!scene)
+                MenuButton.CancelHold();
             _touchCanvas.enabled = touch;
             _touchRaycaster.enabled = touch;
             // Keep the on-screen device registered after its first use. Removing it on a
