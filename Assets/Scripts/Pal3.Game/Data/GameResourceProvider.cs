@@ -744,10 +744,10 @@ namespace Pal3.Game.Data
 
         internal void ReleaseReloadableCaches()
         {
-            // Drop cache references only. Live scene objects keep their models and native textures.
+            // Hidden animated objects and chests retain playback state bound to a specific CVD
+            // instance. Keep those models until scene teardown so reactivation reuses the same file.
             _fileSystem.DisposeAllInMemoryArchives();
             _gameResourceFileCache.Remove(typeof(PolFile));
-            _gameResourceFileCache.Remove(typeof(CvdFile));
             _gameResourceFileCache.Remove(typeof(Mv3File));
             UnloadUnusedAssets();
         }

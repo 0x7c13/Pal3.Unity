@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Linq;
     using BattleEditor;
+    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.DataReader.Nav;
@@ -71,6 +72,24 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(reloaded.texture.IsNativeObjectDisposed, Is.False);
             Assert.That(cache.TryGet(key, out _), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureWhileAnimatedObjectIsHiddenKeepsItsPlaybackModel()
+        {
+            yield return BootAndEnter();
+            using var process = new Native17ProcessScope();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            var (_, target) = Native17Load(story: true);
+            using var pause = new Native17PausedWorld();
+            var playback = target.NativeType17Playback;
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(target.ObjectInfo.Id, 0));
+            Assert.That(target.IsActivated, Is.False);
+            Call(Pal3.Instance, "OnLowMemory");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(target.ObjectInfo.Id, 1));
+            Assert.That(target.IsActivated, Is.True);
+            Assert.That(target.NativeType17Playback, Is.SameAs(playback));
+            Assert.That(target.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.EqualTo((float)playback.RootTime));
         }
 
         [UnityTest, Category("LocalGameData")]
