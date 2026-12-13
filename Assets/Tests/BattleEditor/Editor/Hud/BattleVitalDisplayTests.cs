@@ -16,6 +16,8 @@ namespace Pal3.BattleEditor.Tests
     using Pal3.Tests.EditorSupport;
     using ResourceBrowser;
     using UnityEngine;
+    using UnityEngine.TestTools.Constraints;
+    using Is = UnityEngine.TestTools.Constraints.Is;
 
     public sealed class BattleVitalDisplayTests
     {
@@ -70,6 +72,30 @@ namespace Pal3.BattleEditor.Tests
                     p.Advance(1f / hz);
                 Assert.That(p.Pixels, Is.EqualTo(54f).Within(.0001));
             }
+        }
+
+        [Test]
+        public void VitalQueriesMatchLiveSnapshotsWithoutAllocatingPartySnapshots()
+        {
+            BattleSession battle = Session();
+            foreach (var actor in battle.Actors)
+            {
+                Assert.That(battle.TryGetHudVitals(actor.Id, out var values), Is.True);
+                Assert.That(values, Is.EqualTo((actor.Hp, actor.MaxHp, actor.Sp, actor.MaxSp, actor.Mp, actor.MaxMp)));
+            }
+            Assert.That(battle.TryGetHudVitals(null, out _), Is.False);
+            Assert.That(battle.TryGetHudVitals("absent", out _), Is.False);
+            var display = new BattleHudVitalDisplay();
+            display.Advance(battle, 0f, true);
+            display.Advance(battle, .01f, true);
+            // Some Unity Mono builds report zero for GC.GetAllocatedBytesForCurrentThread.
+            // Calibrate the profiler constraint with a known allocation before relying on it.
+            Assert.That(() => GC.KeepAlive(new byte[256]), Is.AllocatingGCMemory());
+            Assert.That(() =>
+            {
+                for (int i = 0; i < 100; i++)
+                    display.Advance(battle, .01f, true);
+            }, Is.Not.AllocatingGCMemory());
         }
 
         [Test]

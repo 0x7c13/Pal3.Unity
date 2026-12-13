@@ -6,6 +6,7 @@
 namespace Pal3.Game.Rendering
 {
     using System;
+    using System.Runtime.CompilerServices;
 
     using Vector2 = UnityEngine.Vector2;
     using Vector3 = UnityEngine.Vector3;
@@ -61,10 +62,19 @@ namespace Pal3.Game.Rendering
                 int a = triangles[i];
                 int b = triangles[i + 1];
                 int c = triangles[i + 2];
-                Vector3 normal = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
-                normals[sourceIndices[a]] += normal;
-                normals[sourceIndices[b]] += normal;
-                normals[sourceIndices[c]] += normal;
+                ref Vector3 origin = ref vertices[a];
+                ref Vector3 second = ref vertices[b];
+                ref Vector3 third = ref vertices[c];
+                float bx = second.x - origin.x;
+                float by = second.y - origin.y;
+                float bz = second.z - origin.z;
+                float cx = third.x - origin.x;
+                float cy = third.y - origin.y;
+                float cz = third.z - origin.z;
+                Vector3 normal = new(by * cz - bz * cy, bz * cx - bx * cz, bx * cy - by * cx);
+                Accumulate(ref normals[sourceIndices[a]], normal);
+                Accumulate(ref normals[sourceIndices[b]], normal);
+                Accumulate(ref normals[sourceIndices[c]], normal);
             }
 
             for (int i = 0; i < normals.Length; i++)
@@ -72,21 +82,28 @@ namespace Pal3.Game.Rendering
                 normals[i] = NormalizeFaceNormal(normals[i]);
             }
 
-            // Coincident surfaces can still cancel even after splitting reversed faces.
-            // Use the first valid incident face for any referenced vertex with no direction.
-            foreach (int index in sourceIndices)
-            {
-                if (normals[index] == Vector3.zero)
-                {
-                    RestoreCancelledNormals(sourceIndices, normals);
-                    break;
-                }
-            }
-
+            // NormalizeFaceNormal produces either a unit vector or exact zero. A missing
+            // direction needs the first valid incident face, even at a split UV seam.
+            bool restored = false;
             for (int i = 0; i < sourceIndices.Length; i++)
             {
-                NormalBuffer[i] = normals[sourceIndices[i]];
+                int source = sourceIndices[i];
+                ref Vector3 normal = ref normals[source];
+                if (!restored && normal.x == 0f && normal.y == 0f && normal.z == 0f)
+                {
+                    RestoreCancelledNormals(sourceIndices, normals);
+                    restored = true;
+                }
+                NormalBuffer[i] = normal;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Accumulate(ref Vector3 sum, Vector3 face)
+        {
+            sum.x += face.x;
+            sum.y += face.y;
+            sum.z += face.z;
         }
 
         private void RestoreCancelledNormals(int[] sourceIndices, Vector3[] normals)

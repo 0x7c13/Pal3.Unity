@@ -19,6 +19,29 @@ namespace Pal3.Core.DataReader.Pol
             if (vertexCount < 0) throw new ArgumentOutOfRangeException(nameof(vertexCount));
             if (triangles == null || triangles.Length % 3 != 0)
                 throw new ArgumentException("POL indices must contain complete triangles", nameof(triangles));
+            // Small POL groups dominate level meshes. Use one-based slots so zero
+            // denotes an unseen vertex. Keep sparse, large inputs off the stack.
+            if (vertexCount <= 512)
+            {
+                Span<int> slots = stackalloc int[vertexCount];
+                slots.Clear();
+                Triangles = new int[triangles.Length];
+                int count = 0;
+                for (int i = 0; i < triangles.Length; i++)
+                {
+                    int index = triangles[i];
+                    if ((uint)index >= (uint)vertexCount)
+                        throw new ArgumentOutOfRangeException(nameof(triangles), "POL vertex index is out of range");
+                    if (slots[index] == 0)
+                        slots[index] = ++count;
+                    Triangles[i] = slots[index] - 1;
+                }
+                SourceIndices = new int[count];
+                for (int i = 0; i < triangles.Length; i++)
+                    SourceIndices[Triangles[i]] = triangles[i];
+                return;
+            }
+
             var map = new Dictionary<int, int>();
             var source = new List<int>();
             Triangles = new int[triangles.Length];

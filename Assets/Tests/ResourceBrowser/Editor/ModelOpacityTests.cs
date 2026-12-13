@@ -14,11 +14,13 @@ namespace Pal3.ResourceBrowser.Tests
     using Core.Primitives;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Engine.Extensions;
     using Game.Rendering;
     using Game.Rendering.Material;
     using Game.Rendering.Renderer;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.Rendering;
     using Object = UnityEngine.Object;
     using Color = Core.Primitives.Color;
 
@@ -87,6 +89,114 @@ namespace Pal3.ResourceBrowser.Tests
                 }
             }, new[] { new GameBoxMaterial { TextureFileNames = new[] { "opaque.tga" } } });
 
+        private static Mv3File PackedModel(GameBoxVector3[] end)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write(new byte[] { (byte)'M', (byte)'V', (byte)'3', 0 });
+            writer.Write(100);
+            writer.Write(4800u);
+            writer.Write(1); // material
+            writer.Write(0); // tags
+            writer.Write(1); // mesh
+            writer.Write(0); // events
+            writer.Write(new byte[68]); // colors and specular power
+            byte[] texture = System.Text.Encoding.ASCII.GetBytes("opaque.tga");
+            writer.Write(texture.Length);
+            writer.Write(texture);
+            writer.Write(new byte[12 + 64]); // remaining texture lengths and mesh name
+            writer.Write(3);
+            writer.Write(new byte[24]); // bounds
+            writer.Write(2); // frames
+            for (int frame = 0; frame < 2; frame++)
+            {
+                writer.Write(frame * 2400);
+                // Rotate source order so this also checks the render-to-source remap.
+                foreach (int source in new[] { 2, 0, 1 })
+                {
+                    GameBoxVector3 p = (frame == 0 ? Vertices : end)[source];
+                    writer.Write((short)p.X);
+                    writer.Write((short)p.Y);
+                    writer.Write((short)p.Z);
+                    writer.Write((ushort)0);
+                }
+            }
+            writer.Write(0); // default UV
+            writer.Write(1); // material groups
+            writer.Write(0); // material index
+            writer.Write(1); // triangles
+            foreach (ushort index in new ushort[] { 1, 2, 0, 0, 0, 0 })
+                writer.Write(index);
+            writer.Write(0); // commands
+            return new Mv3FileReader().ReadForPlayback(stream.ToArray(), 936);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void SampledMv3PositionsNormalsAndBoundsFollowThePoseIncludingWrap(bool toon, bool packed)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), toon);
+            using var textures = new Textures();
+            var root = new GameObject("MV3 bounds");
+            try
+            {
+                GameBoxVector3[] end = { new(1260, -10, 0), new(1270, 10, 20), new(1280, -10, 0) };
+                var model = packed ? PackedModel(end) : Model();
+                if (packed)
+                {
+                    Assert.That(model.Meshes[0].KeyFrames[0].GameBoxVertices, Is.Null);
+                }
+                else
+                {
+                    model.Meshes[0].KeyFrames = new[]
+                    {
+                        new Mv3AnimationKeyFrame { GameBoxVertices = Vertices },
+                        new Mv3AnimationKeyFrame { GameBoxTick = 2400, GameBoxVertices = end }
+                    };
+                }
+                var renderer = root.AddComponent<Mv3ModelRenderer>();
+                renderer.Init(model, manager, textures, textureFactory: new UnityTextureFactory());
+                Mesh mesh = root.GetComponentInChildren<MeshFilter>().sharedMesh;
+                foreach (float time in new[] { 0f, .25f, .5f, .75f, 1f, .25f })
+                {
+                    renderer.SampleAnimation(time);
+                    float weight = 1 - Mathf.Abs(time * 2 - 1);
+                    const float scale = UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit;
+                    var expected = Vertices.Select((v, i) => Vector3.Lerp(v.ToUnityPosition(scale), end[i].ToUnityPosition(scale), weight)).ToArray();
+                    Assert.That(mesh.vertices, Is.EqualTo(expected));
+                    var bounds = new Bounds(expected[0], Vector3.zero);
+                    foreach (var v in expected)
+                        bounds.Encapsulate(v);
+                    Assert.That(Vector3.Distance(mesh.bounds.center, bounds.center), Is.LessThan(1e-6f));
+                    Assert.That(Vector3.Distance(mesh.bounds.size, bounds.size), Is.LessThan(1e-6f));
+                    if (toon)
+                    {
+                        Vector3 normal = Vector3.Cross(expected[1] - expected[2], expected[0] - expected[2]).normalized;
+                        foreach (var actual in mesh.normals)
+                            Assert.That(Vector3.Distance(actual, normal), Is.LessThan(1e-6f));
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void OppositeFacesAndUvSplitsStillRecoverTheFirstValidNormal()
+        {
+            var data = new MeshDataBuffer(4, 4, 0, 6)
+            {
+                VertexBuffer = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.zero },
+                TriangleBuffer = new[] { 0, 1, 2, 3, 2, 1 }
+            };
+            data.RebuildNormalsBySourceVertex(new[] { 0, 1, 2, 0 }, new Vector3[3]);
+            Assert.That(data.NormalBuffer, Is.All.EqualTo(Vector3.forward));
+        }
+
         private static PolFile Weapon(GameBoxBlendFlag blend = GameBoxBlendFlag.Opaque, string texture = "opaque.tga") => new(1,
             new[] { new PolGeometryNode { Name = "weapon" } },
             new[]
@@ -101,6 +211,127 @@ namespace Pal3.ResourceBrowser.Tests
                     Textures = new[] { new PolTexture { BlendFlag = blend, Material = new GameBoxMaterial { TextureFileNames = new[] { texture } }, GameBoxTriangles = new[] { 0, 1, 2 } } }
                 }
             }, Array.Empty<TagNode>());
+
+        [Test]
+        public void ConsecutivePolUploadsKeepIndependentVerticesIndicesAndUvs()
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), true);
+            using var textures = new Textures();
+            var root = new GameObject("POL upload");
+            try
+            {
+                var first = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var second = Weapon(GameBoxBlendFlag.AlphaBlend);
+                second.Meshes[0].VertexInfo.GameBoxPositions = new GameBoxVector3[] { new(30, 0, 0), new(30, 10, 0), new(30, 0, 10) };
+                second.Meshes[0].VertexInfo.Uvs[0][0] = new GameBoxVector2(.25f, .75f);
+                second.Meshes[0].Textures[0].GameBoxTriangles = new[] { 0, 1, 2, 2, 1, 0 };
+                var source = new PolFile(1, new[] { first.NodeDescriptions[0], second.NodeDescriptions[0] },
+                    new[] { first.Meshes[0], second.Meshes[0] }, Array.Empty<TagNode>());
+                root.AddComponent<PolyModelRenderer>().Render(source, textures, manager, true,
+                    textureFactory: new UnityTextureFactory(), animateWater: false);
+                Mesh[] meshes = root.GetComponentsInChildren<MeshFilter>().Select(f => f.sharedMesh).ToArray();
+                Assert.That(meshes.Length, Is.EqualTo(2));
+                Assert.That(meshes[0].vertices, Is.EqualTo(Vertices.ToUnityPositions()));
+                Assert.That(meshes[1].vertices, Is.EqualTo(second.Meshes[0].VertexInfo.GameBoxPositions.ToUnityPositions()));
+                Assert.That(meshes[0].triangles, Is.EqualTo(new[] { 2, 1, 0 }));
+                Assert.That(meshes[1].triangles, Is.EqualTo(new[] { 0, 1, 2, 2, 1, 0 }));
+                Assert.That(meshes[0].uv[0], Is.Not.EqualTo(meshes[1].uv[0]));
+                Assert.That(meshes[0].uv2, Is.EqualTo(meshes[0].uv));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase("same")]
+        [TestCase("texture")]
+        [TestCase("scale")]
+        [TestCase("offset")]
+        [TestCase("threshold")]
+        public void CutoutShadowsOnlyBatchWhenAllAlphaSamplingInputsMatch(string difference)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), true);
+            using var textures = new Textures();
+            var root = new GameObject("Cutout shadows");
+            var common = new Material(Shader.Find("Pal3/ToonCutout")) { mainTexture = Texture2D.whiteTexture };
+            var other = new Material(common);
+            try
+            {
+                switch (difference)
+                {
+                    case "texture":
+                        other.mainTexture = Texture2D.blackTexture;
+                        break;
+                    case "scale":
+                        other.mainTextureScale = new Vector2(2, 1);
+                        break;
+                    case "offset":
+                        other.mainTextureOffset = new Vector2(0, .25f);
+                        break;
+                    case "threshold":
+                        other.SetFloat("_Threshold", common.GetFloat("_Threshold") + .1f);
+                        break;
+                }
+
+                var part = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var source = new PolFile(1, Enumerable.Repeat(part.NodeDescriptions[0], 5).ToArray(),
+                    Enumerable.Repeat(part.Meshes[0], 5).ToArray(), Array.Empty<TagNode>());
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(source, textures, manager, true, textureFactory: new UnityTextureFactory(), animateWater: false);
+                var originals = root.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(originals.Length, Is.EqualTo(5));
+                for (int i = 0; i < originals.Length; i++)
+                    originals[i].sharedMaterial = i == 4 ? other : common;
+                model.BatchSceneShadows();
+                var batch = root.GetComponentsInChildren<MeshRenderer>().Single(r => r.shadowCastingMode == ShadowCastingMode.ShadowsOnly);
+                Assert.That(batch.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.EqualTo(difference == "same" ? 15 : 12));
+                Assert.That(originals.Take(4).All(r => r.shadowCastingMode == ShadowCastingMode.Off), Is.True);
+                Assert.That(originals[4].shadowCastingMode, Is.EqualTo(difference == "same" ? ShadowCastingMode.Off : ShadowCastingMode.On));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(other);
+                Object.DestroyImmediate(common);
+            }
+        }
+
+        [TestCase(true, true, 1)]
+        [TestCase(false, true, 0)]
+        [TestCase(true, false, 0)]
+        public void SceneShadowBatchesKeepVisibleMaterialsAndReleaseCombinedMeshes(bool toon, bool isStatic, int batches)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), toon);
+            using var textures = new Textures();
+            var root = new GameObject("POL shadows");
+            try
+            {
+                var part = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var source = new PolFile(1, Enumerable.Repeat(part.NodeDescriptions[0], 4).ToArray(),
+                    Enumerable.Repeat(part.Meshes[0], 4).ToArray(), Array.Empty<TagNode>());
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(source, textures, manager, isStatic, textureFactory: new UnityTextureFactory(), animateWater: false);
+                var originals = root.GetComponentsInChildren<MeshRenderer>();
+                var materials = originals.SelectMany(r => r.sharedMaterials).ToArray();
+                model.BatchSceneShadows();
+                model.BatchSceneShadows();
+                Assert.That(originals.Length, Is.EqualTo(4));
+                Assert.That(originals.SelectMany(r => r.sharedMaterials), Is.EqualTo(materials));
+                Assert.That(originals.All(r => r.shadowCastingMode == (batches > 0 ? ShadowCastingMode.Off : ShadowCastingMode.On)), Is.True);
+                Mesh[] shadows = root.GetComponentsInChildren<MeshRenderer>()
+                    .Where(r => r.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                    .Select(r => r.GetComponent<MeshFilter>().sharedMesh).ToArray();
+                Assert.That(shadows.Length, Is.EqualTo(batches));
+                Assert.That(shadows.Sum(m => m.vertexCount), Is.EqualTo(batches * 12));
+                model.Dispose();
+                Assert.That(shadows.All(mesh => mesh == null), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
 
         [TestCase(false)]
         [TestCase(true)]

@@ -10,6 +10,7 @@ namespace Pal3.BattleEditor
     using System.IO;
     using System.Linq;
     using Battle;
+    using Core.DataReader.Data;
     using Game.Effect.Runtime;
     using ResourceBrowser;
     using UnityEngine;
@@ -17,7 +18,7 @@ namespace Pal3.BattleEditor
 
     // Native weapon skills use the ATS manager: all child effects advance on the
     // absolute clock while the ordinary combat clock is frozen.
-    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleEffectPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
+    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
     {
         private readonly ResourceModelPreview _preview;
         private readonly EffectResources _resources;
@@ -184,7 +185,33 @@ namespace Pal3.BattleEditor
             }
         }
 
-        public void Preload(int groupId)
+        internal Action<BattleSession, long?, IEnumerable<EffectTask>> PrepareActions
+        {
+            get; set;
+        }
+
+        internal Action<long> ReleaseActions
+        {
+            get; set;
+        }
+
+        public void Preload(int groupId) => PreloadActions(groupId, null);
+
+        public void Preload(int groupId, long actionId) => PreloadActions(groupId, actionId);
+
+        public void ReleasePreload(long actionId) => ReleaseActions?.Invoke(actionId);
+
+        private void PreloadActions(int groupId, long? actionId)
+        {
+            // Only the explicit combo preload has a lead time. Start also loads dependencies,
+            // but launching a speculative read there would race the first animation tick.
+            var actions = _session != null && PrepareActions != null ? new List<EffectTask>() : null;
+            PreloadGroup(groupId, actions);
+            if (actions != null)
+                PrepareActions(_session, actionId, actions);
+        }
+
+        private void PreloadGroup(int groupId, List<EffectTask> actions = null)
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(BattleEffectDirector));
@@ -192,7 +219,7 @@ namespace Pal3.BattleEditor
             if (errors.Length > 0)
                 throw new InvalidDataException(string.Join("\n", errors));
             var visited = new HashSet<int>();
-            foreach (int id in _resources.Preload(groupId, _overrides, battleContext: true))
+            foreach (int id in _resources.Preload(groupId, _overrides, battleContext: true, actions))
             {
                 if (!visited.Add(id))
                     continue;
@@ -207,7 +234,7 @@ namespace Pal3.BattleEditor
                 throw new ObjectDisposedException(nameof(BattleEffectDirector));
             if (request == null)
                 throw new ArgumentNullException(nameof(request));
-            Preload(request.GroupId);
+            PreloadGroup(request.GroupId);
             // The original GT util singleton is separate from combat CUtil.
             // Capture one replayable visual stream, retaining it across groups.
             _effectRandom ??= new BattleRandom(unchecked((int)request.Seed));

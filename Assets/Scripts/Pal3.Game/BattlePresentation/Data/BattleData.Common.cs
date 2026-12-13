@@ -6,13 +6,17 @@
 namespace Pal3.BattleEditor
 {
     using System;
+    using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using Battle;
+    using Battle.Presentation;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
+    using Core.DataReader.Mv3;
     using ResourceBrowser;
 
     public sealed partial class BattleData
@@ -51,6 +55,9 @@ namespace Pal3.BattleEditor
             _environmentCancellation = null;
         }
 
+        internal const string NumberFontPath = "basedata.cpk\\gbdata\\unicode20.tft";
+        private Dictionary<char, byte[]> _numberGlyphs;
+        private readonly Dictionary<string, Mv3File> _partyModels = new(StringComparer.OrdinalIgnoreCase);
         private EffectLinkerFile _effectLinkers;
         private BattleDefinitions _commonDefinitions;
 
@@ -77,6 +84,38 @@ namespace Pal3.BattleEditor
 
         internal int PreparedAnimationCount => _animationMetadata.Count;
 
+        internal byte[] PreparedNumberGlyph(char character)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(BattleData));
+            return _numberGlyphs != null && _numberGlyphs.TryGetValue(character, out byte[] glyph)
+                ? (byte[])glyph.Clone() : null;
+        }
+
+        private void PrepareNumberGlyphs(CancellationToken cancellation)
+        {
+            // Both languages of BattleNumberProjection. Editor previews and custom text still load on demand.
+            if (_numberGlyphs != null || Resources.Find(NumberFontPath) == null)
+                return;
+            try
+            {
+                _numberGlyphs = BattleNumberFont.ReadGlyphs(Bytes(NumberFontPath, cancellation), "0123456789-MIS 蛊蠱文钱錢");
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or OverflowException)
+            {
+                // A damaged optional font should still fail only when the preview requests it.
+            }
+        }
+
+        internal Mv3File ActorModel(string path, bool includeNativeNormals, CancellationToken cancellation = default)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(BattleData));
+            return _partyModels.TryGetValue(path.Replace('/', '\\'), out Mv3File model)
+                ? model : new Mv3FileReader(includeNativeNormals).ReadForPlayback(Bytes(path, cancellation), Resources.Codepage, cancellation);
+        }
+
         internal void PrepareCommonData(CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -85,7 +124,12 @@ namespace Pal3.BattleEditor
             _ = EffectLinkers;
             cancellation.ThrowIfCancellationRequested();
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
-            // Only the reusable player metadata is retained, never full meshes or textures.
+            cancellation.ThrowIfCancellationRequested();
+            PrepareNumberGlyphs(cancellation);
+            // Area hits and victory can change every party model on one tick.
+            // Decode these clips once on the startup worker during the existing metadata scan.
+            string hurt = ActorConstants.ActionToNameMap[ActorActionType.BeAttack];
+            string victory = ActorConstants.ActionToNameMap[ActorActionType.Win];
             foreach (var info in Database.CombatActorInfos.Values.Where(info => info.Type == CombatActorType.MainActor))
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -97,8 +141,20 @@ namespace Pal3.BattleEditor
                 {
                     cancellation.ThrowIfCancellationRequested();
                     string path = folder + action.ActionFileName;
-                    if (Resources.Find(path) != null)
-                        GetAnimationMetadata(path);
+                    var entry = Resources.Find(path);
+                    if (entry == null)
+                        continue;
+                    if (string.Equals(action.ActionName, hurt, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(action.ActionName, victory, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Native lighting needs packed normals. Toon rebuilds its own from the same vertices.
+                        Mv3File model = ActorModel(entry.Path, includeNativeNormals: true, cancellation);
+                        cancellation.ThrowIfCancellationRequested();
+                        _partyModels[entry.Path] = model;
+                        _animationMetadata.TryAdd(entry.Path, new BattleAnimationMetadata(model));
+                    }
+                    else
+                        GetAnimationMetadata(entry.Path, cancellation);
                 }
             }
         }

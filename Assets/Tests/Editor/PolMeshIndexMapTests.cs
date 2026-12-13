@@ -23,6 +23,17 @@ namespace Pal3.Core.Tests
             Assert.That(triangles, Is.EqualTo(new[] { 5, 2, 5, 2, 0, 5 }));
         }
 
+        [TestCase(512)]
+        [TestCase(513)]
+        public void CompactionKeepsFirstSeenOrderAcrossTheScratchSpaceLimit(int size)
+        {
+            int[] indices = { size - 1, 3, 0, 0, 3, size - 1 };
+            var map = new PolMeshIndexMap(size, indices);
+            Assert.That(map.SourceIndices, Is.EqualTo(new[] { size - 1, 3, 0 }));
+            Assert.That(map.Triangles, Is.EqualTo(new[] { 0, 1, 2, 2, 1, 0 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new PolMeshIndexMap(size, new[] { size, 0, 1 }));
+        }
+
         [TestCase(-1)]
         [TestCase(4)]
         public void OutOfRangeSourceIndexIsRejected(int index)

@@ -113,6 +113,8 @@ namespace Pal3.BattleEditor
                 View.FrameEffect = Trail;
                 Audio = new BattleAudioPreview(data.Resources, View.Root.scene, manualAudioUpdate) { PlaybackEnabled = false };
                 Effects = new BattleEffectDirector(data, View, Audio);
+                Effects.PrepareActions = PrepareComboAction;
+                Effects.ReleaseActions = ReleaseComboActions;
                 Effects.SpiritProjector = (_, world) => _battleProjection?.Project(world)
                     ?? throw new InvalidOperationException("Spirit capture requires a published battle camera.");
                 Effects.SoundRequested += Audio.Play;
@@ -290,7 +292,11 @@ namespace Pal3.BattleEditor
         private Mv3File ReadActorModel(string path)
         {
             if (!_models.TryGetValue(path, out Mv3File model))
-                _models[path] = model = _data.Read(path, new Mv3FileReader(includeNativeNormals: _nativeLighting != null));
+            {
+                _models[path] = model = TakePreparedAction(path) ?? _data.ActorModel(path, includeNativeNormals: _nativeLighting != null);
+                if (_queuedActions != null)
+                    StartNextAction();
+            }
             return model;
         }
 
@@ -516,6 +522,8 @@ namespace Pal3.BattleEditor
                 actor.Renderer.SampleWeaponBlades(state.NativePresentationTick * BattleSession.StepSeconds,
                     state.NativePlaybackRate, state.WeaponTrailSeconds);
             }
+            if (_preparedAction != null && !combat.HasActiveCoAttack)
+                ClearPreparedAction();
             ApplyShadows(combat, actors, deferGeometry);
             ApplyThrownWeapons(combat, actors);
             ApplyCorpses(combat, actors);
@@ -591,6 +599,7 @@ namespace Pal3.BattleEditor
             if (_disposed)
                 return;
             _disposed = true;
+            ClearPreparedAction();
             UnbindFormationCamera();
             Effects?.Dispose();
             Audio?.Dispose();

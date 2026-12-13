@@ -6,6 +6,7 @@
 namespace Pal3.Core.Tests
 {
     using System.IO;
+    using System.Threading;
     using Core.Contract.Enums;
     using Core.DataReader;
     using Core.DataReader.Gdb;
@@ -27,6 +28,7 @@ namespace Pal3.Core.Tests
             var reader = (IFileReader<Mv3File>)new Mv3FileReader();
             var error = Assert.Throws<InvalidDataException>(() => reader.Read(data, 936));
             Assert.That(error.Message, Does.Contain(field + " count"));
+            Assert.Throws<InvalidDataException>(() => new Mv3FileReader().ReadForPlayback(data, 936));
         }
 
         [TestCase("vertex", false)]
@@ -39,6 +41,103 @@ namespace Pal3.Core.Tests
             var reader = (IFileReader<Mv3File>)new Mv3FileReader(nativeNormals);
             var error = Assert.Throws<InvalidDataException>(() => reader.Read(data, 936));
             Assert.That(error.Message, Does.Contain(field + " index"));
+            Assert.Throws<InvalidDataException>(() => new Mv3FileReader(nativeNormals).ReadForPlayback(data, 936));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PlaybackMatchesExpandedFramesAcrossUvSeamsAndMaterials(bool nativeNormals)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write(new byte[] { (byte)'M', (byte)'V', (byte)'3', 0 });
+            writer.Write(100);
+            writer.Write(100u);
+            writer.Write(2); // materials
+            writer.Write(0); // tags
+            writer.Write(1); // mesh
+            writer.Write(0); // events
+            writer.Write(new byte[84 * 2 + 64]);
+            writer.Write(3); // source vertices
+            writer.Write(new byte[24]);
+            writer.Write(2); // frames
+            for (int frame = 0; frame < 2; frame++)
+            {
+                writer.Write((uint)(frame * 50));
+                for (int vertex = 0; vertex < 3; vertex++)
+                {
+                    writer.Write((short)(vertex == 1 ? 64 : 0));
+                    writer.Write((short)(vertex == 2 ? 64 : 0));
+                    writer.Write((short)(frame == 0 ? -30 : 30));
+                    writer.Write((ushort)0);
+                }
+            }
+            writer.Write(4); // UVs
+            writer.Write(new byte[32]);
+            writer.Write(2); // material groups
+            for (int material = 0; material < 2; material++)
+            {
+                writer.Write(material);
+                writer.Write(2); // faces sharing positions but splitting one UV
+                foreach (ushort corner in new ushort[] { 0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 1, 2 })
+                    writer.Write(corner);
+                writer.Write(0); // commands
+            }
+
+            byte[] bytes = stream.ToArray();
+            var reader = new Mv3FileReader(nativeNormals);
+            Mv3Mesh[] expanded = ((IFileReader<Mv3File>)reader).Read(bytes, 936).Meshes;
+            Assert.Throws<System.OperationCanceledException>(() =>
+                reader.ReadForPlayback(bytes, 936, new CancellationToken(canceled: true)));
+            Mv3Mesh[] packed = reader.ReadForPlayback(bytes, 936).Meshes;
+            Assert.That(packed.Length, Is.EqualTo(2));
+            for (int i = 0; i < packed.Length; i++)
+            {
+                Assert.That(packed[i].GameBoxTriangles, Is.EqualTo(expanded[i].GameBoxTriangles));
+                Assert.That(packed[i].NormalIndices, Is.EqualTo(expanded[i].NormalIndices));
+                for (int k = 0; k < 2; k++)
+                {
+                    Mv3AnimationKeyFrame frame = packed[i].KeyFrames[k];
+                    Assert.That(frame.GameBoxTick, Is.EqualTo(expanded[i].KeyFrames[k].GameBoxTick));
+                    Assert.That(frame.NativeNormals, Is.EqualTo(expanded[i].KeyFrames[k].NativeNormals));
+                    Mv3Positions positions = frame.Positions;
+                    Assert.That(positions.Length, Is.EqualTo(4));
+                    for (int j = 0; j < positions.Length; j++)
+                        Assert.That(positions[j], Is.EqualTo(expanded[i].KeyFrames[k].GameBoxVertices[j]));
+                }
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Mv3CancellationDuringFrameReadStopsBeforeTriangleData(bool metadataOnly)
+        {
+            byte[] bytes = Mv3Fixture("", 0);
+            using var source = new CancellationTokenSource();
+            using var reader = new SafeBinaryReader(new CancelOnFrameSkip(bytes, source));
+            var error = Assert.Throws<System.OperationCanceledException>(() =>
+                new Mv3FileReader().Read(reader, 936, metadataOnly, metadataOnly ? null : bytes, source.Token));
+            Assert.That(error.CancellationToken, Is.EqualTo(source.Token));
+            Assert.That(reader.Position, Is.LessThan(reader.Length));
+        }
+
+        private sealed class CancelOnFrameSkip : MemoryStream
+        {
+            private readonly CancellationTokenSource _source;
+
+            public CancelOnFrameSkip(byte[] data, CancellationTokenSource source) : base(data)
+            {
+                _source = source;
+            }
+
+            public override long Seek(long offset, SeekOrigin loc)
+            {
+                long position = base.Seek(offset, loc);
+                // Skip three packed vertices, plus the frame tick for metadata-only reads.
+                if (loc == SeekOrigin.Current && (offset == 3 * 8 || offset == 4 + 3 * 8))
+                    _source.Cancel();
+                return position;
+            }
         }
 
         private static byte[] Mv3Fixture(string field, int invalid)

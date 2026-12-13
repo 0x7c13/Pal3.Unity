@@ -167,6 +167,10 @@ namespace Pal3.BattleEditor.Tests
             foreach (int pixel in new[] { 0, 19, 20, 399 })
                 bytes[start + pixel / 8] |= (byte)(1 << (pixel % 8));
             byte[] alpha = new BattleNumberFont(bytes).GlyphAlpha('0');
+            var prepared = BattleNumberFont.ReadGlyphs(bytes, "0蛊");
+            Assert.That(prepared['0'], Is.EqualTo(alpha));
+            Assert.That(prepared.ContainsKey('蛊'), Is.False);
+            Assert.Throws<InvalidDataException>(() => BattleNumberFont.ReadGlyphs(bytes[..^1], "0"));
             Assert.That(alpha.Select((value, index) => (value, index)).Where(pair => pair.value != 0).Select(pair => pair.index),
                 Is.EqualTo(new[] { 0, 19, 20, 399 }));
             Assert.That(BattleNumberFont.Advance('0'), Is.EqualTo(10));

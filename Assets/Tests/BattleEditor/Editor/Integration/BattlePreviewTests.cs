@@ -10,6 +10,7 @@ namespace Pal3.BattleEditor.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Reflection;
+    using System.Threading.Tasks;
     using System.Linq;
     using Battle;
     using Core.Contract.Enums;
@@ -57,6 +58,185 @@ namespace Pal3.BattleEditor.Tests
             duplicate.Slot = BattleSlot.Fire;
             scenario.Participants.Add(duplicate);
             return scenario;
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ComboPreloadUsesTheLargestCallbackActionOnlyOnDemand(bool toon)
+        {
+            BattleScenario scenario = CreateScenario();
+#if PAL3
+            const int actor = 101, group = 445;
+            const string action = "z5555";
+#elif PAL3A
+            const int actor = 102, group = 1009;
+            const string action = "z5081";
+#endif
+            scenario.ToonRendering = toon;
+            BattleParticipant ally = _session.Data.CreateParticipant(actor, BattleSide.Ally, BattleSlot.Water);
+            scenario.Participants[0] = ally;
+            _session.StartBattle(scenario);
+            BattlePreview preview = _session.Preview;
+            string path = _session.Data.ActionPath(ally, action);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var models = (Dictionary<string, Mv3File>)typeof(BattlePreview).GetField("_models", flags).GetValue(preview);
+            var pending = typeof(BattlePreview).GetField("_preparedAction", flags);
+            var tick = _session.Battle.Tick;
+            preview.Effects.Preload(group);
+            var task = (Task<Mv3File>)pending.GetValue(preview);
+            Assert.That(task, Is.Not.Null);
+            preview.Effects.Preload(group);
+            Assert.That(pending.GetValue(preview), Is.SameAs(task));
+            Assert.That(task.Wait(TimeSpan.FromSeconds(15)), Is.True);
+            Assert.That(models.ContainsKey(path), Is.False);
+            Assert.That(_session.Battle.Tick, Is.EqualTo(tick));
+            preview.PlayAction(ally.InstanceId, action);
+            Assert.That(models[path], Is.SameAs(task.Result));
+            Assert.That(pending.GetValue(preview), Is.Null);
+            Assert.That(models[path].Meshes[0].KeyFrames[0].NativeNormals != null, Is.EqualTo(!toon));
+        }
+
+#if PAL3A
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void RetiringOneComboPromotesOnlyActionsStillNeededByAnother(bool pending, bool retireQueued)
+        {
+            BattleScenario scenario = CreateScenario();
+            var actor = _session.Data.CreateParticipant(103, BattleSide.Ally, BattleSlot.Fire);
+            scenario.Participants[0] = _session.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water);
+            scenario.Participants.Add(actor);
+            scenario.Participants.Add(_session.Data.CreateParticipant(102, BattleSide.Ally, BattleSlot.Wind));
+            _session.StartBattle(scenario);
+            BattlePreview preview = _session.Preview;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var gate = new TaskCompletionSource<bool>();
+            if (pending)
+                typeof(BattlePreview).GetField("_actionReadFinished", flags).SetValue(preview, gate.Task);
+            var read = typeof(BattlePreview).GetField("_preparedAction", flags);
+            var path = typeof(BattlePreview).GetField("_preparedPath", flags);
+            var tick = _session.Battle.Tick;
+            try
+            {
+                preview.Effects.Preload(1009, 1);
+                var original = (Task<Mv3File>)read.GetValue(preview);
+                Assert.That(original, Is.Not.Null);
+                if (!pending)
+                    Assert.That(original.Wait(TimeSpan.FromSeconds(15)), Is.True);
+                preview.Effects.Preload(1009, 2);
+                preview.Effects.Preload(1020, 3);
+                preview.Effects.Preload(1020, 4);
+                preview.Effects.ReleasePreload(1);
+                preview.Effects.ReleasePreload(3);
+                Assert.That(read.GetValue(preview), Is.SameAs(original));
+                if (retireQueued)
+                    preview.Effects.ReleasePreload(4);
+                preview.Effects.ReleasePreload(2);
+                if (retireQueued)
+                {
+                    Assert.That(read.GetValue(preview), Is.Null);
+                    Assert.That(_session.Battle.Tick, Is.EqualTo(tick));
+                    return;
+                }
+                var promoted = (Task<Mv3File>)read.GetValue(preview);
+                Assert.That(promoted, Is.Not.SameAs(original));
+                string expected = _session.Data.ActionPath(actor, "z5092");
+                Assert.That(path.GetValue(preview), Is.EqualTo(expected).IgnoreCase);
+                gate.SetResult(true);
+                Assert.That(promoted.Wait(TimeSpan.FromSeconds(15)), Is.True);
+                Assert.That(original.IsCanceled, Is.EqualTo(pending));
+                preview.PlayAction(actor.InstanceId, "z5092");
+                var models = (Dictionary<string, Mv3File>)typeof(BattlePreview).GetField("_models", flags).GetValue(preview);
+                Assert.That(models[expected], Is.SameAs(promoted.Result));
+                Assert.That(path.GetValue(preview), Does.EndWith("z5091.mv3").IgnoreCase);
+                preview.Effects.ReleasePreload(4);
+                Assert.That(read.GetValue(preview), Is.Null);
+                Assert.That(_session.Battle.Tick, Is.EqualTo(tick));
+            }
+            finally
+            {
+                gate.TrySetResult(true);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Combo509QueuesOnlyPathsUntilTheFirstModelIsUsed(bool delayFirstRead)
+        {
+            BattleScenario scenario = CreateScenario();
+            BattleParticipant first = _session.Data.CreateParticipant(103, BattleSide.Ally, BattleSlot.Fire);
+            BattleParticipant second = _session.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water);
+            scenario.Participants[0] = second;
+            scenario.Participants.Add(first);
+            _session.StartBattle(scenario);
+            BattlePreview preview = _session.Preview;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var pending = typeof(BattlePreview).GetField("_preparedAction", flags);
+            var path = typeof(BattlePreview).GetField("_preparedPath", flags);
+            // Hold the previous read open without relying on thread scheduling or disk speed.
+            var gate = new TaskCompletionSource<bool>();
+            if (delayFirstRead)
+                typeof(BattlePreview).GetField("_actionReadFinished", flags).SetValue(preview, gate.Task);
+            var tick = _session.Battle.Tick;
+            preview.Effects.Preload(1020);
+            preview.Effects.Preload(1020);
+            var queued = (ICollection)typeof(BattlePreview).GetField("_queuedActions", flags).GetValue(preview);
+            Assert.That(queued.Count, Is.EqualTo(1));
+            Assert.That(path.GetValue(preview), Is.EqualTo(_session.Data.ActionPath(first, "z5092")).IgnoreCase);
+            var firstRead = (Task)pending.GetValue(preview);
+            if (!delayFirstRead)
+                Assert.That(firstRead.Wait(TimeSpan.FromSeconds(15)), Is.True);
+            preview.PlayAction(first.InstanceId, "z5092");
+            Assert.That(path.GetValue(preview), Is.EqualTo(_session.Data.ActionPath(second, "z5091")).IgnoreCase);
+            if (delayFirstRead)
+            {
+                var secondRead = (Task<Mv3File>)pending.GetValue(preview);
+                Assert.That(firstRead.IsCompleted, Is.False);
+                Assert.That(secondRead.Status, Is.EqualTo(TaskStatus.WaitingForActivation));
+                var models = (Dictionary<string, Mv3File>)typeof(BattlePreview).GetField("_models", flags).GetValue(preview);
+                string firstPath = _session.Data.ActionPath(first, "z5092");
+                Mv3File fallback = models[firstPath];
+                gate.SetResult(true);
+                Assert.That(secondRead.Wait(TimeSpan.FromSeconds(15)), Is.True);
+                Assert.That(firstRead.IsCanceled, Is.True);
+                Assert.That(models[firstPath], Is.SameAs(fallback));
+                Assert.That(_session.Battle.Tick, Is.EqualTo(tick));
+            }
+            // There is no active combo in this authoring fixture. Unused work expires at presentation.
+            _session.StepBattle();
+            Assert.That(pending.GetValue(preview), Is.Null);
+            Assert.That(path.GetValue(preview), Is.Null);
+        }
+#endif
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PendingComboActionNeverDefersPlaybackOrReplacesTheSynchronousModel(bool faulted)
+        {
+            BattleScenario scenario = CreateScenario();
+            _session.StartBattle(scenario);
+            BattlePreview preview = _session.Preview;
+            BattleParticipant ally = scenario.Participants[0];
+            string action = _session.Data.AttackAction(ally);
+            string path = _session.Data.ActionPath(ally, action);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var models = (Dictionary<string, Mv3File>)typeof(BattlePreview).GetField("_models", flags).GetValue(preview);
+            var pending = typeof(BattlePreview).GetField("_preparedAction", flags);
+            var source = new TaskCompletionSource<Mv3File>();
+            if (faulted)
+            {
+                source.SetException(new IOException("Speculative read failed."));
+                _ = source.Task.Exception;
+            }
+            pending.SetValue(preview, source.Task);
+            typeof(BattlePreview).GetField("_preparedPath", flags).SetValue(preview, path);
+            preview.PlayAction(ally.InstanceId, action);
+            Assert.That(pending.GetValue(preview), Is.Null);
+            Mv3File model = models[path];
+            if (!faulted)
+                source.SetResult(null);
+            preview.PlayAction(ally.InstanceId, action);
+            Assert.That(models[path], Is.SameAs(model));
         }
 
         [TestCase(800, 800, false)]

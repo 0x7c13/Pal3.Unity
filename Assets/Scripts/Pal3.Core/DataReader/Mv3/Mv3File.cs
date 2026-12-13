@@ -5,6 +5,9 @@
 
 namespace Pal3.Core.DataReader.Mv3
 {
+    using System;
+    using System.Runtime.CompilerServices;
+    using System.Runtime.InteropServices;
     using Primitives;
 
     public struct Mv3AnimationEvent
@@ -39,20 +42,40 @@ namespace Pal3.Core.DataReader.Mv3
         public int MaterialId;
         public Mv3IndexBuffer[] IndexBuffers;
         public int[] Commands;
+        internal ReadOnlyMemory<byte> PackedFaces;
+
+        internal readonly ReadOnlySpan<ushort> PackedIndices => MemoryMarshal.Cast<byte, ushort>(PackedFaces.Span);
+
+        internal readonly int FaceCount => PackedFaces.IsEmpty ? IndexBuffers.Length : PackedFaces.Length / 12;
+
+        internal readonly ReadOnlySpan<ushort> Triangle(int face) => PackedFaces.IsEmpty
+            ? IndexBuffers[face].TriangleIndex
+            : PackedIndices.Slice(face * 6, 3);
+
+        internal readonly ReadOnlySpan<ushort> TextureTriangle(int face) => PackedFaces.IsEmpty
+            ? IndexBuffers[face].TexCoordIndex
+            : PackedIndices.Slice(face * 6 + 3, 3);
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct Mv3Vert
     {
         public short X;
         public short Y;
         public short Z;
         public ushort N;
+
+        public readonly GameBoxVector3 Position => new(X, Y, Z);
     }
 
     public struct Mv3VertFrame
     {
         public uint GameBoxTick;
         public Mv3Vert[] Vertices;
+        internal ReadOnlyMemory<byte> PackedVertices;
+
+        internal readonly ReadOnlySpan<Mv3Vert> Source => Vertices != null
+            ? Vertices : MemoryMarshal.Cast<byte, Mv3Vert>(PackedVertices.Span);
     }
 
     public struct Mv3Mesh
@@ -73,6 +96,42 @@ namespace Pal3.Core.DataReader.Mv3
         public uint GameBoxTick;
         public GameBoxVector3[] GameBoxVertices;
         public ushort[] NativeNormals;
+        internal ReadOnlyMemory<byte> PackedVertices;
+        internal int[] PositionIndices;
+
+        // Playback keeps the original short positions, shared across materials and UV seams.
+        public readonly Mv3Positions Positions => new(this);
+    }
+
+    public readonly ref struct Mv3Positions
+    {
+        private readonly GameBoxVector3[] _expanded;
+        private readonly ReadOnlySpan<Mv3Vert> _packed;
+        private readonly int[] _indices;
+
+        internal Mv3Positions(Mv3AnimationKeyFrame frame)
+        {
+            _expanded = frame.GameBoxVertices;
+            _packed = frame.PositionIndices == null ? default : MemoryMarshal.Cast<byte, Mv3Vert>(frame.PackedVertices.Span);
+            _indices = frame.PositionIndices;
+        }
+
+        public ReadOnlySpan<Mv3Vert> Packed => _packed;
+
+        public ReadOnlySpan<int> Indices => _indices;
+
+        public int Length => _indices?.Length ?? _expanded.Length;
+
+        public GameBoxVector3 this[int index]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                if (_indices == null)
+                    return _expanded[index];
+                return _packed[_indices[index]].Position;
+            }
+        }
     }
 
     /// <summary>

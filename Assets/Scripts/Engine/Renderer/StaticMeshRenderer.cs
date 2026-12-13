@@ -6,7 +6,7 @@
 namespace Engine.Renderer
 {
     using System;
-    using System.Linq;
+    using System.Collections.Generic;
     using Core.Abstraction;
     using Core.Implementation;
     using Extensions;
@@ -33,15 +33,7 @@ namespace Engine.Renderer
             IMaterial[] materials,
             bool isDynamic)
         {
-            Dispose();
-
-            _meshRenderer = GameEntity.AddComponent<MeshRenderer>();
-            SetMaterials(materials);
-
-            _meshFilter = GameEntity.AddComponent<MeshFilter>();
-
-            Mesh mesh = new();
-            if (vertices.Length > ushort.MaxValue) mesh.indexFormat = IndexFormat.UInt32;
+            Mesh mesh = CreateMesh(vertices.Length, materials);
 
             if (isDynamic)
             {
@@ -91,12 +83,47 @@ namespace Engine.Renderer
             return mesh;
         }
 
+        private Mesh CreateMesh(int vertexCount, IMaterial[] materials)
+        {
+            Dispose();
+
+            _meshRenderer = GameEntity.AddComponent<MeshRenderer>();
+            SetMaterials(materials);
+
+            _meshFilter = GameEntity.AddComponent<MeshFilter>();
+
+            Mesh mesh = new();
+            if (vertexCount > ushort.MaxValue)
+                mesh.indexFormat = IndexFormat.UInt32;
+
+            return mesh;
+        }
+
+        // Unity copies each list into native storage before returning. The caller can
+        // immediately reuse the buffers for the next material group.
+        public Mesh RenderStatic(List<Vector3> vertices, List<int> triangles, List<Vector3> normals,
+            List<Vector2> mainUvs, List<Vector2> lightmapUvs, IMaterial[] materials)
+        {
+            Mesh mesh = CreateMesh(vertices.Count, materials);
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            if (normals.Count > 0)
+                mesh.SetNormals(normals);
+            mesh.SetUVs(0, mainUvs);
+            mesh.SetUVs(1, lightmapUvs);
+            _meshFilter.sharedMesh = mesh;
+            return mesh;
+        }
+
         private static readonly int ReceiveShadowsId = Shader.PropertyToID("_ReceiveShadows");
         private bool _shadowsDisabled;
 
         public void SetMaterials(IMaterial[] materials)
         {
-            _meshRenderer.sharedMaterials = materials.Select(material => material.NativeObject as Material).ToArray();
+            var native = new Material[materials.Length];
+            for (int i = 0; i < materials.Length; i++)
+                native[i] = materials[i].NativeObject as Material;
+            _meshRenderer.sharedMaterials = native;
             _materials = materials;
             if (_shadowsDisabled) DisableShadows();
         }

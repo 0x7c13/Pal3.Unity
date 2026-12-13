@@ -9,6 +9,11 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using System.Threading;
+    using Battle;
+    using Battle.Presentation;
+    using Core.Contract.Constants;
+    using Core.Contract.Enums;
+    using Core.DataReader.Mv3;
     using BattleEditor;
     using Engine.Core.Abstraction;
     using Game.Data;
@@ -46,6 +51,95 @@ namespace Pal3.Game.Tests
             cache.Dispose();
             Assert.That(data.EffectDefinitions.EffectDefinitions.Length, Is.GreaterThan(0));
             Assert.Throws<ObjectDisposedException>(() => cache.TakeData());
+        }
+
+        [Test, Category("LocalGameData")]
+        public void CancelledStartupStopsBeforeLoadingTheNextModelOrPublishingItsMetadata()
+        {
+            string root = DataRoot();
+            using var source = new CancellationTokenSource();
+            using var data = BattleData.OpenRuntime(root, 936);
+            var actor = new BattleParticipant { ActorId = 101 };
+            string path = data.ActionPath(actor, ActorConstants.ActionToNameMap[ActorActionType.BeAttack]);
+            source.Cancel();
+            var token = source.Token;
+            Assert.Throws<OperationCanceledException>(() => BattleData.OpenRuntime(root, 936, token));
+            Assert.Throws<OperationCanceledException>(() => data.ActorModel(path, true, token));
+            Assert.Throws<OperationCanceledException>(() => new Mv3MetadataReader().Read(Array.Empty<byte>(), 936, token));
+            Assert.Throws<OperationCanceledException>(() => data.PrepareCommonData(token));
+            Assert.That(data.PreparedAnimationCount, Is.Zero);
+            Assert.That(data.ActorModel(path, true).Meshes, Is.Not.Empty);
+        }
+
+        [TestCase(ActorActionType.BeAttack)]
+        [TestCase(ActorActionType.Win)]
+        [Category("LocalGameData")]
+        public void PartyActionsShareGeometryAcrossBattlesAndBothLightingModes(ActorActionType actionType)
+        {
+            using var cache = new BattleStartupCache(DataRoot(), 936, CancellationToken.None);
+            cache.Completion.GetAwaiter().GetResult();
+            using BattleData data = cache.TakeData();
+            int prepared = 0;
+            string action = ActorConstants.ActionToNameMap[actionType];
+            foreach (var info in data.Database.CombatActorInfos.Values)
+            {
+                if (info.Type != CombatActorType.MainActor)
+                    continue;
+                var actor = new BattleParticipant { ActorId = checked((int)info.Id) };
+                string folder = FileConstants.GetActorFolderVirtualPath(data.Model(actor));
+                if (data.Resources.Find(folder + data.Model(actor) + ".ini") == null ||
+                    !data.TryActionPath(actor, action, out string path))
+                    continue;
+
+                Mv3File model = data.ActorModel(path, includeNativeNormals: false);
+                Assert.That(data.ActorModel(path.ToUpperInvariant().Replace('\\', '/'), includeNativeNormals: true), Is.SameAs(model));
+                Mv3File original = data.Read(path, new Mv3FileReader(includeNativeNormals: true));
+                Assert.That(data.GetAnimationMetadata(path).TotalGameBoxTicks, Is.EqualTo(original.TotalGameBoxTicks));
+                Assert.That(model.Meshes.Length, Is.EqualTo(original.Meshes.Length));
+                for (int i = 0; i < model.Meshes.Length; i++)
+                {
+                    Mv3Mesh mesh = model.Meshes[i];
+                    Assert.That(mesh.GameBoxTriangles, Is.EqualTo(original.Meshes[i].GameBoxTriangles));
+                    Assert.That(mesh.NormalIndices, Is.EqualTo(original.Meshes[i].NormalIndices));
+                    Assert.That(mesh.KeyFrames.Length, Is.EqualTo(original.Meshes[i].KeyFrames.Length));
+                    for (int k = 0; k < mesh.KeyFrames.Length; k++)
+                    {
+                        Assert.That(mesh.KeyFrames[k].NativeNormals, Is.EqualTo(original.Meshes[i].KeyFrames[k].NativeNormals));
+                        Mv3Positions positions = mesh.KeyFrames[k].Positions;
+                        var actual = new Core.Primitives.GameBoxVector3[positions.Length];
+                        for (int vertex = 0; vertex < actual.Length; vertex++)
+                            actual[vertex] = positions[vertex];
+                        Assert.That(actual, Is.EqualTo(original.Meshes[i].KeyFrames[k].GameBoxVertices));
+                    }
+                }
+                string idle = data.ActionPath(actor, data.IdleAction(actor));
+                Assert.That(data.ActorModel(idle, false), Is.Not.SameAs(data.ActorModel(idle, false)));
+                TestContext.WriteLine($"Actor {actor.ActorId} reuses {path}");
+                prepared++;
+            }
+            TestContext.WriteLine($"Prepared {actionType} models: {prepared}");
+            Assert.That(prepared, Is.GreaterThanOrEqualTo(4));
+            data.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => data.ActorModel("disposed", false));
+        }
+
+        [Test, Category("LocalGameData")]
+        public void PreparedNumberGlyphsMatchTheOriginalFontAndSurvivePreviewChanges()
+        {
+            using var cache = new BattleStartupCache(DataRoot(), 936, CancellationToken.None);
+            cache.Completion.GetAwaiter().GetResult();
+            using BattleData data = cache.TakeData();
+            var font = new BattleNumberFont(data.Bytes(BattleData.NumberFontPath));
+            foreach (char character in "0123456789-MISS 蛊蠱文钱錢")
+            {
+                byte[] glyph = data.PreparedNumberGlyph(character);
+                Assert.That(glyph, Is.EqualTo(font.GlyphAlpha(character)));
+                glyph[0] ^= 255;
+                Assert.That(data.PreparedNumberGlyph(character), Is.EqualTo(font.GlyphAlpha(character)));
+            }
+            Assert.That(data.PreparedNumberGlyph('A'), Is.Null);
+            data.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => data.PreparedNumberGlyph('0'));
         }
 
         [Test, Category("LocalGameData")]

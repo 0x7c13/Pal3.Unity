@@ -47,9 +47,10 @@ namespace Pal3.BattleEditor
                 : presenter.Page == BattleHudPage.Protection
                     ? (focus?.StartsWith("protect:", StringComparison.Ordinal) == true ? focus[8..] : presenter.ProtectionSelection)
                     : presenter.Controller;
-            IEnumerable<BattleActorSnapshot> selected = presenter.Page == BattleHudPage.Targets ? presenter.Affected :
-                presenter.Page != BattleHudPage.Formation ? combat.Actors.Where(actor => actor.Id == selectedActor) : Array.Empty<BattleActorSnapshot>();
-            return selected.Select(actor => actor.Id).ToArray();
+            if (presenter.Page == BattleHudPage.Targets)
+                return presenter.Affected.Select(actor => actor.Id).ToArray();
+            return presenter.Page != BattleHudPage.Formation && combat.TryGetHudActor(selectedActor, out var selected)
+                ? new[] { selected.Id } : Array.Empty<string>();
         }
 
         private void ClearPreparedPointerClock()
@@ -138,7 +139,7 @@ namespace Pal3.BattleEditor
             _preparedPointerPreview = preview;
             _preparedPointerTick = combat.SimulationTick;
             _preparedPointerSeconds = seconds;
-            string[] selected = VisiblePointerActors(combat).ToArray();
+            IReadOnlyList<string> selected = VisiblePointerActors(combat);
             preview.SetSelection(PreviewWorldSelection ? selected : Array.Empty<string>(), seconds);
             foreach (var pointer in _pointers.Values)
                 if (pointer.Object != null)
@@ -162,8 +163,7 @@ namespace Pal3.BattleEditor
                         _pointerOwner.ReleaseCompositeObject(target);
                         throw;
                     }
-                    BattleActorSnapshot actor = combat.Actors.First(actor => actor.Id == id);
-                    if (!_pointerOwner.UsesToonRendering)
+                    if (!_pointerOwner.UsesToonRendering && combat.TryGetHudActor(id, out var actor))
                         GameBoxBattleRenderPhase.Apply(target, GameBoxBattleRenderOrder.Actor(combat.Variant == "PAL3A",
                         actor.Side == BattleSide.Ally, actor.ActorId));
                 }

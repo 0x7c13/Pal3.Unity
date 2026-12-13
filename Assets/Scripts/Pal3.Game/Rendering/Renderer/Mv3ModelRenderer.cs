@@ -281,14 +281,15 @@ namespace Pal3.Game.Rendering.Renderer
 
             MeshDataBuffer buffer = _renderMeshComponents[index].MeshDataBuffer;
             bool usesToon = _materialManager.UsesToonRendering;
-            int vertexCount = mv3Mesh.KeyFrames[0].GameBoxVertices.Length;
+            Mv3Positions positions = mv3Mesh.KeyFrames[0].Positions;
+            int vertexCount = positions.Length;
             buffer.AllocateOrResizeBuffers(vertexBufferSize: vertexCount,
                     normalBufferSize: _materialManager.RequiresNormals ? vertexCount : 0,
                     uvBufferSize: mv3Mesh.Uvs.Length,
                     triangleBufferSize: mv3Mesh.GameBoxTriangles.Length);
 
-            mv3Mesh.KeyFrames[0].GameBoxVertices.ToUnityPositions(
-                buffer.VertexBuffer, UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit);
+            for (int vertex = 0; vertex < vertexCount; vertex++)
+                buffer.VertexBuffer[vertex] = positions[vertex].ToUnityPosition(UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit);
             mv3Mesh.GameBoxTriangles.ToUnityTriangles(buffer.TriangleBuffer);
             mv3Mesh.Uvs.ToUnityVector2s(buffer.UvBuffer);
 
@@ -673,13 +674,31 @@ namespace Pal3.Game.Rendering.Renderer
                         ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
 
                 Vector3[] vertices = meshComponent.MeshDataBuffer.VertexBuffer;
-                for (int j = 0; j < vertices.Length; j++)
+                Mv3AnimationKeyFrame[] frames = _meshes[i].KeyFrames;
+                const float scale = UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit;
+                if (frames[currentFrameIndex].GameBoxVertices is { } start)
                 {
-                    vertices[j] = Vector3.Lerp(
-                        _meshes[i].KeyFrames[currentFrameIndex].GameBoxVertices[j]
-                            .ToUnityPosition(UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit),
-                        _meshes[i].KeyFrames[nextFrameIndex].GameBoxVertices[j]
-                            .ToUnityPosition(UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit), influence);
+                    GameBoxVector3[] end = frames[nextFrameIndex].GameBoxVertices;
+                    for (int j = 0; j < vertices.Length; j++)
+                        vertices[j] = Vector3.LerpUnclamped(start[j].ToUnityPosition(scale), end[j].ToUnityPosition(scale), influence);
+                }
+                else
+                {
+                    // All frames in this material share the same source mapping.
+                    Mv3Positions positions = frames[currentFrameIndex].Positions;
+                    ReadOnlySpan<int> indices = positions.Indices;
+                    ReadOnlySpan<Mv3Vert> first = positions.Packed;
+                    ReadOnlySpan<Mv3Vert> second = frames[nextFrameIndex].Positions.Packed;
+                    for (int j = 0; j < vertices.Length; j++)
+                    {
+                        int source = indices[j];
+                        // Match ToUnityPosition before interpolation, without constructing two GameBox vectors.
+                        ref readonly Mv3Vert a = ref first[source];
+                        ref readonly Mv3Vert b = ref second[source];
+                        var from = new Vector3(-(float)a.X / scale, a.Y / scale, a.Z / scale);
+                        var to = new Vector3(-(float)b.X / scale, b.Y / scale, b.Z / scale);
+                        vertices[j] = Vector3.LerpUnclamped(from, to, influence);
+                    }
                 }
 
                 meshComponent.Mesh.SetVertices(vertices);
@@ -693,6 +712,7 @@ namespace Pal3.Game.Rendering.Renderer
                     FillNativeNormals(_meshes[i], meshComponent.MeshDataBuffer.NormalBuffer, currentFrameIndex, nextFrameIndex, influence);
                     meshComponent.Mesh.SetNormals(meshComponent.MeshDataBuffer.NormalBuffer);
                 }
+                // SetVertices alone leaves stale bounds on the dynamic MV3 mesh.
                 meshComponent.Mesh.RecalculateBounds();
             }
 

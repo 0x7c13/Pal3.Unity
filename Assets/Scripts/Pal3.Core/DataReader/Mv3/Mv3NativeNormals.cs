@@ -6,6 +6,7 @@
 namespace Pal3.Core.DataReader.Mv3
 {
     using System;
+    using System.Threading;
     using Primitives;
 
     /// <summary>The original morph renderer repairs exported normals at each keyframe.</summary>
@@ -15,18 +16,29 @@ namespace Pal3.Core.DataReader.Mv3
         private const double LongitudeScale = 40.584509359066445;
         private const float Pi = 3.1415926535f;
 
-        public static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes)
+        public static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes) =>
+            Calculate(frames, attributes, default);
+
+        internal static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes, CancellationToken cancellation)
         {
             var result = new ushort[frames.Length][];
+            GameBoxVector3[] sums = Array.Empty<GameBoxVector3>();
             for (int frame = 0; frame < frames.Length; frame++)
             {
-                Mv3Vert[] vertices = frames[frame].Vertices;
-                var sums = new GameBoxVector3[vertices.Length];
+                cancellation.ThrowIfCancellationRequested();
+                ReadOnlySpan<Mv3Vert> vertices = frames[frame].Source;
+                if (sums.Length != vertices.Length)
+                    sums = new GameBoxVector3[vertices.Length];
+                else
+                    Array.Clear(sums, 0, sums.Length);
                 foreach (Mv3Attribute attribute in attributes)
                 {
-                    foreach (Mv3IndexBuffer face in attribute.IndexBuffers)
+                    ReadOnlySpan<ushort> packedFaces = attribute.PackedIndices;
+                    int count = attribute.FaceCount;
+                    for (int face = 0; face < count; face++)
                     {
-                        ushort[] indices = face.TriangleIndex;
+                        ReadOnlySpan<ushort> indices = packedFaces.IsEmpty
+                            ? attribute.IndexBuffers[face].TriangleIndex : packedFaces.Slice(face * 6, 3);
                         GameBoxVector3 a = Position(vertices[indices[0]]);
                         GameBoxVector3 b = Position(vertices[indices[1]]) - a;
                         GameBoxVector3 c = Position(vertices[indices[2]]) - a;

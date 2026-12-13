@@ -192,6 +192,18 @@ namespace Pal3.Battle
             }
         }
 
+        // Vital bars advance on the UI clock, including between simulation ticks.
+        public bool TryGetHudVitals(string actorId, out (int Hp, int MaxHp, int Sp, int MaxSp, int Mp, int MaxMp) values)
+        {
+            if (actorId != null && _byId.TryGetValue(actorId, out Actor actor))
+            {
+                values = (actor.Hp, actor.Attributes[0], actor.Sp, actor.Attributes[1], actor.Mp, actor.Attributes[2]);
+                return true;
+            }
+            values = default;
+            return false;
+        }
+
         public bool TryGetHudActor(string actorId, out BattleHudActorInfo info)
         {
             if (actorId != null && _byId.TryGetValue(actorId, out Actor actor))

@@ -9,6 +9,7 @@ namespace Pal3.Core.Tests
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Threading;
     using System.Linq;
     using System.Text;
     using DataReader.Cpk;
@@ -102,6 +103,91 @@ namespace Pal3.Core.Tests
         }
 
         [Test]
+        public void StreamedLzoStopsAtTheReadInProgressWhenCancelled()
+        {
+            using var cancellation = new CancellationTokenSource();
+            byte[] input = { 22, 72, 69, 76, 76, 79, 17, 0, 0 };
+            using var stream = new ShortReadStream(input, cancellation);
+            var error = Assert.Throws<OperationCanceledException>(() =>
+                LzoStreamReader.Read(stream, input.Length, 5, cancellation.Token));
+            Assert.That(error.CancellationToken, Is.EqualTo(cancellation.Token));
+            Assert.That(stream.Position, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void StreamedLzoHandlesSplitTokensOverlappingMatchesAndEntryBoundaries()
+        {
+            // ABCD followed by a distance-one match of length six and a trailing literal.
+            byte[] input = { 21, 65, 66, 67, 68, 161, 0, 69, 17, 0, 0, 255 };
+            using var stream = new ShortReadStream(input);
+            byte[] output = LzoStreamReader.Read(stream, input.Length - 1, 11);
+            Assert.That(Encoding.ASCII.GetString(output), Is.EqualTo("ABCDDDDDDDE"));
+            Assert.That(stream.ReadByte(), Is.EqualTo(255));
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(input), input.Length, 11));
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(input), 10, 11));
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(input), 11, 10));
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(input), 11, 12));
+            Assert.Throws<EndOfStreamException>(() => LzoStreamReader.Read(new MemoryStream(input, 0, 6), 11, 11));
+        }
+
+        [TestCase(2049, 0, 0)]
+        [TestCase(16385, 17, 4)]
+        [TestCase(32768, 25, 0)]
+        public void StreamedLzoSupportsExtendedRunsAndDistantMatches(int size, byte token, byte offset)
+        {
+            // Extended literal run followed by a three-byte reference to its first byte.
+            var input = new List<byte> { 0 };
+            int extension = size - 18;
+            while (extension > 255)
+            {
+                input.Add(0);
+                extension -= 255;
+            }
+            input.Add((byte)extension);
+            byte[] literals = Enumerable.Range(0, size).Select(i => (byte)(i % 251)).ToArray();
+            input.AddRange(literals);
+            input.Add(token);
+            input.Add(offset);
+            if (token != 0)
+                input.Add(0);
+            input.AddRange(new byte[] { 17, 0, 0 });
+            byte[] bytes = input.ToArray();
+            using var stream = new ShortReadStream(bytes);
+            byte[] output = LzoStreamReader.Read(stream, bytes.Length, size + 3);
+            Assert.That(output, Is.EqualTo(literals.Concat(literals.Take(3)).ToArray()));
+        }
+
+        [Test]
+        public void StreamedLzoHandlesShortMatchesAndRejectsInvalidDistancesAndEndMarkers()
+        {
+            // One literal, a two-byte short match, then a three-byte M3 match.
+            byte[] bytes = { 18, 65, 0, 0, 33, 0, 0, 17, 0, 0 };
+            Assert.That(LzoStreamReader.Read(new ShortReadStream(bytes), bytes.Length, 6),
+                Is.EqualTo(Encoding.ASCII.GetBytes("AAAAAA")));
+            bytes[3] = 1;
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(bytes), bytes.Length, 6));
+            Assert.That(LzoStreamReader.Read(new MemoryStream(new byte[] { 17, 0, 0 }), 3, 0), Is.Empty);
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(new byte[] { 17, 1, 0 }), 3, 0));
+            Assert.Throws<OverflowException>(() => LzoStreamReader.Read(new MemoryStream(new byte[] { 18, 65, 18, 0, 0 }), 5, 1));
+        }
+
+        private sealed class ShortReadStream : MemoryStream
+        {
+            private readonly CancellationTokenSource _cancelOnRead;
+
+            internal ShortReadStream(byte[] data, CancellationTokenSource cancelOnRead = null) : base(data)
+            {
+                _cancelOnRead = cancelOnRead;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                _cancelOnRead?.Cancel();
+                return base.Read(buffer, offset, Math.Min(count, 1));
+            }
+        }
+
+        [Test]
         public void LzoRejectsShortInputAndIncorrectDeclaredOutputSize()
         {
             foreach (int length in new[] { 0, 1, 2 })
@@ -112,7 +198,30 @@ namespace Pal3.Core.Tests
             Assert.DoesNotThrow(() => MiniLzo.Decompress(new byte[] { 17, 0, 0 }, Array.Empty<byte>()));
         }
 
-        private string Fixture(string name, string virtualPath, bool compressed)
+        [Test]
+        public void LargeArchiveEntryStreamsFromItsOwnOffsetAndStopsBeforeTheFileName()
+        {
+            const int size = 1024 * 1024 + 31;
+            byte[] output = new byte[size];
+            new Random(508).NextBytes(output);
+            var packed = new List<byte> { 0 };
+            int extension = size - 18;
+            while (extension > 255)
+            {
+                packed.Add(0);
+                extension -= 255;
+            }
+            packed.Add((byte)extension);
+            packed.AddRange(output);
+            packed.AddRange(new byte[] { 17, 0, 0 });
+            Fixture("test.cpk", @"data\test.bin", true, packed.ToArray(), size);
+            var fs = new CpkFileSystem(_root, Hash(), 936);
+            fs.Mount("test.cpk", 936);
+            byte[] actual = fs.ReadAllBytes(@"test.cpk\data\test.bin", streamCompressedInput: true);
+            Assert.That(actual.SequenceEqual(output), Is.True);
+        }
+
+        private string Fixture(string name, string virtualPath, bool compressed, byte[] content = null, uint outputSize = 5)
         {
             var crc = Hash();
             var entries = new List<(uint crc, uint parent, uint flag, byte[] data, string name)>();
@@ -122,8 +231,8 @@ namespace Pal3.Core.Tests
             {
                 prefix += (prefix.Length == 0 ? "" : "\\") + parts[i];
                 uint key = crc.Compute(prefix, 936); bool directory = i < parts.Length - 1;
-                byte[] payload = directory ? Array.Empty<byte>() : compressed ?
-                    new byte[] { 22, 72, 69, 76, 76, 79, 17, 0, 0 } : Encoding.ASCII.GetBytes("HELLO");
+                byte[] payload = directory ? Array.Empty<byte>() : content ?? (compressed ?
+                    new byte[] { 22, 72, 69, 76, 76, 79, 17, 0, 0 } : Encoding.ASCII.GetBytes("HELLO"));
                 entries.Add((key, parent, directory ? 3u : compressed ? 1u : 0x10001u, payload, parts[i]));
                 parent = key;
             }
@@ -137,7 +246,9 @@ namespace Pal3.Core.Tests
                 {
                     byte[] filename = Encoding.ASCII.GetBytes(entry.name + '\0');
                     w.Write(entry.crc); w.Write(entry.flag); w.Write(entry.parent); w.Write(start);
-                    w.Write((uint)entry.data.Length); w.Write(entry.data.Length == 0 ? 0u : 5u); w.Write((uint)filename.Length);
+                    w.Write((uint)entry.data.Length);
+                    w.Write(entry.data.Length == 0 ? 0u : outputSize);
+                    w.Write((uint)filename.Length);
                     long tablePosition = w.BaseStream.Position; w.At(start); w.Write(entry.data); w.Write(filename);
                     start += (uint)(entry.data.Length + filename.Length); w.BaseStream.Position = tablePosition;
                 }

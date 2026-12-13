@@ -20,6 +20,7 @@ namespace Pal3.Game.Rendering.Renderer
     using Engine.Services;
     using Material;
     using UnityEngine;
+    using UnityEngine.Rendering;
     using Color = Core.Primitives.Color;
 
     /// <summary>
@@ -45,6 +46,7 @@ namespace Pal3.Game.Rendering.Renderer
         private readonly Dictionary<(string main, string lightmap, GameBoxBlendFlag blend, int nativeMaterial), RenderModelOpacity> _meshMaterials = new();
         private readonly Dictionary<(Color diffuse, Color ambient, bool vertexColors), int> _nativeMaterialIds = new();
 
+        private List<Mesh> _shadowMeshes;
         private bool _isStaticObject;
         private Color _tintColor;
         private bool _forceOpaqueWater;
@@ -79,9 +81,11 @@ namespace Pal3.Game.Rendering.Renderer
             _textureCache = BuildTextureCache(polFile, textureProvider);
 
             var batches = new Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch>();
+            var textures = new List<(string name, ITexture2D texture)>(2);
+            var immediate = new PolMeshBatch();
             for (int i = 0; i < polFile.Meshes.Length; i++)
             {
-                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance);
+                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate);
             }
             foreach (var entry in batches)
                 RenderGeometry("POL " + entry.Key.cell, entry.Value, entry.Key.materials, appearance: entry.Key.appearance);
@@ -89,6 +93,72 @@ namespace Pal3.Game.Rendering.Renderer
             if (animateWater && _waterSurfaces != null)
             {
                 _waterAnimation = StartCoroutine(AnimateWaterTextures());
+            }
+        }
+
+        // Only called on the immutable level POL. Its child meshes share one local space.
+        // The Toon shadow pass ignores baked lightmaps and tint. Cutouts additionally
+        // sample the transformed main texture using the original alpha threshold.
+        internal void BatchSceneShadows()
+        {
+            if (!_isStaticObject || !_materialManager.UsesToonRendering || _materialManager.NativeLighting != null ||
+                _modelMode != PolModelMode.Game || _meshRenderers.Count < 4 || _shadowMeshes != null)
+                return;
+
+            const float cellSize = 12f;
+            Shader opaque = Shader.Find(GameMaterialManager.ToonOpaqueShaderName);
+            Shader cutout = Shader.Find(GameMaterialManager.ToonCutoutShaderName);
+            var groups = new Dictionary<(Vector3Int cell, Shader shader, Texture texture, Vector2 scale, Vector2 offset, float threshold),
+                List<(MeshRenderer renderer, Mesh mesh)>>();
+            foreach (StaticMeshRenderer source in _meshRenderers)
+            {
+                var renderer = source.GetComponent<MeshRenderer>();
+                if (renderer.shadowCastingMode != ShadowCastingMode.On || !renderer.enabled)
+                    continue;
+                var material = renderer.sharedMaterial;
+                if (material == null || (material.shader != opaque && material.shader != cutout))
+                    continue;
+                Mesh mesh = source.GetMesh();
+                Bounds bounds = mesh.bounds;
+                if (bounds.size.x > cellSize || bounds.size.y > cellSize || bounds.size.z > cellSize ||
+                    mesh.vertexCount > PolMeshBatch.MaximumVertices || !mesh.isReadable || mesh.subMeshCount != 1)
+                    continue;
+                bool masked = material.shader == cutout;
+                var key = (Vector3Int.FloorToInt(bounds.center / cellSize), material.shader,
+                    masked ? material.mainTexture : null, masked ? material.mainTextureScale : default,
+                    masked ? material.mainTextureOffset : default, masked ? material.GetFloat("_Threshold") : 0f);
+                if (!groups.TryGetValue(key, out var group))
+                    groups.Add(key, group = new());
+                group.Add((renderer, mesh));
+            }
+
+            foreach (var group in groups.Values)
+            {
+                if (group.Count < 4)
+                    continue;
+                int vertices = 0;
+                foreach (var part in group)
+                    vertices += part.mesh.vertexCount;
+                if (vertices > PolMeshBatch.MaximumVertices)
+                    continue;
+
+                var parts = new CombineInstance[group.Count];
+                for (int i = 0; i < parts.Length; i++)
+                    parts[i].mesh = group[i].mesh;
+                var combined = new Mesh { name = "POL shadows" };
+                (_shadowMeshes ??= new()).Add(combined);
+                combined.CombineMeshes(parts, mergeSubMeshes: true, useMatrices: false);
+                combined.UploadMeshData(true);
+
+                var entity = GameEntityFactory.Create("POL shadows", GameEntity, worldPositionStays: false);
+                _meshEntities.Add(entity);
+                entity.IsStatic = true;
+                entity.AddComponent<MeshFilter>().sharedMesh = combined;
+                var shadow = entity.AddComponent<MeshRenderer>();
+                shadow.sharedMaterial = group[0].renderer.sharedMaterial;
+                shadow.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                foreach (var part in group)
+                    part.renderer.shadowCastingMode = ShadowCastingMode.Off;
             }
         }
 
@@ -156,7 +226,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         private void RenderMeshInternal(PolGeometryNode meshNode, PolMesh mesh,
             Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch> batches,
-            int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance)
+            int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance,
+            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate)
         {
             Vector3[] positions = mesh.VertexInfo.GameBoxPositions.ToUnityPositions();
             Vector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals.ToUnityNormals() : null;
@@ -176,7 +247,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             for (int i = 0; i < mesh.Textures.Length; i++)
             {
-                List<(string name, ITexture2D texture)> textures = new();
+                textures.Clear();
                 foreach (string textureName in mesh.Textures[i].Material.TextureFileNames)
                 {
                     if (string.IsNullOrEmpty(textureName))
@@ -239,7 +310,7 @@ namespace Pal3.Game.Rendering.Renderer
                 bool batchable = _modelMode == PolModelMode.Game && sharedLighting && _isStaticObject && blendFlag == GameBoxBlendFlag.Opaque &&
                     !mainTexture.name.StartsWith(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, StringComparison.OrdinalIgnoreCase);
                 Vector3Int cell = default;
-                batchable &= PolMeshBatch.TryGetCell(map, positions, out cell);
+                batchable = batchable && PolMeshBatch.TryGetCell(map, positions, out cell);
                 PolMeshBatch geometry;
                 if (batchable)
                 {
@@ -255,7 +326,11 @@ namespace Pal3.Game.Rendering.Renderer
                         batches.Add(key, geometry = new PolMeshBatch());
                 }
                 else
-                    geometry = new PolMeshBatch();
+                {
+                    // Unbatched groups are uploaded synchronously inside this iteration.
+                    immediate.Clear();
+                    geometry = immediate;
+                }
 
 #if UNITY_EDITOR
                 geometry.Sources.Add(new PolMeshBatchInfoPresenter.SourceGroup
@@ -298,9 +373,8 @@ namespace Pal3.Game.Rendering.Renderer
             StaticMeshRenderer renderer = entity.AddComponent<StaticMeshRenderer>();
             _meshRenderers.Add(renderer);
             _meshEntities.Add(entity);
-            Mesh mesh = renderer.Render(geometry.Positions.ToArray(), geometry.Triangles.ToArray(),
-                geometry.Normals.Count > 0 ? geometry.Normals.ToArray() : null,
-                (0, geometry.MainUvs.ToArray()), (1, geometry.LightmapUvs.ToArray()), materials.Materials, isDynamic: false);
+            Mesh mesh = renderer.RenderStatic(geometry.Positions, geometry.Triangles, geometry.Normals,
+                geometry.MainUvs, geometry.LightmapUvs, materials.Materials);
             if (geometry.Colors.Count > 0)
                 mesh.SetColors(geometry.Colors);
             if (sourceBounds.HasValue)
@@ -385,6 +459,12 @@ namespace Pal3.Game.Rendering.Renderer
             foreach (IGameEntity entity in _meshEntities)
                 entity.Destroy();
             _meshEntities.Clear();
+            if (_shadowMeshes != null)
+            {
+                foreach (Mesh mesh in _shadowMeshes)
+                    mesh.Destroy();
+                _shadowMeshes = null;
+            }
 
             foreach (RenderModelOpacity materials in _meshMaterials.Values)
             {

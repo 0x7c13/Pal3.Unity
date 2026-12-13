@@ -70,6 +70,8 @@ namespace Pal3.Battle
         private bool _coAttackAtbPaused;
         private CoAttackStageRun _coAttackFadeOwner;
 
+        public bool HasActiveCoAttack => _coAttackStages.Count != 0;
+
         public bool IsCoAttackAtbPaused => _coAttackAtbPaused;
 
         public float CoAttackScreenOpacity
@@ -187,6 +189,7 @@ namespace Pal3.Battle
             foreach (CoAttackStageRun stage in _coAttackStages.Values.Where(stage => stage.Finished).ToArray())
             {
                 _coAttackStages.Remove(stage.Run.Id);
+                (_effects as IBattleCoAttackPreloader)?.ReleasePreload(stage.Run.Id);
                 _coAttackChecked.Remove(stage.Run.Id);
                 _stage.Cancel(stage.Handle);
                 // Both native system threads release the global ATB pause on completion.
@@ -228,6 +231,16 @@ namespace Pal3.Battle
             return false;
         }
 
+        private void PreloadCoAttackGroup(int groupId, long actionId)
+        {
+            if (groupId < 0)
+                return;
+            if (_effects is IBattleCoAttackPreloader scoped)
+                scoped.Preload(groupId, actionId);
+            else if (_effects is IBattleEffectPreloader preloader)
+                preloader.Preload(groupId);
+        }
+
         private bool AdvanceCoAttackSubtask(CoAttackStageRun stage, BattleCoAttackStep step, CoAttackSubtask sub, BattleStageContext context)
         {
             bool requireEnd = stage.Run.EndRequested;
@@ -237,13 +250,8 @@ namespace Pal3.Battle
                 case BattleCoAttackStep.GrabSource:
                     return PhysicalBodyIdle(stage.Source) && TryGrabStageBody(stage.Source, stage.Handle);
                 case BattleCoAttackStep.Preload:
-                    if (_effects is IBattleEffectPreloader preloader)
-                    {
-                        if (stage.Profile.FirstGroupId >= 0)
-                            preloader.Preload(stage.Profile.FirstGroupId);
-                        if (stage.Profile.SecondGroupId >= 0)
-                            preloader.Preload(stage.Profile.SecondGroupId);
-                    }
+                    PreloadCoAttackGroup(stage.Profile.FirstGroupId, stage.Run.Id);
+                    PreloadCoAttackGroup(stage.Profile.SecondGroupId, stage.Run.Id);
                     return true;
                 case BattleCoAttackStep.FadeOutToCombo:
                 case BattleCoAttackStep.FadeInToCombo:
@@ -432,6 +440,7 @@ namespace Pal3.Battle
             _coAttackChecked.Remove(run.Id);
             if (!_coAttackStages.Remove(run.Id, out CoAttackStageRun stage))
                 return;
+            (_effects as IBattleCoAttackPreloader)?.ReleasePreload(run.Id);
             HideStageMessage(stage);
             if (stage.FirstHandle != 0)
                 StopEffect(stage.FirstHandle);
