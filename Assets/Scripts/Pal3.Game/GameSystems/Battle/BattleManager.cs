@@ -262,10 +262,13 @@ namespace Pal3.Game.GameSystems.Battle
                 return false;
             }
 
-            // A hit can block Repeat while the wheel still belongs to this ally.
-            // Never defer an immediately usable command or interrupt a submenu.
-            string actor = Session.PendingInputActor;
-            if (actor != null && (!onCommandWheel || Session.WaitingActor != actor || Session.CanRequestAiRepeat(actor)))
+            if (!onCommandWheel && Session.PendingInputActor != null)
+                return false;
+
+            // A full gauge during a formation move does not yet own the wheel.
+            // Bind only to an actual controller, including one interrupted by a hit.
+            string actor = Session.WaitingActor;
+            if (Session.CanRequestAiRepeat(actor))
                 return false;
 
             _repeatActor = actor;

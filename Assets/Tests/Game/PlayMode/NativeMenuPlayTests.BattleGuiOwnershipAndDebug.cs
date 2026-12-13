@@ -443,6 +443,68 @@ namespace Pal3.Game.Tests
 
 #if PAL3 && UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatAfterFormationWaitsForReturningAlly()
+        {
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                saved.AiProfiles.Clear();
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var session = manager.Session;
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+
+                // Both allies start with full gauges in a successful ambush.
+                var allies = session.Actors.Where(actor => actor.Side == Model.BattleSide.Ally).ToArray();
+                var live = (IDictionary)Field(session, "_byId");
+                SetFormationTestControllerReady(session, live, allies[0].Id);
+                object second = live[allies[1].Id];
+                second.GetType().GetField("Gauge", Members).SetValue(second, Model.BattleSession.FullGauge);
+                second.GetType().GetField("Ready", Members).SetValue(second, true);
+                Call(overlay, "LateUpdate");
+                var hud = (BattleHudView)Field(overlay, "_hud");
+                Assert.That(hud.Presenter.BeginFormation(), Is.True);
+                Assert.That(hud.Presenter.MoveFormation(allies[0].Id, allies[1].Slot), Is.True);
+                Assert.That(hud.Presenter.CommitFormation(), Is.True);
+
+                // Closing immediately spends the first ally's turn while the second is still moving.
+                Assert.That(session.PendingInputActor, Is.EqualTo(allies[1].Id));
+                Assert.That(session.WaitingActor, Is.Null);
+                Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                manager.Update(0f);
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                for (int tick = 0; tick < 300 && session.WaitingActor == null; tick++)
+                {
+                    session.Step();
+                }
+                Assert.That(session.WaitingActor, Is.EqualTo(allies[1].Id));
+                manager.Update(0f);
+                Assert.That(session.Inputs.Single(i => i.Kind == Model.BattleInputKind.AiRepeat).Actor, Is.EqualTo(allies[1].Id));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BattleRepeatDuringGaugeWaitRunsOnceForTheNextManualAlly() =>
             CheckQueuedRepeatDuringHurt(KeyCode.None);
 
