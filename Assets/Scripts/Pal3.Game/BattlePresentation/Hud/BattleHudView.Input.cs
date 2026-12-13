@@ -420,6 +420,14 @@ namespace Pal3.BattleEditor
 
         internal bool ShowGamepadHints => _navigationInput && _inputEnabled && _hintGamepad is { added: true, enabled: true };
 
+        internal string AttackButtonLabel => !ShowGamepadHints ? null : _hintGamepad.buttonWest.shortDisplayName switch
+        {
+            "Square" => "□",
+            "Y" => "Y",
+            "X" => "X",
+            _ => "左键"
+        };
+
         internal string SwordTriggerLabel => ShowGamepadHints ? _hintGamepad.leftTrigger.shortDisplayName ?? "LT" : null;
 
         internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&

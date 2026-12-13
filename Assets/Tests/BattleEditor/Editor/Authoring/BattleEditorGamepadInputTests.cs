@@ -924,6 +924,25 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(intents[2].Direction, Is.EqualTo(BattleHudDirection.UpRight));
         }
 
+        [TestCase("Gamepad", "X")]
+        [TestCase("DualSenseGamepadHID", "□")]
+        [TestCase("SwitchProControllerHID", "Y")]
+        public void AttackHintUsesTheActiveGamepadsLeftFaceButton(string layout, string expected)
+        {
+            _otherGamepad = (Gamepad)InputSystem.AddDevice(layout);
+            var hud = new BattleHudView();
+            hud.TakeGamepadInput(BattleHudTests.Session());
+            hud.SetInitialGamepad(_otherGamepad);
+            Assert.That(hud.AttackButtonLabel, Is.EqualTo(expected));
+            hud.SetInputFocus(false);
+            Assert.That(hud.AttackButtonLabel, Is.Null);
+            hud.SetInputFocus(true);
+            hud.SetInitialGamepad(_gamepad);
+            Assert.That(hud.AttackButtonLabel, Is.EqualTo("X"));
+            hud.TakeNavigationInput();
+            Assert.That(hud.AttackButtonLabel, Is.Null);
+        }
+
         [UnityTest]
         public IEnumerator DualSenseSelectsSwordAcrossSplitDpadReleaseAndShowsL2()
         {
