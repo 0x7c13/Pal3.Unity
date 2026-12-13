@@ -75,8 +75,10 @@ namespace Pal3.Game.Tests
                 Assert.That(menu.IsNativeMedicinePresenting, Is.False);
                 Assert.That(View().Title, Is.EqualTo("合成成功"));
                 Assert.That(inventory.GetQuantity(6201), Is.EqualTo(4));
-                // Advance above switches pages synchronously; allow the new UGUI
-                // graphics one frame to register before testing a real pointer hit.
+                Assert.That(craft.gameObject.activeInHierarchy, Is.True);
+                Assert.That(craft.IsInteractable(), Is.False);
+                Assert.That(View().Selectables.Contains(craft), Is.False);
+                // Allow the dialog one frame to register before testing a real pointer hit.
                 yield return null;
                 CaptureLayoutScreenshot(View(), "Medicine-success");
                 Button confirm = ButtonFor("确定");
@@ -222,7 +224,11 @@ namespace Pal3.Game.Tests
                     Assert.That(rolls, Is.EqualTo(1));
                     if (cleanup == 0)
                     {
+                        var craft = ButtonFor("开始制药");
                         presentation.Advance(5.01);
+                        Assert.That(craft.gameObject.activeInHierarchy, Is.True);
+                        Assert.That(craft.IsInteractable(), Is.False);
+                        Assert.That(ButtonFor("确定").IsInteractable(), Is.True);
                         Assert.That(View().Title, Is.EqualTo("合成失败"));
                     }
                     else if (cleanup == 1)

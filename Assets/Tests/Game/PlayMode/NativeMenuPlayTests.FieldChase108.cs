@@ -115,6 +115,37 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator JiulongCliffTimbersSealBothEdgesUntilEitherIsCleared()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var map = scene.GetTilemap();
+            Vector3 Tile(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+
+            Vector3 edge = Tile(187, 122) + Vector3.left * .28f;
+            Vector3 exit = Tile(187, 132) + Vector3.left * .28f;
+            Assert.That(map.TryResolvePlayerStep(0, edge, exit, out _), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, exit, edge, out _), Is.False);
+            var player = scene.GetActorGameEntity(0);
+            var moves = player.GetComponent<ActorMovementController>();
+            player.Transform.Position = edge;
+            for (int step = 0; step < 70; step++)
+                moves.MoveTowards(exit, MovementMode.Run, false, .1f, Mathf.PI);
+            Assert.That(moves.GetTilePosition().y, Is.LessThan(127));
+
+            foreach (var (id, x) in new[] { (19, 184), (20, 179) })
+            {
+                Vector3 start = Tile(x, 121);
+                Vector3 end = Tile(x, 133);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
+                scene.DeactivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.True, $"open {id}");
+                scene.ActivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator OpeningOneTimberLeavesRoomForThePlayerCapsule()
         {
             yield return BootAndEnter();

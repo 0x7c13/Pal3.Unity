@@ -278,6 +278,11 @@ namespace Pal3.Game.Dev
         private void NativeMessage(string title, string message, Action back)
         {
             NativeBegin(NativeMenuPage.Dialog, title, back, navigation: false);
+            DrawNativeMessage(title, message, back);
+        }
+
+        private void DrawNativeMessage(string title, string message, Action back)
+        {
             NativePanel(new Rect(160, 165, 480, 260));
             _nativeView.Text("Dialog title", title, new Rect(190, 183, 420, 34), 24, NativeLight);
             NativeDialogBody(message, new Rect(190, 231, 420, 118), 20);

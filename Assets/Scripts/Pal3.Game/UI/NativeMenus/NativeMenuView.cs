@@ -222,11 +222,30 @@ namespace Pal3.Game.UI.NativeMenus
             Content = Rect("Content", new Rect(0f, 0f, LogicalWidth, LogicalHeight), Viewport);
         }
 
-        internal void Clear()
+        internal void BeginOverlay(string title, Action back)
+        {
+            // Retain the current visuals until the dialog is dismissed. Its
+            // controls must no longer participate in navigation or raycasts.
+            Transform background = Content;
+            ClearSelectionInside(background);
+            ClearControls();
+            var group = background.gameObject.AddComponent<CanvasGroup>();
+            group.interactable = false;
+            group.blocksRaycasts = false;
+            Title = title;
+            _back = back;
+            TabRequested = null;
+            ActorRequested = null;
+            Rect bounds = new(0, 0, LogicalWidth, LogicalHeight);
+            Content = Rect("Dialog", bounds, Viewport);
+            background.SetParent(Content, false);
+            var shade = Rect("Dialog shade", bounds).gameObject.AddComponent<Image>();
+            shade.color = DarkBackdropColor;
+        }
+
+        private void ClearControls()
         {
             SystemPageRequested = null;
-            Transform oldContent = Content;
-            Content = null;
             DeferInitialSelection = false;
             _preferred = null;
             _lastValidSelection = null;
@@ -254,7 +273,13 @@ namespace Pal3.Game.UI.NativeMenus
             _selectables.Clear();
             _scrolls.Clear();
             _pendingThumbnails.Clear();
+        }
 
+        internal void Clear()
+        {
+            Transform oldContent = Content;
+            Content = null;
+            ClearControls();
             if (oldContent != null)
             {
                 ClearSelectionInside(oldContent);

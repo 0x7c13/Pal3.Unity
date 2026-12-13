@@ -46,6 +46,14 @@ namespace Pal3.Game.Dev
         }
 
 #if PAL3
+        private void ShowMedicineResult(string title, string message, Action back)
+        {
+            _nativePage = NativeMenuPage.Dialog;
+            _pageBack = back;
+            _nativeView.BeginOverlay(title, back);
+            DrawNativeMessage(title, message, back);
+        }
+
         internal void PresentNativeMedicine(Func<(bool committed, bool succeeded, string feedback)> attempt, Action returnToCrafting)
         {
             if (IsNativeMedicinePresenting || _nativePage != NativeMenuPage.Crafting || _nativeView?.Content == null)
@@ -62,7 +70,7 @@ namespace Pal3.Game.Dev
                         return;
                     _medicinePresentation = null;
                     PlayNativeUiFeedbackSfx(succeeded ? "wa006" : "wa007");
-                    NativeMessage(succeeded ? "合成成功" : "合成失败", feedback, returnToCrafting);
+                    ShowMedicineResult(succeeded ? "合成成功" : "合成失败", feedback, returnToCrafting);
                 }, () =>
                 {
                     if (_medicinePresentation == view)
@@ -74,7 +82,7 @@ namespace Pal3.Game.Dev
                 if (!result.committed)
                 {
                     CancelNativeMedicinePresentation();
-                    NativeMessage("药品合成", feedback, returnToCrafting);
+                    ShowMedicineResult("药品合成", feedback, returnToCrafting);
                     return;
                 }
                 view.BeginStartSound(TryGetNativeService<Audio.AudioManager>(), _partyResources.GetSfxFilePath("wa025"));

@@ -81,6 +81,10 @@ namespace Pal3.Game.Scene
                 bool blocks = obstacle switch
                 {
                     SceneObjects.FallableObstacleObject => obstacle.SceneInfo.Is("m18", "2"),
+                    // The middle pair in Jiulong Slope reaches the cliff only
+                    // when the edge tiles are included. Keep each stump independent.
+                    SceneObjects.SpecialSwitchObject when obstacle.SceneInfo.Is("m02", "1") =>
+                        obstacle.ObjectInfo.Id is 19 or 20 && obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing,
                     SceneObjects.SpecialSwitchObject => obstacle.SceneInfo.Is("m16", "1") &&
                         obstacle.GraphicsEffectType == GraphicsEffectType.PoisonFog,
                     SceneObjects.GeneralSceneObject => obstacle.SceneInfo.Is("m16", "2") &&

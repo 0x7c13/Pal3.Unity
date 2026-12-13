@@ -1719,6 +1719,12 @@ namespace Pal3.Game.State
 
         private static void RestoreActor(GameScene scene, int id, SavedSceneActor state)
         {
+#if PAL3
+            // Older Deyang saves kept the well dialogue but hid Long Kui after
+            // the entrance animation. Keep the pose recreated by script 1501.
+            if (state.Active == false && state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id))
+                return;
+#endif
             IGameEntity entity = scene.GetActorGameEntity(id);
             if (state.Layer.HasValue || state.X.HasValue || state.Y.HasValue)
             {

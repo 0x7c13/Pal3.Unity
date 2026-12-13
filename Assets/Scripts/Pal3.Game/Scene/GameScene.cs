@@ -365,6 +365,14 @@ namespace Pal3.Game.Scene
             return SceneObjects;
         }
 
+#if PAL3
+        // Q06 entry script 1501 places Long Kui at the well and assigns
+        // dialogue 1253 only while the side quest needs her in the scene.
+        internal bool IsLongKuiAtDeyangWell(int actorId) =>
+            actorId == (int)PlayerActorId.LongKui && GetSceneInfo().Is("q06", "q06") &&
+            GetActor(actorId) is { IsActive: true } actor && actor.GetScriptId() == 1253;
+#endif
+
         public GameActor GetActor(int id)
         {
             return Actors.GetValueOrDefault(id);
