@@ -175,14 +175,7 @@ namespace Pal3.Game.State
             RefreshStats(actor);
         }
 
-        internal void ToggleStrategy(int actor, int bit)
-        {
-            int flags = Battle.AiProfiles.GetValueOrDefault(actor);
-            int next = global::Pal3.Battle.Presentation.BattleHudPresenter.ToggleAiFlag(flags, bit);
-            if ((next & 32) != 0)
-                next |= 1;
-            Battle.AiProfiles[actor] = next;
-        }
+        internal void ToggleStrategy(int actor, int bit) => Battle.ToggleStrategy(actor, bit);
 
 #if PAL3
         internal void SetSwordFace(int face, bool purified)

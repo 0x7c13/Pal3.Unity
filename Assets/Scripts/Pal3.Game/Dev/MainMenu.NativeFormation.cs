@@ -11,6 +11,7 @@ namespace Pal3.Game.Dev
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+    using Engine.Services;
     using GamePlay;
     using GameSystems.Battle;
     using GameSystems.Favor;
@@ -67,7 +68,9 @@ namespace Pal3.Game.Dev
         };
 #endif
 
-        internal void ShowNativeFormation(PlayerActorId actor)
+        internal void ShowNativeFormation(PlayerActorId actor) => DrawFormation(actor, focusStrategy: false);
+
+        private void DrawFormation(PlayerActorId actor, bool focusStrategy)
         {
             if (!CheckPartyMember(actor))
             {
@@ -256,10 +259,10 @@ namespace Pal3.Game.Dev
             }
 
             // Right-side selected actor & leader control panel.
-            DrawNativeFormationRightPanel(view, rightPanelX, rightPanelW, team, actor, leaderActorId, activePosition);
+            Button strategy = DrawNativeFormationRightPanel(view, rightPanelX, rightPanelW, team, actor, leaderActorId, activePosition);
             WireNativeActorCycle(team, actor, ShowNativeFormation);
 
-            NativeComplete(preferred);
+            NativeComplete(focusStrategy ? strategy : preferred);
         }
 
         private static void DrawNativeFormationWheelGeometry(NativeMenuView view)
@@ -310,7 +313,7 @@ namespace Pal3.Game.Dev
             line.raycastTarget = false;
         }
 
-        private void DrawNativeFormationRightPanel(NativeMenuView view, float panelX, float panelW,
+        private Button DrawNativeFormationRightPanel(NativeMenuView view, float panelX, float panelW,
             IReadOnlyList<PlayerActorId> team, PlayerActorId actor, int leaderActorId, ElementPosition activePosition)
         {
             int actorId = (int)actor;
@@ -405,14 +408,68 @@ namespace Pal3.Game.Dev
                     ShowNativeFormation(team[(idx + 1) % team.Count]);
                 }, enabled: team.Count > 1);
 
+            var progress = ServiceLocator.Instance.Get<BattleManager>().Progress;
+            string mode = _gameSettings.IsAutomaticCombatEnabled ? "全队自动" :
+                (progress.GetAiProfile(actor) & 32) != 0 ? "自动" : "手动";
+            Button strategy = NativeButton("战斗：" + mode, new Rect(panelX + 10f, 388f, panelW - 20f, 32f),
+                () => ShowFormationStrategy(actor, progress));
+
             DrawNativeSolidBox(view, "Formation help divider",
-                new Rect(panelX + 18, 394, panelW - 36, 1), new Color(0, .4f, .35f, .25f));
+                new Rect(panelX + 18, 434, panelW - 36, 1), new Color(0, .4f, .35f, .25f));
 
             TextMeshProUGUI help = view.Text("LineupHelp",
                 "先选择上方角色，\n再点击五灵阵位\n即可移入或互换。",
-                new Rect(panelX + 8f, 412f, panelW - 16f, 76f), 12, NativeInk);
+                new Rect(panelX + 8f, 442f, panelW - 16f, 68f), 12, NativeInk);
             help.alignment = TextAlignmentOptions.Center;
             help.raycastTarget = false;
+            return strategy;
+        }
+
+        private void ShowFormationStrategy(PlayerActorId actor, BattleProgress progress, int focus = 5)
+        {
+            if (!CheckPartyMember(actor))
+            {
+                return;
+            }
+
+            void Back() => DrawFormation(actor, focusStrategy: true);
+
+            NativeMenuView view = NativeBegin(NativeMenuPage.Dialog, "战斗策略", Back, navigation: false);
+            NativePanel(new Rect(142, 94, 516, 412));
+            view.Text("Strategy title", _progress.GetName((int)actor) + " · 战斗策略",
+                new Rect(178, 122, 444, 34), 23, NativeLight).alignment = TextAlignmentOptions.Center;
+
+            int flags = progress.GetAiProfile(actor);
+            bool automatic = (flags & 32) != 0;
+            string hint = _gameSettings.IsAutomaticCombatEnabled ? "全队自动已开启。可在游戏设置中切回按角色行动。" :
+                automatic ? "关闭普通攻击也会关闭该角色的自动战斗。" : "开启个人自动后，可选择允许使用的行动。";
+            view.Text("Strategy hint", hint, new Rect(158, 163, 484, 26), 15, NativeLight).alignment = TextAlignmentOptions.Center;
+
+            Button preferred = null;
+            void Option(string name, int bit, int column, int row)
+            {
+                bool on = (flags & (1 << bit)) != 0;
+                bool enabled = bit == 5 || automatic;
+                Button button = NativeButton(name + (on ? "：开" : "：关"),
+                    new Rect(176 + 232 * column, 210 + 62 * row, 216, 46), () =>
+                    {
+                        progress.ToggleStrategy(actor, bit);
+                        ShowFormationStrategy(actor, progress, bit);
+                    }, enabled: enabled);
+                if (bit == 5 || bit == focus && enabled)
+                {
+                    preferred = button;
+                }
+            }
+
+            Option("个人自动", 5, 0, 0);
+            Option("优先救援", 4, 1, 0);
+            Option("普通攻击", 0, 0, 1);
+            Option("使用仙术", 1, 1, 1);
+            Option("使用特技", 2, 0, 2);
+            Option("使用物品", 3, 1, 2);
+            NativeButton("返回队列", new Rect(310, 424, 180, 44), Back);
+            NativeComplete(preferred);
         }
 
         private bool CanSwitchFormationLeader()

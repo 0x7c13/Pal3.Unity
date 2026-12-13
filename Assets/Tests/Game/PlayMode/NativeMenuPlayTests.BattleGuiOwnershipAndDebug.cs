@@ -442,6 +442,107 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MixedBattleAiSupportsExplicitStopWhileManualCommandsStayAvailable()
+        {
+#if !UNITY_EDITOR
+            Assert.Ignore("Requires Unity Editor detached IMGUI harness.");
+            yield break;
+#else
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                saved.AiProfiles[0] = 47;
+                saved.AiProfiles[1] = 47;
+                saved.AiProfiles[2] = 16;
+                saved.AiProfiles[4] = 63;
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                Call(overlay, "LateUpdate");
+                var session = manager.Session;
+                Assert.That(session.HasAutomaticAlly, Is.True);
+                Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+                using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
+                Vector2 size = new(Screen.width, Screen.height);
+                gui.Paint(size);
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape }, size);
+                Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel));
+                Assert.That(session.HasAutomaticAlly, Is.True);
+
+                for (int tick = 0; tick < 5000 && session.PendingInputActor == null; tick++)
+                {
+                    session.Step();
+                }
+                string controller = session.PendingInputActor;
+                Assert.That(controller, Is.Not.Null);
+                var presenter = ((BattleHudView)Field(overlay, "_hud")).Presenter;
+                presenter.Synchronize(session);
+                presenter.Open(BattlePresentation.BattleHudPage.Items);
+                gui.Paint(size);
+                Vector2 point = GetAutomaticToggleRect().center;
+                gui.SendEvent(new Event { type = EventType.MouseDown, button = 1, mousePosition = point }, size);
+                Assert.That(presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands));
+                gui.SendEvent(new Event { type = EventType.MouseDown, button = 1, mousePosition = point }, size);
+                gui.SendEvent(new Event { type = EventType.MouseUp, button = 1, mousePosition = point }, size);
+                Assert.That(session.HasAutomaticAlly, Is.True);
+                presenter.Open(BattlePresentation.BattleHudPage.Items);
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.F5 }, size);
+                Assert.That(presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items));
+                Assert.That(session.HasAutomaticAlly, Is.False);
+                Assert.That(session.PendingInputActor, Is.EqualTo(controller));
+                var cleared = manager.Progress.Capture();
+                Assert.That(cleared.AiProfiles[0], Is.EqualTo(15));
+                Assert.That(cleared.AiProfiles[1], Is.EqualTo(15));
+                Assert.That(cleared.AiProfiles[2], Is.EqualTo(16));
+                Assert.That(cleared.AiProfiles[4], Is.EqualTo(63));
+
+                manager.Progress.Restore(saved);
+                manager.Progress.ApplyAiProfiles(session);
+                Assert.That(session.HasAutomaticAlly, Is.True);
+                gui.Paint(size);
+                gui.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = point }, size);
+                gui.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = point }, size);
+                Assert.That(session.HasAutomaticAlly, Is.False);
+                Assert.That(session.PendingInputActor, Is.EqualTo(controller));
+                Assert.That(gui.HotControl, Is.Zero);
+
+                manager.Progress.Restore(saved);
+                manager.SetAutomaticBattle(true);
+                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: true);
+                Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(saved.AiProfiles));
+                manager.SetAutomaticBattle(false);
+                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: false);
+                var after = manager.Progress.Capture();
+                Assert.That(after.AiProfiles[0], Is.EqualTo(15));
+                Assert.That(after.AiProfiles[2], Is.EqualTo(16), "Temporary global permissions must not leak into the next battle.");
+                Assert.That(after.AiProfiles[3], Is.Zero);
+                Assert.That(after.AiProfiles[4], Is.EqualTo(63));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+#endif
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator RuntimeBattleAutoToggleHotControlReleasesOnCancelDebugExitAndPreservesForeign()
         {
 #if !UNITY_EDITOR

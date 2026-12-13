@@ -222,22 +222,36 @@ namespace Pal3.Game.GameSystems.Battle
             _view?.View.ApplyRuntimeSettings(_settings);
             if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled))
                 return;
-            if (!_settings.IsAutomaticCombatEnabled)
-                _progress.DisableAutomaticProfiles();
             if (Session != null)
+            {
+                if (!_settings.IsAutomaticCombatEnabled)
+                {
+                    // Discard actions supplied only by the global override.
+                    _progress.ApplyAiProfiles(Session);
+                }
                 ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
+            }
         }
 
         internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
         internal void SetAutomaticBattle(bool enabled)
         {
-            _settings.IsAutomaticCombatEnabled = enabled;
             if (!enabled)
-                _progress.DisableAutomaticProfiles();
-            if (Session != null)
+            {
+                _progress.DisableAutomaticProfiles(Session);
+            }
+
+            if (_settings.IsAutomaticCombatEnabled != enabled)
+            {
+                _settings.IsAutomaticCombatEnabled = enabled;
+                _settings.SaveSettings();
+            }
+            else if (Session != null)
+            {
+                // Personal AI can be active even when the preference is already off.
                 ApplyAutomaticBattle(Session, enabled);
-            _settings.SaveSettings();
+            }
         }
 
         private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)

@@ -112,14 +112,14 @@ namespace Pal3.Game.Tests
                 manager.Progress.Restore(savedAutomatic);
                 manager.Progress.ApplyAiProfiles(manager.Session);
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
+                var profiles = manager.Session.Actors.Where(actor => actor.Side == global::Pal3.Battle.BattleSide.Ally)
+                    .ToDictionary(actor => actor.Id, actor => manager.Session.GetAiProfile(actor.Id) & 31);
                 manager.SetAutomaticBattle(true);
                 var overlayForFocus = (BattleGameOverlay)Field(manager, "_overlay");
                 typeof(BattleGameOverlay).GetField("_automaticToggleFinger", Members).SetValue(overlayForFocus, (int?)0);
                 Call(overlayForFocus, "OnApplicationFocus", false);
                 Assert.That(Field(overlayForFocus, "_automaticToggleFinger"), Is.Null);
                 Call(overlayForFocus, "OnApplicationFocus", true);
-                var profiles = manager.Session.Actors.Where(actor => actor.Side == global::Pal3.Battle.BattleSide.Ally)
-                    .ToDictionary(actor => actor.Id, actor => manager.Session.GetAiProfile(actor.Id) & 31);
                 manager.SetAutomaticBattle(false);
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
                 foreach (var profile in profiles)
@@ -141,6 +141,13 @@ namespace Pal3.Game.Tests
                     yield return null;
                     Assert.That(manager.AutomaticBattleEnabled, Is.False, "Actual EnhancedTouch input reaches the visible stop button.");
                     InputSystem.QueueStateEvent(touch, new TouchState { touchId = 211, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    yield return null;
+                    manager.Session.SetAiProfile(allies[1].Id, 47);
+                    Assert.That(manager.AutomaticBattleEnabled, Is.False);
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 212, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    yield return null;
+                    Assert.That(manager.Session.HasAutomaticAlly, Is.False, "Touch must stop a mixed party too.");
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 212, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
                     yield return null;
                 }
                 finally

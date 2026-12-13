@@ -399,13 +399,36 @@ namespace Pal3.Game.Dev
             _ => "自动",
         };
 
+        private void DrawAutomaticBattleSetting(BattleManager battles)
+        {
+            bool enabled = _gameSettings.IsTurnBasedCombatEnabled;
+            const string disabledHint = "需先开启战斗；保留原有偏好";
+            if (_isInInitView || !battles.Progress.HasPersonalAutomation)
+            {
+                SettingsToggle("自动战斗", enabled ? "全队自动行动，也可在队列中单独设置角色" : disabledHint,
+                    () => _gameSettings.IsAutomaticCombatEnabled, value => _gameSettings.IsAutomaticCombatEnabled = value, enabled);
+                return;
+            }
+
+            var team = _teamManager.GetActorsInMenuOrder();
+            int automatic = team.Count(actor => (battles.Progress.GetAiProfile(actor) & 32) != 0);
+            string status = automatic == 0 ? "仅离队角色自动" : $"{automatic}/{team.Count} 人自动";
+            SettingsValue("自动战斗", enabled ? "可切换全队自动、按角色行动或全部手动" : disabledHint,
+                _gameSettings.IsAutomaticCombatEnabled ? "开启" : status, () =>
+                    ShowSettingsChoices("自动战斗", new[]
+                    {
+                        ("全部手动（含离队角色）", (Action)(() => battles.SetAutomaticBattle(false)), string.Empty),
+                        ("按队列设置行动 · " + status, (Action)(() => _gameSettings.IsAutomaticCombatEnabled = false), string.Empty),
+                        ("开启全队自动", (Action)(() => _gameSettings.IsAutomaticCombatEnabled = true), string.Empty),
+                    }), enabled: enabled);
+        }
+
         private void DrawSettingsGame()
         {
             SettingsToggle("开启战斗", "关闭后自动胜利并跳过战斗", () => _gameSettings.IsTurnBasedCombatEnabled,
                 value => _gameSettings.IsTurnBasedCombatEnabled = value, rebuild: true);
             var battles = ServiceLocator.Instance.Get<BattleManager>();
-            SettingsToggle("自动战斗", _gameSettings.IsTurnBasedCombatEnabled ? "由队伍自动选择战斗行动" : "需先开启战斗；保留原有偏好",
-                () => battles.AutomaticBattleEnabled, battles.SetAutomaticBattle, _gameSettings.IsTurnBasedCombatEnabled);
+            DrawAutomaticBattleSetting(battles);
             SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>
                 ShowSettingsChoices("原版数据文字版本", new[]
                 {
