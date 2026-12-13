@@ -23,9 +23,9 @@ namespace Pal3.Game.Rendering.Material
         private const string AlphaCutoutShaderName = "Pal3/TransparentOpaquePart";
         private const string WaterShaderName = "Pal3/Water";
         private const string ToonWaterShaderName = "Pal3/ToonWater";
-        private const string ToonOpaqueShaderName = "Pal3/ToonOpaque";
+        internal const string ToonOpaqueShaderName = "Pal3/ToonOpaque";
         private const string ToonTransparentShaderName = "Pal3/ToonTransparent";
-        private const string ToonCutoutShaderName = "Pal3/ToonCutout";
+        internal const string ToonCutoutShaderName = "Pal3/ToonCutout";
 
         // Water material uniforms
         private static readonly int WaterAlphaPropId = ShaderUtility.GetPropertyIdByName("_Alpha");

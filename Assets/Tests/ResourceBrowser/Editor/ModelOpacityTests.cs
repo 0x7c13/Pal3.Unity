@@ -20,6 +20,7 @@ namespace Pal3.ResourceBrowser.Tests
     using Game.Rendering.Renderer;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.Rendering;
     using Object = UnityEngine.Object;
     using Color = Core.Primitives.Color;
 
@@ -159,6 +160,42 @@ namespace Pal3.ResourceBrowser.Tests
                     Textures = new[] { new PolTexture { BlendFlag = blend, Material = new GameBoxMaterial { TextureFileNames = new[] { texture } }, GameBoxTriangles = new[] { 0, 1, 2 } } }
                 }
             }, Array.Empty<TagNode>());
+
+        [TestCase(true, true, 1)]
+        [TestCase(false, true, 0)]
+        [TestCase(true, false, 0)]
+        public void SceneShadowBatchesKeepVisibleMaterialsAndReleaseCombinedMeshes(bool toon, bool isStatic, int batches)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), toon);
+            using var textures = new Textures();
+            var root = new GameObject("POL shadows");
+            try
+            {
+                var part = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var source = new PolFile(1, Enumerable.Repeat(part.NodeDescriptions[0], 4).ToArray(),
+                    Enumerable.Repeat(part.Meshes[0], 4).ToArray(), Array.Empty<TagNode>());
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(source, textures, manager, isStatic, textureFactory: new UnityTextureFactory(), animateWater: false);
+                var originals = root.GetComponentsInChildren<MeshRenderer>();
+                var materials = originals.SelectMany(r => r.sharedMaterials).ToArray();
+                model.BatchSceneShadows();
+                model.BatchSceneShadows();
+                Assert.That(originals.Length, Is.EqualTo(4));
+                Assert.That(originals.SelectMany(r => r.sharedMaterials), Is.EqualTo(materials));
+                Assert.That(originals.All(r => r.shadowCastingMode == (batches > 0 ? ShadowCastingMode.Off : ShadowCastingMode.On)), Is.True);
+                Mesh[] shadows = root.GetComponentsInChildren<MeshRenderer>()
+                    .Where(r => r.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                    .Select(r => r.GetComponent<MeshFilter>().sharedMesh).ToArray();
+                Assert.That(shadows.Length, Is.EqualTo(batches));
+                Assert.That(shadows.Sum(m => m.vertexCount), Is.EqualTo(batches * 12));
+                model.Dispose();
+                Assert.That(shadows.All(mesh => mesh == null), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
 
         [TestCase(false)]
         [TestCase(true)]

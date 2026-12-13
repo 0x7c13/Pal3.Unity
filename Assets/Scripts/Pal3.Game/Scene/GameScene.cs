@@ -413,6 +413,7 @@ namespace Pal3.Game.Scene
                 _materialManager,
                 isStaticObject: true,
                 forceOpaqueWater: _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
+            polyMeshRenderer.BatchSceneShadows();
 
             if (SceneCvdMesh != null)
             {
