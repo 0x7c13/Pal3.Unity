@@ -70,6 +70,12 @@ namespace Pal3.Game.GameSystems.Team
             int index = 0;
             foreach (PlayerActorId id in GetActorsInTeam().Where(id => (int)id != leaderId).OrderBy(id => (int)id))
             {
+#if PAL3
+                // The arrival animation runs after the destination entry script.
+                // Do not move her back to the gate and hide her on arrival.
+                if (open && scene.IsLongKuiAtDeyangWell((int)id))
+                    continue;
+#endif
                 var entity = scene.GetActorGameEntity((int)id);
                 if (entity.IsNullOrDisposed())
                     continue;

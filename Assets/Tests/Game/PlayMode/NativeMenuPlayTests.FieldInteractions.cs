@@ -86,6 +86,80 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator DeyangArrivalPreservesLongKuiAtTheWellAndRepairsHiddenSave()
+        {
+            yield return BootAndEnter();
+            var story = Get<IUserVariableStore<ushort, int>>();
+            Get<GameSystems.Team.TeamManager>().AddActor(Core.Contract.Enums.PlayerActorId.LongKui);
+            story.Set(32768, 40400);
+            story.Set(32781, 0);
+            SceneStorageLoad("m08", "1b");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(2018), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Jiudingshan arrival in Deyang");
+            AssertWell();
+
+            var saves = Get<SaveManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Assert.That(snapshot.Actors[2].Script, Is.EqualTo(1253));
+            snapshot.Actors[2] = new SavedSceneActor { Active = false, Script = 1253 };
+            bool restored = false;
+            Call(saves, "RestoreWithRecovery", snapshot, (System.Action)(() => { }),
+                (System.Action)(() => restored = true), (System.Func<GameSaveSnapshot>)null, false);
+            yield return Wait(() => !saves.IsRestoring, "Deyang checkpoint");
+            Assert.That(restored, Is.True);
+            AssertWell();
+
+            void AssertWell()
+            {
+                var scene = Get<SceneManager>().GetCurrentScene();
+                Assert.That(scene.GetSceneInfo().Is("q06", "q06"), Is.True);
+                Assert.That(scene.GetActorGameEntity(13).GetComponent<ActorController>().IsActive, Is.True);
+                var actor = scene.GetActorGameEntity(2);
+                Assert.That(actor.GetComponent<ActorController>().IsActive, Is.True);
+                Assert.That(actor.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(24, 125)));
+                Assert.That(((Transform)actor.Transform.NativeObject).GetComponentsInChildren<Renderer>().Any(r => r.enabled), Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NvwaTempleCaptionFitsVisibleColumnsWithoutScalingItsTransparentMargin()
+        {
+            yield return BootAndEnter();
+            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            try
+            {
+                captions.Execute(new UIDisplayCaptionCommand("10D", 15));
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var page = (GameObject)Field(captions, "_page");
+                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                Assert.That(columns.Length, Is.EqualTo(16));
+                var first = columns[0];
+                var last = columns[15];
+                var bounds = (RectTransform)page.transform;
+                // Exercise both limits of FitInParent without resizing the Game view.
+                foreach (var size in new[] { bounds.rect.size, new Vector2(1024, 768), new Vector2(3840, 1080) })
+                {
+                    bounds.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, size.x);
+                    bounds.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, size.y);
+                    Canvas.ForceUpdateCanvases();
+                    float expectedWidth = Mathf.Min(size.x / 16f, size.y * 42f / 256f);
+                    Assert.That(first.rectTransform.rect.width, Is.EqualTo(expectedWidth).Within(.01f), $"10D at {size}");
+                }
+
+                Assert.That(first.uvRect.xMax, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(last.uvRect.xMin, Is.EqualTo(1f - 16f * 42f / 1024f).Within(.0001f));
+                Assert.That(first.rectTransform.anchorMax.x, Is.EqualTo(1f));
+                Assert.That(last.rectTransform.anchorMin.x, Is.EqualTo(0f).Within(.0001f));
+            }
+            finally
+            {
+                captions.Execute(new ResetGameStateCommand());
+            }
+        }
+
         private static void FaceFieldObject(GameScene scene, int id, int x, int y, int layer = 0)
         {
             var player = scene.GetActorGameEntity(0);

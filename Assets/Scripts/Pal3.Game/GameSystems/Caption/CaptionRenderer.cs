@@ -177,10 +177,17 @@ namespace Pal3.Game.GameSystems.Caption
             artwork.transform.SetParent(row, false);
             var aspect = artwork.GetComponent<AspectRatioFitter>();
             aspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-            aspect.aspectRatio = (float)texture.width / texture.height;
-
             float width = (float)COLUMN_PIXELS / texture.width;
             int count = Mathf.Min(numberOfLines, Mathf.CeilToInt(1f / width) - 1) + 1;
+            float displayWidth = texture.width;
+#if PAL3
+            // Longer poems (including 10D) occupy the right side of a padded
+            // 1024px sheet. Fit the scripted columns, keeping the 512px layout
+            // for short poems and the original UVs and reveal timing for both.
+            displayWidth = Mathf.Min(displayWidth, Mathf.Max(512f, count * COLUMN_PIXELS));
+#endif
+            aspect.aspectRatio = displayWidth / texture.height;
+            float columnWidth = COLUMN_PIXELS / displayWidth;
             var columns = new RawImage[count];
             for (int index = 0; index < count; index++)
             {
@@ -189,8 +196,8 @@ namespace Pal3.Game.GameSystems.Caption
                 var column = new GameObject("Caption column", typeof(RectTransform), typeof(RawImage));
                 column.transform.SetParent(artwork.transform, false);
                 var image = column.GetComponent<RawImage>();
-                image.rectTransform.anchorMin = new Vector2(left, 0f);
-                image.rectTransform.anchorMax = new Vector2(right, 1f);
+                image.rectTransform.anchorMin = new Vector2(Mathf.Max(0f, 1f - (index + 1) * columnWidth), 0f);
+                image.rectTransform.anchorMax = new Vector2(1f - index * columnWidth, 1f);
                 image.rectTransform.offsetMin = Vector2.zero;
                 image.rectTransform.offsetMax = Vector2.zero;
                 image.texture = texture;

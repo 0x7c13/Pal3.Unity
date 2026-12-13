@@ -115,6 +115,71 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator JiulongCliffTimbersSealBothEdgesUntilEitherIsCleared()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var map = scene.GetTilemap();
+            Vector3 Tile(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+
+            Vector3 edge = Tile(187, 122) + Vector3.left * .28f;
+            Vector3 exit = Tile(187, 132) + Vector3.left * .28f;
+            Assert.That(map.TryResolvePlayerStep(0, edge, exit, out _), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, exit, edge, out _), Is.False);
+            var player = scene.GetActorGameEntity(0);
+            var moves = player.GetComponent<ActorMovementController>();
+            player.Transform.Position = edge;
+            for (int step = 0; step < 70; step++)
+                moves.MoveTowards(exit, MovementMode.Run, false, .1f, Mathf.PI);
+            Assert.That(moves.GetTilePosition().y, Is.LessThan(127));
+
+            foreach (var (id, x) in new[] { (19, 184), (20, 179) })
+            {
+                Vector3 start = Tile(x, 121);
+                Vector3 end = Tile(x, 133);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
+                scene.DeactivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.True, $"open {id}");
+                scene.ActivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator JiulongFourTimbersBlockTheCentreSeamAndOpenIndependently()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var map = scene.GetTilemap();
+            Vector3 Tile(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+
+            // The player used to slip between 8 and 6 by steering left and right.
+            Vector3 entry = Tile(388, 85);
+            Vector3 exit = Tile(392, 94);
+            Assert.That(map.TryResolvePlayerStep(0, entry, exit, out _), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, exit, entry, out _), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, Tile(389, 87), Tile(389, 88), out _), Is.False);
+            for (int y = 90; y > 87; y--)
+                Assert.That(map.TryResolvePlayerStep(0, Tile(389, y), Tile(389, y - 1), out _), Is.True,
+                    "An old save between the timbers must be able to retreat.");
+
+            foreach (var (id, start, end) in new[]
+            {
+                (9, Tile(378, 92), Tile(388, 97)),
+                (8, Tile(385, 86), Tile(389, 95)),
+                (6, Tile(390, 85), Tile(394, 94)),
+                (11, Tile(395, 82), Tile(399, 92))
+            })
+            {
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False, $"closed {id}");
+                scene.DeactivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.True, $"open {id}");
+                scene.ActivateSceneObject(id);
+                Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False, $"restored {id}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator OpeningOneTimberLeavesRoomForThePlayerCapsule()
         {
             yield return BootAndEnter();
