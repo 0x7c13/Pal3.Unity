@@ -673,13 +673,13 @@ namespace Pal3.Game.Rendering.Renderer
                         ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
 
                 Vector3[] vertices = meshComponent.MeshDataBuffer.VertexBuffer;
+                Mv3AnimationKeyFrame[] frames = _meshes[i].KeyFrames;
+                GameBoxVector3[] start = frames[currentFrameIndex].GameBoxVertices;
+                GameBoxVector3[] end = frames[nextFrameIndex].GameBoxVertices;
+                const float scale = UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit;
                 for (int j = 0; j < vertices.Length; j++)
                 {
-                    vertices[j] = Vector3.Lerp(
-                        _meshes[i].KeyFrames[currentFrameIndex].GameBoxVertices[j]
-                            .ToUnityPosition(UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit),
-                        _meshes[i].KeyFrames[nextFrameIndex].GameBoxVertices[j]
-                            .ToUnityPosition(UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit), influence);
+                    vertices[j] = Vector3.LerpUnclamped(start[j].ToUnityPosition(scale), end[j].ToUnityPosition(scale), influence);
                 }
 
                 meshComponent.Mesh.SetVertices(vertices);
@@ -693,6 +693,7 @@ namespace Pal3.Game.Rendering.Renderer
                     FillNativeNormals(_meshes[i], meshComponent.MeshDataBuffer.NormalBuffer, currentFrameIndex, nextFrameIndex, influence);
                     meshComponent.Mesh.SetNormals(meshComponent.MeshDataBuffer.NormalBuffer);
                 }
+                // SetVertices alone leaves stale bounds on the dynamic MV3 mesh.
                 meshComponent.Mesh.RecalculateBounds();
             }
 

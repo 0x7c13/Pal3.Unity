@@ -14,6 +14,7 @@ namespace Pal3.ResourceBrowser.Tests
     using Core.Primitives;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Engine.Extensions;
     using Game.Rendering;
     using Game.Rendering.Material;
     using Game.Rendering.Renderer;
@@ -86,6 +87,63 @@ namespace Pal3.ResourceBrowser.Tests
                     KeyFrames = new[] { new Mv3AnimationKeyFrame { GameBoxVertices = Vertices } }
                 }
             }, new[] { new GameBoxMaterial { TextureFileNames = new[] { "opaque.tga" } } });
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SampledMv3PositionsNormalsAndBoundsFollowThePoseIncludingWrap(bool toon)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), toon);
+            using var textures = new Textures();
+            var root = new GameObject("MV3 bounds");
+            try
+            {
+                var model = Model();
+                GameBoxVector3[] end = { new(1260, -10, 0), new(1270, 10, 20), new(1280, -10, 0) };
+                model.Meshes[0].KeyFrames = new[]
+                {
+                    new Mv3AnimationKeyFrame { GameBoxVertices = Vertices },
+                    new Mv3AnimationKeyFrame { GameBoxTick = 2400, GameBoxVertices = end }
+                };
+                var renderer = root.AddComponent<Mv3ModelRenderer>();
+                renderer.Init(model, manager, textures, textureFactory: new UnityTextureFactory());
+                Mesh mesh = root.GetComponentInChildren<MeshFilter>().sharedMesh;
+                foreach (float time in new[] { 0f, .25f, .5f, .75f, 1f, .25f })
+                {
+                    renderer.SampleAnimation(time);
+                    float weight = 1 - Mathf.Abs(time * 2 - 1);
+                    const float scale = UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit;
+                    var expected = Vertices.Select((v, i) => Vector3.Lerp(v.ToUnityPosition(scale), end[i].ToUnityPosition(scale), weight)).ToArray();
+                    Assert.That(mesh.vertices, Is.EqualTo(expected));
+                    var bounds = new Bounds(expected[0], Vector3.zero);
+                    foreach (var v in expected)
+                        bounds.Encapsulate(v);
+                    Assert.That(Vector3.Distance(mesh.bounds.center, bounds.center), Is.LessThan(1e-6f));
+                    Assert.That(Vector3.Distance(mesh.bounds.size, bounds.size), Is.LessThan(1e-6f));
+                    if (toon)
+                    {
+                        Vector3 normal = Vector3.Cross(expected[1] - expected[2], expected[0] - expected[2]).normalized;
+                        foreach (var actual in mesh.normals)
+                            Assert.That(Vector3.Distance(actual, normal), Is.LessThan(1e-6f));
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void OppositeFacesAndUvSplitsStillRecoverTheFirstValidNormal()
+        {
+            var data = new MeshDataBuffer(4, 4, 0, 6)
+            {
+                VertexBuffer = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.zero },
+                TriangleBuffer = new[] { 0, 1, 2, 3, 2, 1 }
+            };
+            data.RebuildNormalsBySourceVertex(new[] { 0, 1, 2, 0 }, new Vector3[3]);
+            Assert.That(data.NormalBuffer, Is.All.EqualTo(Vector3.forward));
+        }
 
         private static PolFile Weapon(GameBoxBlendFlag blend = GameBoxBlendFlag.Opaque, string texture = "opaque.tga") => new(1,
             new[] { new PolGeometryNode { Name = "weapon" } },
