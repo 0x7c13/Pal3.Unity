@@ -77,6 +77,8 @@ namespace Pal3.BattleEditor
             _layoutCategory = 0;
             _layoutMenuRevision = 0;
             _gamepadPointingDirection = null;
+            _hintGamepad = null;
+            _commandSelectedByButton = false;
             _inputEnabled = _navigationInput = false;
             _listScroll = Vector2.zero;
             LastDrawnAbilityRowCount = 0;
@@ -289,6 +291,7 @@ namespace Pal3.BattleEditor
             var pointingContext = (combat, _presenter.Controller, _presenter.Page);
             if (_gamepadPointingContext != pointingContext)
             {
+                _commandSelectedByButton = false;
                 _gamepadPointingContext = pointingContext;
                 ApplyGamepadPointing();
             }

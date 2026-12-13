@@ -49,7 +49,15 @@ namespace Pal3.BattleEditor
             bool hasActor = _battle.TryGetHudActor(_presenter.Controller, out BattleHudActorInfo actor);
             if (!_layout.IsPal3A && hasActor &&
                 actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
+            {
                 SpriteButton("control/mj", new Rect(0, 410, 84, 84), tooltip: "魔剑技", disabledImage: false);
+                if (SwordTriggerLabel is { } label && IsRenderFocusEnabled("sword"))
+                {
+                    Rect hint = new(43, 470, 26, 16);
+                    BattleGui.Fill(hint, new Color(.02f, .11f, .16f, .9f));
+                    GUI.Label(hint, label, BattleHudCanvas.LabelStyle(12, Color.white, tight: true, alignment: TextAnchor.MiddleCenter));
+                }
+            }
             SpriteButton("control/attack", new Rect(63, 381, 46, 46), tooltip: "击 · 普通攻击");
             SpriteButton("control/skill", new Rect(67, 322, 46, 46), tooltip: "技 · 特技");
             SpriteButton("control/magic", new Rect(12, 378, 46, 46), tooltip: "术 · 仙术");

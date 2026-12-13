@@ -17,6 +17,7 @@ namespace Pal3.BattleEditor
     public sealed class BattleEditorGamepadInput : IDisposable
     {
         private readonly Func<bool> _canReceive;
+        private readonly Func<bool> _canSelectSword;
         private readonly Action<BattleEditorGamepadIntent> _dispatch;
         private readonly Func<double> _clock;
         private readonly Action<BattleEditorGamepadIntent> _collect;
@@ -25,10 +26,13 @@ namespace Pal3.BattleEditor
         private readonly List<PendingIntent> _ready = new();
         private readonly List<PendingIntent> _deviceChangePoints = new();
         private Gamepad _pointingDevice;
+
         private int _suspensionVersion;
         private DeviceState _collectingState;
         private long _eventSequence;
         private bool _disposed;
+
+        internal Gamepad PointingDevice => _pointingDevice;
 
         private readonly struct PendingIntent
         {
@@ -76,6 +80,8 @@ namespace Pal3.BattleEditor
             }
 
             private bool _baselineDirty;
+            private const float TriggerPress = .55f;
+            private const float TriggerRelease = .30f;
             private float _stickX, _stickY;
             private bool _up, _down, _left, _right;
             private BattleEditorGamepadButtons _buttons;
@@ -121,7 +127,8 @@ namespace Pal3.BattleEditor
                 _down = Device.dpad.down.isPressed;
                 _left = Device.dpad.left.isPressed;
                 _right = Device.dpad.right.isPressed;
-                _buttons = BattleEditorGamepadButtons.None;
+                _buttons = Device.leftTrigger.ReadValue() >= TriggerPress
+                    ? BattleEditorGamepadButtons.SelectSword : BattleEditorGamepadButtons.None;
                 foreach ((ButtonControl control, BattleEditorGamepadButtons button) in _controls)
                     if (control.isPressed)
                         _buttons |= button;
@@ -137,6 +144,14 @@ namespace Pal3.BattleEditor
                     _stickX = x;
                 if (Device.leftStick.y.ReadValueFromEvent(input, out float y))
                     _stickY = y;
+                // Separate thresholds keep trigger noise from producing extra presses.
+                if (Device.leftTrigger.ReadValueFromEvent(input, out float trigger))
+                {
+                    if (trigger >= TriggerPress)
+                        _buttons |= BattleEditorGamepadButtons.SelectSword;
+                    else if (trigger <= TriggerRelease)
+                        _buttons &= ~BattleEditorGamepadButtons.SelectSword;
+                }
                 ReadButton(Device.dpad.up, input, ref _up);
                 ReadButton(Device.dpad.down, input, ref _down);
                 ReadButton(Device.dpad.left, input, ref _left);
@@ -153,10 +168,11 @@ namespace Pal3.BattleEditor
             }
         }
 
-        public BattleEditorGamepadInput(Func<bool> canReceive, Action<BattleEditorGamepadIntent> dispatch, Func<double> clock = null)
+        public BattleEditorGamepadInput(Func<bool> canReceive, Action<BattleEditorGamepadIntent> dispatch, Func<double> clock = null, Func<bool> canSelectSword = null)
         {
             _canReceive = canReceive ?? throw new ArgumentNullException(nameof(canReceive));
             _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
+            _canSelectSword = canSelectSword;
             _clock = clock ?? (() => BattleGui.TimeSeconds);
             _collect = Collect;
             foreach (Gamepad gamepad in Gamepad.all)
@@ -241,9 +257,22 @@ namespace Pal3.BattleEditor
                 }
                 // A preceding Confirm may have opened another page and reset
                 // navigation. This later fresh gesture is still a new gesture.
-                state.Policy.NotifyDispatched(pending.Intent, now);
-                if (UpdatePointingOwner(state.Device, pending.Intent))
-                    _dispatch(pending.Intent);
+                BattleEditorGamepadIntent intent = pending.Intent;
+                if (intent.Kind is BattleEditorGamepadIntentKind.SelectSword or BattleEditorGamepadIntentKind.SelectSwordOrConfirm)
+                {
+                    // Resolve after earlier events (including Back) in this update.
+                    // An unavailable trigger must leave a simultaneous Confirm intact.
+                    bool available = _canSelectSword == null || _canSelectSword();
+                    if (!available && intent.Kind == BattleEditorGamepadIntentKind.SelectSword)
+                        continue;
+                    if (available)
+                        state.Policy.ResetNavigation();
+                    intent = new BattleEditorGamepadIntent(available ? BattleEditorGamepadIntentKind.SelectSword : BattleEditorGamepadIntentKind.Confirm,
+                        intent.Direction, false, intent.Sequence, intent.PointingDirection);
+                }
+                state.Policy.NotifyDispatched(intent, now);
+                if (UpdatePointingOwner(state.Device, intent))
+                    _dispatch(intent);
             }
         }
 

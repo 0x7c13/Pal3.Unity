@@ -10,6 +10,7 @@ namespace Pal3.BattleEditor
     using System.Linq;
     using Battle.Presentation;
     using UnityEngine;
+    using UnityEngine.InputSystem;
 
     public sealed partial class BattleHudView
     {
@@ -197,6 +198,7 @@ namespace Pal3.BattleEditor
                 if (_navigationInput)
                     PointerTookControl?.Invoke();
                 _navigationInput = false;
+                _commandSelectedByButton = false;
                 _lastPointer = viewportPoint;
                 _touchPointer = isTouch;
                 if (!isTouch)
@@ -354,6 +356,8 @@ namespace Pal3.BattleEditor
         public event Action KeyboardTookControl;
 
         private bool _navigationInput;
+        private Gamepad _hintGamepad;
+        private bool _commandSelectedByButton;
         private bool _touchPointer;
         private BattleHudDirection? _gamepadPointingDirection;
         private Vector2? _lastPointer;
@@ -367,6 +371,8 @@ namespace Pal3.BattleEditor
 
         public void TakeNavigationInput(Battle.BattleSession combat = null)
         {
+            _hintGamepad = null;
+            _commandSelectedByButton = false;
             KeyboardTookControl?.Invoke();
             TakeNavigationInputCore(combat);
         }
@@ -403,6 +409,21 @@ namespace Pal3.BattleEditor
             input?.ResetNavigation();
         }
 
+        internal void SetInitialGamepad(Gamepad gamepad)
+        {
+            if (gamepad is { added: true, enabled: true })
+            {
+                _hintGamepad = gamepad;
+                _navigationInput = true;
+            }
+        }
+
+        internal string SwordTriggerLabel => _navigationInput && _inputEnabled && _hintGamepad is { added: true, enabled: true }
+            ? _hintGamepad.leftTrigger.shortDisplayName ?? "LT" : null;
+
+        internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&
+            _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled);
+
         internal void DispatchGamepadNavigation(Battle.BattleSession battle, BattleEditorGamepadIntent intent, BattleEditorGamepadInput input)
         {
             var before = GamepadContext(battle);
@@ -413,6 +434,7 @@ namespace Pal3.BattleEditor
             if (contextChanged && intent.IsRepeat)
                 return;
 
+            _hintGamepad = input?.PointingDevice;
             TakeGamepadInput(battle);
             before = GamepadContext(battle);
             SendGamepadIntent(intent);
@@ -429,6 +451,10 @@ namespace Pal3.BattleEditor
             // A centered stick has no new selection. Keep the visible command
             // even when the release and Confirm arrive in the same update.
             _gamepadPointingDirection = input.PointingDirection == BattleHudDirection.Neutral ? null : input.PointingDirection;
+            // A diagonal hat can release one switch before the other. Only
+            // ignore that transition, never a deliberate turn of the stick.
+            if (_commandSelectedByButton && input.IsPartialDpadRelease)
+                return false;
             BattleHudIntent? intent = input.Kind switch
             {
                 BattleEditorGamepadIntentKind.ResetPointing when _presenter.Page == BattleHudPage.Commands =>
@@ -440,14 +466,18 @@ namespace Pal3.BattleEditor
                 BattleEditorGamepadIntentKind.Cancel => new BattleHudIntent(BattleHudIntentKind.Back),
                 BattleEditorGamepadIntentKind.PreviousSection => new BattleHudIntent(BattleHudIntentKind.CyclePrevious),
                 BattleEditorGamepadIntentKind.NextSection => new BattleHudIntent(BattleHudIntentKind.CycleNext),
+                BattleEditorGamepadIntentKind.SelectSword => new BattleHudIntent(BattleHudIntentKind.SelectSword),
                 BattleEditorGamepadIntentKind.Primary => new BattleHudIntent(BattleHudIntentKind.Primary),
                 BattleEditorGamepadIntentKind.Repeat => new BattleHudIntent(BattleHudIntentKind.Repeat),
                 _ => null
             };
             BattleHudPage before = _presenter.Page;
-            if (intent?.Kind == BattleHudIntentKind.Confirm && before == BattleHudPage.Commands)
-                ApplyGamepadPointing();
+            // A fresh direction is dispatched before Confirm, even in the same
+            // event. Reapplying a held direction would undo a button selection.
             bool accepted = intent.HasValue && Dispatch(intent.Value);
+            _commandSelectedByButton = accepted && before == BattleHudPage.Commands && _gamepadPointingDirection.HasValue &&
+                intent?.Kind is BattleHudIntentKind.SelectSword or BattleHudIntentKind.CyclePrevious or
+                BattleHudIntentKind.CycleNext or BattleHudIntentKind.Primary;
             if (before != BattleHudPage.Commands && _presenter.Page == BattleHudPage.Commands)
                 ApplyGamepadPointing();
             return accepted;
@@ -507,7 +537,10 @@ namespace Pal3.BattleEditor
         {
             _hasInputFocus = active;
             if (!active)
+            {
                 _gamepadPointingDirection = null;
+                _commandSelectedByButton = false;
+            }
             _inputEnabled = active && _battle?.Status == Battle.BattleSessionStatus.Running && !_battle.IsModalPresentation && !_battle.IsCoAttackPresentationBlockingInput;
             if (!active)
                 CancelInput();
