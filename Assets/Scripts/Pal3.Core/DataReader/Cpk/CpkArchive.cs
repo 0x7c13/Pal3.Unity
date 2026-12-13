@@ -36,8 +36,8 @@ namespace Pal3.Core.DataReader.Cpk
         // Lazy init since it's not needed for core functionality
         private Lazy<IDictionary<uint, string>> _crcToFileNameMap;
 
-        private bool _isArchiveInMemory;
-        private byte[] _inMemoryArchiveData;
+        // Each reader keeps its own snapshot even if memory pressure evicts the archive mid-read.
+        private volatile byte[] _inMemoryArchiveData;
 
         public CpkArchive(string cpkFilePath, Crc32Hash crcHash, int codepage)
         {
@@ -53,8 +53,8 @@ namespace Pal3.Core.DataReader.Cpk
         {
             if (_isInitialized) return;
 
-            using Stream stream = _isArchiveInMemory ?
-                new MemoryStream(_inMemoryArchiveData) :
+            using Stream stream = _inMemoryArchiveData is { } archiveData ?
+                new MemoryStream(archiveData) :
                 new FileStream(_filePath,
                     FileMode.Open,
                     FileAccess.Read,
@@ -130,8 +130,8 @@ namespace Pal3.Core.DataReader.Cpk
         {
             Dictionary<uint, string> crcToFileNameMap = new (_crcToTableEntityMap.Values.Count);
 
-            using Stream stream = _isArchiveInMemory ?
-                new MemoryStream(_inMemoryArchiveData) :
+            using Stream stream = _inMemoryArchiveData is { } archiveData ?
+                new MemoryStream(archiveData) :
                 new FileStream(_filePath,
                     FileMode.Open,
                     FileAccess.Read,
@@ -216,9 +216,9 @@ namespace Pal3.Core.DataReader.Cpk
                     $"Cannot read file <{fileVirtualPathCrcHash}> since it is a directory");
             }
 
-            if (_isArchiveInMemory)
+            if (_inMemoryArchiveData is { } archiveData)
             {
-                Span<byte> rawData = _inMemoryArchiveData.AsSpan()
+                Span<byte> rawData = archiveData.AsSpan()
                     .Slice((int)entity.StartPos, length: (int)entity.PackedSize);
                 return entity.IsCompressed() ?
                     DecompressDataInArchive(rawData, entity.OriginSize) :
@@ -280,14 +280,14 @@ namespace Pal3.Core.DataReader.Cpk
                     $"Cannot read file <{fileVirtualPathCrcHash}> since it is a directory");
             }
 
-            if (_isArchiveInMemory)
+            if (_inMemoryArchiveData is { } archiveData)
             {
                 if (!entity.IsCompressed())
                 {
-                    return new MemoryStream(_inMemoryArchiveData, (int)entity.StartPos, (int)entity.PackedSize, writable: false);
+                    return new MemoryStream(archiveData, (int)entity.StartPos, (int)entity.PackedSize, writable: false);
                 }
 
-                Span<byte> rawData = _inMemoryArchiveData.AsSpan()
+                Span<byte> rawData = archiveData.AsSpan()
                     .Slice((int)entity.StartPos, length: (int)entity.PackedSize);
                 return new MemoryStream(DecompressDataInArchive(rawData, entity.OriginSize), writable: false);
             }
@@ -333,9 +333,9 @@ namespace Pal3.Core.DataReader.Cpk
         /// </summary>
         public void LoadArchiveIntoMemory()
         {
-            if (_isArchiveInMemory) return;
+            if (_inMemoryArchiveData != null)
+                return;
             _inMemoryArchiveData = File.ReadAllBytes(_filePath);
-            _isArchiveInMemory = true;
         }
 
         /// <summary>
@@ -343,8 +343,6 @@ namespace Pal3.Core.DataReader.Cpk
         /// </summary>
         public void DisposeInMemoryArchive()
         {
-            if (!_isArchiveInMemory) return;
-            _isArchiveInMemory = false;
             _inMemoryArchiveData = null;
         }
 

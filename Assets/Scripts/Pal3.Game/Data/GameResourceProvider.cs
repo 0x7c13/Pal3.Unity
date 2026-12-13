@@ -19,9 +19,13 @@ namespace Pal3.Game.Data
     using Core.Contract.Enums;
     using Core.DataReader;
     using Core.DataReader.Cpk;
+    using Core.DataReader.Cvd;
     using Core.DataReader.Gdb;
     using Core.DataReader.Ini;
     using Core.DataReader.Mv3;
+    using Core.DataReader.Nav;
+    using Core.DataReader.Pol;
+    using Core.DataReader.Scn;
     using Core.FileSystem;
     using Core.Utilities;
     using Effect;
@@ -699,26 +703,59 @@ namespace Pal3.Game.Data
             return textureProvider.GetTexture(name);
         }
 
-        private string _currentCityName;
+        private ScnSceneInfo? _currentSceneInfo;
+        private AsyncOperation _unload;
 
         public void Execute(ScenePreLoadingNotification notification)
         {
-            string newCityName = notification.NewSceneInfo.CityName.ToLower();
-
-            if (string.IsNullOrEmpty(_currentCityName))
-            {
-                _currentCityName = newCityName;
+            ScnSceneInfo next = notification.NewSceneInfo;
+            ScnSceneInfo? previous = _currentSceneInfo;
+            _currentSceneInfo = next;
+            if (previous is not { } outgoing)
                 return;
-            }
 
-            if (!newCityName.Equals(_currentCityName, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(next.CityName, outgoing.CityName, StringComparison.OrdinalIgnoreCase))
             {
                 DisposeTemporaryInMemoryGameResources();
-                _currentCityName = newCityName;
+            }
+            else if (outgoing.SceneType == SceneType.Maze &&
+                     !string.Equals(next.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
+            {
+                // The old scene is detached. Rooms sharing a model can keep reusing its resources.
+                string directory = FileConstants.GetGameObjectModelFileVirtualPath(outgoing, string.Empty);
+                _textureCache?.DisposeWhere(key => TextureProvider.IsWorldTextureInDirectory(key, directory));
+                RemoveModelFiles<PolFile>(directory);
+                RemoveModelFiles<CvdFile>(directory);
+                if (_gameResourceFileCache.TryGetValue(typeof(NavFile), out var navigation))
+                    navigation.Remove(FileConstants.GetNavFileVirtualPath(outgoing.CityName, outgoing.Model).ToLower());
             }
 
-            // Unloads assets that are not used (textures etc.)
-            Resources.UnloadUnusedAssets();
+            UnloadUnusedAssets();
+        }
+
+        private void RemoveModelFiles<T>(string directory)
+        {
+            if (!_gameResourceFileCache.TryGetValue(typeof(T), out var files))
+                return;
+
+            foreach (string path in files.Keys.Where(key => key.StartsWith(directory, StringComparison.OrdinalIgnoreCase)).ToArray())
+                files.Remove(path);
+        }
+
+        internal void ReleaseReloadableCaches()
+        {
+            // Drop cache references only. Live scene objects keep their models and native textures.
+            _fileSystem.DisposeAllInMemoryArchives();
+            _gameResourceFileCache.Remove(typeof(PolFile));
+            _gameResourceFileCache.Remove(typeof(CvdFile));
+            _gameResourceFileCache.Remove(typeof(Mv3File));
+            UnloadUnusedAssets();
+        }
+
+        private void UnloadUnusedAssets()
+        {
+            if (_unload == null || _unload.isDone)
+                _unload = Resources.UnloadUnusedAssets();
         }
 
         /// <summary>

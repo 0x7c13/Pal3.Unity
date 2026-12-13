@@ -582,7 +582,7 @@ namespace Pal3.ResourceBrowser
                     bool alpha;
                     if (_owner.PreparedEnvironment?.TryGetTexture(path, out var prepared) == true)
                     {
-                        texture = new UnityTextureFactory().CreateTexture(prepared.Pixels, TextureCreateOptions.Readable);
+                        texture = PreparedEnvironment.UploadTexture(prepared.Pixels);
                         alpha = prepared.Alpha;
                     }
                     else if (entry.Extension is ".png" or ".jpg" or ".jpeg")

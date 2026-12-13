@@ -141,6 +141,12 @@ namespace Pal3.BattleEditor
             return model;
         }
 
+        internal void ReleaseScenePreloads()
+        {
+            ClearPreparedAction();
+            View.PreparedEnvironment = null;
+        }
+
         private void ClearPreparedAction(bool clearQueue = true)
         {
             if (clearQueue)
