@@ -408,6 +408,13 @@ namespace Pal3.Game.State
             return _sceneObjectStateOverrides;
         }
 
+#if PAL3
+        internal void RemoveSceneObjectStateOverride(ScnSceneInfo scene, int objectId)
+        {
+            _sceneObjectStateOverrides.Remove((scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId));
+        }
+#endif
+
         internal void RestoreOverrides(IEnumerable<SavedSceneObject> items)
         {
             _sceneObjectStateOverrides.Clear();

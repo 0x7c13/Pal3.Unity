@@ -266,6 +266,91 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionTowerResetFromSixSurvivesReload() => CheckTowerReturn("6", false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionTowerNewStopAfterResetSurvivesReload() => CheckTowerReturn("6", true);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionTowerReturnFromEightKeepsStops() => CheckTowerReturn("8", false);
+
+        private IEnumerator CheckTowerReturn(string via, bool operateAfterReset)
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m17", "7");
+            var pairs = new[] { (9, 3), (10, 7), (11, 5), (12, 6), (13, 4), (14, 8) };
+            Vector3 Position(int id) => scene.GetSceneObject(id).GetGameEntity().Transform.Position;
+            var initial = Enumerable.Range(3, 25).ToDictionary(id => id, Position);
+
+            IEnumerator Raise(int control, int deck)
+            {
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(control));
+                yield return Wait(() => scene.GetSceneObject(deck).ObjectInfo.LayerIndex == 1 &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"lift {deck} arrives");
+            }
+
+            IEnumerator Enter(int trigger, string room)
+            {
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(trigger));
+                yield return null;
+                yield return Wait(() => Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m17", room) &&
+                    Get<ScriptManager>().GetNumberOfRunningScripts() == 0 &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"enter M17/{room}");
+                scene = Get<SceneManager>().GetCurrentScene();
+            }
+
+            foreach (var (control, deck) in pairs)
+                yield return Raise(control, deck);
+
+            // Script 182 resets the carriers too. Stage each at the far end of its path.
+            for (int id = 15; id <= 27; id++)
+            {
+                var carrier = scene.GetSceneObject(id);
+                var path = carrier.ObjectInfo.Path;
+                carrier.GetGameEntity().Transform.Position = path.GameBoxWaypoints[path.NumberOfWaypoints - 1].ToUnityPosition();
+                carrier.SaveCurrentPosition();
+            }
+            var raised = initial.Keys.ToDictionary(id => id, Position);
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectActivationStateCommand("m17", "7", 28, false));
+            yield return Enter(via == "6" ? 1 : 2, via);
+            yield return Enter(2, "7");
+
+            void AssertRoom(bool newStop)
+            {
+                foreach (var (control, deck) in pairs)
+                {
+                    int layer = via == "8" || (newStop && control == 10) ? 1 : 0;
+                    var expected = layer == 1 ? raised : initial;
+                    var lift = (LiftingPlatformObject)scene.GetSceneObject(deck);
+                    var handle = scene.GetSceneObject(control);
+                    Assert.That(lift.ObjectInfo.SwitchState, Is.EqualTo(layer), $"lift {deck}");
+                    Assert.That(lift.NativeMapLayer, Is.EqualTo(layer));
+                    Assert.That(lift.RuntimeNonBlocking, Is.True);
+                    Assert.That(handle.ObjectInfo.SwitchState, Is.EqualTo(layer), $"switch {control}");
+                    Assert.That(handle.NativeMapLayer, Is.EqualTo(control == 9 ? layer : 0));
+                    Assert.That(Vector3.Distance(Position(deck), expected[deck]), Is.LessThan(0.01f));
+                    Assert.That(Vector3.Distance(Position(control), expected[control]), Is.LessThan(0.01f));
+                }
+                for (int id = 15; id <= 27; id++)
+                {
+                    var expected = via == "8" ? raised[id] : initial[id];
+                    Assert.That(Vector3.Distance(Position(id), expected), Is.LessThan(0.01f), $"carrier {id}");
+                }
+                Assert.That(scene.GetSceneObject(28).IsActivated, Is.False, "collected item outside the reset group");
+            }
+
+            AssertRoom(false);
+            if (operateAfterReset)
+                yield return Raise(10, 7);
+            Assert.That(Get<SaveManager>().CanSaveWithoutShortcut(), Is.True);
+            Native17Save99();
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            AssertRoom(operateAfterReset);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator MazeRegressionFixedLiftHandlesRepairAndResaveMismatchedStops()
         {
             yield return BootAndEnter();
