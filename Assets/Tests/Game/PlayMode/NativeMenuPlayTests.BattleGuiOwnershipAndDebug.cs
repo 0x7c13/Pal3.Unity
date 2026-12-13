@@ -606,11 +606,19 @@ namespace Pal3.Game.Tests
 
                 // A manual ally can attack before Start stops the other party members.
                 presenter.Back();
+                // Enabling global AI released the original controller. Use whoever can act now.
+                for (int tick = 0; tick < 5000 && session.WaitingActor == null; tick++)
+                {
+                    session.Step();
+                }
+                controller = session.WaitingActor;
+                Assert.That(controller, Is.Not.Null);
                 session.SetAiProfile(controller, 1);
-                session.SetAiProfile("party:0", 33);
+                session.SetAiProfile(controller == "party:0" ? "party:1" : "party:0", 33);
                 // A moving target can reject the attack after the shortcut is processed.
                 int nextInput = session.RecordedInputCount;
                 session.RequestAiNormal(controller);
+                Assert.That(session.RecordedInputCount, Is.GreaterThan(nextInput));
                 Assert.That(session.Inputs[nextInput].Kind, Is.EqualTo(Model.BattleInputKind.AiNormal));
                 Assert.That(session.GetAiProfile(controller), Is.Zero);
                 Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Transport));

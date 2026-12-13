@@ -377,6 +377,52 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "B").Slot, Is.EqualTo(BattleSlot.Earth));
         }
 
+        [Test]
+        public void AiPanelEditsConfiguredAttackAfterNormalShortcut(
+            [Values("PAL3", "PAL3A")] string variant, [Values(false, true)] bool repeat)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.RemoveAll(actor => actor.InstanceId == "B");
+            BattleSession session = Session(scenario, new Dictionary<string, int> { ["A"] = BattleSession.FullGauge });
+            session.SetAiProfile("A", 1);
+            Assert.That(repeat ? session.RequestAiRepeat("A") : session.RequestAiNormal("A"), Is.True);
+            for (int tick = 0; tick < 5000 && session.WaitingActor != "A"; tick++)
+            {
+                if (session.WaitingActor == "E")
+                {
+                    session.Submit("E", BattleAction.Defend);
+                }
+                session.Step();
+            }
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            var presenter = new BattleHudPresenter { AllowToolAiEditing = false };
+            presenter.Synchronize(session);
+            int inputs = session.RecordedInputCount;
+
+            // An unchanged confirmation must leave the shortcut's temporary state alone.
+            presenter.Open(BattleHudPage.Ai);
+            Assert.That(presenter.AiFlags("A"), Is.EqualTo(1));
+            Assert.That(presenter.CommitAiDraft(), Is.True);
+            Assert.That(session.RecordedInputCount, Is.EqualTo(inputs));
+            Assert.That(session.GetAiProfile("A"), Is.Zero);
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.EqualTo(1));
+
+            // Explicitly clearing attack must commit even though the live bit is already off.
+            presenter.Open(BattleHudPage.Ai);
+            Assert.That(presenter.ToggleAiDraft(5), Is.True);
+            Assert.That(presenter.ToggleAiDraft(0), Is.True);
+            Assert.That(presenter.AiFlags("A"), Is.Zero);
+            Assert.That(presenter.AiControlConsumesGauges, Is.False);
+            Assert.That(presenter.CommitAiDraft(), Is.True);
+            Assert.That(session.GetConfiguredAiProfile("A"), Is.Zero);
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.RecordedInputCount, Is.EqualTo(inputs + 1));
+            Assert.That(session.Inputs.Last().Kind, Is.EqualTo(BattleInputKind.AiControl));
+            BattleSession replay = BattleReplay.Recreate(new BattleSetup(scenario), new Catalog(scenario), session);
+            Assert.That(replay.GetConfiguredAiProfile("A"), Is.Zero);
+            Assert.That(replay.WaitingActor, Is.EqualTo("A"));
+        }
+
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
         public void RuntimeAiPolicyRestrictsPanelToActingControllerWhilePreservingCostedAiControlAndEditorTools(string variant)

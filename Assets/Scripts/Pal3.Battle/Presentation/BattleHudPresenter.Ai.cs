@@ -20,14 +20,15 @@ namespace Pal3.Battle.Presentation
         }
 
         public bool AiControlConsumesGauges => Controller != null && _session.Actors.First(actor => actor.Id == Controller).Side == BattleSide.Ally &&
-            BattleAiControlRules.ConsumesGauges(_session.GetAiProfile(Controller), AiFlags(Controller));
+            BattleAiControlRules.ConsumesGauges(_session.GetConfiguredAiProfile(Controller), AiFlags(Controller));
 
+        // F and repeat can clear the live attack bit without changing the player's strategy.
         public int AiFlags(string actor)
         {
-            int live = _session.GetAiProfile(actor);
+            int configured = _session.GetConfiguredAiProfile(actor);
             return _aiDraft.TryGetValue(actor, out var edit) && edit.Generation == _session.MonsterGeneration(actor)
-                ? (live & ~edit.Mask) | (edit.Flags & edit.Mask)
-                : live;
+                ? (configured & ~edit.Mask) | (edit.Flags & edit.Mask)
+                : configured;
         }
 
         public static int ToggleAiFlag(int flags, int bit)
@@ -53,9 +54,9 @@ namespace Pal3.Battle.Presentation
             int next = ToggleAiFlag(before, bit);
             int generation = _session.MonsterGeneration(actor);
             int previousMask = _aiDraft.TryGetValue(actor, out var edit) && edit.Generation == generation ? edit.Mask : 0;
-            int live = _session.GetAiProfile(actor);
+            int configured = _session.GetConfiguredAiProfile(actor);
             // Preserve changes made outside this panel to flags the draft leaves alone.
-            int mask = (previousMask | (before ^ next)) & (live ^ next);
+            int mask = (previousMask | (before ^ next)) & (configured ^ next);
             if (mask != 0)
                 _aiDraft[actor] = (generation, mask, next);
             else
@@ -72,7 +73,7 @@ namespace Pal3.Battle.Presentation
             string controller = Controller;
             int flags = AiFlags(controller);
             // The original controller pays its original menu cost atomically.
-            if (_session.GetAiProfile(controller) != flags)
+            if (_session.GetConfiguredAiProfile(controller) != flags)
             {
                 bool playerController = _session.Actors.First(actor => actor.Id == controller).Side == BattleSide.Ally;
                 if (playerController)
