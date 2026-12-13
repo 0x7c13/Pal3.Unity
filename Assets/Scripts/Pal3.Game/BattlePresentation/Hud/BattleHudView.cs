@@ -159,10 +159,15 @@ namespace Pal3.BattleEditor
                     return;
                 }
                 _lastPointer ??= Event.current.mousePosition;
-                if (Event.current.type == EventType.ScrollWheel && content.Contains(Event.current.mousePosition) && _navigationInput)
+                if (Event.current.type == EventType.ScrollWheel && _inputEnabled && AcceptGuiPointer &&
+                    !ForeignGuiPointer && content.Contains(Event.current.mousePosition))
                 {
-                    PointerTookControl?.Invoke();
-                    _navigationInput = false;
+                    MouseScrolled?.Invoke();
+                    if (_navigationInput)
+                    {
+                        PointerTookControl?.Invoke();
+                        _navigationInput = false;
+                    }
                 }
                 HandleGuiInput(Event.current, content);
                 if (Event.current.type == EventType.Repaint)

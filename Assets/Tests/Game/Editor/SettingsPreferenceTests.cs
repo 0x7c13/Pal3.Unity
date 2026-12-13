@@ -18,6 +18,25 @@ namespace Pal3.Game.Tests
     public sealed class SettingsPreferenceTests
     {
         [Test]
+        public void GamepadVibrationIsOptInAndResetClearsIt()
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.GamepadVibration, Is.False);
+                settings.GamepadVibration = true;
+                settings.SaveSettings();
+            }
+
+            using var reloaded = new GameSettings(store);
+            reloaded.InitOrLoadSettings();
+            Assert.That(reloaded.GamepadVibration, Is.True);
+            reloaded.ResetSettings();
+            Assert.That(reloaded.GamepadVibration, Is.False);
+        }
+
+        [Test]
         public void AutomaticCombatDefaultsToManualAndPersistsAnExplicitToggle()
         {
             var store = new InMemoryKeyValueStore();

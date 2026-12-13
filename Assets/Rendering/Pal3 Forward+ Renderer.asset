@@ -114,7 +114,7 @@ MonoBehaviour:
     BlurQuality: 0
     Falloff: 105
     SampleCount: -1
-    Mode: 0
+    Mode: 1
     GTAOMinimumRadiusInPixels: 40
     UseComputeShader: 0
     GTAOTemporalFilterEnabled: 0

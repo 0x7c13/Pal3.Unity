@@ -64,6 +64,10 @@ namespace Pal3.Battle
             get; internal set;
         }
 
+        // Skill costs and status ticks also emit Hit, without an attacking actor or action.
+        public bool IsAttackHit => Kind == BattleEventKind.Hit && ActualDelta < 0 &&
+            Source != null && Source != Target && ActionId > 0;
+
         public bool Critical
         {
             get; internal set;

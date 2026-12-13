@@ -428,7 +428,23 @@ namespace Pal3.Battle.Presentation
                         int.TryParse(input.ControlId[5..], out int slot) && MoveFormation(pressed[6..], (BattleSlot)slot);
                 return pressed == input.ControlId && ExecuteFocus(input.ControlId);
             }
+            if (!_pointerId.HasValue)
+                return HandleNavigation(input);
+
+            // Resolve navigation without the temporary actor selection made by a formation drag.
+            // A rejected button must leave the pending release bound to its original target.
+            var gesture = (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId);
             CancelPointer();
+            bool accepted = HandleNavigation(input);
+            if (!accepted && ActivatedControl == null)
+            {
+                (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId) = gesture;
+            }
+            return accepted;
+        }
+
+        private bool HandleNavigation(BattleHudIntent input)
+        {
             switch (input.Kind)
             {
                 case BattleHudIntentKind.Navigate:

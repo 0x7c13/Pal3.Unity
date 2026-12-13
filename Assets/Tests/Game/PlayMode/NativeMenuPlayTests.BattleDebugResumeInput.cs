@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Dev;
     using GameSystems.Battle;
+    using Input;
     using NUnit.Framework;
     using Script;
     using Settings;
@@ -132,6 +133,63 @@ namespace Pal3.Game.Tests
                 gui.Paint(screenSize);
                 if (!Application.isFocused)
                     hud.SetInputFocus(true);
+
+                var inputManager = Get<InputManager>();
+                inputManager.RecordActiveDevice(devices.Gamepad);
+                var feedback = (GamepadFeedback)Field(Pal3.Instance, "_gamepadFeedback");
+                var other = InputSystem.AddDevice<Gamepad>();
+                try
+                {
+                    // The UI module still receives Navigate and Point while the battle HUD ignores these movements.
+                    InputSystem.QueueStateEvent(other, new GamepadState { rightStick = Vector2.right });
+                    InputSystem.Update();
+                    Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                    Assert.That(Field(feedback, "_pad"), Is.SameAs(devices.Gamepad));
+
+                    Assert.That(Cursor.visible, Is.False);
+                    InputSystem.QueueStateEvent(other, new GamepadState());
+                    InputSystem.QueueStateEvent(devices.Mouse, new MouseState { position = new Vector2(440, 350), delta = new Vector2(14, 7) });
+                    InputSystem.Update();
+                    Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                    Assert.That(Field(feedback, "_pad"), Is.SameAs(devices.Gamepad));
+                    Assert.That(Cursor.visible, Is.True);
+                    inputManager.RecordActiveDevice(devices.Gamepad);
+                    Assert.That(Cursor.visible, Is.False);
+                }
+                finally
+                {
+                    InputSystem.RemoveDevice(other);
+                }
+
+                // A wheel event has no mouse movement or button press. Only the battle viewport may take it.
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                gui.Paint(screenSize);
+                if (!Application.isFocused)
+                    hud.SetInputFocus(true);
+                typeof(BattleHudView).GetMethod("SetInitialGamepad", Members).Invoke(hud, new object[] { devices.Gamepad });
+                void ScrollAt(Vector2 point)
+                {
+                    InputSystem.QueueDeltaStateEvent(devices.Mouse.scroll, new Vector2(0, 120));
+                    InputSystem.Update();
+                    gui.SendEvent(new Event { type = EventType.ScrollWheel, mousePosition = point, delta = new Vector2(0, 3) }, screenSize);
+                }
+
+                ScrollAt(new Vector2(viewport.xMin - 1, viewport.center.y));
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                Assert.That(Cursor.visible, Is.False);
+                ScrollAt(viewport.center);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Mouse));
+                Assert.That(Field(feedback, "_pad"), Is.Null);
+                Assert.That(Cursor.visible, Is.True);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items));
+                inputManager.RecordActiveDevice(devices.Gamepad);
+                Assert.That(Cursor.visible, Is.False);
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Commands);
+
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.F11 }, screenSize);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.DownArrow }, screenSize);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Keyboard));
 #endif
 
                 // 0. Redundant LeaveDebugState/HideLogWindow when not debugging must not bump DebugExitGeneration or block input.

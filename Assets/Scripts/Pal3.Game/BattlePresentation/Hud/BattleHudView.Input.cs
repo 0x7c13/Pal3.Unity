@@ -353,6 +353,8 @@ namespace Pal3.BattleEditor
 
         public event Action PointerTookControl;
 
+        internal event Action MouseScrolled;
+
         public event Action KeyboardTookControl;
 
 #if PAL3
@@ -388,8 +390,13 @@ namespace Pal3.BattleEditor
 
         private void TakeNavigationInputCore(Battle.BattleSession combat)
         {
-            _gamepadPointingDirection = null;
             CancelInput();
+            PrepareNavigationInput(combat);
+        }
+
+        private void PrepareNavigationInput(Battle.BattleSession combat)
+        {
+            _gamepadPointingDirection = null;
             if (combat != null)
             {
                 if (_battle != combat)
@@ -398,7 +405,6 @@ namespace Pal3.BattleEditor
                 Synchronize(combat);
             }
             _navigationInput = true;
-            _pointerTarget = null;
             SetInputFocus(true);
         }
 
@@ -437,7 +443,7 @@ namespace Pal3.BattleEditor
         internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&
             _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled);
 
-        internal void DispatchGamepadNavigation(Battle.BattleSession battle, BattleEditorGamepadIntent intent, BattleEditorGamepadInput input)
+        internal bool DispatchGamepadNavigation(Battle.BattleSession battle, BattleEditorGamepadIntent intent, BattleEditorGamepadInput input)
         {
             var before = GamepadContext(battle);
             bool contextChanged = _gamepadContext.HasValue && _gamepadContext.Value != before;
@@ -445,16 +451,34 @@ namespace Pal3.BattleEditor
                 input?.ResetNavigation();
             _gamepadContext = before;
             if (contextChanged && intent.IsRepeat)
-                return;
+                return false;
 
-            _hintGamepad = input?.PointingDevice;
-            TakeGamepadInput(battle);
+            // Synchronize the wheel first, but keep the pointer gesture until the HUD accepts the action.
+            bool wasNavigating = _navigationInput;
+            PrepareNavigationInput(battle);
             before = GamepadContext(battle);
-            SendGamepadIntent(intent);
+            int? captured = _presenter.CapturedPointerId;
+            bool accepted = SendGamepadIntent(intent);
+            if (accepted)
+            {
+                if (captured is int pointer)
+                    _retiredPointers.Add(pointer);
+                CancelInput();
+            }
+
+            if (accepted && input?.DispatchingDevice is { } device)
+            {
+                _hintGamepad = device;
+            }
+            else
+            {
+                _navigationInput = wasNavigating;
+            }
             var after = GamepadContext(battle);
             if (after != before)
                 input?.ResetNavigation();
             _gamepadContext = after;
+            return accepted;
         }
 
         public bool SendIntent(BattleHudIntent intent) => Dispatch(intent);

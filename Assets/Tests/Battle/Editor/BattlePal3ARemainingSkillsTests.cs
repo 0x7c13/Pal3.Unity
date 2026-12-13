@@ -177,7 +177,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "S").Sp, Is.EqualTo(40));
             Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.Interrupted && entry.Source == "S"), Is.False);
             Assert.That(Actor(session, "S").Pose, Is.Not.EqualTo(BattlePose.Hurt));
-            Assert.That(session.Events.Count(entry => entry.Detail == "skill cost 4507" && entry.Resource == 0), Is.EqualTo(1));
+            var payment = session.Events.Single(entry => entry.Detail == "skill cost 4507" && entry.Resource == 0);
+            Assert.That(payment.IsAttackHit, Is.False);
         }
 
         [TestCase(205, 197)]

@@ -13,9 +13,20 @@ namespace Pal3.Game.Dev
         private Button _nativeFrameRateButton;
         private Button _nativeVSyncButton;
 
-        private string NativeVSyncLabel() => _gameSettings.VSyncCount <= 0
-            ? "垂直同步：关闭"
-            : _displaySettings.Plan.VSyncCount > 0 ? "垂直同步：开启" : "垂直同步：开启（当前软件限帧）";
+        internal static string VSyncValue(bool configurable, int requested, int applied)
+        {
+            if (!configurable)
+            {
+                return "由系统管理";
+            }
+
+            return requested <= 0 ? "关闭" : applied > 0 ? "开启" : "开启（软件限帧）";
+        }
+
+        private string NativeVSyncValue() => VSyncValue(_displaySettings.Capabilities.CanConfigureVSync,
+            _gameSettings.VSyncCount, _displaySettings.Plan.VSyncCount);
+
+        private string NativeVSyncLabel() => "垂直同步：" + NativeVSyncValue();
 
         private string NativeFrameRateLabel()
         {
@@ -37,7 +48,11 @@ namespace Pal3.Game.Dev
                 if (_nativeFrameRateButton != null)
                     _nativeFrameRateButton.GetComponentInChildren<TextMeshProUGUI>().text = _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧";
                 if (_nativeVSyncButton != null)
-                    _nativeVSyncButton.GetComponentInChildren<TextMeshProUGUI>().text = !_displaySettings.Capabilities.CanConfigureVSync ? "由系统管理" : _gameSettings.VSyncCount > 0 ? "开启" : "关闭";
+                {
+                    string value = NativeVSyncValue();
+                    _nativeVSyncButton.name = "垂直同步：" + value;
+                    _nativeVSyncButton.GetComponentInChildren<TextMeshProUGUI>().text = value;
+                }
                 return;
             }
             if (_nativeFrameRateButton != null)

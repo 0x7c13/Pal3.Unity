@@ -180,6 +180,7 @@ namespace Pal3.BattleEditor.Tests
             object actor = HurtSelectionActor(session, "A");
             typeof(BattleSession).GetMethod("ChangeHp", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(session, new object[] { actor, -1, null, 0L, "poison", false, false, false });
+            Assert.That(session.Events.Single(e => e.Kind == BattleEventKind.Hit && e.Detail == "poison").IsAttackHit, Is.False);
             Assert.That(session.Events.Any(e => e.Kind == BattleEventKind.Interrupted && e.Source == "A"), Is.True);
             Assert.That(Actor(session, "A").CastGauge, Is.Zero);
             Assert.That(Actor(session, "A").Gauge, Is.Zero);

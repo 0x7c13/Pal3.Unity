@@ -13,6 +13,7 @@ namespace Pal3.Game.Input
     using Core.Command;
     using Core.Utilities;
     using State;
+    using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.UI;
@@ -80,6 +81,7 @@ namespace Pal3.Game.Input
             DisableUnsupportedDevices();
             
             InputSystem.onActionChange += OnInputActionChange;
+            InputSystem.onDeviceChange += OnDeviceChange;
         }
 
         public void Dispose()
@@ -91,6 +93,7 @@ namespace Pal3.Game.Input
             _climbCameraOrbitRequested = false;
             _isPlayerInputDisabled = true;
             InputSystem.onActionChange -= OnInputActionChange;
+            InputSystem.onDeviceChange -= OnDeviceChange;
             RestoreUiRightStick();
             if (_climbCameraActionMap.enabled)
                 _climbCameraActionMap.Disable();
@@ -209,18 +212,48 @@ namespace Pal3.Game.Input
 
         private void OnInputActionChange(object action, InputActionChange change)
         {
+            if (_isDisposed || change != InputActionChange.ActionPerformed || action is not InputAction { activeControl: { } control })
+                return;
+
+            // The battle HUD records accepted inputs itself. Hover reveals the pointer without taking rumble away.
+            if (_activeActionMapState == GameState.Combat)
+            {
+                if (control.device is Mouse mouse && control == mouse.position && !Application.isMobilePlatform && !Cursor.visible)
+                {
+                    Cursor.visible = true;
+                }
+                return;
+            }
+
+            RecordActiveDevice(control.device);
+        }
+
+        internal void RecordActiveDevice(InputDevice device)
+        {
             if (_isDisposed)
                 return;
 
-            if (change == InputActionChange.ActionPerformed)
+            if (_lastActiveInputDevice == device)
             {
-                InputAction inputAction = (InputAction) action;
-                InputControl lastControl = inputAction.activeControl;
-                if (_lastActiveInputDevice != lastControl.device)
+                // After battle hover the same controller can resume without a device change.
+                if (device is Gamepad or Joystick or Touchscreen && Cursor.visible)
                 {
-                    _lastActiveInputDevice = lastControl.device;
-                    Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(lastControl.device));
+                    Cursor.visible = false;
                 }
+                return;
+            }
+
+            _lastActiveInputDevice = device;
+            Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(device));
+        }
+
+        private void OnDeviceChange(InputDevice device, InputDeviceChange change)
+        {
+            if (device is Gamepad && device == _lastActiveInputDevice &&
+                change is InputDeviceChange.Disconnected or InputDeviceChange.Removed or
+                    InputDeviceChange.Disabled or InputDeviceChange.SoftReset or InputDeviceChange.HardReset)
+            {
+                RecordActiveDevice(null);
             }
         }
 

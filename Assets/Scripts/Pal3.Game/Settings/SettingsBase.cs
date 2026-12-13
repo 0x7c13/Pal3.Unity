@@ -178,6 +178,14 @@ namespace Pal3.Game.Settings
             }
         }
 
+        private bool _gamepadVibration;
+
+        public bool GamepadVibration
+        {
+            get => _gamepadVibration;
+            internal set => SetBooleanOption(ref _gamepadVibration, value);
+        }
+
         private bool _toonContactShadows = true;
 
         public bool ToonContactShadows

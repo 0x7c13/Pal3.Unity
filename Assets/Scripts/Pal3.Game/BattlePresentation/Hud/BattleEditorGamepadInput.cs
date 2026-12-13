@@ -34,6 +34,11 @@ namespace Pal3.BattleEditor
 
         internal Gamepad PointingDevice => _pointingDevice;
 
+        internal Gamepad DispatchingDevice
+        {
+            get; private set;
+        }
+
         private readonly struct PendingIntent
         {
             public readonly DeviceState State;
@@ -272,7 +277,17 @@ namespace Pal3.BattleEditor
                 }
                 state.Policy.NotifyDispatched(intent, now);
                 if (UpdatePointingOwner(state.Device, intent))
-                    _dispatch(intent);
+                {
+                    DispatchingDevice = state.Device;
+                    try
+                    {
+                        _dispatch(intent);
+                    }
+                    finally
+                    {
+                        DispatchingDevice = null;
+                    }
+                }
             }
         }
 

@@ -264,7 +264,7 @@ namespace Pal3.Game.Dev
             {
                 SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
                 bool enabled = _gameSettings.ToonRendering;
-                SettingsToggle("环境光遮蔽", enabled ? "加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
+                SettingsToggle("环境光遮蔽", enabled ? "使用 GTAO 加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
                 SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
                 SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
                 SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);
@@ -285,8 +285,7 @@ namespace Pal3.Game.Dev
                     SettingsSlider("渲染比例", "拖动松开后应用，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
                         value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, FormatResolutionScale, applyOnRelease: true);
             }
-            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", _displaySettings.Capabilities.CanConfigureVSync ?
-                _gameSettings.VSyncCount > 0 ? "开启" : "关闭" : "由系统管理", () =>
+            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", NativeVSyncValue(), () =>
                 {
                     _gameSettings.VSyncCount = _gameSettings.VSyncCount > 0 ? 0 : 1;
                     _settingsFocus = "垂直同步";
@@ -377,6 +376,8 @@ namespace Pal3.Game.Dev
             SettingsValue("按键提示", "只改变提示，不限制输入设备", PromptLabel(_gameSettings.InputPrompts), () =>
                 ShowSettingsChoices("按键提示", Enum.GetValues(typeof(InputPromptStyle)).Cast<InputPromptStyle>().Select(style =>
                     (PromptLabel(style), (Action)(() => _gameSettings.InputPrompts = style), string.Empty)).ToArray()));
+            SettingsToggle("手柄震动", "战斗命中、暴击与剧情震屏时震动", () => _gameSettings.GamepadVibration,
+                value => _gameSettings.GamepadVibration = value);
             InputPromptStyle active = _gameSettings.InputPrompts;
             if (active == InputPromptStyle.Automatic)
                 active = ServiceLocator.Instance.Get<InputManager>().GetLastActiveInputDevice() is Gamepad
@@ -387,7 +388,7 @@ namespace Pal3.Game.Dev
                 InputPromptStyle.Touch => "轻触分类切换设置\n轻触选项，拖动滑块调整\n轻触右上角 × 关闭",
                 _ => "点击分类，或用方向键选择\n点击选项或拖动滑块\nEsc 返回上一级",
             };
-            var helpLabel = SettingsText("Controls help", help, new Rect(236, 334, 512, 120), 14, SettingsMuted);
+            var helpLabel = SettingsText("Controls help", help, new Rect(236, 352, 512, 120), 14, SettingsMuted);
             helpLabel.lineSpacing = 10;
         }
 
