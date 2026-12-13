@@ -67,6 +67,19 @@ namespace Pal3.BattleEditor
             SpriteButton("control/lineup", new Rect(29, 417, 46, 46), tooltip: "阵 · 拖动角色换位");
             SpriteButton("control/ai", new Rect(29, 346, 46, 46), tooltip: "AI · 战斗策略");
             SpriteButton("control/protect", new Rect(100, 346, 46, 46), tooltip: "护 · 援护对象");
+
+            if (_renderFocusedId != "attack" && AttackButtonLabel is { } button && IsRenderFocusEnabled("attack"))
+                DrawAttackHint(button);
+        }
+
+        private static void DrawAttackHint(string button)
+        {
+            Rect hint = new(34, 290, 110, 26);
+            GUI.DrawTexture(hint, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(.02f, .11f, .16f, .92f), 0, 8);
+            GUI.Label(new Rect(hint.x + 3, hint.y, 32, hint.height), button,
+                BattleHudCanvas.LabelStyle(button.Length == 1 ? 19 : 14, new Color(1f, .88f, .52f), tight: true, alignment: TextAnchor.MiddleCenter));
+            GUI.Label(new Rect(hint.x + 35, hint.y, 75, hint.height), "回到「击」",
+                BattleHudCanvas.LabelStyle(15, Color.white, tight: true, alignment: TextAnchor.MiddleCenter));
         }
 
         public static bool ElementWheelVisible(BattleSession combat, BattleHudPresenter presenter) => combat?.Definitions?.Variant == "PAL3A" && combat.NangongAbilitiesEnabled &&
