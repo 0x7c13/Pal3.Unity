@@ -341,3 +341,13 @@ jobs:
         run: |
           (cd release-packages && sha256sum --check SHA256SUMS.txt)
           bash Tools/Release/publish.sh "$VERSION" release-packages
+
+  downloads:
+    needs: [configure, publish]
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/download-pages.yml
+    with:
+      tag: v${{ needs.configure.outputs.version }}

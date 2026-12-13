@@ -12,6 +12,14 @@
 
 问情篇使用 `PAL3A` 前缀。两作合计 10 个 ZIP，所有发布构建均使用 IL2CPP。Windows x64 和 ARM64 在 Windows runner 上分别使用对应的 MSVC 工具链，Linux x86-64 使用 GameCI 的 linux-il2cpp 镜像。各包都附带 `LICENSE`，Android 也附带安装说明。首次启动时使用玩家本地的原版游戏数据。
 
+## README 下载入口
+
+中英文 README 的版本标签和跳转页由 GitHub Pages 托管。发布工作流在正式 Release 公开后调用 `download-pages.yml`，用同一份最新正式版清单生成两种语言的标签、10 个 ZIP 入口和 SHA-256 校验入口。点击标签会跳到 GitHub 上带版本号的原始 ZIP，浏览器未自动下载时可点击页面上的文件名。试跑不会部署。
+
+仓库的 Pages 发布源选择 **GitHub Actions**，`github-pages` 环境允许从 `main` 部署。生成器或下载页工作流合入 `main` 时会自动初始化或刷新站点。若附件缺失、版本不一致或地址异常，生成器会停止，线上保留上次成功部署的内容。排查后可在 **Actions → Release download pages → Run workflow** 选择 `main` 刷新，无需重新打包。手动在 GitHub 发布或更换最新版时也可用这个入口。
+
+本地可运行 `python3 -m unittest discover -s Tools/Release -p 'test_download_pages.py'` 检查两份 README 与下载页的对应关系。
+
 ## 首次配置
 
 在仓库的 **Settings → Secrets and variables → Actions** 配置以下 Secrets。二进制文件和 `.p8` 转成单行 Base64 后存入对应 Secret。

@@ -1,0 +1,65 @@
+name: Release download pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/download-pages.yml
+      - Tools/Release/download_pages.py
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-download-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == '0x7c13/Pal3.Unity' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Tools/Release
+      - name: Test download pages
+        run: python3 -m unittest discover -s Tools/Release -p 'test_download_pages.py'
+      - name: Generate downloads from the latest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          # The latest release endpoint can briefly return the previous tag after publishing.
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
+              python3 Tools/Release/download_pages.py "$RUNNER_TEMP/downloads" "$EXPECTED_TAG"; then
+              exit 0
+            fi
+          done
+          exit 1
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: ${{ runner.temp }}/downloads
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5.0.1
+        id: deployment
