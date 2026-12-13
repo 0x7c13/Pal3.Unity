@@ -78,7 +78,7 @@ namespace Pal3.Game.Settings
 
         public string UnavailableReason(UpscalingMethod method)
         {
-            if (method is UpscalingMethod.Automatic or UpscalingMethod.Native or UpscalingMethod.Basic)
+            if (method is UpscalingMethod.Native or UpscalingMethod.Basic)
                 return string.Empty;
             return !IsReady ? "等待图形初始化" : _unavailable.TryGetValue(method, out string reason) ? reason : string.Empty;
         }
@@ -163,23 +163,20 @@ namespace Pal3.Game.Settings
 
         private UpscalingMethod SelectMethod(bool pipelineChanged)
         {
-            UpscalingPlatform platform = Application.isMobilePlatform
-                ? SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal ? UpscalingPlatform.AppleMobile : UpscalingPlatform.OtherMobile
-                : UpscalingPlatform.Desktop;
-            UpscalingMethod method = UpscalingPolicy.Resolve(_settings.Upscaling, _available, platform);
+            UpscalingMethod method = UpscalingPolicy.Resolve(_settings.Upscaling, _available);
             if (!pipelineChanged && method == EffectiveMethod)
                 return method;
 
-            // SetUpscaler clears the active selection on failure. Re-activate the
-            // fallback even when it matches the previously effective method.
-            while (!_pipeline.SetUpscaler(UpscalingPolicy.Id(method)))
+            if (_pipeline.SetUpscaler(UpscalingPolicy.Id(method)))
+                return method;
+
+            // A failed switch clears the active upscaler, even when Basic was already active.
+            if (_available.Remove(method))
             {
-                if (!_available.Remove(method))
-                    return UpscalingMethod.Basic;
                 _unavailable[method] = "当前渲染管线无法启用此方案";
-                method = UpscalingPolicy.Resolve(UpscalingMethod.Automatic, _available, platform);
+                _pipeline.SetUpscaler(UpscalingPolicy.Id(UpscalingMethod.Basic));
             }
-            return method;
+            return UpscalingMethod.Basic;
         }
 
         private void DetectCapabilities()
@@ -189,7 +186,7 @@ namespace Pal3.Game.Settings
             _unavailable.Clear();
             foreach (UpscalingMethod method in UpscalingPolicy.Methods)
             {
-                if (method is UpscalingMethod.Automatic or UpscalingMethod.Native or UpscalingMethod.Basic)
+                if (method is UpscalingMethod.Native or UpscalingMethod.Basic)
                     continue;
                 string id = UpscalingPolicy.Id(method);
                 if (!UpscalerRegistry.s_RegisteredUpscalers.TryGetValue(id, out var registration))
@@ -306,7 +303,7 @@ namespace Pal3.Game.Settings
                 data.renderType == CameraRenderType.Base && data.cameraStack.Count == 0 && !camera.allowDynamicResolution;
             if (!temporalRan)
                 return "当前相机未执行时域重建";
-            bool fallback = _settings.Upscaling != UpscalingMethod.Automatic && _settings.Upscaling != EffectiveMethod;
+            bool fallback = _settings.Upscaling != EffectiveMethod;
             var key = (EffectiveMethod, fallback, _inputWidth, _inputHeight, _outputWidth, _outputHeight);
             if (key != _statusKey)
             {

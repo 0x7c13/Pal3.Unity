@@ -25,7 +25,7 @@ namespace Editor
             var ids = new List<string> { "unity.bilinear" };
             foreach (UpscalingMethod method in UpscalingPolicy.Methods)
             {
-                if (method is UpscalingMethod.Automatic or UpscalingMethod.Native or UpscalingMethod.Basic)
+                if (method is UpscalingMethod.Native or UpscalingMethod.Basic)
                     continue;
                 ids.Add(UpscalingPolicy.Id(method));
             }

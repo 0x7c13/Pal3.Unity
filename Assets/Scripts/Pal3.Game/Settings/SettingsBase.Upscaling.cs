@@ -52,7 +52,7 @@ namespace Pal3.Game.Settings
                 SettingsStore.TryGet(nameof(GameDataFolderPath), out string _) ||
                 SettingsStore.TryGet(nameof(MusicVolume), out float _);
             Upscaling = SettingsStore.TryGet(nameof(Upscaling), out UpscalingMethod method) && Enum.IsDefined(typeof(UpscalingMethod), method)
-                ? method : legacy ? UpscalingMethod.Basic : UpscalingMethod.Automatic;
+                ? method : UpscalingMethod.Basic;
             UpscalingQuality = SettingsStore.TryGet(nameof(UpscalingQuality), out UpscalingQuality quality) && Enum.IsDefined(typeof(UpscalingQuality), quality)
                 ? quality : legacy ? UpscalingQuality.Custom : UpscalingQuality.Quality;
             InputPrompts = SettingsStore.TryGet(nameof(InputPrompts), out InputPromptStyle prompts) && Enum.IsDefined(typeof(InputPromptStyle), prompts)
