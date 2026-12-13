@@ -183,12 +183,14 @@ namespace Pal3.Game.GameSystems.Special
             if (CraftingRules.Medicine(command.ObjectId) == null)
                 return;
             MainMenu menu = _menu();
+            string productName = _items[command.ObjectId].Name;
             void Choose()
             {
                 var members = new List<MainMenu.NativeLearnComposeMember>();
                 foreach (var member in _team.GetActorsInMenuOrder())
                 {
                     int actor = (int)member;
+                    string actorName = _actors.GetName(actor);
                     bool hasDict = _state.Compose.TryGetValue(actor, out var learned);
                     int learnedCount = hasDict ? learned.Count : 0;
                     bool alreadyKnows = hasDict && learned.ContainsKey(command.ObjectId);
@@ -196,7 +198,7 @@ namespace Pal3.Game.GameSystems.Special
                     members.Add(new MainMenu.NativeLearnComposeMember
                     {
                         Actor = member,
-                        Name = _actors.GetName(actor),
+                        Name = actorName,
                         LearnedCount = learnedCount,
                         AlreadyKnows = alreadyKnows,
                         CanLearn = canLearn,
@@ -205,15 +207,19 @@ namespace Pal3.Game.GameSystems.Special
                             {
                                 if (!_state.Compose.TryGetValue(actor, out var recipes))
                                     _state.Compose[actor] = recipes = new Dictionary<int, int>();
-                                recipes.TryAdd(command.ObjectId, 0);
+                                bool added = recipes.TryAdd(command.ObjectId, 0);
                                 menu.CloseServiceMenu();
+                                if (added)
+                                {
+                                    _actors.NotifySkillLearned(actorName, productName);
+                                }
                             }
                         : null,
                     });
                 }
 
                 Action noneConfirm = members.All(member => !member.CanLearn) ? () => menu.CloseServiceMenu() : null;
-                menu.NativeRenderLearnCompose(command.ObjectId, _items[command.ObjectId].Name, members, noneConfirm);
+                menu.NativeRenderLearnCompose(command.ObjectId, productName, members, noneConfirm);
             }
 
             menu.TryOpenServiceMenu(Choose, waitForScript: true, page: NativeMenuPage.Crafting);
