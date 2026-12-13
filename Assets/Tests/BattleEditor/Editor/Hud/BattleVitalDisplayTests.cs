@@ -16,6 +16,8 @@ namespace Pal3.BattleEditor.Tests
     using Pal3.Tests.EditorSupport;
     using ResourceBrowser;
     using UnityEngine;
+    using UnityEngine.TestTools.Constraints;
+    using Is = UnityEngine.TestTools.Constraints.Is;
 
     public sealed class BattleVitalDisplayTests
     {
@@ -86,11 +88,14 @@ namespace Pal3.BattleEditor.Tests
             var display = new BattleHudVitalDisplay();
             display.Advance(battle, 0f, true);
             display.Advance(battle, .01f, true);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 100; i++)
-                display.Advance(battle, .01f, true);
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.That(allocated, Is.Zero);
+            // Some Unity Mono builds report zero for GC.GetAllocatedBytesForCurrentThread.
+            // Calibrate the profiler constraint with a known allocation before relying on it.
+            Assert.That(() => GC.KeepAlive(new byte[256]), Is.AllocatingGCMemory());
+            Assert.That(() =>
+            {
+                for (int i = 0; i < 100; i++)
+                    display.Advance(battle, .01f, true);
+            }, Is.Not.AllocatingGCMemory());
         }
 
         [Test]
