@@ -58,7 +58,7 @@ namespace Pal3.Game.Dev
             var list = rows?.ToList() ?? new List<(string Text, Action Select)>();
             NativeMenuPage page = _nativeServicePage;
             bool showToolbar = ShouldShowServiceToolbar(back);
-            NativeBegin(page, title, back, navigation: showToolbar);
+            NativeBegin(page, title, back, navigation: showToolbar, toolbarSubpage: true);
 
             bool hasDescription = !string.IsNullOrWhiteSpace(description);
             float bottomLimit = showToolbar ? 536f : 566f;
@@ -138,7 +138,7 @@ namespace Pal3.Game.Dev
         {
             NativeMenuPage kind = _nativeServicePage;
             bool showToolbar = ShouldShowServiceToolbar(back);
-            NativeBegin(kind, title, back, navigation: showToolbar);
+            NativeBegin(kind, title, back, navigation: showToolbar, toolbarSubpage: true);
 
             float bottomLimit = showToolbar ? 536f : 568f;
             Rect panel = new(92, 54, 616, bottomLimit - 68f);

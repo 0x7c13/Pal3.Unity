@@ -87,11 +87,23 @@ namespace Pal3.Game.Tests
                 Assert.That(cards.Select(button => button.name), Is.EqualTo(Enumerable.Range(40, 10).Select(i => $"SaveSlot_{i}")));
                 Assert.That(cards.All(button => button.transform.Find("SlotNumber").GetComponent<TextMeshProUGUI>().text == button.name[9..]), Is.True);
                 float height = ((RectTransform)cards[0].transform).rect.height;
-                list.verticalNormalizedPosition = 1f;
-                yield return Activate(list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollDown"), "touch");
-                Assert.That(list.content.anchoredPosition.y, Is.EqualTo(height).Within(.5f));
-                yield return Activate(list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollUp"), "mouse");
-                Assert.That(list.content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+                Button down = list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollDown");
+                Button up = list.GetComponentsInChildren<Button>().Single(button => button.name == "ScrollUp");
+                using (var sounds = new OperationFeedbackSoundProbe())
+                {
+                    list.verticalNormalizedPosition = 1f;
+                    yield return Activate(down, "touch");
+                    sounds.ExpectOnce("wa016");
+                    Assert.That(list.content.anchoredPosition.y, Is.EqualTo(height).Within(.5f));
+                    yield return Activate(up, "mouse");
+                    sounds.ExpectOnce("wa016");
+                    Assert.That(list.content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+                    yield return Activate(up, "mouse");
+                    sounds.ExpectOnce("wa004");
+                    list.verticalNormalizedPosition = 0f;
+                    yield return Activate(down, "touch");
+                    sounds.ExpectOnce("wa004");
+                }
                 menu.HideMenu();
                 menu.ShowInitView();
                 yield return null;

@@ -224,7 +224,7 @@ namespace Pal3.Game.Dev
             Button saveButton = NativeSavePushButton(
                 "存储进度",
                 new Rect(146, 5, 119, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Save),
+                SelectSaveMode(NativeSaveMode.Save),
                 SystemArt + "Save",
                 active: mode == NativeSaveMode.Save,
                 enabled: canSaveButton,
@@ -238,7 +238,7 @@ namespace Pal3.Game.Dev
             NativeSavePushButton(
                 "读取进度",
                 new Rect(398, 5, 119, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Load),
+                SelectSaveMode(NativeSaveMode.Load),
                 SystemArt + "Load",
                 active: mode == NativeSaveMode.Load,
                 enabled: true,
@@ -259,7 +259,7 @@ namespace Pal3.Game.Dev
             NativeSavePushButton(
                 "储存进度",
                 new Rect(62, 500, 116, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Save),
+                SelectSaveMode(NativeSaveMode.Save),
                 SystemArt + "save",
                 active: mode == NativeSaveMode.Save,
                 enabled: canSaveButton && !completion && !inherit,
@@ -269,13 +269,7 @@ namespace Pal3.Game.Dev
             Button inheritanceLoad = NativeSavePushButton(
                 "读取进度",
                 new Rect(258, 500, 116, 32),
-                () =>
-                {
-                    if (inherit)
-                        LoadSelectedInheritance();
-                    else
-                        ShowNativeSaveSlots(NativeSaveMode.Load);
-                },
+                inherit ? LoadSelectedInheritance : SelectSaveMode(NativeSaveMode.Load),
                 SystemArt + "load",
                 active: mode == NativeSaveMode.Load || inherit,
                 enabled: !completion && (!inherit || CanLoadSelectedInheritance()),
@@ -287,7 +281,7 @@ namespace Pal3.Game.Dev
             NativeSavePushButton(
                 "删除进度",
                 new Rect(454, 500, 116, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Delete),
+                SelectSaveMode(NativeSaveMode.Delete),
                 SystemArt + "scjd",
                 active: mode == NativeSaveMode.Delete,
                 enabled: !completion && !inherit,
@@ -302,7 +296,9 @@ namespace Pal3.Game.Dev
 
             int[] slots = GetVisibleSaveSlots(mode, _nativeSaveGroup);
             ScrollRect list = _nativeView.Scroll("Save slots", listBounds, slots.Length * rowHeight);
-            ((NativeMenuScrollRect)list).RowStep = rowHeight;
+            var saveList = (NativeMenuScrollRect)list;
+            saveList.RowStep = rowHeight;
+            saveList.ArrowStepped = moved => PlayNativeUiFeedbackSfx(moved ? NativeSfxPage : NativeSfxError);
             var rows = new Button[slots.Length];
             var actions = new Action[slots.Length];
             for (int i = 0; i < rows.Length; i++)
@@ -1046,6 +1042,9 @@ namespace Pal3.Game.Dev
             return result;
         }
 
+        private Action SelectSaveMode(NativeSaveMode mode) =>
+            NativeClick(() => ShowNativeSaveSlots(mode), NativeSfxPage);
+
         private Button NativeSavePushButton(
             string label,
             Rect bounds,
@@ -1061,7 +1060,7 @@ namespace Pal3.Game.Dev
             return NativeSaveSpriteButton(
                 label,
                 bounds,
-                NativeClick(action, NativeSfxPage),
+                action,
                 normalPath,
                 hoverPath: hoverArtPath,
                 pressedPath: activeArtPath,

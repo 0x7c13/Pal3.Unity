@@ -212,7 +212,9 @@ namespace Pal3.Game.Tests
                 yield return InheritanceKey(Key.Enter);
                 yield return ReadyInheritanceChoice();
                 Assert.That(View().Selectables.OfType<Button>().Single(b => b.name == "SaveSlot_98").enabled, Is.False);
+                using var sounds = new OperationFeedbackSoundProbe();
                 yield return InheritanceKey(Key.Enter);
+                Assert.That(sounds.Commands, Is.Empty);
                 Assert.That(Field(menu, "_nativeSaveGroup"), Is.EqualTo(9));
             }
             finally
@@ -221,6 +223,13 @@ namespace Pal3.Game.Tests
             }
             yield return WaitForSaveRows();
             Assert.That(EventSystem.current.currentSelectedGameObject?.name, Is.EqualTo("SaveSlot_98"));
+            using (var sounds = new OperationFeedbackSoundProbe())
+            {
+                yield return InheritanceKey(Key.Enter);
+                yield return ReadyInheritanceChoice();
+                Assert.That(ButtonFor("继承并开始"), Is.Not.Null);
+                sounds.ExpectOnce("wa016");
+            }
         }
 
         private static IEnumerator ReadyInheritanceChoice() =>
@@ -281,9 +290,11 @@ namespace Pal3.Game.Tests
             yield return OpenInheritanceFilePage();
             yield return WaitForSaveRows();
             Assert.That(ButtonFor("读取进度").interactable, Is.True);
+            using var sounds = new OperationFeedbackSoundProbe();
             yield return Activate(ButtonFor("读取进度"), "pad");
             yield return ReadyInheritanceChoice();
             Assert.That(ButtonFor("继承并开始"), Is.Not.Null);
+            sounds.ExpectOnce("wa016");
             Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.False);
         }
 
@@ -409,7 +420,9 @@ namespace Pal3.Game.Tests
                 states.LeaveDebugState();
             }
             EventSystem.current.SetSelectedGameObject(ButtonFor("不继承").gameObject);
+            using var sounds = new OperationFeedbackSoundProbe();
             yield return InheritanceKey(Key.Space);
+            sounds.ExpectOnce("wa016");
             Assert.That(ButtonFor("继承并开始"), Is.Not.Null, "The FILE page keeps native global Space confirmation outside debug input.");
             Assert.That(menu.IsOpen, Is.True);
         }

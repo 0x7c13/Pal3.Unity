@@ -98,6 +98,30 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioFieldPortraitOpensMenuOnce()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var hud = Get<UI.TouchControlUIManager>();
+            hud.Update();
+            var portrait = ((UI.FieldControlView)Field(hud, "_view")).MenuButton;
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                yield return Activate(portrait, "touch");
+                Assert.That(menu.IsOpen, Is.True);
+                sounds.ExpectOnce("wa001");
+                portrait.onClick.Invoke();
+                Assert.That(sounds.Commands, Is.Empty);
+                Assert.That(menu.IsOpen, Is.True);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MenuClickAudioToolbarAndLockedButtonsDispatchOnce()
         {
             yield return BootAndEnter();
@@ -117,6 +141,14 @@ namespace Pal3.Game.Tests
                 sounds.ExpectOnce("wa001");
                 retired.Invoke();
                 Assert.That(sounds.Commands, Is.Empty);
+                yield return Activate(NamedRow("EquipTab 防具"), "touch");
+                sounds.ExpectOnce("wa001");
+                Transform clothing = View().Content;
+                // The action button below the preview also has the label 装备.
+                Button equipTab = clothing.GetComponentsInChildren<Button>().First(button => button.name == "装备");
+                yield return Activate(equipTab, "mouse");
+                sounds.ExpectOnce("wa004");
+                Assert.That(View().Content, Is.SameAs(clothing));
 #if PAL3
                 Transform page = View().Content;
                 foreach (string label in new[] { "魔剑", "降妖谱" })
@@ -147,6 +179,20 @@ namespace Pal3.Game.Tests
                 {
                     yield return Activate(ButtonFor(label), "touch");
                     sounds.ExpectOnce("wa001");
+#if PAL3
+                    if (label == "魔剑")
+                    {
+                        Transform overview = View().Content;
+                        foreach (string face in new[] { "水 · 阴面", "水 · 阳面" })
+                        {
+                            Button locked = overview.GetComponentsInChildren<Button>().Single(button => button.name == face);
+                            Assert.That(locked.interactable, Is.False);
+                            yield return ActivatePointer((RectTransform)locked.transform, "touch");
+                            sounds.ExpectOnce("wa004");
+                            Assert.That(View().Content, Is.SameAs(overview));
+                        }
+                    }
+#endif
                 }
 
                 yield return Activate(ButtonFor("读取进度"), "pad");
@@ -160,6 +206,42 @@ namespace Pal3.Game.Tests
                 menu.HideMenu();
             }
         }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioSwordTabReturnsFromLegacyNotice()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var original = crafting.Capture();
+            try
+            {
+                var legacy = crafting.Capture();
+                legacy.SwordPurifyingEnabled = true;
+                legacy.SwordFacesKnown = false;
+                crafting.Restore(legacy);
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "mouse");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("净化记录说明"), "touch");
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("旧档净化记录"));
+                yield return Activate(ButtonFor("魔剑"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("魔剑养成"));
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa004");
+            }
+            finally
+            {
+                menu.HideMenu();
+                crafting.Restore(original);
+            }
+        }
+#endif
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MenuClickAudioTitleAndSubmenusDispatchOnce()

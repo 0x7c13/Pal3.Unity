@@ -445,7 +445,7 @@ namespace Pal3.Game.UI.NativeMenus
 
             RectTransform contentRect = Rect("Content", new Rect(0f, 0f, viewportWidth, resolvedContentHeight), viewportRect);
 
-            ScrollRect scrollRect = rootRect.gameObject.AddComponent<NativeMenuScrollRect>();
+            var scrollRect = rootRect.gameObject.AddComponent<NativeMenuScrollRect>();
             scrollRect.viewport = viewportRect;
             scrollRect.content = contentRect;
             scrollRect.horizontal = false;
@@ -646,7 +646,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void BuildScrollbar(
             RectTransform parent,
-            ScrollRect scrollRect,
+            NativeMenuScrollRect scrollRect,
             float x,
             float height,
             bool scrollable,
@@ -782,7 +782,7 @@ namespace Pal3.Game.UI.NativeMenus
             return button;
         }
 
-        private static void StepScroll(ScrollRect scrollRect, float direction)
+        private static void StepScroll(NativeMenuScrollRect scrollRect, float direction)
         {
             if (scrollRect == null || scrollRect.viewport == null || scrollRect.content == null)
             {
@@ -797,9 +797,9 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
-            float step = scrollRect is NativeMenuScrollRect { RowStep: > 0 } native
-                ? native.RowStep : Mathf.Max(36f, viewportHeight * 0.25f);
-            float nextY = Mathf.Clamp(scrollRect.content.anchoredPosition.y + direction * step, 0f, maxScroll);
+            float step = scrollRect.RowStep > 0 ? scrollRect.RowStep : Mathf.Max(36f, viewportHeight * 0.25f);
+            float previousY = scrollRect.content.anchoredPosition.y;
+            float nextY = Mathf.Clamp(previousY + direction * step, 0f, maxScroll);
             scrollRect.StopMovement();
             scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, nextY);
             scrollRect.verticalNormalizedPosition = 1f - nextY / maxScroll;
@@ -807,6 +807,8 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 autoScroll.NotifyManualInteraction();
             }
+
+            scrollRect.ArrowStepped?.Invoke(Mathf.Abs(nextY - previousY) > 0.5f);
         }
 
         private void AttachControl(Selectable selectable, string label)

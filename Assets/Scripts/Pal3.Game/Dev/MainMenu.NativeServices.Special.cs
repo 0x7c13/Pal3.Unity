@@ -676,7 +676,13 @@ namespace Pal3.Game.Dev
                         NativeClick(() => model.SelectFace(face)),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_lunar", enabled: canPurify);
                     if (canPurify)
+                    {
                         preferred ??= btn;
+                    }
+                    else if (!model.HasSword)
+                    {
+                        BindNativeDisabledSound(btn);
+                    }
                 }
 
                 // Yang (Positive) face button on right.
@@ -693,7 +699,13 @@ namespace Pal3.Game.Dev
                         NativeClick(() => model.SelectFace(face)),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_Positive", enabled: canPurify);
                     if (canPurify)
+                    {
                         preferred ??= btn;
+                    }
+                    else if (!model.HasSword)
+                    {
+                        BindNativeDisabledSound(btn);
+                    }
                 }
             }
 
@@ -713,7 +725,7 @@ namespace Pal3.Game.Dev
             }
 
             bool showToolbar = ShouldShowServiceToolbar(model.Back);
-            NativeBegin(NativeMenuPage.Sword, $"{model.ElementName} · {model.SideName}", model.Back, navigation: showToolbar);
+            NativeBegin(NativeMenuPage.Sword, $"{model.ElementName} · {model.SideName}", model.Back, navigation: showToolbar, toolbarSubpage: true);
 
             _nativeView.Picture(@"ui\GameMainUI\Sword\PurgeTitle.tga", new Rect(36, 8, 320, 48));
             _nativeView.Text("Purge subtitle", $"{model.ElementName} · {model.SideName} 净化",

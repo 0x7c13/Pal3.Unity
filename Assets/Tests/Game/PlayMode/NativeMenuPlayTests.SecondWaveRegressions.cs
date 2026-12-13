@@ -454,6 +454,9 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(2));
                 Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(2));
                 Assert.That(inventory.GetQuantity(smelting.Product), Is.Zero);
+                ButtonFor("物品").onClick.Invoke();
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("物品"));
                 menu.HideMenu();
                 yield return null;
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
