@@ -109,6 +109,9 @@ namespace Pal3.Game.GameSystems.Battle
         {
             _data?.PrepareEnvironments(scenes.Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(BattleData.EnvironmentPath).ToArray());
+            // Resource loading and lighting conversion require the Unity main thread.
+            if (_resources.GetMaterialManager().UsesToonRendering)
+                BattleToonLightingCatalog.PrepareForMaze();
         }
 
         internal void ClearEnvironments() => _data?.ClearEnvironments();

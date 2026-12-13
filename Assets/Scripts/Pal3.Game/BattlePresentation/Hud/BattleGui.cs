@@ -29,11 +29,9 @@ namespace Pal3.BattleEditor
         {
 #if UNITY_EDITOR
             if (!Application.isPlaying)
-                return button ? UnityEditor.EditorStyles.miniButton : UnityEditor.EditorStyles.label;
+                return new GUIStyle(button ? UnityEditor.EditorStyles.miniButton : UnityEditor.EditorStyles.label) { font = GameFont };
 #endif
-            var style = new GUIStyle(button ? GUI.skin.button : GUI.skin.label);
-            style.font = GameFont;
-            return style;
+            return new GUIStyle(button ? GUI.skin.button : GUI.skin.label) { font = GameFont };
         }
 
         internal static double TimeSeconds

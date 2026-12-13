@@ -381,8 +381,8 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [TestCase(false, 100, "100/100")]
-        [TestCase(true, 100, "?")]
-        [TestCase(true, 26, "?")]
+        [TestCase(true, 100, "???/???")]
+        [TestCase(true, 26, "???/???")]
         [TestCase(true, 25, "25/100")]
         [TestCase(true, 1, "1/100")]
         public void TargetHealthUsesTheNativeQuarterHealthBossBoundary(bool boss, int hp, string text)

@@ -11,7 +11,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 66bc3ce4885990c40a88f80fe0ad0101, type: 3}
   m_Name: LightSkin
   m_EditorClassIdentifier: 
-  m_font: {fileID: 10102, guid: 0000000000000000e000000000000000, type: 0}
+  m_font: {fileID: 12800000, guid: d96ea4d5faefce3439cfdd534fc1656b, type: 3}
   m_fontSize: 14
   m_windowColor: {r: 0.9338235, g: 0.9338235, b: 0.9338235, a: 1}
   m_filesListColor: {r: 1, g: 1, b: 1, a: 1}

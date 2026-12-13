@@ -94,7 +94,9 @@ namespace Pal3.BattleEditor
 
         private const string ProfileAssetPath = "BattleToonLightingProfiles";
 
+#if UNITY_EDITOR
         private static string _text;
+#endif
         private static Dictionary<string, BattleSceneAppearance> _profiles;
 
         public static ToonLightingProfile Resolve(string variant, string scene) => ResolveScene(variant, scene).Lighting;
@@ -103,17 +105,43 @@ namespace Pal3.BattleEditor
         {
             if (variant is not ("PAL3" or "PAL3A"))
                 throw new ArgumentException("Unknown battle lighting variant.", nameof(variant));
+            EnsureLoaded();
+            return _profiles.TryGetValue(variant + "/" + scene, out BattleSceneAppearance profile) ? profile : new BattleSceneAppearance(ToonLightingProfile.Default);
+        }
+
+        internal static void PrepareForMaze()
+        {
+            if (_profiles != null)
+                return;
+            try
+            {
+                EnsureLoaded();
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or JsonException or ArgumentException)
+            {
+                // Speculative loading must not block exploration. ResolveScene retries and
+                // reports the original error if this battle actually needs toon lighting.
+            }
+        }
+
+        private static void EnsureLoaded()
+        {
+#if !UNITY_EDITOR
+            if (_profiles != null)
+                return;
+#endif
             TextAsset asset = Resources.Load<TextAsset>(ProfileAssetPath);
             if (asset == null)
                 throw new FileNotFoundException("Battle Editor lighting profiles could not be loaded.", ProfileAssetPath);
             string text = asset.text;
-            if (_profiles == null || text != _text)
-            {
-                Dictionary<string, BattleSceneAppearance> candidate = Parse(text);
-                _profiles = candidate;
-                _text = text;
-            }
-            return _profiles.TryGetValue(variant + "/" + scene, out BattleSceneAppearance profile) ? profile : new BattleSceneAppearance(ToonLightingProfile.Default);
+#if UNITY_EDITOR
+            if (_profiles != null && text == _text)
+                return;
+#endif
+            _profiles = Parse(text);
+#if UNITY_EDITOR
+            _text = text;
+#endif
         }
 
         private static Dictionary<string, BattleSceneAppearance> Parse(string text)

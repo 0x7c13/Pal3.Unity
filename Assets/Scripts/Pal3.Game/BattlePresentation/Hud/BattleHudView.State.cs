@@ -288,8 +288,21 @@ namespace Pal3.BattleEditor
         private static readonly GUIContent SelectedHealthContent = new();
         private static readonly Dictionary<(GUIStyle Style, string Text), Vector2> SelectedHealthMeasuredSizes = new();
 
-        internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false) =>
-            mustFailBoss || boss && actor.Hp > actor.MaxHp / 4 ? "?" : $"{actor.Hp}/{actor.MaxHp}";
+        internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false)
+        {
+            if (!mustFailBoss && (!boss || actor.Hp <= actor.MaxHp / 4))
+                return $"{actor.Hp}/{actor.MaxHp}";
+
+            // The native HP sign uses the enemy's full health for both halves.
+            // Taking damage must not reveal a digit boundary before the HP is visible.
+            return actor.MaxHp switch
+            {
+                < 1_000 => "???/???",
+                < 10_000 => "????/????",
+                < 100_000 => "?????/?????",
+                _ => "??????/??????"
+            };
+        }
 
         internal static GUIStyle SelectedHealthStyle() =>
             BattleHudCanvas.LabelStyle(BattleHudLayout.SelectedHealthFontSize, Color.white, tight: true, alignment: TextAnchor.LowerLeft);

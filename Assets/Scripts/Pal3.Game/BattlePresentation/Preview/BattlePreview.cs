@@ -562,7 +562,7 @@ namespace Pal3.BattleEditor
             // independent of the Editor skin's box textures.
             var style = new GUIStyle(GUIStyle.none)
             {
-                font = GUI.skin.label.font,
+                font = BattleGui.GameFont,
                 alignment = TextAnchor.MiddleCenter,
                 wordWrap = false,
                 clipping = TextClipping.Clip,

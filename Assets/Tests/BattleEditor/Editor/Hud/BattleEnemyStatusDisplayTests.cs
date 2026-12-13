@@ -152,7 +152,7 @@ namespace Pal3.BattleEditor.Tests
                     BattleHudLayout.SelectedTargetLayout layout = BattleHudLayout.LayoutSelectedTarget(
                         point,
                         canvasSize,
-                        "?",
+                        "??????/??????",
                         boss,
                         icons);
 
@@ -298,11 +298,34 @@ namespace Pal3.BattleEditor.Tests
 
             // Boss concealment thresholds remain unchanged: hidden above 1/4 MaxHp, revealed at/below 1/4 MaxHp,
             // and always concealed when mustFailBoss is active.
-            Assert.That(BattleHudView.HealthText(boss, boss: true), Is.EqualTo("?"));
+            Assert.That(BattleHudView.HealthText(boss, boss: true), Is.EqualTo("???/???"));
             Assert.That(BattleHudView.HealthText(boss, boss: false), Is.EqualTo("100/100"));
             typeof(BattleActorSnapshot).GetProperty(nameof(BattleActorSnapshot.Hp), Members).SetValue(boss, 25);
             Assert.That(BattleHudView.HealthText(boss, boss: true), Is.EqualTo("25/100"));
-            Assert.That(BattleHudView.HealthText(boss, boss: true, mustFailBoss: true), Is.EqualTo("?"));
+            Assert.That(BattleHudView.HealthText(boss, boss: true, mustFailBoss: true), Is.EqualTo("???/???"));
+        }
+
+        [TestCase(99, 99, "???/???")]
+        [TestCase(999, 999, "???/???")]
+        [TestCase(1000, 999, "????/????")]
+        [TestCase(9999, 9999, "????/????")]
+        [TestCase(10000, 9999, "?????/?????")]
+        [TestCase(99999, 99999, "?????/?????")]
+        [TestCase(100000, 99999, "??????/??????")]
+        public void ConcealedHealthKeepsFullHealthWidthOnBothSides(int maximum, int current, string expected)
+        {
+            BattleActorSnapshot enemy = SnapshotActor("E", BattleSide.Enemy, alive: true, escaped: false);
+            typeof(BattleActorSnapshot).GetProperty(nameof(BattleActorSnapshot.MaxHp), Members).SetValue(enemy, maximum);
+            typeof(BattleActorSnapshot).GetProperty(nameof(BattleActorSnapshot.Hp), Members).SetValue(enemy, current);
+            Assert.That(BattleHudView.HealthText(enemy, boss: true), Is.EqualTo(expected));
+            Assert.That(BattleHudView.HealthText(enemy, boss: false, mustFailBoss: true), Is.EqualTo(expected));
+            Assert.That(BattleHudView.HealthText(enemy, boss: false), Is.EqualTo($"{current}/{maximum}"));
+        }
+
+        private static string ExpectedHiddenHealth(int maximum)
+        {
+            string mask = new('?', Math.Clamp(maximum.ToString().Length, 3, 6));
+            return $"{mask}/{mask}";
         }
 
         private static string RequireLocalDataRoot()
@@ -532,6 +555,7 @@ namespace Pal3.BattleEditor.Tests
             var spriteCache = (Dictionary<string, Texture2D>)typeof(BattleHudView).GetField("_spriteTextures", Members).GetValue(hud);
             Texture2D cachedBound = spriteCache["state/specstate/bound"];
             GUIStyle cachedStyle = BattleHudView.SelectedHealthStyle();
+            Assert.That(cachedStyle.font, Is.SameAs(BattleGui.GameFont));
             Assert.That(cachedStyle.fontSize, Is.EqualTo(BattleHudLayout.SelectedHealthFontSize));
             Assert.That(cachedStyle.alignment, Is.EqualTo(TextAnchor.LowerLeft));
             Assert.That(cachedStyle.padding.left, Is.Zero);
@@ -544,8 +568,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(BattleHudView.SelectedHealthStyle(), Is.SameAs(cachedStyle),
                 "Selected health GUIStyle must be cached and reused across frames.");
 
-            // 2. Switching target to Boss with hidden HP ("?") shows Boss status icons and clears previous enemy's icons.
-            Assert.That(BattleHudView.HealthText(editor.Battle.Actors.Single(actor => actor.Id == bossEnemy.InstanceId), boss: true), Is.EqualTo("?"));
+            // 2. Switching target to Boss with hidden HP shows Boss status icons and clears previous enemy's icons.
+            BattleActorSnapshot boss = editor.Battle.Actors.Single(actor => actor.Id == bossEnemy.InstanceId);
+            Assert.That(BattleHudView.HealthText(boss, boss: true), Is.EqualTo(ExpectedHiddenHealth(boss.MaxHp)));
             Assert.That(hud.Presenter.HoverTarget(bossEnemy.InstanceId), Is.True);
             Paint();
             BattleHudLayout.SelectedTargetLayout bossLayout = ExpectedLayout(bossEnemy.InstanceId, layoutIcons);
@@ -553,7 +578,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(layoutIcons.Select(icon => icon.State), Has.Member(BattleState.Barrier)
                 .And.Member(BattleState.PoisonResist));
             Assert.That(CountLitPixels(bossLayout.StatusBounds), Is.GreaterThan(40),
-                "Selected Boss with hidden '?' HP must still paint its persistent status icons.");
+                "Selected Boss with hidden HP must still paint its persistent status icons.");
             if (!firstLayout.StatusBounds.Overlaps(bossLayout.StatusBounds) &&
                 !firstLayout.StatusBounds.Overlaps(bossLayout.HealthBounds))
             {
@@ -793,7 +818,7 @@ namespace Pal3.BattleEditor.Tests
 
                 bool isBoss = editor.Battle.Definitions.Actors[actorId].Boss;
                 string healthText = BattleHudView.HealthText(snapshot, isBoss, editor.Battle.ConcealsHealth(actorId));
-                Assert.That(healthText, Is.EqualTo(expectBossConcealed ? "?" : $"{snapshot.Hp}/{snapshot.MaxHp}"));
+                Assert.That(healthText, Is.EqualTo(expectBossConcealed ? ExpectedHiddenHealth(snapshot.MaxHp) : $"{snapshot.Hp}/{snapshot.MaxHp}"));
                 Assert.That(BattleHudView.TryGetMeasuredSelectedHealthSize(healthText, out Vector2 measuredSize), Is.True);
 
                 var viewport = new BattleHudViewport(area, default);
@@ -928,7 +953,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(wideLayout.StatusBounds.xMax, Is.LessThanOrEqualTo(wideViewport.CanvasSize.x));
             CaptureOptInAfterFrame(gui.RenderTarget, area, canvasSize, "editor-enemy-1280x720");
 
-            // 3. Switch target to Boss with concealed "?" HP; former enemy pointer lookup must invalidate.
+            // 3. Switch target to Boss with concealed HP; former enemy pointer lookup must invalidate.
             area = new Rect(20f, 20f, 800f, 600f);
             Assert.That(hud.Presenter.HoverTarget(bossEnemy.InstanceId), Is.True);
             Assert.That(hud.VisiblePointerActors(editor.Battle), Is.EqualTo(new[] { bossEnemy.InstanceId }));
