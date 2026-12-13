@@ -355,6 +355,7 @@ namespace Pal3.BattleEditor
             _effectLinkers = null;
             _commonDefinitions = null;
             _numberGlyphs = null;
+            _partyModels.Clear();
             _effectDefinitions = null;
             Resources.Dispose();
         }

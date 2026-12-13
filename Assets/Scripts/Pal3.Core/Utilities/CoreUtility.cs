@@ -91,7 +91,7 @@ namespace Pal3.Core.Utilities
             }
 
             int faceCount = corners.Length / 3;
-            var firstFaces = new Dictionary<(int, int, int), int>();
+            var firstFaces = new Dictionary<(int, int, int), int>(faceCount);
             var matchingFaces = new int[faceCount];
             bool[] pairedFaces = null;
             for (int face = 0; face < faceCount; face++)
@@ -160,7 +160,7 @@ namespace Pal3.Core.Utilities
 
         private static sbyte[] OrientPairedFaces(int[] corners, IEnumerable<int> firstFaces, bool[] pairedFaces)
         {
-            var edges = new Dictionary<(int, int), (int first, int second, bool firstAscending, bool secondAscending)>();
+            var edges = new Dictionary<(int, int), (int first, int second, bool firstAscending, bool secondAscending)>(corners.Length / 2);
             foreach (int face in firstFaces)
             {
                 for (int edge = 0; edge < 3; edge++)

@@ -16,6 +16,7 @@ namespace Pal3.BattleEditor
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
+    using Core.DataReader.Mv3;
     using ResourceBrowser;
 
     public sealed partial class BattleData
@@ -56,6 +57,7 @@ namespace Pal3.BattleEditor
 
         internal const string NumberFontPath = "basedata.cpk\\gbdata\\unicode20.tft";
         private Dictionary<char, byte[]> _numberGlyphs;
+        private readonly Dictionary<string, Mv3File> _partyModels = new(StringComparer.OrdinalIgnoreCase);
         private EffectLinkerFile _effectLinkers;
         private BattleDefinitions _commonDefinitions;
 
@@ -105,6 +107,14 @@ namespace Pal3.BattleEditor
             }
         }
 
+        internal Mv3File ActorModel(string path, bool includeNativeNormals)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(BattleData));
+            return _partyModels.TryGetValue(path.Replace('/', '\\'), out Mv3File model)
+                ? model : Read(path, new Mv3FileReader(includeNativeNormals));
+        }
+
         internal void PrepareCommonData(CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -115,7 +125,10 @@ namespace Pal3.BattleEditor
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
             cancellation.ThrowIfCancellationRequested();
             PrepareNumberGlyphs();
-            // Only the reusable player metadata is retained, never full meshes or textures.
+            // Area hits and victory can change every party model on one tick.
+            // Decode these clips once on the startup worker during the existing metadata scan.
+            string hurt = ActorConstants.ActionToNameMap[ActorActionType.BeAttack];
+            string victory = ActorConstants.ActionToNameMap[ActorActionType.Win];
             foreach (var info in Database.CombatActorInfos.Values.Where(info => info.Type == CombatActorType.MainActor))
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -127,8 +140,19 @@ namespace Pal3.BattleEditor
                 {
                     cancellation.ThrowIfCancellationRequested();
                     string path = folder + action.ActionFileName;
-                    if (Resources.Find(path) != null)
-                        GetAnimationMetadata(path);
+                    var entry = Resources.Find(path);
+                    if (entry == null)
+                        continue;
+                    if (string.Equals(action.ActionName, hurt, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(action.ActionName, victory, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Native lighting needs packed normals. Toon rebuilds its own from the same vertices.
+                        Mv3File model = ActorModel(entry.Path, includeNativeNormals: true);
+                        _partyModels[entry.Path] = model;
+                        _animationMetadata.TryAdd(entry.Path, new BattleAnimationMetadata(model));
+                    }
+                    else
+                        GetAnimationMetadata(entry.Path);
                 }
             }
         }

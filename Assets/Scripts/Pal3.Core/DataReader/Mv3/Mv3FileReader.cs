@@ -174,11 +174,14 @@ namespace Pal3.Core.DataReader.Mv3
                 yield break;
             }
 
+            if (attributes.Length == 0)
+                yield break;
+            int[] vertexRepresentatives = GetVertexRepresentatives(frames, numberOfVertices);
             ushort[][] nativeNormals = _includeNativeNormals ? Mv3NativeNormals.Calculate(frames, attributes) : null;
             for (int i = 0; i < attributes.Length; i++)
             {
                 yield return GetMv3Mesh(attributes.Length == 1 ? name : name + " / " + i, gameBoxBoundsMin,
-                    gameBoxBoundsMax, new[] { attributes[i] }, frames, texCoords, nativeNormals);
+                    gameBoxBoundsMax, new[] { attributes[i] }, frames, texCoords, nativeNormals, vertexRepresentatives);
             }
         }
 
@@ -208,7 +211,8 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3Attribute[] attributes,
             Mv3VertFrame[] vertFrames,
             GameBoxVector2[] texCoords,
-            ushort[][] nativeNormals)
+            ushort[][] nativeNormals,
+            int[] vertexRepresentatives)
         {
             Mv3IndexBuffer[] faces = attributes[0].IndexBuffers;
             int[] triangles = new int[faces.Length * 3];
@@ -222,12 +226,12 @@ namespace Pal3.Core.DataReader.Mv3
                 sourceCorners[i * 3 + 2] = corners[2];
             }
 
-            int[] vertexRepresentatives = GetVertexRepresentatives(vertFrames, positionCount);
             var (normalCorners, normalCount) = CoreUtility.GetNormalIndices(sourceCorners, positionCount, vertexRepresentatives);
-            var renderVertexByCorner = new Dictionary<(int normalIndex, ushort uv, ushort source), int>();
-            var normalIndices = new List<int>();
-            var positionIndices = new List<int>();
-            var uvs = new List<GameBoxVector2>();
+            int capacity = Math.Min(positionCount, triangles.Length);
+            var renderVertexByCorner = new Dictionary<(int normalIndex, ushort uv, ushort source), int>(capacity);
+            var normalIndices = new List<int>(capacity);
+            var positionIndices = new List<int>(capacity);
+            var uvs = new List<GameBoxVector2>(capacity);
 
             // Share render vertices across matching corners while keeping UV seams and back faces distinct.
             int corner = 0;

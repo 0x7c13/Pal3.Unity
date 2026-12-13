@@ -290,7 +290,7 @@ namespace Pal3.BattleEditor
         private Mv3File ReadActorModel(string path)
         {
             if (!_models.TryGetValue(path, out Mv3File model))
-                _models[path] = model = _data.Read(path, new Mv3FileReader(includeNativeNormals: _nativeLighting != null));
+                _models[path] = model = _data.ActorModel(path, includeNativeNormals: _nativeLighting != null);
             return model;
         }
 

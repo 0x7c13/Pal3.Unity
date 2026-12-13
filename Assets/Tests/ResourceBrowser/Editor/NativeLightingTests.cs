@@ -157,6 +157,21 @@ namespace Pal3.ResourceBrowser.Tests
         }
 
         [Test]
+        public void NativeNormalsDoNotAccumulateAcrossAnimationFrames()
+        {
+            Mv3VertFrame Frame(short y) => new()
+            {
+                Vertices = new Mv3Vert[] { new(), new() { X = 64 }, new() { Y = y } }
+            };
+            var face = new Mv3IndexBuffer { TriangleIndex = new ushort[] { 0, 1, 2 } };
+            var attributes = new[] { new Mv3Attribute { IndexBuffers = new[] { face } } };
+            ushort[][] normals = Mv3NativeNormals.Calculate(new[] { Frame(64), Frame(-64), Frame(64) }, attributes);
+            Assert.That(normals[0], Is.EqualTo(new ushort[] { 0, 0, 0 }));
+            Assert.That(normals[1], Is.EqualTo(new ushort[] { 255, 255, 255 }));
+            Assert.That(normals[2], Is.EqualTo(normals[0]));
+        }
+
+        [Test]
         public void NativeNormalsAccumulateAcrossMaterialAttributesAndUseOriginalQuantization()
         {
             Mv3Vert[] vertices = { new(), new() { X = 64 }, new() { Y = 64 }, new() { Z = 640 } };

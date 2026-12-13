@@ -18,10 +18,14 @@ namespace Pal3.Core.DataReader.Mv3
         public static ushort[][] Calculate(Mv3VertFrame[] frames, Mv3Attribute[] attributes)
         {
             var result = new ushort[frames.Length][];
+            GameBoxVector3[] sums = Array.Empty<GameBoxVector3>();
             for (int frame = 0; frame < frames.Length; frame++)
             {
                 Mv3Vert[] vertices = frames[frame].Vertices;
-                var sums = new GameBoxVector3[vertices.Length];
+                if (sums.Length != vertices.Length)
+                    sums = new GameBoxVector3[vertices.Length];
+                else
+                    Array.Clear(sums, 0, sums.Length);
                 foreach (Mv3Attribute attribute in attributes)
                 {
                     foreach (Mv3IndexBuffer face in attribute.IndexBuffers)
