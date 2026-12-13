@@ -144,7 +144,8 @@ half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS,
         half strength = _Pal3ToonEffectStrengths.x;
         occlusion = lerp(1.0, sampledAO, min(strength, 1.0));
         occlusion = lerp(occlusion, sampledAO * sampledAO, saturate(strength - 1.0));
-        // Prevent strong AO from obscuring small facial features.
+        // Preserve painted detail in deep creases and protect small facial features.
+        occlusion = max(occlusion, lerp(0.22, 0.64, _IsCharacter));
         occlusion = lerp(occlusion, lerp(1.0, occlusion, 0.70), _IsCharacter * _Pal3ToonCharacterLighting);
     }
     #endif
@@ -152,7 +153,8 @@ half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS,
     half3 bakedVisibility = lerp(1.0, saturate(baked), _Pal3ToonEffectStrengths.y);
     // Static occlusion shapes ambient lighting; direct candle light can still brighten dark corners.
     half3 lighting = ambient * bakedVisibility * occlusion;
-    lighting += direct * lerp(1.0, bakedVisibility, 0.55) * lerp(1.0, occlusion, 0.15);
+    half directWeight = lerp(0.371, 0.15, _IsCharacter);
+    lighting += direct * lerp(1.0, bakedVisibility, 0.55) * lerp(1.0, occlusion, directWeight);
     return albedo * lighting;
 }
 

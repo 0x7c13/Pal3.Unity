@@ -490,9 +490,13 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("光影与特效"), "pad");
                 settings.ToonRendering = true;
                 Call(menu, "ShowNativeSettings");
+                yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
+                Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
+                yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "关闭" : "开启")), "mouse");
+                Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
                 yield return Activate(ButtonFor("卡通与实时光影：开启"), "pad");
                 Assert.That(settings.ToonRendering, Is.False);
-                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "接触阴影：" + (settings.ToonContactShadows ? "开启" : "关闭")).interactable, Is.False);
+                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "环境光遮蔽：" + (settings.ToonContactShadows ? "开启" : "关闭")).interactable, Is.False);
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
                 yield return Activate(ButtonFor("显示与清晰度"), "pad");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");

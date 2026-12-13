@@ -124,7 +124,7 @@ namespace Pal3.Game.Settings
                     SaveSettings();
                 });
 
-            RegisterVisualOption(nameof(ToonContactShadows), "接触阴影", enabled => ToonContactShadows = enabled);
+            RegisterVisualOption(nameof(ToonContactShadows), "环境光遮蔽", enabled => ToonContactShadows = enabled);
             RegisterVisualOption(nameof(ToonCharacterLighting), "角色光照", enabled => ToonCharacterLighting = enabled);
             RegisterVisualOption(nameof(ToonNightFireBoost), "增强夜景火光", enabled => ToonNightFireBoost = enabled);
             RegisterVisualOption(nameof(BloomEnabled), "泛光", enabled => BloomEnabled = enabled);
@@ -135,7 +135,6 @@ namespace Pal3.Game.Settings
             RegisterVisualOption(nameof(ToonBakedShadows), "原版烘焙阴影", enabled => ToonBakedShadows = enabled);
             RegisterVisualOption(nameof(ToonRealtimeShadows), "实时投影", enabled => ToonRealtimeShadows = enabled);
             RegisterVisualStrength(nameof(ToonEnvironmentContrastStrength), "环境明暗对比强度（0–1）", value => ToonEnvironmentContrastStrength = value);
-            RegisterVisualStrength(nameof(ToonContactShadowStrength), "环境遮蔽强度（0–2）", value => ToonContactShadowStrength = value, maximum: 2f);
             RegisterVisualStrength(nameof(ToonCharacterLightingStrength), "角色补光强度（0–1）", value => ToonCharacterLightingStrength = value);
             RegisterVisualStrength(nameof(ToonFireIntensityScale), "火光亮度倍率（0–3）", value => ToonFireIntensityScale = value, maximum: 3f);
             RegisterVisualStrength(nameof(ToonFireRangeScale), "火光范围倍率（0–2）", value => ToonFireRangeScale = value, maximum: 2f);
@@ -275,8 +274,7 @@ namespace Pal3.Game.Settings
 
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
-            ToonContactShadows = SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows)
-                ? contactShadows : true;
+            ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
             ToonCharacterLighting = !SettingsStore.TryGet(nameof(ToonCharacterLighting), out bool characterLighting)
                 || characterLighting;
             ToonNightFireBoost = !SettingsStore.TryGet(NightFireBoostSettingsKey, out bool nightFireBoost)
@@ -290,7 +288,6 @@ namespace Pal3.Game.Settings
             ToonBakedShadows = !SettingsStore.TryGet(nameof(ToonBakedShadows), out bool toonBakedShadows) || toonBakedShadows;
             ToonRealtimeShadows = !SettingsStore.TryGet(nameof(ToonRealtimeShadows), out bool toonRealtimeShadows) || toonRealtimeShadows;
             ToonEnvironmentContrastStrength = LoadVisualStrength(nameof(ToonEnvironmentContrastStrength), 1.0f, 1.0f);
-            ToonContactShadowStrength = LoadVisualStrength(nameof(ToonContactShadowStrength), 1.25f, 2.0f);
             ToonCharacterLightingStrength = LoadVisualStrength(nameof(ToonCharacterLightingStrength), 0.9f, 1.0f);
             ToonFireIntensityScale = LoadVisualStrength(nameof(ToonFireIntensityScale), 1.0f, 3.0f);
             ToonFireRangeScale = LoadVisualStrength(nameof(ToonFireRangeScale), 1.0f, 2.0f);

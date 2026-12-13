@@ -264,7 +264,7 @@ namespace Pal3.Game.Dev
             {
                 SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
                 bool enabled = _gameSettings.ToonRendering;
-                SettingsToggle("接触阴影", enabled ? "增强角色与地面的贴合感" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
+                SettingsToggle("环境光遮蔽", enabled ? "加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
                 SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
                 SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
                 SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);

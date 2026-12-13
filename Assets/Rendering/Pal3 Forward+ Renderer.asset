@@ -98,7 +98,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 8375d96629014bce9e8f3ecf7aad6a08, type: 3}
-  m_Name: Toon Contact Shadows
+  m_Name: Toon Ambient Occlusion
   m_EditorClassIdentifier: Pal3.Game::Pal3.Game.Rendering.Toon.ToonAmbientOcclusionFeature
   m_Active: 1
   m_Settings:
@@ -107,12 +107,12 @@ MonoBehaviour:
     AfterOpaque: 0
     Source: 1
     NormalSamples: 2
-    Intensity: 0.95
+    Intensity: 1.95
     DirectLightingStrength: 0
-    Radius: 0.32
+    Radius: 0.82
     Samples: 1
     BlurQuality: 0
-    Falloff: 60
+    Falloff: 105
     SampleCount: -1
     Mode: 0
     GTAOMinimumRadiusInPixels: 40

@@ -29,9 +29,21 @@ namespace Pal3.Game.Rendering.Toon
         private bool _indoors;
         private ToonLightingProfile? _preview;
 
-        internal bool ContactShadowsEnabled => _preview.HasValue ? _preview.Value.ContactStrength > 0 &&
-            (_settings == null || _settings.ToonContactShadows && _settings.ToonContactShadowStrength > 0f) :
-            _settings?.ToonContactShadows == true && _settings.ToonContactShadowStrength > 0f;
+        private float ContactStrength
+        {
+            get
+            {
+                if (_settings?.ToonContactShadows == false)
+                {
+                    return 0f;
+                }
+
+                // Standalone previews have their own lighting profile and no game settings.
+                return _preview?.ContactStrength ?? (_settings != null ? 1.25f : 0f);
+            }
+        }
+
+        internal bool ContactShadowsEnabled => ContactStrength > 0f;
 
         public static ToonCameraLighting Attach(Camera camera, GameSettings settings)
         {
@@ -115,7 +127,6 @@ namespace Pal3.Game.Rendering.Toon
             {
                 float character = PreviewStrength(_preview?.CharacterFill, _settings?.ToonCharacterLighting, _settings?.ToonCharacterLightingStrength, .9f, 1f) ?? (_settings?.ToonCharacterLighting == true ? _settings.ToonCharacterLightingStrength : 0f);
                 float contrast = PreviewStrength(_preview?.Contrast, _settings?.ToonEnvironmentContrast, _settings?.ToonEnvironmentContrastStrength, 1f, 1f) ?? (_settings?.ToonEnvironmentContrast == true ? _settings.ToonEnvironmentContrastStrength : 0f);
-                float contact = PreviewStrength(_preview?.ContactStrength, _settings?.ToonContactShadows, _settings?.ToonContactShadowStrength, 1.25f, 2f) ?? (ContactShadowsEnabled ? _settings.ToonContactShadowStrength : 0f);
                 float baked = PreviewStrength(_preview?.BakedStrength, _settings?.ToonBakedShadows, _settings?.ToonBakedShadowStrength, .65f, 1f) ?? (_settings?.ToonBakedShadows == true ? _settings.ToonBakedShadowStrength : 0f);
                 Shader.SetGlobalFloat(CharacterLightingId, character);
                 Shader.SetGlobalFloat(NightFireBoostId,
@@ -126,7 +137,7 @@ namespace Pal3.Game.Rendering.Toon
                     _scene != null ? contrast : 0f,
                     0f));
                 Shader.SetGlobalVector(EffectStrengthsId, new Vector4(
-                    contact, baked, 0f, 0f));
+                    ContactStrength, baked, 0f, 0f));
             }
         }
     }
