@@ -18,7 +18,12 @@ namespace Pal3.BattleEditor
     {
         private readonly Dictionary<(string, int, bool), BattleAbilityStageProfile> _abilityStages = new();
 
-        public BattleAbilityStageProfile AbilityStage(string actor, BattleAbilityDefinition ability)
+        public BattleAbilityStageProfile AbilityStage(string actor, BattleAbilityDefinition ability) =>
+            FindAbilityStage(actor, ability) ?? throw new NotSupportedException(MissingEffectLinker(ability.Id));
+
+        private static string MissingEffectLinker(int id) => $"Ability {id} has no original two-group effect linker.";
+
+        private BattleAbilityStageProfile FindAbilityStage(string actor, BattleAbilityDefinition ability)
         {
             if (ability == null || !_participants.TryGetValue(actor, out BattleParticipant participant) ||
                 !ability.IsItem && ability.SkillTypeId == 4)
@@ -27,7 +32,7 @@ namespace Pal3.BattleEditor
             if (_abilityStages.TryGetValue(key, out BattleAbilityStageProfile captured))
                 return captured;
             if (!_linkers.SkillIdToEffectGroupMap.TryGetValue(ability.Id, out EffectGroupInfo[] groups) || groups.Length != 2)
-                throw new NotSupportedException($"Ability {ability.Id} has no original two-group effect linker.");
+                return null;
             bool main = _actors[actor].Main;
             BattleAbilityStageKind kind = ability.IsItem ? BattleAbilityStageKind.Item : ability.IsMagic || !main ? BattleAbilityStageKind.Magic : BattleAbilityStageKind.Skill;
             bool npcItemIdle = BattleData.Variant == "PAL3A" && !main && ability.IsItem;

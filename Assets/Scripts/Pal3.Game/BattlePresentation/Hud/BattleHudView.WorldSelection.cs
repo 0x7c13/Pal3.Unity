@@ -6,6 +6,7 @@
 namespace Pal3.BattleEditor
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Battle;
     using Battle.Presentation;
@@ -30,19 +31,32 @@ namespace Pal3.BattleEditor
             _ => Array.Empty<(string, string)>()
         };
 
+        private readonly List<(string Id, float X, float Y)> _focusPositions = new();
+
         private void PublishFocusLayout()
         {
             if (_preview == null || _viewport.Scale <= 0)
                 return;
-            var world = WorldSelectionActors()
-                .Select(entry => (entry.Control, Projected: _preview.TryActorSelectionPoint(entry.Actor, _viewport.Viewport, out Vector2 screen), Screen: screen))
-                .Where(entry => entry.Projected)
-                .Select(entry =>
+
+            // Keep hit controls first so a projected actor can override the same ID.
+            // Avoid initializing a chain of generic LINQ iterators on the first IL2CPP frame.
+            _focusPositions.Clear();
+            foreach (var control in _hitControls)
+            {
+                Vector2 center = control.Rect.center;
+                _focusPositions.Add((control.Id, center.x, center.y));
+            }
+            if (WorldSelectionOpen)
+            {
+                foreach (var entry in WorldSelectionActors())
                 {
-                    Vector2 point = _viewport.ToCanvas(entry.Screen);
-                    return (Id: entry.Control, X: point.x, Y: point.y);
-                });
-            _presenter.SetFocusLayout(_hitControls.Select(control => (control.Id, control.Rect.center.x, control.Rect.center.y)).Concat(world));
+                    if (!_preview.TryActorSelectionPoint(entry.Actor, _viewport.Viewport, out Vector2 screen))
+                        continue;
+                    Vector2 point = _viewport.ToCanvas(screen);
+                    _focusPositions.Add((entry.Control, point.x, point.y));
+                }
+            }
+            _presenter.SetFocusLayout(_focusPositions);
         }
     }
 }

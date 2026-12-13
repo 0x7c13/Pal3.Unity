@@ -118,21 +118,42 @@ namespace Pal3.BattleEditor
                 }
             }
             foreach (BattleParticipant source in scenario.Participants)
-                foreach (BattleParticipant target in scenario.Participants.Where(target => target.InstanceId != source.InstanceId))
-                    InitialAttack(source.InstanceId, target.InstanceId);
-            if (definitions != null)
-                foreach (BattleParticipant actor in scenario.Participants)
-                    foreach (BattleAbilityDefinition ability in actor.Skills.Select(skill => definitions.Skills.GetValueOrDefault(skill.Id))
-                        .Concat(actor.MagicSword == null ? Array.Empty<BattleAbilityDefinition>() : new[] { definitions.Skills.GetValueOrDefault(actor.MagicSword.SkillId) })
-                        .Concat(scenario.Items.Select(item => definitions.Items.GetValueOrDefault(item.Id))).Where(ability => ability != null))
-                        try
-                        {
-                            Ability(actor.InstanceId, ability);
-                        }
-                        catch (Exception ex)
-                        {
-                            Diagnostics.Add($"Actor {actor.ActorId}, ability {ability.Id}: {ex.Message}");
-                        }
+                foreach (BattleParticipant target in scenario.Participants)
+                    if (target.InstanceId != source.InstanceId)
+                        InitialAttack(source.InstanceId, target.InstanceId);
+
+            if (definitions == null)
+                return;
+            foreach (BattleParticipant actor in scenario.Participants)
+            {
+                foreach (BattleSkill skill in actor.Skills)
+                    PrepareAbility(actor, definitions.Skills.GetValueOrDefault(skill.Id));
+                if (actor.MagicSword != null)
+                    PrepareAbility(actor, definitions.Skills.GetValueOrDefault(actor.MagicSword.SkillId));
+                foreach (BattleItem item in scenario.Items)
+                    PrepareAbility(actor, definitions.Items.GetValueOrDefault(item.Id));
+            }
+        }
+
+        private void PrepareAbility(BattleParticipant actor, BattleAbilityDefinition ability)
+        {
+            if (ability == null)
+                return;
+
+            // The full inventory includes items without combat effects. Keep their diagnostics
+            // without unwinding the IL2CPP stack for each item on every actor.
+            string reason;
+            try
+            {
+                if (FindAbilityTiming(actor.InstanceId, ability) != null)
+                    return;
+                reason = MissingEffectLinker(ability.Id);
+            }
+            catch (Exception ex)
+            {
+                reason = ex.Message;
+            }
+            Diagnostics.Add($"Actor {actor.ActorId}, ability {ability.Id}: {reason}");
         }
 
         public static Vector3 UnityPosition(BattleMovementPoint point) =>
@@ -243,7 +264,10 @@ namespace Pal3.BattleEditor
                 new BattleMovementPoint(groups[1].EffectGameBoxPosition.X, groups[1].EffectGameBoxPosition.Y, groups[1].EffectGameBoxPosition.Z));
         }
 
-        public AttackTiming Ability(string actor, BattleAbilityDefinition ability)
+        public AttackTiming Ability(string actor, BattleAbilityDefinition ability) =>
+            FindAbilityTiming(actor, ability) ?? throw new NotSupportedException(MissingEffectLinker(ability.Id));
+
+        private AttackTiming FindAbilityTiming(string actor, BattleAbilityDefinition ability)
         {
             var key = (actor, ability.Id, ability.IsItem);
             if (_abilities.TryGetValue(key, out var cached))
@@ -257,7 +281,9 @@ namespace Pal3.BattleEditor
                 _abilities.Add(key, (ActorConstants.ActionToNameMap[ActorActionType.WeaponSkill], body));
                 return body;
             }
-            BattleAbilityStageProfile ordinary = AbilityStage(actor, ability);
+            BattleAbilityStageProfile ordinary = FindAbilityStage(actor, ability);
+            if (ordinary == null)
+                return null;
             string clip = ordinary.RetainsBody ? null : ordinary.BodyAnimationTicks == 0 ? _data.IdleAction(participant) : AbilityClip(participant, ability);
             int preparation = ordinary.Kind == BattleAbilityStageKind.Item ? 1 : ordinary.Kind == BattleAbilityStageKind.Magic ? 2 : 3;
             int hit = Math.Max(0, checked((int)Math.Ceiling(ordinary.WorkSeconds / BattleSession.StepSeconds)));

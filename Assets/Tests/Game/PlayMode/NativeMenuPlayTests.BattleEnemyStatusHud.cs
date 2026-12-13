@@ -32,6 +32,27 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if UNITY_EDITOR
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator VitalNumbersPopulateTheBundledFontWhenDrawn()
+        {
+            yield return BootAndEnter();
+            Font font = Resources.Load<Font>("Fonts/LXGWWenKai-Regular");
+            Assert.That(font, Is.Not.Null);
+
+            // Use a fresh size so an earlier draw cannot hide an accidental font override.
+            const string digits = "786";
+            int size = Enumerable.Range(41, 32).First(candidate =>
+                !font.GetCharacterInfo(digits[0], out _, candidate, FontStyle.Bold));
+            using var gui = new RuntimePersistentGuiHarness(() =>
+                BattleHudCanvas.DrawVitalNumber(new Rect(1, 40, 180, 16), 786, "HP", size / 20f));
+            gui.Paint(new Vector2(Screen.width, Screen.height));
+            foreach (char digit in digits)
+                Assert.That(font.GetCharacterInfo(digit, out _, size, FontStyle.Bold), Is.True, $"Missing bold digit {digit}.");
+            AssertQaAudioMuted();
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator SelectedEnemyPersistentStatusesRenderOnRealBattleHudAndTrackTransitions()
         {
@@ -204,10 +225,11 @@ namespace Pal3.Game.Tests
                     new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier },
                     captureName: "C03-enemy-status-single");
 
-                // 2. Switch target to Boss with hidden HP ("?") + Barrier + DefenseIncrease + PoisonResist.
+                // 2. Switch target to Boss with hidden HP + Barrier + DefenseIncrease + PoisonResist.
                 Model.BattleActorSnapshot bossSnapshot = session.Actors.Single(actor => actor.Id == bossEnemyId);
                 Assert.That(session.Definitions.Actors[bossEnemyId].Boss, Is.True);
-                Assert.That(BattleHudView.HealthText(bossSnapshot, boss: true, session.ConcealsHealth(bossEnemyId)), Is.EqualTo("?"));
+                string mask = new('?', Math.Clamp(bossSnapshot.MaxHp.ToString().Length, 3, 6));
+                Assert.That(BattleHudView.HealthText(bossSnapshot, boss: true, session.ConcealsHealth(bossEnemyId)), Is.EqualTo($"{mask}/{mask}"));
                 Assert.That(hud.Presenter.HoverTarget(bossEnemyId), Is.True);
                 yield return null;
                 yield return null;

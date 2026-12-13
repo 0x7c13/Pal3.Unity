@@ -187,6 +187,24 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void InventoryWithoutEffectLinkersKeepsDiagnosticsAndRejectsExplicitUse()
+        {
+            BattleScenario scenario = Scenario();
+            BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, new BattleSetup(scenario));
+            EffectLinkerFile linkers = _data.Read("basedata.cpk\\cbdata\\efflinker.dat", new EffectLinkerFileReader());
+            BattleAbilityDefinition item = definitions.Items.Values.First(entry =>
+                !linkers.SkillIdToEffectGroupMap.ContainsKey(entry.Id));
+            scenario.Items.Add(new BattleItem { Id = item.Id, Count = 1 });
+            var catalog = new BattleAnimationCatalog(_data, new BattleSetup(scenario), definitions);
+            string reason = $"Ability {item.Id} has no original two-group effect linker.";
+            Assert.That(catalog.Diagnostics, Is.EqualTo(scenario.Participants.Select(actor =>
+                $"Actor {actor.ActorId}, ability {item.Id}: {reason}")));
+            string source = scenario.Participants[0].InstanceId;
+            Assert.That(() => catalog.AbilityStage(source, item), Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(reason));
+            Assert.That(() => catalog.Ability(source, item), Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(reason));
+        }
+
+        [Test]
         public void NpcItemsUseEachPublishedGamesDedicatedItemBodyPath()
         {
             BattleScenario scenario = Scenario();

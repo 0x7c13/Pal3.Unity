@@ -12,7 +12,6 @@ namespace Pal3.BattleEditor
     public readonly struct BattleHudCanvas : IDisposable
     {
         private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color, bool Tight, bool Wrap, TextAnchor? Alignment), GUIStyle> Labels = new();
-        private static Font _vitalFont;
         private static readonly Color VitalOutlineColor = new(0.02f, 0.025f, 0.04f, 0.97f);
         private static readonly Vector2[] VitalOutlineDirections =
         {
@@ -66,11 +65,12 @@ namespace Pal3.BattleEditor
             Rect rect = ScaleRect(number, scale);
             string text = value.ToString();
             int fontSize = Math.Max(1, Mathf.RoundToInt(20 * scale));
+            // Keep the bundled label font. Measuring Unity's built-in font can synchronously
+            // enumerate every system font on the first iOS battle frame.
             var style = new GUIStyle(LabelStyle(fontSize, Color.white, tight: true))
             {
                 clipping = TextClipping.Overflow,
-                fontStyle = FontStyle.Bold,
-                font = _vitalFont ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
+                fontStyle = FontStyle.Bold
             };
             float textWidth = style.CalcSize(new GUIContent(text)).x;
             if (rect.width > 0 && textWidth > rect.width)

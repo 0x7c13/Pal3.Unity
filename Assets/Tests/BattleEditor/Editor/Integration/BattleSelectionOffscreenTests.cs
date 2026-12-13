@@ -73,7 +73,8 @@ namespace Pal3.BattleEditor.Tests
             var viewport = new Rect(0, 0, 800, 600);
             session.Preview.View.SetViewportContext(viewport);
             BattleHudView hud = TargetHud(session, touch, enemy, viewport);
-            Vector2 point = new(5, 5);
+            // Blank touches on the left confirm the focused opponent. Use the right half to cancel.
+            Vector2 point = new(touch ? viewport.xMax - 5 : 5, 5);
             if (invalidActor)
                 Assert.That(session.Preview.TryActorSelectionPoint(hud.Presenter.Controller, viewport, out point), Is.True);
             else

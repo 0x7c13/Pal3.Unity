@@ -532,6 +532,7 @@ namespace Pal3.Game.GamePlay
 
             _fieldMonsterCountStyle ??= new GUIStyle(GUI.skin.label)
             {
+                font = BattleEditor.BattleGui.GameFont,
                 alignment = TextAnchor.MiddleCenter,
                 fontSize = 16,
                 normal = { textColor = new UnityEngine.Color32(200, 200, 200, 128) },

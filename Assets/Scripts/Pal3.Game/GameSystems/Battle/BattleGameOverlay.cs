@@ -772,7 +772,7 @@ namespace Pal3.Game.GameSystems.Battle
                     Rect toggle = AutomaticToggleRect();
                     var style = new GUIStyle(GUI.skin.button)
                     {
-                        font = BattleGui.Label.font,
+                        font = BattleGui.GameFont,
                         fontSize = Math.Max(1, Mathf.RoundToInt(16 * toggle.height / 40))
                     };
                     bool wasEnabled = GUI.enabled;
