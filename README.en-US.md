@@ -35,9 +35,9 @@ This is an open-source project that re-implements [The Legend of Sword and Fairy
 
 Note: The Legend of Sword and Fairy 3 and The Legend of Sword and Fairy 3 Gaiden: Wenqing Pian are original works of Softstar Technology (Shanghai) Co., Ltd., with copyrights belonging to Softstar Technology (Shanghai) Co., Ltd. and Softstar International Inc. (I might be wrong but please verify yourself). This project does not contain any game data from the original game. The project is under the GPL-3.0 license but is limited to the code of this project excluding Unity assets and other assets and plugins that I used and get from Unity Asset Store. Any textures, audio, video, or game data related to The Legend of Sword and Fairy 3 or The Legend of Sword and Fairy 3 Gaiden: Wenqing Pian are not covered by this license.
 
-## CD status
+## Release Status
 
-[![CD status](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
+[![Release Status](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
 
 Click the badge to view build and release history for both games on Windows, Linux, macOS, and Android.
 

@@ -35,9 +35,9 @@
 
 注意：仙剑奇侠传三以及仙剑奇侠传三外传属于原上海软星作品，版权属于软星科技以及大宇公司所有，本项目不包含任何仙剑奇侠传三以及仙剑奇侠传三外传的游戏本体数据。本项目遵循GPL-3.0协议，但仅限于此项目的代码，任何与仙剑奇侠传三或者外传有关的图片，音视频，游戏数据均不在此范围，任何未经版权方许可的情况下使用仙剑奇侠传三或者外传游戏数据进行商业行为都是违法的。
 
-## CD 状态
+## Release Status
 
-[![CD 状态](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
+[![Release Status](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/0x7c13/Pal3.Unity/actions/workflows/release.yml?query=branch%3Amain)
 
 点击徽章可查看两作在 Windows、Linux、macOS 和 Android 上的构建与发布记录。
 
