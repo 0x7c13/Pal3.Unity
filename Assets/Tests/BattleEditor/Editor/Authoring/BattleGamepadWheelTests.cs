@@ -96,7 +96,7 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        private static BattleSession ChargedSwordBattle()
+        internal static BattleSession ChargedSwordBattle(float energy = 200)
         {
             var scenario = new BattleScenario { Variant = "PAL3", Scene = "wheel-sword", DataFingerprint = "wheel-sword" };
             foreach ((string id, BattleSide side) in new[] { ("A", BattleSide.Ally), ("E", BattleSide.Enemy) })
@@ -110,7 +110,7 @@ namespace Pal3.BattleEditor.Tests
                     Vitals = new[] { 500, 100, 100 }
                 });
             scenario.Participants[0].Equipment[0] = BattleMagicSwordRules.WeaponId;
-            scenario.Participants[0].MagicSword = new BattleMagicSword { Energy = 200, SkillId = 2224 };
+            scenario.Participants[0].MagicSword = new BattleMagicSword { Energy = energy, SkillId = 2224 };
             var skill = new BattleAbilityDefinition(new BattleAbilityData
             {
                 Id = 2224,
@@ -379,6 +379,73 @@ namespace Pal3.BattleEditor.Tests
             route.Flush();
             Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Neutral));
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("skills"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TriggerAndShoulderSelectionsBeatAHeldDiagonalUntilConfirm(bool useShoulder)
+        {
+            var route = new InputRoute(battle: ChargedSwordBattle());
+            int before = route.Battle.Inputs.Count;
+            route.Sample(new BattleEditorGamepadSnapshot(-1, -1));
+            route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("formation"));
+            var button = useShoulder ? BattleEditorGamepadButtons.PreviousSection : BattleEditorGamepadButtons.SelectSword;
+            for (int i = 0; i < (useShoulder ? 12 : 1) && route.Hud.Presenter.FocusedId != "sword"; i++)
+            {
+                route.Sample(new BattleEditorGamepadSnapshot(-1, -1, buttons: button));
+                route.Flush();
+                route.Sample(new BattleEditorGamepadSnapshot(-1, -1));
+                route.Flush();
+            }
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            Assert.That(route.Battle.Inputs.Count, Is.EqualTo(before));
+            Assert.That(route.Battle.MagicSwords["A"].Energy, Is.EqualTo(200));
+            route.Sample(new BattleEditorGamepadSnapshot(-1, -1, buttons: BattleEditorGamepadButtons.Confirm));
+            route.Flush();
+            Assert.That(route.Battle.Inputs.Count, Is.EqualTo(before + 1));
+            Assert.That(route.Battle.Inputs.Last().AbilityId, Is.EqualTo(2224));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARealTurnFromDiagonalToLeftOverridesTheSword(bool useDpad)
+        {
+            var route = new InputRoute(battle: ChargedSwordBattle());
+            route.Sample(new BattleEditorGamepadSnapshot(-.7f, -.7f, buttons: BattleEditorGamepadButtons.SelectSword));
+            route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            route.Sample(useDpad ? new BattleEditorGamepadSnapshot(-.7f, -.7f, dpadX: -1) : new BattleEditorGamepadSnapshot(-1, 0));
+            route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("magic"));
+        }
+
+        [Test]
+        public void FreshDirectionAndConfirmOverrideSwordInOneEvent()
+        {
+            var route = new InputRoute(battle: ChargedSwordBattle());
+            route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.SelectSword));
+            route.Flush();
+            Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1, buttons: BattleEditorGamepadButtons.Confirm));
+            route.Flush();
+            Assert.That(route.Battle.Inputs.Last().Action, Is.EqualTo(BattleAction.Defend));
+        }
+
+        [Test]
+        public void UnavailableSwordAndSubmenusIgnoreTrigger()
+        {
+            foreach (BattleSession battle in new[] { ChargedSwordBattle(199.9f), BattleHudTests.Session("PAL3A"), ChargedSwordBattle() })
+            {
+                var route = new InputRoute(battle: battle);
+                if (route.Hud.CanSelectSword())
+                    route.Hud.Presenter.Open(BattleHudPage.Items);
+                Assert.That(route.Hud.CanSelectSword(), Is.False);
+                var before = (route.Hud.Presenter.Page, route.Hud.Presenter.FocusedId, battle.Inputs.Count);
+                route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.SelectSword));
+                route.Flush();
+                Assert.That((route.Hud.Presenter.Page, route.Hud.Presenter.FocusedId, battle.Inputs.Count), Is.EqualTo(before));
+            }
         }
 
         [Test]

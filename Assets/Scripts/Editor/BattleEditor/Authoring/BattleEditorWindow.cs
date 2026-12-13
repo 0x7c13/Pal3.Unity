@@ -84,7 +84,7 @@ namespace Pal3.BattleEditor
             _session = new BattleEditorSession();
             _session.PreviewReleased += _hud.Release;
             _gamepadInput?.Dispose();
-            _gamepadInput = new BattleEditorGamepadInput(CanReceiveGamepad, ReceiveGamepad);
+            _gamepadInput = new BattleEditorGamepadInput(CanReceiveGamepad, ReceiveGamepad, canSelectSword: _hud.CanSelectSword);
             _hud.PointerTookControl += ReleaseGamepadInput;
             _hud.KeyboardTookControl += ReleaseGamepadInput;
             _lastTime = EditorApplication.timeSinceStartup;

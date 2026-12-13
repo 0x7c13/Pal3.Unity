@@ -11,7 +11,7 @@ namespace Pal3.Battle.Presentation
 
     public enum BattleHudIntentKind
     {
-        Navigate, Confirm, Back, Normal, Repeat, PointerDown, PointerMove, PointerUp, PointerCancel, CyclePrevious, CycleNext, Primary
+        Navigate, Confirm, Back, Normal, Repeat, PointerDown, PointerMove, PointerUp, PointerCancel, CyclePrevious, CycleNext, Primary, SelectSword
     }
 
     public enum BattleHudDirection
@@ -439,6 +439,8 @@ namespace Pal3.Battle.Presentation
                     return CycleSection(-1);
                 case BattleHudIntentKind.CycleNext:
                     return CycleSection(1);
+                case BattleHudIntentKind.SelectSword:
+                    return Page == BattleHudPage.Commands && SetFocus("sword");
                 case BattleHudIntentKind.Primary:
                     return Page == BattleHudPage.Protection ? SetProtection(null) && CommitProtection() : Page == BattleHudPage.Commands && SetFocus("attack");
                 case BattleHudIntentKind.Back:

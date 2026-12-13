@@ -7,6 +7,8 @@ namespace Pal3.Game.GameSystems.Battle
 {
     using System;
     using BattleEditor;
+    using Engine.Services;
+    using Game.Input;
     using global::Pal3.Battle.Presentation;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -150,6 +152,7 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.Presenter.AllowToolAiEditing = false;
             _hud.BindBattle(manager.Session, data, view, null, null);
             _hud.Presenter.RestoreMenuMemory(manager.MenuMemory);
+            _hud.SetInitialGamepad(ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice() as Gamepad);
             _data = data;
             _view = view;
             _view.View.ExpandReferenceFraming = true;
@@ -167,7 +170,8 @@ namespace Pal3.Game.GameSystems.Battle
             Touch.onFingerUp += OnFingerUp;
             _hud.PointerTookControl += SuspendGamepad;
             _hud.KeyboardTookControl += SuspendGamepad;
-            _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad);
+            _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad,
+                canSelectSword: _hud.CanSelectSword);
         }
 
         private void OnGamepad(BattleEditorGamepadIntent input)

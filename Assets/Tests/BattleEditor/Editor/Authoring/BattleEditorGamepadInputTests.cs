@@ -16,6 +16,8 @@ namespace Pal3.BattleEditor.Tests
     using UnityEditor;
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.DualShock;
+    using UnityEngine.InputSystem.DualShock.LowLevel;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using Object = UnityEngine.Object;
@@ -920,6 +922,101 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(intents[1].Kind, Is.EqualTo(BattleEditorGamepadIntentKind.Confirm));
             Assert.That(intents[2].Kind, Is.EqualTo(BattleEditorGamepadIntentKind.Navigate));
             Assert.That(intents[2].Direction, Is.EqualTo(BattleHudDirection.UpRight));
+        }
+
+        [UnityTest]
+        public IEnumerator DualSenseSelectsSwordAcrossSplitDpadReleaseAndShowsL2()
+        {
+            _otherGamepad = InputSystem.AddDevice<DualSenseGamepadHID>();
+            BattleSession battle = BattleGamepadWheelTests.ChargedSwordBattle();
+            var hud = new BattleHudView();
+            hud.BindBattle(battle, null, null, null, null);
+            hud.SetInputFocus(true);
+            hud.SetInitialGamepad(_otherGamepad);
+            Assert.That(hud.SwordTriggerLabel, Is.EqualTo("L2"));
+            _input = new BattleEditorGamepadInput(() => true, input => hud.DispatchGamepadNavigation(battle, input, _input),
+                () => 0, hud.CanSelectSword);
+            var report = new DualSenseHIDInputReport
+            {
+                leftStickX = 128,
+                leftStickY = 128,
+                rightStickX = 128,
+                rightStickY = 128,
+                buttons0 = 5 // Down-left on the hat switch.
+            };
+            InputSystem.QueueStateEvent(_otherGamepad, report);
+            yield return EditorInputUpdate();
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("formation"));
+            report.leftTrigger = 255;
+            InputSystem.QueueStateEvent(_otherGamepad, report);
+            yield return EditorInputUpdate();
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            Assert.That(hud.SwordTriggerLabel, Is.EqualTo("L2"));
+            report.leftTrigger = 0;
+            report.buttons0 = 6; // Left, then neutral.
+            InputSystem.QueueStateEvent(_otherGamepad, report);
+            report.buttons0 = 8;
+            InputSystem.QueueStateEvent(_otherGamepad, report);
+            yield return EditorInputUpdate();
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            report.buttons0 |= 1 << 5; // Cross.
+            InputSystem.QueueStateEvent(_otherGamepad, report);
+            yield return EditorInputUpdate();
+            Assert.That(battle.Inputs[battle.Inputs.Count - 1].AbilityId, Is.EqualTo(2224));
+            hud.TakeNavigationInput();
+            Assert.That(hud.SwordTriggerLabel, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator BackTriggerAndConfirmInOneUpdateUseTheReopenedWheel()
+        {
+            BattleSession battle = BattleGamepadWheelTests.ChargedSwordBattle();
+            var hud = new BattleHudView();
+            hud.TakeGamepadInput(battle);
+            hud.Presenter.Open(BattleHudPage.Items);
+            _input = new BattleEditorGamepadInput(() => true, input => hud.DispatchGamepadNavigation(battle, input, _input),
+                () => 0, hud.CanSelectSword);
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.East));
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { leftTrigger = 1 });
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { leftTrigger = 1 }.WithButton(GamepadButton.South));
+            yield return EditorInputUpdate();
+            Assert.That(battle.Inputs[battle.Inputs.Count - 1].AbilityId, Is.EqualTo(2224));
+        }
+
+        [UnityTest]
+        public IEnumerator LeftTriggerSelectsOncePerSqueezeAndWaitsForSeparateConfirm()
+        {
+            BattleSession battle = BattleGamepadWheelTests.ChargedSwordBattle();
+            var hud = new BattleHudView();
+            hud.TakeGamepadInput(battle);
+            _input = new BattleEditorGamepadInput(() => true, input => hud.DispatchGamepadNavigation(battle, input, _input),
+                () => 0, hud.CanSelectSword);
+            int before = battle.Inputs.Count;
+            yield return Send(new GamepadState { leftTrigger = .6f }.WithButton(GamepadButton.South));
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            Assert.That(hud.SwordTriggerLabel, Is.EqualTo("LT"));
+            yield return Send(new GamepadState { leftTrigger = .5f }.WithButton(GamepadButton.West));
+            yield return SendDelta(_gamepad.leftTrigger, .8f);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("attack"));
+            yield return SendDelta(_gamepad.leftTrigger, .2f);
+            yield return SendDelta(_gamepad.leftTrigger, .8f);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("sword"));
+            Assert.That(battle.Inputs.Count, Is.EqualTo(before));
+            yield return Send(new GamepadState().WithButton(GamepadButton.South));
+            Assert.That(battle.Inputs.Count, Is.EqualTo(before + 1));
+            Assert.That(battle.Inputs[before].AbilityId, Is.EqualTo(2224));
+        }
+
+        [UnityTest]
+        public IEnumerator UnavailableTriggerDoesNotSwallowSimultaneousNavigationAndConfirm()
+        {
+            BattleSession battle = BattleHudTests.Session("PAL3A");
+            var hud = new BattleHudView();
+            hud.TakeGamepadInput(battle);
+            _input = new BattleEditorGamepadInput(() => true, input => hud.DispatchGamepadNavigation(battle, input, _input),
+                () => 0, hud.CanSelectSword);
+            yield return Send(new GamepadState { leftTrigger = 1 }.WithButton(GamepadButton.DpadUp).WithButton(GamepadButton.South));
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Skills));
         }
 
         [UnityTest]
