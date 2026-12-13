@@ -461,6 +461,7 @@ namespace Pal3.Game.Tests
                 settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 var saved = manager.Progress.Capture();
+                saved.AiProfiles.Clear();
                 saved.AiProfiles[0] = 47;
                 saved.AiProfiles[1] = 47;
                 saved.AiProfiles[2] = 16;
@@ -521,6 +522,15 @@ namespace Pal3.Game.Tests
                 manager.SetAutomaticBattle(true);
                 manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: true);
                 Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(saved.AiProfiles));
+
+                settings.IsAutomaticCombatEnabled = false;
+                Assert.That(session.GetAiProfile("party:0"), Is.EqualTo(47));
+                Assert.That(session.GetAiProfile("party:2"), Is.EqualTo(16));
+                Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: false);
+                Assert.That(manager.Progress.Capture().AiProfiles[0], Is.EqualTo(47));
+
+                manager.SetAutomaticBattle(true);
                 manager.SetAutomaticBattle(false);
                 manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: false);
                 var after = manager.Progress.Capture();

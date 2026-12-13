@@ -220,16 +220,18 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
             _view?.View.ApplyRuntimeSettings(_settings);
-            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled))
+            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled) || Session == null)
                 return;
-            if (Session != null)
+
+            if (_settings.IsAutomaticCombatEnabled)
             {
-                if (!_settings.IsAutomaticCombatEnabled)
-                {
-                    // Discard actions supplied only by the global override.
-                    _progress.ApplyAiProfiles(Session);
-                }
-                ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
+                ApplyAutomaticBattle(Session, true);
+            }
+            else
+            {
+                // Restore personal strategies. An explicit stop already cleared the combatants' enable bits.
+                _progress.ApplyAiProfiles(Session);
+                Session.SetAiAutoOnly(false);
             }
         }
 
