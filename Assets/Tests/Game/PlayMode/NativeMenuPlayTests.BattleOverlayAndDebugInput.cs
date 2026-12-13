@@ -266,6 +266,13 @@ namespace Pal3.Game.Tests
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
                 Assert.That(native.Expanded, Is.True, "Gamepad rightStickPress must recover after closing the debug console.");
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                yield return null;
+                yield return null;
+                Assert.That(native.Expanded, Is.False, "Pressing R3 again collapses the map without retriggering on hold.");
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(native.Expanded, Is.False);
             }
             finally
             {

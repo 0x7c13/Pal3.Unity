@@ -25,6 +25,83 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PenglaiUndergroundWallKeepsPlayerClearAndAllowsLegacyRetreat()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m06", "3");
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var moves = actor.GetComponent<ActorMovementController>();
+            Vector3 Point(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+            foreach (int x in new[] { 42, 106, 145 })
+            {
+                Vector3 wall = Point(x, 211) + (Point(x, 210) - Point(x, 211)) * .5f;
+                foreach (float step in new[] { 1f / 12f, 1f / 6f, 1f / 3f })
+                {
+                    actor.Transform.Position = Point(x, 215);
+                    for (int i = 0; i < 45; i++)
+                    {
+                        if (moves.MoveTowards(Point(x, 208), MovementMode.Run, false, step, Mathf.PI) == MovementResult.Blocked)
+                            break;
+                    }
+                    Assert.That(actor.Transform.Position.z - wall.z, Is.InRange(.59f, .95f), $"column {x}, step {step}");
+                    Assert.That(moves.MoveTowards(Point(x, 216), MovementMode.Run, false, step, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+                }
+                actor.Transform.Position = wall + .02f * Vector3.forward;
+                Assert.That(moves.MoveTowards(Point(x, 214), MovementMode.Walk, false, .05f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+            }
+
+            foreach (var (outside, inside) in new[] { (40, 41), (147, 146) })
+            {
+                actor.Transform.Position = Point(outside, 211);
+                Assert.That(moves.MoveTowards(Point(inside, 211) + .01f * Vector3.forward,
+                    MovementMode.Walk, false, 1f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+            }
+            actor.Transform.Position = Point(106, 212);
+            Assert.That(moves.MoveTowards(Point(118, 212), MovementMode.Run, false, 9f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            foreach (int x in new[] { 38, 152 })
+            {
+                actor.Transform.Position = Point(x, 212);
+                Assert.That(moves.MoveTowards(Point(x, 209), MovementMode.Run, false, 2f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PenglaiUndergroundPointerApproachAvoidsWallAndEscapesLegacyPosition()
+        {
+            yield return BootAndEnter();
+            Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.ZiXuan);
+            var scene = SceneStorageLoad("m06", "3");
+            var map = scene.GetTilemap();
+            var game = Get<PlayerGamePlayManager>();
+            var target = scene.GetSceneObject(12);
+            var player = scene.GetActorGameEntity(0);
+
+            // A nearby patrol can interrupt the second approach with a battle.
+            foreach (var enemy in scene.GetAllActors().Values.Where(a => a.Info.Type == ActorType.CombatNpc && a.IsActive).ToArray())
+            {
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 0));
+            }
+
+            // From the side passage, the original straight line clips the margin.
+            player.Transform.Position = map.GetWorldPosition(new Vector2Int(147, 211), 0);
+            yield return null;
+            yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
+            Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            Assert.That(target.IsDirectlyInteractable(Vector3.Distance(center, target.GetRendererBounds().ClosestPoint(center))), Is.True);
+            Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition().y, Is.GreaterThan(211));
+
+            // A legacy save may be closer to the exit than its own tile centre.
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand((int)PlayerActorId.ZiXuan));
+            var ziXuan = scene.GetActorGameEntity((int)PlayerActorId.ZiXuan);
+            ziXuan.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 211), 0) + .15f * Vector3.forward;
+            yield return null;
+            Assert.That(target.IsActivated, Is.True);
+            yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
+            Assert.That(target.IsActivated, Is.False, "Zi Xuan should reach and clear the seal.");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GrassSeaFallenRockBlocksTheWallAfterLeaderChangeAndReload()
         {
             yield return BootAndEnter();

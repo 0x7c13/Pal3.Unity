@@ -168,6 +168,9 @@ namespace Pal3.Game.Scene
             NavFile = _resourceProvider.GetGameResourceFile<NavFile>(
                 FileConstants.GetNavFileVirtualPath(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.Model));
             Tilemap = new Tilemap(NavFile);
+#if PAL3
+            Tilemap.HasPenglaiUndergroundWall = ScnFile.SceneInfo.Is("m06", "3");
+#endif
         }
 
         protected bool IgnoresSavedObjectState(int id) => _sceneObjectIdsToNotLoadFromSaveState.Contains(id);

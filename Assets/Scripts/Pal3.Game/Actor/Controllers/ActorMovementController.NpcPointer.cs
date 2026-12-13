@@ -37,7 +37,7 @@ namespace Pal3.Game.Actor.Controllers
             _patrolRotation = Transform.Rotation;
             _actionController.PerformAction(_actor.GetIdleAction());
             player.y = Transform.Position.y;
-            if (player != Transform.Position)
+            if (_actor.TurnsForInteraction && player != Transform.Position)
                 Transform.LookAt(player);
             return true;
         }
@@ -127,6 +127,9 @@ namespace Pal3.Game.Actor.Controllers
                     int layer = _currentLayerIndex;
                     Vector2Int from = _tilemap.GetTilePosition(Transform.Position, layer);
                     var obstacles = _getAllActiveActorBlockingTilePositions(layer, targetActorId is { } id ? new[] { _actor.Id, id } : new[] { _actor.Id });
+#if PAL3
+                    from = _tilemap.PreparePointerApproach(layer, from, obstacles);
+#endif
                     // From a corridor, first reach a static tile overlapping the
                     // deck. Only the final segment can use the moving surface.
                     var carrier = targetObjectId is > 0 ? FindCarryingPlatform(targetObjectId.Value) : null;

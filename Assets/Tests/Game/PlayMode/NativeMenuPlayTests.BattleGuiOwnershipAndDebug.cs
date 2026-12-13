@@ -441,6 +441,269 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if PAL3 && UNITY_EDITOR
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatAfterFormationWaitsForReturningAlly()
+        {
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                saved.AiProfiles.Clear();
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var session = manager.Session;
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+
+                // Both allies start with full gauges in a successful ambush.
+                var allies = session.Actors.Where(actor => actor.Side == Model.BattleSide.Ally).ToArray();
+                var live = (IDictionary)Field(session, "_byId");
+                SetFormationTestControllerReady(session, live, allies[0].Id);
+                object second = live[allies[1].Id];
+                second.GetType().GetField("Gauge", Members).SetValue(second, Model.BattleSession.FullGauge);
+                second.GetType().GetField("Ready", Members).SetValue(second, true);
+                Call(overlay, "LateUpdate");
+                var hud = (BattleHudView)Field(overlay, "_hud");
+                Assert.That(hud.Presenter.BeginFormation(), Is.True);
+                Assert.That(hud.Presenter.MoveFormation(allies[0].Id, allies[1].Slot), Is.True);
+                Assert.That(hud.Presenter.CommitFormation(), Is.True);
+
+                // Closing immediately spends the first ally's turn while the second is still moving.
+                Assert.That(session.PendingInputActor, Is.EqualTo(allies[1].Id));
+                Assert.That(session.WaitingActor, Is.Null);
+                Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                manager.Update(0f);
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                for (int tick = 0; tick < 300 && session.WaitingActor == null; tick++)
+                {
+                    session.Step();
+                }
+                Assert.That(session.WaitingActor, Is.EqualTo(allies[1].Id));
+                manager.Update(0f);
+                Assert.That(session.Inputs.Single(i => i.Kind == Model.BattleInputKind.AiRepeat).Actor, Is.EqualTo(allies[1].Id));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitRunsOnceForTheNextManualAlly() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitYieldsToManualTargetSelection() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Return);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringGaugeWaitYieldsToCommandCycling() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Tab);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatPressedDuringHurtWaitsForTheSameAlly() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.DuringHurt);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatPressedDuringHurtYieldsToManualTargetSelection() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.Return, RepeatGesture.DuringHurt);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtYieldsToStickTurnWithoutRecentering() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.TurnStick);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtRetiresEarlierMousePress() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.MouseThenKeyboard);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatDuringHurtRetiresEarlierTouchPress() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.TouchThenGamepad);
+
+        private enum RepeatGesture
+        {
+            BeforeHurt,
+            DuringHurt,
+            TurnStick,
+            MouseThenKeyboard,
+            TouchThenGamepad
+        }
+
+        private IEnumerator CheckQueuedRepeatDuringHurt(KeyCode manualKey, RepeatGesture gesture = RepeatGesture.BeforeHurt)
+        {
+            yield return BootAndEnter();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var original = manager.Progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                var saved = manager.Progress.Capture();
+                saved.AiProfiles.Clear();
+                saved.AiProfiles[0] = 47;
+                manager.Progress.Restore(saved);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                var session = manager.Session;
+                Call(overlay, "LateUpdate");
+                using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
+                Vector2 size = new(Screen.width, Screen.height);
+                gui.Paint(size);
+                Assert.That(session.WaitingActor, Is.Null);
+                Assert.That(session.HasAutomaticAlly, Is.True);
+                Assert.That(session.AreActiveAlliesAutomatic, Is.False);
+                void PressRepeat()
+                {
+                    gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.R }, size);
+                    gui.SendEvent(new Event { type = EventType.KeyUp, keyCode = KeyCode.R }, size);
+                }
+
+                if (gesture == RepeatGesture.BeforeHurt)
+                    PressRepeat();
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                string NextController()
+                {
+                    for (int i = 0; i < 5000 && session.WaitingActor == null && session.Status == Model.BattleSessionStatus.Running; i++)
+                    {
+                        session.Step();
+                    }
+                    Assert.That(session.WaitingActor, Is.Not.Null.And.Not.EqualTo("party:0"));
+                    return session.WaitingActor;
+                }
+
+                string first = NextController();
+                // An enemy hit can start in the same tick that gives control to this ally.
+                object hurt = ((IDictionary)Field(session, "_byId"))[first];
+                Call(session, "PushBodyBlock", hurt, false);
+                hurt.GetType().GetField("HurtUntil").SetValue(hurt, checked((int)session.SimulationTick + 8));
+                Assert.That(session.CanRequestAiRepeat(first), Is.False);
+                manager.Update(0f);
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                var hud = (BattleHudView)Field(overlay, "_hud");
+                Call(overlay, "LateUpdate");
+                gui.Paint(size);
+                hud.SetInputFocus(true);
+                Assert.That(hud.Presenter.SetFocus("attack"), Is.True);
+                Assert.That(session.WaitingActor, Is.EqualTo(first));
+                if (gesture == RepeatGesture.TurnStick)
+                {
+                    var pad = new BattleEditorGamepadState();
+                    double now = 0;
+                    void Move(BattleEditorGamepadSnapshot snapshot)
+                    {
+                        pad.Sample(snapshot, true);
+                        now += .02;
+                        pad.Advance(now, true, intent => Call(overlay, "OnGamepad", intent));
+                    }
+
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1));
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1, buttons: BattleEditorGamepadButtons.Repeat));
+                    Assert.That(Field(manager, "_repeatOnReady"), Is.True);
+                    Move(new BattleEditorGamepadSnapshot(stickY: 1));
+                    Move(new BattleEditorGamepadSnapshot(stickX: 1));
+                    Move(new BattleEditorGamepadSnapshot());
+                    Assert.That(hud.Presenter.FocusedId, Is.EqualTo("defend"));
+                }
+                else if (gesture is RepeatGesture.MouseThenKeyboard or RepeatGesture.TouchThenGamepad)
+                {
+                    bool touch = gesture == RepeatGesture.TouchThenGamepad;
+                    var viewport = (BattleHudViewport)Field(hud, "_viewport");
+                    var controls = (List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
+                    Vector2 point = viewport.ToViewport(controls.First(c => c.Id == "attack").Rect.center);
+                    int pointer = touch ? 1 : 0;
+                    hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerDown, pointer, point, touch);
+                    Assert.That(hud.Presenter.CapturedPointerId, Is.EqualTo(pointer));
+                    if (touch)
+                        Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                    else
+                        PressRepeat();
+                    hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerUp, pointer, point, touch);
+                    Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands));
+                }
+                else if (gesture == RepeatGesture.DuringHurt)
+                    PressRepeat();
+                Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                bool manualChoice = manualKey != KeyCode.None || gesture == RepeatGesture.TurnStick;
+                if (!manualChoice)
+                {
+                    // Neither holding nor releasing the stick is a new choice.
+                    hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Navigate,
+                        BattlePresentation.BattleHudDirection.Down, isRepeat: true));
+                    hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Point,
+                        BattlePresentation.BattleHudDirection.Neutral));
+                }
+                else if (manualKey != KeyCode.None)
+                {
+                    gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = manualKey }, size);
+                    if (manualKey == KeyCode.Return)
+                        Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Targets));
+                    else
+                        Assert.That(hud.Presenter.FocusedId, Is.Not.EqualTo("attack"));
+                }
+                for (int tick = 0; tick < 100 && !session.CanRequestAiRepeat(first); tick++)
+                {
+                    session.Step();
+                }
+                Assert.That(session.CanRequestAiRepeat(first), Is.True);
+                manager.Update(0f);
+                if (manualChoice)
+                {
+                    string selection = hud.Presenter.FocusedId;
+                    gui.Paint(size);
+                    Assert.That(session.WaitingActor, Is.EqualTo(first));
+                    Assert.That(hud.Presenter.FocusedId, Is.EqualTo(selection));
+                    Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
+                    yield break;
+                }
+                Assert.That(session.Inputs.Single(i => i.Kind == Model.BattleInputKind.AiRepeat).Actor, Is.EqualTo(first));
+                Assert.That(session.WaitingActor, Is.Null);
+                for (int press = 0; press < 2; press++)
+                {
+                    Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                }
+                string second = NextController();
+                manager.Update(0f);
+                Assert.That(session.Inputs.Where(i => i.Kind == Model.BattleInputKind.AiRepeat).Select(i => i.Actor),
+                    Is.EqualTo(new[] { first, second }));
+                string third = NextController();
+                manager.Update(0f);
+                Assert.That(session.WaitingActor, Is.EqualTo(third));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GlobalAutomaticBattleAttacksWithOnlyItemPermissionAndNoItems()
         {
