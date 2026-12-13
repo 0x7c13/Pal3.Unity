@@ -625,7 +625,14 @@ namespace Pal3.Game.GameSystems.Special
                         return;
                     }
 #endif
-                    TryCraftForEntry(recipe, isSmeltingEntry, null, out _, out string nextFeedback);
+                    TryCraftForEntry(recipe, isSmeltingEntry, null, out bool succeeded, out string nextFeedback);
+#if PAL3
+                    if (isSmeltingEntry)
+                    {
+                        // The combined action starts smelting immediately. Play the operation cue once.
+                        Pal3.Instance.Execute(new PlaySfxCommand(succeeded ? "wa026" : "wa004", 1));
+                    }
+#endif
                     ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
                 };
 

@@ -249,7 +249,12 @@ namespace Pal3.Game.Tests
             last = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
             Capture(View(), "Save-slot-99");
             yield return Activate(last, "pad");
-            yield return Activate(ButtonFor("读取此存档"), "touch");
+            using (var sounds = new OperationFeedbackSoundProbe())
+            {
+                yield return Activate(ButtonFor("读取此存档"), "touch");
+                Assert.That(sounds.Names().Count(name => name == "wa030"), Is.EqualTo(1));
+            }
+
             yield return Wait(() => !saves.IsRestoring, "slot 99 restore");
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
@@ -1096,6 +1101,10 @@ namespace Pal3.Game.Tests
                 .Single(control => control.Label == "御剑飞行").GetComponent<Button>();
             Assert.That(flight.interactable, Is.False);
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.EqualTo(flight.gameObject));
+            using var sounds = new OperationFeedbackSoundProbe();
+            yield return ActivatePointer((RectTransform)flight.transform, "touch");
+            sounds.ExpectOnce("wa003");
+            Assert.That(flight.interactable, Is.False);
             menu.HideMenu();
         }
 #elif PAL3A
@@ -1436,6 +1445,7 @@ namespace Pal3.Game.Tests
             Assert.That(new[]
             {
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
+                nameof(MenuClickAudioNewStoryBindsAcrossReset),
                 nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
                 nameof(TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands),
@@ -1444,8 +1454,11 @@ namespace Pal3.Game.Tests
                 nameof(VideoReentrancyOldExitCannotRetireTheSecondMovieOrConsumeItsMusicSnapshot),
 #if PAL3
                 nameof(SceneCompletionMiniGameAudioReleasesLoopsAndPreservesNewMusicCommands),
+                nameof(PcmFiniteSoundReusesExpiredSilentSlotButKeepsPausedDspVoice),
                 nameof(EncampAudioFiveRealRecoveriesShareOneDecodeAndStealOnlyTheOldestOfFourSlots),
                 nameof(EncampAudioCanceledLoadsAndStaleLoopLeasesCannotRetireTheReplacementOwner),
+#elif PAL3A
+                nameof(PcmStopInvalidatesColdLoopAndAllowsImmediateWarmReplay),
 #endif
             }.Contains(TestContext.CurrentContext.Test.MethodName), Is.True,
                 "Native audio initialization is restricted to the named silent resource-binding tests.");

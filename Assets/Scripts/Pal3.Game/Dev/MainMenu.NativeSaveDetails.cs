@@ -199,9 +199,13 @@ namespace Pal3.Game.Dev
             _nativeView.SystemPageRequested = direction =>
                 {
                     if (direction > 0)
+                    {
+                        PlayNativeUiFeedbackSfx(NativeSfxPage);
                         ShowNativeSaveSlots(NativeSaveMode.Load);
+                    }
                     else if (!_isInInitView && _saveManager.CanUseNativeSaveShortcut())
                     {
+                        PlayNativeUiFeedbackSfx(NativeSfxPage);
                         _saveManager.NativeSaveShortcutEnabled = true;
                         ShowNativeSaveSlots(NativeSaveMode.Save);
                     }
@@ -217,19 +221,24 @@ namespace Pal3.Game.Dev
 #if PAL3
             _nativeView.Picture(SystemArt + "TopBar.tga", new Rect(40, 23, 584, 18));
             _nativeView.Picture(SystemArt + "BottomBar.tga", new Rect(40, 500, 583, 35));
-            NativeSavePushButton(
+            Button saveButton = NativeSavePushButton(
                 "存储进度",
                 new Rect(146, 5, 119, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Save),
+                SelectSaveMode(NativeSaveMode.Save),
                 SystemArt + "Save",
                 active: mode == NativeSaveMode.Save,
                 enabled: canSaveButton,
                 hoverArtPath: SystemArt + "Saveon.tga",
                 activeArtPath: SystemArt + "Save1.tga");
+            if (!_isInInitView && !canSaveButton)
+            {
+                BindNativeDisabledSound(saveButton);
+            }
+
             NativeSavePushButton(
                 "读取进度",
                 new Rect(398, 5, 119, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Load),
+                SelectSaveMode(NativeSaveMode.Load),
                 SystemArt + "Load",
                 active: mode == NativeSaveMode.Load,
                 enabled: true,
@@ -250,7 +259,7 @@ namespace Pal3.Game.Dev
             NativeSavePushButton(
                 "储存进度",
                 new Rect(62, 500, 116, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Save),
+                SelectSaveMode(NativeSaveMode.Save),
                 SystemArt + "save",
                 active: mode == NativeSaveMode.Save,
                 enabled: canSaveButton && !completion && !inherit,
@@ -260,13 +269,7 @@ namespace Pal3.Game.Dev
             Button inheritanceLoad = NativeSavePushButton(
                 "读取进度",
                 new Rect(258, 500, 116, 32),
-                () =>
-                {
-                    if (inherit)
-                        LoadSelectedInheritance();
-                    else
-                        ShowNativeSaveSlots(NativeSaveMode.Load);
-                },
+                inherit ? LoadSelectedInheritance : SelectSaveMode(NativeSaveMode.Load),
                 SystemArt + "load",
                 active: mode == NativeSaveMode.Load || inherit,
                 enabled: !completion && (!inherit || CanLoadSelectedInheritance()),
@@ -278,7 +281,7 @@ namespace Pal3.Game.Dev
             NativeSavePushButton(
                 "删除进度",
                 new Rect(454, 500, 116, 32),
-                () => ShowNativeSaveSlots(NativeSaveMode.Delete),
+                SelectSaveMode(NativeSaveMode.Delete),
                 SystemArt + "scjd",
                 active: mode == NativeSaveMode.Delete,
                 enabled: !completion && !inherit,
@@ -293,7 +296,9 @@ namespace Pal3.Game.Dev
 
             int[] slots = GetVisibleSaveSlots(mode, _nativeSaveGroup);
             ScrollRect list = _nativeView.Scroll("Save slots", listBounds, slots.Length * rowHeight);
-            ((NativeMenuScrollRect)list).RowStep = rowHeight;
+            var saveList = (NativeMenuScrollRect)list;
+            saveList.RowStep = rowHeight;
+            saveList.ArrowStepped = moved => PlayNativeUiFeedbackSfx(moved ? NativeSfxPage : NativeSfxError);
             var rows = new Button[slots.Length];
             var actions = new Action[slots.Length];
             for (int i = 0; i < rows.Length; i++)
@@ -337,29 +342,29 @@ namespace Pal3.Game.Dev
             Rect backBounds = showBack ? TakeFooterButton(76) : default;
             Rect settingsBounds = !_settingsSaveBrowser ? TakeFooterButton(76) : default;
             if (mode == NativeSaveMode.Load)
-                NativeButton("导入存档", TakeFooterButton(122), ShowOriginalSavePicker);
+                NativeButton("导入存档", TakeFooterButton(122), NativeClick(ShowOriginalSavePicker));
 
             if (!_settingsSaveBrowser)
-                NativeButton("设置", settingsBounds, () => ShowSettingsFromSavePage(returnToPage));
+                NativeButton("设置", settingsBounds, NativeClick(() => ShowSettingsFromSavePage(returnToPage)));
 
             if (showBack)
-                NativeButton("返回", backBounds, NativeSystemBack);
+                NativeButton("返回", backBounds, NativeClick(NativeSystemBack));
 #elif PAL3A
             if (!_isInInitView && !_settingsSaveBrowser)
-                NativeButton("设置", NativeSaveSettingsRect, () => ShowSettingsFromSavePage(returnToPage));
+                NativeButton("设置", NativeSaveSettingsRect, NativeClick(() => ShowSettingsFromSavePage(returnToPage)));
 
             if (mode == NativeSaveMode.Load)
             {
-                NativeButton("导入存档", new Rect(318, 24, 108, 28), ShowOriginalSavePicker);
+                NativeButton("导入存档", new Rect(318, 24, 108, 28), NativeClick(ShowOriginalSavePicker));
             }
 
             if (_isInInitView && (mode == NativeSaveMode.Load || inherit))
             {
-                NativeButton("导入通关档", new Rect(434, 24, 108, 28), ShowOriginalCompletionPicker);
+                NativeButton("导入通关档", new Rect(434, 24, 108, 28), NativeClick(ShowOriginalCompletionPicker));
             }
 
             if (inherit || completion || showBack)
-                NativeButton(inherit ? "不继承" : "返回", new Rect(_isInInitView ? 550 : 516, 24, 74, 28), back);
+                NativeButton(inherit ? "不继承" : "返回", new Rect(_isInInitView ? 550 : 516, 24, 74, 28), NativeClick(back));
 #endif
             if (_isInInitView)
                 CenterNativeSavePanel(firstPanelChild);
@@ -569,12 +574,14 @@ namespace Pal3.Game.Dev
 
         private void ChangeNativeSaveGroup(NativeSaveMode mode, int group)
         {
+            PlayNativeUiFeedbackSfx(NativeSfxPage);
             _nativeSaveGroup = Math.Clamp(group, 0, SaveGroupCount - 1);
             ShowNativeSaveSlots(mode);
         }
 
         private void ShowNativeSaveGroupPicker(NativeSaveMode mode)
         {
+            PlayNativeUiFeedbackSfx(NativeSfxPopup);
             Action back = () => ShowNativeSaveSlots(mode);
             NativeBegin(NativeMenuPage.Dialog, "选择存档分组", back, navigation: false);
             NativePanel(new Rect(90, 94, 620, 414));
@@ -592,7 +599,7 @@ namespace Pal3.Game.Dev
                 if (group == _nativeSaveGroup)
                     preferred = button;
             }
-            NativeButton("返回", new Rect(310, 440, 180, 40), back);
+            NativeButton("返回", new Rect(310, 440, 180, 40), NativeClick(back));
             NativeComplete(preferred);
         }
 
@@ -636,6 +643,7 @@ namespace Pal3.Game.Dev
                         }
                         else
                         {
+                            PlayNativeUiFeedbackSfx(NativeSfxPopup);
                             NativeConfirm(
                                 confirmSummary,
                                 "读取此存档",
@@ -652,6 +660,7 @@ namespace Pal3.Game.Dev
                         }
                         else if (revision.Occupied)
                         {
+                            PlayNativeUiFeedbackSfx(NativeSfxPopup);
                             NativeConfirm(
                                 confirmSummary,
                                 "覆盖存档",
@@ -672,6 +681,7 @@ namespace Pal3.Game.Dev
                         }
                         else
                         {
+                            PlayNativeUiFeedbackSfx(NativeSfxPopup);
                             NativeConfirm(
                                 confirmSummary,
                                 "删除存档",
@@ -1031,6 +1041,9 @@ namespace Pal3.Game.Dev
 
             return result;
         }
+
+        private Action SelectSaveMode(NativeSaveMode mode) =>
+            NativeClick(() => ShowNativeSaveSlots(mode), NativeSfxPage);
 
         private Button NativeSavePushButton(
             string label,

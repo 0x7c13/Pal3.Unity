@@ -55,7 +55,7 @@ namespace Pal3.Game.Audio
 
         private string _currentMusicClipName = string.Empty;
         private string _currentScriptMusic = string.Empty;
-        private readonly List<string> _playingSfxSourceNames = new();
+        private readonly Dictionary<string, CancellationTokenSource> _cameraSfx = new();
 
         // TODO: Maybe it is better to control movement sfx
         // by the player gameplay controller instead of AudioManager?
@@ -101,6 +101,7 @@ namespace Pal3.Game.Audio
         public void Dispose()
         {
             _sceneManager.OverworldBattleSuspensionChanged -= OnOverworldBattleSuspensionChanged;
+            ClearCameraSfx();
             _worldSfx.Clear();
 #if PAL3
             DisposeNative2DSounds();
@@ -262,7 +263,7 @@ namespace Pal3.Game.Audio
             }
 
             if (parent.NativeObject == _cameraEntity.NativeObject &&
-                !_playingSfxSourceNames.Contains(audioSourceName))
+                !_cameraSfx.ContainsKey(audioSourceName))
             {
                 yield break; // Means sfx is already stopped before it started due to the delay of the coroutine
             }
@@ -441,25 +442,43 @@ namespace Pal3.Game.Audio
             return _currentScriptMusic;
         }
 
+        // Same-name plays may overlap. A stop cancels every pending load and repeat
+        // for that source, even if a new play reuses the name in the same frame.
+        private CancellationToken GetCameraSfxToken(string name)
+        {
+            if (!_cameraSfx.TryGetValue(name, out CancellationTokenSource owner))
+            {
+                owner = new CancellationTokenSource();
+                _cameraSfx.Add(name, owner);
+            }
+
+            return owner.Token;
+        }
+
+        private void StopCameraSfx(string name)
+        {
+            if (_cameraSfx.Remove(name, out CancellationTokenSource owner))
+            {
+                owner.Cancel();
+                owner.Dispose();
+                Execute(new StopSfxPlayingAtGameEntityRequest(_cameraEntity, name, disposeSource: true));
+            }
+        }
+
+        private void ClearCameraSfx()
+        {
+            foreach (string name in _cameraSfx.Keys.ToArray())
+            {
+                StopCameraSfx(name);
+            }
+        }
+
         private void DestroyAllSfxAudioSource()
         {
 #if PAL3
             ClearNative2DSounds();
 #endif
-            // Destroy current playing sfx
-            foreach (IGameEntity audioSourceParent in _playingSfxSourceNames
-                         .Select(sfxName => _cameraEntity.FindChild(sfxName)))
-            {
-                if (audioSourceParent?.GetComponent<AudioSource>() is { } audioSource)
-                {
-                    _worldSfx.Unregister(audioSource);
-                    audioSource.Stop();
-                }
-
-                audioSourceParent?.Destroy();
-            }
-
-            _playingSfxSourceNames.Clear();
+            ClearCameraSfx();
             _worldSfx.Clear();
         }
 
@@ -479,45 +498,20 @@ namespace Pal3.Game.Audio
 #if PAL3
             RequestNative2DSound(command.SfxName, command.LoopCount);
 #elif PAL3A
-            string sfxName = command.SfxName.ToUpper();
-            int loopCount = command.LoopCount;
-
-            switch (loopCount)
+            string sfxName = command.SfxName.ToUpperInvariant();
+            if (command.LoopCount == -1)
             {
-                case 0: // start playing sfx indefinitely for the given sfxName
-                    _playingSfxSourceNames.Add(sfxName);
-                    Pal3.Instance.StartCoroutine(AttachSfxToGameEntityAndPlaySfxAsync(
-                        _cameraEntity,
-                        _resourceProvider.GetSfxFilePath(sfxName),
-                        sfxName, // use sfx name as audio source name
-                        loopCount: -1, // loop indefinitely
-                        _sfxVolume,
-                        interval: 0f,
-                        _sceneAudioCts.Token));
-                    break;
-                case -1: // stop playing sfx by sfxName
-                    _playingSfxSourceNames.Remove(sfxName);
-                    Execute(new StopSfxPlayingAtGameEntityRequest(
-                        _cameraEntity,
-                        sfxName,
-                        disposeSource: true));
-                    break;
-                default:
-                {
-                    _playingSfxSourceNames.Add(sfxName);
-                    string sfxFilePath = _resourceProvider.GetSfxFilePath(sfxName);
-                    CancellationToken cancellationToken = _sceneAudioCts.Token;
-                    Pal3.Instance.StartCoroutine(AttachSfxToGameEntityAndPlaySfxAsync(
-                        _cameraEntity,
-                        sfxFilePath,
-                        sfxName, // use sfx name as audio source name
-                        loopCount,
-                        _sfxVolume,
-                        interval: 0f,
-                        cancellationToken));
-                    break;
-                }
+                StopCameraSfx(sfxName);
+                return;
             }
+
+            Pal3.Instance.StartCoroutine(AttachSfxToGameEntityAndPlaySfxAsync(
+                _cameraEntity,
+                _resourceProvider.GetSfxFilePath(sfxName),
+                sfxName,
+                loopCount: command.LoopCount == 0 ? -1 : command.LoopCount,
+                _sfxVolume,
+                cancellationToken: GetCameraSfxToken(sfxName)));
 #endif
         }
 
@@ -565,6 +559,12 @@ namespace Pal3.Game.Audio
             if (command.DisposeSource)
             {
                 _worldSfx.Unregister(audioSource);
+                if (command.Parent.NativeObject == _cameraEntity.NativeObject)
+                {
+                    // Destroy is deferred. A same-frame replay must find a fresh source.
+                    audioSourceParent.Name = string.Empty;
+                }
+
                 audioSourceParent.Destroy();
             }
             else

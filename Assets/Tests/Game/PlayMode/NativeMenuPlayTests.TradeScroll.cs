@@ -40,7 +40,7 @@ namespace Pal3.Game.Tests
                         Name = item.Name,
                         Type = item.Type,
                         UnitPrice = Math.Max(1, (int)item.Price),
-                        Owned = 5,
+                        Owned = 0,
                         MaxQuantity = 99
                     }).ToArray();
                 Assert.That(allOffers.Length, Is.EqualTo(40));
@@ -174,6 +174,19 @@ namespace Pal3.Game.Tests
                 Capture(View(), "feedback099-quantity-maximum");
                 yield return Activate(ButtonFor("减少 1"), "touch");
                 Assert.That(quantity, Is.EqualTo(98));
+                using (var sounds = new OperationFeedbackSoundProbe())
+                {
+                    Button arrow = ButtonFor("增加 1");
+                    yield return Activate(arrow, "mouse");
+                    sounds.ExpectOnce("wa004");
+                    Assert.That(arrow.interactable, Is.False);
+                    yield return ActivatePointer((RectTransform)arrow.transform, "touch");
+                    sounds.ExpectOnce("wa004");
+                    Assert.That(quantity, Is.EqualTo(99));
+                    yield return Activate(ButtonFor("减少 1"), "touch");
+                    sounds.ExpectOnce("wa005");
+                    Assert.That(quantity, Is.EqualTo(98));
+                }
                 AssertQuantityArrows(true, true);
                 AssertOffset(middle);
                 Assert.That(View().Content.Find("Line total").GetComponent<TMPro.TextMeshProUGUI>().text,
@@ -280,9 +293,16 @@ namespace Pal3.Game.Tests
                 quantity = 2;
                 Render();
                 yield return null;
-                yield return Activate(ButtonFor("减少 1"), "pad");
+                using (var sounds = new OperationFeedbackSoundProbe())
+                {
+                    Button arrow = ButtonFor("减少 1");
+                    yield return Activate(arrow, "pad");
+                    sounds.ExpectOnce("wa005");
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(QuantityButton().gameObject));
+                    yield return ActivatePointer((RectTransform)arrow.transform, "mouse");
+                    sounds.ExpectOnce("wa004");
+                }
                 Assert.That(quantity, Is.EqualTo(1));
-                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(QuantityButton().gameObject));
                 Assert.That(commits, Is.EqualTo(2));
             }
             finally

@@ -534,7 +534,10 @@ namespace Pal3.Game.Dev
             if (!CheckLoadLocation())
                 return;
             if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
+            {
+                PlayNativeUiFeedbackSfx(NativeSfxLoad);
                 return;
+            }
 
             if (slotChanged)
                 SetupLoadMenuButtons();
@@ -545,9 +548,18 @@ namespace Pal3.Game.Dev
 
         public void Execute(ToggleMainMenuRequest command)
         {
-            if (command.ActorId is { } actor && _gameStateManager.GetCurrentState() == GameState.Gameplay)
-                _nativeActor = actor;
+            // Only the field portrait supplies an actor. Generic menu opens stay silent.
+            bool fromPortrait = !IsOpen && command.ActorId.HasValue && _gameStateManager.GetCurrentState() == GameState.Gameplay;
+            if (fromPortrait)
+            {
+                _nativeActor = command.ActorId.Value;
+            }
+
             ToggleMainMenu();
+            if (fromPortrait && IsOpen)
+            {
+                PlayNativeUiFeedbackSfx(NativeSfxOk);
+            }
         }
 
         public void Execute(GameSwitchToMainMenuCommand command)

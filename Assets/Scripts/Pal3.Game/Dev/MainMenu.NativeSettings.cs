@@ -173,7 +173,7 @@ namespace Pal3.Game.Dev
 
         private Button SettingsButton(string label, Rect bounds, Action action, bool selected = false, bool enabled = true)
         {
-            Button button = NativeButton(label, bounds, action, enabled: enabled);
+            Button button = NativeButton(label, bounds, NativeClick(action), enabled: enabled);
             NativeMenuSkin.ApplyButton(button, _nativeView.Art);
             ColorBlock colors = button.colors;
             if (selected)

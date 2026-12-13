@@ -10,6 +10,7 @@ namespace Pal3.Game.GameSystems.Special
     using System.Collections.Generic;
     using System.Linq;
     using Battle;
+    using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Dev;
@@ -29,6 +30,7 @@ namespace Pal3.Game.GameSystems.Special
             Sword sword = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture().MagicSword;
             string skill = _skills.TryGetValue(sword.SkillId, out var info) ? info.Name : "无";
             MainMenu menu = _menu();
+            var worldMap = ServiceLocator.Instance.Get<WorldMap.WorldMapManager>();
             menu.NativeRenderSwordOverview(new MainMenu.NativeSwordOverviewModel
             {
                 AttackBonus = sword.AttackBonus,
@@ -40,7 +42,8 @@ namespace Pal3.Game.GameSystems.Special
                 FacesKnown = _state.SwordFacesKnown,
                 PurifiedFaces = _state.PurifiedFaces,
                 SwordSkillEnabled = _state.SwordSkillEnabled,
-                CanOpenFlight = ServiceLocator.Instance.Get<WorldMap.WorldMapManager>().CanTravelFromCurrentScene(notify: false),
+                CanOpenFlight = worldMap.CanTravelFromCurrentScene(out bool restrictedByScene, notify: false),
+                FlightRestrictedByScene = restrictedByScene,
                 SelectFace = face =>
                 {
                     if (_state.SwordFacesKnown && HasSword && (_state.PurifiedFaces & (1 << face)) == 0)
@@ -125,9 +128,15 @@ namespace Pal3.Game.GameSystems.Special
                 Confirm = () =>
                 {
                     if (TryPurify(face, offerings))
+                    {
+                        Pal3.Instance.Execute(new PlaySfxCommand("wa027", 1));
                         back();
+                    }
                     else
+                    {
+                        Pal3.Instance.Execute(new PlaySfxCommand("wa004", 1));
                         Offer(face, offerings, "未能净化：请核对龙精石、祭品和魔剑装备状态。", back);
+                    }
                 },
                 Back = back,
             });

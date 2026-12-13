@@ -7,7 +7,6 @@ namespace Pal3.Game.Audio
 {
     using System;
     using System.Threading;
-    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Data;
@@ -30,17 +29,9 @@ namespace Pal3.Game.Audio
             return new AudioLease(() => CancelNative2DSoundRequest(request));
 #elif PAL3A
             string source = "MiniGameSound_" + Guid.NewGuid().ToString("N");
-            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_sceneAudioCts.Token);
-            _playingSfxSourceNames.Add(source);
             Pal3.Instance.StartCoroutine(AttachSfxToGameEntityAndPlaySfxAsync(_cameraEntity,
-                _resourceProvider.GetSfxFilePath(name), source, -1, _sfxVolume, cancellationToken: cancellation.Token));
-            return new AudioLease(() =>
-            {
-                cancellation.Cancel();
-                cancellation.Dispose();
-                _playingSfxSourceNames.Remove(source);
-                Execute(new StopSfxPlayingAtGameEntityRequest(_cameraEntity, source, disposeSource: true));
-            });
+                _resourceProvider.GetSfxFilePath(name), source, -1, _sfxVolume, cancellationToken: GetCameraSfxToken(source)));
+            return new AudioLease(() => StopCameraSfx(source));
 #endif
         }
 

@@ -140,14 +140,12 @@ namespace Pal3.Game.GameSystems.Trading
 #if PAL3
                     bool usesCart = purchase && shop.AllowsBargaining && shop.SellsEquipment(id);
                     int cartQty = usesCart ? order.GetValueOrDefault(id) : 0;
-                    int maximum = usesCart
-                        ? _inventory.GetShopPurchaseCapacity(id)
-                        : ComputeSingleMax(id, purchase, unitPrice, money, owned);
 #elif PAL3A
                     bool usesCart = false;
                     int cartQty = 0;
-                    int maximum = ComputeSingleMax(id, purchase, unitPrice, money, owned);
 #endif
+                    int capacity = purchase ? _inventory.GetShopPurchaseCapacity(id) : owned;
+                    int maximum = usesCart ? capacity : ComputeSingleMax(purchase, unitPrice, money, capacity);
                     offers.Add(new MainMenu.NativeTradeOffer
                     {
                         ItemId = id,
@@ -156,6 +154,7 @@ namespace Pal3.Game.GameSystems.Trading
                         UnitPrice = unitPrice,
                         Owned = owned,
                         MaxQuantity = maximum,
+                        LimitedByMoney = maximum < capacity,
                         CartQuantity = cartQty,
                         UsesCart = usesCart,
                     });
@@ -239,7 +238,8 @@ namespace Pal3.Game.GameSystems.Trading
                         }
 
                         int currentMoney = _inventory.GetTotalMoney();
-                        int maxAllowed = ComputeSingleMax(id, purchase, unitPrice.Value, currentMoney, _inventory.GetQuantity(id));
+                        int capacity = purchase ? _inventory.GetShopPurchaseCapacity(id) : _inventory.GetQuantity(id);
+                        int maxAllowed = ComputeSingleMax(purchase, unitPrice.Value, currentMoney, capacity);
                         int clampedQty = Math.Clamp(qty, 1, Math.Max(1, maxAllowed));
                         if (maxAllowed <= 0 || !_inventory.TryTrade(id, clampedQty, unitPrice.Value, purchase))
                         {
@@ -270,11 +270,9 @@ namespace Pal3.Game.GameSystems.Trading
                 });
             }
 
-            int ComputeSingleMax(int id, bool purchase, int price, int money, int owned)
+            int ComputeSingleMax(bool purchase, int price, int money, int capacity)
             {
-                int maximum = purchase
-                    ? Math.Min(money / price, _inventory.GetShopPurchaseCapacity(id))
-                    : owned;
+                int maximum = purchase ? Math.Min(money / price, capacity) : capacity;
                 if (!purchase && price > 0)
                     maximum = Math.Min(maximum, (int.MaxValue - money) / price);
                 return Math.Max(0, maximum);
@@ -346,7 +344,11 @@ namespace Pal3.Game.GameSystems.Trading
                             return;
                         }
 
-                        BuyOrder(Subtotal(), shop.Get("NormalAcptTalk"), category, selectedId, quantity, fallbackIndex);
+                        // Discount buttons already play their own click, even when the offer is refused.
+                        if (BuyOrder(Subtotal(), shop.Get("NormalAcptTalk"), category, selectedId, quantity, fallbackIndex))
+                        {
+                            DispatchTradeSuccessSfx();
+                        }
                     },
                     MakeOffer = fold => MakeOffer(category, selectedId, quantity, fold, fallbackIndex),
                     ClearCart = () =>
@@ -411,17 +413,17 @@ namespace Pal3.Game.GameSystems.Trading
 
             string Response(int fold, string key) => shop.GetDiscountField(fold, key + UnityEngine.Random.Range(1, 3));
 
-            void BuyOrder(long amount, string response, int category, int selectedId, int quantity, int fallbackIndex = 0)
+            bool BuyOrder(long amount, string response, int category, int selectedId, int quantity, int fallbackIndex = 0)
             {
                 if (!_inventory.TryBuyShopOrder(order, amount))
                 {
                     Checkout(category, selectedId, quantity, "交易未完成，请核对钱款和数量", fallbackIndex);
-                    return;
+                    return false;
                 }
 
-                DispatchTradeSuccessSfx();
                 ClearOrder();
                 ShowResult($"已支付 {amount} 文", response);
+                return true;
             }
 
             void ShowResult(string result, string response) =>

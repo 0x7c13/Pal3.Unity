@@ -79,6 +79,7 @@ namespace Pal3.Game.Dev
             internal int PurifiedFaces;
             internal bool SwordSkillEnabled;
             internal bool CanOpenFlight;
+            internal bool FlightRestrictedByScene;
             internal Action<int> SelectFace;
             internal Action ShowLegacyNotice;
             internal Action OpenFlight;
@@ -150,7 +151,7 @@ namespace Pal3.Game.Dev
                 items.Add(("交谈", talkAction, true));
             items.Add(("离开", leaveAction, true));
 
-            Button preferred = RenderScrollFlagColumn(new Vector2(88, 118), items);
+            Button preferred = RenderScrollFlagColumn(new Vector2(88, 118), items, bindDefaultSound: true);
 
             Rect card = new(266, 118, 452, 294);
             NativePanel(card);
@@ -211,7 +212,7 @@ namespace Pal3.Game.Dev
                     bool active = i == model.FilterIndex;
                     Button filterBtn = NativeArtLabelButton(model.Filters[i],
                         new Rect(tabX + i * (tabW + tabGap), 10, tabW, 28),
-                        () => model.SelectFilter(idx),
+                        NativeClick(() => model.SelectFilter(idx)),
                         active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 15);
                     if (active)
                         activeFilterBtn = filterBtn;
@@ -420,7 +421,7 @@ namespace Pal3.Game.Dev
                 NativeCraftingEntry entry = model.Entries[i];
                 bool isSelected = idx == selIndex;
                 Rect row = new(0, 2 + i * rowStep, rowWidth, rowH);
-                Button btn = NativeButton(entry.ProductName, row, () => model.SelectEntry(idx),
+                Button btn = NativeButton(entry.ProductName, row, NativeClick(() => model.SelectEntry(idx), NativeSfxSelect),
                     rowArt, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
                 if (isSelected)
@@ -463,13 +464,13 @@ namespace Pal3.Game.Dev
             {
                 if (model.Talk != null)
                 {
-                    NativeArtLabelButton("交谈", new Rect(330, 554, 104, 32), model.Talk, NativeRawBtnPrefix, NativeInk, 16);
+                    NativeArtLabelButton("交谈", new Rect(330, 554, 104, 32), NativeClick(model.Talk), NativeRawBtnPrefix, NativeInk, 16);
                 }
 
                 if (model.Back != null)
                 {
                     NativeArtLabelButton("返回", new Rect(model.Talk != null ? 446 : 330, 554, 104, 32),
-                        model.Back, NativeRawBtnPrefix, NativeInk, 16);
+                        NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
                     NativeServiceExitButton(model.Back);
                 }
             }
@@ -604,13 +605,13 @@ namespace Pal3.Game.Dev
             if (!model.FacesKnown && model.ShowLegacyNotice != null)
             {
                 preferred = NativeArtLabelButton("净化记录说明", new Rect(44, 384, 217, 34),
-                    model.ShowLegacyNotice, NativeRawBtnPrefix, NativeInk, 16);
+                    NativeClick(model.ShowLegacyNotice), NativeRawBtnPrefix, NativeInk, 16);
             }
 
             if (model.OpenCrafting != null)
             {
                 NativeArtLabelButton("药品合成", new Rect(44, 430, 144, 34),
-                    model.OpenCrafting, NativeRawBtnPrefix, NativeInk, 16);
+                    NativeClick(model.OpenCrafting), NativeRawBtnPrefix, NativeInk, 16);
             }
 
             // Center sword frame (268, 4, 255, 533) with dedicated Sword.pol 3D model.
@@ -632,9 +633,15 @@ namespace Pal3.Game.Dev
             if (model.SwordSkillEnabled && model.OpenFlight != null)
             {
                 Button flightBtn = NativeButton("御剑飞行", new Rect(532, 26, 113, 72),
-                    model.OpenFlight, @"ui\GameMainUI\Sword\yjfx", enabled: model.CanOpenFlight);
+                    NativeClick(model.OpenFlight), @"ui\GameMainUI\Sword\yjfx", enabled: model.CanOpenFlight);
                 if (model.CanOpenFlight)
+                {
                     preferred ??= flightBtn;
+                }
+                else if (model.FlightRestrictedByScene)
+                {
+                    BindNativeDisabledSound(flightBtn, NativeSfxPopup);
+                }
             }
 
             // Longjingshi medallion (664, 24, 122, 118) with live actual inventory count.
@@ -647,6 +654,7 @@ namespace Pal3.Game.Dev
 
             // Right Five-Element Yin/Yang purification column (684, 156, 109, 386).
             _nativeView.Picture(@"ui\GameMainUI\Sword\wulingControl.tga", new Rect(684, 156, 109, 386));
+            string faceSound = model.LongjingshiCount > 0 ? NativeSfxOk : NativeSfxPopup;
             int[] rowYs = { 170, 243, 317, 391, 466 };
             for (int e = 0; e < 5; e++)
             {
@@ -673,10 +681,16 @@ namespace Pal3.Game.Dev
                     bool canPurify = model.FacesKnown && model.HasSword;
                     int face = yinFace;
                     Button btn = NativeButton($"{elemNames[e]} · 阴面", yinRect,
-                        () => model.SelectFace(face),
+                        NativeClick(() => model.SelectFace(face), faceSound),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_lunar", enabled: canPurify);
                     if (canPurify)
+                    {
                         preferred ??= btn;
+                    }
+                    else if (!model.HasSword)
+                    {
+                        BindNativeDisabledSound(btn);
+                    }
                 }
 
                 // Yang (Positive) face button on right.
@@ -690,10 +704,16 @@ namespace Pal3.Game.Dev
                     bool canPurify = model.FacesKnown && model.HasSword;
                     int face = yangFace;
                     Button btn = NativeButton($"{elemNames[e]} · 阳面", yangRect,
-                        () => model.SelectFace(face),
+                        NativeClick(() => model.SelectFace(face), faceSound),
                         $@"ui\GameMainUI\Sword\WuLingBtn\{elemKeys[e]}_Positive", enabled: canPurify);
                     if (canPurify)
+                    {
                         preferred ??= btn;
+                    }
+                    else if (!model.HasSword)
+                    {
+                        BindNativeDisabledSound(btn);
+                    }
                 }
             }
 
@@ -713,7 +733,7 @@ namespace Pal3.Game.Dev
             }
 
             bool showToolbar = ShouldShowServiceToolbar(model.Back);
-            NativeBegin(NativeMenuPage.Sword, $"{model.ElementName} · {model.SideName}", model.Back, navigation: showToolbar);
+            NativeBegin(NativeMenuPage.Sword, $"{model.ElementName} · {model.SideName}", model.Back, navigation: showToolbar, toolbarSubpage: true);
 
             _nativeView.Picture(@"ui\GameMainUI\Sword\PurgeTitle.tga", new Rect(36, 8, 320, 48));
             _nativeView.Text("Purge subtitle", $"{model.ElementName} · {model.SideName} 净化",
@@ -780,6 +800,7 @@ namespace Pal3.Game.Dev
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
+                        PlayNativeUiFeedbackSfx(NativeSfxSelect);
                         model.RemoveOne(id);
                     }, canSub ? NativeAddBtnPrefix : NativeAddBtnDisabled,
                     enabled: canSub, parent: scroll.content);
@@ -787,6 +808,7 @@ namespace Pal3.Game.Dev
                     () =>
                     {
                         _nativeSwordPurifyFocusedItemId = id;
+                        PlayNativeUiFeedbackSfx(NativeSfxSelect);
                         model.AddOne(id);
                     }, canAdd ? NativeSubBtnPrefix : NativeSubBtnDisabled,
                     enabled: canAdd, parent: scroll.content);
@@ -854,6 +876,7 @@ namespace Pal3.Game.Dev
                 () =>
                 {
                     _nativeSwordPurifyFocusedItemId = 0;
+                    PlayNativeUiFeedbackSfx(NativeSfxOk);
                     model.ClearAll?.Invoke();
                 }, model.AncientTotal > 0 ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                 model.AncientTotal > 0 ? NativeInk : NativeInkMuted, 16, enabled: model.AncientTotal > 0);
@@ -862,6 +885,7 @@ namespace Pal3.Game.Dev
                 () =>
                 {
                     _nativeSwordPurifyFocusedItemId = 0;
+                    PlayNativeUiFeedbackSfx(NativeSfxOk);
                     model.Back?.Invoke();
                 }, NativeRawBtnPrefix, NativeInk, 16);
 
@@ -926,7 +950,7 @@ namespace Pal3.Game.Dev
                         : jbFolder + races[i].Art;
                 int raceCount = model.RaceCounts != null && i < model.RaceCounts.Length ? model.RaceCounts[i] : 0;
                 Button tabBtn = NativeButton($"{races[i].Label}（{raceCount}）",
-                    new Rect(bx, by, 79, 24), () => model.SelectRace(idx), art);
+                    new Rect(bx, by, 79, 24), NativeClick(() => model.SelectRace(idx), NativeSfxPage), art);
                 if (active)
                     preferred = tabBtn;
             }
@@ -995,12 +1019,20 @@ namespace Pal3.Game.Dev
             // Original left / right page turn arrows.
             bool canPrev = currentIdx > 0;
             bool canNext = currentIdx >= 0 && currentIdx + 1 < total;
-            NativeButton("上一页", new Rect(64, 372, 22, 38),
-                () => model.SelectEntry(currentIdx - 1),
+            Button previousPage = NativeButton("上一页", new Rect(64, 372, 22, 38),
+                NativeClick(() => model.SelectEntry(currentIdx - 1), NativeSfxPage),
                 canPrev ? jbFolder + "Pgup" : jbFolder + "UnUp.tga", enabled: canPrev);
-            NativeButton("下一页", new Rect(694, 372, 22, 38),
-                () => model.SelectEntry(currentIdx + 1),
+            Button nextPage = NativeButton("下一页", new Rect(694, 372, 22, 38),
+                NativeClick(() => model.SelectEntry(currentIdx + 1), NativeSfxPage),
                 canNext ? jbFolder + "Pgdw" : jbFolder + "UnDw.tga", enabled: canNext);
+            if (!canPrev)
+            {
+                BindNativeDisabledSound(previousPage);
+            }
+            if (!canNext)
+            {
+                BindNativeDisabledSound(nextPage);
+            }
 
             if (!showToolbar && model.Back != null)
                 NativeServiceExitButton(model.Back);
@@ -1084,7 +1116,7 @@ namespace Pal3.Game.Dev
                 string prefix = active ? @"ui\gamemainui\rwts\rw1.tga" : @"ui\gamemainui\rwts\rw";
                 Button btn = NativeButton(tasks[i].Title,
                     new Rect(0f, 2f + i * rowStep, rowWidth, rowHeight),
-                    () => selectTask(idx), prefix, parent: listScroll.content);
+                    NativeClick(() => selectTask(idx), NativeSfxSelect), prefix, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
                 TextMeshProUGUI rowLabel = _nativeView.Text("Label", tasks[i].Title,
                     new Rect(rowLabelLeft, 2f, rowWidth - rowLabelLeft - rowLabelRight, rowHeight - 4f),
@@ -1104,13 +1136,13 @@ namespace Pal3.Game.Dev
                 if (openCrafting != null)
                 {
                     shortcutFallback = NativeArtLabelButton("合成制作", new Rect(448, 492, 118, 32),
-                        openCrafting, NativeRawBtnPrefix, NativeInk, 16);
+                        NativeClick(openCrafting), NativeRawBtnPrefix, NativeInk, 16);
                 }
 
                 if (openCatalogue != null)
                 {
                     Button catBtn = NativeArtLabelButton("降妖谱", new Rect(576, 492, 118, 32),
-                        openCatalogue, NativeRawBtnPrefix, NativeInk, 16);
+                        NativeClick(openCatalogue), NativeRawBtnPrefix, NativeInk, 16);
                     shortcutFallback ??= catBtn;
                 }
             }

@@ -28,6 +28,54 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PcmStopInvalidatesColdLoopAndAllowsImmediateWarmReplay()
+        {
+            yield return BootAndEnter();
+            const string name = "WD523";
+            var audio = Get<AudioManager>();
+            var resources = Get<GameResourceProvider>();
+            var cache = (IDictionary)Field(resources, "_audioClipCache");
+            string key = resources.GetSfxFilePath(name).ToLower();
+            var previous = (AudioClip)cache[key];
+            cache.Remove(key);
+            try
+            {
+                // This stereo clip needs five reads, so neither cold loop can bind this frame.
+                audio.Execute(new PlaySfxCommand(name, 0));
+                audio.Execute(new PlaySfxCommand(name, 0));
+                var owners = (IDictionary)Field(audio, "_cameraSfx");
+                var pending = ((System.Threading.CancellationTokenSource)owners[name]).Token;
+                audio.Execute(new PlaySfxCommand("wd523", -1));
+                audio.Execute(new PlaySfxCommand(name, 1));
+                Assert.That(pending.IsCancellationRequested, Is.True);
+                yield return Wait(() => FindActive2DLoopAudioSource(audio, name) != null, "cold one-shot binds");
+                AudioSource oneShot = FindActive2DLoopAudioSource(audio, name);
+                Assert.That(oneShot.loop, Is.False);
+                Assert.That(oneShot.clip, Is.Null);
+
+                audio.Execute(new PlaySfxCommand(name, -1));
+                audio.Execute(new PlaySfxCommand(name, 0));
+                yield return null;
+                yield return Wait(() => FindActive2DLoopAudioSource(audio, name) != null, "warm replay survives deferred destruction");
+                AudioSource loop = FindActive2DLoopAudioSource(audio, name);
+                Assert.That(loop, Is.Not.SameAs(oneShot));
+                Assert.That(loop.loop, Is.True);
+                Assert.That(loop.clip, Is.SameAs(cache[key]));
+            }
+            finally
+            {
+                audio.Execute(new PlaySfxCommand(name, -1));
+                if (previous != null)
+                {
+                    Object.Destroy((AudioClip)cache[key]);
+                    cache[key] = previous;
+                }
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator WorldEffectsAndPortalFreezeClockRenderersAndSoundsWhileSuspendedWithoutPausingStandaloneOrManual()
         {

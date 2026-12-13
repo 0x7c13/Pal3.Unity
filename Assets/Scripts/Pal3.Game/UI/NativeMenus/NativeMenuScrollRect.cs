@@ -5,6 +5,7 @@
 
 namespace Pal3.Game.UI.NativeMenus
 {
+    using System;
     using UnityEngine;
     using UnityEngine.UI;
 
@@ -12,6 +13,11 @@ namespace Pal3.Game.UI.NativeMenus
     internal sealed class NativeMenuScrollRect : ScrollRect
     {
         internal float RowStep
+        {
+            get; set;
+        }
+
+        internal Action<bool> ArrowStepped
         {
             get; set;
         }

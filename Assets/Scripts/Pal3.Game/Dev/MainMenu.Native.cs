@@ -41,7 +41,7 @@ namespace Pal3.Game.Dev
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true,
-            bool darkBackdrop = true, bool preserveTradeScroll = false, bool opaqueBackdrop = false)
+            bool darkBackdrop = true, bool preserveTradeScroll = false, bool opaqueBackdrop = false, bool toolbarSubpage = false)
         {
             CancelNativeMedicinePresentation();
             if (!preserveTradeScroll)
@@ -83,7 +83,7 @@ namespace Pal3.Game.Dev
             _nativeView.TabRequested = null;
             _nativeView.ActorRequested = null;
             if (navigation)
-                NativeToolbar(page);
+                NativeToolbar(page, toolbarSubpage);
             return _nativeView;
         }
 
@@ -149,6 +149,21 @@ namespace Pal3.Game.Dev
             bool enabled = true, Transform parent = null)
         {
             return _nativeView.Button(label, bounds, action, artPrefix, enabled, parent);
+        }
+
+        // Bind feedback to accepted input, so rebuilding a page or restoring focus stays silent.
+        private static Action NativeClick(Action action, string sound = NativeSfxOk)
+        {
+            if (action == null)
+            {
+                return null;
+            }
+
+            return () =>
+            {
+                PlayNativeUiFeedbackSfx(sound);
+                action();
+            };
         }
 
         private void NativePanel(Rect bounds)
@@ -298,7 +313,7 @@ namespace Pal3.Game.Dev
             ResizeNativeDescription(text, scroll);
         }
 
-        private void NativeToolbar(NativeMenuPage selected)
+        private void NativeToolbar(NativeMenuPage selected, bool subpage)
         {
             const string folder = @"ui\gamemainui\communal\stpctl\";
 #if PAL3
@@ -335,6 +350,8 @@ namespace Pal3.Game.Dev
 #endif
                 _ => selected,
             };
+            // A highlighted tab still navigates back from a child page, e.g. crafting or sword details.
+            bool atTabRoot = !subpage && (selected == owningTab || selected is NativeMenuPage.Save or NativeMenuPage.Load);
             for (int i = 0; i < tabs.Count; i++)
             {
                 var tab = tabs[i];
@@ -347,12 +364,19 @@ namespace Pal3.Game.Dev
                 string art = current ? folder + "Un" + tab.Art + ".tga" : folder + tab.Art;
                 if (!tab.Enabled && _nativeView.Art.Contains(folder + "No" + tab.Art + ".tga"))
                     art = folder + "No" + tab.Art + ".tga";
-                NativeButton(tab.Label, rect, () => NativeNavigate(tab.Page), art, tab.Enabled);
+                Action click = current && atTabRoot
+                    ? () => PlayNativeUiFeedbackSfx(NativeSfxError)
+                    : () => NativeNavigate(tab.Page);
+                Button button = NativeButton(tab.Label, rect, click, art, tab.Enabled);
+                if (!tab.Enabled)
+                {
+                    BindNativeDisabledSound(button);
+                }
             }
 #if PAL3
-            NativeButton("返回游戏", new Rect(762, 549, 38, 48), CloseNativeMenu, folder + "Exit");
+            NativeButton("返回游戏", new Rect(762, 549, 38, 48), NativeClick(CloseNativeMenu), folder + "Exit");
 #elif PAL3A
-            NativeButton("返回游戏", new Rect(736, 536, 64, 64), CloseNativeMenu, folder + "Exit");
+            NativeButton("返回游戏", new Rect(736, 536, 64, 64), NativeClick(CloseNativeMenu), folder + "Exit");
 #endif
             _nativeView.TabRequested = delta =>
             {
@@ -362,8 +386,21 @@ namespace Pal3.Game.Dev
             };
         }
 
+        private void BindNativeDisabledSound(Button button, string sound = NativeSfxError)
+        {
+            // Original UIButton and UIPushButton report disabled clicks. Locked replay cards use UIButtonEXA and stay silent.
+            button.gameObject.AddComponent<NativeDisabledButtonClick>().Clicked = () =>
+            {
+                if (_nativeView.IsParentInteractive() && button.transform.IsChildOf(_nativeView.Content))
+                {
+                    PlayNativeUiFeedbackSfx(sound);
+                }
+            };
+        }
+
         private void NativeNavigate(NativeMenuPage page)
         {
+            PlayNativeUiFeedbackSfx(NativeSfxOk);
             var team = _teamManager.GetActorsInMenuOrder();
             PlayerActorId actor = team.FirstOrDefault(candidate => (int)candidate == _nativeActor);
             if (!team.Contains(actor) && team.Count > 0)

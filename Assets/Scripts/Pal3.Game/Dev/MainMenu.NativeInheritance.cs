@@ -305,7 +305,10 @@ namespace Pal3.Game.Dev
         private void LoadSelectedInheritance()
         {
             if (CanLoadSelectedInheritance())
+            {
+                PlayNativeUiFeedbackSfx(NativeSfxPage);
                 ConfirmInheritedSlot(_inheritanceCard);
+            }
         }
 
         private bool CanLoadSelectedInheritance()

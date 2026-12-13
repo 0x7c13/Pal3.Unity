@@ -322,6 +322,7 @@ namespace Pal3.Game.GameSystems.Special
                         UnitPrice = price,
                         Owned = owned,
                         MaxQuantity = Math.Max(0, maxQty),
+                        LimitedByMoney = maxQty < owned,
                         UsesCart = false,
                     });
                 }

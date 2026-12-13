@@ -433,7 +433,11 @@ namespace Pal3.Game.Tests
 
                 // Portable menu entry must expose only learned medicine, never NPC smelting.
                 menu.ShowMenu();
-                Call(menu, "ShowNativeSpecial", NativeMenuPage.Crafting);
+                using var sounds = new OperationFeedbackSoundProbe();
+                ButtonFor("物品").onClick.Invoke();
+                sounds.ExpectOnce("wa001");
+                ButtonFor("合成制作").onClick.Invoke();
+                sounds.ExpectOnce("wa001");
                 yield return null;
 
                 string[] portableLabels = View().Content.GetComponentsInChildren<NativeMenuControl>()
@@ -450,6 +454,9 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(2));
                 Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(2));
                 Assert.That(inventory.GetQuantity(smelting.Product), Is.Zero);
+                ButtonFor("物品").onClick.Invoke();
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("物品"));
                 menu.HideMenu();
                 yield return null;
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
@@ -473,8 +480,16 @@ namespace Pal3.Game.Tests
 
                 ButtonFor("可冶炼").onClick.Invoke();
                 yield return null;
+                sounds.Commands.Clear();
                 ButtonFor("开始冶炼").onClick.Invoke();
+                sounds.ExpectOnce("wa026");
                 yield return null;
+
+                // The preview can go stale between displaying the recipe and committing it.
+                Assert.That(inventory.TryTake(oreId, 1), Is.True);
+                ButtonFor("开始冶炼").onClick.Invoke();
+                sounds.ExpectOnce("wa004");
+                Assert.That(inventory.TryAdd(oreId, 1), Is.True);
 
                 Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(1));
                 Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(1));

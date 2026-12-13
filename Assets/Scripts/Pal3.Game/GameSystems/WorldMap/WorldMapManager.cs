@@ -120,18 +120,27 @@ namespace Pal3.Game.GameSystems.WorldMap
             return player == null || (player.IsPlayerInputEnabled() && player.IsPlayerActorControlEnabled());
         }
 
-        internal bool CanTravelFromCurrentScene(bool notify = true)
+        internal bool CanTravelFromCurrentScene(bool notify = true) => CanTravelFromCurrentScene(out _, notify);
+
+        internal bool CanTravelFromCurrentScene(out bool restrictedByScene, bool notify)
         {
             var scene = _sceneManager.GetCurrentScene();
-            if (scene == null || !HasPlayerMapControl())
+            restrictedByScene = false;
+            if (scene == null)
                 return false;
+
             var info = scene.GetSceneInfo();
-            if (_gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
+            restrictedByScene = info.SceneType == SceneType.Maze;
+#if PAL3
+            bool inGhostCity = info.IsCity("Q14");
+            restrictedByScene |= inGhostCity;
+#endif
+            if (!HasPlayerMapControl() || _gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
                 return false;
 #if PAL3
             if (!ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().SwordSkillEnabled)
                 return false;
-            if (info.IsCity("Q14"))
+            if (inGhostCity)
             {
                 if (notify)
                     Pal3.Instance.Execute(new UIDisplayNoteCommand("鬼界外围不能御剑飞行"));

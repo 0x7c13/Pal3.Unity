@@ -27,7 +27,10 @@ namespace Pal3.Game.Tests
     using Dev;
     using GameSystems.Inventory;
 #if PAL3
+    using GameSystems.Battle;
     using GameSystems.Special;
+    using GameSystems.Team;
+    using Scene;
 #endif
     using GameSystems.Trading;
     using global::Pal3.ResourceBrowser;
@@ -78,6 +81,13 @@ namespace Pal3.Game.Tests
 
             internal string[] Names() => Commands.Select(command => command.SfxName).ToArray();
 
+            internal void ExpectOnce(string name)
+            {
+                CollectionAssert.AreEqual(new[] { name }, Names());
+                Assert.That(Commands[0].LoopCount, Is.EqualTo(1));
+                Commands.Clear();
+            }
+
             public void Dispose()
             {
                 _registry.UnRegister<PlaySfxCommand>(this);
@@ -91,6 +101,369 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioFieldPortraitOpensMenuOnce()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var hud = Get<UI.TouchControlUIManager>();
+            hud.Update();
+            var portrait = ((UI.FieldControlView)Field(hud, "_view")).MenuButton;
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                yield return Activate(portrait, "touch");
+                Assert.That(menu.IsOpen, Is.True);
+                sounds.ExpectOnce("wa001");
+                portrait.onClick.Invoke();
+                Assert.That(sounds.Commands, Is.Empty);
+                Assert.That(menu.IsOpen, Is.True);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioToolbarAndLockedButtonsDispatchOnce()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+#if PAL3
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(0));
+            Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(0));
+#endif
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                menu.ShowMenu();
+                yield return null;
+                Assert.That(sounds.Commands, Is.Empty);
+                var retired = ButtonFor("装备").onClick;
+                yield return Activate(ButtonFor("装备"), "mouse");
+                sounds.ExpectOnce("wa001");
+                retired.Invoke();
+                Assert.That(sounds.Commands, Is.Empty);
+                yield return Activate(NamedRow("EquipTab 防具"), "touch");
+                sounds.ExpectOnce("wa001");
+                Transform clothing = View().Content;
+                // The action button below the preview also has the label 装备.
+                Button equipTab = clothing.GetComponentsInChildren<Button>().First(button => button.name == "装备");
+                yield return Activate(equipTab, "mouse");
+                sounds.ExpectOnce("wa004");
+                Assert.That(View().Content, Is.SameAs(clothing));
+#if PAL3
+                Transform page = View().Content;
+                foreach (string label in new[] { "魔剑", "降妖谱" })
+                {
+                    Button locked = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == label);
+                    Assert.That(locked.interactable, Is.False);
+                    yield return ActivatePointer((RectTransform)locked.transform, "touch");
+                    sounds.ExpectOnce("wa004");
+                    Assert.That(View().Content, Is.SameAs(page));
+                }
+
+                Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+                Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(1));
+#endif
+                View().TabRequested(1);
+                yield return null;
+                sounds.ExpectOnce("wa001");
+                foreach (string label in new[]
+                {
+                    "队列", "状态", "物品", "仙术",
+#if PAL3
+                    "魔剑", "降妖谱",
+#elif PAL3A
+                    "任务",
+#endif
+                    "系统",
+                })
+                {
+                    yield return Activate(ButtonFor(label), "touch");
+                    sounds.ExpectOnce("wa001");
+#if PAL3
+                    if (label == "魔剑")
+                    {
+                        Transform overview = View().Content;
+                        foreach (string face in new[] { "水 · 阴面", "水 · 阳面" })
+                        {
+                            Button locked = overview.GetComponentsInChildren<Button>().Single(button => button.name == face);
+                            Assert.That(locked.interactable, Is.False);
+                            yield return ActivatePointer((RectTransform)locked.transform, "touch");
+                            sounds.ExpectOnce("wa004");
+                            Assert.That(View().Content, Is.SameAs(overview));
+                        }
+                    }
+#endif
+                }
+
+                yield return Activate(ButtonFor("读取进度"), "pad");
+                sounds.ExpectOnce("wa016");
+                yield return Activate(ButtonFor("返回游戏"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(menu.IsOpen, Is.False);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioSwordFacesReflectLongjingshiAvailability()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var original = crafting.Capture();
+            var progress = Get<PlayerProgressManager>();
+            var actors = progress.CaptureProgress();
+            var inventory = Get<InventoryManager>();
+            var items = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            try
+            {
+                var state = crafting.Capture();
+                state.SwordPurifyingEnabled = true;
+                state.SwordFacesKnown = true;
+                state.PurifiedFaces = 0;
+                crafting.Restore(state);
+                progress.Execute(new PlayerSetProgressCommand(0, 60, 6603));
+                inventory.RestoreInventory(money, new Dictionary<int, int>());
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa001");
+                foreach (string face in new[] { "水 · 阴面", "水 · 阳面" })
+                {
+                    yield return Activate(ButtonFor(face), "touch");
+                    sounds.ExpectOnce("wa003");
+                    Assert.That(View().Title, Is.EqualTo(face));
+                    Assert.That(View().Content.GetComponentsInChildren<Button>()
+                        .Single(button => button.name == "确认净化").interactable, Is.False);
+                    if (face == "水 · 阳面")
+                    {
+                        Assert.That(inventory.TryAdd(6408, 1), Is.True);
+                    }
+                    yield return Activate(ButtonFor("返回魔剑"), "mouse");
+                    sounds.ExpectOnce("wa001");
+                }
+
+                yield return Activate(ButtonFor("水 · 阴面"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(inventory.GetQuantity(6408), Is.EqualTo(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+                inventory.RestoreInventory(money, items);
+                progress.RestoreProgress(actors);
+                crafting.Restore(original);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioGhostCityFlightStaysDisabledWithPopupSound()
+        {
+            yield return BootAndEnter();
+            Get<SceneManager>().LoadScene("q14", "q14");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            try
+            {
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa001");
+                Transform page = View().Content;
+                Button flight = page.GetComponentsInChildren<Button>().Single(button => button.name == "御剑飞行");
+                Assert.That(flight.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)flight.transform, "mouse");
+                sounds.ExpectOnce("wa003");
+                Assert.That(View().Content, Is.SameAs(page));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioCatalogueDisabledArrowsStayOnPage()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var battle = Get<BattleManager>().Progress;
+            var original = battle.Capture();
+            Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(1));
+            try
+            {
+                var recorded = battle.Capture();
+                recorded.DefeatedMonsters.Clear();
+                recorded.DefeatedMonsters.UnionWith(Get<GameResourceProvider>().GetCombatActorInfos().Values
+                    .Where(actor => actor.Type == CombatActorType.Demon).Take(2).Select(actor => (int)actor.Id));
+                Assert.That(recorded.DefeatedMonsters.Count, Is.EqualTo(2));
+                battle.Restore(recorded, recalculateAttributes: false);
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("降妖谱"), "touch");
+                sounds.ExpectOnce("wa001");
+                foreach (var (race, label, input) in new[] { ("神", "上一页", "touch"), ("魔", "下一页", "mouse") })
+                {
+                    Button tab = View().Content.GetComponentsInChildren<Button>()
+                        .Single(button => button.name.StartsWith(race + "（", StringComparison.Ordinal));
+                    yield return Activate(tab, "mouse");
+                    sounds.ExpectOnce("wa016");
+                    if (race == "魔")
+                    {
+                        yield return Activate(ButtonFor("下一页"), "touch");
+                        sounds.ExpectOnce("wa016");
+                    }
+
+                    Transform page = View().Content;
+                    Button arrow = page.GetComponentsInChildren<Button>().Single(button => button.name == label);
+                    Assert.That(arrow.interactable, Is.False);
+                    yield return ActivatePointer((RectTransform)arrow.transform, input);
+                    sounds.ExpectOnce("wa004");
+                    Assert.That(View().Content, Is.SameAs(page));
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+                battle.Restore(original, recalculateAttributes: false);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioPawnshopInvestmentChangesAfterSpendingLastCoin()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var items = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            var pawnshop = Get<PawnshopManager>();
+            PawnshopState original = pawnshop.Capture();
+            try
+            {
+                pawnshop.Restore(new PawnshopState { Investment = 124999 });
+                inventory.RestoreInventory(1, items);
+                Pal3.Instance.Execute(new MiniGameStartPawnshopCommand(0));
+                yield return null;
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("投资"), "touch");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("确认投资 1 文"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(inventory.GetTotalMoney(), Is.Zero);
+                Assert.That(View().Title, Is.EqualTo("当铺升至 D 级"));
+                yield return Activate(ButtonFor("继续"), "touch");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("投资"), "touch");
+                sounds.ExpectOnce("wa003");
+                Assert.That(View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>()
+                    .Any(text => text.text.Contains("当前金钱不足")), Is.True);
+                Assert.That(pawnshop.Capture().Investment, Is.EqualTo(125000));
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                pawnshop.Restore(original);
+                inventory.RestoreInventory(money, items);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioSwordTabReturnsFromLegacyNotice()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var original = crafting.Capture();
+            try
+            {
+                var legacy = crafting.Capture();
+                legacy.SwordPurifyingEnabled = true;
+                legacy.SwordFacesKnown = false;
+                crafting.Restore(legacy);
+                menu.ShowMenu();
+                yield return null;
+                using var sounds = new OperationFeedbackSoundProbe();
+                yield return Activate(ButtonFor("魔剑"), "mouse");
+                sounds.ExpectOnce("wa001");
+                yield return Activate(ButtonFor("净化记录说明"), "touch");
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("旧档净化记录"));
+                yield return Activate(ButtonFor("魔剑"), "mouse");
+                sounds.ExpectOnce("wa001");
+                Assert.That(View().Title, Is.EqualTo("魔剑养成"));
+                yield return Activate(ButtonFor("魔剑"), "touch");
+                sounds.ExpectOnce("wa004");
+            }
+            finally
+            {
+                menu.HideMenu();
+                crafting.Restore(original);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioTitleAndSubmenusDispatchOnce()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            using var sounds = new OperationFeedbackSoundProbe();
+            try
+            {
+                menu.ShowInitView();
+                yield return null;
+                Assert.That(sounds.Commands, Is.Empty);
+                foreach (string label in new[]
+                {
+                    "旧的回忆", "返回",
+#if PAL3
+                    "制作群", "返回", "把臂同游", "返回标题",
+#elif PAL3A
+                    "游戏信息", "关闭设置",
+#endif
+                    "离开游戏", "取消",
+                })
+                {
+                    ButtonFor(label).onClick.Invoke();
+                    sounds.ExpectOnce("wa001");
+                }
+
+#if PAL3
+                ButtonFor("前尘忆梦").onClick.Invoke();
+#elif PAL3A
+                ButtonFor("仙剑图目").onClick.Invoke();
+                sounds.ExpectOnce("wa001");
+                View().Back();
+                sounds.ExpectOnce("wa001");
+                ButtonFor("前尘听梦").onClick.Invoke();
+#endif
+                sounds.ExpectOnce("wa001");
+                View().Back();
+                sounds.ExpectOnce("wa001");
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OperationFeedbackAudioRealSfxPathsResolveExistingWavFiles()
         {
             yield return BootAndEnter();
@@ -100,6 +473,10 @@ namespace Pal3.Game.Tests
             string[] ids =
             {
                 MainMenu.NativeSfxSave,
+                "wa002", "wa003", "wa004", "wa005", "wa016", "wa030",
+#if PAL3
+                "wa026", "wa027",
+#endif
                 TradingManager.NativeTradeSuccessSfxName,
                 InventoryManager.NativeItemObtainSfxName,
             };
@@ -145,11 +522,12 @@ namespace Pal3.Game.Tests
                 CollectionAssert.AreEqual(new[] { MainMenu.NativeSfxSave }, sounds.Names());
                 Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
 
-                // Clicking an occupied slot and cancelling overwrite plays nothing.
+                // The overwrite prompt has its own cue. Cancelling never plays the save cue.
                 sounds.Commands.Clear();
                 slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
                 yield return Activate(slot99, "pad");
                 Assert.That(View().Title, Is.EqualTo("覆盖存档"));
+                sounds.ExpectOnce("wa003");
                 yield return Activate(ButtonFor("取消"), "touch");
                 Assert.That(sounds.Commands, Is.Empty);
 
@@ -157,6 +535,7 @@ namespace Pal3.Game.Tests
                 slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
                 yield return Activate(slot99, "pad");
                 Assert.That(View().Title, Is.EqualTo("覆盖存档"));
+                sounds.ExpectOnce("wa003");
                 yield return Activate(ButtonFor("覆盖存档"), "touch");
                 CollectionAssert.AreEqual(new[] { MainMenu.NativeSfxSave }, sounds.Names());
 
@@ -269,6 +648,45 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MenuClickAudioNewStoryBindsAcrossReset()
+        {
+            if (!UsesMutedMusicBindingProfile())
+            {
+                Assert.Ignore($"Requires the dedicated {MutedMusicProfile} silent native-audio binding profile.");
+            }
+
+            yield return BootAndEnter();
+            using var unlocks = new UnlockPreferences();
+#if PAL3A
+            using var completion = new CompletionSaveScope();
+#endif
+            var audio = Get<AudioManager>();
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            try
+            {
+                ButtonFor("新的故事").onClick.Invoke();
+                Assert.That(menu.IsOpen, Is.False);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                // Keep the opening movie out of this audio test.
+                Call(Get<ScriptManager>(), "ClearScripts");
+                var click = audio.ActiveUiFeedbackPlaybacks.Single();
+                Assert.That(click.SfxName, Is.EqualTo("wa001").IgnoreCase);
+                yield return Wait(() => click.IsPlaying, "new game click binds after the game state reset");
+                Assert.That(click.Source.clip, Is.Not.Null);
+                Assert.That(click.Source.volume, Is.Zero);
+                Assert.That(click.Duration, Is.Positive);
+                AssertQaAudioMuted();
+                yield return Wait(() => click.IsCompleted, "new game click finishes");
+                Assert.That(audio.ActiveUiFeedbackPlaybacks, Is.Empty);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp()
         {
@@ -331,6 +749,7 @@ namespace Pal3.Game.Tests
 
                     Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
                     yield return Wait(() => slot99.enabled && slot99.interactable, "save slot 99 finishes loading");
+                    yield return Wait(() => audio.ActiveUiFeedbackPlaybacks.Count == 0, "navigation cues finish before timing the save");
                     slot99.onClick.Invoke();
                     Assert.That(audio.ActiveUiFeedbackPlaybacks.Count, Is.EqualTo(1));
                     coldPlayback = audio.ActiveUiFeedbackPlaybacks[0];
@@ -429,6 +848,7 @@ namespace Pal3.Game.Tests
 
                     Button slot99 = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
                     yield return Wait(() => slot99.enabled && slot99.interactable, "save slot 99 finishes loading");
+                    yield return Wait(() => audio.ActiveUiFeedbackPlaybacks.Count == 0, "navigation cues finish before timing the save");
                     // Simulate a ~1.65s synchronous pre-play hitch in the same frame before clicking save.
                     // The next frame's Time.unscaledDeltaTime includes this pre-play hitch (> wa029's ~1.533s).
                     BlockCurrentFrameForSeconds(1.65d);
@@ -482,7 +902,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator OperationFeedbackAudioTradePlaysWa001OnlyOnCommittedPurchaseAndSale()
+        public IEnumerator OperationFeedbackAudioTradeSeparatesNavigationFromCommittedPurchaseAndSale()
         {
             yield return BootAndEnter();
             AssertQaAudioMuted();
@@ -510,22 +930,31 @@ namespace Pal3.Game.Tests
             using var sounds = new OperationFeedbackSoundProbe();
             try
             {
-                inventory.RestoreInventory(100000, new Dictionary<int, int>());
+                inventory.RestoreInventory(itemInfo.Price * 2, new Dictionary<int, int>());
                 Pal3.Instance.Execute(new UIShowDealerMenuCommand(propShop.Path));
                 yield return null;
                 yield return null;
                 Assert.That(menu.IsServiceMenuOpen, Is.True);
                 sounds.Commands.Clear();
 
-                // Opening Buy and selecting an item does not play transaction SFX.
+                // Only the Buy button has a cue. Item selection does not commit a purchase.
                 yield return Activate(ButtonFor("购买"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(itemInfo.Name), "touch");
                 Assert.That(sounds.Commands, Is.Empty);
+
+                // Only funds cap this order at two. Reaching two still plays a normal step.
+                Button increase = ButtonFor("增加 1");
+                yield return Activate(increase, "touch");
+                sounds.ExpectOnce("wa005");
+                Assert.That(increase.interactable, Is.False);
+                yield return Activate(ButtonFor("减少 1"), "mouse");
+                sounds.ExpectOnce("wa005");
 
                 // Successful single purchase dispatches exactly one wa001 and no wa006.
                 yield return Activate(ButtonFor("确认购买"), "touch");
                 Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(1));
-                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(100000 - itemInfo.Price));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(itemInfo.Price));
                 CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
                 Assert.That(sounds.Commands[0].LoopCount, Is.EqualTo(1));
 
@@ -536,9 +965,11 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(1));
                 Assert.That(sounds.Commands, Is.Empty);
 
-                // Returning and entering Sell without committing stays silent.
+                // Back and Sell each play their own click before the user sells anything.
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("出售"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(itemInfo.Name), "pad");
                 Assert.That(sounds.Commands, Is.Empty);
 
@@ -548,10 +979,12 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetTotalMoney(), Is.EqualTo(itemInfo.Price / 2));
                 CollectionAssert.AreEqual(new[] { TradingManager.NativeTradeSuccessSfxName }, sounds.Names());
 
-                // Empty sale confirmation and leaving stay silent.
+                // Closing the sale and leaving are distinct button clicks.
                 sounds.Commands.Clear();
                 yield return Activate(ButtonFor("确定"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("离开"), "pad");
+                sounds.ExpectOnce("wa001");
                 Assert.That(menu.IsServiceMenuOpen, Is.False);
                 Assert.That(sounds.Commands, Is.Empty);
 
@@ -570,13 +1003,41 @@ namespace Pal3.Game.Tests
                 sounds.Commands.Clear();
 
                 yield return Activate(ButtonFor("购买"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(equipInfo.Name), "touch");
+                Button emptyCheckout = View().Content.GetComponentsInChildren<Button>()
+                    .Single(button => button.name.StartsWith("结算待购", StringComparison.Ordinal));
+                Assert.That(emptyCheckout.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)emptyCheckout.transform, "touch");
+                sounds.ExpectOnce("wa004");
                 yield return Activate(ButtonFor("加入待购"), "touch");
+                sounds.ExpectOnce("wa001");
                 Button checkoutBtn = View().Selectables.OfType<Button>()
                     .Single(button => button.name.StartsWith("结算待购", StringComparison.Ordinal));
                 yield return Activate(checkoutBtn, "touch");
+                sounds.ExpectOnce("wa001");
                 Assert.That(sounds.Commands, Is.Empty);
 
+                // An unaffordable offer still gets the original button cue. It cannot buy anything.
+                inventory.RestoreInventory(0, new Dictionary<int, int>());
+                Button discount = View().Selectables.OfType<Button>()
+                    .First(button => button.interactable && button.name.Contains("折 ·"));
+                yield return Activate(discount, "touch");
+                sounds.ExpectOnce("wa001");
+                Assert.That(inventory.GetQuantity(equipId), Is.Zero);
+                Button unavailable = View().Content.GetComponentsInChildren<Button>()
+                    .Single(button => button.name.StartsWith("按原价购买", StringComparison.Ordinal));
+                Assert.That(unavailable.interactable, Is.False);
+                yield return ActivatePointer((RectTransform)unavailable.transform, "mouse");
+                sounds.ExpectOnce("wa004");
+
+                inventory.RestoreInventory(100000, new Dictionary<int, int>());
+                yield return Activate(ButtonFor("返回选购"), "touch");
+                sounds.ExpectOnce("wa001");
+                checkoutBtn = View().Selectables.OfType<Button>()
+                    .Single(button => button.name.StartsWith("结算待购", StringComparison.Ordinal));
+                yield return Activate(checkoutBtn, "touch");
+                sounds.ExpectOnce("wa001");
                 Button fullPriceBtn = View().Selectables.OfType<Button>()
                     .Single(button => button.name.StartsWith("按原价购买", StringComparison.Ordinal));
                 yield return Activate(fullPriceBtn, "touch");
@@ -585,6 +1046,7 @@ namespace Pal3.Game.Tests
 
                 sounds.Commands.Clear();
                 yield return Activate(ButtonFor("离开"), "touch");
+                sounds.ExpectOnce("wa001");
                 Assert.That(menu.IsServiceMenuOpen, Is.False);
                 Assert.That(sounds.Commands, Is.Empty);
 #endif
@@ -600,7 +1062,7 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator OperationFeedbackAudioPawnshopPlaysWa001OnlyOnCommittedPurchaseAndSale()
+        public IEnumerator OperationFeedbackAudioPawnshopSeparatesNavigationFromCommittedPurchaseAndSale()
         {
             yield return BootAndEnter();
             AssertQaAudioMuted();
@@ -660,14 +1122,17 @@ namespace Pal3.Game.Tests
                 Assert.That(menu.IsServiceMenuOpen, Is.True);
                 sounds.Commands.Clear();
 
-                // Opening dead-pawn stock, selecting an item, and returning stays silent.
+                // Opening stock and returning each play once.
                 yield return Activate(ButtonFor("收购死当物"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem1.Name), "touch");
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 Assert.That(sounds.Commands, Is.Empty);
 
                 // Committed pawnshop purchase dispatches exactly one wa001 and no wa006.
                 yield return Activate(ButtonFor("收购死当物"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem1.Name), "touch");
                 Assert.That(sounds.Commands, Is.Empty);
                 yield return Activate(ButtonFor("确认购买"), "touch");
@@ -686,8 +1151,10 @@ namespace Pal3.Game.Tests
 
                 // Failed pawnshop purchase (stack capacity reached at commit time) stays silent.
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 inventory.RestoreInventory(startingMoney, new Dictionary<int, int>());
                 yield return Activate(ButtonFor("收购死当物"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem2.Name), "touch");
                 sounds.Commands.Clear();
                 inventory.RestoreInventory(startingMoney, new Dictionary<int, int> { [(int)buyItem2.Id] = 99 });
@@ -696,21 +1163,31 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetTotalMoney(), Is.EqualTo(startingMoney));
                 Assert.That(sounds.Commands, Is.Empty);
 
-                // Returning to home, browsing sell categories, cancelling quantity picker, and cancelling back stay silent.
+                // Check navigation, quantity changes and cancellation independently of the sale.
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 inventory.RestoreInventory(0, new Dictionary<int, int> { [(int)buyItem1.Id] = 2 });
                 sounds.Commands.Clear();
                 yield return Activate(ButtonFor("出售物品"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("恢复"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("全部"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem1.Name), "pad");
                 yield return Activate(ButtonFor("数量 1/2"), "touch");
+                sounds.ExpectOnce("wa003");
+                yield return Activate(ButtonFor("+1"), "touch");
+                sounds.ExpectOnce("wa005");
                 yield return Activate(ButtonFor("取消"), "touch");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 Assert.That(sounds.Commands, Is.Empty);
 
                 // Committed pawnshop sale dispatches exactly one wa001 and no wa006.
                 yield return Activate(ButtonFor("出售物品"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem1.Name), "pad");
                 Assert.That(sounds.Commands, Is.Empty);
                 yield return Activate(ButtonFor("确认出售"), "pad");
@@ -729,8 +1206,10 @@ namespace Pal3.Game.Tests
 
                 // Zero-commit sale (money at int.MaxValue overflow boundary) stays silent.
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 inventory.RestoreInventory(0, new Dictionary<int, int> { [(int)buyItem1.Id] = 1 });
                 yield return Activate(ButtonFor("出售物品"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor(buyItem1.Name), "pad");
                 sounds.Commands.Clear();
                 inventory.RestoreInventory(int.MaxValue, new Dictionary<int, int> { [(int)buyItem1.Id] = 1 });
@@ -739,9 +1218,11 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetTotalMoney(), Is.EqualTo(int.MaxValue));
                 Assert.That(sounds.Commands, Is.Empty);
 
-                // Returning and leaving pawnshop stay silent.
+                // Returning and leaving each play one click.
                 yield return Activate(ButtonFor("返回"), "pad");
+                sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("离开"), "pad");
+                sounds.ExpectOnce("wa001");
                 Assert.That(menu.IsServiceMenuOpen, Is.False);
                 Assert.That(sounds.Commands, Is.Empty);
 
