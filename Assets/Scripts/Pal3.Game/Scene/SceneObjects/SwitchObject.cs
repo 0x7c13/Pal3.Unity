@@ -129,10 +129,10 @@ namespace Pal3.Game.Scene.SceneObjects
                 (ObjectInfo.ScriptId != ScriptConstants.InvalidScriptId || ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID);
             if (!deferLink && !IsInteractableBasedOnTimesCount())
                 yield break;
-            // A carried handle animates now, but the lift commits both states on arrival.
+            // The handle animates now, but the cross-layer lift commits both states on arrival.
             bool liftControl = ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID &&
                 ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is LiftingPlatformObject lift &&
-                lift.CarriesControl(this);
+                lift.IsControlledBy(this);
             _linkPending = deferLink || liftControl;
 
             bool shouldResetCamera = false;

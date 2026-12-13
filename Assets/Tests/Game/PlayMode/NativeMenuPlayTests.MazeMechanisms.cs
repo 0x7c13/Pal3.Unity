@@ -12,6 +12,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Dev;
+    using Engine.Extensions;
     using NUnit.Framework;
     using Scene;
     using Scene.SceneObjects;
@@ -191,18 +192,43 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator MazeRegressionCarriedSwitchCommitsOnlyWhenLiftArrives()
+        public IEnumerator MazeRegressionCarriedSwitchCommitsOnlyWhenLiftArrives() => CheckTowerLiftInterruptions(9, 3, true);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedSwitch10ControlsLift7() => CheckTowerLiftInterruptions(10, 7, false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedSwitch11ControlsLift5() => CheckTowerLiftInterruptions(11, 5, false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedSwitch12ControlsLift6() => CheckTowerLiftInterruptions(12, 6, false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedSwitch13ControlsLift4() => CheckTowerLiftInterruptions(13, 4, false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedSwitch14ControlsLift8() => CheckTowerLiftInterruptions(14, 8, false);
+
+        private IEnumerator CheckTowerLiftInterruptions(int controlId, int liftId, bool carried)
         {
             yield return BootAndEnter();
             var scene = LoadMazeMechanismScene("m17", "7");
 
+            Vector3 anchor = scene.GetSceneObject(controlId).GetGameEntity().Transform.Position;
+            float lowerY = scene.GetSceneObject(liftId).GetGameEntity().Transform.Position.y;
+
             void AssertEndpoint(int layer)
             {
-                var lift = scene.GetSceneObject(3);
-                var handle = scene.GetSceneObject(9);
+                var lift = scene.GetSceneObject(liftId);
+                var handle = scene.GetSceneObject(controlId);
                 Assert.That(lift.ObjectInfo.LayerIndex, Is.EqualTo(layer));
                 Assert.That(lift.ObjectInfo.SwitchState, Is.EqualTo(layer));
-                Assert.That(handle.ObjectInfo.LayerIndex, Is.EqualTo(layer));
+                float expectedY = layer == 0 ? lowerY : lift.ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+                Assert.That(lift.GetGameEntity().Transform.Position.y, Is.EqualTo(expectedY).Within(0.01f));
+                Assert.That(handle.ObjectInfo.LayerIndex, Is.EqualTo(carried ? layer : 0));
+                Assert.That(handle.NativeMapLayer, Is.EqualTo(carried ? layer : 0));
+                if (!carried)
+                    Assert.That(Vector3.Distance(handle.GetGameEntity().Transform.Position, anchor), Is.LessThan(0.01f));
                 Assert.That(handle.ObjectInfo.SwitchState, Is.EqualTo(layer));
                 Assert.That(handle.IsDirectlyInteractable(0), Is.True);
                 var renderer = handle.GetCvdModelRenderer();
@@ -213,12 +239,12 @@ namespace Pal3.Game.Tests
             foreach (int layer in new[] { 0, 1 })
             {
                 AssertEndpoint(layer);
-                var lift = scene.GetSceneObject(3);
+                var lift = scene.GetSceneObject(liftId);
                 float start = lift.GetGameEntity().Transform.Position.y;
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(9));
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(controlId));
                 yield return Wait(() => Mathf.Abs(lift.GetGameEntity().Transform.Position.y - start) > 0.1f,
-                    "lift leaves its stop after the carried switch animation");
-                Assert.That(scene.GetSceneObject(9).ObjectInfo.SwitchState, Is.EqualTo(layer));
+                    "lift leaves its stop after the switch animation");
+                Assert.That(scene.GetSceneObject(controlId).ObjectInfo.SwitchState, Is.EqualTo(layer));
 
                 LoadMazeMechanismScene("m17", "9");
                 yield return null;
@@ -226,16 +252,71 @@ namespace Pal3.Game.Tests
                 scene = LoadMazeMechanismScene("m17", "7");
                 AssertEndpoint(layer);
 
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(9));
-                yield return Wait(() => scene.GetSceneObject(3).ObjectInfo.LayerIndex == 1 - layer &&
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(controlId));
+                yield return Wait(() => scene.GetSceneObject(liftId).ObjectInfo.LayerIndex == 1 - layer &&
                     Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "retry reaches the other stop");
                 AssertEndpoint(1 - layer);
 
                 // Older saves could retain the previous handle position after a canceled ride.
                 LoadMazeMechanismScene("m17", "9");
-                Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m17", "7", 9, (byte)layer));
+                Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m17", "7", controlId, (byte)layer));
                 scene = LoadMazeMechanismScene("m17", "7");
                 AssertEndpoint(1 - layer);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MazeRegressionFixedLiftHandlesRepairAndResaveMismatchedStops()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            var scene = LoadMazeMechanismScene("m17", "7");
+            var saves = Get<SaveManager>();
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            var controls = new[] { 10, 11, 12, 13, 14 };
+            var anchors = controls.ToDictionary(id => id, id => scene.GetSceneObject(id).GetGameEntity().Transform.Position);
+            foreach (bool legacy in new[] { false, true })
+            {
+                // Mix upper and lower stops, then invert them for the older checkpoint policy.
+                byte Stop(int id) => (byte)((id + (legacy ? 1 : 0)) % 2);
+                foreach (int id in controls)
+                {
+                    int lift = scene.GetSceneObject(id).ObjectInfo.LinkedObjectId;
+                    Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m17", "7", lift, Stop(id)));
+                    Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m17", "7", id, (byte)(1 - Stop(id))));
+                }
+                var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                if (legacy)
+                {
+                    StripType17MetadataForLegacyFixture(snapshot);
+                    snapshot.KeepSceneEntryObjectChanges = null;
+                }
+                Assert.That(store.Write(99, snapshot, value => (bool)Call(saves, "ValidateSnapshot", value)), Is.True);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                foreach (int id in controls)
+                {
+                    var handle = scene.GetSceneObject(id);
+                    var lift = scene.GetSceneObject(handle.ObjectInfo.LinkedObjectId);
+                    Assert.That(lift.ObjectInfo.LayerIndex, Is.EqualTo(Stop(id)));
+                    Assert.That(handle.ObjectInfo.SwitchState, Is.EqualTo(Stop(id)));
+                    Assert.That(handle.ObjectInfo.LayerIndex, Is.Zero);
+                    Assert.That(handle.NativeMapLayer, Is.Zero);
+                    Assert.That(Vector3.Distance(handle.GetGameEntity().Transform.Position, anchors[id]), Is.LessThan(0.01f));
+                    var renderer = handle.GetCvdModelRenderer();
+                    Assert.That(renderer.GetCurrentAnimationTime(),
+                        Is.EqualTo(Stop(id) == 1 ? renderer.GetDefaultAnimationDuration() : 0f).Within(0.001f));
+                }
+
+                Native17Save99();
+                var resaved = ObjectMovementRead99();
+                foreach (int id in controls)
+                {
+                    var record = resaved.World.Single(item => scene.GetSceneInfo().Is(item.City, item.Scene) && item.Id == id);
+                    Assert.That(record.State.SwitchState, Is.EqualTo(Stop(id)));
+                }
+                Get<MainMenu>().HideMenu();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             }
         }
 

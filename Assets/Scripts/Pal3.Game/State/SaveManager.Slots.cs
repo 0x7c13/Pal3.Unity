@@ -1703,13 +1703,11 @@ namespace Pal3.Game.State
             // after scene creation. Rebind the final pair and its map ownership.
             foreach (var obj in scene.GetAllSceneObjects().Values)
             {
-                if (obj is not Scene.SceneObjects.LiftingPlatformObject lift || lift.ObjectInfo.Parameters[2] == 0)
-                    continue;
-
-                int carriedId = lift.ObjectInfo.Parameters[2];
-                if ((drift.Contains(lift.ObjectInfo.Id) || drift.Contains(carriedId)) &&
-                    scene.GetSceneObject(carriedId) is Scene.SceneObjects.SwitchObject control && lift.CarriesControl(control))
-                    lift.BindCreatedCarriedObject(scene, ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>());
+                if (obj is Scene.SceneObjects.SwitchObject control &&
+                    (drift.Contains(control.ObjectInfo.Id) || drift.Contains(control.ObjectInfo.LinkedObjectId)) &&
+                    scene.GetSceneObject(control.ObjectInfo.LinkedObjectId) is Scene.SceneObjects.LiftingPlatformObject lift &&
+                    lift.IsControlledBy(control))
+                    lift.BindPlatformObjects(scene, ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>());
             }
 #endif
         }
