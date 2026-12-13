@@ -16,6 +16,14 @@ namespace Pal3.Battle
         void Preload(int groupId);
     }
 
+    // A group can be shared by simultaneous actions. Release only the caller's speculative reads.
+    public interface IBattleCoAttackPreloader : IBattleEffectPreloader
+    {
+        void Preload(int groupId, long actionId);
+
+        void ReleasePreload(long actionId);
+    }
+
     public enum BattleCoAttackStep
     {
         GrabSource, FadeOutToCombo, Preload, SetComboPositions, FadeInToCombo,

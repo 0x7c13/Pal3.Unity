@@ -17,7 +17,9 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattlePreview
     {
-        private List<(ResourceEntry Entry, long Size)> _queuedActions;
+        // Null denotes a direct editor preload without a session action.
+        private List<(ResourceEntry Entry, long Size, HashSet<long?> Owners)> _queuedActions;
+        private HashSet<long?> _preparedOwners;
         private Task<Mv3File> _preparedAction;
         private Task _actionReadFinished = Task.CompletedTask;
         private string _preparedPath;
@@ -25,7 +27,7 @@ namespace Pal3.BattleEditor
 
         // Keep one speculative model, local to this preview. A combo can reference the
         // same action many times through callbacks. Prefer the largest cold animation.
-        private void PrepareComboAction(BattleSession session, IEnumerable<EffectTask> tasks)
+        private void PrepareComboAction(BattleSession session, long? actionId, IEnumerable<EffectTask> tasks)
         {
             if (_disposed)
                 return;
@@ -48,15 +50,42 @@ namespace Pal3.BattleEditor
                 if (entry == null || !entry.IsArchived)
                     continue;
                 long size = resources.GetSizes(entry).length;
-                if (size <= 1024 * 1024 || size > ResourceCatalog.PreviewByteLimit ||
-                    string.Equals(_preparedPath, entry.Path, StringComparison.OrdinalIgnoreCase))
+                if (size <= 1024 * 1024 || size > ResourceCatalog.PreviewByteLimit)
                     continue;
+                if (string.Equals(_preparedPath, entry.Path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _preparedOwners.Add(actionId);
+                    continue;
+                }
                 _queuedActions ??= new();
-                if (!_queuedActions.Exists(item => string.Equals(item.Entry.Path, entry.Path, StringComparison.OrdinalIgnoreCase)))
-                    _queuedActions.Add((entry, size));
+                int index = _queuedActions.FindIndex(item => string.Equals(item.Entry.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                    _queuedActions[index].Owners.Add(actionId);
+                else
+                    _queuedActions.Add((entry, size, new HashSet<long?> { actionId }));
             }
             _queuedActions?.Sort((a, b) => a.Size.CompareTo(b.Size));
             StartNextAction();
+        }
+
+        private void ReleaseComboActions(long actionId)
+        {
+            // Prune queued requests before promoting another one, even if the cancelled
+            // action owned both the current read and several subsequent clips.
+            if (_queuedActions != null)
+            {
+                for (int i = _queuedActions.Count - 1; i >= 0; i--)
+                {
+                    var owners = _queuedActions[i].Owners;
+                    if (owners.Remove(actionId) && owners.Count == 0)
+                        _queuedActions.RemoveAt(i);
+                }
+            }
+            if (_preparedOwners != null && _preparedOwners.Remove(actionId) && _preparedOwners.Count == 0)
+            {
+                ClearPreparedAction(clearQueue: false);
+                StartNextAction();
+            }
         }
 
         private void StartNextAction()
@@ -67,11 +96,12 @@ namespace Pal3.BattleEditor
             // the paths queued until the first model has passed to the normal cache.
             while (_queuedActions is { Count: > 0 })
             {
-                ResourceEntry entry = _queuedActions[^1].Entry;
+                var request = _queuedActions[^1];
                 _queuedActions.RemoveAt(_queuedActions.Count - 1);
-                if (!_models.ContainsKey(entry.Path))
+                if (!_models.ContainsKey(request.Entry.Path))
                 {
-                    StartActionRead(entry);
+                    _preparedOwners = request.Owners;
+                    StartActionRead(request.Entry);
                     return;
                 }
             }
@@ -117,6 +147,7 @@ namespace Pal3.BattleEditor
                 _queuedActions = null;
             _preparedAction = null;
             _preparedPath = null;
+            _preparedOwners = null;
             _actionCancellation?.Cancel();
             _actionCancellation?.Dispose();
             _actionCancellation = null;

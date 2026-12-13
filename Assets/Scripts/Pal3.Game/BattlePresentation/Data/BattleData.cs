@@ -89,8 +89,8 @@ namespace Pal3.BattleEditor
         {
         }
 
-        internal static BattleData OpenRuntime(string root, int codepage) =>
-            new(ResourceCatalog.OpenBattleRuntimeData(root, codepage), default);
+        internal static BattleData OpenRuntime(string root, int codepage, CancellationToken cancellation = default) =>
+            new(ResourceCatalog.OpenBattleRuntimeData(root, codepage, cancellation), cancellation);
 
         private BattleData(ResourceCatalog resources, CancellationToken cancellation)
         {
@@ -102,11 +102,11 @@ namespace Pal3.BattleEditor
                 if (detected != Variant || Resources.Find(database) == null)
                     throw new InvalidDataException($"This is not {Variant} data. Use Switch Variant before loading the other game.");
                 cancellation.ThrowIfCancellationRequested();
-                Database = Read(database, new GdbFileReader());
+                Database = Read(database, new GdbFileReader(), cancellation);
                 cancellation.ThrowIfCancellationRequested();
-                Layout = Read("basedata.cpk\\datascript\\combat.ini", new CombatConfigFileReader());
-                Cameras = Read("basedata.cpk\\datascript\\cbCam.ini", new CombatCameraConfigFileReader());
-                SceneMap = Read("basedata.cpk\\datascript\\combatScn.txt", new CombatScnFileReader());
+                Layout = Read("basedata.cpk\\datascript\\combat.ini", new CombatConfigFileReader(), cancellation);
+                Cameras = Read("basedata.cpk\\datascript\\cbCam.ini", new CombatCameraConfigFileReader(), cancellation);
+                SceneMap = Read("basedata.cpk\\datascript\\combatScn.txt", new CombatScnFileReader(), cancellation);
                 Scenes = Resources.Entries.Where(entry => entry.Extension == ".pol" &&
                         entry.Path.StartsWith("basedata.cpk\\cbscene\\", StringComparison.OrdinalIgnoreCase) &&
                         Path.GetFileNameWithoutExtension(entry.Name).Equals(entry.Path.Split('\\')[^2], StringComparison.OrdinalIgnoreCase))
@@ -116,7 +116,7 @@ namespace Pal3.BattleEditor
                 foreach (string path in new[] { database, "basedata.cpk\\datascript\\combat.ini", "basedata.cpk\\datascript\\cbCam.ini", "basedata.cpk\\datascript\\combatScn.txt" })
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    byte[] bytes = Bytes(path);
+                    byte[] bytes = Bytes(path, cancellation);
                     content.Write(bytes, 0, bytes.Length);
                 }
                 Fingerprint = BitConverter.ToString(hash.ComputeHash(content.ToArray())).Replace("-", "").ToLowerInvariant();
@@ -128,13 +128,19 @@ namespace Pal3.BattleEditor
             }
         }
 
-        public byte[] Bytes(string path)
+        public byte[] Bytes(string path) => Bytes(path, default);
+
+        private byte[] Bytes(string path, CancellationToken cancellation)
         {
+            cancellation.ThrowIfCancellationRequested();
             ResourceEntry entry = Resources.Find(path) ?? throw new FileNotFoundException("Missing battle dependency: " + path);
-            return Resources.Read(entry);
+            return Resources.Read(entry, ResourceCatalog.PreviewByteLimit, streamCompressedInput: cancellation.CanBeCanceled, cancellation);
         }
 
-        public T Read<T>(string path, IFileReader<T> reader) => reader.Read(Bytes(path), Resources.Codepage);
+        public T Read<T>(string path, IFileReader<T> reader) => Read(path, reader, default);
+
+        private T Read<T>(string path, IFileReader<T> reader, CancellationToken cancellation) =>
+            reader.Read(Bytes(path, cancellation), Resources.Codepage);
 
         public string Model(BattleParticipant actor)
         {

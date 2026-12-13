@@ -92,14 +92,14 @@ namespace Pal3.BattleEditor
                 ? (byte[])glyph.Clone() : null;
         }
 
-        private void PrepareNumberGlyphs()
+        private void PrepareNumberGlyphs(CancellationToken cancellation)
         {
             // Both languages of BattleNumberProjection. Editor previews and custom text still load on demand.
             if (_numberGlyphs != null || Resources.Find(NumberFontPath) == null)
                 return;
             try
             {
-                _numberGlyphs = BattleNumberFont.ReadGlyphs(Bytes(NumberFontPath), "0123456789-MIS 蛊蠱文钱錢");
+                _numberGlyphs = BattleNumberFont.ReadGlyphs(Bytes(NumberFontPath, cancellation), "0123456789-MIS 蛊蠱文钱錢");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or OverflowException)
             {
@@ -107,12 +107,13 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal Mv3File ActorModel(string path, bool includeNativeNormals)
+        internal Mv3File ActorModel(string path, bool includeNativeNormals, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (_disposed)
                 throw new ObjectDisposedException(nameof(BattleData));
             return _partyModels.TryGetValue(path.Replace('/', '\\'), out Mv3File model)
-                ? model : new Mv3FileReader(includeNativeNormals).ReadForPlayback(Bytes(path), Resources.Codepage);
+                ? model : new Mv3FileReader(includeNativeNormals).ReadForPlayback(Bytes(path, cancellation), Resources.Codepage, cancellation);
         }
 
         internal void PrepareCommonData(CancellationToken cancellation)
@@ -124,7 +125,7 @@ namespace Pal3.BattleEditor
             cancellation.ThrowIfCancellationRequested();
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
             cancellation.ThrowIfCancellationRequested();
-            PrepareNumberGlyphs();
+            PrepareNumberGlyphs(cancellation);
             // Area hits and victory can change every party model on one tick.
             // Decode these clips once on the startup worker during the existing metadata scan.
             string hurt = ActorConstants.ActionToNameMap[ActorActionType.BeAttack];
@@ -147,12 +148,13 @@ namespace Pal3.BattleEditor
                         string.Equals(action.ActionName, victory, StringComparison.OrdinalIgnoreCase))
                     {
                         // Native lighting needs packed normals. Toon rebuilds its own from the same vertices.
-                        Mv3File model = ActorModel(entry.Path, includeNativeNormals: true);
+                        Mv3File model = ActorModel(entry.Path, includeNativeNormals: true, cancellation);
+                        cancellation.ThrowIfCancellationRequested();
                         _partyModels[entry.Path] = model;
                         _animationMetadata.TryAdd(entry.Path, new BattleAnimationMetadata(model));
                     }
                     else
-                        GetAnimationMetadata(entry.Path);
+                        GetAnimationMetadata(entry.Path, cancellation);
                 }
             }
         }

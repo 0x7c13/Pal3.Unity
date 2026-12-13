@@ -114,6 +114,7 @@ namespace Pal3.BattleEditor
                 Audio = new BattleAudioPreview(data.Resources, View.Root.scene, manualAudioUpdate) { PlaybackEnabled = false };
                 Effects = new BattleEffectDirector(data, View, Audio);
                 Effects.PrepareActions = PrepareComboAction;
+                Effects.ReleaseActions = ReleaseComboActions;
                 Effects.SpiritProjector = (_, world) => _battleProjection?.Project(world)
                     ?? throw new InvalidOperationException("Spirit capture requires a published battle camera.");
                 Effects.SoundRequested += Audio.Play;

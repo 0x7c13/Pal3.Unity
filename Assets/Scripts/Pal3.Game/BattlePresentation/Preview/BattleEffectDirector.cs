@@ -18,7 +18,7 @@ namespace Pal3.BattleEditor
 
     // Native weapon skills use the ATS manager: all child effects advance on the
     // absolute clock while the ordinary combat clock is frozen.
-    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleEffectPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
+    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
     {
         private readonly ResourceModelPreview _preview;
         private readonly EffectResources _resources;
@@ -185,19 +185,30 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal Action<BattleSession, IEnumerable<EffectTask>> PrepareActions
+        internal Action<BattleSession, long?, IEnumerable<EffectTask>> PrepareActions
         {
             get; set;
         }
 
-        public void Preload(int groupId)
+        internal Action<long> ReleaseActions
+        {
+            get; set;
+        }
+
+        public void Preload(int groupId) => PreloadActions(groupId, null);
+
+        public void Preload(int groupId, long actionId) => PreloadActions(groupId, actionId);
+
+        public void ReleasePreload(long actionId) => ReleaseActions?.Invoke(actionId);
+
+        private void PreloadActions(int groupId, long? actionId)
         {
             // Only the explicit combo preload has a lead time. Start also loads dependencies,
             // but launching a speculative read there would race the first animation tick.
             var actions = _session != null && PrepareActions != null ? new List<EffectTask>() : null;
             PreloadGroup(groupId, actions);
             if (actions != null)
-                PrepareActions(_session, actions);
+                PrepareActions(_session, actionId, actions);
         }
 
         private void PreloadGroup(int groupId, List<EffectTask> actions = null)

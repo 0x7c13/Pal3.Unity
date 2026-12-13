@@ -89,22 +89,73 @@ namespace Pal3.ResourceBrowser.Tests
                 }
             }, new[] { new GameBoxMaterial { TextureFileNames = new[] { "opaque.tga" } } });
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void SampledMv3PositionsNormalsAndBoundsFollowThePoseIncludingWrap(bool toon)
+        private static Mv3File PackedModel(GameBoxVector3[] end)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write(new byte[] { (byte)'M', (byte)'V', (byte)'3', 0 });
+            writer.Write(100);
+            writer.Write(4800u);
+            writer.Write(1); // material
+            writer.Write(0); // tags
+            writer.Write(1); // mesh
+            writer.Write(0); // events
+            writer.Write(new byte[68]); // colors and specular power
+            byte[] texture = System.Text.Encoding.ASCII.GetBytes("opaque.tga");
+            writer.Write(texture.Length);
+            writer.Write(texture);
+            writer.Write(new byte[12 + 64]); // remaining texture lengths and mesh name
+            writer.Write(3);
+            writer.Write(new byte[24]); // bounds
+            writer.Write(2); // frames
+            for (int frame = 0; frame < 2; frame++)
+            {
+                writer.Write(frame * 2400);
+                // Rotate source order so this also checks the render-to-source remap.
+                foreach (int source in new[] { 2, 0, 1 })
+                {
+                    GameBoxVector3 p = (frame == 0 ? Vertices : end)[source];
+                    writer.Write((short)p.X);
+                    writer.Write((short)p.Y);
+                    writer.Write((short)p.Z);
+                    writer.Write((ushort)0);
+                }
+            }
+            writer.Write(0); // default UV
+            writer.Write(1); // material groups
+            writer.Write(0); // material index
+            writer.Write(1); // triangles
+            foreach (ushort index in new ushort[] { 1, 2, 0, 0, 0, 0 })
+                writer.Write(index);
+            writer.Write(0); // commands
+            return new Mv3FileReader().ReadForPlayback(stream.ToArray(), 936);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void SampledMv3PositionsNormalsAndBoundsFollowThePoseIncludingWrap(bool toon, bool packed)
         {
             using var manager = new GameMaterialManager(new CountingFactory(), toon);
             using var textures = new Textures();
             var root = new GameObject("MV3 bounds");
             try
             {
-                var model = Model();
                 GameBoxVector3[] end = { new(1260, -10, 0), new(1270, 10, 20), new(1280, -10, 0) };
-                model.Meshes[0].KeyFrames = new[]
+                var model = packed ? PackedModel(end) : Model();
+                if (packed)
                 {
-                    new Mv3AnimationKeyFrame { GameBoxVertices = Vertices },
-                    new Mv3AnimationKeyFrame { GameBoxTick = 2400, GameBoxVertices = end }
-                };
+                    Assert.That(model.Meshes[0].KeyFrames[0].GameBoxVertices, Is.Null);
+                }
+                else
+                {
+                    model.Meshes[0].KeyFrames = new[]
+                    {
+                        new Mv3AnimationKeyFrame { GameBoxVertices = Vertices },
+                        new Mv3AnimationKeyFrame { GameBoxTick = 2400, GameBoxVertices = end }
+                    };
+                }
                 var renderer = root.AddComponent<Mv3ModelRenderer>();
                 renderer.Init(model, manager, textures, textureFactory: new UnityTextureFactory());
                 Mesh mesh = root.GetComponentInChildren<MeshFilter>().sharedMesh;
@@ -190,6 +241,59 @@ namespace Pal3.ResourceBrowser.Tests
             finally
             {
                 Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase("same")]
+        [TestCase("texture")]
+        [TestCase("scale")]
+        [TestCase("offset")]
+        [TestCase("threshold")]
+        public void CutoutShadowsOnlyBatchWhenAllAlphaSamplingInputsMatch(string difference)
+        {
+            using var manager = new GameMaterialManager(new CountingFactory(), true);
+            using var textures = new Textures();
+            var root = new GameObject("Cutout shadows");
+            var common = new Material(Shader.Find("Pal3/ToonCutout")) { mainTexture = Texture2D.whiteTexture };
+            var other = new Material(common);
+            try
+            {
+                switch (difference)
+                {
+                    case "texture":
+                        other.mainTexture = Texture2D.blackTexture;
+                        break;
+                    case "scale":
+                        other.mainTextureScale = new Vector2(2, 1);
+                        break;
+                    case "offset":
+                        other.mainTextureOffset = new Vector2(0, .25f);
+                        break;
+                    case "threshold":
+                        other.SetFloat("_Threshold", common.GetFloat("_Threshold") + .1f);
+                        break;
+                }
+
+                var part = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var source = new PolFile(1, Enumerable.Repeat(part.NodeDescriptions[0], 5).ToArray(),
+                    Enumerable.Repeat(part.Meshes[0], 5).ToArray(), Array.Empty<TagNode>());
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(source, textures, manager, true, textureFactory: new UnityTextureFactory(), animateWater: false);
+                var originals = root.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(originals.Length, Is.EqualTo(5));
+                for (int i = 0; i < originals.Length; i++)
+                    originals[i].sharedMaterial = i == 4 ? other : common;
+                model.BatchSceneShadows();
+                var batch = root.GetComponentsInChildren<MeshRenderer>().Single(r => r.shadowCastingMode == ShadowCastingMode.ShadowsOnly);
+                Assert.That(batch.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.EqualTo(difference == "same" ? 15 : 12));
+                Assert.That(originals.Take(4).All(r => r.shadowCastingMode == ShadowCastingMode.Off), Is.True);
+                Assert.That(originals[4].shadowCastingMode, Is.EqualTo(difference == "same" ? ShadowCastingMode.Off : ShadowCastingMode.On));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(other);
+                Object.DestroyImmediate(common);
             }
         }
 

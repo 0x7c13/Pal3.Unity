@@ -28,7 +28,7 @@ namespace Pal3.Game.GameSystems.Battle
         public BattleStartupCache(string root, int codepage, CancellationToken cancellation)
             : this(token =>
             {
-                var data = BattleData.OpenRuntime(root, codepage);
+                var data = BattleData.OpenRuntime(root, codepage, token);
                 try
                 {
                     data.PrepareCommonData(token);

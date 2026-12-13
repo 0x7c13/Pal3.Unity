@@ -67,7 +67,7 @@ namespace Pal3.BattleEditor.Tests
                 bool targetAtHome = true, int damageDivisor = 1) => new(-10, false, false);
         }
 
-        private sealed class Director : IBattleEffectDirector, IBattleEffectPreloader
+        private sealed class Director : IBattleEffectDirector, IBattleCoAttackPreloader
         {
             private readonly Dictionary<long, float> _running = new();
             private long _next;
@@ -77,7 +77,22 @@ namespace Pal3.BattleEditor.Tests
             internal readonly List<long> Stopped = new();
             internal readonly List<int> Preloaded = new();
 
+            internal readonly HashSet<long> ActivePreloads = new();
+            internal readonly List<long> Released = new();
+
             public void Preload(int groupId) => Preloaded.Add(groupId);
+
+            public void Preload(int groupId, long actionId)
+            {
+                ActivePreloads.Add(actionId);
+                Preload(groupId);
+            }
+
+            public void ReleasePreload(long actionId)
+            {
+                ActivePreloads.Remove(actionId);
+                Released.Add(actionId);
+            }
 
             public long Start(BattleEffectRequest request)
             {
@@ -289,6 +304,10 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(director.Preloaded, Is.EqualTo(new[] { 439, 440 }));
             Assert.That(director.Started, Is.Empty);
             Assert.That(session.CoAttackScreenOpacity, Is.EqualTo(1f));
+            long actionId = session.CoAttacks.Single().ActionId;
+            Assert.That(director.ActivePreloads, Is.EquivalentTo(new[] { actionId }));
+            Until(session, () => !session.HasActiveCoAttack);
+            Assert.That(director.Released, Is.EqualTo(new[] { actionId }));
         }
 
         [TestCase("PAL3")]
@@ -513,17 +532,21 @@ namespace Pal3.BattleEditor.Tests
         {
             BattleScenario scenario = Scenario(variant, true, true);
             BattleComboDefinition[] combos = { Combo(), Combo(id: 502, first: scenario.Participants[1].ActorId) };
-            BattleSession session = Session(scenario, out _, out _, combos, ready: new[] { "A", "B" });
+            BattleSession session = Session(scenario, out _, out Director director, combos, ready: new[] { "A", "B" });
             Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
             Step(session);
             Assert.That(session.Submit("B", BattleAction.Attack, "E"), Is.True);
             Until(session, () => session.CoAttacks.Count == 2 && session.CoAttacks.All(combo =>
                 combo.Steps[(int)BattleCoAttackStep.SetComboPositions].Status == BattleCoAttackStepStatus.Finished));
+            long first = session.CoAttacks.Single(combo => combo.Source == "A").ActionId;
+            long second = session.CoAttacks.Single(combo => combo.Source == "B").ActionId;
+            Assert.That(director.ActivePreloads, Is.EquivalentTo(new[] { first, second }));
             float opacity = session.CoAttackScreenOpacity;
             int enemyGauge = Actor(session, "E").Gauge;
 
             Assert.That(session.CancelAction("A"), Is.True);
             Assert.That(session.CoAttacks.Single().Source, Is.EqualTo("B"));
+            Assert.That(director.ActivePreloads, Is.EquivalentTo(new[] { second }));
             Assert.That(session.IsCoAttackAtbPaused, Is.True);
             Assert.That(session.CoAttackActorVisible("Z"), Is.False);
             Assert.That(Actor(session, "E").Position.X, Is.EqualTo(1500));
@@ -532,6 +555,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "E").Gauge, Is.EqualTo(enemyGauge));
 
             Assert.That(session.CancelAction("B"), Is.True);
+            Assert.That(director.ActivePreloads, Is.Empty);
+            Assert.That(director.Released, Is.EqualTo(new[] { first, second }));
             Assert.That(session.IsCoAttackAtbPaused, Is.False);
             Assert.That(session.CoAttackActorVisible("Z"), Is.True);
             Assert.That(Actor(session, "E").Position.X, Is.EqualTo(1000));

@@ -108,6 +108,38 @@ namespace Pal3.Core.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Mv3CancellationDuringFrameReadStopsBeforeTriangleData(bool metadataOnly)
+        {
+            byte[] bytes = Mv3Fixture("", 0);
+            using var source = new CancellationTokenSource();
+            using var reader = new SafeBinaryReader(new CancelOnFrameSkip(bytes, source));
+            var error = Assert.Throws<System.OperationCanceledException>(() =>
+                new Mv3FileReader().Read(reader, 936, metadataOnly, metadataOnly ? null : bytes, source.Token));
+            Assert.That(error.CancellationToken, Is.EqualTo(source.Token));
+            Assert.That(reader.Position, Is.LessThan(reader.Length));
+        }
+
+        private sealed class CancelOnFrameSkip : MemoryStream
+        {
+            private readonly CancellationTokenSource _source;
+
+            public CancelOnFrameSkip(byte[] data, CancellationTokenSource source) : base(data)
+            {
+                _source = source;
+            }
+
+            public override long Seek(long offset, SeekOrigin loc)
+            {
+                long position = base.Seek(offset, loc);
+                // Skip three packed vertices, plus the frame tick for metadata-only reads.
+                if (loc == SeekOrigin.Current && (offset == 3 * 8 || offset == 4 + 3 * 8))
+                    _source.Cancel();
+                return position;
+            }
+        }
+
         private static byte[] Mv3Fixture(string field, int invalid)
         {
             using var stream = new MemoryStream();

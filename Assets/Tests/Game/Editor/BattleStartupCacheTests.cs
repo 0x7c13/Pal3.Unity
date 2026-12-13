@@ -53,6 +53,24 @@ namespace Pal3.Game.Tests
             Assert.Throws<ObjectDisposedException>(() => cache.TakeData());
         }
 
+        [Test, Category("LocalGameData")]
+        public void CancelledStartupStopsBeforeLoadingTheNextModelOrPublishingItsMetadata()
+        {
+            string root = DataRoot();
+            using var source = new CancellationTokenSource();
+            using var data = BattleData.OpenRuntime(root, 936);
+            var actor = new BattleParticipant { ActorId = 101 };
+            string path = data.ActionPath(actor, ActorConstants.ActionToNameMap[ActorActionType.BeAttack]);
+            source.Cancel();
+            var token = source.Token;
+            Assert.Throws<OperationCanceledException>(() => BattleData.OpenRuntime(root, 936, token));
+            Assert.Throws<OperationCanceledException>(() => data.ActorModel(path, true, token));
+            Assert.Throws<OperationCanceledException>(() => new Mv3MetadataReader().Read(Array.Empty<byte>(), 936, token));
+            Assert.Throws<OperationCanceledException>(() => data.PrepareCommonData(token));
+            Assert.That(data.PreparedAnimationCount, Is.Zero);
+            Assert.That(data.ActorModel(path, true).Meshes, Is.Not.Empty);
+        }
+
         [TestCase(ActorActionType.BeAttack)]
         [TestCase(ActorActionType.Win)]
         [Category("LocalGameData")]
