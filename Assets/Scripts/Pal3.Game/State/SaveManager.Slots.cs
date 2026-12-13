@@ -212,7 +212,7 @@ namespace Pal3.Game.State
             return BuildListCard(slot, revision, entry, modified, recoveredBackup, defaultLevelResolver);
         }
 
-        private static string GetSaveLocation(string city, string scene)
+        internal static string GetSaveLocation(string city, string scene)
         {
 #if PAL3
             // Use the original scene-entry notes. Scene ids are not floor numbers
@@ -1466,22 +1466,7 @@ namespace Pal3.Game.State
             _playerProgress.RestoreProgress(snapshot.Progress);
             _inventoryManager.RestoreInventory(snapshot.Money, snapshot.Items);
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle, recalculateAttributes: false);
-            GameSystems.Special.SpecialGameplayState special = snapshot.Special;
-#if PAL3
-            if (special == null)
-            {
-                // Earlier v2 checkpoints lack both flags. The original story unlocks purification
-                // at 40100 and sword travel in Q11 script 1001 at 111000.
-                int story = snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId);
-                special = new GameSystems.Special.SpecialGameplayState
-                {
-                    SwordPurifyingEnabled = story >= 40100,
-                    SwordSkillEnabled = story >= 111000,
-                    SwordFacesKnown = snapshot.Battle?.MagicSword?.PurificationCount is null or 0,
-                };
-            }
-#endif
-            ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Restore(special);
+            ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Restore(ResolveSpecialState(snapshot));
             _favorManager.RestoreFavor(snapshot.Favor);
             _postProcessManager.Execute(new SceneEnableRainCommand(snapshot.RainActive ? 1 : 0));
             _worldMapManager.RestoreRegionEnablement(snapshot.MapRegions);
@@ -1499,6 +1484,26 @@ namespace Pal3.Game.State
             ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState.Restore(
                 snapshot.CombatFlags, snapshot.LostHp, snapshot.LostMp);
 #endif
+        }
+
+        internal static GameSystems.Special.SpecialGameplayState ResolveSpecialState(GameSaveSnapshot snapshot)
+        {
+            GameSystems.Special.SpecialGameplayState special = snapshot.Special;
+#if PAL3
+            if (special == null)
+            {
+                // Earlier v2 checkpoints lack both flags. The original story unlocks purification
+                // at 40100 and sword travel in Q11 script 1001 at 111000.
+                int story = snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId);
+                special = new GameSystems.Special.SpecialGameplayState
+                {
+                    SwordPurifyingEnabled = story >= 40100,
+                    SwordSkillEnabled = story >= 111000,
+                    SwordFacesKnown = snapshot.Battle?.MagicSword?.PurificationCount is null or 0,
+                };
+            }
+#endif
+            return special;
         }
 
         private IEnumerator WaitForSceneInitialization(GameSaveSnapshot snapshot, GameScene scene,

@@ -226,7 +226,7 @@ namespace Pal3.Game.GameSystems.Team
             }).ToArray();
         }
 
-        private static int GetSkillProficiency(ActorProgress progress, int id, SkillInfo skill)
+        internal static int GetSkillProficiency(ActorProgress progress, int id, SkillInfo skill)
         {
             int tier = skill.Type is SkillType.AssistMagic or SkillType.DamageMagic or SkillType.RecoverMagic &&
                 skill.CumulativeUseThresholds != null
@@ -594,7 +594,7 @@ namespace Pal3.Game.GameSystems.Team
         }
 #endif
 
-        private int[] CalculateMaximumAttributes(int actorId, ActorProgress progress,
+        internal int[] CalculateMaximumAttributes(int actorId, ActorProgress progress,
             BattleMagicSwordSnapshot magicSword = null, bool usesNativeDefaultWeapon = false,
             bool includePermanentBonuses = true)
         {
@@ -669,7 +669,7 @@ namespace Pal3.Game.GameSystems.Team
                 WeaponChanged?.Invoke(actorId);
         }
 
-        private static ActorProgress CopyProgress(ActorProgress source) => new()
+        internal static ActorProgress CopyProgress(ActorProgress source) => new()
         {
             Level = source.Level,
             Experience = source.Experience,
@@ -784,7 +784,7 @@ namespace Pal3.Game.GameSystems.Team
             LearnTechniquesForLevel(command.ActorId, progress);
         }
 
-        private int MinimumExperience(int level)
+        internal int MinimumExperience(int level)
         {
             if (level < _experienceThresholds.Length)
                 return Math.Max(0, _experienceThresholds[level]);
@@ -793,7 +793,7 @@ namespace Pal3.Game.GameSystems.Team
             return level == MaximumLevel && _experienceThresholds.Length == MaximumLevel ? int.MaxValue : 0;
         }
 
-        private void LearnTechniquesForLevel(int actorId, ActorProgress progress)
+        internal void LearnTechniquesForLevel(int actorId, ActorProgress progress)
         {
             foreach ((int id, SkillInfo skill) in _skills)
             {

@@ -371,13 +371,13 @@ namespace Pal3.Game.UI.NativeMenus
 
         private bool _thumbnailVisibilityDirty;
 
-        internal void ItemThumbnail(int itemId, Rect bounds, Transform parent, string model, string skin)
+        internal void ItemThumbnail(int itemId, Rect bounds, Transform parent, string model, string skin, bool defer)
         {
             RectTransform host = Rect("Item " + itemId, bounds, parent);
             var image = host.gameObject.AddComponent<RawImage>();
             image.raycastTarget = false;
             ScrollRect scroll = FindOwningScrollRect(host);
-            if (scroll == null)
+            if (scroll == null && !defer)
             {
                 image.texture = Art.GetItemThumbnail(model, skin);
                 image.enabled = image.texture != null;
@@ -386,7 +386,9 @@ namespace Pal3.Game.UI.NativeMenus
 
             image.enabled = false;
             _thumbnailVisibilityDirty = true;
-            _pendingThumbnails.Add((image, scroll, GetTopDownRectInAncestor(scroll.content, host), model, skin));
+            // Paged grids have no scroll viewport. Their visible rows share the same frame budget.
+            Rect area = scroll == null ? default : GetTopDownRectInAncestor(scroll.content, host);
+            _pendingThumbnails.Add((image, scroll, area, model, skin));
         }
 
         private void RenderVisibleThumbnails()
@@ -400,15 +402,18 @@ namespace Pal3.Game.UI.NativeMenus
             for (int i = 0; i < _pendingThumbnails.Count; i++)
             {
                 var entry = _pendingThumbnails[i];
-                if (entry.Image == null || entry.Scroll == null)
+                if (entry.Image == null)
                 {
                     _pendingThumbnails.RemoveAt(i--);
                     continue;
                 }
 
-                float top = entry.Scroll.content.anchoredPosition.y;
-                if (entry.Bounds.yMax <= top || entry.Bounds.yMin >= top + entry.Scroll.viewport.rect.height)
-                    continue;
+                if (entry.Scroll != null)
+                {
+                    float top = entry.Scroll.content.anchoredPosition.y;
+                    if (entry.Bounds.yMax <= top || entry.Bounds.yMin >= top + entry.Scroll.viewport.rect.height)
+                        continue;
+                }
 
                 _pendingThumbnails.RemoveAt(i--);
                 entry.Image.texture = Art.GetItemThumbnail(entry.Model, entry.Skin);
@@ -574,7 +579,7 @@ namespace Pal3.Game.UI.NativeMenus
                 _parent.alpha > 0f;
         }
 
-        private bool IsParentInteractive()
+        internal bool IsParentInteractive()
         {
             return CanAcceptUiInput() && _parent.interactable;
         }

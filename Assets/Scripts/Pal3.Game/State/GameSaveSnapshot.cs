@@ -16,7 +16,7 @@ namespace Pal3.Game.State
     using BattleModel = global::Pal3.Battle;
 
     [Preserve]
-    internal sealed class GameSaveSnapshot
+    internal sealed partial class GameSaveSnapshot
     {
         internal const int CurrentVersion = 2;
 #if PAL3
@@ -186,6 +186,8 @@ namespace Pal3.Game.State
     [Preserve]
     internal sealed class SavedSceneActor
     {
+        internal SavedSceneActor Copy() => (SavedSceneActor)MemberwiseClone();
+
         public bool? Active;
         public int? Layer;
         public float? X;

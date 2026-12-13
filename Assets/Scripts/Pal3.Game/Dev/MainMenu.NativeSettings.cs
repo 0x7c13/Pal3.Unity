@@ -105,7 +105,7 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private Button BeginSettingsFrame(Action back = null, bool sidebar = true, string title = "游戏设置")
+        private Button BeginSettingsFrame(Action back = null, bool sidebar = true, string title = "游戏设置", Action closeAction = null)
         {
             NativeBegin(NativeMenuPage.Settings, title, back ?? ExitNativeSettings, navigation: false);
             _settingsRuntimeLabel = null;
@@ -129,8 +129,14 @@ namespace Pal3.Game.Dev
             SettingsFill("Settings top line", new Rect(52, 116, 696, 1), SettingsLine);
             if (sidebar)
                 SettingsFill("Settings divider", new Rect(214, 138, 1, 390), SettingsLine);
-            SettingsText("Settings title", title, new Rect(52, 60, 620, 32), 23);
-            Button close = SettingsButton(back == null ? "关闭设置" : "关闭选项", new Rect(704, 52, 44, 44), back ?? ExitNativeSettings);
+            var heading = SettingsText("Settings title", title, new Rect(52, 60, closeAction == null ? 620 : 242, 32), 23);
+            if (closeAction != null)
+            {
+                heading.textWrappingMode = TextWrappingModes.NoWrap;
+                heading.overflowMode = TextOverflowModes.Ellipsis;
+                heading.richText = false;
+            }
+            Button close = SettingsButton(back == null ? "关闭设置" : "关闭选项", new Rect(704, 52, 44, 44), closeAction ?? back ?? ExitNativeSettings);
             var glyph = close.GetComponentInChildren<TextMeshProUGUI>();
             glyph.text = "×";
             glyph.fontSize = 26;

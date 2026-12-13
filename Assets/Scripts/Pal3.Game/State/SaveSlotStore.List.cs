@@ -76,16 +76,18 @@ namespace Pal3.Game.State
             }
         }
 
-        internal ListPreview ReadListPreview(int slot, SlotRevision cached, HashSet<int> itemIds = null, bool inheritanceOnly = false)
+        private (SlotBytes Primary, SlotBytes Backup) ReadSlotPair(int slot)
         {
-            SlotBytes primary;
-            SlotBytes backup;
             lock (SlotLock)
             {
                 string path = GetSlotPath(slot);
-                primary = ReadSlotBytes(path);
-                backup = ReadSlotBytes(path + ".bak");
+                return (ReadSlotBytes(path), ReadSlotBytes(path + ".bak"));
             }
+        }
+
+        internal ListPreview ReadListPreview(int slot, SlotRevision cached, HashSet<int> itemIds = null, bool inheritanceOnly = false)
+        {
+            var (primary, backup) = ReadSlotPair(slot);
 
             // Keep the exact pair of hashes, including the backup, even for warm previews.
             var revision = new SlotRevision(primary.Revision, backup.Revision);

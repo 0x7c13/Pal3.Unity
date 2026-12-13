@@ -95,15 +95,15 @@ namespace Pal3.Game.Dev
             }
 
             _nativeTimeMoneyHeader = null;
-            if (!_isInInitView && _nativePage is (NativeMenuPage.Status or NativeMenuPage.Inventory or NativeMenuPage.Equipment or
+            if ((!_isInInitView || _editDraft != null) && _nativePage is (NativeMenuPage.Status or NativeMenuPage.Inventory or NativeMenuPage.Equipment or
                 NativeMenuPage.Skills or NativeMenuPage.Formation or NativeMenuPage.Catalogue or NativeMenuPage.System or
                 NativeMenuPage.Save or NativeMenuPage.Load or NativeMenuPage.Settings))
             {
                 Image header = _nativeView.Picture(@"ui\gamemainui\communal\timemoney.tga", NativeTimeMoneyRect);
-                TextMeshProUGUI money = _nativeView.Text("Money", _inventory.GetTotalMoney().ToString(), new Rect(621, 0, 129, 22), 17,
+                TextMeshProUGUI money = _nativeView.Text("Money", (_editDraft?.Save.Money ?? _inventory.GetTotalMoney()).ToString(), new Rect(621, 0, 129, 22), 17,
                     new Color(31 / 255f, 251 / 255f, 1));
                 money.alignment = TextAlignmentOptions.Right;
-                _nativeView.Text("Play time", PlayTimeTracker.Format(_saveManager.PlayTimeSeconds),
+                _nativeView.Text("Play time", PlayTimeTracker.Format(_editDraft?.Save.PlayTimeSeconds ?? _saveManager.PlayTimeSeconds),
                     new Rect(646, 21, 104, 20), 14, NativeLight).alignment = TextAlignmentOptions.Right;
                 _nativeTimeMoneyHeader = header != null ? header.rectTransform : money.rectTransform;
             }
@@ -209,7 +209,7 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        private void NativeItemIcon(int itemId, Rect bounds, Transform parent = null)
+        private void NativeItemIcon(int itemId, Rect bounds, Transform parent = null, bool defer = false)
         {
             if (!_inventory.TryGetItemInfo(itemId, out var item) || string.IsNullOrEmpty(item.ModelName))
                 return;
@@ -232,7 +232,7 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            _nativeView.ItemThumbnail(itemId, bounds, parent, model, textureOverride);
+            _nativeView.ItemThumbnail(itemId, bounds, parent, model, textureOverride, defer);
         }
 
         private bool NativeModel(string path, Rect bounds, bool rotate = true, bool freezeAtEnd = false)

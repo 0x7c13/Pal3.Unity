@@ -207,7 +207,7 @@ namespace Pal3.Game.Dev
             clouds.AddLayer(_nativeView, middleClouds, 16, 136, 25, 25);
             _nativeView.Picture(@"ui\menu\mountainb.tga", new Rect(556, 204, 54, 115));
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
-            _nativeView.Picture(@"ui\menu\log0.tga", new Rect(200, 223, 381, 143));
+            Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(200, 223, 381, 143));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
             NativeButton("新的故事", new Rect(152, 0, 236, 156), NativeNewGame, @"ui\menu\btn_xindegushi");
             NativeButton("旧的回忆", new Rect(416, 0, 236, 156), SetupLoadMenuButtons, @"ui\menu\btn_jiudehuiyi");
@@ -221,7 +221,7 @@ namespace Pal3.Game.Dev
             _nativeView.Picture(@"ui\menu\mountaina.tga", new Rect(183, 211, 250, 180));
             clouds.AddLayer(_nativeView, middleClouds, 16, 136, 25, 25);
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
-            _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
+            Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
             NativeButton("新的故事", new Rect(166, 30, 226, 172), NativeNewGame, @"ui\menu\btn_xdgs");
             NativeButton("旧的回忆", new Rect(406, 30, 226, 172), SetupLoadMenuButtons, @"ui\menu\btn_jdhy");
@@ -230,6 +230,8 @@ namespace Pal3.Game.Dev
             NativeButton("游戏信息", new Rect(590, 181, 131, 243), ShowNativeSettings, @"ui\menu\btn_yxxx");
             NativeButton("离开游戏", new Rect(406, 423, 226, 172), NativeQuit, @"ui\menu\btn_lkyx");
 #endif
+            if (logo != null)
+                logo.gameObject.AddComponent<NativeTitleSaveEditor>().Bind(_nativeView, logo, OpenSaveEditor);
             NativeComplete();
         }
 

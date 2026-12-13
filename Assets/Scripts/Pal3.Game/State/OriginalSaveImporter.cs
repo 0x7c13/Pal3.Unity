@@ -12,6 +12,7 @@ namespace Pal3.Game.State
     using System.IO;
     using System.Linq;
     using System.Text;
+    using System.Threading.Tasks;
     using Camera;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
@@ -78,6 +79,34 @@ namespace Pal3.Game.State
         internal static GameSaveSnapshot Read(byte[] bytes, GameResourceProvider resources,
             PlayerProgressManager progress)
         {
+            var save = ReadState(bytes, resources, progress, out var scenes, out var misc);
+            save.OriginalArchiveSha256 = OriginalSaveFolder.Hash(bytes);
+            ReadScenes(scenes.Span, resources, save, misc.Span);
+            return save;
+        }
+
+        // SCN decoding uses the live resource provider. Yield between maps instead
+        // of moving that provider onto a worker or processing all maps in one frame.
+        internal static async Task<GameSaveSnapshot> ReadForEditorAsync(byte[] bytes, GameResourceProvider resources,
+            PlayerProgressManager progress, Func<bool> active)
+        {
+            var save = ReadState(bytes, resources, progress, out var scenes, out _);
+            var history = new SceneHistory();
+            do
+            {
+                await Task.Yield();
+                if (!active())
+                    throw new OperationCanceledException();
+                int consumed = ReadSceneBatch(scenes.Span, resources, save, history, System.Diagnostics.Stopwatch.StartNew());
+                scenes = scenes.Slice(consumed);
+            }
+            while (history.Remaining > 0);
+            return save;
+        }
+
+        private static GameSaveSnapshot ReadState(byte[] bytes, GameResourceProvider resources,
+            PlayerProgressManager progress, out ReadOnlyMemory<byte> scenes, out ReadOnlyMemory<byte> fixedMisc)
+        {
             ReadOnlySpan<byte> file = bytes;
             if (file.Length < HeaderSize || !file[..4].SequenceEqual(Magic) || file[4] != 1)
                 throw new InvalidDataException("Unsupported original save signature or version.");
@@ -119,7 +148,6 @@ namespace Pal3.Game.State
 
             var save = new GameSaveSnapshot
             {
-                OriginalArchiveSha256 = OriginalSaveFolder.Hash(bytes),
                 City = city,
                 Scene = room,
                 KeepSceneEntryObjectChanges = true,
@@ -149,7 +177,8 @@ namespace Pal3.Game.State
             ReadCurrentNpcs(file[npcsOffset..], scene, tilemap, navigation.Layers.Length, save);
             ReadGlobals(file[globalsOffset..scenesOffset], save);
             ReadOnlySpan<byte> misc = ReadFixedMisc(file, miscOffset, npcsOffset, navigation.Layers.Length);
-            ReadScenes(file[scenesOffset..soundOffset], resources, save, misc);
+            scenes = bytes.AsMemory(scenesOffset, soundOffset - scenesOffset);
+            fixedMisc = bytes.AsMemory(miscOffset, misc.Length);
             ReadMisc(misc, save);
             save.Minimap = ReadMinimap(file, navigation, pastOffset, miscOffset, npcsOffset, city, room);
 #if PAL3
@@ -753,11 +782,27 @@ namespace Pal3.Game.State
         private static void ReadScenes(ReadOnlySpan<byte> data, GameResourceProvider resources, GameSaveSnapshot save,
             ReadOnlySpan<byte> misc)
         {
-            int sceneCount = ReadCount(ref data, SceneInfoSize + 8);
-            var objects = new Dictionary<(string, string, int), SavedSceneObject>();
-            var queryArchive = new NativeArchiveQuerySnapshot { MissingScenesKnownAbsent = true };
-            var monsters = new Dictionary<(string, string, int), SavedSceneMonster>();
-            for (int i = 0; i < sceneCount; i++)
+            ReadSceneBatch(data, resources, save, new SceneHistory(), null);
+        }
+
+        private sealed class SceneHistory
+        {
+            internal int Remaining = -1;
+            internal readonly Dictionary<(string, string, int), SavedSceneObject> Objects = new();
+            internal readonly NativeArchiveQuerySnapshot Queries = new() { MissingScenesKnownAbsent = true };
+            internal readonly Dictionary<(string, string, int), SavedSceneMonster> Monsters = new();
+        }
+
+        private static int ReadSceneBatch(ReadOnlySpan<byte> data, GameResourceProvider resources, GameSaveSnapshot save,
+            SceneHistory history, System.Diagnostics.Stopwatch budget)
+        {
+            int length = data.Length;
+            if (history.Remaining < 0)
+                history.Remaining = ReadCount(ref data, SceneInfoSize + 8);
+            var objects = history.Objects;
+            var queryArchive = history.Queries;
+            var monsters = history.Monsters;
+            while (history.Remaining > 0)
             {
                 string city = ResourceName(data[..32]);
                 string room = ResourceName(data.Slice(32, 32));
@@ -866,6 +911,9 @@ namespace Pal3.Game.State
                         };
                     }
                 }
+                history.Remaining--;
+                if (history.Remaining > 0 && budget?.ElapsedMilliseconds >= 4)
+                    return length - data.Length;
             }
 
             if (!data.IsEmpty)
@@ -873,6 +921,7 @@ namespace Pal3.Game.State
             save.NativeArchiveQueries = queryArchive;
             save.World.AddRange(objects.Values);
             save.Monsters.AddRange(monsters.Values);
+            return length;
         }
 
 #if PAL3A
