@@ -8,9 +8,7 @@ namespace Engine.DataLoader
     using System;
     using System.Buffers;
     using System.IO;
-#if UNITY_EDITOR
     using System.Runtime.CompilerServices;
-#endif
     using System.Threading.Tasks;
     using UnityEngine;
 
@@ -25,8 +23,8 @@ namespace Engine.DataLoader
         private AudioClip _clip;
         private int _channels, _rate, _bits, _samples, _offset, _count;
         private float[] _block;
+        private bool _silent;
 
-#if UNITY_EDITOR
         // -noaudio creates clips without a native sample clock. Retain the WAV
         // duration for the playback queues only as long as the clip is alive.
         private sealed class SilentTiming
@@ -35,15 +33,16 @@ namespace Engine.DataLoader
         }
 
         private static readonly ConditionalWeakTable<AudioClip, SilentTiming> SilentDurations = new();
-#endif
 
         public static double GetDurationSeconds(AudioClip clip)
         {
-#if UNITY_EDITOR
-            if (AudioClipLoader.SilentBatchMode && SilentDurations.TryGetValue(clip, out var timing))
+            int samples = clip.samples;
+            if (samples == 0 && SilentDurations.TryGetValue(clip, out var timing))
+            {
                 return timing.Seconds;
-#endif
-            return clip.samples > 0 && clip.frequency > 0 ? (double)clip.samples / clip.frequency : clip.length;
+            }
+
+            return samples > 0 && clip.frequency > 0 ? (double)samples / clip.frequency : clip.length;
         }
 
         public WaveClipLoader(Func<Stream> open)
@@ -60,9 +59,19 @@ namespace Engine.DataLoader
                 return false;
             _read.GetAwaiter().GetResult();
             if (_clip == null)
+            {
                 _clip = AudioClip.Create("PCM sound", _samples / _channels, _channels, _rate, false);
-            if (_clip == null || !AudioClipLoader.SilentBatchMode &&
-                !_clip.SetData(_block.AsSpan(0, _count), _offset / _channels))
+                if (_clip == null)
+                {
+                    throw new InvalidDataException("Unity could not create a PCM clip.");
+                }
+
+                // A disabled mixer provides no sample storage in both the editor and player.
+                // Querying outputSampleRate directly logs an error when audio is disabled.
+                _silent = _clip.samples == 0 && AudioSettings.GetConfiguration().sampleRate == 0;
+            }
+
+            if (!_silent && !_clip.SetData(_block.AsSpan(0, _count), _offset / _channels))
                 throw new InvalidDataException("Unity could not load PCM samples.");
             _offset += _count;
             if (_offset < _samples)
@@ -70,10 +79,8 @@ namespace Engine.DataLoader
                 _read = Task.Run(ReadBlock);
                 return false;
             }
-#if UNITY_EDITOR
-            if (AudioClipLoader.SilentBatchMode)
+            if (_silent)
                 SilentDurations.Add(_clip, new SilentTiming { Seconds = (double)(_samples / _channels) / _rate });
-#endif
             clip = _clip;
             _clip = null;
             return true;

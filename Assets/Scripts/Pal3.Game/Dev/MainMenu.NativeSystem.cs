@@ -64,12 +64,13 @@ namespace Pal3.Game.Dev
             _nativeView.Picture(SystemArt + "musiceffecttext.tga", new Rect(654, 388, 56, 24));
             var exitRect = new Rect(681, 460, 69, 71);
 #endif
-            NativeButton("离开游戏", exitRect, exit ?? (() => NativeConfirm("返回标题界面？", "离开游戏", returnToPage,
-                () =>
+            Action leave = exit ?? (() => NativeConfirm("返回标题界面？", "离开游戏", NativeClick(returnToPage),
+                NativeClick(() =>
                 {
                     _gameSettings.SaveSettings();
                     Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-                })), SystemArt + "ExitGame");
+                })));
+            NativeButton("离开游戏", exitRect, NativeClick(leave, NativeSfxPopup), SystemArt + "ExitGame");
         }
 
         private void ShowSettingsFromSavePage(Action returnToPage)
@@ -209,12 +210,12 @@ namespace Pal3.Game.Dev
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(200, 223, 381, 143));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
-            NativeButton("新的故事", new Rect(152, 0, 236, 156), NativeNewGame, @"ui\menu\btn_xindegushi");
-            NativeButton("旧的回忆", new Rect(416, 0, 236, 156), SetupLoadMenuButtons, @"ui\menu\btn_jiudehuiyi");
-            NativeButton("前尘忆梦", new Rect(59, 175, 128, 256), ShowNativeGallery, @"ui\menu\btn_qianchenyimeng");
-            NativeButton("把臂同游", new Rect(585, 179, 128, 256), ShowNativeTitleReplays, @"ui\menu\btn_babitongyou");
-            NativeButton("制作群", new Rect(142, 446, 236, 154), ShowNativeCredits, @"ui\menu\btn_zhizuoqun");
-            NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeQuit, @"ui\menu\btn_likaiyouxi");
+            NativeButton("新的故事", new Rect(152, 0, 236, 156), NativeClick(NativeNewGame), @"ui\menu\btn_xindegushi");
+            NativeButton("旧的回忆", new Rect(416, 0, 236, 156), NativeClick(SetupLoadMenuButtons), @"ui\menu\btn_jiudehuiyi");
+            NativeButton("前尘忆梦", new Rect(59, 175, 128, 256), NativeClick(ShowNativeGallery), @"ui\menu\btn_qianchenyimeng");
+            NativeButton("把臂同游", new Rect(585, 179, 128, 256), NativeClick(ShowNativeTitleReplays), @"ui\menu\btn_babitongyou");
+            NativeButton("制作群", new Rect(142, 446, 236, 154), NativeClick(ShowNativeCredits), @"ui\menu\btn_zhizuoqun");
+            NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeClick(NativeQuit), @"ui\menu\btn_likaiyouxi");
 #elif PAL3A
             _nativeView.Picture(@"ui\menu\beijing.tga", new Rect(185, 87, 430, 430));
             clouds.AddLayer(_nativeView, distantClouds, 10, 90, 20, 20);
@@ -223,12 +224,12 @@ namespace Pal3.Game.Dev
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
-            NativeButton("新的故事", new Rect(166, 30, 226, 172), NativeNewGame, @"ui\menu\btn_xdgs");
-            NativeButton("旧的回忆", new Rect(406, 30, 226, 172), SetupLoadMenuButtons, @"ui\menu\btn_jdhy");
-            NativeButton("前尘听梦", new Rect(120, 208, 137, 247), ShowNativeGallery, @"ui\menu\btn_qctm");
-            NativeButton("仙剑图目", new Rect(164, 392, 222, 170), ShowNativeArtbook, @"ui\menu\btn_xjtm");
-            NativeButton("游戏信息", new Rect(590, 181, 131, 243), ShowNativeSettings, @"ui\menu\btn_yxxx");
-            NativeButton("离开游戏", new Rect(406, 423, 226, 172), NativeQuit, @"ui\menu\btn_lkyx");
+            NativeButton("新的故事", new Rect(166, 30, 226, 172), NativeClick(NativeNewGame), @"ui\menu\btn_xdgs");
+            NativeButton("旧的回忆", new Rect(406, 30, 226, 172), NativeClick(SetupLoadMenuButtons), @"ui\menu\btn_jdhy");
+            NativeButton("前尘听梦", new Rect(120, 208, 137, 247), NativeClick(ShowNativeGallery), @"ui\menu\btn_qctm");
+            NativeButton("仙剑图目", new Rect(164, 392, 222, 170), NativeClick(ShowNativeArtbook), @"ui\menu\btn_xjtm");
+            NativeButton("游戏信息", new Rect(590, 181, 131, 243), NativeClick(ShowNativeSettings), @"ui\menu\btn_yxxx");
+            NativeButton("离开游戏", new Rect(406, 423, 226, 172), NativeClick(NativeQuit), @"ui\menu\btn_lkyx");
 #endif
             if (logo != null)
                 logo.gameObject.AddComponent<NativeTitleSaveEditor>().Bind(_nativeView, logo, OpenSaveEditor);
@@ -251,7 +252,7 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        private void NativeQuit() => NativeConfirm("离开游戏？", "离开游戏", ShowNativeTitle, () =>
+        private void NativeQuit() => NativeConfirm("离开游戏？", "离开游戏", NativeClick(ShowNativeTitle), NativeClick(() =>
         {
             _gameSettings.SaveSettings();
 #if UNITY_EDITOR
@@ -259,7 +260,7 @@ namespace Pal3.Game.Dev
 #else
             Application.Quit();
 #endif
-        });
+        }));
 
 #if PAL3
         // Original UICoverFrm::Reset sets m_speed = 22.68f in 800x600 space
@@ -279,7 +280,7 @@ namespace Pal3.Game.Dev
             _nativeView.Picture(@"ui\UILib\zzq.tga", new Rect(11, 12, 284, height), scroll.content, trim: true);
             NativeMenuAutoScroll autoScroll = scroll.gameObject.AddComponent<NativeMenuAutoScroll>();
             autoScroll.Configure(scroll, NativeCreditsScrollSpeed, NativeCreditsManualPauseSeconds);
-            Button backButton = NativeButton("返回", new Rect(640, 530, 130, 44), ShowNativeTitle);
+            Button backButton = NativeButton("返回", new Rect(640, 530, 130, 44), NativeClick(ShowNativeTitle));
             NativeComplete(backButton);
         }
 #endif

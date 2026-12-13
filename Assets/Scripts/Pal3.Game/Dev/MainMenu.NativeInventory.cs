@@ -415,7 +415,7 @@ namespace Pal3.Game.Dev
             sub.raycastTarget = false;
 
             NativeButton("合成制作", new Rect(summaryBounds.center.x - 64f, 76f, 128f, 28f),
-                () => ShowNativeSpecial(NativeMenuPage.Crafting));
+                NativeClick(() => ShowNativeSpecial(NativeMenuPage.Crafting)));
         }
 
         private void DrawNativeInventorySortButtons(NativeMenuView view, float sortY,

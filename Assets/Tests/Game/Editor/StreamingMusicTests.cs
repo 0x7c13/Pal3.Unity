@@ -90,7 +90,13 @@ namespace Pal3.Game.Tests
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
             if (!Directory.Exists(root))
                 Assert.Ignore("Original local data unavailable.");
-            string path = Path.Combine(root, "snd", BattleData.Variant == "PAL3" ? "wa029.wav" : "WA029.WAV");
+            yield return CheckStreamedWave(root, "wa029.wav", 33792);
+            yield return CheckStreamedWave(root, "wc030.wav", 54069);
+        }
+
+        private static IEnumerator CheckStreamedWave(string root, string fileName, int frames)
+        {
+            string path = Path.Combine(root, "snd", BattleData.Variant == "PAL3" ? fileName : fileName.ToUpperInvariant());
             AudioClip clip = null;
             int callbacks = 0;
             try
@@ -102,10 +108,10 @@ namespace Pal3.Game.Tests
                 });
                 Assert.That(callbacks, Is.EqualTo(1));
                 Assert.That(clip, Is.Not.Null);
-                Assert.That(WaveClipLoader.GetDurationSeconds(clip), Is.EqualTo(33792d / 22050d).Within(1e-8));
-                if (!SilentBatchMode)
+                Assert.That(WaveClipLoader.GetDurationSeconds(clip), Is.EqualTo((double)frames / 22050).Within(1e-8));
+                if (AudioSettings.GetConfiguration().sampleRate != 0)
                 {
-                    Assert.That(clip.samples, Is.EqualTo(33792));
+                    Assert.That(clip.samples, Is.EqualTo(frames));
                     Assert.That(clip.frequency, Is.EqualTo(22050));
                 }
             }
@@ -115,9 +121,6 @@ namespace Pal3.Game.Tests
                     Object.DestroyImmediate(clip);
             }
         }
-
-        private static bool SilentBatchMode => Application.isBatchMode &&
-            Environment.GetCommandLineArgs().Contains("-noaudio", StringComparer.OrdinalIgnoreCase);
 
         [TestCase(8, 1)]
         [TestCase(16, 2)]
@@ -154,10 +157,11 @@ namespace Pal3.Game.Tests
             {
                 Assert.That(SpinWait.SpinUntil(() => wave.TryLoad(out clip), TimeSpan.FromSeconds(5)), Is.True);
                 Assert.That(clip, Is.Not.Null);
-                if (SilentBatchMode)
+                Assert.That(WaveClipLoader.GetDurationSeconds(clip), Is.EqualTo((double)frames / 44100).Within(1e-8));
+                if (AudioSettings.GetConfiguration().sampleRate == 0)
                 {
                     Assert.That(clip.samples, Is.Zero, "The disabled Unity mixer has no native PCM storage.");
-                    Assert.Ignore("PCM readback requires the Unity mixer. Run without -noaudio.");
+                    return;
                 }
                 Assert.That(clip.samples, Is.EqualTo(frames));
                 var samples = new float[frames * channels];

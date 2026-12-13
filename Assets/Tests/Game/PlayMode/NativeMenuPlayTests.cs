@@ -249,7 +249,12 @@ namespace Pal3.Game.Tests
             last = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
             Capture(View(), "Save-slot-99");
             yield return Activate(last, "pad");
-            yield return Activate(ButtonFor("读取此存档"), "touch");
+            using (var sounds = new OperationFeedbackSoundProbe())
+            {
+                yield return Activate(ButtonFor("读取此存档"), "touch");
+                Assert.That(sounds.Names().Count(name => name == "wa030"), Is.EqualTo(1));
+            }
+
             yield return Wait(() => !saves.IsRestoring, "slot 99 restore");
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
@@ -1436,6 +1441,7 @@ namespace Pal3.Game.Tests
             Assert.That(new[]
             {
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
+                nameof(MenuClickAudioNewStoryBindsAcrossReset),
                 nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
                 nameof(TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands),

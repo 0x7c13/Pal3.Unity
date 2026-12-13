@@ -416,7 +416,7 @@ namespace Pal3.Game.Dev
                     bool active = i == model.CategoryIndex;
                     Button catBtn = NativeArtLabelButton(model.Categories[i],
                         new Rect(454 + i * tabW, 42, tabW - 2f, 26),
-                        () => model.SelectCategory(idx),
+                        NativeClick(() => model.SelectCategory(idx)),
                         active ? NativeSelRowPath : NativeRawBtnPrefix,
                         active ? NativeLight : NativeInk, 14);
                     if (active)
@@ -524,8 +524,8 @@ namespace Pal3.Game.Dev
 
             // Bottom bar with return button.
             if (!model.Purchase && model.ConfirmSale != null)
-                NativeArtLabelButton("确定", new Rect(NativeExitBtnRect.xMin - 124, 560, 108, 30), model.ConfirmSale, NativeRawBtnPrefix, NativeInk, 16);
-            Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), model.Back, NativeRawBtnPrefix, NativeInk, 16);
+                NativeArtLabelButton("确定", new Rect(NativeExitBtnRect.xMin - 124, 560, 108, 30), NativeClick(model.ConfirmSale), NativeRawBtnPrefix, NativeInk, 16);
+            Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);
             NativeServiceExitButton(model.Back);
@@ -551,7 +551,13 @@ namespace Pal3.Game.Dev
             Button subtract = null, add = null, least = null, most = null;
             void SetQuantity(int value)
             {
-                selected = Math.Clamp(value, 1, maximum);
+                int next = Math.Clamp(value, 1, maximum);
+                if (next != selected)
+                {
+                    PlayNativeUiFeedbackSfx(NativeSfxQuantity);
+                }
+
+                selected = next;
                 number.text = selected.ToString();
                 total.text = $"共 {(long)selected * unitPrice:N0} 文";
                 slider?.SetValueWithoutNotify(selected);
@@ -573,8 +579,8 @@ namespace Pal3.Game.Dev
             least = NativeButton("最少", new Rect(156, 354, 112, 44), () => SetQuantity(1));
             most = NativeButton("最多", new Rect(532, 354, 112, 44), () => SetQuantity(maximum));
             SetQuantity(selected);
-            NativeButton("确定", new Rect(236, 430, 148, 44), () => confirm?.Invoke(selected));
-            Button cancel = NativeButton("取消", new Rect(416, 430, 148, 44), back);
+            NativeButton("确定", new Rect(236, 430, 148, 44), NativeClick(() => confirm?.Invoke(selected)));
+            Button cancel = NativeButton("取消", new Rect(416, 430, 148, 44), NativeClick(back));
             NativeComplete(cancel);
         }
 
@@ -624,14 +630,14 @@ namespace Pal3.Game.Dev
                     () => StepQuantity(-1), NativeAddBtnPrefix);
                 quantity = NativeArtLabelButton($"数量 {qty}/{maximum}",
                     new Rect(panel.x + 38, panel.y + 38, 94, 34),
-                    () => ShowNativeQuantityPicker(selected.Name, qty, maximum, selected.UnitPrice,
-                        model.SetQuantity, () => NativeRenderTradeBrowser(model)),
+                    NativeClick(() => ShowNativeQuantityPicker(selected.Name, qty, maximum, selected.UnitPrice,
+                        model.SetQuantity, () => NativeRenderTradeBrowser(model)), NativeSfxPopup),
                     NativeRawBtnPrefix, NativeInk, 14);
                 increase = NativeButton("增加 1", new Rect(panel.x + 134, panel.y + 38, 24, 34),
                     () => StepQuantity(1), NativeSubBtnPrefix);
 
                 most = NativeArtLabelButton($"最大 {maximum}", new Rect(panel.x + 162, panel.y + 41, 64, 28),
-                    () => model.SetQuantity(maximum), NativeRawBtnPrefix, NativeInk, 14,
+                    NativeClick(() => model.SetQuantity(maximum), NativeSfxQuantity), NativeRawBtnPrefix, NativeInk, 14,
                     enabled: qty != maximum);
 
                 total = _nativeView.Text("Line total", $"{lineTotal:N0} 文",
@@ -659,6 +665,7 @@ namespace Pal3.Game.Dev
                 void StepQuantity(int step)
                 {
                     int next = Math.Clamp(qty + step, 1, maximum);
+                    PlayNativeUiFeedbackSfx(NativeSfxQuantity);
                     bool limitsChanged = qty == 1 || qty == maximum || next == 1 || next == maximum;
                     model.Quantity = qty = next;
                     model.QuantityStepped?.Invoke(qty);
@@ -679,12 +686,12 @@ namespace Pal3.Game.Dev
                     string cartBtnLabel = selected.CartQuantity > 0 ? "更新待购" : "加入待购";
                     fallbackFocus = NativeArtLabelButton(cartBtnLabel,
                         new Rect(panel.x + 12, panel.y + 84, 102, 32),
-                        () => model.UpdateCart(selected.ItemId, qty), NativeRawBtnPrefix, NativeInk, 15);
+                        NativeClick(() => model.UpdateCart(selected.ItemId, qty)), NativeRawBtnPrefix, NativeInk, 15);
 
                     if (selected.CartQuantity > 0)
                     {
                         NativeArtLabelButton("移除", new Rect(panel.x + 120, panel.y + 84, 62, 32),
-                            () => model.RemoveFromCart(selected.ItemId), NativeRawBtnPrefix, NativeInk, 15);
+                            NativeClick(() => model.RemoveFromCart(selected.ItemId)), NativeRawBtnPrefix, NativeInk, 15);
                     }
 
 #if PAL3
@@ -692,7 +699,7 @@ namespace Pal3.Game.Dev
                     string dickerArt = hasCart ? @"ui\assistant\Communal\bDicker" : @"ui\assistant\Communal\UnDicker.tga";
                     NativeButton($"结算待购（{model.CartItemCount}件 · {model.CartSubtotal}文）",
                         new Rect(panel.x + 230, panel.y + 86, 94, 28),
-                        model.OpenCheckout, dickerArt, enabled: hasCart);
+                        NativeClick(model.OpenCheckout), dickerArt, enabled: hasCart);
 #endif
                 }
                 else
@@ -707,7 +714,7 @@ namespace Pal3.Game.Dev
                     {
                         NativeButton($"结算待购（{model.CartItemCount}件）",
                             new Rect(panel.x + 230, panel.y + 86, 94, 28),
-                            model.OpenCheckout, @"ui\assistant\Communal\bDicker", enabled: true);
+                            NativeClick(model.OpenCheckout), @"ui\assistant\Communal\bDicker", enabled: true);
                     }
 #endif
                 }
@@ -724,7 +731,7 @@ namespace Pal3.Game.Dev
                 {
                     fallbackFocus = NativeArtLabelButton("移除待购",
                         new Rect(panel.x + 12, panel.y + 84, 108, 32),
-                        () => model.RemoveFromCart(selected.ItemId), NativeRawBtnPrefix, NativeInk, 15);
+                        NativeClick(() => model.RemoveFromCart(selected.ItemId)), NativeRawBtnPrefix, NativeInk, 15);
                 }
 
 #if PAL3
@@ -732,7 +739,7 @@ namespace Pal3.Game.Dev
                 {
                     NativeButton($"结算待购（{model.CartItemCount}件）",
                         new Rect(panel.x + 230, panel.y + 86, 94, 28),
-                        model.OpenCheckout, @"ui\assistant\Communal\bDicker", enabled: true);
+                        NativeClick(model.OpenCheckout), @"ui\assistant\Communal\bDicker", enabled: true);
                 }
 #endif
             }
@@ -810,7 +817,7 @@ namespace Pal3.Game.Dev
                     ? $@"ui\assistant\Equip\bDK{fold}"
                     : $@"ui\assistant\Equip\UnDK{fold}.tga";
                 Button dkBtn = NativeButton($"{fold} 折 · {amount} 文",
-                    new Rect(bx, by, 84, 50), () => model.MakeOffer(fold), art, enabled: canOffer);
+                    new Rect(bx, by, 84, 50), NativeClick(() => model.MakeOffer(fold)), art, enabled: canOffer);
                 if (canOffer)
                     preferred ??= dkBtn;
 
@@ -826,9 +833,9 @@ namespace Pal3.Game.Dev
             preferred ??= fullPriceBtn;
 
             NativeArtLabelButton("清空待购", new Rect(bargainPanel.x + 24, bargainPanel.y + 316, 148, 32),
-                model.ClearCart, NativeRawBtnPrefix, NativeInk, 15);
+                NativeClick(model.ClearCart), NativeRawBtnPrefix, NativeInk, 15);
             NativeArtLabelButton("返回选购", new Rect(bargainPanel.x + 186, bargainPanel.y + 316, 148, 32),
-                model.Back, NativeRawBtnPrefix, NativeInk, 15);
+                NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 15);
 
             // Bottom dialogue / feedback box.
             Rect talkPanel = new(34, 428, 706, 114);
@@ -873,7 +880,7 @@ namespace Pal3.Game.Dev
 
             Button ok = NativeArtLabelButton("离开",
                 new Rect(panel.x + (panel.width - 136) * 0.5f, panel.yMax - 52, 136, 34),
-                leave, NativeRawBtnPrefix, NativeInk, 17);
+                NativeClick(leave), NativeRawBtnPrefix, NativeInk, 17);
 
             NativeServiceExitButton(leave);
             NativeComplete(ok);

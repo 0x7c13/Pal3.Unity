@@ -41,7 +41,7 @@ namespace Pal3.Game.Dev
                     first = button;
             }
             _nativeView.Text("ReplayHint", "在故事中体验小游戏后解锁，解锁记录跨存档保留。", new Rect(192, 66, 428, 82), 19, NativeLight);
-            var back = NativeButton("返回标题", new Rect(745, 537, 56, 63), ShowNativeTitle, @"ui\Menu\Sub_Exit");
+            var back = NativeButton("返回标题", new Rect(745, 537, 56, 63), NativeClick(ShowNativeTitle), @"ui\Menu\Sub_Exit");
             NativeComplete(first ?? back);
         }
 
@@ -49,6 +49,7 @@ namespace Pal3.Game.Dev
         {
             if (!_gameSettings.Progress.IsMiniGameUnlocked(game))
                 return;
+            PlayNativeUiFeedbackSfx(NativeSfxOk);
             NativeBegin(NativeMenuPage.Title, "把臂同游", ShowNativeTitleReplays, navigation: false);
             _nativeView.Picture(@"ui\menu\background.tga", new Rect(0, 0, 800, 600));
             string art = game == TitleMiniGame.Wolf ? "sdcty.tga" : game == TitleMiniGame.Appraisal ? "jd.tga" : "hx.tga";
@@ -57,7 +58,7 @@ namespace Pal3.Game.Dev
             _nativeView.Picture(@"ui\GameMainUI\Communal\smt_Line.tga", new Rect(786, 0, 14, 600));
             _nativeView.Picture(@"ui\Assistant\Deal\FlagT.tga", new Rect(365, 218, 68, 32));
             NativeButton("开始游戏", new Rect(320, 250, 162, 38), () => StartTitleReplay(game), ReplayArt + "btn");
-            NativeButton("返回", new Rect(320, 289, 162, 38), ShowNativeTitleReplays, ReplayArt + "btn");
+            NativeButton("返回", new Rect(320, 289, 162, 38), NativeClick(ShowNativeTitleReplays), ReplayArt + "btn");
             _nativeView.Picture(@"ui\Assistant\Deal\FlagB.tga", new Rect(365, 327, 68, 11));
             NativeComplete();
         }
@@ -67,6 +68,7 @@ namespace Pal3.Game.Dev
             if (TitleReplays == null || TitleReplays.Active != null || !_isInInitView ||
                 !_gameSettings.Progress.IsMiniGameUnlocked(game))
                 return;
+            PlayNativeUiFeedbackSfx(NativeSfxOk);
             _nativeView.Hide();
             _pageBack = null;
             _mainMenuCanvasGroup.alpha = 0;

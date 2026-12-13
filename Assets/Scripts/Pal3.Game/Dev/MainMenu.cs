@@ -534,7 +534,10 @@ namespace Pal3.Game.Dev
             if (!CheckLoadLocation())
                 return;
             if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
+            {
+                PlayNativeUiFeedbackSfx(NativeSfxLoad);
                 return;
+            }
 
             if (slotChanged)
                 SetupLoadMenuButtons();

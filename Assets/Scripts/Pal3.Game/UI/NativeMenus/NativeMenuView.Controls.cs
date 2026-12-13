@@ -1015,6 +1015,22 @@ namespace Pal3.Game.UI.NativeMenus
         }
     }
 
+    // Unity skips Button.onClick for non-interactable buttons. Keep those controls
+    // out of navigation and only report an actual pointer click.
+    internal sealed class NativeDisabledButtonClick : MonoBehaviour, IPointerClickHandler
+    {
+        internal Action Clicked;
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && isActiveAndEnabled &&
+                TryGetComponent(out Button button) && button.enabled && !button.interactable)
+            {
+                Clicked?.Invoke();
+            }
+        }
+    }
+
     internal sealed class NativeMenuControl : MonoBehaviour, ISelectHandler, IDeselectHandler, IPointerEnterHandler, IPointerMoveHandler
     {
         internal string Label

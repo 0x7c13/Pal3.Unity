@@ -27,11 +27,16 @@ namespace Pal3.Game.Dev
 
     public sealed partial class MainMenu
     {
+        // PAL3 ui/UISoundDefine.h
         private const string NativeSfxOk = "wa001";
         private const string NativeSfxSelect = "wa002";
+        private const string NativeSfxPopup = "wa003";
         private const string NativeSfxError = "wa004";
+        private const string NativeSfxQuantity = "wa005";
+        private const string NativeSfxPage = "wa016";
         private const string NativeSfxEquip = "wa024";
         private const string NativeSfxLineup = "wa028";
+        private const string NativeSfxLoad = "wa030";
 #if PAL3
         // Original PAL3 UISoundDefine.h:23 & SystemUI.cpp:1075 (SND_SYS_SAVE).
         internal const string NativeSfxSave = "wa029";

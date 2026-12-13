@@ -127,7 +127,7 @@ namespace Pal3.Game.Dev
             {
                 Button backButton = NativeArtLabelButton("返回",
                     new Rect(panel.x + (panel.width - 132) * 0.5f, panel.yMax - 46, 132, 32),
-                    back, NativeRawBtnPrefix, NativeInk, 17);
+                    NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
                 preferred ??= backButton;
             }
 
@@ -163,7 +163,7 @@ namespace Pal3.Game.Dev
             {
                 preferred = NativeArtLabelButton("返回",
                     new Rect(panel.x + (panel.width - 136) * 0.5f, panel.yMax - 48, 136, 34),
-                    back, NativeRawBtnPrefix, NativeInk, 17);
+                    NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
             }
 
             NativeComplete(preferred);
@@ -216,7 +216,7 @@ namespace Pal3.Game.Dev
                 ("住宿", stayAction, stayAction != null),
             };
             if (talkAction != null)
-                flagItems.Add(("交谈", talkAction, true));
+                flagItems.Add(("交谈", NativeClick(talkAction), true));
             flagItems.Add(("离开", leaveAction, true));
 
             Button preferred = RenderScrollFlagColumn(new Vector2(88, 120), flagItems);
@@ -267,9 +267,9 @@ namespace Pal3.Game.Dev
                 money >= price ? NativeAccentCyan : new Color(1f, 0.55f, 0.48f)).alignment = TextAlignmentOptions.Center;
 
             Button confirm = NativeButton($"确认支付 {price} 文",
-                new Rect(card.x + 96, card.y + 236, 112, 34), confirmAction, NativeYesBtnPrefix);
+                new Rect(card.x + 96, card.y + 236, 112, 34), NativeClick(confirmAction), NativeYesBtnPrefix);
             NativeButton("取消",
-                new Rect(card.x + 260, card.y + 236, 112, 34), backAction, NativeNoBtnPrefix);
+                new Rect(card.x + 260, card.y + 236, 112, 34), NativeClick(backAction), NativeNoBtnPrefix);
 
             NativeComplete(confirm);
         }
@@ -506,7 +506,13 @@ namespace Pal3.Game.Dev
                 if (maximum <= 0)
                     return;
 
-                selectedAmount = Math.Clamp(nextAmount, 1, maximum);
+                int amount = Math.Clamp(nextAmount, 1, maximum);
+                if (amount != selectedAmount)
+                {
+                    PlayNativeUiFeedbackSfx(NativeSfxQuantity);
+                }
+
+                selectedAmount = amount;
                 selectedText.text = nativeFrame ? $"{selectedAmount:N0}" : $"投资：{selectedAmount:N0}";
                 cashText.text = nativeFrame ? $"{money - selectedAmount:N0}" : $"持有：{money - selectedAmount:N0}";
                 totalText.text = nativeFrame ? $"{currentInvestment + selectedAmount:N0}" : $"已投资：{currentInvestment + selectedAmount:N0}";
@@ -583,12 +589,12 @@ namespace Pal3.Game.Dev
 
                 confirmButton = NativeButton($"确认投资 {selectedAmount} 文",
                     new Rect(controls.x + 146, controls.y + 128, 114, 34),
-                    () => confirmInvest?.Invoke(selectedAmount), NativeYesBtnPrefix);
+                    NativeClick(() => confirmInvest?.Invoke(selectedAmount)), NativeYesBtnPrefix);
                 confirmLabelText = confirmButton.GetComponentInChildren<TextMeshProUGUI>(includeInactive: true);
                 preferred = confirmButton;
 
                 backButton = NativeButton("返回",
-                    new Rect(controls.x + 286, controls.y + 128, 114, 34), back, NativeNoBtnPrefix);
+                    new Rect(controls.x + 286, controls.y + 128, 114, 34), NativeClick(back), NativeNoBtnPrefix);
             }
             else
             {
@@ -597,7 +603,7 @@ namespace Pal3.Game.Dev
                     new Rect(controls.x + 24, controls.y + 76, controls.width - 48, 32), 18,
                     new Color(1f, 0.72f, 0.52f)).alignment = TextAlignmentOptions.Center;
                 preferred = NativeArtLabelButton("返回",
-                    new Rect(controls.x + 210, controls.y + 128, 124, 34), back, NativeRawBtnPrefix, NativeInk, 17);
+                    new Rect(controls.x + 210, controls.y + 128, 124, 34), NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
             }
 
             exitButton = NativeServiceExitButton(back);
@@ -638,7 +644,7 @@ namespace Pal3.Game.Dev
                 string prefix = active ? NativeSelRowPath : NativeRawBtnPrefix;
                 Button btn = NativeArtLabelButton(active ? $"★ {modes[i]}" : modes[i],
                     new Rect(left.x + 24, left.y + 94 + i * 54, left.width - 48, 40),
-                    () => selectMode(idx), prefix, active ? NativeLight : NativeInk, 18);
+                    NativeClick(() => selectMode(idx)), prefix, active ? NativeLight : NativeInk, 18);
                 if (active)
                     preferred = btn;
             }
@@ -653,7 +659,7 @@ namespace Pal3.Game.Dev
             RenderPawnshopPolicyRow("赎当", unhock, levels, setUnhock, right.x + 24, right.y + 262, right.width - 48);
 
             NativeArtLabelButton("返回当铺", new Rect(right.x + 122, right.yMax - 54, 140, 34),
-                back, NativeRawBtnPrefix, NativeInk, 17);
+                NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
 
             NativeServiceExitButton(back);
             NativeComplete(preferred);
@@ -671,7 +677,7 @@ namespace Pal3.Game.Dev
                 bool active = i == current;
                 NativeArtLabelButton(active ? $"[{levels[i]}]" : levels[i],
                     new Rect(x + i * (btnW + 10f), y + 28, btnW, 32),
-                    () => select(val), active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 16);
+                    NativeClick(() => select(val)), active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 16);
             }
         }
 
@@ -728,7 +734,7 @@ namespace Pal3.Game.Dev
             }
 
             Button backBtn = NativeArtLabelButton("返回当铺", new Rect(332, 520, 136, 34),
-                back, NativeRawBtnPrefix, NativeInk, 17);
+                NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
             NativeServiceExitButton(back);
             NativeComplete(preferred ?? backBtn);
         }
@@ -748,7 +754,9 @@ namespace Pal3.Game.Dev
                 _nativeView.Picture(@"ui\assistant\Deal\FlagM.tga", new Rect(origin.x + 4, y + 1, 104, stepH));
                 (string label, Action action, bool enabled) = items[i];
                 Button btn = NativeArtLabelButton(label, new Rect(origin.x, y, btnW, btnH),
-                    action, enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+                    _nativeServicePage is NativeMenuPage.Trade or NativeMenuPage.Pawnshop or NativeMenuPage.Crafting
+                        ? NativeClick(action) : action,
+                    enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                     enabled ? NativeInk : NativeInkMuted, 17, TextAlignmentOptions.Center, enabled);
                 if (enabled)
                     preferred ??= btn;
@@ -789,7 +797,7 @@ namespace Pal3.Game.Dev
         {
             if (back == null)
                 return null;
-            return NativeButton("离开", NativeExitBtnRect, back, NativeExitBtnPrefix);
+            return NativeButton("离开", NativeExitBtnRect, NativeClick(back), NativeExitBtnPrefix);
         }
 
         private void NativeItemDetailCard(int itemId, Rect frame, string footerNote = null, int? unitPrice = null,

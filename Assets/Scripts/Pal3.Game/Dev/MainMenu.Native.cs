@@ -151,6 +151,21 @@ namespace Pal3.Game.Dev
             return _nativeView.Button(label, bounds, action, artPrefix, enabled, parent);
         }
 
+        // Bind feedback to accepted input, so rebuilding a page or restoring focus stays silent.
+        private static Action NativeClick(Action action, string sound = NativeSfxOk)
+        {
+            if (action == null)
+            {
+                return null;
+            }
+
+            return () =>
+            {
+                PlayNativeUiFeedbackSfx(sound);
+                action();
+            };
+        }
+
         private void NativePanel(Rect bounds)
         {
             RectTransform backdrop = _nativeView.Rect("Panel backdrop", bounds);
@@ -342,12 +357,16 @@ namespace Pal3.Game.Dev
                 string art = current ? folder + "Un" + tab.Art + ".tga" : folder + tab.Art;
                 if (!tab.Enabled && _nativeView.Art.Contains(folder + "No" + tab.Art + ".tga"))
                     art = folder + "No" + tab.Art + ".tga";
-                NativeButton(tab.Label, rect, () => NativeNavigate(tab.Page), art, tab.Enabled);
+                Button button = NativeButton(tab.Label, rect, () => NativeNavigate(tab.Page), art, tab.Enabled);
+                if (!tab.Enabled)
+                {
+                    BindNativeDisabledSound(button);
+                }
             }
 #if PAL3
-            NativeButton("返回游戏", new Rect(762, 549, 38, 48), CloseNativeMenu, folder + "Exit");
+            NativeButton("返回游戏", new Rect(762, 549, 38, 48), NativeClick(CloseNativeMenu), folder + "Exit");
 #elif PAL3A
-            NativeButton("返回游戏", new Rect(736, 536, 64, 64), CloseNativeMenu, folder + "Exit");
+            NativeButton("返回游戏", new Rect(736, 536, 64, 64), NativeClick(CloseNativeMenu), folder + "Exit");
 #endif
             _nativeView.TabRequested = delta =>
             {
@@ -357,8 +376,21 @@ namespace Pal3.Game.Dev
             };
         }
 
+        private void BindNativeDisabledSound(Button button)
+        {
+            // Original UIButton and UIPushButton report disabled clicks. Locked replay cards use UIButtonEXA and stay silent.
+            button.gameObject.AddComponent<NativeDisabledButtonClick>().Clicked = () =>
+            {
+                if (_nativeView.IsParentInteractive() && button.transform.IsChildOf(_nativeView.Content))
+                {
+                    PlayNativeUiFeedbackSfx(NativeSfxError);
+                }
+            };
+        }
+
         private void NativeNavigate(NativeMenuPage page)
         {
+            PlayNativeUiFeedbackSfx(NativeSfxOk);
             var team = _teamManager.GetActorsInMenuOrder();
             PlayerActorId actor = team.FirstOrDefault(candidate => (int)candidate == _nativeActor);
             if (!team.Contains(actor) && team.Count > 0)

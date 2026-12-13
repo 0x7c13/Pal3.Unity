@@ -14,13 +14,6 @@ namespace Engine.DataLoader
 
     public static class AudioClipLoader
     {
-#if UNITY_EDITOR
-        internal static readonly bool SilentBatchMode = Application.isBatchMode &&
-            Array.Exists(Environment.GetCommandLineArgs(), arg => string.Equals(arg, "-noaudio", StringComparison.OrdinalIgnoreCase));
-#else
-        internal const bool SilentBatchMode = false;
-#endif
-
         /// <summary>
         /// Load Unity AudioClip from file.
         /// </summary>
