@@ -72,6 +72,10 @@ namespace Pal3.Game.Scene
             internal Dictionary<Vector2Int, int> ExitDistances;
         }
 
+        private static bool IsJiulongFourTimberRow(SceneObjects.SceneObject obstacle) =>
+            obstacle is SceneObjects.SpecialSwitchObject && obstacle.SceneInfo.Is("m02", "1") &&
+            obstacle.ObjectInfo.Id is 6 or 8 or 9 or 11 && obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing;
+
         internal void SetPlayerBarrier(SceneObjects.SceneObject obstacle, bool active)
         {
             if (active)
@@ -81,8 +85,9 @@ namespace Pal3.Game.Scene
                 bool blocks = obstacle switch
                 {
                     SceneObjects.FallableObstacleObject => obstacle.SceneInfo.Is("m18", "2"),
-                    // The middle pair in Jiulong Slope reaches the cliff only
-                    // when the edge tiles are included. Keep each stump independent.
+                    // Only seal the two known crossings. Other timbers guard dead ends
+                    // where an old save could otherwise be stranded without Chang Qing.
+                    _ when IsJiulongFourTimberRow(obstacle) => true,
                     SceneObjects.SpecialSwitchObject when obstacle.SceneInfo.Is("m02", "1") =>
                         obstacle.ObjectInfo.Id is 19 or 20 && obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing,
                     SceneObjects.SpecialSwitchObject => obstacle.SceneInfo.Is("m16", "1") &&
@@ -133,8 +138,12 @@ namespace Pal3.Game.Scene
                             obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
                     }
                     else if (obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is { enabled: true } box)
+                    {
+                        // In a narrow seam both tile centres can be inside neighbouring boxes.
+                        // Allow old saves to move toward the nearest exit without admitting new entries.
                         AddBarrierCells(obstacles.Cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
-                            pad: true, sealEdges: true, solid: obstacles.Solid);
+                            pad: true, sealEdges: true, solid: IsJiulongFourTimberRow(obstacle) ? null : obstacles.Solid);
+                    }
                 }
                 _playerObstacles.Add(layer, obstacles);
             }
