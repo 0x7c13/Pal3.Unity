@@ -207,8 +207,8 @@ namespace Pal3.Game.GameSystems.Minimap
             ObjectSnapshot previous = _snapshots[index];
             if (previous.Active != next.Active || previous.Info.Type != next.Info.Type ||
                 previous.Info.LayerIndex != next.Info.LayerIndex || previous.NonBlocking != next.NonBlocking ||
-                previous.InteractionCount != next.InteractionCount ||
-                ((int)next.Info.Type == 15 && !previous.Position.Equals(next.Position)))
+                previous.InteractionCount != next.InteractionCount || previous.HasClimbAction != next.HasClimbAction ||
+                (next.Info.Type == Core.Contract.Enums.SceneObjectType.Climbable && !previous.Position.Equals(next.Position)))
                 PaintVersion++;
             _snapshots[index] = next;
         }
@@ -1108,6 +1108,8 @@ namespace Pal3.Game.GameSystems.Minimap
             public readonly bool NonBlocking;
             public readonly string ModelPath;
             public readonly bool NativeType17;
+            // Parameters is shared by struct copies. Capture the value before a later in-place edit.
+            public readonly bool HasClimbAction;
 
             public ObjectSnapshot(ScnObjectInfo info, bool active, Vector3 position,
                 Matrix4x4 rotation, int interactionCount = 0, bool? nonBlocking = null, string modelPath = null, bool nativeType17 = false)
@@ -1120,6 +1122,8 @@ namespace Pal3.Game.GameSystems.Minimap
                 NonBlocking = nonBlocking ?? InitialNonBlocking(info);
                 ModelPath = modelPath;
                 NativeType17 = nativeType17;
+                HasClimbAction = active && info.Type == Core.Contract.Enums.SceneObjectType.Climbable &&
+                    ClimbableObject.HasClimbAction(info);
             }
         }
 

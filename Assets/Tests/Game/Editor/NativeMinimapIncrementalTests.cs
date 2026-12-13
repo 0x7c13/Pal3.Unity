@@ -303,6 +303,60 @@ namespace Pal3.Game.Tests
             Assert.That(fixture.Captures, Is.Empty);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StationaryClimbableMarkerRepaintsWhenScriptOrEndpointChanges(bool changeScript)
+        {
+            using var fixture = new Fixture();
+            var info = fixture.Road.ObjectInfo;
+            info.Type = SceneObjectType.Climbable;
+            info.ScriptId = 0;
+            fixture.Road.ObjectInfo = info;
+            fixture.Map.SyncPendingChanges();
+            var layer = Fixture.Layer();
+            var mask = new MinimapLayerExploration(0, 64, 64);
+            var creator = new MinimapTextureCreator(new UnityTextureFactory()) { ObjectMap = fixture.Map };
+            var full = new MinimapTextureCreator(new UnityTextureFactory()) { ObjectMap = fixture.Map };
+            var texture = creator.CreateMinimapTexture(layer, mask);
+            var reference = full.CreateMinimapTexture(layer, mask);
+            try
+            {
+                creator.Reveal(texture, layer, mask, 30, 30);
+                var native = (Texture2D)texture.NativeObject;
+                var withoutMarker = native.GetPixels32();
+                Assert.That(fixture.Map.GetClimbableMarkerCenters(0, mask), Is.Empty);
+                if (changeScript)
+                {
+                    info.ScriptId = 1;
+                }
+                else
+                {
+                    info.Parameters[0] = 1;
+                }
+                fixture.Road.ObjectInfo = info;
+                fixture.Map.SyncPendingChanges();
+                Assert.That(fixture.Map.GetClimbableMarkerCenters(0, mask).Count(), Is.EqualTo(1));
+                creator.Reveal(texture, layer, mask, 30, 30);
+                full.Reveal(reference, layer, mask.Copy(), 30, 30);
+                var withMarker = native.GetPixels32();
+                CollectionAssert.AreEqual(((Texture2D)reference.NativeObject).GetPixels32(), withMarker);
+                Assert.That(withMarker.SequenceEqual(withoutMarker), Is.False);
+
+                info.ScriptId = 0;
+                info.Parameters[0] = 0;
+                fixture.Road.ObjectInfo = info;
+                fixture.Map.SyncPendingChanges();
+                creator.Reveal(texture, layer, mask, 30, 30);
+                Assert.That(fixture.Map.GetClimbableMarkerCenters(0, mask), Is.Empty);
+                CollectionAssert.AreEqual(withoutMarker, native.GetPixels32());
+            }
+            finally
+            {
+                texture.Destroy();
+                reference.Destroy();
+            }
+        }
+
         private static int[] Grid(NativeMinimapObjectMap map) =>
             Enumerable.Range(0, 64 * 64).Select(i => map.GetOwner(0, i % 64, i / 64)).ToArray();
 
