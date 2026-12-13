@@ -74,6 +74,7 @@ namespace Pal3.Game.Tests
                     stillDefault.IsDebugInfoEnabled = false;
                     stillDefault.CameraRotationSpeed = 1.75f;
                     stillDefault.TargetFrameRate = 240;
+                    stillDefault.ToonContactShadows = false;
                     stillDefault.BloomEnabled = false;
                     store.Set(nameof(GameSettings.IsVoiceOverEnabled), true);
                     stillDefault.ResolutionScale = .5f;
@@ -86,11 +87,13 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.False, "An explicitly disabled overlay must stay disabled.");
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
+                Assert.That(reloaded.ToonContactShadows, Is.False);
                 Assert.That(reloaded.BloomEnabled, Is.False);
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.True, "The reserved voice preference must persist even while its UI is hidden.");
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
 
                 reloaded.ResetSettings();
+                Assert.That(reloaded.ToonContactShadows, Is.True);
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.True);
                 Assert.That(reloaded.IsDebugInfoDetailed, Is.False);
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1));

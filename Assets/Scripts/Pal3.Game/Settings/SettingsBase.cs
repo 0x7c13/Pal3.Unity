@@ -178,7 +178,8 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private bool _toonContactShadows;
+        private bool _toonContactShadows = true;
+
         public bool ToonContactShadows
         {
             get => _toonContactShadows;
@@ -250,13 +251,6 @@ namespace Pal3.Game.Settings
         {
             get => _toonEnvironmentContrastStrength;
             internal set => SetFloatOption(ref _toonEnvironmentContrastStrength, value, 1.0f);
-        }
-
-        private float _toonContactShadowStrength = 1.25f;
-        public float ToonContactShadowStrength
-        {
-            get => _toonContactShadowStrength;
-            internal set => SetFloatOption(ref _toonContactShadowStrength, value, 2.0f);
         }
 
         private float _toonCharacterLightingStrength = 0.9f;
