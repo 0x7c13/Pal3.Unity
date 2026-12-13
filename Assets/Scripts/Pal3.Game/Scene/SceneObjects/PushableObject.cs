@@ -18,6 +18,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Nav;
+    using Core.DataReader.Pol;
     using Core.DataReader.Scn;
     using Data;
     using Engine.Animation;
@@ -28,6 +29,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
+    using GameBoxVector3 = Core.Primitives.GameBoxVector3;
     using Quaternion = UnityEngine.Quaternion;
     using Vector2 = UnityEngine.Vector2;
     using Vector3 = UnityEngine.Vector3;
@@ -55,6 +57,59 @@ namespace Pal3.Game.Scene.SceneObjects
             _sceneStateManager = ServiceLocator.Instance.Get<SceneStateManager>();
             _tilemap = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene().GetTilemap();
             _physicsManager = ServiceLocator.Instance.Get<IPhysicsManager>();
+        }
+
+        internal static GameBoxVector3? GetBidirectionalEndpoint(ScnObjectInfo info,
+            float rotation, int direction, PolFile model)
+        {
+            if (model.Meshes.Length == 0)
+                return null;
+
+            // The original uses a fixed world-Z offset. PushableObject moves one mean
+            // mesh width along local forward, so a reverse push must land at the SCN center.
+            var bounds = new Bounds(model.Meshes[0].GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
+            foreach (var mesh in model.Meshes)
+            {
+                bounds.Encapsulate(mesh.GameBoxBoundsMin.ToUnityPosition());
+                bounds.Encapsulate(mesh.GameBoxBoundsMax.ToUnityPosition());
+            }
+            float step = (bounds.size.x + bounds.size.z) / 2f;
+            Vector3 forward = new GameBoxVector3(info.GameBoxXRotation, rotation, 0f).ToUnityQuaternion() * Vector3.forward;
+            return info.GameBoxPosition + (forward * (direction * step)).ToGameBoxPosition();
+        }
+
+        internal void RestoreLegacyEndpoint(ScnObjectInfo authored, SceneObjectStateOverride state)
+        {
+            if (!SceneInfo.IsCity("m21") || authored.Parameters[0] != 2 ||
+                state.BidirectionalPushableObjectState is not (1 or -1) || state.GameBoxPosition is not { } saved ||
+                !authored.Name.EndsWith(".pol", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            // Old original-save imports kept the native Z offset but reversed the push
+            // direction. Require both the exact old endpoint and its linked door pair.
+            int direction = -state.BidirectionalPushableObjectState.Value;
+            var origin = authored.GameBoxPosition;
+            const float tolerance = .01f;
+            if (MathF.Abs(saved.X - origin.X) > tolerance || MathF.Abs(saved.Y - origin.Y) > tolerance ||
+                MathF.Abs(saved.Z - origin.Z - direction * 50f) > tolerance)
+                return;
+
+            int DoorState(int index) => _sceneStateManager.TryGetSceneObjectStateOverride(
+                SceneInfo.CityName, SceneInfo.SceneName, authored.Parameters[index], out var door) ? door.SwitchState ?? 0 : 0;
+            if (DoorState(1) != (direction == -1 ? 1 : 0) || DoorState(2) != (direction == 1 ? 1 : 0))
+                return;
+
+            var resources = ServiceLocator.Instance.Get<GameResourceProvider>();
+            var model = resources.GetGameResourceFile<PolFile>(ModelFileVirtualPath);
+            var info = ObjectInfo;
+            if (GetBidirectionalEndpoint(authored, info.GameBoxYRotation, direction, model) is not { } endpoint)
+                return;
+
+            // CanPushTo reads the live override independently of the rendered position.
+            state.BidirectionalPushableObjectState = direction;
+            state.GameBoxPosition = endpoint;
+            info.GameBoxPosition = endpoint;
+            ObjectInfo = info;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
@@ -112,12 +167,19 @@ namespace Pal3.Game.Scene.SceneObjects
             return sceneObjectGameEntity;
         }
 
+        // A click from the top of a standable box belongs to platform movement.
+        internal bool CanPushFromPointer(Vector3 player) =>
+            !_isInteractionInProgress && (_standingPlatformController == null || IsAtPushHeight(player));
+
+        private bool IsAtPushHeight(Vector3 player) =>
+            MathF.Abs(player.y - GetGameEntity().Transform.Position.y) <= 1f;
+
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
             IGameEntity pushableEntity = GetGameEntity();
 
             // Don't allow player to push object if it's not on the same "layer"
-            if (MathF.Abs(playerActorGameEntity.Transform.Position.y - pushableEntity.Transform.Position.y) > 1f)
+            if (!IsAtPushHeight(playerActorGameEntity.Transform.Position))
             {
                 return;
             }
@@ -201,10 +263,19 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            // A room change can interrupt alignment, the push or the linked door.
+            // Stop the entire chain before it advances another animation or saves state.
+            IGameEntity owner = GetGameEntity();
+            return GamePlay.PlayerGamePlayManager.RunInteractionAsync(PushAsync(ctx, owner),
+                () => !ReferenceEquals(owner, GetGameEntity()) || owner.IsNullOrDisposed() ||
+                    ctx.PlayerActorGameEntity.IsNullOrDisposed());
+        }
+
+        private IEnumerator PushAsync(InteractionContext ctx, IGameEntity pushableEntity)
+        {
             if (!IsInteractableBasedOnTimesCount()) yield break;
 
-            IGameEntity pushableEntity = GetGameEntity();
-            ITransform playerActorTransform =  ctx.PlayerActorGameEntity.Transform;
+            ITransform playerActorTransform = ctx.PlayerActorGameEntity.Transform;
             ITransform pushableObjectTransform = pushableEntity.Transform;
 
             Bounds bounds = GetMeshBounds();
@@ -267,6 +338,14 @@ namespace Pal3.Game.Scene.SceneObjects
                     _ => throw new NotSupportedException($"Unsupported bidirectional pushable state: {_bidiPushableGoalState}")
                 };
 
+                // The approach can be interrupted before the box moves. Commit
+                // the direction with the completed door and box positions.
+                Pal3.Instance.Execute(new SceneSaveGlobalBidirectionalPushableObjectStateCommand(
+                        SceneInfo.CityName,
+                        SceneInfo.SceneName,
+                        ObjectInfo.Id,
+                        _bidiPushableGoalState));
+
                 _bidiPushableCurrentState = 0;
                 _bidiPushableGoalState = 0;
             }
@@ -308,12 +387,6 @@ namespace Pal3.Game.Scene.SceneObjects
 
                 _bidiPushableGoalState = _bidiPushableCurrentState +
                                          (pushableEntity.Transform.Forward == direction ? 1 : -1);
-
-                Pal3.Instance.Execute(new SceneSaveGlobalBidirectionalPushableObjectStateCommand(
-                        SceneInfo.CityName,
-                        SceneInfo.SceneName,
-                        ObjectInfo.Id,
-                        _bidiPushableGoalState));
 
                 return true;
             }

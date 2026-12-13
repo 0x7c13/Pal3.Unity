@@ -65,13 +65,10 @@ namespace Pal3.Game.Audio
             string previousScript = _currentScriptMusic;
             CancellationToken token = BeginMusicPlayback(name);
             CancellationTokenSource owner = _musicCts;
-            if (string.IsNullOrEmpty(name) || name == AudioConstants.StopMusicName)
-                _musicPlayer.Stop();
-            else
+            if (!string.IsNullOrEmpty(name) && name != AudioConstants.StopMusicName)
             {
                 string path = FileConstants.GetMusicFileVirtualPath(name);
-                Pal3.Instance.StartCoroutine(PlayMusicAsync(path,
-                    _resourceProvider.GetMusicFilePathInCacheFolder(path), -1, token, _musicPlaybackRevision));
+                Pal3.Instance.StartCoroutine(PlayMusicAsync(path, -1, token, _musicPlaybackRevision));
             }
             return new AudioLease(() =>
             {
@@ -79,7 +76,6 @@ namespace Pal3.Game.Audio
                 if (!ReferenceEquals(owner, _musicCts) || token.IsCancellationRequested)
                     return;
                 BeginMusicPlayback(string.Empty);
-                _musicPlayer.Stop();
                 if (!string.IsNullOrEmpty(previousScript))
                     Execute(new PlayScriptMusicCommand(previousScript, restoreLoops));
                 else

@@ -35,7 +35,7 @@ namespace Pal3.ResourceBrowser.Tests
         public void Cleanup() => _catalog?.Dispose();
 
         [UnityTest]
-        public IEnumerator RealAudioLoadsAndReleasesArchiveTemporaryFiles()
+        public IEnumerator RealAudioLoadsWithoutTemporaryFiles()
         {
             foreach (string extension in new[] { ".wav", ".mp3" })
             {
@@ -53,14 +53,9 @@ namespace Pal3.ResourceBrowser.Tests
                 Assert.That(clip.length, Is.GreaterThan(0));
                 preview.Tick();
                 Assert.That(preview.Tick(), Is.False, "Idle audio must not continuously repaint the browser.");
-                string directory = preview.TemporaryDirectory;
-                ResourceMediaPreview.CleanupStaleTemporaryFiles();
-                if (directory != null)
-                    Assert.That(Directory.Exists(directory), Is.True, "Cleanup must preserve active previews.");
+                Assert.That(preview.TemporaryDirectory, Is.Null);
                 preview.Dispose();
                 Assert.That(clip == null, Is.True);
-                if (directory != null)
-                    Assert.That(Directory.Exists(directory), Is.False);
             }
         }
 
@@ -154,11 +149,11 @@ namespace Pal3.ResourceBrowser.Tests
         }
 
         [UnityTest]
-        public IEnumerator DisposingDuringExtractionCannotCreateMediaOrLeaveFiles()
+        public IEnumerator DisposingDuringMusicDecodeCannotCreateMediaOrLeaveFiles()
         {
             ResourceEntry entry = _catalog.Entries.First(e => e.IsArchived && e.Extension == ".mp3");
             var preview = new ResourceMediaPreview(_catalog, entry);
-            string directory = preview.TemporaryDirectory;
+            Assert.That(preview.TemporaryDirectory, Is.Null);
             preview.Dispose();
             double deadline = EditorApplication.timeSinceStartup + 2;
             while (EditorApplication.timeSinceStartup < deadline)
@@ -168,7 +163,6 @@ namespace Pal3.ResourceBrowser.Tests
             }
             Assert.That(preview.Audio, Is.Null);
             Assert.That(preview.Video, Is.Null);
-            Assert.That(Directory.Exists(directory), Is.False);
         }
 
         [Test]

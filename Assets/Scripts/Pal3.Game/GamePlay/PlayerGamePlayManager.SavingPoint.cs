@@ -38,7 +38,7 @@ namespace Pal3.Game.GamePlay
                 if (candidate is not SavingPointObject { IsActivated: true, IsInteracting: false } point ||
                     point.GetGameEntity().IsNullOrDisposed() ||
                     !SavingPointInteractionRules.CanSelectFromTouch(player, point.GetGameEntity().Transform.Position,
-                        layer, point.ObjectInfo.LayerIndex, point.ObjectInfo.Times))
+                        layer, point.GetInteractionLayer(scene), point.ObjectInfo.Times))
                     continue;
                 Vector3 offset = point.GetGameEntity().Transform.Position - player;
                 offset.y = 0;
@@ -81,6 +81,18 @@ namespace Pal3.Game.GamePlay
             _playerActorManager.RemoveControlLocker(_savingPointControlLocker);
         }
 
+        private bool CanSelectSavingPoint(GameScene scene, SavingPointObject point, Vector3 player, int layer)
+        {
+            if (!point.IsActivated || !SavingPointInteractionRules.CanSelect(player, point.GetGameEntity().Transform.Position,
+                    layer, point.GetInteractionLayer(scene), point.ObjectInfo.Times))
+                return false;
+#if PAL3
+            return HasFieldInteractionFloor(scene, player, point, layer);
+#elif PAL3A
+            return CanApproachSavingPointOnStraightLine(scene, point, player, layer);
+#endif
+        }
+
         internal IEnumerator ApproachSavingPointAsync(SavingPointObject point, InteractionContext context)
         {
             GameScene scene = context.CurrentScene;
@@ -94,16 +106,8 @@ namespace Pal3.Game.GamePlay
 
             ActorMovementController movement = player.GetComponent<ActorMovementController>();
             int layer = movement.GetCurrentLayerIndex();
-            if (!point.IsActivated || !SavingPointInteractionRules.CanSelect(player.Transform.Position,
-                    entity.Transform.Position, layer, point.ObjectInfo.LayerIndex, point.ObjectInfo.Times))
+            if (!CanSelectSavingPoint(scene, point, player.Transform.Position, layer))
                 yield break;
-#if PAL3
-            if (!HasFieldInteractionFloor(scene, player.Transform.Position, point, layer))
-                yield break;
-#elif PAL3A
-            if (!CanApproachSavingPointOnStraightLine(scene, point, player.Transform.Position, layer))
-                yield break;
-#endif
             object owner = new();
             _savingPointOwner = owner;
             _savingPointMovement = movement;
@@ -114,7 +118,7 @@ namespace Pal3.Game.GamePlay
                 ReferenceEquals(scene, _sceneManager.GetCurrentScene()) && ReferenceEquals(player, _playerActorGameEntity) &&
                 !player.IsNullOrDisposed() && point.IsActivated && !entity.IsNullOrDisposed() &&
                 ReferenceEquals(entity, point.GetGameEntity()) && movement.GetCurrentLayerIndex() == layer &&
-                point.ObjectInfo.LayerIndex == layer && _playerActorManager.IsPlayerInputEnabled() &&
+                point.GetInteractionLayer(scene) == layer && _playerActorManager.IsPlayerInputEnabled() &&
                 _gameStateManager.GetCurrentState() == GameState.Gameplay;
 
             ActorMovementController.SavingPointMoveResult outcome = ActorMovementController.SavingPointMoveResult.Canceled;
@@ -196,67 +200,5 @@ namespace Pal3.Game.GamePlay
                     owners.CanGoTile(layer, x, y, point.ObjectInfo.Id, step.DistanceToNearestObstacle));
         }
 #endif
-
-        private bool TryInteractWithTappedTarget()
-        {
-            if (!_lastInputTapPosition.HasValue)
-                return false;
-            GameScene scene = _sceneManager.GetCurrentScene();
-            Ray ray = _cameraManager.GetScreenPointRay(_lastInputTapPosition.Value);
-            var sceneInfo = scene.GetSceneInfo();
-            var authored = _resourceProvider.GetGameResourceFile<Core.DataReader.Scn.ScnFile>(
-                Core.Contract.Constants.FileConstants.GetScnFileVirtualPath(sceneInfo.CityName, sceneInfo.SceneName)).ObjectInfos;
-#if PAL3
-            var navigation = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
-#elif PAL3A
-            var navigation = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionObjectMap(scene);
-#endif
-            if (navigation == null)
-                return false;
-            navigation.Refresh();
-            float minimum = float.PositiveInfinity;
-            SceneObject selected = null;
-            Vector3 selectedCenter = default;
-            foreach (var info in authored)
-            {
-                bool investigates = SavingPointInteractionRules.HasNativeInvestigationFlag(info);
-#if PAL3A
-                investigates |= (int)info.Type == 47;
-#endif
-                if (!investigates || !navigation.TryGetInvestigationRayHit(info.Id, ray, out Vector3 center))
-                    continue;
-                float distance = (center - _cameraManager.GetCameraTransform().Position).sqrMagnitude;
-                if (distance < minimum)
-                {
-                    selected = scene.GetSceneObject(info.Id);
-                    selectedCenter = center;
-                    minimum = distance;
-                }
-            }
-            var actor = SelectNativeInteractionActor(ray);
-            Vector3 player = _playerActorGameEntity.Transform.Position;
-            if (actor is { } npc && (selected == null ||
-                    (npc.Entity.Transform.Position - player).sqrMagnitude < (selectedCenter - player).sqrMagnitude))
-            {
-                StartActorInteractionFromPointer(npc);
-                return true;
-            }
-
-            if (selected is not SavingPointObject
-#if PAL3A
-                && selected is not ThreePhaseSwitchObject { IsNativeThreePhase: true }
-                && selected is not { UsesNativeChest: true }
-                && selected is not PaperweightDeskObject
-#endif
-                )
-                return false;
-#if PAL3A
-            if (selected is ChestObject { UsesNativeChest: true } &&
-                !selected.CanInteractNativeChest41FromPointer(scene, _playerActorGameEntity))
-                return false;
-#endif
-            StartInteraction(InteractWithSceneObjectAsync(selected, startedByPlayer: true));
-            return true;
-        }
     }
 }

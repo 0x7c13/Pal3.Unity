@@ -36,7 +36,7 @@ namespace Pal3.Game.GamePlay
 
             MovementMode movementMode = movement.magnitude < 0.7f ? MovementMode.Walk : MovementMode.Run;
             ActorActionType movementAction = movementMode == MovementMode.Walk ? ActorActionType.Walk : ActorActionType.Run;
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             _playerActorMovementController.CancelMovement();
             ITransform cameraTransform = _cameraManager.GetCameraTransform();
             Vector2 normalizedDirection = movement.normalized;
@@ -77,7 +77,8 @@ namespace Pal3.Game.GamePlay
                 return; // Do nothing
             }
 
-            _playerActorMovementController.PortalToPosition(hitResult.hitPoint, layerIndex, isPositionOnStandingPlatform);
+            if (_playerActorMovementController.PortalToPosition(hitResult.hitPoint, layerIndex, isPositionOnStandingPlatform))
+                CancelPointerApproach();
         }
 
         // Raycast caches to avoid GC
@@ -86,16 +87,27 @@ namespace Pal3.Game.GamePlay
 
         private readonly List<RaycastResult> _tapUiHits = new();
 
-        private bool IsTapOnSelectable()
+        private PointerEventData _pointerEvent;
+        private EventSystem _pointerEvents;
+
+        private bool IsPointerOverUi(Vector2 point)
         {
             EventSystem events = EventSystem.current;
             if (events == null)
                 return false;
-            _tapUiHits.Clear();
-            events.RaycastAll(new PointerEventData(events) { position = _lastInputTapPosition.Value }, _tapUiHits);
+            if (_pointerEvents != events)
+            {
+                _pointerEvents = events;
+                _pointerEvent = new PointerEventData(events);
+            }
+            _pointerEvent.Reset();
+            _pointerEvent.position = point;
+            events.RaycastAll(_pointerEvent, _tapUiHits);
             bool blocked = false;
             foreach (RaycastResult hit in _tapUiHits)
             {
+                // The fade image and the editor's touch regions cover the world even
+                // when transparent. Block real controls, not every Graphic hit.
                 if (hit.gameObject.GetComponentInParent<Selectable>() is { } selectable && selectable.IsActive())
                 {
                     blocked = true;
@@ -111,9 +123,9 @@ namespace Pal3.Game.GamePlay
             if (!_lastInputTapPosition.HasValue)
                 return;
 
-            if (IsTapOnSelectable())
+            if (IsPointerOverUi(_lastInputTapPosition.Value))
                 return;
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             GameScene currentScene = _sceneManager.GetCurrentScene();
             if (TryInteractWithTappedTarget())
                 return;
@@ -127,7 +139,6 @@ namespace Pal3.Game.GamePlay
 
             Tilemap tilemap = currentScene.GetTilemap();
 
-            _validTapPoints.Clear();
             for (int i = 0; i < hitCount; i++)
             {
                 (Vector3 hitPoint, IGameEntity colliderGameEntity) = _hitResults[i];

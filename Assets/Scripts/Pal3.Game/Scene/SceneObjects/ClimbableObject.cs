@@ -51,9 +51,16 @@ namespace Pal3.Game.Scene.SceneObjects
             _playerGamePlayManager = ServiceLocator.Instance.Get<PlayerGamePlayManager>();
         }
 
+        // M05/2 includes two ladder models with no script and no endpoints.
+        // Times is also zero on the usable ladder, so it cannot distinguish them.
+        internal static bool HasClimbAction(in ScnObjectInfo info) =>
+            info.ScriptId != ScriptConstants.InvalidScriptId ||
+            info.Parameters[0] != 0 || info.Parameters[1] != 0 ||
+            info.Parameters[2] != 0 || info.Parameters[3] != 0;
+
         public override bool IsDirectlyInteractable(float distance)
         {
-            return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+            return IsActivated && HasClimbAction(ObjectInfo) && distance < MAX_INTERACTION_DISTANCE;
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
@@ -63,6 +70,9 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (IsActivated) return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+
+            if (!HasClimbAction(ObjectInfo))
+                return sceneObjectGameEntity;
 
             Vector3 climbablePosition = sceneObjectGameEntity.Transform.Position;
             Bounds bounds = GetRendererBounds();
@@ -121,7 +131,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
             // We should not execute further if interaction is initially
             // triggered by another object.
-            if (ctx.InitObjectId != ObjectInfo.Id)
+            if (!HasClimbAction(ObjectInfo) || ctx.InitObjectId != ObjectInfo.Id)
             {
                 yield break;
             }

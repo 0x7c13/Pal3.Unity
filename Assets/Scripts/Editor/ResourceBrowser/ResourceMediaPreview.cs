@@ -11,6 +11,8 @@ namespace Pal3.ResourceBrowser
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
+    using Game.Audio;
+    using Engine.DataLoader;
     using UnityEditor;
     using UnityEditor.SceneManagement;
     using UnityEngine;
@@ -34,6 +36,8 @@ namespace Pal3.ResourceBrowser
         private double _seekTime, _seekStarted;
         private double? _queuedSeek;
         private ResourceBinkPreview _bink;
+        private StreamingMusic _music;
+        private WaveClipLoader _wave;
 
         public AudioClip Audio
         {
@@ -70,6 +74,18 @@ namespace Pal3.ResourceBrowser
             var sizes = catalog.GetSizes(entry);
             if ((entry.IsArchived || entry.Category == "Audio") && sizes.length + sizes.packedLength > ResourceCatalog.PreviewByteLimit)
                 throw new InvalidDataException("Media exceeds the 64 MiB extraction/audio preview limit. Export the original instead.");
+            if (entry.Extension == ".mp3")
+            {
+                _music = new StreamingMusic(() => entry.IsArchived
+                    ? catalog.FileSystem.OpenRead(entry.Path)
+                    : File.OpenRead(entry.PhysicalPath));
+                return;
+            }
+            if (entry.IsArchived && entry.Extension == ".wav")
+            {
+                _wave = new WaveClipLoader(() => catalog.FileSystem.OpenRead(entry.Path));
+                return;
+            }
             if (entry.IsArchived)
             {
                 using var process = Process.GetCurrentProcess();
@@ -112,6 +128,25 @@ namespace Pal3.ResourceBrowser
                         throw new InvalidDataException(_bink.Error);
                     return;
                 }
+                if (_music != null)
+                {
+                    if (_music.Error != null)
+                        throw _music.Error;
+                    if (Audio == null && _music.Ready)
+                    {
+                        Audio = _music.GetClip(_entry.Name);
+                        _audioEditor = UnityEditor.Editor.CreateEditor(Audio);
+                    }
+                }
+                if (_wave != null && _wave.TryLoad(out AudioClip wave))
+                {
+                    _wave.Dispose();
+                    _wave = null;
+                    Audio = wave;
+                    Audio.name = _entry.Name;
+                    Audio.hideFlags = HideFlags.HideAndDontSave;
+                    _audioEditor = UnityEditor.Editor.CreateEditor(Audio);
+                }
                 if (_file is { IsCompleted: true })
                 {
                     string path = _file.GetAwaiter().GetResult();
@@ -121,7 +156,6 @@ namespace Pal3.ResourceBrowser
                         AudioType type = _entry.Extension switch
                         {
                             ".wav" => AudioType.WAV,
-                            ".mp3" => AudioType.MPEG,
                             _ => AudioType.OGGVORBIS
                         };
                         _request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, type);
@@ -172,6 +206,7 @@ namespace Pal3.ResourceBrowser
             {
                 Error = ex.Message;
                 StopLoading();
+                ReleaseAudio();
             }
         }
 
@@ -363,6 +398,21 @@ namespace Pal3.ResourceBrowser
             catch (UnauthorizedAccessException) { }
         }
 
+        private void ReleaseAudio()
+        {
+            _wave?.Dispose();
+            _wave = null;
+            if (_audioEditor != null)
+                UnityEngine.Object.DestroyImmediate(_audioEditor);
+            if (_music != null)
+                _music.Dispose();
+            else if (Audio != null)
+                UnityEngine.Object.DestroyImmediate(Audio);
+            _music = null;
+            Audio = null;
+            _audioEditor = null;
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -371,10 +421,7 @@ namespace Pal3.ResourceBrowser
             StopLoading();
             _bink?.Dispose();
             _bink = null;
-            if (_audioEditor != null)
-                UnityEngine.Object.DestroyImmediate(_audioEditor);
-            if (Audio != null)
-                UnityEngine.Object.DestroyImmediate(Audio);
+            ReleaseAudio();
             if (Video != null)
             {
                 Video.errorReceived -= OnVideoError;
@@ -385,9 +432,7 @@ namespace Pal3.ResourceBrowser
                 UnityEngine.Object.DestroyImmediate(_root);
             if (_scene.IsValid())
                 EditorSceneManager.ClosePreviewScene(_scene);
-            Audio = null;
             Video = null;
-            _audioEditor = null;
             if (_file != null)
             {
                 string directory = _temporaryDirectory;

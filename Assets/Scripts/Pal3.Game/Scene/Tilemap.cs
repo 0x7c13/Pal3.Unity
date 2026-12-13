@@ -383,12 +383,11 @@ namespace Pal3.Game.Scene
                 (int)((gameBoxPosition.Z - currentLayer.GameBoxMinWorldPosition.Z) / NAV_TILE_SIZE));
         }
 
-#if PAL3
-        internal int GetPickupLayer(Vector3 position, int authoredLayer)
+        internal int GetStaticObjectLayer(Vector3 position, int authoredLayer)
         {
-            // Some SCN pickups retain a layer from a different room layout.
-            // Keep the authored layer for tables, ledges and moving platforms
-            // unless another layer has ground directly under the pickup.
+            // Some SCN objects retain a layer from a different room layout.
+            // Only use this for static anchors. Preserve the authored layer unless
+            // another layer has walkable ground directly under the object.
             if (_layers.Length == 1)
                 return 0;
             if (authoredLayer >= 0 && authoredLayer < _layers.Length &&
@@ -403,7 +402,6 @@ namespace Pal3.Game.Scene
             }
             return authoredLayer;
         }
-#endif
 
         public bool TryGetTile(Vector3 position, int layerIndex, out NavTile tile)
         {
@@ -432,6 +430,24 @@ namespace Pal3.Game.Scene
             return _layers[layerIndex];
         }
 
+        // Older saves can already be several steps inside an expanded empty
+        // slot. Permit moving within that same square only from off the NAV.
+        internal bool CanLeaveLegacyPortal(Vector3 from, Vector3 to, int layer, int otherLayer)
+        {
+            bool Inside(Vector3 position, int index)
+            {
+                var tile = GetTilePosition(position, index);
+                return tile.x is >= -1 and <= 1 && tile.y is >= -1 and <= 1;
+            }
+
+            bool SameSlot(int index) => Inside(to, index) && Inside(from, index) &&
+                Array.Exists(_layers[index].Portals, rect => rect.IsEmpty);
+
+            return (SameSlot(layer) || SameSlot(otherLayer)) &&
+                (!TryGetTile(from, layer, out var start) || !start.IsWalkable()) &&
+                !IsPositionInsidePortalArea(from, layer) && !IsPositionInsidePortalArea(from, otherLayer);
+        }
+
         public bool IsPositionInsidePortalArea(Vector3 position, int layerIndex)
         {
             Vector2Int tilePosition = GetTilePosition(position, layerIndex);
@@ -440,6 +456,11 @@ namespace Pal3.Game.Scene
 
             foreach (GameBoxRect portalRect in currentLayer.Portals)
             {
+                // Empty slots are not point portals. Expanding them would
+                // allow movement through a 3x3 square at the layer origin.
+                if (portalRect.IsEmpty)
+                    continue;
+
                 // The original game gives two adjacent portals a 1 unit gap,
                 // so we need to smartly tweak the portal rect to make sure
                 // the gap is removed, so that player can walk between two

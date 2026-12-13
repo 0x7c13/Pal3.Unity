@@ -86,8 +86,10 @@ namespace Pal3.Game.Tests
         [Test]
         public void ClimbableMarkersUseTheCurrentPositionAndRequireExploration()
         {
-            ScnObjectInfo[] objects = { Object(1, 15) };
-            ObjectSnapshot[] states = { Snapshot(objects[0], position: new Vector3(480f, 0f, 480f)) };
+            ScnObjectInfo[] objects = { Object(1, 15), Object(2, 15) };
+            objects[0].ScriptId = 1;
+            var position = new Vector3(480f, 0f, 480f);
+            ObjectSnapshot[] states = { Snapshot(objects[0], position: position), Snapshot(objects[1], position: position) };
             var map = Map(objects, states);
             var exploration = new MinimapLayerExploration(0, 64, 64);
             exploration.Reveal(1, 1);
@@ -95,7 +97,7 @@ namespace Pal3.Game.Tests
             exploration.Reveal(40, 40);
             Assert.That(map.GetClimbableMarkerCenters(0, exploration),
                 Is.EqualTo(new[] { new Vector2Int(160, 160) }));
-            states[0] = Snapshot(objects[0], active: false, position: new Vector3(480f, 0f, 480f));
+            states[0] = Snapshot(objects[0], active: false, position: position);
             map.Refresh();
             Assert.That(map.GetClimbableMarkerCenters(0, exploration), Is.Empty);
         }

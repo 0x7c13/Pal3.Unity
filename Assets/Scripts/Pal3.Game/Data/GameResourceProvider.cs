@@ -11,7 +11,6 @@ namespace Pal3.Game.Data
     using System.IO;
     using System.Linq;
     using System.Text;
-    using System.Threading;
     using Command;
     using Command.Extensions;
     using Constants;
@@ -45,7 +44,6 @@ namespace Pal3.Game.Data
     public sealed partial class GameResourceProvider : IDisposable,
         ICommandExecutor<ScenePreLoadingNotification>
     {
-        private const string CACHE_FOLDER_NAME = "CacheData";
         private const string MV3_ACTOR_CONFIG_HEADER = ";#MV3#";
 
         private const char DIR_SEPARATOR = CpkConstants.DirectorySeparatorChar;
@@ -215,71 +213,7 @@ namespace Pal3.Game.Data
             return _gameDatabase.ComboSkillInfos;
         }
 
-        /// <summary>
-        /// Get music file path in cache folder.
-        /// </summary>
-        /// <param name="musicFileVirtualPath">music file virtual path</param>
-        /// <returns>Music file path in cache folder</returns>
-        public string GetMusicFilePathInCacheFolder(string musicFileVirtualPath)
-        {
-            return Application.persistentDataPath
-                   + Path.DirectorySeparatorChar
-                   + CACHE_FOLDER_NAME
-                   + Path.DirectorySeparatorChar
-                   + musicFileVirtualPath
-                       .Replace(CpkConstants.DirectorySeparatorChar, Path.DirectorySeparatorChar)
-                       .Replace(CpkConstants.FileExtension, string.Empty);
-        }
-
-        /// <summary>
-        /// Since unity cannot directly load audio clip (mp3 in this case) from memory,
-        /// we need to first extract the audio clip from cpk archive, write it to a cached folder
-        /// and then use this cached mp3 file path for Unity to consume (using UnityWebRequest).
-        /// </summary>
-        /// <param name="musicFileVirtualPath">music file virtual path</param>
-        /// <param name="musicFileCachePath">music file path in cache folder</param>
-        public IEnumerator ExtractAndMoveMp3FileToCacheFolderAsync(string musicFileVirtualPath, string musicFileCachePath)
-        {
-            if (File.Exists(musicFileCachePath))
-                yield break;
-
-            EngineLogger.Log($"Writing MP3 file to App's persistent folder: {musicFileVirtualPath}");
-            Thread dataMovementThread = new(() =>
-            {
-                string temporaryPath = musicFileCachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(musicFileCachePath) ?? string.Empty);
-                    File.WriteAllBytes(temporaryPath, _fileSystem.ReadAllBytes(musicFileVirtualPath));
-                    File.Move(temporaryPath, musicFileCachePath);
-                }
-                catch (Exception)
-                {
-                    // Another request may have published the same clip already.
-                }
-                finally
-                {
-                    try
-                    {
-                        File.Delete(temporaryPath);
-                    }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                    {
-                        // A cache cleanup failure must not terminate the background thread.
-                    }
-                }
-            })
-            {
-                IsBackground = true,
-                Priority = System.Threading.ThreadPriority.Normal
-            };
-            dataMovementThread.Start();
-
-            while (dataMovementThread.IsAlive)
-            {
-                yield return null;
-            }
-        }
+        internal Stream OpenMusic(string virtualPath) => _fileSystem.OpenRead(virtualPath);
 
         public string GetSfxFilePath(string sfxName)
         {
@@ -316,7 +250,16 @@ namespace Pal3.Game.Data
                 streamAudio,
                 audioClip =>
                 {
-                    _audioClipCache[cacheKey] = audioClip;
+                    // Concurrent first plays can complete in the same frame.
+                    if (_audioClipCache.TryGetValue(cacheKey, out AudioClip cached) && cached != null)
+                    {
+                        UnityEngine.Object.Destroy(audioClip);
+                        audioClip = cached;
+                    }
+                    else
+                    {
+                        _audioClipCache[cacheKey] = audioClip;
+                    }
                     onLoaded?.Invoke(audioClip);
                 });
         }
@@ -747,12 +690,13 @@ namespace Pal3.Game.Data
             return Array.Empty<(ITexture2D, bool)>();
         }
 
-        public ITexture2D GetCursorTexture()
+        internal ITexture2D GetCursorTexture(string name)
         {
             string cursorSpriteRelativePath = FileConstants.CursorSpriteFolderVirtualPath;
-            ITextureResourceProvider textureProvider = CreateTextureResourceProvider(cursorSpriteRelativePath, usage: TextureUsage.Sprite);
-            ITexture2D cursorTexture = textureProvider.GetTexture($"jt.tga");
-            return cursorTexture;
+            // CursorManager owns these across city changes, which discard the scene texture cache.
+            ITextureResourceProvider textureProvider = CreateTextureResourceProvider(cursorSpriteRelativePath,
+                useCache: false, usage: TextureUsage.Sprite);
+            return textureProvider.GetTexture(name);
         }
 
         private string _currentCityName;

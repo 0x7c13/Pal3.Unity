@@ -40,6 +40,10 @@ namespace Pal3.Game.Scene.SceneObjects
             _ => 0
         };
 
+        private int GetPal3FailureCount(SceneStateManager states) =>
+            states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var state)
+                ? Math.Clamp(state.RareChestFailures ?? 0, 0, 3) : 0;
+
         private IEnumerator InteractPal3RareChestAsync(InteractionContext context)
         {
             if (_pal3Opening || !IsActivated || context.CurrentScene == null ||
@@ -52,8 +56,7 @@ namespace Pal3.Game.Scene.SceneObjects
             try
             {
                 var states = ServiceLocator.Instance.Get<SceneStateManager>();
-                int failures = states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var state)
-                    ? Math.Clamp(state.RareChestFailures ?? 0, 0, 3) : 0;
+                int failures = GetPal3FailureCount(states);
                 if (failures >= 3)
                     yield break;
                 int actor = ServiceLocator.Instance.Get<GamePlay.PlayerActorManager>().GetPlayerActorId();

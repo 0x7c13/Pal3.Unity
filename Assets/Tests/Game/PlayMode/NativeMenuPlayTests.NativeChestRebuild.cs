@@ -182,6 +182,7 @@ namespace Pal3.Game.Tests
                 Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
                 Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.True);
                 Assert.That(chest.NativeChestRecord.InteractionState, Is.EqualTo(1));
+                Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.False, "An opening chest cannot be selected again.");
                 yield return Wait(() => chest.NativeChestRecord.SubState == 2 && !chest.IsActivated,
                     "the accessible real chest still completes its actual model animation and reward action");
                 foreach (var item in Enumerable.Range(0, 4).Select(chest.ObjectInfo.GetParameterValue).Where(item => item > 0).GroupBy(item => (int)item))

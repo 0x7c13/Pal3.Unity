@@ -9,10 +9,11 @@ namespace Pal3.BattleEditor
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using Game.Audio;
     using ResourceBrowser;
     using UnityEngine.SceneManagement;
     using UnityEngine;
-    using UnityEngine.Networking;
+    using Engine.DataLoader;
     using Object = UnityEngine.Object;
 
     // Hidden AudioSources in an owned preview scene work in EditMode. Every
@@ -30,19 +31,13 @@ namespace Pal3.BattleEditor
 
         private sealed class Decode : IDisposable
         {
-            public UnityWebRequest Request;
-            public string Temporary;
+            public WaveClipLoader Wave;
+            public StreamingMusic Music;
 
             public void Dispose()
             {
-                try
-                {
-                    Request?.Abort();
-                }
-                finally
-                {
-                    Request?.Dispose();
-                }
+                Wave?.Dispose();
+                Music?.Dispose();
             }
         }
 
@@ -53,6 +48,7 @@ namespace Pal3.BattleEditor
             public double MovieTime;
             public bool MoviePlaying = true;
             public bool Started, Paused;
+            public int? PendingSample;
         }
 
         private readonly Scene _scene;
@@ -67,7 +63,7 @@ namespace Pal3.BattleEditor
         private readonly Dictionary<string, Decode> _pending = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<object, Request> _desired = new();
 
-        private readonly string _cache;
+        private StreamingMusic _music;
         private double _time;
         private bool _disposed, _muted, _playbackEnabled = true;
         private float _musicGain = 1;
@@ -82,7 +78,7 @@ namespace Pal3.BattleEditor
                 if (_playbackEnabled == value)
                     return;
                 _playbackEnabled = value;
-                UpdateTransport(true);
+                UpdateTransport();
             }
         }
 
@@ -94,7 +90,7 @@ namespace Pal3.BattleEditor
                 if (_muted == value)
                     return;
                 _muted = value;
-                UpdateTransport(true);
+                UpdateTransport();
             }
         }
 
@@ -115,12 +111,6 @@ namespace Pal3.BattleEditor
                 if (Directory.Exists(directory))
                     foreach (string path in Directory.EnumerateFiles(directory).Where(path => Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase)))
                         _soundFiles.TryAdd(Path.GetFileName(path), path);
-                string current = resources.Root;
-                while (current != null && !Directory.Exists(Path.Combine(current, "workspace")))
-                    current = Directory.GetParent(current)?.FullName;
-                _cache = current == null ? Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/BattleAudio")) : Path.Combine(current, "workspace", "Cache", "BattleAudio");
-                if (Application.isPlaying)
-                    _cache = Path.Combine(Application.temporaryCachePath, "BattleAudio");
 #if UNITY_EDITOR
                 if (!manualUpdate)
                     UnityEditor.EditorApplication.update += Update;
@@ -142,9 +132,10 @@ namespace Pal3.BattleEditor
                 throw new ArgumentOutOfRangeException(nameof(seconds));
             _time = seconds;
             foreach (var pair in _desired.ToArray())
-                if (!pair.Value.Loop && _clips.TryGetValue(pair.Value.File, out AudioClip clip) && _time - pair.Value.Start >= clip.length)
+                if (!pair.Value.Loop && _clips.TryGetValue(pair.Value.File, out AudioClip clip) &&
+                    _time - pair.Value.Start >= WaveClipLoader.GetDurationSeconds(clip))
                     RemoveVoice(pair.Key);
-            UpdateTransport(false);
+            UpdateTransport();
         }
 
         // Native LoadSnd allocates another node when this sound is already
@@ -182,7 +173,7 @@ namespace Pal3.BattleEditor
                     Diagnostics.Add("Missing battle sound: " + file);
                 return;
             }
-            Queue(voice, file, path, AudioType.WAV, loop);
+            Queue(voice, file, path, loop);
         }
 
         public void SetMusic(string music)
@@ -193,52 +184,25 @@ namespace Pal3.BattleEditor
             string name = Normalize(music);
             string file = name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? name : name + ".mp3";
             string key = "music:" + file;
-            string temporary = null;
-            try
-            {
-                RetainMusic(key);
-                if (_clips.ContainsKey(key) || _pending.ContainsKey(key))
-                {
-                    Queue(MusicVoice, key, null, AudioType.MPEG, true);
-                    return;
-                }
-                string musicDirectory = Path.Combine(_resources.Root, "music");
-                string loose = Directory.Exists(musicDirectory) ? Directory.EnumerateFiles(musicDirectory).FirstOrDefault(path => Path.GetFileName(path).Equals(file, StringComparison.OrdinalIgnoreCase)) : null;
-                if (loose != null)
-                {
-                    Queue(MusicVoice, key, loose, AudioType.MPEG, true);
-                    return;
-                }
-                string archive = Directory.EnumerateFiles(musicDirectory).Single(path => Path.GetFileName(path).Equals("music.cpk", StringComparison.OrdinalIgnoreCase));
-                _resources.FileSystem.Mount(Path.GetRelativePath(_resources.Root, archive), _resources.Codepage);
-                byte[] bytes = _resources.FileSystem.ReadAllBytes("music.cpk\\music\\" + file);
-                Directory.CreateDirectory(_cache);
-                temporary = Path.Combine(_cache, Guid.NewGuid().ToString("N") + ".mp3");
-                File.WriteAllBytes(temporary, bytes);
-                string extracted = temporary;
-                temporary = null;
-                Queue(MusicVoice, key, extracted, AudioType.MPEG, true, extracted);
-            }
-            catch (Exception ex)
-            {
-                Diagnostics.Add("Battle music " + file + ": " + ex.Message);
-            }
-            finally
-            {
-                DeleteTemporary(temporary);
-            }
+            Queue(MusicVoice, key, file, true);
         }
 
-        private void RetainMusic(string current)
+        private Stream OpenMusic(string file)
         {
-            bool Obsolete(string key) => key.StartsWith("music:", StringComparison.Ordinal) &&
-                !key.Equals(current, StringComparison.OrdinalIgnoreCase);
-            foreach (string key in _pending.Keys.Where(Obsolete).ToArray())
-                if (_pending.Remove(key, out Decode decode))
-                    ReleaseDecode(decode);
-            foreach (string key in _clips.Keys.Where(Obsolete).ToArray())
-                if (_clips.Remove(key, out AudioClip clip))
-                    Object.DestroyImmediate(clip);
+            string directory = Path.Combine(_resources.Root, "music");
+            string archive = null;
+            foreach (string path in Directory.EnumerateFiles(directory))
+            {
+                string name = Path.GetFileName(path);
+                if (name.Equals(file, StringComparison.OrdinalIgnoreCase))
+                    return File.OpenRead(path);
+                if (name.Equals("music.cpk", StringComparison.OrdinalIgnoreCase))
+                    archive = path;
+            }
+            if (archive == null)
+                throw new FileNotFoundException("Missing music.cpk");
+            _resources.FileSystem.Mount(Path.GetRelativePath(_resources.Root, archive), _resources.Codepage);
+            return _resources.FileSystem.OpenRead("music.cpk\\music\\" + file);
         }
 
         public void SetMusicGain(float gain)
@@ -282,54 +246,92 @@ namespace Pal3.BattleEditor
             }
         }
 
-        public void StopMusic() => RemoveVoice(MusicVoice);
+        public void StopMusic()
+        {
+            RemoveVoice(MusicVoice);
+            foreach (string key in _pending.Keys.Where(key => key.StartsWith("music:", StringComparison.Ordinal)).ToArray())
+                if (_pending.Remove(key, out Decode pending))
+                    pending.Dispose();
+            if (_music != null)
+            {
+                if (_music.Clip != null)
+                    _clips.Remove(_music.Clip.name);
+                _music.Dispose();
+                _music = null;
+            }
+        }
 
-        private void Queue(object voice, string file, string path, AudioType type, bool loop, string temporary = null)
+        private void Queue(object voice, string file, string path, bool loop)
         {
             var desired = new Request { File = file, Start = _time, Loop = loop, Gain = Equals(voice, MusicVoice) ? _musicGain * _userMusicGain : _sfxGain };
             _desired[voice] = desired;
             if (_clips.TryGetValue(file, out AudioClip clip))
             {
-                DeleteTemporary(temporary);
                 StartVoice(voice, desired, clip);
                 return;
             }
             if (_pending.ContainsKey(file))
             {
-                DeleteTemporary(temporary);
                 return;
             }
-            var decode = new Decode { Temporary = temporary };
+            var decode = new Decode();
             try
             {
-                decode.Request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, type);
-                ((DownloadHandlerAudioClip)decode.Request.downloadHandler).streamAudio = false;
-                decode.Request.SendWebRequest();
+                if (Equals(voice, MusicVoice))
+                {
+                    decode.Music = new StreamingMusic(() => OpenMusic(path));
+                }
+                else
+                {
+                    decode.Wave = new WaveClipLoader(() => File.OpenRead(path));
+                }
                 _pending.Add(file, decode);
             }
-            catch
+            catch (Exception error)
             {
                 _desired.Remove(voice);
-                ReleaseDecode(decode);
-                throw;
+                decode.Dispose();
+                Diagnostics.Add(file + ": " + error.Message);
             }
         }
 
         internal void Update()
         {
-            foreach (var pair in _pending.Where(pair => pair.Value.Request.isDone).ToArray())
+            if (_music?.Error != null)
+            {
+                Diagnostics.Add("Battle music: " + _music.Error.Message);
+                StopMusic();
+            }
+            if (_voices.TryGetValue(MusicVoice, out Voice waiting) && waiting.PendingSample.HasValue)
+                SynchronizeVoice(waiting);
+            if (_pending.Count == 0)
+                return;
+            foreach (var pair in _pending.ToArray())
             {
                 if (_disposed || !_pending.TryGetValue(pair.Key, out Decode current) || !ReferenceEquals(current, pair.Value))
                     continue;
-                _pending.Remove(pair.Key);
                 Decode decode = pair.Value;
-                UnityWebRequest request = decode.Request;
                 AudioClip clip = null;
+                bool pending = false;
                 try
                 {
-                    if (request.result != UnityWebRequest.Result.Success)
-                        throw new InvalidDataException(request.error);
-                    clip = DownloadHandlerAudioClip.GetContent(request);
+                    if (decode.Music != null)
+                    {
+                        if (!decode.Music.Ready)
+                        {
+                            pending = true;
+                            continue;
+                        }
+                        clip = decode.Music.GetClip(pair.Key);
+                        _music = decode.Music;
+                        decode.Music = null;
+                    }
+                    else if (!decode.Wave.TryLoad(out clip))
+                    {
+                        pending = true;
+                        continue;
+                    }
+                    _pending.Remove(pair.Key);
                     if (clip != null)
                         clip.name = pair.Key;
                     if (clip == null)
@@ -344,7 +346,7 @@ namespace Pal3.BattleEditor
                         // battle through SoundPlayed. Honor its current owner.
                         if (!_desired.TryGetValue(voice.Key, out Request desired) || !ReferenceEquals(desired, voice.Value))
                             continue;
-                        if (voice.Value.Loop || _time - voice.Value.Start < pcm.length)
+                        if (voice.Value.Loop || _time - voice.Value.Start < WaveClipLoader.GetDurationSeconds(pcm))
                             StartVoice(voice.Key, voice.Value, pcm);
                         else
                             RemoveVoice(voice.Key);
@@ -352,6 +354,8 @@ namespace Pal3.BattleEditor
                 }
                 catch (Exception ex)
                 {
+                    if (_pending.TryGetValue(pair.Key, out Decode failed) && ReferenceEquals(failed, decode))
+                        _pending.Remove(pair.Key);
                     Diagnostics.Add(pair.Key + ": " + ex.Message);
                     foreach (object key in _desired.Where(voice => voice.Value.File == pair.Key).Select(voice => voice.Key).ToArray())
                         RemoveVoice(key);
@@ -360,7 +364,8 @@ namespace Pal3.BattleEditor
                 {
                     if (clip != null)
                         Object.DestroyImmediate(clip);
-                    ReleaseDecode(decode);
+                    if (!pending)
+                        decode.Dispose();
                 }
             }
         }
@@ -379,7 +384,7 @@ namespace Pal3.BattleEditor
             // Keep the transport clock running for background regressions without audible output.
             source.mute = Application.isBatchMode;
             _voices.Add(voice, new Voice { Source = source, Request = request, MovieTime = movieTime, MoviePlaying = moviePlaying });
-            SynchronizeVoice(_voices[voice], true);
+            SynchronizeVoice(_voices[voice]);
             if (request.File != "movie" && !Muted && PlaybackEnabled)
                 SoundPlayed?.Invoke(request.File);
         }
@@ -410,20 +415,20 @@ namespace Pal3.BattleEditor
             }
             voice.MovieTime = elapsed;
             voice.MoviePlaying = playing;
-            SynchronizeVoice(voice, false);
+            SynchronizeVoice(voice);
         }
 
         public void StopMovie(object owner) => RemoveVoiceSource(owner);
 
-        private void UpdateTransport(bool seek)
+        private void UpdateTransport()
         {
             if (_disposed)
                 return;
             foreach (Voice voice in _voices.Values)
-                SynchronizeVoice(voice, seek);
+                SynchronizeVoice(voice);
         }
 
-        private void SynchronizeVoice(Voice voice, bool seek)
+        private void SynchronizeVoice(Voice voice)
         {
             AudioSource source = voice.Source;
             if (source.clip == null || source.clip.samples <= 0 || source.clip.frequency <= 0)
@@ -436,6 +441,7 @@ namespace Pal3.BattleEditor
             bool playing = PlaybackEnabled && !Muted && (!movie || voice.MoviePlaying);
             if (!playing)
             {
+                voice.PendingSample = null;
                 if (voice.Started && !voice.Paused)
                 {
                     source.Pause();
@@ -454,7 +460,7 @@ namespace Pal3.BattleEditor
             int sample = (int)((elapsed % duration) * source.clip.frequency);
             // The logical battle clock also moves during silent stepping. A
             // resumed voice seeks to that clock instead of replaying old cues.
-            bool synchronize = seek || !voice.Started || voice.Paused;
+            bool synchronize = !voice.Started || voice.Paused || voice.PendingSample.HasValue;
             // Music and sound effects run on the audio clock. Input callbacks
             // can repeat a battle tick, and background editor updates may lag.
             // Keep running voices continuous; only movies track video drift.
@@ -466,8 +472,27 @@ namespace Pal3.BattleEditor
                     distance = Math.Min(distance, source.clip.samples - distance);
                 synchronize = distance > source.clip.frequency / 10;
             }
-            if (synchronize)
-                source.timeSamples = Math.Clamp(sample, 0, source.clip.samples - 1);
+            // A new clip already has its opening PCM queued. Avoid a redundant
+            // native seek to zero, which can invalidate the prefetched audio.
+            if (synchronize && (voice.Started || voice.PendingSample.HasValue || sample != 0))
+            {
+                sample = Math.Clamp(sample, 0, source.clip.samples - 1);
+                if (!movie && _music != null && source.clip == _music.Clip)
+                {
+                    // Setting timeSamples can pull almost a second of PCM inline.
+                    // Keep the voice paused until the worker has filled that range.
+                    if (!voice.PendingSample.HasValue)
+                    {
+                        voice.PendingSample = sample;
+                        _music.PrepareSeek(sample);
+                    }
+                    if (!_music.Ready || _music.Error != null)
+                        return;
+                    sample = voice.PendingSample.Value;
+                    voice.PendingSample = null;
+                }
+                source.timeSamples = sample;
+            }
             if (!voice.Started)
             {
                 source.Play();
@@ -482,39 +507,14 @@ namespace Pal3.BattleEditor
 
         public void Stop()
         {
+            StopMusic();
             _desired.Clear();
             foreach (object voice in _voices.Keys.ToArray())
                 RemoveVoiceSource(voice);
             Decode[] pending = _pending.Values.ToArray();
             _pending.Clear();
             foreach (Decode decode in pending)
-                ReleaseDecode(decode);
-        }
-
-        private void ReleaseDecode(Decode decode)
-        {
-            try
-            {
                 decode.Dispose();
-            }
-            finally
-            {
-                DeleteTemporary(decode.Temporary);
-            }
-        }
-
-        private void DeleteTemporary(string path)
-        {
-            if (path == null)
-                return;
-            try
-            {
-                File.Delete(path);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                Diagnostics.Add($"Cannot remove temporary battle audio {path}: {error.Message}");
-            }
         }
 
         public void Dispose()

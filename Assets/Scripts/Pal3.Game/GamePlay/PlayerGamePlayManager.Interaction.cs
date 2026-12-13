@@ -47,7 +47,7 @@ namespace Pal3.Game.GamePlay
         // bank. Invalidate ownership without activating or moving old entities.
         internal void InvalidateWorldInteractionWritersForNativeFrame()
         {
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             _interactionGeneration++;
             AdvanceSpecialActionGeneration();
         }
@@ -246,7 +246,7 @@ namespace Pal3.Game.GamePlay
         {
             if (IsApproachingSavingPoint)
                 return;
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             if (IsPlayerActorInsideJumpableArea())
             {
                 StartInteraction(JumpAsync());
@@ -265,7 +265,7 @@ namespace Pal3.Game.GamePlay
                 return;
             }
 
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             if (IsPlayerActorInsideJumpableArea())
             {
                 StartInteraction(JumpAsync());
@@ -424,7 +424,7 @@ namespace Pal3.Game.GamePlay
 
             GameScene scene = _sceneManager.GetCurrentScene();
             Vector3 position = target.GetGameEntity().Transform.Position;
-            return scene.GetTilemap().GetPickupLayer(position, target.ObjectInfo.LayerIndex) == layer &&
+            return scene.GetTilemap().GetStaticObjectLayer(position, target.ObjectInfo.LayerIndex) == layer &&
                 HasFieldInteractionFloor(scene, player, target, layer);
         }
 
@@ -476,7 +476,10 @@ namespace Pal3.Game.GamePlay
                 SceneObject current = scene.GetSceneObject(info.Id);
                 IGameEntity entity = current?.GetGameEntity();
                 bool active = current != null && current.IsActivated && !entity.IsNullOrDisposed();
-                _nativeSpaceCandidates.Add(new SavingPointInteractionRules.SpaceCandidate(current?.ObjectInfo ?? info,
+                var candidate = current?.ObjectInfo ?? info;
+                if (active && current is SavingPointObject savingPoint)
+                    candidate.LayerIndex = (byte)savingPoint.GetInteractionLayer(scene);
+                _nativeSpaceCandidates.Add(new SavingPointInteractionRules.SpaceCandidate(candidate,
                     active, active ? entity.Transform.Position : Vector3.zero));
             }
             int index = SavingPointInteractionRules.FindNativeSpaceCandidate(_nativeSpaceCandidates,
@@ -502,7 +505,7 @@ namespace Pal3.Game.GamePlay
                 return false;
 #if PAL3
             if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is SavingPointObject point &&
-                !HasFieldInteractionFloor(scene, _playerActorGameEntity.Transform.Position, point, point.ObjectInfo.LayerIndex))
+                !HasFieldInteractionFloor(scene, _playerActorGameEntity.Transform.Position, point, point.GetInteractionLayer(scene)))
                 return false;
 #endif
             if (SavingPointInteractionRules.PassesSavingPointSpaceRange(lastDistance))

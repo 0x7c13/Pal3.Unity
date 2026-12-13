@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Threading;
     using Camera;
     using Command;
     using Command.Extensions;
@@ -554,7 +555,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal IEnumerator ActivateOrInteractWithObjectIfAnyAsync(InteractionContext ctx, ushort objectId)
         {
-            if (objectId == INVALID_SCENE_OBJECT_ID)
+            if (objectId == INVALID_SCENE_OBJECT_ID || ctx.CurrentScene.GetSceneObject(objectId) == null)
                 yield break;
 #if PAL3A
             if (ctx.CurrentScene.GetSceneObject(objectId) is PaperweightObject paperweight)
@@ -611,12 +612,26 @@ namespace Pal3.Game.Scene.SceneObjects
             }
             else
             {
-                yield return ctx.CurrentScene.GetSceneObject(objectId).InteractAsync(ctx);
+                SceneObject target = ctx.CurrentScene.GetSceneObject(objectId);
+                yield return target.InteractAsync(ctx);
+                // Active lifts dispatch their own links in both games. After a
+                // canceled ride the old room's allocations may already be gone.
+                if (target is LiftingPlatformObject)
+                    yield break;
+#if PAL3
+                // An active sword bridge extends and dispatches its own next link.
+                // Hidden bridges and rotating bridges still need the traversal below.
+                if (target is SwordBridgeObject)
+                    yield break;
+#endif
             }
 
-#if PAL3
+            // A child animation may have ended because its room was unloaded.
             SceneObject linkedObject = ctx.CurrentScene.GetSceneObject(objectId);
+            if (linkedObject == null)
+                yield break;
             ushort nextLinkedObjectId = linkedObject.ObjectInfo.LinkedObjectId;
+#if PAL3
             if (nextLinkedObjectId != INVALID_SCENE_OBJECT_ID)
             {
                 yield return CoroutineYieldInstruction.WaitForGameSeconds(0.5f);
@@ -625,8 +640,6 @@ namespace Pal3.Game.Scene.SceneObjects
 #elif PAL3A
             // PAL3A has additional activation logic for chained objects
             // When all objects linked to a child object are activated, the child object will be activated
-            SceneObject linkedObject = ctx.CurrentScene.GetSceneObject(objectId);
-            ushort nextLinkedObjectId = linkedObject.ObjectInfo.LinkedObjectId;
             if (nextLinkedObjectId != INVALID_SCENE_OBJECT_ID)
             {
                 HashSet<int> activatedObjects = ctx.CurrentScene.GetAllActivatedSceneObjects();
@@ -693,13 +706,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal IEnumerator MoveCameraToLookAtPointAsync(
             Vector3 position,
-            ITransform playerActorTransform)
+            ITransform playerActorTransform,
+            CancellationToken cancellationToken = default)
         {
             Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
             Vector3 offset = position - playerActorTransform.Position;
             Vector3 cameraCurrentPosition = CameraTransform.Position;
             Vector3 targetPosition = cameraCurrentPosition + offset;
-            yield return CameraTransform.MoveAsync(targetPosition, 2f, AnimationCurveType.Sine);
+            yield return CameraTransform.MoveAsync(targetPosition, 2f, AnimationCurveType.Sine, cancellationToken);
         }
 
         internal void CameraFocusOnObject(int objectId)

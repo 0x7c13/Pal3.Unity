@@ -18,15 +18,18 @@ namespace Pal3.Game.Actor.Controllers
         private static readonly SemaphoreSlim SearchGate = new(1, 1);
 
         internal static async Task<Vector2Int[]> FindPathAsync(Tilemap map, int layer, Vector2Int from,
-            Vector3 target, float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken)
+            Vector3 target, float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken,
+            Vector2Int? doorTile = null, Bounds? landing = null)
         {
             try
             {
                 await SearchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    return await Task.Run(() => FindPath(map, layer, from, target, maxDistance, obstacles,
-                        cancellationToken), cancellationToken).ConfigureAwait(false);
+                    return await Task.Run(() => doorTile is { } tile
+                        ? map.FindPathToTilePositionThreadSafe(from, tile, layer, obstacles, requireReachable: true)
+                        : FindPath(map, layer, from, target, maxDistance, obstacles, cancellationToken, landing),
+                        cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -40,7 +43,8 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         internal static Vector2Int[] FindPath(Tilemap map, int layer, Vector2Int from, Vector3 target,
-            float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken = default)
+            float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken = default,
+            Bounds? landing = null)
         {
             if (cancellationToken.IsCancellationRequested || layer < 0 || layer >= map.GetLayerCount() ||
                 !float.IsFinite(maxDistance) || maxDistance < 0)
@@ -51,12 +55,15 @@ namespace Pal3.Game.Actor.Controllers
             float extent = Math.Max(nav.Width, nav.Height) * step.magnitude;
             var reachable = map.GetReachableFormationTiles(from, from, layer, extent, obstacles, cancellationToken);
             Vector2Int? endpoint = null;
-            float nearest = maxDistance * maxDistance;
+            float nearest = landing.HasValue ? float.PositiveInfinity : maxDistance * maxDistance;
             foreach (Vector2Int candidate in reachable)
             {
                 if (cancellationToken.IsCancellationRequested)
                     return Array.Empty<Vector2Int>();
-                float distance = (map.GetWorldPosition(candidate, layer) - target).sqrMagnitude;
+                var position = map.GetWorldPosition(candidate, layer);
+                if (landing is { } bounds && !bounds.Contains(position))
+                    continue;
+                float distance = (position - (landing?.center ?? target)).sqrMagnitude;
                 if (distance > nearest)
                     continue;
                 nearest = distance;

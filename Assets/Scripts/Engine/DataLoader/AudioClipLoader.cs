@@ -7,18 +7,26 @@ namespace Engine.DataLoader
 {
     using System;
     using System.Collections;
+    using System.IO;
     using Logging;
     using UnityEngine;
     using UnityEngine.Networking;
 
     public static class AudioClipLoader
     {
+#if UNITY_EDITOR
+        internal static readonly bool SilentBatchMode = Application.isBatchMode &&
+            Array.Exists(Environment.GetCommandLineArgs(), arg => string.Equals(arg, "-noaudio", StringComparison.OrdinalIgnoreCase));
+#else
+        internal const bool SilentBatchMode = false;
+#endif
+
         /// <summary>
         /// Load Unity AudioClip from file.
         /// </summary>
         /// <param name="filePath">Audio file path</param>
         /// <param name="audioType">Audio type</param>
-        /// <param name="streamAudio">Create streaming AudioClip</param>
+        /// <param name="streamAudio">Stream from disk. PCM effects are decoded in blocks for sharing.</param>
         /// <param name="onLoaded">AudioClip callback invoker when loaded</param>
         /// <returns>IEnumerator</returns>
         public static IEnumerator LoadAudioClipAsync(string filePath,
@@ -26,11 +34,32 @@ namespace Engine.DataLoader
             bool streamAudio,
             Action<AudioClip> onLoaded)
         {
-            if (filePath.StartsWith("/")) filePath = filePath[1..];
+            if (audioType == AudioType.WAV && streamAudio)
+            {
+                using var wave = new WaveClipLoader(() => File.OpenRead(filePath));
+                while (true)
+                {
+                    try
+                    {
+                        if (wave.TryLoad(out AudioClip clip))
+                        {
+                            onLoaded?.Invoke(clip);
+                            yield break;
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        EngineLogger.LogError($"Failed to load {filePath}: {error.Message}");
+                        yield break;
+                    }
+                    yield return null;
+                }
+            }
 
-            string url = "file:///" + filePath;
-
+            string url = new Uri(Path.GetFullPath(filePath)).AbsoluteUri;
             using UnityWebRequest request = UnityWebRequestMultimedia.GetAudioClip(url, audioType);
+            // Unity snapshots the load mode when the request starts.
+            ((DownloadHandlerAudioClip)request.downloadHandler).streamAudio = streamAudio;
             yield return request.SendWebRequest();
 
             if (request.result != UnityWebRequest.Result.Success)
@@ -41,20 +70,6 @@ namespace Engine.DataLoader
 
             try
             {
-                DownloadHandlerAudioClip audioClipHandler = (DownloadHandlerAudioClip)request.downloadHandler;
-
-                // Stream audio to avoid loading the entire AudioClip into memory at once,
-                // which can cause frame drops and stuttering during gameplay.
-                audioClipHandler.streamAudio = streamAudio;
-
-                if (!streamAudio)
-                {
-                    // Compress audio to reduce memory usage,
-                    // which is recommended for small sfx audio clips.
-                    // StreamAudio must be false to compress audio.
-                    audioClipHandler.compressed = true;
-                }
-
                 AudioClip audioClip = DownloadHandlerAudioClip.GetContent(request);
                 onLoaded?.Invoke(audioClip);
             }

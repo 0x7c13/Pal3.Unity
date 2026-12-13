@@ -78,8 +78,6 @@ namespace Pal3.Game.Scene.SceneObjects
 
             if (!IsInteractableBasedOnTimesCount()) return;
 
-            FlipAndSaveSwitchState();
-
             RequestForInteraction();
         }
 
@@ -106,6 +104,12 @@ namespace Pal3.Game.Scene.SceneObjects
             ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
 
             IGameEntity elevatorEntity = GetGameEntity();
+
+            // Unloading a room cancels the actor's approach. Its coroutine
+            // returning does not mean that the original pedal is still there.
+            bool CanContinueRide() => IsActivated && ReferenceEquals(GetGameEntity(), elevatorEntity) &&
+                !elevatorEntity.IsNullOrDisposed() && !ctx.PlayerActorGameEntity.IsNullOrDisposed();
+
             Vector3 platformCenterPosition = _platformController.GetCollider().bounds.center;
             float platformHeight = _platformController.GetCollider().bounds.size.y / 2f;
 
@@ -114,11 +118,19 @@ namespace Pal3.Game.Scene.SceneObjects
 
             yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
 
+            if (!CanContinueRide())
+                yield break;
+
             float duration = Vector3.Distance(positions[fromLayer], positions[toLayer]) / ELEVATOR_SPPED;
             yield return elevatorEntity.Transform.MoveAsync(platformFinalPosition,
                 duration, AnimationCurveType.Sine);
 
+            if (!CanContinueRide())
+                yield break;
+
+            FlipAndSaveSwitchState();
             ChangeAndSaveNavLayerIndex(toLayer);
+            _platformController.SetLayerIndex(toLayer);
             actorMovementController.SetNavLayer(toLayer);
 
             yield return actorMovementController.MoveDirectlyToAsync(positions[toLayer], 0, true);

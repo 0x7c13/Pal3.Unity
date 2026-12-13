@@ -293,6 +293,27 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [UnityTest]
+        public IEnumerator DecodedAndCachedOneShotsExpireOnTheirOwnWaveTimelines()
+        {
+            string sound = AddWave("timing.wav", 0);
+            int started = 0;
+            _audio.SoundPlayed += _ => started++;
+            _audio.PlaybackEnabled = true;
+            _audio.Play(sound);
+            yield return WaitForDecoders();
+            Assert.That(started, Is.EqualTo(1));
+
+            _audio.SetTime(1);
+            _audio.Play(sound);
+            Assert.That(started, Is.EqualTo(2));
+            Assert.That(Sources.Length, Is.EqualTo(2));
+            _audio.SetTime(5);
+            Assert.That(Sources.Length, Is.EqualTo(1));
+            _audio.SetTime(6);
+            Assert.That(Sources, Is.Empty);
+        }
+
+        [UnityTest]
         public IEnumerator CancellationFromTheFirstDecodeCallbackCannotResurrectAnotherVoice()
         {
             foreach (int boundary in new[] { 0, 1, 2 })

@@ -121,7 +121,7 @@ namespace Pal3.Game.GamePlay
         {
             _interactionGeneration++;
             AdvanceSpecialActionGeneration();
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _inputActions.Gameplay.OnTap.performed -= OnTapPerformed;
@@ -241,6 +241,10 @@ namespace Pal3.Game.GamePlay
                 !_playerActorActionController.isActiveAndEnabled)
                 return;
 
+            // A click earlier in the same input update may already own the movement animation.
+            if (_playerActorMovementController != null && _playerActorMovementController.IsMovementInProgress())
+                return;
+
             string action = _playerActorActionController.GetCurrentAction();
             if (string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Walk], StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(action, ActorConstants.ActionToNameMap[ActorActionType.Run], StringComparison.OrdinalIgnoreCase))
@@ -249,14 +253,20 @@ namespace Pal3.Game.GamePlay
             }
         }
 
-        private void OnTapPerformed(InputAction.CallbackContext _)
+        private object _tappedDoorOwner;
+
+        private void OnTapPerformed(InputAction.CallbackContext context)
         {
+            _tappedDoorOwner = null;
+            _validTapPoints.Clear();
             if (!_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled())
             {
                 return;
             }
 
+            if (context.control.device is Mouse mouse)
+                _lastInputTapPosition = mouse.position.ReadValue();
             MoveToTapPosition(false);
         }
 
@@ -268,10 +278,16 @@ namespace Pal3.Game.GamePlay
                 return;
             }
 
-            MoveToTapPosition(true);
+            // MultiTap fires on release. The second press already chose a target.
+            // A UI press can leave a previous door route running. Only upgrade
+            // the ground move or door selected by this press.
+            if (_validTapPoints.Count > 0 && _playerActorMovementController.IsMovementInProgress())
+                _playerActorMovementController.MoveToTapPoint(_validTapPoints, true);
+            else if (_tappedDoorOwner != null)
+                _pointerMovement?.RunToPointerDoor(_tappedDoorOwner);
         }
 
-        private void PortalToPerformed(InputAction.CallbackContext _)
+        private void PortalToPerformed(InputAction.CallbackContext context)
         {
             if (!_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled())
@@ -279,7 +295,13 @@ namespace Pal3.Game.GamePlay
                 return;
             }
 
-            if (Keyboard.current.leftCtrlKey.isPressed)
+            // Pointer motion while control was disabled did not update the cached position.
+            if (context.control.device is Mouse mouse)
+                _lastInputTapPosition = mouse.position.ReadValue();
+            if (!_lastInputTapPosition.HasValue || IsPointerOverUi(_lastInputTapPosition.Value))
+                return;
+
+            if (Keyboard.current?.leftCtrlKey.isPressed == true)
             {
                 PortalToTapPosition();
             }
@@ -321,7 +343,7 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ActorEnablePlayerControlCommand command)
         {
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             CancelSavingPointApproach();
             // Check if actor is player actor.
             if (!Enum.IsDefined(typeof(PlayerActorId), command.ActorId))
@@ -431,7 +453,7 @@ namespace Pal3.Game.GamePlay
         {
             if (command.NewState != GameState.Gameplay)
             {
-                CancelNpcPointerApproach();
+                CancelPointerApproach();
                 CancelSavingPointApproach();
             }
             if (command.NewState != GameState.Gameplay)
@@ -443,7 +465,7 @@ namespace Pal3.Game.GamePlay
             if (command.Enable == 0)
             {
                 ReleaseClimbCameraLease();
-                CancelNpcPointerApproach();
+                CancelPointerApproach();
                 CancelSavingPointApproach();
                 StandDownFieldMonsters(overworldHidden: _gameStateManager.GetCurrentState() == GameState.Combat);
                 if (_playerActorMovementController != null)
@@ -477,7 +499,7 @@ namespace Pal3.Game.GamePlay
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
             AdvanceSpecialActionGeneration();
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             if (_sceneManager.GetCurrentScene() is not { } currentScene)
@@ -552,7 +574,7 @@ namespace Pal3.Game.GamePlay
         public void Execute(ResetGameStateCommand command)
         {
             AdvanceSpecialActionGeneration();
-            CancelNpcPointerApproach();
+            CancelPointerApproach();
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _interactionGeneration++;

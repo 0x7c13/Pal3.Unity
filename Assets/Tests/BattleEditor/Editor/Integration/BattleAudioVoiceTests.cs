@@ -300,31 +300,22 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        [Test]
-        public void FailedAudioRequestCreationReleasesTheExtractedFileAndDesiredVoice()
+        [UnityTest]
+        public IEnumerator MissingMusicReleasesPendingDecoderAndDesiredVoice()
         {
-            string temporary = Path.GetTempFileName();
-            try
-            {
-                MethodInfo queue = typeof(BattleAudioPreview).GetMethod("Queue", Members);
-                const string voice = "fixture voice";
-                var failure = Assert.Throws<TargetInvocationException>(() =>
-                    queue.Invoke(_audio, new object[] { voice, "fixture.mp3", "", AudioType.MPEG, true, temporary }));
-                Assert.That(failure.InnerException, Is.TypeOf<UriFormatException>());
-                Assert.That(File.Exists(temporary), Is.False);
-                var desired = (IDictionary)typeof(BattleAudioPreview).GetField("_desired", Members).GetValue(_audio);
-                var pending = (IDictionary)typeof(BattleAudioPreview).GetField("_pending", Members).GetValue(_audio);
-                Assert.That(desired.Contains(voice), Is.False);
-                Assert.That(pending.Count, Is.Zero);
-            }
-            finally
-            {
-                File.Delete(temporary);
-            }
+            _audio.SetMusic("missing-music-fixture");
+            var pending = (IDictionary)typeof(BattleAudioPreview).GetField("_pending", Members).GetValue(_audio);
+            double deadline = EditorApplication.timeSinceStartup + 15;
+            while (pending.Count > 0 && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.That(pending.Count, Is.Zero);
+            Assert.That(_audio.Diagnostics, Has.Some.Contains("missing-music-fixture"));
+            var desired = (IDictionary)typeof(BattleAudioPreview).GetField("_desired", Members).GetValue(_audio);
+            Assert.That(desired.Count, Is.Zero);
         }
 
         [Test]
-        public void DisposeCleansUpWhenAChildVoiceIsGoneAndATemporaryFileCannotBeDeleted()
+        public void DisposeCleansUpWhenAChildVoiceIsGoneAndMusicIsBuffering()
         {
             GameObject root = Root;
             Scene scene = root.scene;
@@ -336,27 +327,11 @@ namespace Pal3.BattleEditor.Tests
             string music = BattleData.Variant == "PAL3" ? "PI24" : "P54";
             _audio.SetMusic(music);
             var pending = (IDictionary)typeof(BattleAudioPreview).GetField("_pending", Members).GetValue(_audio);
-            object decode = pending.Values.Cast<object>().Single();
-            FieldInfo temporary = decode.GetType().GetField("Temporary", Members);
-            string extracted = (string)temporary.GetValue(decode);
-            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
-            try
-            {
-                // File.Delete rejects directories on all desktop platforms.
-                temporary.SetValue(decode, directory);
-                Assert.DoesNotThrow(_audio.Dispose);
-                Assert.That(_audio.Diagnostics, Has.Some.Contains(directory));
-                Assert.That(pending.Count, Is.Zero);
-                Assert.That(clip == null && root == null && !scene.IsValid(), Is.True);
-                Assert.DoesNotThrow(_audio.Dispose);
-            }
-            finally
-            {
-                if (extracted != null)
-                    File.Delete(extracted);
-                Directory.Delete(directory);
-            }
+            Assert.That(pending.Count, Is.EqualTo(1));
+            Assert.DoesNotThrow(_audio.Dispose);
+            Assert.That(pending.Count, Is.Zero);
+            Assert.That(clip == null && root == null && !scene.IsValid(), Is.True);
+            Assert.DoesNotThrow(_audio.Dispose);
         }
 
         [UnityTest]

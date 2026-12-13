@@ -17,28 +17,28 @@ namespace Pal3.Game.GamePlay
 
     public partial class PlayerGamePlayManager
     {
-        private object _npcPointerOwner;
-        private ActorMovementController _npcPointerMovement;
+        private object _pointerOwner;
+        private ActorMovementController _pointerMovement;
+        private ActorMovementController _waitingPatrol;
 
-        internal bool IsApproachingNpcByPointer => _npcPointerOwner != null;
+        internal bool IsApproachingNpcByPointer => _pointerOwner != null;
 
-        private void CancelNpcPointerApproach()
+        private void CancelPointerApproach()
         {
-            object owner = _npcPointerOwner;
-            _npcPointerOwner = null;
+            _validTapPoints.Clear();
+            object owner = _pointerOwner;
+            _pointerOwner = null;
             if (owner != null)
-                _npcPointerMovement?.CancelNpcPointerMovement(owner);
-            _npcPointerMovement = null;
+                _pointerMovement?.CancelPointerMovement(owner);
+            _pointerMovement = null;
+            ReleaseWaitingPatrol();
         }
 
-        // Only the mouse world-point selector enters this path. Facing input
-        // (keyboard, gamepad and touch) retains its existing immediate interaction.
-        private void StartActorInteractionFromPointer((int Id, IGameEntity Entity) selected)
+        private void ReleaseWaitingPatrol()
         {
-            var actor = selected.Entity.GetComponent<ActorController>().GetActor();
-            if (actor.Info.Type == ActorType.CombatNpc || actor.GetScriptId() == ScriptConstants.InvalidScriptId)
-                return;
-            StartInteraction(ApproachActorFromPointerAsync(selected));
+            if (_waitingPatrol != null)
+                _waitingPatrol.ResumeAfterPointerTalk();
+            _waitingPatrol = null;
         }
 
         private IEnumerator ApproachActorFromPointerAsync((int Id, IGameEntity Entity) selected)
@@ -49,9 +49,9 @@ namespace Pal3.Game.GamePlay
             int layer = movement.GetCurrentLayerIndex();
             int generation = _interactionGeneration;
             object owner = new();
-            _npcPointerOwner = owner;
-            _npcPointerMovement = movement;
-            bool IsCurrent() => ReferenceEquals(owner, _npcPointerOwner) && generation == _interactionGeneration &&
+            _pointerOwner = owner;
+            _pointerMovement = movement;
+            bool IsCurrent() => ReferenceEquals(owner, _pointerOwner) && generation == _interactionGeneration &&
                 ReferenceEquals(scene, _sceneManager.GetCurrentScene()) && ReferenceEquals(player, _playerActorGameEntity) &&
                 !player.IsNullOrDisposed() && !selected.Entity.IsNullOrDisposed() &&
                 ReferenceEquals(selected.Entity, scene.GetActorGameEntity(selected.Id)) &&
@@ -70,8 +70,11 @@ namespace Pal3.Game.GamePlay
                     yield break;
                 if (!CanTalk())
                 {
+                    var patrol = selected.Entity.GetComponent<ActorMovementController>();
+                    if (patrol.WaitForPointerTalk(player.Transform.Position))
+                        _waitingPatrol = patrol;
                     bool reached = false;
-                    yield return movement.ApproachNpcFromPointerAsync(selected.Entity.GetComponent<ActorActionController>().GetRendererBounds().center, selected.Id,
+                    yield return movement.ApproachFromPointerAsync(selected.Entity.GetComponent<ActorActionController>().GetRendererBounds().center, selected.Id,
                         selected.Entity.GetComponent<ActorController>().GetActor().GetInteractionMaxDistance(), owner,
                         IsCurrent, CanTalk, value => reached = value);
                     if (!reached || !CanTalk())
@@ -79,14 +82,15 @@ namespace Pal3.Game.GamePlay
                 }
                 // Release the pending intent before the common talk routine
                 // changes game state and cancels other world input.
-                _npcPointerOwner = null;
-                _npcPointerMovement = null;
+                _pointerOwner = null;
+                _pointerMovement = null;
+                ReleaseWaitingPatrol();
                 yield return InteractWithActorAsync(selected.Id, selected.Entity);
             }
             finally
             {
-                if (ReferenceEquals(owner, _npcPointerOwner))
-                    CancelNpcPointerApproach();
+                if (ReferenceEquals(owner, _pointerOwner))
+                    CancelPointerApproach();
             }
         }
     }

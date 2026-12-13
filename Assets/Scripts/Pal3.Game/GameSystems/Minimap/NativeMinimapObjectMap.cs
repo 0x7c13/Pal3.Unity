@@ -418,10 +418,22 @@ namespace Pal3.Game.GameSystems.Minimap
         {
             centerUnity = default;
             int index = Array.FindIndex(_authored, info => info.Id == sceneObjectId);
-            if (index < 0)
-                return false;
+            return index >= 0 && TryGetInvestigationRayHitAt(index, unityRay, out centerUnity);
+        }
+
+        internal SceneObject GetInvestigationObject(GameScene scene, int index) =>
+            _observedObjects?[index] ?? scene.GetSceneObject(_authored[index].Id);
+
+        internal ReadOnlySpan<ScnObjectInfo> InvestigationObjects => _authored;
+
+        internal bool TryGetInvestigationRayHitAt(int index, Ray unityRay, out Vector3 centerUnity)
+        {
+            centerUnity = default;
             ObjectSnapshot state = _snapshots[index];
-            if (!state.Active || state.Info.Times == 0 || _bounds(state.Info, state.ModelPath) is not { } raw)
+            // M05/2 has zero uses on both the working ladder and the decorative models.
+            bool canClimb = state.Info.Type == Core.Contract.Enums.SceneObjectType.Climbable &&
+                ClimbableObject.HasClimbAction(state.Info);
+            if (!state.Active || (state.Info.Times == 0 && !canClimb) || _bounds(state.Info, state.ModelPath) is not { } raw)
                 return false;
             var nativeRay = new Ray(ToVector(unityRay.origin.ToGameBoxPosition()),
                 ToVector(unityRay.direction.ToGameBoxPosition(1f)));
@@ -529,7 +541,8 @@ namespace Pal3.Game.GameSystems.Minimap
             NavLayer nav = _layers[layer];
             foreach (ObjectSnapshot state in _snapshots)
             {
-                if (!state.Active || (int)state.Info.Type != 15 || state.Info.LayerIndex != layer)
+                if (!state.Active || state.Info.Type != Core.Contract.Enums.SceneObjectType.Climbable ||
+                    state.Info.LayerIndex != layer || !ClimbableObject.HasClimbAction(state.Info))
                     continue;
                 Vector2Int tile = WorldToTile(state.Position, nav);
                 if (Inside(layer, tile.x, tile.y) && exploration.IsRevealed(tile.x, tile.y))

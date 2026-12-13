@@ -55,6 +55,7 @@ namespace Pal3.Game.GameSystems.Battle
         ICommandExecutor<CombatSetUnbeatableCommand>,
         ICommandExecutor<CombatSetMaxRoundCommand>,
         ICommandExecutor<CombatSetNoGameOverWhenLoseCommand>,
+        ICommandExecutor<ScenePostLoadingNotification>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -484,8 +485,19 @@ namespace Pal3.Game.GameSystems.Battle
             _battleContextBuilder.WithNoGameOverWhenLose(true);
         }
 
+        public void Execute(ScenePostLoadingNotification command)
+        {
+            ScnSceneInfo scene = command.NewSceneInfo;
+            if (EncountersEnabled && scene.SceneType == SceneType.Maze &&
+                _battleScnFile.CombatSceneMapInfo.TryGetValue($"{scene.CityName}_{scene.SceneName}", out var floors))
+            {
+                _battleManager.PrepareEnvironments(floors.OrderBy(pair => pair.Key).Select(pair => pair.Value));
+            }
+        }
+
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            _battleManager.ClearEnvironments();
             ClearFailedEncounters();
             if (_activeBattle == null)
                 return;

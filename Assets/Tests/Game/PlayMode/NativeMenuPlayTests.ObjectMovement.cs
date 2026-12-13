@@ -673,6 +673,48 @@ namespace Pal3.Game.Tests
             Assert.That(platform.RuntimeNonBlocking, Is.True);
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ObjectMovementCarriedSwitchRestoresOnlyRidersAtDeckHeight()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = ObjectMovementLoad("m11", "4");
+            int playerId = Get<PlayerActorManager>().GetPlayerActorId();
+            foreach (var (dx, dy, dz, raised, expectedLayer) in new[]
+            {
+                (0f, 0f, 0f, false, 0), (0f, 3f, 0f, false, 1), (15f, 0f, 0f, false, 1),
+                // The south rim extends beyond the last tile owned by the deck.
+                (0f, 0f, -1.75f, false, 0), (0f, 0f, -1.85f, false, 1), (0f, 0f, 0f, true, 1),
+            })
+            {
+                var lift = scene.GetSceneObject(8);
+                if (raised)
+                {
+                    Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(8));
+                    yield return Wait(() => lift.ScriptMovementSpecialState == 2 && !lift.HasPendingScriptMovement &&
+                        Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift at upper stop");
+                    yield return new WaitForFixedUpdate();
+                }
+
+                var deck = lift.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+                var player = scene.GetActorGameEntity(playerId);
+                var position = scene.GetTilemap().GetWorldPosition(new Vector2Int(318, 265), 0);
+                position.x += dx;
+                position.z += dz;
+                position.y = deck.GetPlatformHeight() + dy;
+                player.Transform.Position = position;
+                int savedLayer = raised ? 0 : 1;
+                player.GetComponent<Actor.Controllers.ActorMovementController>().SetNavLayer(savedLayer);
+                Native17Save99();
+                Assert.That(ObjectMovementRead99().Actors[playerId].Layer, Is.EqualTo(savedLayer));
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                player = scene.GetActorGameEntity(playerId);
+                Assert.That(player.GetComponent<Actor.Controllers.ActorMovementController>().GetCurrentLayerIndex(),
+                    Is.EqualTo(expectedLayer), $"offset {dx}, {dy}, {dz}");
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator ObjectMovementCarriedObjectFreshBindingAndStateOnlyRestorePreserveNativeRecordOrder()
         {

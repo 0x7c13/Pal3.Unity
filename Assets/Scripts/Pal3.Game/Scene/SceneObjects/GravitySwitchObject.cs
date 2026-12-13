@@ -7,6 +7,7 @@
 
 namespace Pal3.Game.Scene.SceneObjects
 {
+    using System;
     using System.Collections;
     using Actor.Controllers;
     using Command;
@@ -21,6 +22,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Extensions;
     using Engine.Services;
     using GameSystems.Team;
+    using State;
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
@@ -33,6 +35,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private const float DESCENDING_ANIMATION_DURATION = 2.5f;
 
         private StandingPlatformController _platformController;
+        private bool _pendingStep;
 
         private readonly TeamManager _teamManager;
 
@@ -40,6 +43,25 @@ namespace Pal3.Game.Scene.SceneObjects
             : base(objectInfo, sceneInfo)
         {
             _teamManager = ServiceLocator.Instance.Get<TeamManager>();
+        }
+
+        internal void RestoreLegacyDepression(ScnObjectInfo authored, SceneObjectStateOverride state)
+        {
+            // Older imports kept the native seven-unit drop but lost the completed
+            // flag. The remake lowers a spent plate from its resting position in Activate.
+            var origin = authored.GameBoxPosition;
+            var info = ObjectInfo;
+            var saved = info.GameBoxPosition;
+            const float tolerance = .01f;
+            if (MathF.Abs(saved.X - origin.X) > tolerance || MathF.Abs(saved.Z - origin.Z) > tolerance ||
+                MathF.Abs(saved.Y - origin.Y + 7f) > tolerance || (info.Times != authored.Times && info.Times != 0))
+                return;
+
+            state.TimesCount = 0;
+            state.GameBoxPosition = origin;
+            info.Times = 0;
+            info.GameBoxPosition = origin;
+            ObjectInfo = info;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
@@ -72,22 +94,16 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
+            if (_pendingStep || ObjectInfo.Times == 0)
+                return;
+
             // Check if total team members are equal to or greater than required headcount
             if (_teamManager.GetActorsInTeam().Count >= ObjectInfo.Parameters[0])
             {
-                // Gravity switch can only be activated once, but there is one in PAL3 M24-3
-                // scene that can be activated multiple times, we should fix it here.
-                if (ObjectInfo.Times == INFINITE_TIMES_COUNT)
-                {
-                    var updatedInfo = ObjectInfo;
-                    updatedInfo.Times = 1;
-                    ObjectInfo = updatedInfo;
-                }
-
-                if (!IsInteractableBasedOnTimesCount()) return;
+                _pendingStep = true;
                 RequestForInteraction();
             }
-            else if (ObjectInfo.Times > 0)
+            else
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("重量不足，无法激活"));
             }
@@ -110,10 +126,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
             yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
 
+            if (!ReferenceEquals(gravityTriggerEntity, GetGameEntity()))
+                yield break;
             PlaySfx("we026");
 
             yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
 
+            if (!ReferenceEquals(gravityTriggerEntity, GetGameEntity()))
+                yield break;
             PlaySfx("wg005");
 
             Vector3 finalPosition = gravityTriggerEntity.Transform.Position;
@@ -122,13 +142,35 @@ namespace Pal3.Game.Scene.SceneObjects
                 DESCENDING_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
 
-            yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+            if (!ReferenceEquals(gravityTriggerEntity, GetGameEntity()))
+                yield break;
 
-            ExecuteScriptIfAny();
+            if (_pendingStep)
+            {
+                _pendingStep = false;
+                // M24/3 marks a single-use gravity switch as unlimited.
+                if (ObjectInfo.Times == INFINITE_TIMES_COUNT)
+                {
+                    var updatedInfo = ObjectInfo;
+                    updatedInfo.Times = 1;
+                    ObjectInfo = updatedInfo;
+                }
+                if (!IsInteractableBasedOnTimesCount())
+                    yield break;
+            }
+
+            // A linked bridge may still be moving the camera or animating when
+            // its room unloads. Stop the nested interaction before its next tick.
+            yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
+                ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId),
+                () => !ReferenceEquals(gravityTriggerEntity, GetGameEntity()));
+            if (ReferenceEquals(gravityTriggerEntity, GetGameEntity()))
+                ExecuteScriptIfAny();
         }
 
         public override void Deactivate()
         {
+            _pendingStep = false;
             if (_platformController != null)
             {
                 _platformController.OnPlayerActorEntered -= OnPlayerActorEntered;

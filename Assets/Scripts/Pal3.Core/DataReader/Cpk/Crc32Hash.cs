@@ -7,7 +7,7 @@ namespace Pal3.Core.DataReader.Cpk
 {
     using System;
     using System.Buffers;
-    using System.Collections.Generic;
+    using System.Collections.Concurrent;
     using System.Text;
 
     /// <summary>
@@ -21,7 +21,7 @@ namespace Pal3.Core.DataReader.Cpk
         private bool _initialized;
         private static readonly uint[] CrcTable = new uint[CRC_TABLE_MAX + 1];
 
-        private readonly Dictionary<int, Encoding> _encodings = new ();
+        private readonly ConcurrentDictionary<int, Encoding> _encodings = new();
 
         public void Init()
         {
@@ -48,11 +48,8 @@ namespace Pal3.Core.DataReader.Cpk
 
             if (string.IsNullOrEmpty(str)) return 0;
 
-            if (!_encodings.TryGetValue(codepage, out Encoding encoding))
-            {
-                encoding = Encoding.GetEncoding(codepage);
-                _encodings.Add(codepage, encoding);
-            }
+            // Music and foreground resources can resolve their first CPK paths concurrently.
+            Encoding encoding = _encodings.GetOrAdd(codepage, static key => Encoding.GetEncoding(key));
 
             int byteCount = encoding.GetByteCount(str);
 

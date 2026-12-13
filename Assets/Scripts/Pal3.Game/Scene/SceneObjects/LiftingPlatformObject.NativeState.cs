@@ -40,14 +40,16 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator InteractNativePlatformAsync(InteractionContext context)
         {
-            if (ScriptMovementSpecialState is not (0 or 2) || !IsInteractableBasedOnTimesCount())
+            var platform = _platformController;
+            if (platform == null || ScriptMovementSpecialState is not (0 or 2) || !IsInteractableBasedOnTimesCount())
                 yield break;
             _nativeLiftPlayer = IsPlayerOnNativePlatform(context.CurrentScene, context.PlayerActorGameEntity);
             _nativeInteractionContext = context;
             SetNativePlatformState(ScriptMovementSpecialState == 0 ? (byte)1 : (byte)3);
             PlaySfxIfAny();
             CameraFocusOnObject(ObjectInfo.Id);
-            while (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement)
+            // An unloaded room no longer ticks this platform.
+            while (ReferenceEquals(platform, _platformController) && (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement))
                 yield return null;
         }
 
@@ -62,7 +64,37 @@ namespace Pal3.Game.Scene.SceneObjects
             ScnFile file = resources.GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath(SceneInfo.CityName, SceneInfo.SceneName));
             int allocation = Array.FindIndex(file.ObjectInfos, info => info.Id == ObjectInfo.Id);
             Vector2Int tile = scene.GetTilemap().GetTilePosition(player.Transform.Position, ObjectInfo.LayerIndex);
-            return allocation >= 0 && ownership.GetOwner(ObjectInfo.LayerIndex, tile.x, tile.y) == allocation;
+            if (allocation < 0)
+                return false;
+            if (ownership.GetOwner(ObjectInfo.LayerIndex, tile.x, tile.y) == allocation)
+                return true;
+
+            // Both the carried switch and the walkable rim outside its NAV
+            // footprint follow the deck. Use the actual platform contact.
+            return ObjectInfo.Parameters[2] > 0 &&
+                player.GetComponent<ActorMovementController>().IsRidingPlatform(_platformController);
+        }
+
+        internal void RestoreLegacyRiderLayer(GameScene scene, int playerId)
+        {
+            // Old saves can put the player at the carried switch's new height
+            // but on the previous layer. Trigger contacts are not rebuilt yet.
+            if (_platformController == null || ObjectInfo.Parameters[1] == 0 || ObjectInfo.Parameters[2] == 0 ||
+                ScriptMovementSpecialState is not (0 or 2))
+                return;
+
+            var player = scene.GetActorGameEntity(playerId);
+            var movement = player.GetComponent<ActorMovementController>();
+            if (movement.GetCurrentLayerIndex() == ObjectInfo.LayerIndex)
+                return;
+
+            // Native replay may have just moved the collider to the upper stop.
+            // Its bounds can still describe the lower stop until the next physics tick.
+            Physics.SyncTransforms();
+            var position = player.Transform.Position;
+            if (_platformController.IsPlayerOnDeck(playerId, position) &&
+                _platformController.ContainsStandingPoint(position))
+                movement.SetNavLayer(ObjectInfo.LayerIndex);
         }
 
         internal void TickNativePlatform(GameScene scene, float deltaTime)

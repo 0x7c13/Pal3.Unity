@@ -24,9 +24,13 @@ namespace Pal3.Game.Scene.SceneObjects
 
     public abstract partial class SceneObject
     {
+        private bool CanStartNativeChest41() => (int)ObjectInfo.Type == 41 && NativeChestOwnerIsCurrent() && IsActivated &&
+            ObjectInfo.Times != 0 && _nativeChest.InteractionState == 0 && _nativeChest41Owner == null &&
+            ModelType == SceneObjectModelType.CvdModel;
+
         internal bool CanInteractNativeChest41FromPointer(GameScene scene, IGameEntity player)
         {
-            if ((int)ObjectInfo.Type != 41 || !UsesNativeChest || player.IsNullOrDisposed() ||
+            if (!CanStartNativeChest41() || player.IsNullOrDisposed() ||
                 !IsDirectlyInteractable(Vector3.Distance(player.Transform.Position, ScriptMovementPosition)) ||
                 _nativeChestBounds is not { } box)
                 return false;
@@ -71,9 +75,7 @@ namespace Pal3.Game.Scene.SceneObjects
         // asynchronous action or create a queued animation on load.
         internal IEnumerator InteractNativeChest41Async(InteractionContext context)
         {
-            if (!context.StartedByPlayer || context.InitObjectId != ObjectInfo.Id || !NativeChestOwnerIsCurrent() || !IsActivated ||
-                ObjectInfo.Times == 0 || _nativeChest.InteractionState != 0 || _nativeChest41Owner != null ||
-                ModelType != SceneObjectModelType.CvdModel)
+            if (!context.StartedByPlayer || context.InitObjectId != ObjectInfo.Id || !CanStartNativeChest41())
                 yield break;
             object owner = new();
             _nativeChest41Owner = owner;

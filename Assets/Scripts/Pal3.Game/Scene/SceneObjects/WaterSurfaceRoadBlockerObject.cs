@@ -8,6 +8,7 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+    using Command.Extensions;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -60,13 +61,18 @@ namespace Pal3.Game.Scene.SceneObjects
             Vector3 finalPosition = waterSurfaceGameEntity.Transform.Position;
             finalPosition.y = ((float)ObjectInfo.Parameters[0]).ToUnityYPosition();
 
+            // The one-use drain switch is spent. Remember the open passage
+            // even if the room unloads before the water finishes receding.
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectActivationStateCommand(
+                SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, false));
             PlaySfx("wc007");
 
             yield return waterSurfaceGameEntity.Transform.MoveAsync(finalPosition,
                 WATER_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
 
-            ChangeAndSaveActivationState(false);
+            if (ReferenceEquals(waterSurfaceGameEntity, GetGameEntity()))
+                ChangeAndSaveActivationState(false);
         }
 
         public override void Deactivate()

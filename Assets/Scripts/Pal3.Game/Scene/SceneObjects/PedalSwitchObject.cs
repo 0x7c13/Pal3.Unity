@@ -89,9 +89,8 @@ namespace Pal3.Game.Scene.SceneObjects
             // Prevent duplicate triggers
             if (_gameStateManager.GetCurrentState() != GameState.Gameplay) return;
 
-            if (!IsInteractableBasedOnTimesCount()) return;
-
-            if (_isInteractionInProgress) return;
+            if (_isInteractionInProgress || ObjectInfo.Times == 0)
+                return;
             _isInteractionInProgress = true;
 
             RequestForInteraction();
@@ -114,6 +113,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
             yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
 
+            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
+                yield break;
+
             // Play descending animation
             Vector3 finalPosition = pedalSwitchEntity.Transform.Position;
             finalPosition.y -= DESCENDING_HEIGHT;
@@ -122,9 +124,19 @@ namespace Pal3.Game.Scene.SceneObjects
                 DESCENDING_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
 
+            // Only a physical step consumes a use. Leaving during the descent
+            // must not strand an untriggered lift behind a spent plate.
+            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()) ||
+                (_isInteractionInProgress && !IsInteractableBasedOnTimesCount()))
+                yield break;
+
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
+                yield break;
 
             yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
+                yield break;
 
             #if PAL3A
             FlipAndSaveSwitchState();
@@ -135,6 +147,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            _isInteractionInProgress = false;
             if (_platformController != null)
             {
                 _platformController.OnPlayerActorEntered -= OnPlayerActorEntered;

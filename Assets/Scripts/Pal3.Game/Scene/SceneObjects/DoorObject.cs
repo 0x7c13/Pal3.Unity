@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+    using Command.Extensions;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -138,6 +139,34 @@ namespace Pal3.Game.Scene.SceneObjects
                 RequestForInteraction();
             }
             #endif
+        }
+
+        internal bool CanEnterFromPointer(int layer, UnityEngine.Vector2Int playerTile)
+        {
+#if PAL3A
+            if (HasPersistentBarrier)
+                return false;
+#endif
+            // A locked door can finish its script without transferring the player.
+            // The trigger only rearms after leaving its rectangle.
+            var rect = ObjectInfo.TileMapTriggerRect;
+            return !_isInteractionInProgress && layer == ObjectInfo.LayerIndex && !rect.IsEmpty &&
+                _triggerController != null && !(_triggerController.WasTriggered && rect.IsPointInsideRect(playerTile.x, playerTile.y));
+        }
+
+        internal IEnumerator RecheckPointerEntryAsync(UnityEngine.Vector2Int tile, int layer, System.Func<bool> isCurrent)
+        {
+            // A player already on the destination tile gets no new tile-change event.
+            // Only the clicked door may retry after the scene's anti-bounce delay.
+            while (isCurrent() && _triggerController != null)
+            {
+                if (!_triggerController.IsEntryDelayed)
+                {
+                    _triggerController.Execute(new PlayerActorTilePositionUpdatedNotification(tile.x, tile.y, layer, movedByScript: false));
+                    yield break;
+                }
+                yield return null;
+            }
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
