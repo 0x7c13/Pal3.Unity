@@ -601,7 +601,7 @@ namespace Pal3.Game.GameSystems.Battle
         }
 
         private bool CanToggleAutomatic => _manager?.Session is { Status: global::Pal3.Battle.BattleSessionStatus.Running } battle &&
-            _manager.AutomaticBattleEnabled && !battle.IsModalPresentation && !battle.IsCoAttackPresentationBlockingInput;
+            battle.HasAutomaticAlly && !battle.IsModalPresentation && !battle.IsCoAttackPresentationBlockingInput;
 
         private static Rect AutomaticToggleRect()
         {
@@ -686,7 +686,8 @@ namespace Pal3.Game.GameSystems.Battle
                         input.type == EventType.MouseUp && !mouse.leftButton.isPressed);
                 bool guiPointer = allowUserInput && !Application.isMobilePlatform && input.pointerType != PointerType.Touch &&
                     (Time.frameCount > _suppressGuiPointerThroughFrame || continuingMouseGesture);
-                bool automaticPointer = guiPointer && !continuingMouseGesture && CanToggleAutomatic && AutomaticToggleRect().Contains(input.mousePosition);
+                bool automaticPointer = guiPointer && input.button == 0 && !continuingMouseGesture &&
+                    CanToggleAutomatic && AutomaticToggleRect().Contains(input.mousePosition);
                 _hud.AcceptGuiPointer = guiPointer && !automaticPointer;
                 if (allowUserInput && !_hud.AcceptGuiPointer && !automaticPointer && (input.isMouse || input.isScrollWheel))
                     input.Use();
@@ -697,8 +698,11 @@ namespace Pal3.Game.GameSystems.Battle
                 bool clicked = allowUserInput && !HasForeignGuiHotControl && _hud.AcceptGuiPointer &&
                     input.type == EventType.MouseDown && rect.Contains(input.mousePosition);
                 bool key = allowUserInput && !HasForeignGuiHotControl && BattleHudView.CanReadBattleKey(input);
-                if (allowUserInput && !HasForeignGuiHotControl && CanToggleAutomatic && _manager.AutomaticBattleEnabled && battle.PendingInputActor == null &&
-                    (key && input.keyCode == KeyCode.Escape || guiPointer && input.type == EventType.MouseDown && input.button == 1))
+                // Ordinary cancellation belongs to the manual actor in a mixed party.
+                bool cancel = key && input.keyCode == KeyCode.Escape ||
+                    guiPointer && input.type == EventType.MouseDown && input.button == 1;
+                if (allowUserInput && !HasForeignGuiHotControl && CanToggleAutomatic &&
+                    (key && input.keyCode == KeyCode.F5 || cancel && battle.PendingInputActor == null && battle.AreActiveAlliesAutomatic))
                 {
                     _manager.SetAutomaticBattle(false);
                     ReleaseAutomaticToggleHotControl();
@@ -760,7 +764,7 @@ namespace Pal3.Game.GameSystems.Battle
                 _view.DrawBattleNumbers(battle, rect, insets);
                 if (repaint)
                     DrawHud();
-                if (CanToggleAutomatic)
+                if (CanToggleAutomatic && (!input.isMouse || input.button == 0))
                 {
                     Rect toggle = AutomaticToggleRect();
                     var style = new GUIStyle(GUI.skin.button)

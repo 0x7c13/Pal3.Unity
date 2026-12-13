@@ -59,6 +59,81 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator FormationStrategyEditsOnlySelectedIdentityAndSettingsShowMixedParty()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<Settings.GameSettings>();
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var progress = Get<BattleManager>().Progress;
+            var original = progress.Capture();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                var saved = progress.Capture();
+                saved.AiProfiles.Clear();
+                saved.AiProfiles[0] = 47;
+                saved.AiProfiles[2] = 16;
+                saved.AiProfiles[4] = 63;
+                progress.Restore(saved);
+                menu.ShowMenu();
+                menu.ShowNativeFormation((PlayerActorId)2);
+                yield return null;
+                AssertVisibleControlsFit(View(), "formation");
+                Capture(View(), "Formation-Manual");
+                yield return Activate(ButtonFor("战斗：手动"), "touch");
+                yield return Activate(ButtonFor("个人自动：关"), "pad");
+                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(49));
+                yield return Activate(ButtonFor("使用仙术：关"), "mouse");
+                yield return Activate(ButtonFor("优先救援：开"), "pad");
+                AssertVisibleControlsFit(View(), "strategy");
+                Capture(View(), "Formation-Strategy");
+                yield return Activate(ButtonFor("返回队列"), "touch");
+                Assert.That(progress.GetAiProfile((PlayerActorId)0), Is.EqualTo(47));
+                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(35));
+                yield return Activate(ButtonFor("战斗：自动"), "pad");
+                yield return Activate(ButtonFor("普通攻击：开"), "touch");
+                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.Zero);
+                yield return Activate(ButtonFor("返回队列"), "pad");
+                Call(menu, "ShowNativeSettings");
+                yield return null;
+                yield return Activate(ButtonFor("游戏"), "mouse");
+                Capture(View(), "Formation-MixedSetting");
+                yield return Activate(ButtonFor("自动战斗：1/4 人自动"), "touch");
+                yield return Activate(ButtonFor("开启全队自动"), "pad");
+                Assert.That(settings.IsAutomaticCombatEnabled, Is.True);
+                yield return Activate(ButtonFor("自动战斗：开启"), "mouse");
+                yield return Activate(ButtonFor("按队列设置行动 · 1/4 人自动"), "touch");
+                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
+                Assert.That(progress.GetAiProfile((PlayerActorId)0), Is.EqualTo(47));
+                yield return Activate(ButtonFor("自动战斗：1/4 人自动"), "pad");
+                yield return Activate(ButtonFor("全部手动（含离队角色）"), "mouse");
+                Assert.That(progress.GetAiProfile((PlayerActorId)0), Is.EqualTo(15));
+                Assert.That(progress.GetAiProfile((PlayerActorId)4), Is.EqualTo(31));
+                Assert.That(ButtonFor("自动战斗：关闭"), Is.Not.Null);
+
+                saved.AiProfiles.Remove(0);
+                progress.Restore(saved);
+                Call(menu, "ShowNativeSettings");
+                yield return null;
+                yield return Activate(ButtonFor("自动战斗：仅离队角色自动"), "mouse");
+                yield return Activate(ButtonFor("全部手动（含离队角色）"), "touch");
+                Assert.That(progress.HasPersonalAutomation, Is.False);
+                Assert.That(ButtonFor("自动战斗：关闭"), Is.Not.Null);
+            }
+            finally
+            {
+                progress.Restore(original);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                menu.HideMenu();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator PartyMenuOrderMatchesOriginalIdentityAcrossOpeningJoinSwapRejoinAndMenuPages()
         {
             yield return BootAndEnter();

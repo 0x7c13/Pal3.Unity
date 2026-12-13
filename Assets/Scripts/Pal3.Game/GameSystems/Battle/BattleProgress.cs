@@ -217,25 +217,54 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void SkipEncounter() => _state.LastOutcome = EncounterOutcome.Victory;
 
-        internal void DisableAutomaticProfiles()
+        internal bool HasPersonalAutomation => _state.AiProfiles.Values.Any(flags => (flags & 32) != 0);
+
+        internal int GetAiProfile(PlayerActorId actor) => _state.AiProfiles.GetValueOrDefault((int)actor);
+
+        internal void ToggleStrategy(PlayerActorId actor, int bit)
         {
-            foreach (int actor in _state.AiProfiles.Keys.ToArray())
-                _state.AiProfiles[actor] &= ~32;
+            if (_team.IsActorInTeam(actor))
+            {
+                _state.ToggleStrategy((int)actor, bit);
+            }
+        }
+
+        internal void DisableAutomaticProfiles(BattleModel.BattleSession session)
+        {
+            // A battle shortcut affects combatants only. The settings menu can reset everyone.
+            IEnumerable<int> targets = session == null
+                ? _state.AiProfiles.Keys.ToArray()
+                : session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally)
+                    .Select(actor => BattleData.PlayerIdentity(actor.ActorId));
+            foreach (int actor in targets)
+            {
+                if (_state.AiProfiles.TryGetValue(actor, out int flags))
+                {
+                    _state.AiProfiles[actor] = flags & ~32;
+                }
+            }
         }
 
         internal void ApplyAiProfiles(BattleModel.BattleSession session)
         {
             foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
-                if (_state.AiProfiles.TryGetValue(BattleData.PlayerIdentity(actor.ActorId), out int profile))
-                    session.SetAiProfile(actor.Id, profile);
+            {
+                int identity = BattleData.PlayerIdentity(actor.ActorId);
+                session.SetAiProfile(actor.Id, _state.AiProfiles.GetValueOrDefault(identity));
+            }
         }
 
         internal void StoreAiProfiles(BattleModel.BattleSession session, bool globalAutomaticBattle)
         {
+            // The global override must neither enable manual actors nor erase personal strategies.
+            if (globalAutomaticBattle)
+            {
+                return;
+            }
+
             foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
             {
-                int profile = session.GetAiProfile(actor.Id);
-                _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = globalAutomaticBattle ? profile & ~32 : profile;
+                _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = session.GetAiProfile(actor.Id);
             }
         }
 

@@ -149,6 +149,13 @@ namespace Pal3.Game.State
 #endif
         }
 
+        internal void ToggleStrategy(int actor, int bit)
+        {
+            int flags = AiProfiles.GetValueOrDefault(actor);
+            int next = BattleModel.Presentation.BattleHudPresenter.ToggleAiFlag(flags, bit);
+            AiProfiles[actor] = (next & 32) != 0 ? next | 1 : next;
+        }
+
         internal SavedBattleProgress Copy() => new()
         {
             LastOutcome = LastOutcome,

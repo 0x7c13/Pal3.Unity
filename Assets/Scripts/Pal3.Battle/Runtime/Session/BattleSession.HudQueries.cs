@@ -175,6 +175,21 @@ namespace Pal3.Battle
         public string CanChooseAction(string actorId, BattleAction action, int abilityId = 0) =>
             ValidateCommand(new BattleCommand(actorId, action, abilityId: abilityId), fromController: false, elementWheel: false, requireExplicitTarget: false);
 
+        public bool HasAutomaticAlly
+        {
+            get
+            {
+                foreach (Actor actor in _actors)
+                {
+                    if (actor.Initial.Side == BattleSide.Ally && !actor.Escaped && IsAiEnabled(actor))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
         public bool AreActiveAlliesAutomatic
         {
             get

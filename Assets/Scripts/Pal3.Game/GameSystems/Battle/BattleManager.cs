@@ -220,24 +220,40 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
             _view?.View.ApplyRuntimeSettings(_settings);
-            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled))
+            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled) || Session == null)
                 return;
-            if (!_settings.IsAutomaticCombatEnabled)
-                _progress.DisableAutomaticProfiles();
-            if (Session != null)
-                ApplyAutomaticBattle(Session, _settings.IsAutomaticCombatEnabled);
+
+            if (_settings.IsAutomaticCombatEnabled)
+            {
+                ApplyAutomaticBattle(Session, true);
+            }
+            else
+            {
+                // Restore personal strategies. An explicit stop already cleared the combatants' enable bits.
+                _progress.ApplyAiProfiles(Session);
+                Session.SetAiAutoOnly(false);
+            }
         }
 
         internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
         internal void SetAutomaticBattle(bool enabled)
         {
-            _settings.IsAutomaticCombatEnabled = enabled;
             if (!enabled)
-                _progress.DisableAutomaticProfiles();
-            if (Session != null)
+            {
+                _progress.DisableAutomaticProfiles(Session);
+            }
+
+            if (_settings.IsAutomaticCombatEnabled != enabled)
+            {
+                _settings.IsAutomaticCombatEnabled = enabled;
+                _settings.SaveSettings();
+            }
+            else if (Session != null)
+            {
+                // Personal AI can be active even when the preference is already off.
                 ApplyAutomaticBattle(Session, enabled);
-            _settings.SaveSettings();
+            }
         }
 
         private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)
