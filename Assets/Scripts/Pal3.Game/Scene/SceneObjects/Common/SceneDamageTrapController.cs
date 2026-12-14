@@ -40,7 +40,8 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         private SceneTrapDamageClock _clock;
         private BoxCollider _box;
         private ITransform _pose;
-        private GameObject _projectile;
+        private Renderer[] _projectileRenderers;
+        private bool _snowball;
         private Vector3 _origin, _velocity;
         private Quaternion _rotation;
         private float _elapsed, _flightTime, _ground;
@@ -54,7 +55,8 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _owner = owner;
             _pose = body.Transform;
             if (owner.ObjectInfo.Type is SceneObjectType.Arrow or SceneObjectType.FallableWeapon)
-                _projectile = (GameObject)body.NativeObject;
+                _projectileRenderers = body.GetComponentsInChildren<Renderer>();
+            _snowball = owner.ObjectInfo.Type == SceneObjectType.FallableWeapon && owner.SceneInfo.IsCity("m22");
             _scenes = ServiceLocator.Instance.Get<SceneManager>();
             _players = ServiceLocator.Instance.Get<PlayerActorManager>();
             _states = ServiceLocator.Instance.Get<GameStateManager>();
@@ -73,10 +75,13 @@ namespace Pal3.Game.Scene.SceneObjects.Common
 
         private void SetProjectileVisible(bool visible)
         {
-            if (_projectile == null)
+            if (_projectileRenderers == null)
                 return;
-            foreach (Renderer renderer in _projectile.GetComponentsInChildren<Renderer>())
-                renderer.enabled = visible;
+            foreach (Renderer renderer in _projectileRenderers)
+            {
+                if (renderer != null)
+                    renderer.enabled = visible;
+            }
             _box.enabled = visible;
         }
 
@@ -172,10 +177,19 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             }
             if (!_moving)
                 return;
-            _flightTime += dt;
-            _pose.Position += _velocity * dt;
-            if (_owner.ObjectInfo.Type == SceneObjectType.FallableWeapon)
-                _velocity.y -= 49f * dt; // ROLE_GFORCE=490, doubled by the original falling weapon.
+            if (_snowball)
+            {
+                // Sample the complete elapsed flight, even on a long frame.
+                // TryHurt sweeps the intervening vertical segment once.
+                AdvanceSnowball(dt);
+            }
+            else
+            {
+                _flightTime += dt;
+                _pose.Position += _velocity * dt;
+                if (_owner.ObjectInfo.Type == SceneObjectType.FallableWeapon)
+                    _velocity.y -= 49f * dt; // ROLE_GFORCE=490, doubled by the original falling weapon.
+            }
             bool hit = TryHurt(previous, _owner.ObjectInfo.Type == SceneObjectType.Arrow ||
                 _owner.ModelType == SceneObjectModelType.CvdModel ? 5 : 10, react: true);
             if (_owner.ObjectInfo.Type == SceneObjectType.Arrow)
@@ -199,6 +213,13 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             }
         }
 
+        private void AdvanceSnowball(float dt)
+        {
+            _flightTime += dt;
+            float height = _origin.y + _flightTime * (_velocity.y - .5f * 49f * _flightTime);
+            _pose.Position = new Vector3(_origin.x, Mathf.Max(height, _ground), _origin.z);
+        }
+
         private System.Collections.IEnumerator ResetArrow()
         {
             _finishing = true;
@@ -217,7 +238,23 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         private System.Collections.IEnumerator FinishFalling()
         {
             DamageTrapObject owner = _owner;
-            if (owner.GetCvdModelRenderer() is { } model)
+            if (_snowball)
+            {
+                // POL snowballs have no impact clip. Let the visible body settle
+                // after the single hit before deactivating the scene object.
+                _box.enabled = false;
+                float remaining = .18f;
+                while (_owner != null && remaining > 0f)
+                {
+                    yield return null;
+                    if (_owner == null || _scenes.IsOverworldSuspendedForBattle || _states.GetCurrentState() != GameState.Gameplay)
+                        continue;
+                    float step = GameTimeProvider.Instance.DeltaTime;
+                    remaining -= step;
+                    AdvanceSnowball(step);
+                }
+            }
+            else if (owner.GetCvdModelRenderer() is { } model)
             {
                 model.StopCurrentAnimation();
                 float duration = model.GetDefaultAnimationDuration();
@@ -249,13 +286,19 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             if (body == null)
                 return false;
             UnityEngine.Transform pose = (UnityEngine.Transform)_pose.NativeObject;
+            // A vertical sweep high above the party cannot touch its collider.
+            // Avoid querying every collider in the scene on each airborne frame.
+            Vector3 center = pose.TransformVector(_box.center);
+            Vector3 halfSize = Vector3.Scale(_box.size, pose.lossyScale) * .5f;
+            if (_snowball && Mathf.Min(previous.y, pose.position.y) + center.y - halfSize.magnitude > body.bounds.max.y)
+                return false;
             bool collision = Physics.ComputePenetration(_box, pose.position, pose.rotation, body,
                 body.transform.position, body.transform.rotation, out _, out _);
             Vector3 offset = pose.position - previous;
             if (!collision && offset.sqrMagnitude > .000001f)
             {
-                foreach (RaycastHit hit in Physics.BoxCastAll(previous + pose.rotation * _box.center,
-                    _box.size * .5f, offset.normalized, pose.rotation, offset.magnitude, ~0, QueryTriggerInteraction.Collide))
+                foreach (RaycastHit hit in Physics.BoxCastAll(previous + center,
+                    new Vector3(Mathf.Abs(halfSize.x), Mathf.Abs(halfSize.y), Mathf.Abs(halfSize.z)), offset.normalized, pose.rotation, offset.magnitude, ~0, QueryTriggerInteraction.Collide))
                     collision |= hit.collider == body;
             }
             if (!collision)
@@ -283,6 +326,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
                 _box.Destroy();
                 _box = null;
             }
+            _projectileRenderers = null;
             _owner = null;
         }
     }

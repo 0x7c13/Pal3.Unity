@@ -410,13 +410,14 @@ namespace Pal3.Game.Scene
             return _actorEntities;
         }
 
-        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition)
+        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
         {
             foreach (SceneObject sceneObject in _activatedSceneObjectAllocations)
             {
                 if (sceneObject.ObjectInfo.Type == SceneObjectType.JumpableArea &&
                     layerIndex == sceneObject.ObjectInfo.LayerIndex &&
-                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y))
+                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y) &&
+                    (!origin.HasValue || sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(origin.Value.x, origin.Value.y)))
                 {
                     return true;
                 }

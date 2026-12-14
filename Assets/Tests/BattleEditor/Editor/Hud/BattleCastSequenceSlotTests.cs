@@ -395,7 +395,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "E").Hp, Is.LessThan(500), "Completed spell must still deal damage after surviving MISS/Hurt.");
             Assert.That(Actor(session, "A").CastSlotActive, Is.False);
 
-            // 6. Proficiency-4 instant cast: starts at full second slot, then resets to slot 1 zero when stage schedules.
+            // A proficiency-4 spell consumes the turn immediately, with no portrait at the cast endpoint.
             BattleSession instant = CreateSession(
                 variant,
                 out Catalog instantCatalog,
@@ -404,8 +404,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(instant.Submit(new BattleCommand("A", BattleAction.Skill, "E", 302)), Is.True);
             BattleActorSnapshot instantFull = Actor(instant, "A");
             Assert.That((instantFull.Gauge, instantFull.CastGauge, instantFull.CastSlotActive),
-                Is.EqualTo((0, BattleSession.FullCastGauge, true)));
-            Assert.That(layout.AttackPortrait(instantFull).x, Is.EqualTo(slot2EndX));
+                Is.EqualTo((0, BattleSession.FullCastGauge, false)));
+            Assert.That(layout.AttackPortrait(instantFull).x, Is.EqualTo(slot1ZeroX));
             Steps(instant, 1);
             BattleActorSnapshot instantReleasing = Actor(instant, "A");
             Assert.That((instantReleasing.Gauge, instantReleasing.CastSlotActive), Is.EqualTo((0, false)));

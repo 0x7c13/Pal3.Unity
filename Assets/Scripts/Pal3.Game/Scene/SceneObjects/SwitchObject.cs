@@ -64,6 +64,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 {
                     // Add collider to block player
                     _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+                    LimitSwitchFootprint();
                 }
             }
 
@@ -92,6 +93,33 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             return sceneObjectGameEntity;
+        }
+
+        private void LimitSwitchFootprint()
+        {
+            // The ornament spans the entire six-tile spur. Leave room on both
+            // sides for the player capsule, including on return after activation.
+            if (SceneInfo.Is("m15", "3") && ObjectInfo.Id == 3)
+            {
+                _meshCollider.LimitFootprint(3.6f, 1.2f);
+            }
+            // Tower controls can seal off the strip between their base and a wall.
+            else if (SceneInfo.Is("m17", "2") && ObjectInfo.Id == 1)
+            {
+                _meshCollider.LimitFootprint(3.2f, 2.4f);
+            }
+            else if (SceneInfo.Is("m17", "2") && ObjectInfo.Id == 2)
+            {
+                _meshCollider.LimitFootprint(4.2f, 6f);
+            }
+            else if (SceneInfo.Is("m17", "6") && ObjectInfo.Id == 3)
+            {
+                _meshCollider.LimitFootprint(6.4f, 2f);
+            }
+            else if (SceneInfo.Is("m17", "7") && ObjectInfo.Id == 12)
+            {
+                _meshCollider.LimitFootprint(5f, 2f);
+            }
         }
 
         internal void SyncLiftState(byte liftState)

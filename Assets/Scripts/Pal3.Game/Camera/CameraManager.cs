@@ -83,7 +83,8 @@ namespace Pal3.Game.Camera
         private const float CAMERA_IN_DOOR_DISTANCE = 34f;
         private const float CAMERA_ROTATION_SPEED_PER_SECOND_KEYBOARD = 120f;
         private const float CAMERA_ROTATION_SPEED_PER_SECOND_MOUSE_SCROLL = 520f;
-        private const float CAMERA_ROTATION_SPEED_DRAG = 10f;
+        // Touch delta is already a displacement. Preserve the original 60 Hz sensitivity.
+        private const float CAMERA_ROTATION_DEGREES_PER_PIXEL = 10f / 60f;
         private const float CAMERA_SMOOTH_FOLLOW_TIME = 0.2f;
         private const float CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE = 7f;
 
@@ -597,7 +598,8 @@ namespace Pal3.Game.Camera
                 touch1Delta = gameplayActions.Touch1Delta;
             }
 
-            deltaTime *= _settings?.CameraRotationSpeed ?? 1f;
+            float sensitivity = _settings?.CameraRotationSpeed ?? 1f;
+            deltaTime *= sensitivity;
             if (rotateClockwise.inProgress)
             {
                 RotateToOrbitPoint(deltaTime * CAMERA_ROTATION_SPEED_PER_SECOND_KEYBOARD);
@@ -614,7 +616,7 @@ namespace Pal3.Game.Camera
                 RotateToOrbitPoint(direction * deltaTime * CAMERA_ROTATION_SPEED_PER_SECOND_MOUSE_SCROLL);
             }
 
-            if (!_isTouchEnabled)
+            if (!_isTouchEnabled || deltaTime <= 0f)
                 return;
 
             float touch0DeltaValue = touch0Delta.ReadValue<float>();
@@ -624,7 +626,7 @@ namespace Pal3.Game.Camera
 
                 if (_touchControls.AllowsCameraDrag(startPosition, isClimbCutsceneOrbit))
                 {
-                    RotateToOrbitPoint(touch0DeltaValue * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
+                    RotateToOrbitPoint(touch0DeltaValue * sensitivity * CAMERA_ROTATION_DEGREES_PER_PIXEL);
                 }
             }
 
@@ -635,7 +637,7 @@ namespace Pal3.Game.Camera
 
                 if (_touchControls.AllowsCameraDrag(startPosition, isClimbCutsceneOrbit))
                 {
-                    RotateToOrbitPoint(touch1DeltaValue * deltaTime * CAMERA_ROTATION_SPEED_DRAG);
+                    RotateToOrbitPoint(touch1DeltaValue * sensitivity * CAMERA_ROTATION_DEGREES_PER_PIXEL);
                 }
             }
         }

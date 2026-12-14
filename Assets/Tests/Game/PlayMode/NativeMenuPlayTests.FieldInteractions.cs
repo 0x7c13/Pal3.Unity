@@ -52,6 +52,8 @@ namespace Pal3.Game.Tests
                 pointer.position = origin + Vector2.right * (18f * area.lossyScale.x);
                 joystick.OnDrag(pointer);
                 Assert.That(handle.anchoredPosition.x, Is.EqualTo(radius * .5f).Within(.01f));
+                var stick = (InputControl<Vector2>)joystick.control;
+                Assert.That(stick.ReadValue().x, Is.Positive, "The drag is available before the next input update.");
                 foreach (Vector2 direction in new[] { Vector2.right, Vector2.up, new Vector2(3, 4).normalized })
                 {
                     pointer.position = origin + direction * Screen.width;
@@ -75,6 +77,7 @@ namespace Pal3.Game.Tests
                     }
                 }
                 joystick.OnPointerUp(pointer);
+                Assert.That(stick.ReadValue(), Is.EqualTo(Vector2.zero));
                 Assert.That(handle.anchoredPosition, Is.EqualTo(Vector2.zero));
                 Assert.That(trail.sizeDelta.y, Is.Zero);
                 Assert.That(surface.gameObject.activeSelf, Is.False);
@@ -85,7 +88,250 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TeamOpenWalksFromOneEntryInRoleOrderAndClosesAgain()
+        {
+            yield return BootAndEnter();
 #if PAL3
+            var scene = SceneStorageLoad("m22", "1");
+            Vector3 origin = scene.GetTilemap().GetWorldPosition(new Vector2Int(59, 16), 0);
+            Quaternion rotation = Quaternion.Euler(0, 45, 0);
+            var offsets = new[]
+            {
+                new Vector2(21.59f, -37.31f), new Vector2(-42.37f, -32.08f), new Vector2(-25.69f, -73.67f),
+            };
+#elif PAL3A
+            var scene = SceneStorageLoad("m02", "2");
+            Vector3 origin = scene.GetTilemap().GetWorldPosition(new Vector2Int(27, 15), 0);
+            Quaternion rotation = Quaternion.Euler(0, 90, 0);
+            var offsets = new[]
+            {
+                new Vector2(45.59f, -67.31f), new Vector2(-18.37f, -62.08f), new Vector2(-1.69f, -103.67f),
+            };
+#endif
+            Get<GameSystems.Team.TeamManager>().RestoreFormation(new Dictionary<int, int>
+            {
+                [3] = 0,
+                [0] = 2,
+                [2] = 3,
+                [1] = 4,
+            });
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+            var leader = scene.GetActorGameEntity(0);
+            var companions = new[] { 1, 2, 3 }.Select(id => scene.GetActorGameEntity(id)).ToArray();
+            var movements = companions.Select(actor => actor.GetComponent<ActorMovementController>()).ToArray();
+            var destinations = offsets.Select(p => rotation * new Vector3(p.x, 0, p.y) / 20f).ToArray();
+            Vector3 rear = rotation * Vector3.back * .6f;
+            leader.Transform.Position = origin;
+            leader.Transform.Rotation = rotation;
+            Pal3.Instance.Execute(new TeamOpenCommand());
+            foreach (var actor in companions)
+            {
+                Assert.That(actor.GetComponent<ActorController>().IsActive, Is.True);
+                Assert.That(Vector3.Distance(actor.Transform.Position, origin + rear), Is.LessThan(.001f));
+            }
+
+            yield return Wait(() => movements.All(m => !m.HasScriptedMovement), "team spread");
+            for (int i = 0; i < companions.Length; i++)
+            {
+                Vector3 error = companions[i].Transform.Position - origin - destinations[i];
+                error.y = 0;
+                Assert.That(error.magnitude, Is.LessThan(.001f), $"role {i + 1}");
+#if PAL3
+                Assert.That(Vector3.Dot(companions[i].Transform.Forward, (rear - destinations[i]).normalized),
+                    Is.GreaterThan(.999f), "Turn back along the original walk direction.");
+#endif
+            }
+
+            Pal3.Instance.Execute(new TeamCloseCommand());
+            yield return Wait(() => companions.All(actor => !actor.GetComponent<ActorController>().IsActive), "team close");
+            Assert.That(movements.All(m => !m.HasScriptedMovement), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TeamOpenSeparatesCompanionsWhenTheWallBlocksTheirSlots()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            yield return Check("q12", "q12", 52, 2, 0);
+            yield return Check("m20", "5", 2, 1, 270);
+#elif PAL3A
+            yield return Check("m11", "4", 83, 118, 45);
+            yield return Check("m11", "4", 88, 120, 0);
+            yield return Check("q04", "n", 185, 5, 45);
+#endif
+
+            IEnumerator Check(string city, string room, int x, int y, int angle)
+            {
+                var scene = SceneStorageLoad(city, room);
+                Get<GameSystems.Team.TeamManager>().RestoreFormation(new Dictionary<int, int>
+                {
+                    [3] = 0,
+                    [0] = 2,
+                    [2] = 3,
+                    [1] = 4,
+                });
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                var leader = scene.GetActorGameEntity(0);
+                leader.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0);
+                leader.Transform.Rotation = Quaternion.Euler(0, angle, 0);
+                var actors = new[] { 1, 2, 3 }.Select(id => scene.GetActorGameEntity(id)).ToArray();
+                Pal3.Instance.Execute(new TeamOpenCommand());
+                yield return Wait(() => actors.All(a => !a.GetComponent<ActorMovementController>().HasScriptedMovement),
+                    $"spread at {city}/{room}");
+
+                var bodies = actors.Prepend(leader).Select(a => a.GetComponent<ActorActionController>().GetCollider()).ToArray();
+                Assert.That(bodies, Has.None.Null);
+                for (int i = 0; i < bodies.Length; i++)
+                {
+                    for (int j = i + 1; j < bodies.Length; j++)
+                    {
+                        var a = bodies[i];
+                        var b = bodies[j];
+                        Assert.That(Physics.ComputePenetration(a, a.transform.position, a.transform.rotation,
+                            b, b.transform.position, b.transform.rotation, out _, out float depth), Is.False,
+                            $"{city}/{room} roles {i} and {j} overlap by {depth}");
+                    }
+                }
+
+                Pal3.Instance.Execute(new TeamCloseCommand());
+                yield return Wait(() => actors.All(a => !a.GetComponent<ActorController>().IsActive),
+                    $"close at {city}/{room}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator TeamOpenKeepsCompanionsOnTheLeadersSideOfCliffsAndSwitches()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            yield return Check("m22", "3", 68, 64, 180);
+            yield return Check("m22", "3", 69, 62, 25);
+            // This single low tile has no exit except a jump. Stay with the leader.
+            yield return Check("m20", "1", 98, 39, 0, isolated: true);
+            yield return Check("m15", "3", 19, 141, 120, 3);
+            yield return Check("m15", "3", 24, 143, 295, 3);
+            yield return Check("m15", "3", 24, 143, 305, 3);
+#elif PAL3A
+            yield return Check("m01", "2", 64, 21, 135);
+            yield return Check("m01", "2", 27, 109, 0);
+            yield return Check("m12", "1", 173, 32, 135);
+#endif
+
+            IEnumerator Check(string city, string room, int x, int y, int angle, int switchId = -1, bool isolated = false)
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var map = scene.GetTilemap();
+                Get<GameSystems.Team.TeamManager>().RestoreFormation(new Dictionary<int, int> { [0] = 2, [1] = 4 });
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                var leader = scene.GetActorGameEntity(0);
+                var companion = scene.GetActorGameEntity(1);
+                var movement = companion.GetComponent<ActorMovementController>();
+                var start = new Vector2Int(x, y);
+                leader.Transform.Position = map.GetWorldPosition(start, 0);
+                leader.Transform.Rotation = Quaternion.Euler(0, angle, 0);
+                Pal3.Instance.Execute(new TeamOpenCommand());
+                var box = switchId < 0 ? null : scene.GetSceneObject(switchId).GetGameEntity().GetComponent<BoxCollider>();
+                while (true)
+                {
+                    var position = companion.Transform.Position;
+                    var ground = map.GetWorldPosition(movement.GetTilePosition(), 0);
+                    Assert.That(Mathf.Abs(ground.y - position.y), Is.LessThanOrEqualTo(scene.MaxWalkingStep), city);
+                    if (box != null)
+                    {
+                        position.y = box.bounds.center.y;
+                        Assert.That(Vector3.Distance(position, box.ClosestPoint(position)), Is.GreaterThanOrEqualTo(.5f));
+                    }
+                    if (!movement.HasScriptedMovement)
+                        break;
+                    yield return null;
+                }
+
+                Assert.That(movement.GetTilePosition() == start, Is.EqualTo(isolated), city);
+                Assert.That(companion.Transform.Position.y,
+                    Is.EqualTo(map.GetWorldPosition(movement.GetTilePosition(), 0).y).Within(.01f), city);
+                Pal3.Instance.Execute(new TeamCloseCommand());
+                yield return Wait(() => !companion.GetComponent<ActorController>().IsActive, $"team close in {city}/{room}");
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator WujiHallTeamOpenKeepsCompanionsBehindJingTianUntilDialogue()
+        {
+            yield return BootAndEnter();
+            Get<GameSystems.Team.TeamManager>().RestoreFormation(new Dictionary<int, int>
+            {
+                [3] = 0,
+                [0] = 2,
+                [2] = 3,
+                [1] = 4,
+            });
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 131001);
+            var scene = SceneStorageLoad("q08", "hn01");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(1503), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Wuji Hall entry");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 16, 13));
+
+            var leader = scene.GetActorGameEntity(0);
+            var companions = new[] { 1, 2, 3 }.Select(id => scene.GetActorGameEntity(id)).ToArray();
+            var dialogue = (CanvasGroup)Field(Get<GameSystems.Dialogue.DialogueManager>(), "_dialogueCanvasGroup");
+            Assert.That(scripts.AddScript(1045), Is.True);
+            yield return Wait(() =>
+            {
+                foreach (var actor in companions)
+                {
+                    if (actor.GetComponent<ActorController>().IsActive)
+                    {
+                        Vector3 delta = actor.Transform.Position - leader.Transform.Position;
+                        Assert.That(Vector3.Dot(delta, leader.Transform.Forward), Is.LessThan(0f),
+                            "A companion crossed in front of Jing Tian on the way to the dialogue.");
+                    }
+                }
+                return dialogue.alpha > .9f;
+            }, "Chang Qing greets Xue Jian");
+
+            var targets = new[] { new Vector2Int(16, 8), new Vector2Int(19, 14), new Vector2Int(20, 9) };
+            for (int i = 0; i < companions.Length; i++)
+            {
+                var movement = companions[i].GetComponent<ActorMovementController>();
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(targets[i]));
+                Assert.That(movement.HasScriptedMovement, Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator AnningVillageFlyingFollowerLeavesTheCornerExitOpen()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q07", "q07a");
+            Get<GameSystems.Team.TeamManager>().RestoreFormation(new Dictionary<int, int>
+            {
+                [3] = 0,
+                [0] = 2,
+                [2] = 3,
+                [1] = 4,
+            });
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+            var leader = scene.GetActorGameEntity(0);
+            Vector2Int corner = new(83, 2);
+            leader.Transform.Position = scene.GetTilemap().GetWorldPosition(corner, 0);
+            leader.Transform.Rotation = Quaternion.Euler(0, 315, 0);
+            Pal3.Instance.Execute(new HuaYingSwitchBehaviourModeCommand(1));
+            scene.GetActorGameEntity((int)Core.Contract.Enums.PlayerActorId.HuaYing).Transform.Position =
+                scene.GetTilemap().GetWorldPosition(new Vector2Int(83, 4), 0) + Vector3.up * 2;
+            Pal3.Instance.Execute(new TeamOpenCommand());
+            var movers = new[] { 1, 2, 3 }.Select(id =>
+                scene.GetActorGameEntity(id).GetComponent<ActorMovementController>()).ToArray();
+            yield return Wait(() => movers.All(m => !m.HasScriptedMovement), "spread out of the corner");
+            Assert.That(movers.Select(m => m.GetTilePosition()).Append(corner).Distinct().Count(), Is.EqualTo(4));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GuchengAltarKeepsBothCompanionsWhenCheckpointHidThem()
         {
@@ -244,6 +490,472 @@ namespace Pal3.Game.Tests
             finally
             {
                 captions.Execute(new ResetGameStateCommand());
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpPrefersFirstBankAcrossTheGapUnlessAimingAtThisBank()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, x, y, farY) in new[] { ("m01", 240, 123, 114), ("m02", 324, 208, 197) })
+            {
+                var scene = SceneStorageLoad(city, "1");
+                var map = scene.GetTilemap();
+                var start = map.GetWorldPosition(new Vector2Int(x, y), 0);
+                var near = map.GetWorldPosition(new Vector2Int(x, y - 2), 0);
+                var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.back, near);
+                Assert.That(aimed.position, Is.EqualTo(near));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                var player = scene.GetActorGameEntity(0);
+                player.Transform.Forward = Vector3.back;
+                yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), city);
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land across gap");
+                Assert.That(map.GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(x, farY)));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpSkipsNotchesConnectedToTheTakeoffBank()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, x, y) in new[] { ("m01", 134, 210), ("m20", 114, 165) })
+            {
+                var scene = SceneStorageLoad(city, "1");
+                var map = scene.GetTilemap();
+                var start = map.GetWorldPosition(new Vector2Int(x, y), 0);
+                var target = map.GetWorldPosition(new Vector2Int(x - 12, y), 0);
+                var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.right, target);
+                Assert.That(aimed.position, Is.EqualTo(target), city);
+                var forward = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.right);
+                Assert.That(forward.layer, Is.Zero);
+                Assert.That(map.GetTilePosition(forward.position, 0).x, Is.InRange(x - 13, x - 12), city);
+                if (city == "m01")
+                {
+                    // If no farther bank is in range, still jump across the notch.
+                    var rim = map.GetWorldPosition(new Vector2Int(213, 110), 0);
+                    var landing = PlayerGamePlayManager.FindJumpLanding(scene, 0, rim, Vector3.left);
+                    Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(new Vector2Int(219, 110)));
+                }
+                else
+                {
+                    // The path around this diagonal notch starts with a sideways step.
+                    var corner = map.GetWorldPosition(new Vector2Int(88, 172), 0);
+                    var across = map.GetWorldPosition(new Vector2Int(80, 180), 0);
+                    Vector3 diagonal = (Vector3.right + Vector3.forward).normalized;
+                    var landing = PlayerGamePlayManager.FindJumpLanding(scene, 0, corner, diagonal);
+                    Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(new Vector2Int(80, 180)));
+                    aimed = PlayerGamePlayManager.FindJumpLanding(scene, 0, corner, diagonal, across);
+                    Assert.That(aimed.position, Is.EqualTo(across));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpAvoidsTwoCellIslandAndCliffFoot()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(new Vector2Int(193, 182), 0);
+            var bank = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.left);
+            Assert.That(map.GetTilePosition(bank.position, 0).x, Is.Not.InRange(197, 198));
+
+            scene = SceneStorageLoad("m10", "2");
+            map = scene.GetTilemap();
+            // Column 14 has a gap. Column 18 has continuous NAV cells but
+            // the step from row 79 to 78 is too high to walk up.
+            foreach (var tile in new[] { new Vector2Int(14, 84), new Vector2Int(18, 84), new Vector2Int(18, 81) })
+            {
+                start = map.GetWorldPosition(tile, 1);
+                bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back);
+                Assert.That(bank.layer, Is.EqualTo(1));
+                Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(75, 78), tile.ToString());
+            }
+            start = map.GetWorldPosition(new Vector2Int(18, 84), 1);
+            var near = map.GetWorldPosition(new Vector2Int(18, 82), 1);
+            var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back, near);
+            Assert.That(aimed.position, Is.EqualTo(near));
+            bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, map.GetWorldPosition(new Vector2Int(18, 76), 1), Vector3.forward);
+            Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(80, 84));
+
+            start = map.GetWorldPosition(new Vector2Int(16, 83), 1);
+            var diagonal = Quaternion.Euler(0f, 202.5f, 0f) * Vector3.forward;
+            bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, diagonal);
+            Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(75, 78));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpAvoidsFalseFloorOnTheUpperRim()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m10", "2");
+            var map = scene.GetTilemap();
+            Vector3 At(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 1);
+
+            for (int x = 14; x <= 18; x++)
+            {
+                var tap = At(x, 79);
+                Assert.That(tap.y, Is.Zero);
+                tap.y = At(x, 78).y;
+                var result = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(x, 75), Vector3.forward, tap);
+                Assert.That(result.layer, Is.EqualTo(1));
+                Assert.That(result.position.y, Is.GreaterThan(2f));
+                Assert.That(map.GetTilePosition(result.position, 1).y, Is.InRange(77, 78));
+            }
+
+            // Counting the false floor as a bridge used to favor the near bank.
+            var diagonal = Quaternion.Euler(0f, 320f, 0f) * Vector3.forward;
+            var across = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(14, 75), diagonal);
+            Assert.That(across.layer, Is.EqualTo(1));
+            Assert.That(map.GetTilePosition(across.position, 1), Is.EqualTo(new Vector2Int(18, 80)));
+
+            // The adjacent notch on the lower bank must not shorten a valid tap.
+            foreach (var (fromY, toY) in new[] { (76, 84), (77, 83), (77, 84), (78, 82), (78, 83) })
+            {
+                var target = At(17, toY);
+                var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(18, fromY), Vector3.forward, target);
+                Assert.That(aimed.layer, Is.EqualTo(1));
+                Assert.That(aimed.position, Is.EqualTo(target));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeJumpLeavesThePickupBehind()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "3");
+            FaceFieldObject(scene, 15, 137, 73);
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Forward = -player.Transform.Forward;
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "lava ledge");
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(player.GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo("c04"));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land");
+            Assert.That(scene.GetSceneObject(15).IsActivated, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeHiddenAntiqueDoesNotInterceptJump()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "3");
+            var antique = (CollectableObject)scene.GetSceneObject(18);
+            Assert.That(antique.IsAvailableHiddenTreasure, Is.True);
+            FaceFieldObject(scene, 18, 130, 86);
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "lower ledge");
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo("c04"));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land");
+            Assert.That(antique.IsAvailableHiddenTreasure, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeAllowsPickupThenJump()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "3");
+            FaceFieldObject(scene, 15, 137, 73);
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "lava ledge");
+
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int before = inventory.GetTotalMoney();
+            Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+            yield return Wait(() => !scene.GetSceneObject(15).IsActivated, "money collected");
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before + 3650));
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo("c04"));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land");
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before + 3650));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleyTouchOrbitUsesDisplacementAcrossFrameRates()
+        {
+            yield return BootAndEnter();
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            var touch = InputSystem.AddDevice<Touchscreen>();
+            float oldDelta = Time.captureDeltaTime;
+            try
+            {
+                foreach (string room in new[] { "3", "4" })
+                {
+                    SceneStorageLoad("m22", room);
+                    Pal3.Instance.Execute(new CameraSetDefaultTransformCommand(0));
+                    Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(touch));
+                    var point = new Vector2(Screen.width * .6f, Screen.height * .5f);
+                    foreach (int rate in new[] { 30, 60, 120 })
+                    {
+                        Time.captureDeltaTime = 1f / rate;
+                        yield return null;
+                        Vector3 before = GetCameraOffset(camera);
+                        yield return DragTouchDuringClimb(touch, 1, point, 20f, 3);
+                        float angle = SignedHorizontalAngleDelta(before, GetCameraOffset(camera));
+                        Assert.That(angle, Is.EqualTo(10f * Get<Settings.GameSettings>().CameraRotationSpeed)
+                            .Within(.1f), $"M22/{room} at {rate} Hz");
+                    }
+                }
+            }
+            finally
+            {
+                Time.captureDeltaTime = oldDelta;
+                InputSystem.RemoveDevice(touch);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySlideRejectsStepsFromBothBanks()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            foreach (var (x, y, tx) in new[] { (201, 82, 200), (193, 87, 194) })
+            {
+                Vector3 start = map.GetWorldPosition(new Vector2Int(x, y), 0);
+                Vector3 target = map.GetWorldPosition(new Vector2Int(tx, y), 0);
+                Assert.That(map.TryGetTile(start, 0, out var bank) && bank.IsWalkable(), Is.True);
+                Assert.That(map.TryGetTile(target, 1, out var slide) && slide.IsWalkable(), Is.True);
+                actor.Transform.Position = start;
+                movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, .6f, 1f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                Assert.That(actor.Transform.Position, Is.EqualTo(start));
+
+                movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [1] = (target, false) }, true);
+                yield return null;
+                yield return Wait(() => !movement.IsMovementInProgress(), "pointer route blocked at bank");
+                Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                Assert.That(map.GetTilePosition(actor.Transform.Position, 0), Is.EqualTo(new Vector2Int(x, y)));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleyCannotCrossHigherUpTheWesternSlide()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            Assert.That(map.HasWesternIceSlide, Is.True);
+            foreach (var (x, direction) in new[] { (211, Vector3.right), (199, Vector3.left) })
+            {
+                foreach (int rate in new[] { 15, 30, 60 })
+                {
+                    var start = map.GetWorldPosition(new Vector2Int(x, 97), 0);
+                    actor.Transform.Position = start;
+                    for (int step = 0; step < rate; step++)
+                    {
+                        movement.MoveTowards(actor.Transform.Position + direction, Core.Contract.Enums.MovementMode.Run,
+                            false, 10f / rate, 1f);
+                        Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                    }
+                    Assert.That(Vector3.Distance(start, actor.Transform.Position), Is.LessThan(1.3f));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleyWesternSlideExitCannotBeUsedToCrossToTheOtherBank()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+
+            void WalkTo(int layer, int x, int y)
+            {
+                Vector3 target = map.GetWorldPosition(new Vector2Int(x, y), layer);
+                for (int i = 0; i < 100; i++)
+                {
+                    Vector3 previous = actor.Transform.Position;
+                    movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, .1f, 1f);
+                    if (actor.Transform.Position == previous)
+                        break;
+                }
+            }
+
+            // The exit portal allows walking back onto slide 3. Its bend
+            // approaches the opposite bank before the automatic return trigger.
+            actor.Transform.Position = map.GetWorldPosition(new Vector2Int(172, 75), 0);
+            WalkTo(1, 137, 4);
+            WalkTo(1, 150, 4);
+            WalkTo(1, 150, 6);
+            WalkTo(1, 154, 6);
+            Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+            Assert.That(map.GetTilePosition(actor.Transform.Position, 1), Is.EqualTo(new Vector2Int(154, 6)));
+            WalkTo(0, 191, 76);
+            Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1), "Walked off the side of slide 3");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleyLongRunningStepMustPassThroughTheGroundExit()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+
+            // A double tap can move up to 10/3 units in one slow frame.
+            // Starting inside the slide portal alone must not open the other bank.
+            var steps = new[]
+            {
+                (139, 2, 180, 71, false),
+                (139, 4, 170, 75, true),
+                (104, 120, 140, 196, true),
+                (104, 120, 136, 194, true), // Clips the corner of (137,194).
+                (103, 120, 143, 194, true)
+            };
+            foreach (var (x, y, tx, ty, allowed) in steps)
+            {
+                movement.SetNavLayer(1);
+                actor.Transform.Position = map.GetWorldPosition(new Vector2Int(x, y), 1);
+                Vector3 target = map.GetWorldPosition(new Vector2Int(tx, ty), 0);
+                Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 1), Is.True);
+                Assert.That(map.IsPositionInsidePortalArea(target, 0), Is.False);
+                Assert.That(map.TryGetTile(target, 0, out var ground) && ground.IsWalkable(), Is.True);
+                movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, 10f / 3f, 1f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(allowed ? 0 : 1), $"({x},{y}) to ({tx},{ty})");
+                if (allowed)
+                    Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(tx, ty)));
+            }
+
+            // A long return step can cross both portals and finish on the slide itself.
+            foreach (var (x, y, tx, ty) in new[] { (172, 75, 140, 4), (140, 195, 104, 119) })
+            {
+                movement.SetNavLayer(0);
+                actor.Transform.Position = map.GetWorldPosition(new Vector2Int(x, y), 0);
+                Vector3 target = map.GetWorldPosition(new Vector2Int(tx, ty), 1);
+                Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 0), Is.True);
+                Assert.That(map.IsPositionInsidePortalArea(target, 1), Is.False);
+                movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, 10f / 3f, 1f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(tx, ty)));
+            }
+
+            movement.SetNavLayer(0);
+            actor.Transform.Position = map.GetWorldPosition(new Vector2Int(180, 71), 0);
+            var portal = map.GetWorldPosition(new Vector2Int(139, 2), 1);
+            movement.MoveTowards(portal, Core.Contract.Enums.MovementMode.Run, false, 10f / 3f, 1f);
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero, "Entered slide 3 from the wrong bank");
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(180, 71)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleyWesternSlideCompletesItsAuthoredRoute()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            foreach (var (x, y, endX, endY, bankX, bankY) in new[] { (32, 86, 139, 4, 172, 75), (257, 100, 104, 120, 140, 195) })
+            {
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                yield return Wait(() => movement.IsMovementInProgress(), "slide started");
+                yield return Wait(() => !movement.IsMovementInProgress() &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "slide finished");
+                var exit = scene.GetTilemap().GetTilePosition(actor.Transform.Position, 1);
+                Assert.That(Vector2Int.Distance(exit, new Vector2Int(endX, endY)), Is.LessThanOrEqualTo(1f));
+
+                var bank = new Vector2Int(bankX, bankY);
+                Vector3 ground = scene.GetTilemap().GetWorldPosition(bank, 0);
+                for (int i = 0; i < 40 && movement.GetTilePosition() != bank; i++)
+                {
+                    movement.MoveTowards(ground, Core.Contract.Enums.MovementMode.Run, false, .1f, 1f);
+                }
+                Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(bank));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySnowballMovesAt15Hz() => CheckMovingSnowball(15);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySnowballMovesAt30Hz() => CheckMovingSnowball(30);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySnowballMovesAt60Hz() => CheckMovingSnowball(60);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySnowballCanBeDodged() => CheckMovingSnowball(15, dodge: true);
+
+        // Fresh scene state per rate because these are persistent one-shot traps.
+        private IEnumerator CheckMovingSnowball(int rate, bool dodge = false)
+        {
+            yield return BootAndEnter();
+            float savedDelta = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / rate;
+                var scene = SceneStorageLoad("m22", "3");
+                var trap = scene.GetSceneObject(30);
+                Assert.That(trap.IsActivated, Is.True);
+                var body = trap.GetGameEntity();
+                var player = scene.GetActorGameEntity(0);
+                var map = scene.GetTilemap();
+                var movement = player.GetComponent<ActorMovementController>();
+                var approach = new Vector2Int(250, 24);
+                Assert.That(map.TryGetTile(approach, 0, out var floor) && floor.IsWalkable(), Is.True);
+                Assert.That(trap.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(approach.x, approach.y), Is.False);
+                player.Transform.Position = map.GetWorldPosition(approach, 0);
+                var target = map.GetWorldPosition(new Vector2Int(254, 24), 0);
+                movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (target, false) }, true);
+                var box = body.GetComponent<BoxCollider>();
+                yield return Wait(() => box.enabled, "natural trigger");
+                var progress = Get<GameSystems.Team.PlayerProgressManager>();
+                int before = progress.GetCurrentAttributes(0)[0];
+                var clock = Engine.Services.GameTimeProvider.Instance;
+                double started = clock.TimeSinceStartup;
+                yield return Wait(() => clock.TimeSinceStartup - started >= (dodge ? .55 : 1.05), "approaching impact");
+                Vector3 atRest = player.Transform.Position;
+                var exit = map.GetWorldPosition(new Vector2Int(254, 29), 0);
+                movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (exit, false) }, dodge);
+                if (!dodge)
+                {
+                    yield return Wait(() => progress.GetCurrentAttributes(0)[0] < before || !trap.IsActivated, "moving hit");
+                    Assert.That(trap.IsActivated, Is.True);
+                    Assert.That(Vector3.Distance(player.Transform.Position, atRest), Is.GreaterThan(.1f));
+                }
+                yield return Wait(() => !trap.IsActivated, "impact completed");
+                Assert.That(Vector3.Distance(player.Transform.Position, atRest), Is.GreaterThan(dodge ? 2f : .1f));
+                Assert.That(clock.TimeSinceStartup - started, Is.InRange(1.25, 1.75), $"fall at {rate} Hz");
+                int expected = dodge ? before : SceneDamageTrapController.RemainingHp(before, progress.GetMaximumAttributes(0)[0], 10);
+                Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(expected));
+            }
+            finally
+            {
+                Time.captureDeltaTime = savedDelta;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IceValleySnowballSurvivesTheHitFrameAndDamagesOnlyOnce()
+        {
+            yield return BootAndEnter();
+            var progress = Get<GameSystems.Team.PlayerProgressManager>();
+            foreach (var (room, id) in new[] { ("3", 30), ("3", 32), ("4", 25) })
+            {
+                var scene = SceneStorageLoad("m22", room);
+                var trap = scene.GetSceneObject(id);
+                var body = trap.GetGameEntity();
+                var map = scene.GetTilemap();
+                var tile = map.GetTilePosition(body.Transform.Position, 0);
+                scene.GetActorGameEntity(0).Transform.Position = map.GetWorldPosition(tile, 0);
+                Physics.SyncTransforms();
+                int before = progress.GetCurrentAttributes(0)[0];
+                body.GetComponent<SceneDamageTrapController>().TryStart();
+                yield return Wait(() => progress.GetCurrentAttributes(0)[0] < before, "snowball hit " + id);
+                Assert.That(trap.IsActivated, Is.True);
+                Assert.That(body.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.True);
+                Assert.That(body.GetComponent<BoxCollider>().enabled, Is.False);
+                yield return Wait(() => !trap.IsActivated, "snowball retired " + id);
+                Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(
+                    SceneDamageTrapController.RemainingHp(before, progress.GetMaximumAttributes(0)[0], 10)));
             }
         }
 

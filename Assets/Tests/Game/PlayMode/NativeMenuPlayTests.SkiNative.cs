@@ -321,6 +321,19 @@ namespace Pal3.Game.Tests
                 .Single(item => item.name == "Native ski pickup0");
             Assert.That(label.gameObject.activeInHierarchy && label.enabled, Is.True);
             Assert.That(label.text, Is.EqualTo(SkiNativeText(screen, 157) + screen.Resources.GetGameItemInfos()[id].Name));
+            label.ForceMeshUpdate();
+            Assert.That(label.isTextTruncated, Is.False);
+            Assert.That(label.textInfo.characterCount, Is.EqualTo(label.text.Length));
+            var frame = screen.Canvas.GetComponentsInChildren<RectTransform>(true).Single(rect => rect.name == "Ski pickup frame");
+            Assert.That(frame.gameObject.activeInHierarchy, Is.True);
+            foreach (var glyph in label.textInfo.characterInfo.Take(label.textInfo.characterCount))
+            {
+                if (char.IsWhiteSpace(glyph.character))
+                    continue;
+                Assert.That(glyph.isVisible, Is.True, glyph.character.ToString());
+                Assert.That(frame.rect.Contains(frame.InverseTransformPoint(label.transform.TransformPoint(glyph.bottomLeft))), Is.True);
+                Assert.That(frame.rect.Contains(frame.InverseTransformPoint(label.transform.TransformPoint(glyph.topRight))), Is.True);
+            }
             Assert.That(label.fontSize, Is.EqualTo(20));
             Assert.That(label.color.r, Is.EqualTo(1));
             Assert.That(label.color.g, Is.EqualTo(1));

@@ -33,6 +33,7 @@ namespace Pal3.BattleEditor.Tests
             public Rect Area;
             public Vector4 SafeInsets = new(13, 9, 17, 11);
             public bool Touch;
+            public float? MenuScale;
             public bool Enabled = true, InputFocus = true;
             public bool DrawWorld;
 #if PAL3A
@@ -154,7 +155,9 @@ namespace Pal3.BattleEditor.Tests
                 try
                 {
                     using (new EditorGUI.DisabledScope(!Enabled))
-                        View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, actor => SelectedActor = actor, SafeInsets, interaction: new BattleHudInteractionProfile(Touch));
+                        View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, actor => SelectedActor = actor, SafeInsets, interaction: MenuScale.HasValue
+                            ? new BattleHudInteractionProfile(Touch, MenuScale.Value)
+                            : new BattleHudInteractionProfile(Touch));
                 }
                 finally
                 {
@@ -308,15 +311,24 @@ namespace Pal3.BattleEditor.Tests
             var viewport = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
             float left = viewport.SafeRect.center.x - viewport.SafeRect.height * (8f / 9f);
             var controlsField = typeof(BattleHudView).GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic);
-            foreach (bool touch in new[] { false, true })
+            var profiles = new (bool touch, float? menuScale, float scale)[]
+            {
+                (false, null, 1f),
+                (true, null, 1.4f),
+                (true, 1.3f, 1.3f)
+            };
+            foreach (var (touch, menuScale, scale) in profiles)
             {
                 canvas.Touch = touch;
+                canvas.MenuScale = menuScale;
                 canvas.Paint();
                 var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)controlsField.GetValue(canvas.View);
                 Rect attack = controls.Single(control => control.Id == "attack").Rect;
-                float scale = new BattleHudInteractionProfile(touch).ScaleFor(viewport);
+                Assert.That(attack.width, Is.EqualTo(46 * scale).Within(.001));
+                Assert.That(attack.height, Is.EqualTo(46 * scale).Within(.001));
                 Vector2 point = viewport.ToViewport(attack.center);
                 Assert.That(point.x, Is.EqualTo(left + 86 * scale * viewport.Scale).Within(.001));
+                Assert.That(point.y, Is.EqualTo(viewport.SafeRect.yMax - (118 + 78 * scale) * viewport.Scale).Within(.001));
                 Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 83, point), Is.True);
                 Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo("attack"));
             }

@@ -34,6 +34,8 @@ namespace Pal3.Game.Scene
         private const float ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_LAYER_DEFAULT = 2f;
         private const float ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_PLATFORM_DEFAULT = 2f;
 
+        internal float MaxWalkingStep => ActorMovementMaxYDifferential;
+
         protected float ActorMovementMaxYDifferential;
         protected float ActorMovementMaxYDifferentialCrossLayer;
         protected float ActorMovementMaxYDifferentialCrossPlatform;
@@ -170,6 +172,7 @@ namespace Pal3.Game.Scene
             Tilemap = new Tilemap(NavFile);
 #if PAL3
             Tilemap.HasPenglaiUndergroundWall = ScnFile.SceneInfo.Is("m06", "3");
+            Tilemap.HasWesternIceSlide = ScnFile.SceneInfo.Is("m22", "4");
 #endif
         }
 

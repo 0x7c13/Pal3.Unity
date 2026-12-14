@@ -22,7 +22,12 @@ namespace Pal3.BattleEditor
             _presenter.Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items;
 
         // These compact panels fit above the portraits at a larger scale than the command wheel.
-        private float CommandPageScale => _interaction.Touch && AbilityMenuOpen ? 1.7f : _interaction.ScaleFor(_viewport);
+        private float CommandPageScale => _presenter.Page switch
+        {
+            BattleHudPage.Commands => _interaction.WheelScaleFor(_viewport),
+            _ when _interaction.Touch && AbilityMenuOpen => 1.7f,
+            _ => _interaction.ScaleFor(_viewport)
+        };
 
         private Vector2 CommandPageOrigin(float scale) =>
             new(_viewport.BottomControls.x, _viewport.CanvasSize.y - 118 - 482 * scale);

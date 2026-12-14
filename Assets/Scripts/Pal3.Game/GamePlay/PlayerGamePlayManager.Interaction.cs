@@ -247,14 +247,7 @@ namespace Pal3.Game.GamePlay
             if (IsApproachingSavingPoint)
                 return;
             CancelPointerApproach();
-            if (IsPlayerActorInsideJumpableArea())
-            {
-                StartInteraction(JumpAsync());
-            }
-            else
-            {
-                InteractWithFacingInteractable(command.PreferNearbySavingPoint);
-            }
+            InteractWithFacingInteractable(command.PreferNearbySavingPoint);
         }
 
         private void InteractionPerformed(InputAction.CallbackContext _)
@@ -266,14 +259,7 @@ namespace Pal3.Game.GamePlay
             }
 
             CancelPointerApproach();
-            if (IsPlayerActorInsideJumpableArea())
-            {
-                StartInteraction(JumpAsync());
-            }
-            else
-            {
-                InteractWithFacingInteractable();
-            }
+            InteractWithFacingInteractable();
         }
 
         /// <summary>
@@ -281,11 +267,20 @@ namespace Pal3.Game.GamePlay
         /// </summary>
         private void InteractWithFacingInteractable(bool preferNearbySavingPoint = false)
         {
+            bool canJump = IsPlayerActorInsideJumpableArea();
+#if PAL3A
+            if (canJump)
+            {
+                StartInteraction(JumpAsync());
+                return;
+            }
+#endif
             Vector3 actorFacingDirection = _playerActorMovementController.Transform.Forward;
             Vector3 actorCenterPosition = _playerActorActionController.GetRendererBounds().center;
             int currentLayerIndex = _playerActorMovementController.GetCurrentLayerIndex();
 
-            float nearestInteractableFacingAngle = 181f;
+            // Turning away from a pickup on a ledge must still allow an immediate jump.
+            float nearestInteractableFacingAngle = canJump ? 90f : 181f;
             IEnumerator interactionRoutine = null;
 
 #if PAL3
@@ -296,9 +291,17 @@ namespace Pal3.Game.GamePlay
             {
                 SceneObject sceneObject = _sceneManager.GetCurrentScene().GetSceneObject(sceneObjectId);
 
-                Vector3 closetPointOnObject = sceneObject.GetRendererBounds().ClosestPoint(actorCenterPosition);
-                float distanceToActor = Vector3.Distance(actorCenterPosition, closetPointOnObject);
-                Vector3 actorToObjectFacing = closetPointOnObject - actorCenterPosition;
+#if PAL3
+                // Some ledges (M20/3) are entirely covered by overlapping jump
+                // triggers. Allow a visible pickup in reach before jumping.
+                if (canJump && (sceneObject is not CollectableObject || sceneObject.ObjectInfo.Times == 0 ||
+                    sceneObject.ObjectInfo.Parameters[1] == 1))
+                    continue;
+#endif
+                var bounds = sceneObject.GetRendererBounds();
+                Vector3 closestPoint = bounds.ClosestPoint(actorCenterPosition);
+                float distanceToActor = Vector3.Distance(actorCenterPosition, closestPoint);
+                Vector3 actorToObjectFacing = (canJump ? bounds.center : closestPoint) - actorCenterPosition;
                 float facingAngle = Vector2.Angle(
                     new Vector2(actorFacingDirection.x, actorFacingDirection.z),
                     new Vector2(actorToObjectFacing.x, actorToObjectFacing.z));
@@ -318,13 +321,18 @@ namespace Pal3.Game.GamePlay
 #if PAL3
                     investigating = sceneObject.ObjectInfo.Type == SceneObjectType.VirtualInvestigationTrigger;
 #endif
-                    //Debug.DrawLine(actorCenterPosition, closetPointOnObject, Color.white, 1000);
                     nearestInteractableFacingAngle = facingAngle;
                     interactionRoutine = InteractWithSceneObjectAsync(sceneObject, startedByPlayer: true);
                 }
             }
 
 #if PAL3
+            if (canJump)
+            {
+                StartInteraction(interactionRoutine ?? JumpAsync());
+                return;
+            }
+
             // A virtual investigation box (such as the bed in QN08) may
             // surround the player and win every angle comparison at zero.
             if (investigating && SelectNativeInteractionActor() is { } speaker)
