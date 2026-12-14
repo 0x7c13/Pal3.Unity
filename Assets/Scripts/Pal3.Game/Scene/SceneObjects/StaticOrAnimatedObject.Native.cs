@@ -247,8 +247,7 @@ namespace Pal3.Game.Scene.SceneObjects
         internal bool EnqueueNativeType17Interaction(InteractionContext context)
         {
             if (!UsesNativeType17 || context.CurrentScene?.GetSceneObject(ObjectInfo.Id) != this ||
-                !ReferenceEquals(ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>()
-                    .FirstOrDefault()?.GetCurrentScene(), context.CurrentScene) ||
+                !ReferenceEquals(ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene(), context.CurrentScene) ||
                 context.StartedByPlayer && context.InitObjectId == ObjectInfo.Id || ObjectInfo.Times == 0)
                 return false;
             bool isNull = !HasPendingScriptMovement && _nativeType17Record.SubState == 0;

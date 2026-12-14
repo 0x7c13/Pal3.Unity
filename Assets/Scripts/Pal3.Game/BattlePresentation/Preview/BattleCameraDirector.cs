@@ -39,8 +39,7 @@ namespace Pal3.BattleEditor
         {
             if (data == null)
                 throw new ArgumentNullException(nameof(data));
-            FlexCameraFile file = data.Read("basedata.cpk\\cbdata\\flexcam.dat", new FlexCameraFileReader());
-            Controller = new BattleCameraController(Compile(file), initialPose, tracePosition, fieldOfView);
+            Controller = data.CreateCameraController(initialPose, tracePosition, fieldOfView);
             _output = output;
             Publish();
         }

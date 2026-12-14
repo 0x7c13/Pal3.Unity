@@ -34,6 +34,9 @@ namespace Pal3.Game.Settings
         private int _outputWidth;
         private int _outputHeight;
         private Camera _reportedCamera;
+        private Camera _battleCamera;
+        private IUpscalerContext _worldSpatial;
+        private IUpscalerContext _battleSpatial;
         private bool _postProcessingObserved;
 
         public event Action Changed;
@@ -87,6 +90,7 @@ namespace Pal3.Game.Settings
 
         internal void OnDisplayResized()
         {
+            TrimSpatialContexts();
             _inputWidth = _inputHeight = 0;
             ResetHistory();
         }
@@ -126,6 +130,11 @@ namespace Pal3.Game.Settings
                 if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
                     _inputWidth = _inputHeight = 0;
+                    // A hidden camera may not render again for minutes. Do not keep
+                    // its old context alive across a render scale or preset change.
+                    ReleaseSpatialContexts();
+                    if (method == UpscalingMethod.MetalFXSpatial)
+                        UpscalingMetricsFeature.ContextObserved += ObserveSpatialContext;
                     EffectiveMethod = method;
                     _appliedQuality = quality;
                     string id = UpscalingPolicy.Id(method);
@@ -149,16 +158,50 @@ namespace Pal3.Game.Settings
                 bool cut = main != _main || Vector3.Distance(_lastPosition, main.transform.position) > 8f ||
                     Quaternion.Angle(_lastRotation, main.transform.rotation) > 45f;
                 ApplyCamera(main, _cameras[main], cut);
+                if (_main != main)
+                    _worldSpatial = null;
                 _main = main;
                 _lastPosition = main.transform.position;
                 _lastRotation = main.transform.rotation;
             }
+            // World and battle alternate on screen. Keep both MetalFX contexts in use
+            // while their cameras live, including during long encounters and exploration.
+            // URP still owns invalidation on resolution/options changes and pipeline disposal.
+            if (_main == null)
+                _worldSpatial = null;
+            else if (_worldSpatial != null)
+                _worldSpatial.lastUsedFrame = Time.frameCount;
+            if (_battleCamera == null)
+                _battleSpatial = null;
+            else if (_battleSpatial != null)
+                _battleSpatial.lastUsedFrame = Time.frameCount;
             string status = Status();
             if (_lastStatus != status)
             {
                 _lastStatus = status;
                 Changed?.Invoke();
             }
+        }
+
+        private void ObserveSpatialContext(Camera camera, IUpscalerContext context)
+        {
+            if (camera == _main)
+                _worldSpatial = context;
+            else if (camera == _battleCamera)
+                _battleSpatial = context;
+        }
+
+        private void ReleaseSpatialContexts()
+        {
+            UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+            TrimSpatialContexts();
+        }
+
+        // Let URP expire idle contexts. Active cameras will be observed again on render.
+        internal void TrimSpatialContexts()
+        {
+            _worldSpatial = null;
+            _battleSpatial = null;
         }
 
         private UpscalingMethod SelectMethod(bool pipelineChanged)
@@ -234,6 +277,11 @@ namespace Pal3.Game.Settings
         {
             if (_disposed || camera == null)
                 return;
+            if (_battleCamera != camera)
+            {
+                _battleCamera = camera;
+                _battleSpatial = null;
+            }
             TrackCamera(camera);
             var state = _cameras[camera];
             bool cut = Vector3.Distance(state.Position, camera.transform.position) > 8f ||
@@ -321,6 +369,7 @@ namespace Pal3.Game.Settings
                 _scenes.SceneLoadFinished -= OnSceneReload;
             RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
             UpscalingMetricsFeature.FrameObserved -= ReportFrame;
+            ReleaseSpatialContexts();
             foreach (var entry in _cameras)
                 if (entry.Key != null)
                     RestoreCamera(entry.Key, entry.Value);

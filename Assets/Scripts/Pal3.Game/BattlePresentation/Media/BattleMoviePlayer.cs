@@ -279,13 +279,13 @@ namespace Pal3.BattleEditor
         public readonly List<string> MissingMovies = new();
         public readonly List<string> Diagnostics = new();
 
-        public bool HasDecodedFrame => _movies.Any(movie => !movie.Finished && movie.HasFrame);
+        public bool HasDecodedFrame => _movies.Exists(movie => !movie.Finished && movie.HasFrame);
 
-        public Texture CurrentTexture => _movies.LastOrDefault(movie => !movie.Finished)?.Texture;
+        public Texture CurrentTexture => _movies.FindLast(movie => !movie.Finished)?.Texture;
 
-        public bool BlocksBattleTime => _movies.Any(movie => !movie.Finished);
+        public bool BlocksBattleTime => _movies.Exists(movie => !movie.Finished);
 
-        public bool IsPreparingPlayback => _movies.Any(movie => movie.Waiting);
+        public bool IsPreparingPlayback => _movies.Exists(movie => movie.Waiting);
 
         public BattleMoviePlayer(BattleData data, ResourceModelPreview preview, IBattleMovieAudioTransport audio = null)
         {
@@ -701,7 +701,7 @@ namespace Pal3.BattleEditor
 
         public bool Skip()
         {
-            Movie movie = _movies.LastOrDefault(item => !item.Finished);
+            Movie movie = _movies.FindLast(item => !item.Finished);
             if (movie == null)
                 return false;
             movie.Dispose();
@@ -711,7 +711,7 @@ namespace Pal3.BattleEditor
 
         public void Render(Camera camera)
         {
-            Movie movie = _movies.LastOrDefault(item => !item.Finished);
+            Movie movie = _movies.FindLast(item => !item.Finished);
             if (movie?.Texture == null)
             {
                 if (_overlay != null)

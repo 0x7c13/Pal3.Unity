@@ -218,7 +218,9 @@ namespace Pal3.Game.Input
             // The battle HUD records accepted inputs itself. Hover reveals the pointer without taking rumble away.
             if (_activeActionMapState == GameState.Combat)
             {
-                if (control.device is Mouse mouse && control == mouse.position && !Application.isMobilePlatform && !Cursor.visible)
+                // A device change can replay UI/Point with the stationary mouse's previous position.
+                if (control.device is Mouse mouse && control == mouse.position && !Application.isMobilePlatform && !Cursor.visible &&
+                    mouse.position.ReadValue() != mouse.position.ReadValueFromPreviousFrame())
                 {
                     Cursor.visible = true;
                 }

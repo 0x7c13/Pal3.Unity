@@ -19,14 +19,9 @@ namespace Pal3.Battle.Presentation
         private readonly BattleStageMessageSnapshot[] _last = new BattleStageMessageSnapshot[2];
         private BattleStageMessageSnapshot _lastResult;
 
-        public IReadOnlyList<BattleStageMessageSnapshot> Messages => Array.AsReadOnly(_last
-            .Where(message => message != null && _visible.Values.Any(reference =>
-                reference.Kind == BattleStageMessageKind.TrickName && reference.Side == message.Side)).ToArray());
+        public IReadOnlyList<BattleStageMessageSnapshot> Messages { get; private set; } = Array.Empty<BattleStageMessageSnapshot>();
 
-        public BattleStageMessageSnapshot ResultMessage =>
-            _lastResult != null && _visible.Values.Any(reference => reference.Kind == BattleStageMessageKind.ResultGetItem)
-                ? _lastResult
-                : null;
+        public BattleStageMessageSnapshot ResultMessage => _lastResult;
 
         public int VisibleReferenceCount(BattleSide side) => _visible.Values.Count(message =>
             message.Kind == BattleStageMessageKind.TrickName && message.Side == side);
@@ -35,6 +30,17 @@ namespace Pal3.Battle.Presentation
         {
             if (references == null)
                 throw new ArgumentNullException(nameof(references));
+            if (references.Count == 0)
+            {
+                if (_seen.Count != 0)
+                    Clear();
+                return;
+            }
+            UpdateReferences(references, trail);
+        }
+
+        private void UpdateReferences(IReadOnlyList<BattleStageMessageSnapshot> references, bool trail)
+        {
             var active = new HashSet<long>(references.Select(message => message.ReferenceId));
             _seen.RemoveWhere(reference => !active.Contains(reference));
             foreach (long reference in _visible.Keys.ToArray())
@@ -52,10 +58,14 @@ namespace Pal3.Battle.Presentation
             }
             if (_lastResult != null && !_visible.Values.Any(reference => reference.Kind == BattleStageMessageKind.ResultGetItem))
                 _lastResult = null;
+
+            Messages = _visible.Count == 0 ? Array.Empty<BattleStageMessageSnapshot>() :
+                Array.AsReadOnly(_last.Where(message => message != null && VisibleReferenceCount(message.Side) > 0).ToArray());
         }
 
         public void Clear()
         {
+            Messages = Array.Empty<BattleStageMessageSnapshot>();
             _seen.Clear();
             _visible.Clear();
             Array.Clear(_last, 0, _last.Length);

@@ -69,6 +69,10 @@ namespace Pal3.Game.Effect.Runtime
             get; set;
         }
 
+        // Callback groups share this list. A future task (including a delayed
+        // particle emitter) must still hold the stage.
+        internal bool HasBlockingEffects => _nodes.Exists(node => node is not ParticleNode { OnlyResidualParticles: true });
+
         public int NodeCount => _nodes.Count;
 
         public int QuadCount

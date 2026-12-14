@@ -43,6 +43,30 @@ namespace Pal3.BattleEditor.Tests
             _data?.Dispose();
         }
 
+#if PAL3
+        [Test]
+        public void SnowSwordHitsOnceAfterTheTwoScriptedBurstsWhileSnowIsStillFalling()
+        {
+            BattleScenario scenario = Scenario();
+            BattleParticipant source = scenario.Participants[0];
+            source.Equipment[0] = BattleMagicSwordRules.WeaponId;
+            source.MagicSword = new BattleMagicSword { SkillId = 2203, Energy = 200 };
+            BattleSession session = Create(scenario, out _, out _);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 2203)), Is.True);
+
+            // Group 46 has two five-second bursts. Its particles live for up to ten seconds more.
+            Steps(session, 480);
+            Assert.That(Actor(session, "E").Hp, Is.EqualTo(1000));
+            Steps(session, 50);
+            Assert.That(Actor(session, "E").Hp, Is.EqualTo(850));
+            Assert.That(session.MagicSwords["A"].Energy, Is.Zero);
+            Steps(session, 520);
+            BattleEvent hit = session.Events.Single(entry => entry.Kind == BattleEventKind.Hit && entry.Source == "A");
+            Assert.That(session.Events.Single(entry => entry.Kind == BattleEventKind.NumberShown && entry.Target == "E").Tick, Is.EqualTo(hit.Tick));
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.ActionEnded && entry.Source == "A"), Is.EqualTo(1));
+        }
+#endif
+
         private BattleScenario Scenario()
         {
             var scenario = new BattleScenario

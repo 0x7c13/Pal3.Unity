@@ -54,9 +54,39 @@ namespace Pal3.Game.Rendering.Renderer
         private List<(RenderModelOpacity materials, ITexture2D firstFrame)> _waterSurfaces;
         private UnityEngine.Coroutine _waterAnimation;
 
+        private bool _suspended;
+
         protected override void OnDisableGameEntity()
         {
-            Dispose();
+            if (!_suspended)
+                Dispose();
+        }
+
+        private void OnDestroy()
+        {
+            if (_suspended)
+                Dispose();
+        }
+
+        internal void SuspendSceneModel()
+        {
+            StopWaterAnimation();
+            _suspended = true;
+            foreach (StaticMeshRenderer renderer in _meshRenderers)
+                renderer.RetainMeshOnDisable = true;
+            gameObject.SetActive(false);
+            GameEntity.SetParent(null, worldPositionStays: false);
+        }
+
+        internal void ResumeSceneModel(IGameEntity parent)
+        {
+            GameEntity.SetParent(parent, worldPositionStays: false);
+            _suspended = false;
+            foreach (StaticMeshRenderer renderer in _meshRenderers)
+                renderer.RetainMeshOnDisable = false;
+            gameObject.SetActive(true);
+            if (_waterSurfaces != null)
+                _waterAnimation = StartCoroutine(AnimateWaterTextures());
         }
 
         public void Render(PolFile polFile,
@@ -229,21 +259,18 @@ namespace Pal3.Game.Rendering.Renderer
             int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance,
             List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate)
         {
-            Vector3[] positions = mesh.VertexInfo.GameBoxPositions.ToUnityPositions();
-            Vector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals.ToUnityNormals() : null;
-            UnityEngine.Color32[] colors = (_modelMode == PolModelMode.Authored || _materialManager.NativeLighting != null || surfaceAppearance != null) && (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0
-                ? mesh.VertexInfo.DiffuseColors.ToUnityColor32s() : null;
+            ReadOnlySpan<GameBoxVector3> positions = mesh.VertexInfo.GameBoxPositions;
+            GameBoxVector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals : null;
+            Core.Primitives.Color32[] colors = (_modelMode == PolModelMode.Authored || _materialManager.NativeLighting != null || surfaceAppearance != null) && (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0
+                ? mesh.VertexInfo.DiffuseColors : null;
             Bounds? sourceBounds = null;
             if (_modelMode == PolModelMode.Authored && positions.Length > 0)
             {
-                var bounds = new Bounds(positions[0], Vector3.zero);
-                foreach (Vector3 position in positions)
-                    bounds.Encapsulate(position);
+                var bounds = new Bounds(positions[0].ToUnityPosition(), Vector3.zero);
+                foreach (GameBoxVector3 position in positions)
+                    bounds.Encapsulate(position.ToUnityPosition());
                 sourceBounds = bounds;
             }
-            var uvs = new Vector2[mesh.VertexInfo.Uvs.Length][];
-
-            Vector2[] GetUvs(int index) => uvs[index] ??= mesh.VertexInfo.Uvs[index].ToUnityVector2s();
 
             for (int i = 0; i < mesh.Textures.Length; i++)
             {
@@ -343,7 +370,8 @@ namespace Pal3.Game.Rendering.Renderer
                     vertexCount = map.SourceIndices.Length,
                 });
 #endif
-                geometry.Add(map, positions, normals, GetUvs(mainTextureIndex), GetUvs(Math.Max(lightmapIndex, 0)), colors, geometricNormals: appearance?.GeometricNormals == true);
+                geometry.Add(map, positions, normals, mesh.VertexInfo.Uvs[mainTextureIndex],
+                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors, geometricNormals: appearance?.GeometricNormals == true);
                 if (!batchable)
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance);
@@ -440,13 +468,19 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
-        public void Dispose()
+        private void StopWaterAnimation()
         {
             if (_waterAnimation != null)
             {
                 StopCoroutine(_waterAnimation);
                 _waterAnimation = null;
             }
+        }
+
+        public void Dispose()
+        {
+            _suspended = false;
+            StopWaterAnimation();
 
             foreach (StaticMeshRenderer meshRenderer in _meshRenderers)
             {

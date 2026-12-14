@@ -19,11 +19,32 @@ namespace Pal3.BattleEditor
         private BattleSession _resultBattle;
         private int _resultStep = -1, _musicStops;
         private double _resultStart;
+        private readonly Dictionary<string, Texture2D> _resultTextures = new(StringComparer.Ordinal);
+        private ResultCardData[] _resultCards;
+
+        internal sealed class ResultCardData
+        {
+            public BattleActorSnapshot Actor;
+            public string Face;
+            public string Title;
+            public int Experience;
+            public string[] MagicUses;
+            public readonly BattleHudCanvas.VitalLabel Hp = new();
+            public readonly BattleHudCanvas.VitalLabel Sp = new();
+            public readonly BattleHudCanvas.VitalLabel Mp = new();
+        }
+
+        // The counts sit inside the painted result columns, including multi-digit values.
+        private static readonly (float X, float Y)[] ResultMagicPositions =
+        {
+            (51, 108), (120, 108), (51, 134), (120, 134), (51, 160), (120, 160)
+        };
 
         public void BeginResultPresentation(BattleSession combat, BattleAnimationCatalog catalog, BattleResultPresentation result)
         {
             ResetFrames();
             _resultBattle = combat;
+            _resultCards = null;
             _resultStart = combat.Tick * BattleSession.StepSeconds;
             _resultStep = -1;
             _musicStops = 0;
@@ -118,8 +139,9 @@ namespace Pal3.BattleEditor
         private void ApplyResultActors(IReadOnlyList<BattleActorSnapshot> actors)
         {
             _shadows?.Begin();
-            foreach (BattleActorSnapshot state in actors)
+            for (int i = 0; i < actors.Count; i++)
             {
+                BattleActorSnapshot state = actors[i];
                 ActorView actor = BattleActorView(_resultBattle, state);
                 actor.Visible = actor.Action != null && !state.Escaped && _resultBattle.CoAttackActorVisible(state.Id) &&
                     (state.ModelAliveFlag || state.Side == BattleSide.Ally && state.Hp > 0);
@@ -144,14 +166,22 @@ namespace Pal3.BattleEditor
         {
             if (_resultBattle.Definitions?.Actors.TryGetValue(actorId, out BattleActorDefinition definition) != true)
                 return _resultBattle.WeaponVisibility(actorId);
-            BattleEquipmentDefinition weapon = definition.Equipment.FirstOrDefault(item => item.Slot == 0);
+            BattleEquipmentDefinition weapon = definition.EquippedWeapon;
             return BattleWeaponPresentationRules.Visible(BattleData.Variant, definition.Identity,
                 binding.RequestedNativeActionIndex, weapon?.WeaponType ?? 0,
                 _resultBattle.Pal3AForm(actorId).Kind != BattlePal3AFormKind.Human,
                 weapon != null && _resultBattle.WeaponDrawingEnabled(actorId));
         }
 
-        private Texture2D ResultTexture(string name) => View.GetTexture("basedata.cpk\\ui\\combat\\result\\" + name + ".tga");
+        private Texture2D ResultTexture(string name)
+        {
+            if (!_resultTextures.TryGetValue(name, out Texture2D texture) || texture == null)
+            {
+                texture = View.GetTexture("basedata.cpk\\ui\\combat\\result\\" + name + ".tga");
+                _resultTextures[name] = texture;
+            }
+            return texture;
+        }
 
         private void ResultSprite(string name, Rect rectangle, float scale = 1f)
         {
@@ -183,55 +213,70 @@ namespace Pal3.BattleEditor
                 BattleGui.Fill(viewport, new Color(0, 0, 0, result.ScreenOpacity));
         }
 
-        private void DrawResultStatistics(BattleResultPresentation presentation)
+        private ResultCardData CaptureResultCard(BattleActorSnapshot actor)
         {
             BattleResult result = _resultBattle.Result;
-            BattleActorSnapshot[] allies = presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
-                .OrderBy(actor => actor.NativeIndex).ToArray();
-            for (int index = 0; index < allies.Length; index++)
+            BattleDefinitions definitions = _resultBattle.Definitions;
+            int identity = BattleData.PlayerIdentity(actor.ActorId);
+            BattleActorSnapshot before = result.PreSettlementActors.FirstOrDefault(candidate => candidate.Id == actor.Id) ?? actor;
+            IReadOnlyList<int> uses = definitions == null ? null : BattleResultStatistics.MagicUseCounts(_resultBattle.Variant, definitions,
+                definitions.Actors.GetValueOrDefault(actor.Id)?.Identity ?? identity, before.Skills);
+            var counts = new string[ResultMagicPositions.Length];
+            for (int i = 0; i < counts.Length; i++)
+                counts[i] = (uses?[i] ?? 0).ToString();
+
+            return new ResultCardData
             {
-                BattleActorSnapshot actor = allies[index];
-                Rect card = BattleHudLayout.ResultCard(index, allies.Length, presentation.StatisticsSeconds);
+                Actor = actor,
+                Face = "face/" + identity,
+                Title = $"{_data.Database.CombatActorInfos[actor.ActorId].Name} {actor.Level} 级",
+                Experience = result.Rewards.FirstOrDefault(reward => reward.Actor == actor.Id)?.ExperienceGained ?? 0,
+                MagicUses = counts
+            };
+        }
+
+        private void DrawResultStatistics(BattleResultPresentation presentation)
+        {
+            // The presentation roster is fixed until completion, including PAL3A escape overrides.
+            _resultCards ??= presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
+                .OrderBy(actor => actor.NativeIndex).Select(CaptureResultCard).ToArray();
+            for (int index = 0; index < _resultCards.Length; index++)
+            {
+                ResultCardData data = _resultCards[index];
+                BattleActorSnapshot actor = data.Actor;
+                Rect card = BattleHudLayout.ResultCard(index, _resultCards.Length, presentation.StatisticsSeconds);
                 float scale = card.width / BattleHudLayout.ResultCardSize;
                 using (new GUI.GroupScope(card))
                 {
                     ResultSprite("back", new Rect(0, 0, 256, 256), scale);
-                    int identity = BattleData.PlayerIdentity(actor.ActorId);
                     Color faceColor = GUI.color;
                     try
                     {
                         GUI.color *= BattleHudLayout.FaceTint(actor, false);
-                        ResultSprite("face/" + identity, new Rect(15, -15, 64, 128), scale);
+                        ResultSprite(data.Face, new Rect(15, -15, 64, 128), scale);
                     }
                     finally
                     {
                         GUI.color = faceColor;
                     }
-                    DrawResultVitals(actor, scale);
-                    string name = _data.Database.CombatActorInfos[actor.ActorId].Name;
+                    DrawResultVitals(data, scale);
                     GUIStyle text = BattleHudCanvas.LabelStyle(Math.Max(1, Mathf.RoundToInt(14 * scale)),
                         Color.white, alignment: TextAnchor.MiddleCenter);
-                    GUI.Label(BattleHudCanvas.ScaleRect(new Rect(0, 0, 187, 32), scale), $"{name} {actor.Level} 级", text);
-                    BattleActorReward reward = result.Rewards.FirstOrDefault(reward => reward.Actor == actor.Id);
-                    int exp = BattleResultStatistics.Experience(reward?.ExperienceGained ?? 0, presentation.StatisticsSeconds);
+                    GUI.Label(BattleHudCanvas.ScaleRect(new Rect(0, 0, 187, 32), scale), data.Title, text);
+                    int exp = BattleResultStatistics.Experience(data.Experience, presentation.StatisticsSeconds);
                     GUI.Label(BattleHudCanvas.ScaleRect(new Rect(0, 211, 187, 32), scale), exp.ToString(), text);
-                    BattleActorSnapshot before = result.PreSettlementActors.FirstOrDefault(candidate => candidate.Id == actor.Id) ?? actor;
-                    BattleDefinitions definitions = _resultBattle.Definitions;
-                    IReadOnlyList<int> uses = definitions == null ? null : BattleResultStatistics.MagicUseCounts(_resultBattle.Variant, definitions,
-                        definitions.Actors.GetValueOrDefault(actor.Id)?.Identity ?? identity, before.Skills);
-                    // back.tga is a 256x256 texture whose visible card frame ends around x=182..184
-                    // (with the PAL3 sword edge starting at x=170 and PAL3A border at x=179).
-                    // Shift the right-column (火/风/双) centered rects left from 136 to 120 so
-                    // multi-digit counts stay centered between the painted labels and right edge.
-                    foreach ((int group, float x, float row) in new[] { (0, 51f, 108f), (1, 120f, 108f), (2, 51f, 134f), (3, 120f, 134f), (4, 51f, 160f), (5, 120f, 160f) })
-                        GUI.Label(BattleHudCanvas.ScaleRect(new Rect(x, row, 64, 32), scale),
-                            (uses?[group] ?? 0).ToString(), text);
+                    for (int group = 0; group < ResultMagicPositions.Length; group++)
+                    {
+                        (float x, float row) = ResultMagicPositions[group];
+                        GUI.Label(BattleHudCanvas.ScaleRect(new Rect(x, row, 64, 32), scale), data.MagicUses[group], text);
+                    }
                 }
             }
         }
 
-        private void DrawResultVitals(BattleActorSnapshot actor, float scale)
+        internal void DrawResultVitals(ResultCardData data, float scale)
         {
+            BattleActorSnapshot actor = data.Actor;
             Rect hp = new(83, 46, 85, 12);
             Rect gp = new(86, 71, 85, 12);
             Rect mp = new(84, 97, 85, 12);
@@ -241,9 +286,9 @@ namespace Pal3.BattleEditor
             // Native labels overlap the tracks: keep their ink above both
             // tracks and fills, while the numerical values remain on top.
             ResultSprite("face/HP-GP-MP", new Rect(66, 42, 64, 67), scale);
-            BattleHudCanvas.DrawVitalNumber(hp, actor.Hp, "HP", scale);
-            BattleHudCanvas.DrawVitalNumber(gp, actor.Sp, "GP", scale);
-            BattleHudCanvas.DrawVitalNumber(mp, actor.Mp, "MP", scale);
+            BattleHudCanvas.DrawVitalNumber(hp, actor.Hp, "HP", scale, data.Hp);
+            BattleHudCanvas.DrawVitalNumber(gp, actor.Sp, "GP", scale, data.Sp);
+            BattleHudCanvas.DrawVitalNumber(mp, actor.Mp, "MP", scale, data.Mp);
         }
 
         private void DrawResultBar(Rect rect, int value, int maximum, string texture, float scale)
@@ -251,7 +296,7 @@ namespace Pal3.BattleEditor
             ResultSprite("face/SLOT", rect, scale);
             float fraction = maximum > 0 ? Math.Clamp(value / (float)maximum, 0, 1) : 0;
             if (fraction > 0)
-                ResultSprite("face/" + texture, BattleHudCanvas.ProgressFill(rect, fraction, true), scale);
+                ResultSprite(texture == "HP" ? "face/HP" : texture == "GP" ? "face/GP" : "face/MP", BattleHudCanvas.ProgressFill(rect, fraction, true), scale);
         }
 
         private void DrawResultPrompt(BattleResultStep step)

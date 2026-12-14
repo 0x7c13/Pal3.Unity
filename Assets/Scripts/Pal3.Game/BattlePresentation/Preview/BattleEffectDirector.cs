@@ -18,7 +18,7 @@ namespace Pal3.BattleEditor
 
     // Native weapon skills use the ATS manager: all child effects advance on the
     // absolute clock while the ordinary combat clock is frozen.
-    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
+    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleEffectTasks, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
     {
         private readonly ResourceModelPreview _preview;
         private readonly EffectResources _resources;
@@ -175,7 +175,7 @@ namespace Pal3.BattleEditor
             try
             {
                 _movies = new BattleMoviePlayer(data, preview, audio);
-                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions);
+                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions, data.EffectTextureInput);
                 _overrides = Resources.Load<EffectOverrides>(_resources.OverridesPath);
             }
             catch
@@ -269,6 +269,11 @@ namespace Pal3.BattleEditor
                 throw new InvalidDataException(instance.Player.Error);
             return instance.Player.IsAlive;
         }
+
+        // PAL3 snow and fire can otherwise freeze combat for ten more seconds.
+        // Keep the handle alive for normal rendering, cancellation and cleanup.
+        public bool IsEffectBlocking(long handle) =>
+            IsRunning(handle) && _players[handle].Player.HasBlockingEffects;
 
         public void Advance(long frame, float scaledSeconds, float unscaledSeconds)
         {

@@ -19,12 +19,173 @@ namespace Pal3.Game.Tests
     using Engine.Services;
     using GameSystems.Battle;
     using NUnit.Framework;
+    using Rendering.Renderer;
+    using Scene;
     using Settings;
     using State;
     using UnityEngine.TestTools;
 
     public sealed partial class NativeMenuPlayTests
     {
+        // BootAndEnter reuses the resource provider. Simulate a fresh session for these
+        // tests even if an earlier test has sent an application-wide low-memory warning.
+        private sealed class RoomCacheScope : IDisposable
+        {
+            private readonly RoomTransitionCache _cache = Get<GameResourceProvider>().RoomCache;
+            private readonly bool _pressure;
+            private readonly bool _retain;
+
+            public RoomCacheScope(bool materialsOnly = false)
+            {
+                _pressure = (bool)Field(_cache, "_underMemoryPressure");
+                _retain = (bool)Field(_cache, "_retainModel");
+                Set("_underMemoryPressure", false);
+                if (materialsOnly)
+                    Set("_retainModel", false);
+            }
+
+            public void Dispose()
+            {
+                _cache.Clear();
+                Set("_underMemoryPressure", _pressure);
+                Set("_retainModel", _retain);
+            }
+
+            private void Set(string name, bool value) => typeof(RoomTransitionCache).GetField(name, Members).SetValue(_cache, value);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RoomReturnRestoresOnlyTheStaticModelAndReleasesItOnMemoryPressure()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            if (!resources.GetMaterialManager().UsesToonRendering || !Engine.Utilities.UnityEngineUtility.IsDesktopDevice())
+                Assert.Ignore("Static scene retention requires desktop Toon rendering.");
+#if PAL3
+            const string street = "b";
+            const string room = "1n01";
+#elif PAL3A
+            const string street = "q01";
+            const string room = "n04";
+#endif
+            using var scope = new RoomCacheScope();
+            var first = SceneStorageLoad("q01", street);
+            var model = (PolyModelRenderer)Field(first, "_sceneModel");
+            var meshes = model.GetComponentsInChildren<UnityEngine.MeshFilter>().Select(m => m.sharedMesh).ToArray();
+            Assert.That(meshes, Is.Not.Empty);
+            Assert.That(Field(model, "_waterAnimation"), Is.Not.Null);
+            SceneStorageLoad("q01", room);
+            Assert.That(model.gameObject.activeSelf, Is.False);
+            Assert.That(Field(model, "_waterAnimation"), Is.Null);
+            yield return null;
+            Assert.That(first == null, Is.True);
+            var returned = SceneStorageLoad("q01", street);
+            Assert.That(Field(returned, "_sceneModel"), Is.SameAs(model));
+            Assert.That(model.gameObject.activeInHierarchy, Is.True);
+            Assert.That(model.GetComponentsInChildren<UnityEngine.MeshFilter>().Select(m => m.sharedMesh), Is.EqualTo(meshes));
+            Assert.That(Field(model, "_waterAnimation"), Is.Not.Null);
+
+            SceneStorageLoad("q01", room);
+            Call(Pal3.Instance, "OnLowMemory");
+            yield return null;
+            Assert.That(model == null, Is.True);
+            Assert.That(meshes.All(mesh => mesh == null), Is.True);
+            var rebuilt = SceneStorageLoad("q01", street);
+            var replacement = (PolyModelRenderer)Field(rebuilt, "_sceneModel");
+            Assert.That(replacement, Is.Not.SameAs(model));
+            SceneStorageLoad("q01", room);
+            yield return null;
+            Assert.That(replacement == null, Is.True, "Memory pressure must prevent immediate re-caching.");
+        }
+
+        private static void AssertMissingRoomKeepsCurrentScene(string city)
+        {
+            var manager = Get<SceneManager>();
+            var current = manager.GetCurrentScene();
+            Assert.Throws<System.IO.FileNotFoundException>(() => manager.LoadScene(city, "missing_room"));
+            Assert.That(manager.GetCurrentScene(), Is.SameAs(current));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RoomCacheDiscardsStreetOnAnotherExitAndFailedLoad()
+        {
+            yield return BootAndEnter();
+            if (!Get<GameResourceProvider>().GetMaterialManager().UsesToonRendering || !Engine.Utilities.UnityEngineUtility.IsDesktopDevice())
+                Assert.Ignore("Static scene retention requires desktop Toon rendering.");
+#if PAL3
+            const string city = "q01";
+            const string street = "b";
+            const string room = "1n01";
+            const string other = "ba";
+#elif PAL3A
+            const string city = "q06";
+            const string street = "q06";
+            const string room = "n01";
+            const string other = "q06y";
+#endif
+            using var scope = new RoomCacheScope();
+            var model = (PolyModelRenderer)Field(SceneStorageLoad(city, street), "_sceneModel");
+            SceneStorageLoad(city, room);
+            Assert.That(model.gameObject.activeSelf, Is.False);
+            var alternate = (PolyModelRenderer)Field(SceneStorageLoad(city, other), "_sceneModel");
+            Assert.That(alternate, Is.Not.SameAs(model));
+            yield return null;
+            Assert.That(model == null, Is.True);
+
+            SceneStorageLoad(city, room);
+            Assert.That(alternate.gameObject.activeSelf, Is.False);
+            AssertMissingRoomKeepsCurrentScene(city);
+            yield return null;
+            Assert.That(alternate == null, Is.True);
+            var rebuilt = (PolyModelRenderer)Field(SceneStorageLoad(city, other), "_sceneModel");
+            Assert.That(rebuilt, Is.Not.SameAs(alternate));
+            Assert.That(rebuilt.gameObject.activeInHierarchy, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RoomMaterialPoolsFollowReturnedMaterialsAndShrinkWhenLeavingTheCity()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            using var scope = new RoomCacheScope(materialsOnly: true);
+#if PAL3
+            const string city = "q01";
+            const string room = "1n01";
+#elif PAL3A
+            const string city = "q09";
+            const string room = "bn01";
+#endif
+            var materials = resources.GetMaterialManager();
+            var cutout = (ICollection)Field(materials, "_alphaCutoutMaterialPool");
+            var blended = (ICollection)Field(materials, "_transparentMaterialPool");
+            int Limit(ICollection pool) => (int)pool.GetType().GetProperty("Limit").GetValue(pool);
+            int defaultCutout = Limit(cutout);
+            int defaultBlended = Limit(blended);
+            SceneStorageLoad(city, "b");
+            SceneStorageLoad(city, room);
+            Assert.That(cutout.Count, Is.GreaterThan(defaultCutout));
+            Assert.That(blended.Count, Is.GreaterThan(defaultBlended));
+            SceneStorageLoad(city, "b");
+            Assert.That(Limit(cutout), Is.EqualTo(defaultCutout));
+            Assert.That(Limit(blended), Is.EqualTo(defaultBlended));
+            SceneStorageLoad(city, room);
+            Assert.That(cutout.Count, Is.GreaterThan(defaultCutout));
+            Assert.That(blended.Count, Is.GreaterThan(defaultBlended));
+            AssertMissingRoomKeepsCurrentScene(city);
+            Assert.That(Limit(cutout), Is.EqualTo(defaultCutout));
+            Assert.That(Limit(blended), Is.EqualTo(defaultBlended));
+            Assert.That(cutout.Count, Is.LessThanOrEqualTo(defaultCutout));
+            Assert.That(blended.Count, Is.LessThanOrEqualTo(defaultBlended));
+            SceneStorageLoad(city, "b");
+            SceneStorageLoad(city, room);
+            SceneStorageLoad("m16", "1");
+            Assert.That(cutout.Count, Is.LessThanOrEqualTo(defaultCutout));
+            Assert.That(blended.Count, Is.LessThanOrEqualTo(defaultBlended));
+            Call(Pal3.Instance, "OnLowMemory");
+            Assert.That(cutout.Count, Is.Zero);
+            Assert.That(blended.Count, Is.Zero);
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MemoryPressureFloorChangeEvictsOnlyTheDepartedModelAndReloadsOnReturn()
         {

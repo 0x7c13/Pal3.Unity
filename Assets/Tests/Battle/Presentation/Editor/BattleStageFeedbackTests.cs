@@ -188,6 +188,8 @@ namespace Pal3.BattleEditor.Tests
             var projection = new BattleStageMessageProjection();
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", 1001)), Is.True);
             Until(session, () => session.StageMessageReferences.Count > 0);
+            var original = session.StageMessageReferences;
+            Assert.That(session.StageMessageReferences, Is.SameAs(original));
             projection.Synchronize(session.StageMessageReferences, false);
             Assert.That(projection.Messages.Single().Text, Is.EqualTo("物品标题"));
             projection.Synchronize(session.StageMessageReferences, true);
@@ -201,6 +203,8 @@ namespace Pal3.BattleEditor.Tests
             session.CancelAction("A");
             projection.Synchronize(session.StageMessageReferences, false);
             Assert.That(projection.Messages, Is.Empty, "The skill that began during Trail must not reappear.");
+            Assert.That(original.Single().Text, Is.EqualTo("物品标题"));
+            Assert.That(session.StageMessageReferences.Single().Text, Is.EqualTo("招式标题"));
 
             session = Session(variant);
             projection.Clear();

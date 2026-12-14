@@ -46,6 +46,60 @@ namespace Pal3.Game.Tests
             return fs;
         }
 
+        [TestCase("PAL3", @"effect\dian.0.tga")]
+        [TestCase("PAL3A", @"effect\dian.0.tga")]
+        [TestCase("PAL3A", @"effect\b21del.1.tga")]
+        public void EffectPixelsMatchTheOriginalTextureProvider(string variant, string path)
+        {
+            CpkFileSystem fs = OpenFileSystem(variant);
+            using var resources = new EffectResources(fs, 936, null, new EffectResources.TextureInput());
+            var provider = new Data.TextureProvider(fs, new Data.TextureLoaderFactory(), new UnityTextureFactory(),
+                "basedata.cpk", usage: Data.TextureUsage.Sprite);
+            var expected = (Texture2D)provider.GetTexture(path).NativeObject;
+            try
+            {
+                Texture2D actual = resources.Texture(path);
+                Assert.That(resources.Texture(path), Is.SameAs(actual));
+                Assert.That(actual.width, Is.EqualTo(expected.width));
+                Assert.That(actual.height, Is.EqualTo(expected.height));
+                Assert.That(actual.GetRawTextureData().AsSpan().SequenceEqual(expected.GetRawTextureData()), Is.True);
+            }
+            finally
+            {
+                EffectResources.Destroy(expected);
+            }
+        }
+
+        [Test]
+        public void BattleTextureInputReusesOneBoundedBufferAndReleasesItOnSceneTrim()
+        {
+            const int size = 512 * 512 * 4 + 18;
+            var input = new EffectResources.TextureInput();
+            Assert.That(input.GetScratch(1024), Is.Null);
+            Assert.That(input.GetScratch(16 * 1024 * 1024), Is.Null);
+            byte[] first = input.GetScratch(size);
+            Assert.That(first, Has.Length.EqualTo(size));
+            Assert.That(input.GetScratch(size), Is.SameAs(first));
+            byte[] larger = input.GetScratch(size + 32);
+            Assert.That(larger, Has.Length.EqualTo(size + 32));
+            Assert.That(input.GetScratch(size), Is.SameAs(larger));
+            input.Clear();
+            Assert.That(input.GetScratch(size), Is.Not.SameAs(larger));
+        }
+
+        [Test]
+        public void TgaDecoderRejectsPixelsBeyondTheValidPartOfARental()
+        {
+            byte[] data = new byte[64];
+            data[12] = 1;
+            data[14] = 1;
+            data[16] = 32;
+            var loader = new Engine.DataLoader.TgaTextureLoader();
+            Assert.Throws<InvalidDataException>(() => loader.Load(data, 21, out _));
+            using var source = loader.Load(data, 22, out _);
+            Assert.That(source.Width, Is.EqualTo(1));
+        }
+
         private sealed class EffectScene : IDisposable
         {
             public readonly GameObject Root = new("Effect position regression");

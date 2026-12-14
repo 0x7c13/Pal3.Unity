@@ -49,6 +49,26 @@ namespace Pal3.Core.Tests
             Assert.Throws<InvalidOperationException>(() => archive.ReadAllBytes(0x64617461));
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void CallerBufferOnlyReceivesTheDecodedEntry(bool compressed, bool preload)
+        {
+            Fixture("q02_01.cpk", "data\\test.bin", compressed);
+            var fs = new CpkFileSystem(_root, Hash(), 936);
+            fs.Mount("q02_01.cpk", 936);
+            if (preload)
+                fs.LoadArchiveIntoMemory("q02_01.cpk");
+            const string path = "Q02.CPK/DATA/TEST.BIN";
+            var destination = Enumerable.Repeat((byte)77, 16).ToArray();
+            Assert.That(fs.ReadInto(path, destination), Is.EqualTo(5));
+            Assert.That(destination.Take(5), Is.EqualTo(fs.ReadAllBytes(path)));
+            Assert.That(destination.Skip(5), Is.All.EqualTo((byte)77));
+            Assert.Throws<ArgumentException>(() => fs.ReadInto(path, new byte[4]));
+            Assert.Throws<FileNotFoundException>(() => fs.ReadInto("q02.cpk/missing", destination));
+        }
+
         [Test]
         public void VirtualPathsAreCaseAndSeparatorIndependentEvenInTurkishCulture()
         {

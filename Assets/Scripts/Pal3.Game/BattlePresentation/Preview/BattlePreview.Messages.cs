@@ -16,6 +16,8 @@ namespace Pal3.BattleEditor
     {
         private Dictionary<string, string> _battleMessageLanguage;
         private BattleSession _messageOwner;
+        private IReadOnlyList<BattleStageMessageSnapshot> _messageReferences;
+        private bool _messageTrail;
         private GUIStyle _battleMessageStyle;
         private GUIStyle _battleResultMessageStyle;
         private readonly BattleStageMessageProjection _messageProjection = new();
@@ -24,18 +26,27 @@ namespace Pal3.BattleEditor
 
         public void ApplyMessages(BattleSession combat)
         {
+            // Update and repaint can observe the same immutable session snapshot.
+            var references = combat.StageMessageReferences;
+            bool trail = Trail.Enabled;
             if (_messageOwner != combat)
             {
                 _messageOwner = combat;
                 _messageProjection.Clear();
             }
-            _messageProjection.Synchronize(combat.StageMessageReferences, Trail.Enabled);
+            else if (ReferenceEquals(_messageReferences, references) && _messageTrail == trail)
+                return;
+
+            _messageProjection.Synchronize(references, trail);
+            _messageReferences = references;
+            _messageTrail = trail;
         }
 
         private void DisposeMessages()
         {
             _messageProjection.Clear();
             _messageOwner = null;
+            _messageReferences = null;
         }
 
         public string BattleMessageText(BattleStageMessageSnapshot message)
@@ -86,12 +97,13 @@ namespace Pal3.BattleEditor
                 return;
             var context = new BattleHudViewport(viewport, safeInsets);
             ApplyMessages(combat);
-            if (_messageProjection.Messages.Count == 0 && _messageProjection.ResultMessage == null)
+            var messages = _messageProjection.Messages;
+            if (messages.Count == 0 && _messageProjection.ResultMessage == null)
                 return;
 
             using (new BattleHudCanvas(context.SafeRect, 1))
             {
-                if (_messageProjection.Messages.Count > 0)
+                if (messages.Count > 0)
                 {
                     Rect bounds = BattleMessageBounds(BattleData.Variant == "PAL3A", context.CanvasSize.x);
                     Rect title = BattleHudCanvas.ScaleRect(bounds, context.Scale);
@@ -106,10 +118,12 @@ namespace Pal3.BattleEditor
                     };
                     _battleMessageStyle.fontSize = Mathf.Max(1, Mathf.RoundToInt(20 * context.Scale));
                     GUI.color = Color.white;
-                    foreach (BattleStageMessageSnapshot message in _messageProjection.Messages)
+                    for (int i = 0; i < messages.Count; i++)
                     {
-                        string background = message.Side == BattleSide.Ally ? "TricknameBack" : "TricknameBack2";
-                        Texture2D texture = View.GetTexture("basedata.cpk\\ui\\combat\\" + background + ".tga");
+                        BattleStageMessageSnapshot message = messages[i];
+                        Texture2D texture = View.GetTexture(message.Side == BattleSide.Ally
+                            ? "basedata.cpk\\ui\\combat\\TricknameBack.tga"
+                            : "basedata.cpk\\ui\\combat\\TricknameBack2.tga");
                         GUI.DrawTextureWithTexCoords(title, texture, BattleHudCanvas.SpriteUv(texture, bounds.size), true);
                         GUI.Label(textBounds, BattleMessageText(message), _battleMessageStyle);
                     }

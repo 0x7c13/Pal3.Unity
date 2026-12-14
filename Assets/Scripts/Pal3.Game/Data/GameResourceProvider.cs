@@ -58,6 +58,11 @@ namespace Pal3.Game.Data
         private readonly IMaterialManager _materialManager;
         private readonly GameSettings _gameSettings;
 
+        internal RoomTransitionCache RoomCache
+        {
+            get;
+        }
+
         private readonly GdbFile _gameDatabase;
 
         private ITextureCache _textureCache;
@@ -88,6 +93,7 @@ namespace Pal3.Game.Data
             _textureLoaderFactory = Requires.IsNotNull(textureLoaderFactory, nameof(textureLoaderFactory));
             _textureFactory = Requires.IsNotNull(textureFactory, nameof(textureFactory));
             _materialManager = Requires.IsNotNull(materialManager, nameof(materialManager));
+            RoomCache = new RoomTransitionCache(materialManager, UnityEngineUtility.IsDesktopDevice());
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
 
             _codepage = _gameSettings.Language == Language.SimplifiedChinese ? 936 : 950;
@@ -106,6 +112,7 @@ namespace Pal3.Game.Data
         public void Dispose()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            RoomCache.Clear();
 
             _textureCache?.DisposeAll();
 
@@ -744,6 +751,7 @@ namespace Pal3.Game.Data
 
         internal void ReleaseReloadableCaches()
         {
+            RoomCache.OnLowMemory();
             // Hidden animated objects and chests retain playback state bound to a specific CVD
             // instance. Keep those models until scene teardown so reactivation reuses the same file.
             _fileSystem.DisposeAllInMemoryArchives();
@@ -763,6 +771,7 @@ namespace Pal3.Game.Data
         /// </summary>
         private void DisposeTemporaryInMemoryGameResources()
         {
+            RoomCache.Clear();
             // Clean up texture cache after exiting current scene block
             _textureCache?.DisposeAll();
 

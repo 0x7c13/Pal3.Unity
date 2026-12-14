@@ -76,6 +76,7 @@ namespace Pal3.Game.Effect.Runtime
                 _mesh.Upload();
                 return;
             }
+            _mesh.ReserveQuads(_columns * _rows);
             var uv = Atlas(LocalTime);
             Quaternion rot = RawRotation(Rotation);
             Vector3 P(int index)

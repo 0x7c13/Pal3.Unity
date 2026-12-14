@@ -80,6 +80,31 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
+        [TestCase(415, 4.6f, 6.9f)]
+        [TestCase(417, 10f, 10.3f)]
+        [TestCase(418, 9f, 9.3f)]
+        [TestCase(421, 7f, 8.4f)]
+        [TestCase(435, 7.2f, 10.9f)]
+        public void MagicSwordReleasesCombatButKeepsRenderingParticleTails(int group, float earliest, float latest)
+        {
+            using var preview = new ResourceModelPreview(_data.Resources, false);
+            using var director = new BattleEffectDirector(_data, preview);
+            long handle = director.Start(new BattleEffectRequest(group, "A", new[] { "E" }, default, 1, absoluteTime: true));
+            long frame = 0;
+            while (director.IsEffectBlocking(handle) && frame < 1500)
+                director.Advance(++frame, 0, (float)BattleSession.StepSeconds);
+
+            Assert.That(frame * BattleSession.StepSeconds, Is.InRange((double)earliest, (double)latest));
+            Assert.That(director.IsRunning(handle), Is.True);
+            while (director.IsRunning(handle) && frame < 2000)
+            {
+                Assert.That(director.IsEffectBlocking(handle), Is.False);
+                director.Advance(++frame, (float)BattleSession.StepSeconds, (float)BattleSession.StepSeconds);
+            }
+            Assert.That(director.IsRunning(handle), Is.False);
+            Assert.That(director.IsEffectBlocking(handle), Is.False);
+        }
+
         [Test]
         public void ActualWeaponGroupsAndTheirCallbacksFinishWithoutRenderingOrCombatTime()
         {

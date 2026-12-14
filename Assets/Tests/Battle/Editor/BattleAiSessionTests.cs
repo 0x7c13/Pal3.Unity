@@ -190,6 +190,89 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(ai.SelectMagic(0, true, false, 50), Is.EqualTo(316), "Equal power retains the first captured native slot.");
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void MagicUseUpdatesPublishedCountersWithoutRebuildingAiSkills(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants[0].Skills.Add(new BattleSkill { Id = 9001, Level = 4, Mastered = true });
+            var magic = Ability(9001, -10, true, BattleTargetRange.OpponentSingle);
+            BattleSession session = Create(scenario, new[] { magic }, true, false).Session;
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var ai = (BattleAi)typeof(BattleSession).GetField("_ai", fields).GetValue(session);
+            var original = ai.Roles[0].Skills;
+            Assert.That(original.Single().Id, Is.EqualTo(9001));
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 9001)), Is.True);
+            AdvanceUntil(session, () => Snapshot(session, "A").Skills.Single().Uses == 1);
+            typeof(BattleSession).GetMethod("RefreshAiSnapshot", fields).Invoke(session, null);
+            Assert.That(ai.Roles[0].Skills, Is.SameAs(original));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void AiRefreshKeepsNativeBadStateOrderAndClearsExpiredFlags(string variant)
+        {
+            BattleSession session = Create(Scenario(variant), Array.Empty<BattleAbilityDefinition>(), true, false).Session;
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var actors = (IDictionary)typeof(BattleSession).GetField("_byId", fields).GetValue(session);
+            var ai = (BattleAi)typeof(BattleSession).GetField("_ai", fields).GetValue(session);
+            MethodInfo refresh = typeof(BattleSession).GetMethod("RefreshAiSnapshot", fields);
+            object enemy = actors["E"];
+            var states = (Dictionary<BattleState, BattleStatusInstance>)enemy.GetType().GetField("States").GetValue(enemy);
+            var rules = new BattleStatusRules(variant);
+            BattleAiProfile profile = ai.Roles[5].Profile;
+            states.Add(BattleState.Seal, rules.Create(BattleState.Seal, 1000));
+            states.Add(BattleState.PoisonWind, rules.Create(BattleState.PoisonWind, 1000));
+            refresh.Invoke(session, null);
+            Assert.That(ai.Roles[5].WorstBadState, Is.EqualTo((int)BattleState.PoisonWind + 1));
+            Assert.That(ai.Roles[5].Seal, Is.True);
+
+            actors["A"].GetType().GetField("Alive").SetValue(actors["A"], false);
+            refresh.Invoke(session, null);
+            Assert.That(ai.Roles[5].WorstBadState, Is.Zero);
+            Assert.That(ai.Roles[5].BadState, Is.True);
+
+            states.Clear();
+            refresh.Invoke(session, null);
+            Assert.That(ai.Roles[5].BadState, Is.False);
+            Assert.That(ai.Roles[5].Seal, Is.False);
+            Assert.That(ai.Roles[5].Profile, Is.SameAs(profile));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void StatusViewsTrackTimersAndReplacementsWithoutMutatingPublishedSnapshots(string variant)
+        {
+            BattleSession session = Create(Scenario(variant), Array.Empty<BattleAbilityDefinition>(), true, false).Session;
+            var actors = (IDictionary)typeof(BattleSession).GetField("_byId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            object enemy = actors["E"];
+            var states = (Dictionary<BattleState, BattleStatusInstance>)enemy.GetType().GetField("States").GetValue(enemy);
+            var rules = new BattleStatusRules(variant);
+            BattleActorSnapshot Capture() => session.Actors.Single(actor => actor.Id == "E");
+            states.Add(BattleState.Seal, rules.Create(BattleState.Seal, 1000));
+            states.Add(BattleState.PoisonWind, rules.Create(BattleState.PoisonWind, 1000));
+            var first = Capture().States;
+            Assert.That(first.Select(state => state.State), Is.Ordered);
+            Assert.That(Capture().States, Is.SameAs(first));
+            int rounds = first.Single(state => state.State == BattleState.Seal).RemainingRounds;
+            rules.TickRound(states[BattleState.Seal], 1000, 1000);
+            var ticked = Capture().States;
+            Assert.That(ticked.Single(state => state.State == BattleState.Seal).RemainingRounds, Is.EqualTo(rounds - 1));
+            Assert.That(first.Single(state => state.State == BattleState.Seal).RemainingRounds, Is.EqualTo(rounds));
+            rules.TickRound(states[BattleState.PoisonWind], 1000, 1000);
+            Assert.That(Capture().States.Single(state => state.State == BattleState.PoisonWind).LatentRounds,
+                Is.EqualTo(ticked.Single(state => state.State == BattleState.PoisonWind).LatentRounds - 1));
+            states[BattleState.Seal] = rules.Create(BattleState.Seal, 1000, rounds - 1, permanent: true);
+            Assert.That(Capture().States.Single(state => state.State == BattleState.Seal).Permanent, Is.True);
+            Assert.That(ticked.Single(state => state.State == BattleState.Seal).Permanent, Is.False);
+            states.Remove(BattleState.Seal);
+            states.Add(BattleState.Sleep, rules.Create(BattleState.Sleep, 1000, durationOverride: 3));
+            Assert.That(Capture().States.Select(state => state.State), Does.Contain(BattleState.Sleep));
+            Assert.That(ticked.Select(state => state.State), Does.Contain(BattleState.Seal));
+            states.Clear();
+            Assert.That(Capture().States, Is.Empty);
+        }
+
         // Released GetFightSkillRange: PAL3 4f0830, PAL3A 4e1efe.
         // A tests signed HP, independently of the later FixState alive flag.
         [TestCase("PAL3", 0, false, true)]
@@ -327,12 +410,18 @@ namespace Pal3.BattleEditor.Tests
             var fixture = Create(scenario, new[] { Ability(6201, 100, false, BattleTargetRange.OwnSingle, revive: true, item: true) }, true, false);
             fixture.Session.SetAutomatic(BattleSide.Enemy, false);
             fixture.Session.SetAiProfile("A", 1 | 8 | 16 | 32);
+            var ai = (BattleAi)typeof(BattleSession).GetField("_ai", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(fixture.Session);
+            var initialItems = ai.Items;
+            Assert.That(initialItems.Single().Id, Is.EqualTo(6201));
             fixture.Session.Step();
+            Assert.That(ai.Items, Is.SameAs(initialItems));
             BattleEvent command = fixture.Session.Events.First(entry => entry.Kind == BattleEventKind.Command);
             Assert.That(command.Target, Is.EqualTo("B"));
             Assert.That(fixture.Session.Inputs.First(input => input.Kind == BattleInputKind.Command).AbilityId, Is.EqualTo(6201));
             AdvanceUntil(fixture.Session, () => Snapshot(fixture.Session, "B").Hp > 0);
             Assert.That(fixture.Session.Inventory, Is.Empty);
+            AdvanceUntil(fixture.Session, () => ai.Items.Count == 0);
+            Assert.That(initialItems.Single().Id, Is.EqualTo(6201));
             Replay(fixture);
         }
 

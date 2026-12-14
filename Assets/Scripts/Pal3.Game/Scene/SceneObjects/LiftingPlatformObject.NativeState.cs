@@ -101,7 +101,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (!IsActivated || GetGameEntity().IsNullOrDisposed() || ScriptMovementSpecialState is not (1 or 3))
                 return;
-            var ownership = ServiceLocator.Instance.GetAllRegisteredServices().OfType<MinimapManager>().FirstOrDefault();
+            var ownership = ServiceLocator.GetExisting<MinimapManager>();
             if (!_nativePoseObserved)
             {
                 ownership?.BeginNativeObjectPoseUpdate(scene, ObjectInfo.Id);

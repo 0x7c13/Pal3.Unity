@@ -6,6 +6,7 @@
 namespace Pal3.Game.Effect.Runtime
 {
     using System;
+    using System.Buffers;
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
@@ -17,6 +18,7 @@ namespace Pal3.Game.Effect.Runtime
     using Core.FileSystem;
     using Data;
     using Engine.Core.Implementation;
+    using Engine.DataLoader;
     using Engine.Core.Abstraction;
     using UnityEngine;
     using Rendering.Native;
@@ -24,6 +26,29 @@ namespace Pal3.Game.Effect.Runtime
 
     public sealed class EffectResources : IDisposable
     {
+        // The shared pool in the player stops reusing byte arrays above 1 MiB.
+        // Keep at most one larger input per battle scene, sized to actual demand.
+        // Decoding runs synchronously on the main thread and copies every pixel
+        // before texture upload, so the scratch array never backs a live texture.
+        internal sealed class TextureInput
+        {
+            private const int SharedPoolLimit = 1024 * 1024;
+            private const int CacheLimit = 2 * SharedPoolLimit;
+            private byte[] _buffer;
+
+            internal byte[] GetScratch(int size)
+            {
+                if (size <= SharedPoolLimit || size > CacheLimit)
+                    return null;
+                if (_buffer == null || _buffer.Length < size)
+                    _buffer = new byte[size];
+                return _buffer;
+            }
+
+            internal void Clear() => _buffer = null;
+        }
+
+        private readonly TextureInput _textureInput;
         private readonly ICpkFileSystem _fileSystem;
         private readonly int _codepage;
         private readonly Dictionary<string, Texture2D> _textures = new(StringComparer.OrdinalIgnoreCase);
@@ -54,7 +79,13 @@ namespace Pal3.Game.Effect.Runtime
         public string OverridesPath => $"Effects/{GameVariant}Overrides";
 
         public EffectResources(ICpkFileSystem fileSystem, int codepage = 936, EffectDefinitionFile definitions = null)
+            : this(fileSystem, codepage, definitions, null)
         {
+        }
+
+        internal EffectResources(ICpkFileSystem fileSystem, int codepage, EffectDefinitionFile definitions, TextureInput textureInput)
+        {
+            _textureInput = textureInput;
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _codepage = codepage;
             _definitions = definitions;
@@ -203,6 +234,25 @@ namespace Pal3.Game.Effect.Runtime
                 {
                     Destroy(texture);
                     throw new InvalidDataException($"Invalid image {path}");
+                }
+            }
+            else if (_fileSystem is CpkFileSystem archive && path.EndsWith(".tga", StringComparison.OrdinalIgnoreCase))
+            {
+                // ResolveTexture already selected DDS when present. TGA decoding copies
+                // into an independent RGBA buffer, so the input can be returned immediately.
+                int size = checked((int)archive.GetFileSizes(path).length);
+                byte[] scratch = _textureInput?.GetScratch(size);
+                byte[] input = scratch ?? ArrayPool<byte>.Shared.Rent(size);
+                try
+                {
+                    int length = archive.ReadInto(path, input);
+                    using ITextureDataSource source = new TgaTextureLoader().Load(input, length, out _);
+                    texture = (Texture2D)new UnityTextureFactory().CreateTexture(source, TextureCreationPolicy.Resolve(source, TextureUsage.Sprite)).NativeObject;
+                }
+                finally
+                {
+                    if (scratch == null)
+                        ArrayPool<byte>.Shared.Return(input);
                 }
             }
             else

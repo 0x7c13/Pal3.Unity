@@ -196,7 +196,8 @@ namespace Pal3.Core.DataReader.Cpk
         /// <returns>File content in byte array</returns>
         public byte[] ReadAllBytes(uint fileVirtualPathCrcHash) => ReadAllBytes(fileVirtualPathCrcHash, streamCompressedInput: false);
 
-        internal byte[] ReadAllBytes(uint fileVirtualPathCrcHash, bool streamCompressedInput, CancellationToken cancellation = default)
+        internal byte[] ReadAllBytes(uint fileVirtualPathCrcHash, bool streamCompressedInput, CancellationToken cancellation = default,
+            byte[] destination = null)
         {
             cancellation.ThrowIfCancellationRequested();
             if (!_isInitialized)
@@ -216,13 +217,19 @@ namespace Pal3.Core.DataReader.Cpk
                     $"Cannot read file <{fileVirtualPathCrcHash}> since it is a directory");
             }
 
+            if (destination != null && destination.Length < (entity.IsCompressed() ? entity.OriginSize : entity.PackedSize))
+                throw new ArgumentException("Destination is smaller than the archive entry.", nameof(destination));
+
             if (_inMemoryArchiveData is { } archiveData)
             {
                 Span<byte> rawData = archiveData.AsSpan()
                     .Slice((int)entity.StartPos, length: (int)entity.PackedSize);
-                return entity.IsCompressed() ?
-                    DecompressDataInArchive(rawData, entity.OriginSize) :
-                    rawData.ToArray();
+                if (entity.IsCompressed())
+                    return DecompressDataInArchive(rawData, entity.OriginSize, destination);
+                if (destination == null)
+                    return rawData.ToArray();
+                rawData.CopyTo(destination);
+                return destination;
             }
             else
             {
@@ -231,14 +238,14 @@ namespace Pal3.Core.DataReader.Cpk
                 int length = checked((int)entity.PackedSize);
                 if (!entity.IsCompressed())
                 {
-                    var data = new byte[length];
+                    var data = destination ?? new byte[length];
                     ReadPayload(stream, data, length, cancellation);
                     return data;
                 }
 
                 // Opt in only on workers with preparation time. Incremental decoding trades
                 // throughput for bounded scratch space and must not slow synchronous loads.
-                if (streamCompressedInput && (cancellation.CanBeCanceled || length > 1024 * 1024))
+                if (destination == null && streamCompressedInput && (cancellation.CanBeCanceled || length > 1024 * 1024))
                     return LzoStreamReader.Read(stream, length, checked((int)entity.OriginSize), cancellation);
 
                 // Only the decompressed payload escapes. Keep oversized entries out of the pool.
@@ -247,7 +254,7 @@ namespace Pal3.Core.DataReader.Cpk
                 try
                 {
                     ReadPayload(stream, buffer, length, cancellation);
-                    return DecompressDataInArchive(buffer.AsSpan(0, length), entity.OriginSize);
+                    return DecompressDataInArchive(buffer.AsSpan(0, length), entity.OriginSize, destination);
                 }
                 finally
                 {
@@ -321,10 +328,11 @@ namespace Pal3.Core.DataReader.Cpk
             }
         }
 
-        private byte[] DecompressDataInArchive(Span<byte> compressedData, uint originSize)
+        private static byte[] DecompressDataInArchive(Span<byte> compressedData, uint originSize, byte[] destination = null)
         {
-            byte[] decompressedData = new byte[originSize];
-            MiniLzo.Decompress(compressedData, decompressedData);
+            byte[] decompressedData = destination ?? new byte[originSize];
+            // The LZO decoder validates the exact output length, even for oversized rentals.
+            MiniLzo.DecompressInto(compressedData, decompressedData.AsSpan(0, checked((int)originSize)));
             return decompressedData;
         }
 

@@ -23,6 +23,9 @@ namespace Pal3.Battle
             return handle;
         }
 
+        private bool IsStageEffectBlocking(long handle) => handle != 0 &&
+            (_effects is IBattleEffectTasks tasks ? tasks.IsEffectBlocking(handle) : _effects.IsRunning(handle));
+
         private void PruneEffects()
         {
             if (_effects != null)

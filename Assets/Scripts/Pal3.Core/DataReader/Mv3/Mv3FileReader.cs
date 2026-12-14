@@ -255,21 +255,19 @@ namespace Pal3.Core.DataReader.Mv3
             Mv3Attribute faces = attributes[0];
             int[] triangles = new int[faces.FaceCount * 3];
             int positionCount = vertFrames[0].Source.Length;
-            var sourceCorners = new int[triangles.Length];
+            // Start with source indices. Once normals are resolved each corner is
+            // read exactly once before being replaced with its render index.
             for (int i = 0; i < faces.FaceCount; i++)
             {
                 ReadOnlySpan<ushort> corners = faces.Triangle(i);
-                sourceCorners[i * 3] = corners[0];
-                sourceCorners[i * 3 + 1] = corners[1];
-                sourceCorners[i * 3 + 2] = corners[2];
+                triangles[i * 3] = corners[0];
+                triangles[i * 3 + 1] = corners[1];
+                triangles[i * 3 + 2] = corners[2];
             }
 
-            var (normalCorners, normalCount) = CoreUtility.GetNormalIndices(sourceCorners, positionCount, vertexRepresentatives);
+            var (normalCorners, normalCount) = CoreUtility.GetNormalIndices(triangles, positionCount, vertexRepresentatives);
             int capacity = Math.Min(positionCount, triangles.Length);
             var renderVertexByCorner = new Dictionary<(int normalIndex, ushort uv, ushort source), int>(capacity);
-            var normalIndices = new List<int>(capacity);
-            var positionIndices = new List<int>(capacity);
-            var uvs = new List<GameBoxVector2>(capacity);
 
             // Share render vertices across matching corners while keeping UV seams and back faces distinct.
             int corner = 0;
@@ -278,22 +276,29 @@ namespace Pal3.Core.DataReader.Mv3
                 ReadOnlySpan<ushort> coordinates = faces.TextureTriangle(face);
                 for (int j = 0; j < 3; j++)
                 {
-                    int normalIndex = normalCorners[corner];
-                    var key = (normalIndex, uv: coordinates[j], source: (ushort)sourceCorners[corner]);
+                    var key = (normalCorners[corner], coordinates[j], (ushort)triangles[corner]);
                     if (!renderVertexByCorner.TryGetValue(key, out int renderVertex))
                     {
-                        renderVertex = normalIndices.Count;
+                        renderVertex = renderVertexByCorner.Count;
                         renderVertexByCorner.Add(key, renderVertex);
-                        normalIndices.Add(normalIndex);
-                        positionIndices.Add(key.source);
-                        uvs.Add(texCoords[key.uv]);
                     }
-
                     triangles[corner++] = renderVertex;
                 }
             }
 
-            int[] remap = vertFrames[0].Vertices == null ? positionIndices.ToArray() : null;
+            // The corner map already records first-seen order and all vertex attributes.
+            int vertexCount = renderVertexByCorner.Count;
+            var normalIndices = new int[vertexCount];
+            var positionIndices = new int[vertexCount];
+            var uvs = new GameBoxVector2[vertexCount];
+            foreach (var pair in renderVertexByCorner)
+            {
+                normalIndices[pair.Value] = pair.Key.normalIndex;
+                positionIndices[pair.Value] = pair.Key.source;
+                uvs[pair.Value] = texCoords[pair.Key.uv];
+            }
+
+            int[] remap = vertFrames[0].Vertices == null ? positionIndices : null;
             Mv3AnimationKeyFrame[] animationKeyFrames = new Mv3AnimationKeyFrame[vertFrames.Length];
             for (int i = 0; i < animationKeyFrames.Length; i++)
             {
@@ -302,7 +307,7 @@ namespace Pal3.Core.DataReader.Mv3
                 GameBoxVector3[] vertices = null;
                 if (remap == null)
                 {
-                    vertices = new GameBoxVector3[normalIndices.Count];
+                    vertices = new GameBoxVector3[vertexCount];
                     for (int j = 0; j < vertices.Length; j++)
                     {
                         Mv3Vert vertex = frame.Vertices[positionIndices[j]];
@@ -312,7 +317,7 @@ namespace Pal3.Core.DataReader.Mv3
                 ushort[] packedNormals = null;
                 if (nativeNormals != null)
                 {
-                    packedNormals = new ushort[normalIndices.Count];
+                    packedNormals = new ushort[vertexCount];
                     for (int j = 0; j < packedNormals.Length; j++)
                         packedNormals[j] = nativeNormals[i][positionIndices[j]];
                 }
@@ -334,9 +339,9 @@ namespace Pal3.Core.DataReader.Mv3
                 GameBoxBoundsMax = gameBoxBoundsMax,
                 Attributes = attributes,
                 GameBoxTriangles = triangles,
-                NormalIndices = normalIndices.ToArray(),
+                NormalIndices = normalIndices,
                 NormalCount = normalCount,
-                Uvs = uvs.ToArray(),
+                Uvs = uvs,
                 KeyFrames = animationKeyFrames,
             };
         }

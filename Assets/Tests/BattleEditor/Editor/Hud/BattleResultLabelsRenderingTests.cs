@@ -9,7 +9,6 @@ namespace Pal3.BattleEditor.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
-    using System.Reflection;
     using Battle;
     using NUnit.Framework;
     using Pal3.Tests.EditorSupport;
@@ -20,8 +19,6 @@ namespace Pal3.BattleEditor.Tests
     [Category("OffscreenGraphics")]
     public sealed class BattleResultLabelsRenderingTests
     {
-        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-
         [Test]
         public void ResultVitalLabelsRemainAboveNativeTracksWithEmptyAndFullBars()
         {
@@ -42,7 +39,7 @@ namespace Pal3.BattleEditor.Tests
             editor.StartBattle(scenario);
             editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
             BattleActorSnapshot actor = editor.Battle.Actors.First(a => a.Side == BattleSide.Ally);
-            MethodInfo draw = typeof(BattlePreview).GetMethod("DrawResultVitals", Private);
+            var card = new BattlePreview.ResultCardData { Actor = actor };
             Texture2D label = editor.Preview.View.GetTexture("basedata.cpk\\ui\\combat\\result\\face\\HP-GP-MP.tga");
             Texture2D slot = editor.Preview.View.GetTexture("basedata.cpk\\ui\\combat\\result\\face\\SLOT.tga");
             Color32[] labelInk = label.GetPixels32();
@@ -73,7 +70,7 @@ namespace Pal3.BattleEditor.Tests
                     Vector2 size = new(400 * scale, 150 * scale);
                     using var gui = new OffscreenGui(() =>
                     {
-                        draw.Invoke(editor.Preview, new object[] { actor, scale });
+                        editor.Preview.DrawResultVitals(card, scale);
                         using (new GUI.GroupScope(new Rect(200 * scale, 0, 200 * scale, 150 * scale)))
                             GUI.DrawTextureWithTexCoords(new Rect(66 * scale, 42 * scale, 64 * scale, 67 * scale), label,
                                 BattleHudCanvas.SpriteUv(label, new Vector2(64, 67)), true);

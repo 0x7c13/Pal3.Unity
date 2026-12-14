@@ -40,9 +40,100 @@ namespace Pal3.Battle
             public long DeathTick = -1;
             public BattleActorDefinition Definition;
             public readonly List<BattleSkill> Skills = new();
+            public BattleAiSkill[] AiSkills;
+            private IReadOnlyList<BattleSkillSnapshot> _skillSnapshots;
+            private int[] _attributeValues;
+            private IReadOnlyList<int> _attributeSnapshot;
+            private IReadOnlyList<BattleStatusSnapshot> _statusSnapshots = Array.Empty<BattleStatusSnapshot>();
             public readonly Dictionary<BattleState, BattleStatusInstance> States = new();
             public bool Ready, Guard;
             public ActionRun Run;
+
+            public IReadOnlyList<int> CaptureAttributes(BattleSession session)
+            {
+                // The roster validates the fixed-size attribute vector on entry.
+                Span<int> values = stackalloc int[Attributes.Length];
+                session.CopyEffectiveAttributes(this, values);
+                if (_attributeValues == null || !values.SequenceEqual(_attributeValues))
+                {
+                    _attributeValues = values.ToArray();
+                    _attributeSnapshot = Array.AsReadOnly(_attributeValues);
+                }
+                return _attributeSnapshot;
+            }
+
+            // A turn can change timers without changing the set of status IDs.
+            private bool StatusesMatch()
+            {
+                if (_statusSnapshots.Count != States.Count)
+                    return false;
+                for (int i = 0; i < _statusSnapshots.Count; i++)
+                {
+                    BattleStatusSnapshot saved = _statusSnapshots[i];
+                    if (!States.TryGetValue(saved.State, out BattleStatusInstance current) ||
+                        current.LatentRounds != saved.LatentRounds || current.RemainingRounds != saved.RemainingRounds ||
+                        current.Permanent != saved.Permanent)
+                        return false;
+                }
+                return true;
+            }
+
+            public IReadOnlyList<BattleStatusSnapshot> CaptureStatuses()
+            {
+                if (States.Count == 0)
+                    return _statusSnapshots = Array.Empty<BattleStatusSnapshot>();
+                if (StatusesMatch())
+                    return _statusSnapshots;
+
+                var statuses = new BattleStatusSnapshot[States.Count];
+                int count = 0;
+                foreach (BattleStatusInstance state in States.Values)
+                {
+                    int index = count++;
+                    while (index > 0 && statuses[index - 1].State > state.State)
+                    {
+                        statuses[index] = statuses[index - 1];
+                        index--;
+                    }
+                    statuses[index] = new BattleStatusSnapshot
+                    {
+                        State = state.State,
+                        LatentRounds = state.LatentRounds,
+                        RemainingRounds = state.RemainingRounds,
+                        Permanent = state.Permanent
+                    };
+                }
+                return _statusSnapshots = Array.AsReadOnly(statuses);
+            }
+
+            public void RecordMagicUse(BattleSkill skill, int maximum)
+            {
+                int uses = Math.Min(maximum, skill.Uses + 1);
+                if (skill.Uses == uses)
+                    return;
+
+                // AI selection depends on mastery and level, not the use counter.
+                skill.Uses = uses;
+                _skillSnapshots = null;
+            }
+
+            public void SkillsChanged()
+            {
+                AiSkills = null;
+                _skillSnapshots = null;
+            }
+
+            // Published snapshots may survive this action or even the session.
+            public IReadOnlyList<BattleSkillSnapshot> CaptureSkills()
+            {
+                if (_skillSnapshots != null)
+                    return _skillSnapshots;
+
+                var result = new BattleSkillSnapshot[Skills.Count];
+                for (int i = 0; i < result.Length; i++)
+                    result[i] = new BattleSkillSnapshot(Skills[i]);
+                return _skillSnapshots = Array.AsReadOnly(result);
+            }
         }
 
         private sealed class ActionRun
@@ -136,7 +227,53 @@ namespace Pal3.Battle
 
         public string Variant => _scenario.Variant;
 
-        public IReadOnlyList<BattleActorSnapshot> Actors => Array.AsReadOnly(_actors.OrderBy(NativeActorIndex).Select(Snapshot).ToArray());
+        public IReadOnlyList<BattleActorSnapshot> Actors
+        {
+            get
+            {
+                var actors = new BattleActorSnapshot[_actors.Count];
+                FillActors(actors);
+                return Array.AsReadOnly(actors);
+            }
+        }
+
+        // One buffer per view. The returned list and its elements are only valid until
+        // the next capture on this buffer. Use Actors for replay, settlement or storage.
+        public sealed class ActorPresentationBuffer
+        {
+            private BattleActorSnapshot[] _actors;
+            private IReadOnlyList<BattleActorSnapshot> _view;
+
+            public IReadOnlyList<BattleActorSnapshot> Capture(BattleSession session)
+            {
+                if (session == null)
+                    throw new ArgumentNullException(nameof(session));
+                if (_actors == null || _actors.Length != session._actors.Count)
+                {
+                    _actors = new BattleActorSnapshot[session._actors.Count];
+                    _view = Array.AsReadOnly(_actors);
+                }
+                session.FillActors(_actors);
+                return _view;
+            }
+        }
+
+        private void FillActors(BattleActorSnapshot[] result)
+        {
+            // Insertion only moves the populated prefix, leaving the next spare slot intact.
+            for (int i = 0; i < result.Length; i++)
+            {
+                BattleActorSnapshot actor = result[i] ?? new BattleActorSnapshot();
+                FillSnapshot(_actors[i], actor);
+                int index = i;
+                while (index > 0 && result[index - 1].NativeIndex > actor.NativeIndex)
+                {
+                    result[index] = result[index - 1];
+                    index--;
+                }
+                result[index] = actor;
+            }
+        }
 
         public string WaitingActor
         {
@@ -819,11 +956,25 @@ namespace Pal3.Battle
                     return true;
             }
 
-            return actor.CastGauge >= FullCastGauge &&
-                _fleeStages.Values.Any(stage => stage.Actor == actor && !stage.Interrupted);
+            if (actor.CastGauge < FullCastGauge)
+                return false;
+
+            foreach (var stage in _fleeStages.Values)
+            {
+                if (stage.Actor == actor && !stage.Interrupted)
+                    return true;
+            }
+            return false;
         }
 
         private BattleActorSnapshot Snapshot(Actor actor)
+        {
+            var snapshot = new BattleActorSnapshot();
+            FillSnapshot(actor, snapshot);
+            return snapshot;
+        }
+
+        private void FillSnapshot(Actor actor, BattleActorSnapshot snapshot)
         {
             ActionRun run = actor.Run;
             int elapsed = run?.Elapsed ?? 0;
@@ -873,57 +1024,54 @@ namespace Pal3.Battle
             else if (run?.Casting == true)
                 local = run.CastingPoseTick;
             BattleBodyAnimationBinding binding = GetBodyBinding(actor);
-            return new BattleActorSnapshot
-            {
-                Id = actor.Initial.InstanceId,
-                ActorId = actor.Initial.ActorId,
-                NativeIndex = NativeActorIndex(actor),
-                NativeAnimationClip = binding.CurrentAnimation?.Clip,
-                NativePresentationTick = actor.PresentationTick,
-                NativePlaybackRate = _bodyPassRates.GetValueOrDefault(actor.Initial.InstanceId, 1f),
-                WeaponTrailSeconds = CurrentBladeSeconds(actor.Initial.InstanceId),
-                NativeAnimationHalfDepth = binding.CurrentAnimation?.HalfDepth,
-                NativeAnimationTick = binding.LocalTick,
-                NativeAnimationSeconds = binding.CurrentAnimationTimeSeconds,
-                MagicSword = CaptureMagicSword(actor),
-                Side = actor.Initial.Side,
-                Slot = actor.Slot,
-                Home = actor.Home,
-                Position = actor.Position,
-                FacingDegrees = actor.FacingDegrees,
-                Movement = actor.Movement?.Capture(),
-                AttackPlan = run?.AttackPlan,
-                Hp = actor.Hp,
-                MaxHp = actor.Attributes[0],
-                Sp = actor.Sp,
-                Mp = actor.Mp,
-                MaxSp = actor.Attributes[1],
-                MaxMp = actor.Attributes[2],
-                Level = actor.Level,
-                Experience = actor.Experience,
-                Love = actor.Love,
-                CorpseItem = actor.CorpseItem,
-                Attributes = Array.AsReadOnly(EffectiveAttributes(actor)),
-                States = StatusSnapshots(actor),
-                Skills = Array.AsReadOnly(actor.Skills.Select(skill => new BattleSkillSnapshot(skill)).ToArray()),
-                CurrentAction = run?.Kind,
-                AbilityId = IsCoAttackRun(run) ? CoAttackId(run) : run?.Ability?.Id ?? 0,
-                Escaped = actor.Escaped,
-                Fleeing = IsFleeing(actor),
-                AliveFlag = actor.Alive,
-                ModelAliveFlag = actor.ModelAlive,
-                Gauge = actor.Gauge,
-                CastGauge = actor.CastGauge,
-                CastSlotActive = IsCastSlotActive(actor),
-                Rounds = actor.Rounds,
-                Ready = actor.Ready,
-                Guarding = actor.Guard,
-                Pose = pose,
-                PoseTick = local,
-                Target = run?.Target,
-                ActionId = run?.Id ?? 0,
-                ActionTick = elapsed
-            };
+            snapshot.Id = actor.Initial.InstanceId;
+            snapshot.ActorId = actor.Initial.ActorId;
+            snapshot.NativeIndex = NativeActorIndex(actor);
+            snapshot.NativeAnimationClip = binding.CurrentAnimation?.Clip;
+            snapshot.NativePresentationTick = actor.PresentationTick;
+            snapshot.NativePlaybackRate = _bodyPassRates.GetValueOrDefault(actor.Initial.InstanceId, 1f);
+            snapshot.WeaponTrailSeconds = CurrentBladeSeconds(actor.Initial.InstanceId);
+            snapshot.NativeAnimationHalfDepth = binding.CurrentAnimation?.HalfDepth;
+            snapshot.NativeAnimationTick = binding.LocalTick;
+            snapshot.NativeAnimationSeconds = binding.CurrentAnimationTimeSeconds;
+            snapshot.MagicSword = CaptureMagicSword(actor);
+            snapshot.Side = actor.Initial.Side;
+            snapshot.Slot = actor.Slot;
+            snapshot.Home = actor.Home;
+            snapshot.Position = actor.Position;
+            snapshot.FacingDegrees = actor.FacingDegrees;
+            snapshot.Movement = actor.Movement?.Capture();
+            snapshot.AttackPlan = run?.AttackPlan;
+            snapshot.Hp = actor.Hp;
+            snapshot.MaxHp = actor.Attributes[0];
+            snapshot.Sp = actor.Sp;
+            snapshot.Mp = actor.Mp;
+            snapshot.MaxSp = actor.Attributes[1];
+            snapshot.MaxMp = actor.Attributes[2];
+            snapshot.Level = actor.Level;
+            snapshot.Experience = actor.Experience;
+            snapshot.Love = actor.Love;
+            snapshot.CorpseItem = actor.CorpseItem;
+            snapshot.Attributes = actor.CaptureAttributes(this);
+            snapshot.States = actor.CaptureStatuses();
+            snapshot.Skills = actor.CaptureSkills();
+            snapshot.CurrentAction = run?.Kind;
+            snapshot.AbilityId = IsCoAttackRun(run) ? CoAttackId(run) : run?.Ability?.Id ?? 0;
+            snapshot.Escaped = actor.Escaped;
+            snapshot.Fleeing = IsFleeing(actor);
+            snapshot.AliveFlag = actor.Alive;
+            snapshot.ModelAliveFlag = actor.ModelAlive;
+            snapshot.Gauge = actor.Gauge;
+            snapshot.CastGauge = actor.CastGauge;
+            snapshot.CastSlotActive = IsCastSlotActive(actor);
+            snapshot.Rounds = actor.Rounds;
+            snapshot.Ready = actor.Ready;
+            snapshot.Guarding = actor.Guard;
+            snapshot.Pose = pose;
+            snapshot.PoseTick = local;
+            snapshot.Target = run?.Target;
+            snapshot.ActionId = run?.Id ?? 0;
+            snapshot.ActionTick = elapsed;
         }
 
         private void Add(BattleEventKind kind, string source = null, string target = null, long actionId = 0, string detail = "") =>

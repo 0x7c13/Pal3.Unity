@@ -17,12 +17,15 @@ namespace Pal3.BattleEditor
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
     using Core.DataReader.Mv3;
+    using Game.Effect.Runtime;
     using ResourceBrowser;
 
     public sealed partial class BattleData
     {
         private CancellationTokenSource _environmentCancellation;
         private Task<PreparedEnvironment> _environment;
+
+        internal EffectResources.TextureInput EffectTextureInput { get; } = new();
 
         internal PreparedEnvironment EnvironmentData =>
             _environment?.IsCompletedSuccessfully == true ? _environment.Result : null;
@@ -49,6 +52,7 @@ namespace Pal3.BattleEditor
 
         internal void ClearEnvironments()
         {
+            EffectTextureInput.Clear();
             _environment = null;
             _environmentCancellation?.Cancel();
             _environmentCancellation?.Dispose();

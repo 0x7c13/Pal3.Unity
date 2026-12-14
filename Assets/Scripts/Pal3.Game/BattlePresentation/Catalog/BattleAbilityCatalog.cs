@@ -41,13 +41,20 @@ namespace Pal3.BattleEditor
             bool retainedBody = false;
             if (!noBody)
             {
-                if (_data.TryActionPath(participant, AbilityClip(participant, ability), out string path))
+                // Items often resolve to the same body clip. Zero means that the
+                // current model lacks the clip, since ToTicks returns at least one.
+                string clip = AbilityClip(participant, ability);
+                var durations = _actors[actor].AbilityBodyTicks;
+                if (!durations.TryGetValue(clip, out bodyTicks))
                 {
-                    BattleAnimationMetadata body = _data.GetAnimationMetadata(path);
-                    bodyTicks = ToTicks(body.TotalGameBoxTicks / (double)UnityPrimitivesConvertor.GameBoxTicksPerSecond / ActivePlaybackRate);
+                    if (_data.TryActionPath(participant, clip, out string path))
+                    {
+                        BattleAnimationMetadata body = _data.GetAnimationMetadata(path);
+                        bodyTicks = ToTicks(body.TotalGameBoxTicks / (double)UnityPrimitivesConvertor.GameBoxTicksPerSecond / ActivePlaybackRate);
+                    }
+                    durations.Add(clip, bodyTicks);
                 }
-                else
-                    retainedBody = true;
+                retainedBody = bodyTicks == 0;
             }
             BattleMovementKind? approach = null, returning = null;
             if (kind == BattleAbilityStageKind.Skill && main)

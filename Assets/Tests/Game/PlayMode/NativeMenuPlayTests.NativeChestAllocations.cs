@@ -24,9 +24,35 @@ namespace Pal3.Game.Tests
     using Script;
     using State;
     using UnityEngine.TestTools;
+    using UnityEngine.TestTools.Constraints;
+    using Is = UnityEngine.TestTools.Constraints.Is;
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeChestIdleUpdatesDoNotAllocate()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            using var world = new NativeChestAllocationWorldScope();
+            var scene = ObjectMovementLoad("m04", "1");
+            var chest = (RareChestObject)scene.GetSceneObject(63);
+            Assert.That(chest.IsActivated && chest.UsesNativeChest && !chest.HasNativeChestAction, Is.True);
+            Assert.That(scene.ContainsNativeAllocation(chest), Is.True);
+
+            chest.TickNativeChestCommon(0f);
+            Assert.That(() => GC.KeepAlive(new byte[256]), Is.AllocatingGCMemory());
+            Assert.That(() =>
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    scene.ContainsNativeAllocation(chest);
+                    chest.TickNativeChestCommon(0f);
+                }
+            }, Is.Not.AllocatingGCMemory());
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeChestDuplicateAllocationRunsItsBodyWithoutStealingTheFirstKeyAndRemovedOwnerStops()
         {

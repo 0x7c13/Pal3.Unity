@@ -71,6 +71,13 @@ namespace Pal3.Battle
         }
     }
 
+    // Rendering can outlive the scripted action. Only directors that track
+    // the distinction can release a stage before the effect handle expires.
+    public interface IBattleEffectTasks
+    {
+        bool IsEffectBlocking(long handle);
+    }
+
     // The composition root supplies the original resource player. Advancing it
     // belongs to the fixed battle loop; rendering never determines work timing.
     public interface IBattleEffectDirector

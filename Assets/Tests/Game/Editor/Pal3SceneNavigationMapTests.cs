@@ -21,6 +21,8 @@ namespace Pal3.Game.Tests
     using GamePlay;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.TestTools.Constraints;
+    using Is = UnityEngine.TestTools.Constraints.Is;
     using NativeObb = GamePlay.Pal3SceneNavigationMap.NativeObb;
     using ObjectSnapshot = GamePlay.Pal3SceneNavigationMap.ObjectSnapshot;
 
@@ -49,6 +51,32 @@ namespace Pal3.Game.Tests
             map.Refresh();
             Assert.That(map.CanGoTile(0, 30, 30), Is.False,
                 "An inactive owner must not bridge blocked NAV.");
+        }
+
+        [Test]
+        public void RepeatedInvestigationReusesAuthoredModelPaths()
+        {
+            var hash = new Crc32Hash();
+            hash.Init();
+            var files = new CpkFileSystem(Directory.GetCurrentDirectory(), hash, 936);
+            var objects = new[] { Info(11, 1), Info(11, 2), Info(11, 3) };
+            objects[0].Name = "_local.pol";
+            objects[1].Name = "shared.cvd";
+            objects[2].Name = "item";
+            var scene = new ScnSceneInfo { CityName = "m01", Model = "1" };
+            var file = new ScnFile(scene, Array.Empty<ScnNpcInfo>(), objects);
+            var nav = new NavFile(new[] { Layer(3) }, Array.Empty<NavMeshData>());
+            var map = Pal3SceneNavigationMap.FromAuthoredScene(file, nav, files, 936);
+            var ray = new Ray(Vector3.zero, Vector3.forward);
+            for (int i = 0; i < objects.Length; i++)
+                Assert.That(map.TryGetInvestigationRayHitAt(i, ray, out _), Is.False);
+            Assert.That(map.UnsupportedObjectIds, Is.EquivalentTo(new[] { 1, 2, 3 }));
+            Assert.That(() => GC.KeepAlive(new byte[256]), Is.AllocatingGCMemory());
+            Assert.That(() =>
+            {
+                for (int i = 0; i < objects.Length; i++)
+                    map.TryGetInvestigationRayHitAt(i, ray, out _);
+            }, Is.Not.AllocatingGCMemory());
         }
 
         [Test]

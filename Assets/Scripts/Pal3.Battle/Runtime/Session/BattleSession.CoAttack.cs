@@ -180,7 +180,15 @@ namespace Pal3.Battle
 
         private static int NativeActorIndex(Actor actor) => actor.NativeIndex;
 
-        private Actor ActorAtNativeIndex(int index) => _actors.FirstOrDefault(actor => NativeActorIndex(actor) == index);
+        private Actor ActorAtNativeIndex(int index)
+        {
+            foreach (Actor actor in _actors)
+            {
+                if (NativeActorIndex(actor) == index)
+                    return actor;
+            }
+            return null;
+        }
 
         // This runs in System.Proceed before ATB/state/stage. Native non-auto
         // CoAttack stages are deleted by their thread after the stage is Finished.
@@ -314,8 +322,15 @@ namespace Pal3.Battle
                     // Both games ignore RequireToEnd and source data life here.
                     // PAL3A writes Finish before checking the two running groups.
                     return stage.Worked && CoAttackSourceIdle(stage.Source) && (Definitions.Variant == "PAL3A" ||
-                        !CoAttackEffectRunning(stage.FirstHandle) && !CoAttackEffectRunning(stage.SecondHandle));
+                        !IsStageEffectBlocking(stage.FirstHandle) && !IsStageEffectBlocking(stage.SecondHandle));
                 case BattleCoAttackStep.RestorePositions:
+                    // PAL3 has finished both groups' tasks. Retire any particle
+                    // tails behind the fade before moving the actors back.
+                    if (Definitions.Variant == "PAL3")
+                    {
+                        StopEffect(stage.FirstHandle);
+                        StopEffect(stage.SecondHandle);
+                    }
                     RestoreCoAttackPositions(stage);
                     return true;
                 case BattleCoAttackStep.ReleaseSource:
@@ -331,8 +346,6 @@ namespace Pal3.Battle
 
         private long StartCoAttackEffect(CoAttackStageRun stage, int group, BattleMovementPoint origin) => group < 0 ? 0 :
             StartEffect(new BattleEffectRequest(group, stage.Source.Initial.InstanceId, stage.Targets, origin, unchecked((uint)_scenario.Seed)));
-
-        private bool CoAttackEffectRunning(long handle) => handle != 0 && _effects.IsRunning(handle);
 
         private void SetCoAttackPositions(CoAttackStageRun stage)
         {

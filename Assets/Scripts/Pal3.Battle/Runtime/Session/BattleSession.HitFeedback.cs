@@ -7,17 +7,34 @@ namespace Pal3.Battle
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
 
     public sealed partial class BattleSession
     {
         private readonly List<(long Id, string Actor, BattleMovementPoint Position, long Tick)> _hitFlashes = new();
         private long _nextHitFlash;
 
-        public IReadOnlyList<BattleHitFlashSnapshot> HitFlashes => Array.AsReadOnly(_hitFlashes
-            .Select(flash => new BattleHitFlashSnapshot(flash.Id, flash.Actor, flash.Position,
-                BattleHitFlashSnapshot.FrameAt(SimulationTick - flash.Tick)))
-            .Where(flash => flash.Frame is >= 0 and < BattleHitFlashSnapshot.FrameCount).ToArray());
+        public IReadOnlyList<BattleHitFlashSnapshot> HitFlashes
+        {
+            get
+            {
+                // Appended in tick order. Only the trailing group can still be visible.
+                int first = _hitFlashes.Count;
+                while (first > 0 && BattleHitFlashSnapshot.FrameAt(SimulationTick - _hitFlashes[first - 1].Tick) < BattleHitFlashSnapshot.FrameCount)
+                    first--;
+
+                if (first == _hitFlashes.Count)
+                    return Array.Empty<BattleHitFlashSnapshot>();
+
+                var frames = new BattleHitFlashSnapshot[_hitFlashes.Count - first];
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    var flash = _hitFlashes[first + i];
+                    frames[i] = new BattleHitFlashSnapshot(flash.Id, flash.Actor, flash.Position,
+                        BattleHitFlashSnapshot.FrameAt(SimulationTick - flash.Tick));
+                }
+                return Array.AsReadOnly(frames);
+            }
+        }
 
         private void ShowOriginalHitFlash(Actor actor)
         {

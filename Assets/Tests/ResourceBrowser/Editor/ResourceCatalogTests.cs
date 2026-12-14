@@ -122,6 +122,24 @@ namespace Pal3.ResourceBrowser.Tests
             Assert.Throws<InvalidDataException>(() => ResourceImageData.Prepare(".tga", tga));
         }
 
+        [TestCase(24)]
+        [TestCase(32)]
+        public void PooledTgaRejectsTruncationEvenWhenTheBufferHasSpareCapacity(int depth)
+        {
+            var data = new byte[128];
+            data[2] = 2;
+            data[12] = 2;
+            data[14] = 1;
+            data[16] = (byte)depth;
+            int length = 18 + 2 * (depth / 8);
+            Assert.Throws<InvalidDataException>(() => ResourceImageData.PrepareTga(data, 17));
+            Assert.Throws<InvalidDataException>(() => ResourceImageData.PrepareTga(data, length - 1));
+            Assert.That(ResourceImageData.PrepareTga(data, length), Is.SameAs(data));
+            data[0] = 1;
+            Assert.Throws<InvalidDataException>(() => ResourceImageData.PrepareTga(data, length));
+            Assert.That(ResourceImageData.PrepareTga(data, length + 1), Has.Length.EqualTo(length));
+        }
+
         [Test]
         public void TgaImageIdAndTopOriginAreNormalizedWithoutChangingOriginalBytes()
         {

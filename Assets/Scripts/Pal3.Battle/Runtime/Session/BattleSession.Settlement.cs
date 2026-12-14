@@ -143,6 +143,7 @@ namespace Pal3.Battle
                 existing = new BattleSkill { Id = id };
                 actor.Skills.Add(existing);
             }
+            actor.SkillsChanged();
             existing.Mastered = true;
             existing.Level = 1;
             existing.Uses = 0;
@@ -174,18 +175,23 @@ namespace Pal3.Battle
                     BattleAbilityDefinition definition = slot.Definition;
                     int before = skill.Level;
                     skill.Level = BattleSkill.CalculateProficiency(skill.Uses, before, definition.UsesBeforeLevelUp);
-                    if (skill.Level != before)
-                        _events.Add(new BattleEvent
-                        {
-                            Tick = Tick,
-                            Kind = BattleEventKind.SkillImproved,
-                            Source = actor.Initial.InstanceId,
-                            AbilityId = skill.Id,
-                            ValueBefore = before,
-                            ValueAfter = skill.Level,
-                            RandomState = _random.State,
-                            Detail = definition.Name
-                        });
+                    if (skill.Level == before)
+                    {
+                        continue;
+                    }
+
+                    actor.SkillsChanged();
+                    _events.Add(new BattleEvent
+                    {
+                        Tick = Tick,
+                        Kind = BattleEventKind.SkillImproved,
+                        Source = actor.Initial.InstanceId,
+                        AbilityId = skill.Id,
+                        ValueBefore = before,
+                        ValueAfter = skill.Level,
+                        RandomState = _random.State,
+                        Detail = definition.Name
+                    });
                 }
                 foreach (BattleMagicSlot slot in slots)
                 {

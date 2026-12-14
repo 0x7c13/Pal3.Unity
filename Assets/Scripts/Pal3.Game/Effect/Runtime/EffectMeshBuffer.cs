@@ -10,11 +10,9 @@ namespace Pal3.Game.Effect.Runtime
     using UnityEngine;
     using UnityEngine.Rendering;
 
-    internal sealed class EffectMeshBuffer : IDisposable
+    internal class EffectQuadBuffer
     {
-        private readonly Mesh _mesh;
         private readonly bool _reverseWinding;
-        private readonly MeshRenderer _renderer;
         private readonly List<Vector3> _vertices = new();
         private readonly List<Vector2> _uv = new();
         private readonly List<Color32> _colors = new();
@@ -22,18 +20,23 @@ namespace Pal3.Game.Effect.Runtime
 
         public int QuadCount => _vertices.Count / 4;
 
-        public EffectMeshBuffer(GameObject root, Material material, bool reverseWinding = false)
+        internal EffectQuadBuffer(bool reverseWinding = false)
         {
             _reverseWinding = reverseWinding;
-            _mesh = new Mesh { name = "Original effect mesh", indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.DontSave };
-            _mesh.MarkDynamic();
-            root.AddComponent<MeshFilter>().sharedMesh = _mesh;
-            _renderer = root.AddComponent<MeshRenderer>();
-            _renderer.sharedMaterial = material;
-            _renderer.shadowCastingMode = ShadowCastingMode.Off;
-            _renderer.receiveShadows = false;
-            _renderer.lightProbeUsage = LightProbeUsage.Off;
-            _renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        }
+
+        internal void ReserveQuads(int count)
+        {
+            int vertices = checked(count * 4);
+            int indices = checked(count * 6);
+            if (_vertices.Capacity < vertices)
+                _vertices.Capacity = vertices;
+            if (_uv.Capacity < vertices)
+                _uv.Capacity = vertices;
+            if (_colors.Capacity < vertices)
+                _colors.Capacity = vertices;
+            if (_indices.Capacity < indices)
+                _indices.Capacity = indices;
         }
 
         public void Clear()
@@ -71,14 +74,39 @@ namespace Pal3.Game.Effect.Runtime
             _indices.Add(n + (_reverseWinding ? 2 : 3));
         }
 
+        internal void UploadTo(Mesh mesh, bool keepVertexLayout = true)
+        {
+            mesh.Clear(keepVertexLayout);
+            mesh.SetVertices(_vertices);
+            mesh.SetUVs(0, _uv);
+            mesh.SetColors(_colors);
+            mesh.SetTriangles(_indices, 0, true);
+        }
+    }
+
+    internal sealed class EffectMeshBuffer : EffectQuadBuffer, IDisposable
+    {
+        private readonly Mesh _mesh;
+        private readonly MeshRenderer _renderer;
+
+        public EffectMeshBuffer(GameObject root, Material material, bool reverseWinding = false)
+            : base(reverseWinding)
+        {
+            _mesh = new Mesh { name = "Original effect mesh", indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.DontSave };
+            _mesh.MarkDynamic();
+            root.AddComponent<MeshFilter>().sharedMesh = _mesh;
+            _renderer = root.AddComponent<MeshRenderer>();
+            _renderer.sharedMaterial = material;
+            _renderer.shadowCastingMode = ShadowCastingMode.Off;
+            _renderer.receiveShadows = false;
+            _renderer.lightProbeUsage = LightProbeUsage.Off;
+            _renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        }
+
         public void Upload()
         {
-            _renderer.enabled = _vertices.Count > 0;
-            _mesh.Clear(false);
-            _mesh.SetVertices(_vertices);
-            _mesh.SetUVs(0, _uv);
-            _mesh.SetColors(_colors);
-            _mesh.SetTriangles(_indices, 0, true);
+            _renderer.enabled = QuadCount > 0;
+            UploadTo(_mesh, keepVertexLayout: false);
         }
 
         public void Dispose() => EffectResources.Destroy(_mesh);

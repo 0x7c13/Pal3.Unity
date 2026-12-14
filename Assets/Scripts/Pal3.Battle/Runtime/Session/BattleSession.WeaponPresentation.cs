@@ -7,7 +7,6 @@ namespace Pal3.Battle
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
 
     public sealed partial class BattleSession
     {
@@ -25,13 +24,13 @@ namespace Pal3.Battle
         public BattleWeaponVisibility WeaponVisibility(string actorId)
         {
             Actor actor = _byId[actorId];
-            var weapon = actor.Definition?.Equipment.FirstOrDefault(item => item.Slot == 0);
+            var weapon = actor.Definition?.EquippedWeapon;
             BattleBodyAnimationBinding body = GetBodyBinding(actor);
             int action = body.RequestedNativeActionIndex;
-            BattleEffectActorSnapshot effect = EffectActor(actorId);
+            _externalEffectActors.TryGetValue(actorId, out ExternalEffectActor effect);
             return BattleWeaponPresentationRules.Visible(_scenario.Variant, actor.Definition?.Identity ?? -1,
                 action, weapon?.WeaponType ?? 0, IsPal3ATransformed(actorId), weapon != null && actor.Initial.Side == BattleSide.Ally && WeaponDrawingEnabled(actorId),
-                effect.Controlled, effect.LeftWeapon, effect.RightWeapon);
+                effect?.Controlled == true, effect?.LeftWeapon ?? 0, effect?.RightWeapon ?? 0);
         }
 
     }

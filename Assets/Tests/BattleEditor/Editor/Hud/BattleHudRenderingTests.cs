@@ -322,6 +322,47 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
+        [TestCase(Battle.Presentation.BattleHudPage.Items)]
+        [TestCase(Battle.Presentation.BattleHudPage.Magic)]
+        public void CategoryFocusDoesNotLightAnotherTab(Battle.Presentation.BattleHudPage page)
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+            var scenario = new BattleScenario { Variant = BattleData.Variant, Scene = editor.Data.Scenes.First(), DataFingerprint = editor.Data.Fingerprint, Encounter = BattleEncounter.AllyAmbush };
+            scenario.Participants.Add(editor.Data.CreateTestParticipant(101, BattleSide.Ally, BattleSlot.Water));
+            int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
+            scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), Touch = true };
+            var viewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            var presenter = canvas.View.Presenter;
+            presenter.Synchronize(editor.Battle);
+            presenter.Open(page);
+            canvas.Paint();
+            var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView)
+                .GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(canvas.View);
+            Vector2 Center(int index) => viewport.ToViewport(controls.Single(c => c.Id == "category:" + index).Rect.center);
+            foreach (int index in new[] { 1, 2, 0 })
+            {
+                Vector2 point = Center(index);
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 55, point), Is.True);
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 55, point), Is.True);
+                canvas.Paint();
+                Assert.That(presenter.Category, Is.EqualTo(index));
+                int other = (index + 1) % 3;
+                Assert.That(presenter.SetFocus("category:" + index), Is.True);
+                canvas.Paint();
+                Rect sample = new(Center(other) - Vector2.one * 10, Vector2.one * 20);
+                Color32[] normal = canvas.ReadPixels(sample);
+                Assert.That(normal, Is.Not.Empty);
+                Assert.That(presenter.SetFocus("category:" + other), Is.True);
+                canvas.Paint();
+                Assert.That(canvas.ReadPixels(sample), Is.EqualTo(normal), "Focus alone must not draw a second selected tab.");
+            }
+            canvas.Capture("Category", page.ToString());
+        }
+
         [Test]
         public void AbilityMenusUseOutsideTapsWithoutAnInvisibleBackControl()
         {
@@ -587,17 +628,29 @@ namespace Pal3.BattleEditor.Tests
             }
 
             // 4. Touch drag scrolling moves the viewport, draws only the newly visible slice, and allows tapping a newly scrolled-in row.
+            canvas.Paint();
+            Rect desktopPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
             canvas.Touch = true;
             canvas.Paint();
             float scrollBeforeTouch = ((Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View)).y;
             Rect touchPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
+            Assert.That(touchPanel.height, Is.GreaterThanOrEqualTo(desktopPanel.height * 1.5f));
+            // Drag by one and a half rows so fixed grid lines would cross the text.
+            float rowHeight = touchPanel.width / list.width * 19f;
             Vector2 start = touchPanel.center;
+            Vector2 end = start + Vector2.down * (1.5f * rowHeight);
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 51, start), Is.True);
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, start + new Vector2(0, -60)), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, end), Is.True);
             canvas.Paint();
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Items));
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, start + new Vector2(0, -60)), Is.True);
+            canvas.Capture("Drag", "touch");
+            // Sample the blank area between the name and quantity columns.
+            byte DarkestGreen(float row) => canvas.ReadPixels(new Rect(touchPanel.center.x, touchPanel.y + row * rowHeight - 4, 8, 8))
+                .Min(pixel => pixel.g);
+            Assert.That(DarkestGreen(1.5f) + 20, Is.LessThan(DarkestGreen(1f)), "Only the moving rule should remain.");
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, end), Is.True);
             canvas.Paint();
+            canvas.Capture("Drag", "released");
             Vector2 scrollAfterTouch = (Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View);
             Assert.That(scrollAfterTouch.y % 19f, Is.EqualTo(0f).Within(.001f), "A released list must not leave two clipped rows.");
             Assert.That(scrollAfterTouch.y, Is.GreaterThan(scrollBeforeTouch), "Touch drag must scroll the virtualized item list.");

@@ -108,7 +108,7 @@ namespace Pal3.Battle
             {
                 BattleSkill skill = AiSkill(actor, ability.Id);
                 int maximum = Definitions.Variant == "PAL3A" ? ushort.MaxValue : byte.MaxValue;
-                skill.Uses = Math.Min(maximum, skill.Uses + 1);
+                actor.RecordMagicUse(skill, maximum);
             }
         }
 
@@ -581,6 +581,7 @@ namespace Pal3.Battle
                 throw new InvalidOperationException("Inventory cannot become negative.");
             _inventory[itemId] = after;
             _hudInventoryHash = null;
+            _aiItems = null;
             if (before <= 0 && after > 0)
                 _inventoryOrder.Add(itemId);
             else if (before > 0 && after == 0)

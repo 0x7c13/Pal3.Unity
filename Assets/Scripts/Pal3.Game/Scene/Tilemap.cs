@@ -106,8 +106,9 @@ namespace Pal3.Game.Scene
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
-        // North wall of M06/3, columns 41 through 146 on the first walkable row.
-        private static readonly UnityEngine.RectInt PenglaiWallMargin = new(41, 211, 106, 1);
+        // The two walls of the M06/3 corridor end at different side passages.
+        private static readonly UnityEngine.RectInt PenglaiNorthMargin = new(41, 211, 106, 1);
+        private static readonly UnityEngine.RectInt PenglaiSouthMargin = new(41, 230, 120, 1);
 
         internal bool HasPenglaiUndergroundWall
         {
@@ -119,14 +120,21 @@ namespace Pal3.Game.Scene
             if (!HasPenglaiUndergroundWall || layer != 0)
                 return from;
 
-            foreach (Vector2Int tile in PenglaiWallMargin.allPositionsWithin)
+            foreach (Vector2Int tile in PenglaiNorthMargin.allPositionsWithin)
+            {
+                obstacles.Add(tile);
+            }
+            foreach (Vector2Int tile in PenglaiSouthMargin.allPositionsWithin)
             {
                 obstacles.Add(tile);
             }
 
-            // The first waypoint is the search origin. For an old save in the
-            // margin, walk away from the wall instead of back to the cell centre.
-            return PenglaiWallMargin.Contains(from) ? from + Vector2Int.up : from;
+            // Start a legacy route one cell towards the corridor interior.
+            if (PenglaiNorthMargin.Contains(from))
+                return from + Vector2Int.up;
+            if (PenglaiSouthMargin.Contains(from))
+                return from + Vector2Int.down;
+            return from;
         }
 
         internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
@@ -135,10 +143,12 @@ namespace Pal3.Game.Scene
             destination = end;
             if (HasPenglaiUndergroundWall && layer == 0 && playerControlled)
             {
-                // The north edge of row 211 coincides with the wall mesh.
                 // Keep one tile of clearance, but let old saves walk back out.
-                if (PenglaiWallMargin.Contains(GetTilePosition(end, layer)) &&
-                    (end.z <= start.z || !PenglaiWallMargin.Contains(GetTilePosition(start, layer))))
+                Vector2Int target = GetTilePosition(end, layer);
+                if ((PenglaiNorthMargin.Contains(target) &&
+                        (end.z <= start.z || !PenglaiNorthMargin.Contains(GetTilePosition(start, layer)))) ||
+                    (PenglaiSouthMargin.Contains(target) &&
+                        (end.z >= start.z || !PenglaiSouthMargin.Contains(GetTilePosition(start, layer)))))
                 {
                     return false;
                 }

@@ -158,6 +158,10 @@ namespace Pal3.BattleEditor.Tests
             BattleSession session = Session(catalog);
             StartItem(session, 38);
             session.SetEffectActorControlled("A", true);
+            session.SetEffectActorWeapons("A", 0f, 1f);
+            BattleWeaponVisibility external = session.WeaponVisibility("A");
+            Assert.That(external.Left, Is.False);
+            Assert.That(external.Right, Is.True);
             session.SetEffectActorAction("A", "z33");
             Assert.That(Binding(session).CurrentAnimation, Is.SameAs(catalog.External));
             Assert.That(Binding(session).RequestedNativeActionIndex, Is.EqualTo(38));

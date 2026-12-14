@@ -6,6 +6,7 @@
 namespace Pal3.ResourceBrowser
 {
     using System;
+    using System.Buffers;
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
@@ -17,6 +18,7 @@ namespace Pal3.ResourceBrowser
     using Core.DataReader.Pol;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Engine.DataLoader;
     using Engine.Extensions;
     using Engine.Utilities;
     using Game.Data;
@@ -24,6 +26,7 @@ namespace Pal3.ResourceBrowser
     using Game.Rendering.Native;
     using Game.Rendering.Renderer;
     using UnityEngine;
+    using Pool = UnityEngine.Pool;
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
     using UnityEngine.SceneManagement;
@@ -39,8 +42,17 @@ namespace Pal3.ResourceBrowser
         }
 
         private readonly ResourceCatalog _catalog;
+        private Mv3ModelRenderer.PreviewBuffers _vertexBuffers;
+
+        internal void ReleaseScenePreloads()
+        {
+            PreparedEnvironment = null;
+            _vertexBuffers = null;
+        }
+
         private readonly Scene _scene;
         private readonly Camera _camera;
+        private readonly Scene _cameraHome;
         private readonly GameMaterialManager _materials;
         private readonly Light _toonKey;
         private readonly Dictionary<string, (ITexture2D texture, bool alpha)> _textures = new(StringComparer.OrdinalIgnoreCase);
@@ -114,14 +126,31 @@ namespace Pal3.ResourceBrowser
         }
 
         public ResourceModelPreview(ResourceCatalog catalog, bool toon, GameBoxNativeLighting nativeLighting = null)
+            : this(catalog, toon, nativeLighting, null)
+        {
+        }
+
+        internal ResourceModelPreview(ResourceCatalog catalog, bool toon, GameBoxNativeLighting nativeLighting, Camera battleCamera)
         {
             _catalog = catalog;
             _scene = ResourcePreviewScene.Create("Resource preview");
             try
             {
                 Root = NewObject("Resource preview");
-                var cameraObject = NewObject("Preview camera");
-                _camera = cameraObject.AddComponent<Camera>();
+                if (battleCamera != null)
+                {
+                    _camera = battleCamera;
+                    _cameraHome = _camera.gameObject.scene;
+                    SceneManager.MoveGameObjectToScene(_camera.gameObject, _scene);
+                    _camera.Reset();
+                    _camera.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    _camera.enabled = false;
+                    _camera.gameObject.SetActive(true);
+                }
+                else
+                {
+                    _camera = NewObject("Preview camera").AddComponent<Camera>();
+                }
                 _camera.enabled = false;
                 _camera.scene = _scene;
                 _camera.clearFlags = CameraClearFlags.SolidColor;
@@ -219,6 +248,7 @@ namespace Pal3.ResourceBrowser
             var renderer = geometry.AddComponent<Mv3ModelRenderer>();
             try
             {
+                _vertexBuffers?.Take(renderer, model.Meshes.Length, _materials.UsesToonRendering);
                 renderer.Init(model, _materials, new ModelTextures(this, DirectoryOf(resourcePath)),
                     tagNodePolFile: weapon, tagNodeTextureProvider: weaponPath == null ? null : new ModelTextures(this, DirectoryOf(weaponPath), weaponTexture),
                     textureFactory: new UnityTextureFactory(), animateTagWater: false);
@@ -235,7 +265,10 @@ namespace Pal3.ResourceBrowser
             if (previous != null)
             {
                 _renderers.Remove(previous);
+                bool recycle = previous.IsInitialized;
                 previous.Dispose();
+                if (recycle)
+                    (_vertexBuffers ??= new Mv3ModelRenderer.PreviewBuffers()).Return(previous);
                 RetireVertexGeometry(previous.gameObject);
             }
             _renderers.Add(renderer);
@@ -557,6 +590,24 @@ namespace Pal3.ResourceBrowser
 
             public string GetTexturePath(string name) => CombinePath(_directory, _replacement ?? name);
 
+            private static ITextureDataSource LoadArchivedTga(ResourceCatalog catalog, ResourceEntry entry, out bool alpha)
+            {
+                int size = checked((int)catalog.CheckedLength(entry));
+                byte[] input = ArrayPool<byte>.Shared.Rent(size);
+                try
+                {
+                    int length = catalog.FileSystem.ReadInto(entry.Path, input);
+                    byte[] pixels = ResourceImageData.PrepareTga(input, length);
+                    // The decoder copies into a separate RGBA buffer. Only that
+                    // buffer may outlive the input, including for normalized TGAs.
+                    return new TgaTextureLoader().Load(pixels, pixels == input ? length : pixels.Length, out alpha);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(input);
+                }
+            }
+
             public ITexture2D GetTexture(string name) => GetTexture(name, out _);
 
             public ITexture2D GetTexture(string name, out bool hasAlphaChannel)
@@ -584,6 +635,11 @@ namespace Pal3.ResourceBrowser
                     {
                         texture = PreparedEnvironment.UploadTexture(prepared.Pixels);
                         alpha = prepared.Alpha;
+                    }
+                    else if (entry.IsArchived && entry.Extension == ".tga")
+                    {
+                        using ITextureDataSource source = LoadArchivedTga(_owner._catalog, entry, out alpha);
+                        texture = new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
                     }
                     else if (entry.Extension is ".png" or ".jpg" or ".jpeg")
                     {
@@ -789,36 +845,20 @@ namespace Pal3.ResourceBrowser
                 GUI.DrawTexture(rect, _presented, ScaleMode.StretchToFill, false);
         }
 
-        private GameObject[] GetPreviewRoots()
+        private void GetPreviewRoots(List<GameObject> roots)
         {
+            roots.Clear();
             if (_scene.IsValid() && _scene.isLoaded)
             {
-                return _scene.GetRootGameObjects();
+                if (roots.Capacity < _scene.rootCount)
+                    roots.Capacity = _scene.rootCount;
+                _scene.GetRootGameObjects(roots);
+                return;
             }
-
-            if (Root != null && _camera != null && _camera.gameObject != Root)
-            {
-                return new[]
-                {
-                    Root,
-                    _camera.gameObject,
-                };
-            }
-
             if (Root != null)
-            {
-                return new[]
-                {
-                    Root,
-                };
-            }
-
-            return _camera != null
-                ? new[]
-                {
-                    _camera.gameObject,
-                }
-                : Array.Empty<GameObject>();
+                roots.Add(Root);
+            if (_camera != null && _camera.gameObject != Root)
+                roots.Add(_camera.gameObject);
         }
 
         private static int RestoreLateLayer(Transform transform, Dictionary<Transform, int> previousLayers, int fallbackLayer)
@@ -841,9 +881,13 @@ namespace Pal3.ResourceBrowser
 
         internal void HideFromRuntimeCameras()
         {
-            foreach (GameObject root in GetPreviewRoots())
+            using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
+            using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
+            GetPreviewRoots(roots);
+            foreach (GameObject root in roots)
             {
-                foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                root.GetComponentsInChildren(true, renderers);
+                foreach (Renderer renderer in renderers)
                 {
                     renderer.forceRenderingOff = true;
                 }
@@ -864,13 +908,19 @@ namespace Pal3.ResourceBrowser
             int previousRootLayer = Root.layer;
             bool previousToonKeyEnabled = _toonKey != null && _toonKey.enabled;
             int previousToonKeyMask = _toonKey != null ? _toonKey.cullingMask : 0;
-            var previousLayers = new Dictionary<Transform, int>();
+            // Each nested render must own its buffers until the final layer restoration.
+            using var layersLease = Pool.DictionaryPool<Transform, int>.Get(out var previousLayers);
+            using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
+            using var transformsLease = Pool.ListPool<Transform>.Get(out var transforms);
+            using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
 
             void SyncLateIsolation()
             {
-                foreach (GameObject root in GetPreviewRoots())
+                GetPreviewRoots(roots);
+                foreach (GameObject root in roots)
                 {
-                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    root.GetComponentsInChildren(true, transforms);
+                    foreach (Transform child in transforms)
                     {
                         if (!previousLayers.ContainsKey(child) && child.gameObject.layer != PreviewLayer)
                         {
@@ -880,7 +930,8 @@ namespace Pal3.ResourceBrowser
                         child.gameObject.layer = PreviewLayer;
                     }
 
-                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    root.GetComponentsInChildren(true, renderers);
+                    foreach (Renderer renderer in renderers)
                     {
                         renderer.forceRenderingOff = false;
                     }
@@ -894,15 +945,18 @@ namespace Pal3.ResourceBrowser
                     _camera.backgroundColor = background.Value;
                 }
 
-                foreach (GameObject root in GetPreviewRoots())
+                GetPreviewRoots(roots);
+                foreach (GameObject root in roots)
                 {
-                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    root.GetComponentsInChildren(true, transforms);
+                    foreach (Transform child in transforms)
                     {
                         previousLayers[child] = child.gameObject.layer;
                         child.gameObject.layer = PreviewLayer;
                     }
 
-                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    root.GetComponentsInChildren(true, renderers);
+                    foreach (Renderer renderer in renderers)
                     {
                         renderer.forceRenderingOff = false;
                     }
@@ -935,9 +989,11 @@ namespace Pal3.ResourceBrowser
                     }
                 }
 
-                foreach (GameObject root in GetPreviewRoots())
+                GetPreviewRoots(roots);
+                foreach (GameObject root in roots)
                 {
-                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                    root.GetComponentsInChildren(true, transforms);
+                    foreach (Transform child in transforms)
                     {
                         if (!previousLayers.ContainsKey(child) && child.gameObject.layer == PreviewLayer)
                         {
@@ -945,7 +1001,8 @@ namespace Pal3.ResourceBrowser
                         }
                     }
 
-                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    root.GetComponentsInChildren(true, renderers);
+                    foreach (Renderer renderer in renderers)
                     {
                         if (renderer != null)
                         {
@@ -1055,6 +1112,7 @@ namespace Pal3.ResourceBrowser
             }
 
             _renderers.Clear();
+            ReleaseScenePreloads();
             _samplers.Clear();
             Rendering = null;
             PostComposite = null;
@@ -1074,7 +1132,18 @@ namespace Pal3.ResourceBrowser
             {
                 _camera.enabled = false;
                 _camera.targetTexture = null;
-                Object.DestroyImmediate(_camera.gameObject);
+                if (_cameraHome.IsValid() && _cameraHome.isLoaded)
+                {
+                    if (_camera.TryGetComponent(out Game.Rendering.Toon.ToonCameraLighting lighting))
+                        lighting.Detach();
+                    _camera.gameObject.SetActive(false);
+                    _camera.scene = _cameraHome;
+                    SceneManager.MoveGameObjectToScene(_camera.gameObject, _cameraHome);
+                }
+                else
+                {
+                    Object.DestroyImmediate(_camera.gameObject);
+                }
             }
 
             _materials?.Dispose();

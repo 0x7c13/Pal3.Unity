@@ -405,7 +405,9 @@ namespace Pal3.Core.DataReader.Gdb
 
             for (int i = 0; i < 5; i++)
             {
-                if (mainActorCanUse[i] == 1)
+                // The original menus accept any nonzero user flag. PAL3 item
+                // 83006 (Zhenwu boots) uses 2 for Jingtian and 0 for everyone else.
+                if (mainActorCanUse[i] != 0)
                 {
                     playerActorIds.Add((PlayerActorId)i);
                 }

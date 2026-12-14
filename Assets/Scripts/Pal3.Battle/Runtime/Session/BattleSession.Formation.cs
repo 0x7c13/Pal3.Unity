@@ -143,7 +143,7 @@ namespace Pal3.Battle
         private BattleFormationActor FormationActor(Actor actor)
         {
             int index = NativeActorIndex(actor);
-            int weapon = actor.Definition.Equipment.FirstOrDefault(item => item.Slot == 0)?.WeaponType ?? 0;
+            int weapon = actor.Definition.EquippedWeapon?.WeaponType ?? 0;
             return new BattleFormationActor(index, actor.Initial.ActorId, actor.Slot, weapon,
                 alive: actor.Alive, hp: actor.Hp, maxHp: actor.Attributes[0], states: actor.States.Keys,
                 taskCount: StageTaskCount(actor),

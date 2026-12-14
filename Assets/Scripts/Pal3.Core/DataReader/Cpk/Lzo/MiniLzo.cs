@@ -63,7 +63,9 @@ namespace Pal3.Core.DataReader.Cpk.Lzo
         // bytes in a fixed-size file. Keep ordinary CPK decompression strict.
         public static int DecompressPrefix(Span<byte> src, byte[] dst) => DecompressInternal(src, dst, true);
 
-        private static unsafe int DecompressInternal(Span<byte> src, byte[] dst, bool allowTrailingBytes)
+        internal static void DecompressInto(Span<byte> src, Span<byte> dst) => DecompressInternal(src, dst, false);
+
+        private static unsafe int DecompressInternal(Span<byte> src, Span<byte> dst, bool allowTrailingBytes)
         {
             if (src.Length < 3)
                 throw new OverflowException("Input Overrun");

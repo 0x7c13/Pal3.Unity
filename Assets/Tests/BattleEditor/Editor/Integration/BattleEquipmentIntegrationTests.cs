@@ -125,7 +125,7 @@ namespace Pal3.BattleEditor.Tests
                     }
                 }
             }
-            Assert.That(canonicalPairs, Is.EqualTo(BattleData.Variant == "PAL3" ? 438 : 442));
+            Assert.That(canonicalPairs, Is.EqualTo(BattleData.Variant == "PAL3" ? 439 : 442));
         }
 
         [TestCase(1)]

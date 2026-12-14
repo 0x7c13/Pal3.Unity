@@ -5,9 +5,13 @@
 
 namespace Pal3.Game.Rendering.Renderer
 {
+    using System;
     using System.Collections.Generic;
     using Core.DataReader.Pol;
+    using Core.Primitives;
+    using Engine.Extensions;
     using UnityEngine;
+    using Color32 = UnityEngine.Color32;
 
     /// <summary>Geometry sharing one material and one local spatial cell within a POL instance.</summary>
     internal sealed class PolMeshBatch
@@ -37,25 +41,29 @@ namespace Pal3.Game.Rendering.Renderer
 #endif
         }
 
-        internal void Add(PolMeshIndexMap map, Vector3[] positions, Vector3[] normals,
-            Vector2[] mainUvs, Vector2[] lightmapUvs, Color32[] colors = null, bool geometricNormals = false)
+        // Convert only the referenced vertices, directly into the batch. No temporary
+        // arrays are retained by Mesh.SetVertices / SetUVs after the synchronous upload.
+        internal void Add(PolMeshIndexMap map, ReadOnlySpan<GameBoxVector3> positions, ReadOnlySpan<GameBoxVector3> normals,
+            ReadOnlySpan<GameBoxVector2> mainUvs, ReadOnlySpan<GameBoxVector2> lightmapUvs,
+            ReadOnlySpan<Core.Primitives.Color32> colors, bool geometricNormals)
         {
             int offset = Positions.Count;
-            Vector3[] generatedNormals = geometricNormals ? CaptureGroupNormals(map, positions) : null;
-            int local = 0;
+            int normalStart = Normals.Count;
             foreach (int source in map.SourceIndices)
             {
-                Positions.Add(positions[source]);
-                if (generatedNormals != null)
-                    Normals.Add(generatedNormals[local]);
-                else if (normals != null)
-                    Normals.Add(normals[source]);
-                local++;
-                if (colors != null)
-                    Colors.Add(colors[source]);
-                MainUvs.Add(mainUvs[source]);
-                LightmapUvs.Add(lightmapUvs[source]);
+                Positions.Add(positions[source].ToUnityPosition());
+                if (geometricNormals)
+                    Normals.Add(Vector3.zero);
+                else if (!normals.IsEmpty)
+                    Normals.Add(normals[source].ToUnityNormal());
+                if (!colors.IsEmpty)
+                    Colors.Add(colors[source].ToUnityColor32());
+                MainUvs.Add(mainUvs[source].ToUnityVector2());
+                LightmapUvs.Add(lightmapUvs[source].ToUnityVector2());
             }
+            if (geometricNormals)
+                CaptureGroupNormals(map.Triangles, offset, normalStart);
+
             // GameBox and Unity have opposite winding. Preserve triangle order within each group.
             for (int i = map.Triangles.Length - 1; i >= 0; i--)
                 Triangles.Add(offset + map.Triangles[i]);
@@ -63,30 +71,28 @@ namespace Pal3.Game.Rendering.Renderer
 
         // Reconstruct only within the selected material group. Original exports
         // can smooth a level floor into an adjoining painted vertical backdrop.
-        internal static Vector3[] CaptureGroupNormals(PolMeshIndexMap map, Vector3[] positions)
+        private void CaptureGroupNormals(ReadOnlySpan<int> triangles, int offset, int normalStart)
         {
-            var normals = new Vector3[map.SourceIndices.Length];
-            for (int index = 0; index < map.Triangles.Length; index += 3)
+            for (int index = 0; index < triangles.Length; index += 3)
             {
-                int a = map.Triangles[index + 2];
-                int b = map.Triangles[index + 1];
-                int c = map.Triangles[index];
-                Vector3 face = Vector3.Cross(positions[map.SourceIndices[b]] - positions[map.SourceIndices[a]],
-                    positions[map.SourceIndices[c]] - positions[map.SourceIndices[a]]);
-                normals[a] += face;
-                normals[b] += face;
-                normals[c] += face;
+                int a = triangles[index + 2];
+                int b = triangles[index + 1];
+                int c = triangles[index];
+                Vector3 origin = Positions[offset + a];
+                Vector3 face = Vector3.Cross(Positions[offset + b] - origin, Positions[offset + c] - origin);
+                Normals[normalStart + a] += face;
+                Normals[normalStart + b] += face;
+                Normals[normalStart + c] += face;
             }
-            for (int index = 0; index < normals.Length; index++)
-                normals[index] = normals[index].normalized;
-            return normals;
+            for (int index = normalStart; index < Normals.Count; index++)
+                Normals[index] = Normals[index].normalized;
         }
 
-        internal static bool TryGetCell(PolMeshIndexMap map, Vector3[] positions, out Vector3Int cell)
+        internal static bool TryGetCell(PolMeshIndexMap map, ReadOnlySpan<GameBoxVector3> positions, out Vector3Int cell)
         {
-            var bounds = new Bounds(positions[map.SourceIndices[0]], Vector3.zero);
+            var bounds = new Bounds(positions[map.SourceIndices[0]].ToUnityPosition(), Vector3.zero);
             foreach (int source in map.SourceIndices)
-                bounds.Encapsulate(positions[source]);
+                bounds.Encapsulate(positions[source].ToUnityPosition());
             cell = Vector3Int.FloorToInt(bounds.center / CellSize);
             // Large sections stay separate so batching cannot turn a whole scene into one bound.
             return bounds.size.x <= CellSize && bounds.size.y <= CellSize && bounds.size.z <= CellSize;

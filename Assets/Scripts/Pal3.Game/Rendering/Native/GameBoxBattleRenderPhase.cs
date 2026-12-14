@@ -9,6 +9,7 @@ namespace Pal3.Game.Rendering.Native
     using System.Linq;
     using Engine.Extensions;
     using UnityEngine;
+    using UnityEngine.Pool;
 
     // A native post-shadow scene graph must execute in URP's transparent pass,
     // including its opaque draws. Copies retain the original blend/depth state.
@@ -26,11 +27,12 @@ namespace Pal3.Game.Rendering.Native
             {
                 if (Renderer != null)
                 {
-                    Material[] current = Renderer.sharedMaterials;
-                    for (int i = 0; i < current.Length && i < Copies.Length; i++)
+                    using var lease = ListPool<Material>.Get(out var current);
+                    Renderer.GetSharedMaterials(current);
+                    for (int i = 0; i < current.Count && i < Copies.Length; i++)
                         if (current[i] == Copies[i])
                             current[i] = Sources[i];
-                    Renderer.sharedMaterials = current;
+                    Renderer.SetSharedMaterials(current);
                 }
                 foreach (Material copy in Copies)
                     if (copy != null)
@@ -47,39 +49,56 @@ namespace Pal3.Game.Rendering.Native
             var phase = root.GetComponent<GameBoxBattleRenderPhase>();
             if (phase == null && order > 0)
                 phase = root.AddComponent<GameBoxBattleRenderPhase>();
+            using var lease = ListPool<Renderer>.Get(out var renderers);
+            root.GetComponentsInChildren(true, renderers);
             if (phase != null)
-                phase.ApplyOrder(order);
+                phase.ApplyOrder(order, renderers);
             else
-                foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                foreach (Renderer renderer in renderers)
                     renderer.sortingOrder = order;
+            }
         }
 
-        private void ApplyOrder(int order)
+        private void ApplyOrder(int order, List<Renderer> renderers)
         {
-            foreach (Renderer renderer in _bindings.Keys.Where(renderer => renderer == null || !renderer.transform.IsChildOf(transform)).ToArray())
+            if (order <= 0)
+            {
+                Release();
+                foreach (Renderer renderer in renderers)
+                    renderer.sortingOrder = order;
+                return;
+            }
+
+            using var staleLease = ListPool<Renderer>.Get(out var stale);
+            foreach (Renderer renderer in _bindings.Keys)
+            {
+                if (renderer == null || !renderer.transform.IsChildOf(transform))
+                    stale.Add(renderer);
+            }
+            foreach (Renderer renderer in stale)
             {
                 _bindings[renderer].Release();
                 _bindings.Remove(renderer);
             }
-            if (order <= 0)
-            {
-                Release();
-                foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
-                    renderer.sortingOrder = order;
-                return;
-            }
-            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+
+            using var materialLease = ListPool<Material>.Get(out var current);
+            foreach (Renderer renderer in renderers)
             {
                 renderer.sortingOrder = order;
-                Material[] current = renderer.sharedMaterials;
-                if (!_bindings.TryGetValue(renderer, out Binding binding) || binding.Copies.Length != current.Length)
+                renderer.GetSharedMaterials(current);
+                if (!_bindings.TryGetValue(renderer, out Binding binding) || binding.Copies.Length != current.Count)
                 {
-                    binding?.Release();
-                    current = renderer.sharedMaterials;
-                    binding = new Binding { Renderer = renderer, Sources = new Material[current.Length], Copies = new Material[current.Length] };
+                    if (binding != null)
+                    {
+                        binding.Release();
+                        renderer.GetSharedMaterials(current);
+                    }
+                    binding = new Binding { Renderer = renderer, Sources = new Material[current.Count], Copies = new Material[current.Count] };
                     _bindings[renderer] = binding;
                 }
-                for (int i = 0; i < current.Length; i++)
+                bool changed = false;
+                for (int i = 0; i < current.Count; i++)
                 {
                     Material source = current[i] == binding.Copies[i] ? binding.Sources[i] : current[i];
                     if (!ReferenceEquals(source, binding.Sources[i]) || binding.Copies[i] == null && source != null)
@@ -100,9 +119,11 @@ namespace Pal3.Game.Rendering.Native
                         copy.CopyPropertiesFromMaterial(source);
                         copy.renderQueue = source.renderQueue <= 2500 ? 3002 : 3003;
                     }
+                    changed |= !ReferenceEquals(current[i], binding.Copies[i]);
                     current[i] = binding.Copies[i];
                 }
-                renderer.sharedMaterials = current;
+                if (changed)
+                    renderer.SetSharedMaterials(current);
             }
         }
 

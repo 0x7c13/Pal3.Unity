@@ -33,6 +33,25 @@ namespace Pal3.Game.Tests
         }
 
         [Test, Category("LocalGameData")]
+        public void ReusingCameraDefinitionsKeepsPlaybackLocalToEachBattle()
+        {
+            using var data = BattleData.OpenRuntime(DataRoot(), 936);
+            var first = new BattleCameraDirector(data, default, _ => default, null);
+            Assert.That(first.StartList(0), Is.True);
+            first.Advance(0.02, 0.02);
+            var second = new BattleCameraDirector(data, default, _ => default, null);
+            Assert.That(second.Controller.IsRunning, Is.False);
+            Assert.That(second.Controller.ScaledTime, Is.Zero);
+            Assert.That(second.StartList(0), Is.True);
+            first.StopList();
+            Assert.That(second.Controller.IsRunning, Is.True);
+            second.Advance(0.02, 0.02);
+            Assert.That(second.Controller.Pose, Is.EqualTo(first.Controller.Pose));
+            data.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => new BattleCameraDirector(data, default, _ => default, null));
+        }
+
+        [Test, Category("LocalGameData")]
         public void PreparedDataTransfersOnceAndOutlivesItsStartupOwner()
         {
             string root = DataRoot();

@@ -19,6 +19,7 @@ namespace Pal3.Game.Tests
     using Settings;
     using State;
     using UnityEngine;
+    using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
@@ -75,6 +76,73 @@ namespace Pal3.Game.Tests
             Assert.That(states.IsDebugging, Is.True);
         }
 
+#if UNITY_EDITOR
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleTouchLayoutSurvivesFieldJoystickAndReturnsAfterGamepadRemoval()
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            var manager = Get<BattleManager>();
+            var input = Get<InputManager>();
+            var previousDevice = input.GetLastActiveInputDevice();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            bool previousAuto = settings.IsAutomaticCombatEnabled;
+            var screen = InputSystem.AddDevice<Touchscreen>();
+            var pad = InputSystem.AddDevice<Gamepad>();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemyId = PrepareRuntimeBattleField(states);
+                input.RecordActiveDevice(screen);
+                var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+                Canvas.ForceUpdateCanvases();
+                var pointer = new PointerEventData(EventSystem.current)
+                {
+                    pointerId = 5,
+                    position = new Vector2(Screen.width * .25f, Screen.height * .5f),
+                };
+                view.Joystick.OnPointerDown(pointer);
+                pointer.position += Vector2.right * 90;
+                view.Joystick.OnDrag(pointer);
+                InputSystem.Update();
+                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(view.Joystick.control.device));
+
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                bool onEntry = (bool)Field(overlay, "_touchInput");
+                Call(overlay, "LateUpdate");
+                using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
+                Vector2 size = new(Screen.width, Screen.height);
+                gui.Paint(size);
+                bool afterPaint = (bool)Field(overlay, "_touchInput");
+                input.RecordActiveDevice(pad);
+                gui.Paint(size);
+                Assert.That((bool)Field(overlay, "_touchInput"), Is.False);
+                InputSystem.RemoveDevice(pad);
+                Assert.That(input.GetLastActiveInputDevice(), Is.Null);
+                gui.Paint(size);
+                bool afterRemoval = (bool)Field(overlay, "_touchInput");
+                Assert.That((onEntry, afterPaint, afterRemoval), Is.EqualTo((true, true, true)),
+                    "Touch sizing must apply on entry, on repaint and after losing the active gamepad.");
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                if (pad.added)
+                    InputSystem.RemoveDevice(pad);
+                InputSystem.RemoveDevice(screen);
+                input.RecordActiveDevice(previousDevice);
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.IsAutomaticCombatEnabled = previousAuto;
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator RuntimeBattleDebugConsoleCloseSuppressesSameFrameInputAndRecoversNextFrame()
         {
@@ -93,6 +161,7 @@ namespace Pal3.Game.Tests
             AudioListener.pause = true;
             AudioListener.volume = 0f;
             using var devices = new MiniGameDebugDevicesScope();
+            Mouse idleMouse = null;
             try
             {
                 uint enemyId = PrepareRuntimeBattleField(states);
@@ -135,6 +204,10 @@ namespace Pal3.Game.Tests
                     hud.SetInputFocus(true);
 
                 var inputManager = Get<InputManager>();
+                // When a controller disconnects, UI/Point can replay the other mouse's last position.
+                idleMouse = InputSystem.AddDevice<Mouse>();
+                InputSystem.QueueStateEvent(idleMouse, new MouseState { position = new Vector2(230, 140) });
+                InputSystem.Update();
                 inputManager.RecordActiveDevice(devices.Gamepad);
                 var feedback = (GamepadFeedback)Field(Pal3.Instance, "_gamepadFeedback");
                 var other = InputSystem.AddDevice<Gamepad>();
@@ -765,6 +838,8 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                if (idleMouse != null)
+                    InputSystem.RemoveDevice(idleMouse);
                 InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
                 if (debugConsole != null && IsDebugLogWindowVisible(debugConsole))
                     HideDebugLogWindow(debugConsole);
