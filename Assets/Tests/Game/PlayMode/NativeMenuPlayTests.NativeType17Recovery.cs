@@ -20,11 +20,11 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
-        private sealed class Native17RecoveryLoadProbe : IDisposable, ICommandExecutor<ScenePostLoadingNotification>
+        private sealed class ScenePostLoadProbe : IDisposable, ICommandExecutor<ScenePostLoadingNotification>
         {
             internal Action<ScenePostLoadingNotification> Callback;
 
-            internal Native17RecoveryLoadProbe() => CommandExecutorRegistry<ICommand>.Instance.Register(this);
+            internal ScenePostLoadProbe() => CommandExecutorRegistry<ICommand>.Instance.Register(this);
 
             public void Execute(ScenePostLoadingNotification command) => Callback?.Invoke(command);
 
@@ -67,7 +67,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneStateManager>().NativeType17Semantics, Is.Null);
             Assert.That(((StaticOrAnimatedObject)Get<SceneManager>().GetCurrentScene().GetSceneObject(id)).UsesNativeType17, Is.False);
 
-            using var probe = new Native17RecoveryLoadProbe();
+            using var probe = new ScenePostLoadProbe();
             bool failedAfterArchive = false;
             bool? candidateMode = null;
             float observedSubTime = 0;

@@ -122,6 +122,23 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Quaternion.Angle(ActorRenderer(session.Preview, "A").transform.rotation, formation), Is.LessThan(.01f));
         }
 
+        [Test]
+        public void ReusingActorBufferClearsOverridesAndLeavesPublishedSnapshotsAlone()
+        {
+            using BattleEditorSession session = Start(false);
+            session.Battle.SetEffectActorBlend("A", .2f);
+            var published = session.Battle.EffectActor("A");
+            var buffer = new BattleEffectActorSnapshot();
+            Assert.That(session.Battle.CaptureEffectActor("A", buffer), Is.SameAs(buffer));
+            Assert.That(buffer.HasBlend, Is.True);
+            Assert.That(session.Battle.CaptureEffectActor("E0", buffer), Is.SameAs(buffer));
+            Assert.That(buffer.Id, Is.EqualTo("E0"));
+            Assert.That(buffer.HasBlend, Is.False);
+            Assert.That(published.Id, Is.EqualTo("A"));
+            Assert.That(published.Blend, Is.EqualTo(.2f));
+            Assert.That(session.Battle.CaptureEffectActor("missing", buffer), Is.Null);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void ResultBodyClipChangesRetainTheCapturedExternalBlend(bool toon)

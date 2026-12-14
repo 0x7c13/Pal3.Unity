@@ -196,6 +196,7 @@ namespace Pal3.Game.Scene
             finally
             {
                 IsLoadingScene = previousLoading;
+                _resourceProvider.FinishSceneUploads(completed);
                 if (!completed || _currentGameScene.GetSceneInfo().SceneType != SceneType.InDoor)
                     _resourceProvider.RoomCache.Clear();
                 SceneLoadFinished?.Invoke(completed);

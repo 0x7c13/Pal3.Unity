@@ -7,6 +7,7 @@ namespace Pal3.Game.Settings
 {
     using System;
     using System.Collections.Generic;
+    using Engine.Display;
     using Rendering;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -25,6 +26,7 @@ namespace Pal3.Game.Settings
         private UniversalRenderPipeline _pipeline;
         private UpscalingQuality _appliedQuality;
         private bool _dirty = true;
+        private readonly AdaptiveResolution _adaptive = new();
         private bool _disposed;
         private string _lastStatus;
         private (UpscalingMethod Method, bool Fallback, int Width, int Height, int OutputWidth, int OutputHeight) _statusKey;
@@ -86,7 +88,11 @@ namespace Pal3.Game.Settings
             return !IsReady ? "等待图形初始化" : _unavailable.TryGetValue(method, out string reason) ? reason : string.Empty;
         }
 
-        public void Invalidate() => _dirty = true;
+        public void Invalidate()
+        {
+            _adaptive.Reset();
+            _dirty = true;
+        }
 
         internal void OnDisplayResized()
         {
@@ -108,6 +114,15 @@ namespace Pal3.Game.Settings
                     entry.Key.GetUniversalAdditionalCameraData().resetHistory = true;
         }
 
+        // Only the frame loop samples load. Menu refreshes can call Update again in the same frame.
+        internal void SampleFrame(IDisplaySettings display)
+        {
+            if (_settings.UpscalingQuality == UpscalingQuality.Adaptive &&
+                display.Capabilities.Platform == DisplayPlatformKind.Android &&
+                UpscalingPolicy.SupportsAdaptive(EffectiveMethod))
+                _dirty |= _adaptive.Sample(Time.unscaledDeltaTime, display);
+        }
+
         public void Update()
         {
             if (_disposed)
@@ -125,14 +140,19 @@ namespace Pal3.Game.Settings
             {
                 UpscalingMethod method = SelectMethod(pipelineChanged);
                 UpscalingQuality quality = _settings.UpscalingQuality;
+                if (quality == UpscalingQuality.Adaptive)
+                    quality = UpscalingPolicy.SupportsAdaptive(method) ? _adaptive.Quality : UpscalingQuality.Quality;
                 float scale = UpscalingPolicy.Scale(method, quality, _settings.ResolutionScale);
                 bool presetChanged = _appliedQuality != quality && UpscalingPolicy.HasNativePresets(method);
                 if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
                     _inputWidth = _inputHeight = 0;
-                    // A hidden camera may not render again for minutes. Do not keep
-                    // its old context alive across a render scale or preset change.
-                    ReleaseSpatialContexts();
+                    // On iOS, expiring and recreating a spatial scaler repeatedly leaves
+                    // native allocations behind. Reuse the two camera contexts while idle.
+                    // URP validates dimensions and options on the next acquire.
+                    UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+                    if (pipelineChanged || Application.platform != RuntimePlatform.IPhonePlayer)
+                        TrimSpatialContexts();
                     if (method == UpscalingMethod.MetalFXSpatial)
                         UpscalingMetricsFeature.ContextObserved += ObserveSpatialContext;
                     EffectiveMethod = method;
@@ -189,12 +209,6 @@ namespace Pal3.Game.Settings
                 _worldSpatial = context;
             else if (camera == _battleCamera)
                 _battleSpatial = context;
-        }
-
-        private void ReleaseSpatialContexts()
-        {
-            UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
-            TrimSpatialContexts();
         }
 
         // Let URP expire idle contexts. Active cameras will be observed again on render.
@@ -369,7 +383,8 @@ namespace Pal3.Game.Settings
                 _scenes.SceneLoadFinished -= OnSceneReload;
             RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
             UpscalingMetricsFeature.FrameObserved -= ReportFrame;
-            ReleaseSpatialContexts();
+            UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+            TrimSpatialContexts();
             foreach (var entry in _cameras)
                 if (entry.Key != null)
                     RestoreCamera(entry.Key, entry.Value);

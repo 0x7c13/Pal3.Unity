@@ -151,7 +151,7 @@ namespace Pal3.BattleEditor
                     ResultWeaponVisibility(state.Id, body.Binding) : _resultBattle.WeaponVisibility(state.Id);
                 actor.Renderer.SetWeaponVisibility(actor.Visible && weapons.Left, actor.Visible && weapons.Right);
                 float blend = state.Movement?.Blend ?? (state.States.Any(status => status.State == BattleState.Invisible) ? .44f : 1f);
-                BattleEffectActorSnapshot effect = _resultBattle.EffectActor(state.Id);
+                BattleEffectActorSnapshot effect = _resultBattle.CaptureEffectActor(state.Id, _effectActor);
                 if (effect?.HasBlend == true)
                     blend = effect.Blend;
                 actor.Renderer.SetOpacity(blend);

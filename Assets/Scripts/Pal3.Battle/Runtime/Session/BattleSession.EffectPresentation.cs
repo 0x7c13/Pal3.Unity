@@ -134,27 +134,29 @@ namespace Pal3.Battle
 
         public bool IsActorExternallyControlled(string actor) => _externalEffectActors.TryGetValue(actor, out ExternalEffectActor state) && state.Controlled;
 
-        public BattleEffectActorSnapshot EffectActor(string actorId)
+        public BattleEffectActorSnapshot EffectActor(string actorId) => CaptureEffectActor(actorId, null);
+
+        /// <summary>Write the complete current state into caller-owned storage for synchronous rendering.</summary>
+        public BattleEffectActorSnapshot CaptureEffectActor(string actorId, BattleEffectActorSnapshot destination)
         {
             if (!_byId.TryGetValue(actorId ?? "", out Actor actor))
                 return null;
             _externalEffectActors.TryGetValue(actorId, out ExternalEffectActor state);
             BattleBodyAnimationBinding body = GetBodyBinding(actor);
-            return new BattleEffectActorSnapshot
-            {
-                Id = actorId,
-                Position = actor.Position,
-                FacingDegrees = actor.FacingDegrees,
-                Blend = state?.Blend ?? actor.Movement?.Blend ?? (actor.States.ContainsKey(BattleState.Invisible) ? 0.44f : 1),
-                HasBlend = state?.Blend.HasValue == true,
-                Controlled = state?.Controlled == true,
-                Clip = state?.Controlled == true ? body.CurrentAnimation?.Clip : null,
-                AnimationTick = body.LocalTick,
-                ActionOver = body.LastPoppedMarker == BattlePhysicalMarkerKind.Over,
-                LongBlade = state?.LongBlade == true,
-                LeftWeapon = state?.LeftWeapon ?? 0,
-                RightWeapon = state?.RightWeapon ?? 0
-            };
+            destination ??= new BattleEffectActorSnapshot();
+            destination.Id = actorId;
+            destination.Position = actor.Position;
+            destination.FacingDegrees = actor.FacingDegrees;
+            destination.Blend = state?.Blend ?? actor.Movement?.Blend ?? (actor.States.ContainsKey(BattleState.Invisible) ? 0.44f : 1);
+            destination.HasBlend = state?.Blend.HasValue == true;
+            destination.Controlled = state?.Controlled == true;
+            destination.Clip = state?.Controlled == true ? body.CurrentAnimation?.Clip : null;
+            destination.AnimationTick = body.LocalTick;
+            destination.ActionOver = body.LastPoppedMarker == BattlePhysicalMarkerKind.Over;
+            destination.LongBlade = state?.LongBlade == true;
+            destination.LeftWeapon = state?.LeftWeapon ?? 0;
+            destination.RightWeapon = state?.RightWeapon ?? 0;
+            return destination;
         }
 
         private ExternalEffectActor ExternalActor(string actorId)

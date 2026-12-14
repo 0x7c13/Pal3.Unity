@@ -17,7 +17,7 @@ namespace Pal3.Game.Settings
 
     public enum UpscalingQuality
     {
-        Custom = 0, Quality = 1, Balanced = 2, Performance = 3,
+        Custom = 0, Quality = 1, Balanced = 2, Performance = 3, Adaptive = 4,
     }
 
     public enum InputPromptStyle
@@ -57,6 +57,9 @@ namespace Pal3.Game.Settings
             _ => "普通缩放",
         };
 
+        internal static bool SupportsAdaptive(UpscalingMethod method) =>
+            method is UpscalingMethod.Basic or UpscalingMethod.FSR1;
+
         internal static bool HasNativePresets(UpscalingMethod method) => method is
             UpscalingMethod.DLSS or UpscalingMethod.FSR2 or UpscalingMethod.FSR3 or UpscalingMethod.FSR4;
 
@@ -69,7 +72,7 @@ namespace Pal3.Game.Settings
         public static float Scale(UpscalingMethod method, UpscalingQuality quality, float custom) => method == UpscalingMethod.Native
             ? 1f : quality switch
             {
-                UpscalingQuality.Quality => 2f / 3f,
+                UpscalingQuality.Quality or UpscalingQuality.Adaptive => 2f / 3f,
                 UpscalingQuality.Balanced => 1f / 1.7f,
                 UpscalingQuality.Performance => .5f,
                 _ => CustomScale(custom),
