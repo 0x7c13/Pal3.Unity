@@ -24,12 +24,26 @@ namespace Pal3.BattleEditor
         private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds> StateNameBoundsCache = new();
         private readonly List<BattleHudLayout.SelectedStatusIcon> _selectedEnemyStatusIcons = new(19);
 
+        private static readonly GUIContent RepeatTooltip = new("", "重复上次行动 (R)");
+        private readonly List<BattleHudCanvas.VitalLabel> _vitalLabels = new();
+        private int _vitalIndex;
+        private readonly Dictionary<string, string> _inspectControls = new(StringComparer.Ordinal);
+
+        private string InspectControl(string actor)
+        {
+            if (!_inspectControls.TryGetValue(actor, out string control))
+                _inspectControls.Add(actor, control = "inspect:" + actor);
+            return control;
+        }
+
         private void DrawStateCards(IReadOnlyList<BattleActorSnapshot> actors)
         {
-            int partyCount = actors.Count(actor => actor.Side == BattleSide.Ally);
+            _vitalIndex = 0;
+            int partyCount = _battle.HudAllyCount;
             int index = 0;
-            foreach (BattleActorSnapshot actor in actors)
+            for (int i = 0; i < actors.Count; i++)
             {
+                BattleActorSnapshot actor = actors[i];
                 if (actor.Side != BattleSide.Ally)
                     continue;
 
@@ -49,15 +63,17 @@ namespace Pal3.BattleEditor
                     DrawStateCard(actor, card.position, sword, 1f);
                 }
 
-                GUI.Label(card, new GUIContent("", $"{ActorName(actor)} · {actor.Slot} · {actor.Pose}\n精 {actor.Hp}/{actor.MaxHp} · 气 {actor.Sp}/{actor.MaxSp} · 神 {actor.Mp}/{actor.MaxMp}\n状态：" + string.Join("、", actor.States.Select(state => state.State.ToString()))));
-                RegisterControl("inspect:" + actor.Id, card);
+                GUI.Label(card, Event.current.type == EventType.Repaint && card.Contains(Event.current.mousePosition)
+                    ? new GUIContent("", $"{ActorName(actor)} · {actor.Slot} · {actor.Pose}\n精 {actor.Hp}/{actor.MaxHp} · 气 {actor.Sp}/{actor.MaxSp} · 神 {actor.Mp}/{actor.MaxMp}\n状态：" + string.Join("、", actor.States.Select(state => state.State.ToString())))
+                    : GUIContent.none);
+                RegisterControl(InspectControl(actor.Id), card);
                 if (_presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id)
                 {
                     float faceX = _layout.IsPal3A ? 33 : sword ? 43 : 33;
                     Rect portrait = new(card.x + faceX * scale, card.y + 14 * scale,
                         64 * scale, (_layout.IsPal3A ? 93 : 82) * scale);
                     RegisterControl("repeat", portrait);
-                    GUI.Label(portrait, new GUIContent("", "重复上次行动 (R)"), GUIStyle.none);
+                    GUI.Label(portrait, RepeatTooltip, GUIStyle.none);
                 }
                 index++;
             }
@@ -115,8 +131,10 @@ namespace Pal3.BattleEditor
                 GUI.color *= new Color(luminance, luminance, luminance, 1);
                 Sprite(spritePath, icon, scale);
                 GUI.color = previous;
-                GUI.Label(BattleHudCanvas.ScaleRect(icon, scale),
-                    new GUIContent("", state.State + (state.Permanent ? "" : $" · {state.RemainingRounds}回合")));
+                Rect bounds = BattleHudCanvas.ScaleRect(icon, scale);
+                GUI.Label(bounds, Event.current.type == EventType.Repaint && bounds.Contains(Event.current.mousePosition)
+                    ? new GUIContent("", state.State + (state.Permanent ? "" : $" · {state.RemainingRounds}回合"))
+                    : GUIContent.none);
             }
         }
 
@@ -130,7 +148,7 @@ namespace Pal3.BattleEditor
 
             bool isPal3A = _layout.IsPal3A;
             StateNameGlyphBounds glyph = StateNameBoundsCache.GetValue(texture,
-                key => ComputeStateNameGlyphBounds(key, isPal3A));
+                isPal3A ? Pal3ANameBounds : Pal3NameBounds);
             Rect cavity = isPal3A
                 ? Pal3AStateNameCavity
                 : sword ? Pal3SwordStateNameCavity : Pal3StateNameCavity;
@@ -152,6 +170,12 @@ namespace Pal3.BattleEditor
                 glyph.Height / (float)texture.height);
             GUI.DrawTextureWithTexCoords(BattleHudCanvas.ScaleRect(drawRect, scale), texture, uv, true);
         }
+
+        private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds>.CreateValueCallback Pal3NameBounds =
+            texture => ComputeStateNameGlyphBounds(texture, false);
+
+        private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds>.CreateValueCallback Pal3ANameBounds =
+            texture => ComputeStateNameGlyphBounds(texture, true);
 
         private static StateNameGlyphBounds ComputeStateNameGlyphBounds(Texture2D texture, bool isPal3A)
         {
@@ -213,8 +237,12 @@ namespace Pal3.BattleEditor
             Sprite("state/ProgBar", track, scale);
             float fraction = display?.Fraction ?? (maximum > 0 ? Mathf.Clamp01(value / (float)maximum) : 0);
             if (fraction > 0)
-                Sprite("state/ProgBar_" + name, BattleHudCanvas.ProgressFill(track, fraction, false), scale);
-            BattleHudCanvas.DrawVitalNumber(track, display?.Value ?? value, name, scale);
+                Sprite(name == "HP" ? "state/ProgBar_HP" : name == "MP" ? "state/ProgBar_MP" : "state/ProgBar_GP", BattleHudCanvas.ProgressFill(track, fraction, false), scale);
+            int number = display?.Value ?? value;
+            int slot = _vitalIndex++;
+            if (slot == _vitalLabels.Count)
+                _vitalLabels.Add(new BattleHudCanvas.VitalLabel());
+            BattleHudCanvas.DrawVitalNumber(track, number, name, scale, _vitalLabels[slot]);
         }
 
         private void DrawSequence(IReadOnlyList<BattleActorSnapshot> actors)
@@ -268,8 +296,10 @@ namespace Pal3.BattleEditor
             else
                 GUI.Label(new Rect(point.x + 8, point.y + 9, 48, 28), ActorName(actor), Small);
             GUI.color = previous;
-            GUI.Label(rect, new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}"));
-            RegisterControl("inspect:" + actor.Id, rect);
+            GUI.Label(rect, Event.current.type == EventType.Repaint && rect.Contains(Event.current.mousePosition)
+                ? new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}")
+                : GUIContent.none);
+            RegisterControl(InspectControl(actor.Id), rect);
         }
 
         private static bool ContainsActorId(IReadOnlyList<string> actorIds, string actorId)

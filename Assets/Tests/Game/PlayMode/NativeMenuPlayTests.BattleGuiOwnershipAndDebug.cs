@@ -441,6 +441,129 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator RuntimeBattleReusesMetalCameraWithoutKeepingThePreviewSceneActive()
+        {
+            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal)
+                Assert.Ignore("Metal camera lifetime is specific to the Metal backend.");
+
+            yield return BootAndEnter();
+            using var roomCache = new RoomCacheScope();
+            var manager = Get<BattleManager>();
+            var states = Get<GameStateManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var original = manager.Progress.Capture();
+            var settings = Get<GameSettings>();
+            var rendering = Get<RenderingSettingsManager>();
+            var upscaling = rendering.Upscaling;
+            var previousMethod = settings.Upscaling;
+            var previousQuality = settings.UpscalingQuality;
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var worldCamera = UnityEngine.Camera.main;
+            var previousTarget = worldCamera.targetTexture;
+            var target = new RenderTexture(800, 600, 24);
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemy = PrepareRuntimeBattleField(states);
+                worldCamera.targetTexture = target;
+                settings.UpscalingQuality = UpscalingQuality.Quality;
+                settings.Upscaling = UpscalingMethod.MetalFXSpatial;
+                yield return null;
+                yield return null;
+                Assert.That(upscaling.IsReady, Is.True);
+                bool spatial = string.IsNullOrEmpty(upscaling.UnavailableReason(UpscalingMethod.MetalFXSpatial));
+                if (spatial)
+                {
+                    Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.MetalFXSpatial));
+                    worldCamera.Render();
+                }
+                UnityEngine.Camera previous = null;
+                for (int encounter = 0; encounter < 2; encounter++)
+                {
+                    Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
+                    MuteRuntimeBattleAudio(manager);
+                    var preview = (BattlePreview)Field(manager, "_view");
+                    var camera = (UnityEngine.Camera)Field(preview.View, "_camera");
+                    var scene = preview.View.Root.scene;
+                    Assert.That(camera.gameObject.scene, Is.EqualTo(scene));
+                    Assert.That(camera.gameObject.activeInHierarchy, Is.True);
+                    if (encounter > 0)
+                        Assert.That(camera, Is.SameAs(previous));
+                    previous = camera;
+                    yield return null;
+                    if (spatial)
+                    {
+                        preview.View.Render(800, 600);
+                        var world = (IUpscalerContext)Field(upscaling, "_worldSpatial");
+                        Assert.That(world, Is.Not.Null);
+                        int lastWorldFrame = world.lastUsedFrame;
+                        yield return null;
+                        Assert.That(world.lastUsedFrame, Is.GreaterThan(lastWorldFrame));
+                    }
+                    Call(coordinator, "CancelActiveBattle", true, true);
+                    states.TryGoToState(GameState.Gameplay);
+                    yield return null;
+                    Assert.That(camera != null, Is.True);
+                    Assert.That(camera.gameObject.activeSelf, Is.False);
+                    Assert.That(camera.enabled, Is.False);
+                    Assert.That(camera.targetTexture, Is.Null);
+                    Assert.That(camera.gameObject.scene, Is.Not.EqualTo(scene));
+                    Assert.That(camera.gameObject.scene.isLoaded, Is.True);
+                    if (spatial)
+                    {
+                        var battle = (IUpscalerContext)Field(upscaling, "_battleSpatial");
+                        Assert.That(battle, Is.Not.Null);
+                        int lastBattleFrame = battle.lastUsedFrame;
+                        yield return null;
+                        Assert.That(battle.lastUsedFrame, Is.GreaterThan(lastBattleFrame));
+
+                        int trimmedFrame = battle.lastUsedFrame;
+                        if (encounter == 0)
+                            Call(Pal3.Instance, "OnLowMemory");
+                        else
+                        {
+                            // Simulate a window-only resize and detect a refresh even within this frame.
+                            var display = Display.main;
+                            typeof(RenderingSettingsManager).GetField("_displaySize", Members).SetValue(rendering,
+                                (display.systemWidth, display.systemHeight, Screen.width + 1, Screen.height));
+                            trimmedFrame = Time.frameCount - 1;
+                            battle.lastUsedFrame = trimmedFrame;
+                            rendering.Update(0f);
+                        }
+                        Assert.That(Field(upscaling, "_worldSpatial"), Is.Null);
+                        Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+                        worldCamera.Render();
+                        Assert.That(Field(upscaling, "_worldSpatial"), Is.Not.Null);
+                        Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+                        yield return null;
+                        Assert.That(battle.lastUsedFrame, Is.EqualTo(trimmedFrame));
+                    }
+                }
+                settings.Upscaling = UpscalingMethod.Basic;
+                yield return null;
+                Assert.That(Field(upscaling, "_worldSpatial"), Is.Null);
+                Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+            }
+            finally
+            {
+                Call(coordinator, "CancelActiveBattle", true, true);
+                manager.ExitBattle();
+                manager.Progress.Restore(original);
+                worldCamera.targetTexture = previousTarget;
+                target.Release();
+                Object.Destroy(target);
+                settings.IsTurnBasedCombatEnabled = combat;
+                settings.IsAutomaticCombatEnabled = automatic;
+                settings.Upscaling = previousMethod;
+                settings.UpscalingQuality = previousQuality;
+                Get<MainMenu>().HideMenu();
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
 #if PAL3 && UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BattleRepeatAfterFormationWaitsForReturningAlly()

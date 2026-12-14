@@ -921,6 +921,7 @@ namespace Pal3.Game
 
         private void OnLowMemory()
         {
+            _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
             _battleManager?.ReleaseScenePreloads();
             _gameResourceProvider?.ReleaseReloadableCaches();
         }

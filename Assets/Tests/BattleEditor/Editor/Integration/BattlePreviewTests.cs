@@ -343,10 +343,11 @@ namespace Pal3.BattleEditor.Tests
             var archives = (IDictionary)_session.Data.Resources.FileSystem.GetType()
                 .GetField("_cpkArchives", BindingFlags.Instance | BindingFlags.NonPublic)
                 .GetValue(_session.Data.Resources.FileSystem);
-            var mounted = new System.Collections.Generic.List<DictionaryEntry>();
-            foreach (DictionaryEntry archive in archives)
-                mounted.Add(archive);
-            archives.Clear(); // Simulate a dependency disappearing after database capture, without editing original files.
+            // Remove only the required archive. Audio workers can still mount music concurrently.
+            const string dependency = "basedata.cpk";
+            object mounted = archives[dependency];
+            Assert.That(mounted, Is.Not.Null);
+            archives.Remove(dependency);
             try
             {
                 for (int attempt = 0; attempt < 3; attempt++)
@@ -359,11 +360,7 @@ namespace Pal3.BattleEditor.Tests
             }
             finally
             {
-                // Audio dependency resolution may lazily remount music while
-                // the missing basedata dependency still fails as expected.
-                archives.Clear();
-                foreach (DictionaryEntry archive in mounted)
-                    archives.Add(archive.Key, archive.Value);
+                archives[dependency] = mounted;
             }
             previous.Sample(.5f);
         }

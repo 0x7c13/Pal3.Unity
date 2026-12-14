@@ -175,7 +175,7 @@ namespace Pal3.BattleEditor
             try
             {
                 _movies = new BattleMoviePlayer(data, preview, audio);
-                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions);
+                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions, data.EffectTextureInput);
                 _overrides = Resources.Load<EffectOverrides>(_resources.OverridesPath);
             }
             catch

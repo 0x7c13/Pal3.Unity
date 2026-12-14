@@ -26,6 +26,12 @@ namespace Pal3.BattleEditor.Tests
             => new(new IReadOnlyList<BattleCameraTask>[] { tasks }, new BattleCameraPose(new BattleMovementPoint(1, 2, 3), .1f, .2f, .3f));
 
         [Test]
+        public void NullTaskListIsRejectedBeforePlayback()
+        {
+            Assert.Throws<ArgumentNullException>(() => Camera(null));
+        }
+
+        [Test]
         public void TaskCompletionAndNextTaskActivationOccupySeparateStageUpdates()
         {
             BattleCameraTask first = Line(0), second = Line(1);

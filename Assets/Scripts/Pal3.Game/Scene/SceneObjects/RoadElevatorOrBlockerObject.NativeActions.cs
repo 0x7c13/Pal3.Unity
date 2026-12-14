@@ -111,7 +111,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (!_nativeStateKnown)
                 return;
-            var states = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneStateManager>().FirstOrDefault();
+            var states = ServiceLocator.GetExisting<SceneStateManager>();
             states?.SetNativeRoadState(SceneInfo, ObjectInfo.Id, InteractionCount, InteractionState,
                 ScriptMovementSpecialState, _nativeCompleted, RuntimeNonBlocking, ObjectInfo.GameBoxPosition);
         }
@@ -273,7 +273,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private (bool Owned, bool Passable) QueryNativeRoadStanding(Vector3 position)
         {
-            var manager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+            var manager = ServiceLocator.GetExisting<SceneManager>();
             GameScene scene = manager?.GetCurrentScene();
             if (scene == null || !ReferenceEquals(scene.GetSceneObject(ObjectInfo.Id), this))
                 return (false, false);
@@ -283,8 +283,7 @@ namespace Pal3.Game.Scene.SceneObjects
             return (owned, passable);
         }
 
-        private MinimapManager Ownership() => ServiceLocator.Instance.GetAllRegisteredServices()
-            .OfType<MinimapManager>().FirstOrDefault();
+        private MinimapManager Ownership() => ServiceLocator.GetExisting<MinimapManager>();
 
         private void EndPoseObservation()
         {

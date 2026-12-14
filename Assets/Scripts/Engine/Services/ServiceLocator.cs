@@ -27,7 +27,10 @@ namespace Engine.Services
         /// </summary>
         public static T GetExisting<T>() where T : class
         {
-            ServiceLocator locator = FindAnyObjectByType<ServiceLocator>(UnityEngine.FindObjectsInactive.Include);
+            // Reuse the live singleton during scene teardown. Instance would create one if absent.
+            ServiceLocator locator = ExistingInstance;
+            if (locator == null)
+                locator = FindAnyObjectByType<ServiceLocator>(UnityEngine.FindObjectsInactive.Include);
             return locator != null && locator._services.TryGetValue(typeof(T), out object service) ? (T)service : null;
         }
 

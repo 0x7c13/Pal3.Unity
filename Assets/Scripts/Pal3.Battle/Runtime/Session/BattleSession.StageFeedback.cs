@@ -128,6 +128,7 @@ namespace Pal3.Battle
             public long StartedTick;
             public float? DurationSeconds;
             public long ReferenceId;
+            public BattleStageMessageSnapshot Published;
         }
 
         private readonly Dictionary<object, StageMessage> _stageMessageOwners = new();
@@ -139,12 +140,47 @@ namespace Pal3.Battle
         private bool _encounterStageMessageStarted, _encounterStageMessageFinished;
         private long _nextStageMessage;
 
-        public IReadOnlyList<BattleStageMessageSnapshot> StageMessageReferences => Status == BattleSessionStatus.Running
-            ? Array.AsReadOnly(_stageMessageOwners.Values.Where(IsStageMessageActive)
-                .OrderBy(message => message.ReferenceId)
-                .Select(message => new BattleStageMessageSnapshot(message.Side, message.Text, message.LanguageKey,
-                    message.AllowTrail, 1, message.ReferenceId, message.Kind)).ToArray())
-            : Array.Empty<BattleStageMessageSnapshot>();
+        private IReadOnlyList<BattleStageMessageSnapshot> _activeMessages = Array.Empty<BattleStageMessageSnapshot>();
+
+        public IReadOnlyList<BattleStageMessageSnapshot> StageMessageReferences
+        {
+            get
+            {
+                if (Status != BattleSessionStatus.Running || _stageMessageOwners.Count == 0)
+                    return _activeMessages = Array.Empty<BattleStageMessageSnapshot>();
+
+                // Handles and timeouts can expire between draws. Each owner holds
+                // its immutable snapshot only while it is part of the published set.
+                int count = 0;
+                bool added = false;
+                foreach (StageMessage message in _stageMessageOwners.Values)
+                {
+                    if (!IsStageMessageActive(message))
+                    {
+                        message.Published = null;
+                        continue;
+                    }
+                    count++;
+                    if (message.Published != null)
+                        continue;
+                    message.Published = new BattleStageMessageSnapshot(message.Side, message.Text, message.LanguageKey,
+                        message.AllowTrail, 1, message.ReferenceId, message.Kind);
+                    added = true;
+                }
+                if (count == 0)
+                    return _activeMessages = Array.Empty<BattleStageMessageSnapshot>();
+                if (!added && count == _activeMessages.Count)
+                    return _activeMessages;
+
+                var active = new BattleStageMessageSnapshot[count];
+                int index = 0;
+                foreach (StageMessage message in _stageMessageOwners.Values)
+                    if (message.Published != null)
+                        active[index++] = message.Published;
+                Array.Sort(active, (a, b) => a.ReferenceId.CompareTo(b.ReferenceId));
+                return _activeMessages = Array.AsReadOnly(active);
+            }
+        }
 
         // UIStaticCB keeps the last SetText even when that particular caller
         // hides: its window remains visible until all ShowWindow references end.
@@ -296,9 +332,14 @@ namespace Pal3.Battle
 
         private void UpdateEncounterStageFeedback()
         {
-            foreach (object owner in _stageMessageOwners.Where(pair => !IsStageMessageActive(pair.Value))
-                .Select(pair => pair.Key).ToArray())
-                HideStageMessage(owner);
+            List<object> expired = null;
+            foreach (var pair in _stageMessageOwners)
+                if (!IsStageMessageActive(pair.Value))
+                    (expired ??= new List<object>()).Add(pair.Key);
+
+            if (expired != null)
+                foreach (object owner in expired)
+                    HideStageMessage(owner);
             AdvanceResultStageMessageQueue();
             if (_encounterStageMessageFinished || _scenario.Encounter == BattleEncounter.Normal)
                 return;
@@ -319,6 +360,7 @@ namespace Pal3.Battle
         private void ClearStageFeedback()
         {
             _stageMessageOwners.Clear();
+            _activeMessages = Array.Empty<BattleStageMessageSnapshot>();
             Array.Clear(_stageMessages, 0, _stageMessages.Length);
             _pendingResultStageMessages.Clear();
             _resultStageMessage = null;

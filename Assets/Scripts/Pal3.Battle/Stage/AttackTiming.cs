@@ -56,8 +56,16 @@ namespace Pal3.Battle
                 nativeWorkTimeSeconds.HasValue && !float.IsFinite(nativeWorkTimeSeconds.Value))
                 throw new ArgumentException("Invalid body or native work time.");
             if (travelTicks < 0 || animationTicks < 1 || travelTicks > 30000 || animationTicks > 30000 || preparationTicks < 0 || preparationTicks > 30000 || minimumEndTick < 0 || minimumEndTick > 90000 ||
-                !allowEmptyHits && hits.Length == 0 || hits.Length > 32 || hits.Any(tick => tick < 0 || tick > animationTicks) || !hits.SequenceEqual(hits.OrderBy(tick => tick)))
+                !allowEmptyHits && hits.Length == 0 || hits.Length > 32)
                 throw new ArgumentException("Invalid normal attack timeline.");
+            int previous = 0;
+            foreach (int tick in hits)
+            {
+                // Multiple hits may share a tick. Validate the captured order without sorting a copy.
+                if (tick < previous || tick > animationTicks)
+                    throw new ArgumentException("Invalid normal attack timeline.");
+                previous = tick;
+            }
             TravelTicks = travelTicks;
             AnimationTicks = animationTicks;
             PreparationTicks = preparationTicks;

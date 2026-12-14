@@ -144,7 +144,7 @@ namespace Pal3.BattleEditor
         internal void ReleaseScenePreloads()
         {
             ClearPreparedAction();
-            View.PreparedEnvironment = null;
+            View.ReleaseScenePreloads();
         }
 
         private void ClearPreparedAction(bool clearQueue = true)

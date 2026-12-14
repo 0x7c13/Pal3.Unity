@@ -61,6 +61,8 @@ namespace Pal3.BattleEditor
                 }
             actor.Model = candidate.Model;
             definition.Durations = durations;
+            definition.AbilityBodyTicks.Clear();
+            definition.AbilityIdleClip = null;
             _physicalProfiles.Remove(actorId);
             InvalidateInitialAttacks(actorId);
             foreach (var key in _abilities.Keys.Where(key => key.Item1 == actorId).ToArray())

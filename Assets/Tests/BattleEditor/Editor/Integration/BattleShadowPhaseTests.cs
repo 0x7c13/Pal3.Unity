@@ -30,6 +30,83 @@ namespace Pal3.BattleEditor.Tests
     {
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
 
+        [Test]
+        public void PhaseReleasesDetachedRenderersAndTracksMaterialSlotChanges()
+        {
+            var root = new GameObject("Phase");
+            var child = new GameObject("Moving body");
+            var source = new Material(Shader.Find("Pal3/Opaque"));
+            var alpha = new Material(Shader.Find("Pal3/Transparent"));
+            try
+            {
+                child.transform.SetParent(root.transform);
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = source;
+                GameBoxBattleRenderPhase.Apply(root, 1);
+                Material originalCopy = renderer.sharedMaterial;
+                renderer.sharedMaterials = new[] { originalCopy, alpha };
+                child.SetActive(false);
+                GameBoxBattleRenderPhase.Apply(root, 2);
+                Assert.That(originalCopy == null, Is.True);
+                Material[] copies = renderer.sharedMaterials;
+                Assert.That(copies.Select(material => material.renderQueue), Is.EqualTo(new[] { 3002, 3003 }));
+                GameBoxBattleRenderPhase.Apply(root, 2);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(copies));
+                child.transform.SetParent(null);
+                GameBoxBattleRenderPhase.Apply(root, 2);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { source, alpha }));
+                Assert.That(copies.All(material => material == null), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(child);
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(alpha);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("LocalGameData")]
+        public void VertexReplacementReusesOnlyRetiredBuffersAndKeepsLiveBodyOnFailure(bool toon)
+        {
+            string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                Assert.Ignore("Local original-game data is not available.");
+            using var data = new BattleData(root, 936);
+            BattleParticipant participant = data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water);
+            string path = data.ActionPath(participant, data.IdleAction(participant));
+            Mv3File model = data.Read(path, new Mv3FileReader());
+            using var preview = new ResourceModelPreview(data.Resources, toon);
+            GameObject body = preview.CreateObject("Replacement body");
+
+            static Vector3[] Vertices(Mv3ModelRenderer renderer)
+            {
+                var components = (Game.Rendering.RenderMeshComponent[])typeof(Mv3ModelRenderer)
+                    .GetField("_renderMeshComponents", Members).GetValue(renderer);
+                return components[0].MeshDataBuffer.VertexBuffer;
+            }
+
+            Vector3[] first = Vertices(preview.SetVertexModel(body, path, model));
+            Vector3[] second = Vertices(preview.SetVertexModel(body, path, model));
+            Assert.That(second, Is.Not.SameAs(first));
+            Mv3ModelRenderer live = preview.SetVertexModel(body, path, model);
+            Assert.That(Vertices(live), Is.SameAs(first));
+            Vector3[] before = first.ToArray();
+            var broken = new Mv3File(model.TotalGameBoxTicks, model.AnimationEvents, model.TagNodes, model.Meshes, Array.Empty<Core.Primitives.GameBoxMaterial>());
+            Assert.Throws<IndexOutOfRangeException>(() => preview.SetVertexModel(body, path, broken));
+            Assert.That(body.GetComponentInChildren<Mv3ModelRenderer>(), Is.SameAs(live));
+            Assert.That(Vertices(live), Is.EqualTo(before));
+            live.SampleAnimation(0);
+
+            Mv3ModelRenderer replacement = preview.SetVertexModel(body, path, model);
+            preview.ReleaseScenePreloads();
+            replacement.SampleAnimation(0);
+            Assert.That(Vertices(replacement), Is.EqualTo(before));
+            Assert.That(Vertices(preview.SetVertexModel(body, path, model)), Is.Not.SameAs(first));
+        }
+
         [TestCase(.25f)]
         [TestCase(2f)]
         public void NativePostShadowOpaqueDrawExecutesAfterShadowAtEitherDepth(float nativeHeight)

@@ -7,7 +7,6 @@ namespace Pal3.Battle
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
 
     [Flags]
     public enum BattleCameraFlags
@@ -252,17 +251,25 @@ namespace Pal3.Battle
             if (lists == null)
                 throw new ArgumentNullException(nameof(lists));
             var pool = new Dictionary<BattleCameraTask, Runtime>();
-            _lists = lists.Select(list => list.Select(task =>
+            _lists = new Runtime[lists.Count][];
+            for (int i = 0; i < lists.Count; i++)
             {
-                if (task == null)
-                    throw new ArgumentException("Camera lists cannot contain null tasks.", nameof(lists));
-                if (!pool.TryGetValue(task, out Runtime runtime))
+                IReadOnlyList<BattleCameraTask> list = lists[i] ?? throw new ArgumentNullException(nameof(lists), "Camera task lists cannot be null.");
+                Runtime[] entries = list.Count == 0 ? Array.Empty<Runtime>() : new Runtime[list.Count];
+                for (int j = 0; j < entries.Length; j++)
                 {
-                    runtime = new Runtime { Definition = task, Start = task.Start, Expected = task.ExpectedSeconds, TraceStart = task.SavedTraceStart };
-                    pool.Add(task, runtime);
+                    BattleCameraTask task = list[j];
+                    if (task == null)
+                        throw new ArgumentException("Camera lists cannot contain null tasks.", nameof(lists));
+                    if (!pool.TryGetValue(task, out Runtime runtime))
+                    {
+                        runtime = new Runtime { Definition = task, Start = task.Start, Expected = task.ExpectedSeconds, TraceStart = task.SavedTraceStart };
+                        pool.Add(task, runtime);
+                    }
+                    entries[j] = runtime;
                 }
-                return runtime;
-            }).ToArray()).ToArray();
+                _lists[i] = entries;
+            }
             _tracePosition = tracePosition ?? (_ => default);
             SetPose(initialPose, fieldOfView);
         }

@@ -23,6 +23,33 @@ namespace Pal3.BattleEditor.Tests
     {
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
+        [Test, Category("OffscreenGraphics")]
+        public void CachedVitalWidthTracksValueAndFontSizeAcrossRepaints()
+        {
+            var label = new BattleHudCanvas.VitalLabel();
+            using var gui = new OffscreenGui(() =>
+            {
+                if (Event.current.type != EventType.Repaint)
+                    return;
+                foreach (int size in new[] { 20, 32, 20 })
+                {
+                    GUIStyle style = BattleHudCanvas.VitalStyle(size);
+                    Assert.That(style, Is.SameAs(BattleHudCanvas.VitalStyle(size)));
+                    Assert.That(style.fontStyle, Is.EqualTo(FontStyle.Bold));
+                    Assert.That(style.clipping, Is.EqualTo(TextClipping.Overflow));
+                    Assert.That(BattleHudCanvas.LabelStyle(size, Color.white, tight: true).clipping, Is.EqualTo(TextClipping.Clip));
+                    foreach (int value in new[] { 99999, 0, 0, 786, 99999 })
+                    {
+                        var content = new GUIContent(value.ToString());
+                        Assert.That(label.Measure(value, style), Is.EqualTo(style.CalcSize(content).x));
+                        Assert.That(label.Content.text, Is.EqualTo(content.text));
+                    }
+                }
+            });
+            gui.Paint(new Vector2(360, 100));
+            gui.Paint(new Vector2(360, 100));
+        }
+
         [Test]
         public void PixelSpeedDigitsReversalMaximumAndZeroFollowTheNativeProgressControl()
         {

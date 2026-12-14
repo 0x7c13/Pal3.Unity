@@ -46,6 +46,7 @@ namespace Pal3.Game.GameSystems.Battle
         private BattleData _data;
         private BattleAnimationCatalog _animations;
         private BattlePreview _view;
+        private UnityEngine.Camera _battleCamera;
         private BattleGameOverlay _overlay;
         private BattleModel.BattleResultPresentation _results;
         private double _resultTime;
@@ -137,7 +138,16 @@ namespace Pal3.Game.GameSystems.Battle
             BattleModel.BattleSetup setup = _data.Capture(scenario, forBattle: true);
             BattleModel.BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
             var animations = new BattleAnimationCatalog(_data, setup, definitions);
-            var view = new BattlePreview(_data, setup, scenario.Music, manualAudioUpdate: true);
+            // MetalFX keys native upscalers by camera ID. Keep one ID across encounters,
+            // even when the user switches scaling modes in the middle of a session.
+            if (_battleCamera == null && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Metal)
+            {
+                var cameraObject = new GameObject("Battle camera");
+                cameraObject.SetActive(false);
+                _battleCamera = cameraObject.AddComponent<UnityEngine.Camera>();
+                _battleCamera.enabled = false;
+            }
+            var view = new BattlePreview(_data, setup, scenario.Music, manualAudioUpdate: true, battleCamera: _battleCamera);
             try
             {
                 view.View.ApplyRuntimeSettings(_settings);
@@ -363,6 +373,9 @@ namespace Pal3.Game.GameSystems.Battle
             InvalidateTitleProgress();
 #endif
             ExitBattle(restoreOverworld: false);
+            if (_battleCamera != null)
+                UnityEngine.Object.Destroy(_battleCamera.gameObject);
+            _battleCamera = null;
             VitalDisplay.Clear();
             _data?.Dispose();
             _data = null;

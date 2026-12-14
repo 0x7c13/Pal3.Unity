@@ -70,6 +70,11 @@ namespace Pal3.Battle
             get;
         }
 
+        public BattleEquipmentDefinition EquippedWeapon
+        {
+            get;
+        }
+
         public IReadOnlyList<BattleState> ImmuneStates
         {
             get;
@@ -206,6 +211,7 @@ namespace Pal3.Battle
             MagicSword = data.MagicSword;
             Boss = data.Boss;
             Equipment = BattleAbilityDefinition.Capture(data.Equipment);
+            EquippedWeapon = Equipment.FirstOrDefault(item => item?.Slot == 0);
             ImmuneStates = BattleAbilityDefinition.Capture(data.ImmuneStates);
             PermanentStates = BattleAbilityDefinition.Capture(data.PermanentStates);
             InitialStates = BattleAbilityDefinition.Capture(data.InitialStates);

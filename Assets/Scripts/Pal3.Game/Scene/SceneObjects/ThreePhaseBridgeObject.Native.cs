@@ -47,9 +47,9 @@ namespace Pal3.Game.Scene.SceneObjects
             _standingPlatformController.GroundHeightAtPosition = NativeStandingHeight;
             _standingPlatformController.NativeGroundPassability = position =>
             {
-                var manager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+                var manager = ServiceLocator.GetExisting<SceneManager>();
                 GameScene scene = manager?.GetCurrentScene();
-                var map = ServiceLocator.Instance.GetAllRegisteredServices().OfType<MinimapManager>().FirstOrDefault()
+                var map = ServiceLocator.GetExisting<MinimapManager>()
                     ?.GetNativeObjectOwnershipMap(scene);
                 if (map == null || scene?.GetSceneObject(ObjectInfo.Id) != this)
                     return (false, false);
@@ -63,8 +63,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private float NativeStandingHeight(Vector3 position)
         {
-            var scene = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault()?.GetCurrentScene();
-            var map = ServiceLocator.Instance.GetAllRegisteredServices().OfType<MinimapManager>().FirstOrDefault()
+            var scene = ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene();
+            var map = ServiceLocator.GetExisting<MinimapManager>()
                 ?.GetNativeObjectOwnershipMap(scene);
             return map?.GetGroundHeight(ObjectInfo.LayerIndex, position) + 2f / 20f ?? position.y;
         }

@@ -53,9 +53,9 @@ namespace Pal3.Game.Scene.SceneObjects
         internal float NativeActionTimeScale { get; set; } = 1f;
         internal float NativeThreePhaseClock => _nativeActions.Clock;
 
-        private MinimapManager NativeMap => ServiceLocator.Instance.GetAllRegisteredServices().OfType<MinimapManager>().FirstOrDefault();
-        private PlayerActorManager NativePlayerManager => ServiceLocator.Instance.GetAllRegisteredServices().OfType<PlayerActorManager>().FirstOrDefault();
-        private CameraManager NativeCamera => ServiceLocator.Instance.GetAllRegisteredServices().OfType<CameraManager>().FirstOrDefault();
+        private MinimapManager NativeMap => ServiceLocator.GetExisting<MinimapManager>();
+        private PlayerActorManager NativePlayerManager => ServiceLocator.GetExisting<PlayerActorManager>();
+        private CameraManager NativeCamera => ServiceLocator.GetExisting<CameraManager>();
 
         internal bool PassesNativeSpaceRange(float lastDistanceSquared)
         {
@@ -71,7 +71,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!IsNativeThreePhase || !context.StartedByPlayer || context.InitObjectId != ObjectInfo.Id ||
                 ObjectInfo.Times == 0 || NativeInteractionState != 0)
                 return false;
-            var scene = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault()?.GetCurrentScene();
+            var scene = ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene();
             if (scene?.GetSceneObject(ObjectInfo.Id) != this || NativeProcess == null ||
                 context.PlayerActorGameEntity.IsNullOrDisposed() || !TryFindNativeApproach(scene, context.PlayerActorGameEntity, out Vector3 target))
                 return false;
@@ -233,7 +233,7 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 
         private bool IsNativeActionCurrent() => _nativeScene != null &&
-            ReferenceEquals(ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault()?.GetCurrentScene(), _nativeScene) &&
+            ReferenceEquals(ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene(), _nativeScene) &&
             ReferenceEquals(_nativeScene.GetSceneObject(ObjectInfo.Id), this);
 
         private bool PollCheck()

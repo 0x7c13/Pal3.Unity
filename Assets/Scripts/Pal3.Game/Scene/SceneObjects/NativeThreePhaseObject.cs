@@ -100,7 +100,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (!IsNativeThreePhase)
                 return;
-            var states = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneStateManager>().FirstOrDefault();
+            var states = ServiceLocator.GetExisting<SceneStateManager>();
             states?.SetNativeThreePhaseState(SceneInfo, ObjectInfo.Id, NativeThreePhaseRecord,
                 ScriptMovementSpecialState, ObjectInfo);
         }

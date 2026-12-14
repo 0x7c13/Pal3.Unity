@@ -24,11 +24,13 @@ namespace Pal3.BattleEditor
     // Shared by runtime battles and the editor. Sampling geometry never dispatches gameplay callbacks.
     public sealed partial class BattlePreview : IDisposable
     {
+        private readonly BattleSession.ActorPresentationBuffer _actorBuffer = new();
+
         private sealed class ActorView
         {
             public BattleParticipant Actor;
             public string SequenceModel;
-            public Renderer[] Renderers;
+            public readonly List<Renderer> Renderers = new();
             public BattleSlot DisplaySlot;
             public int Generation;
             public int FormGeneration;
@@ -46,7 +48,7 @@ namespace Pal3.BattleEditor
         }
 
         private readonly List<string> _musicDiagnostics = new();
-        private readonly List<string> _diagnostics = new();
+        private BattleAnimationCatalog.AbilityDiagnostics _abilityDiagnostics;
         private readonly BattleData _data;
         private bool _disposed;
         private readonly BattleScenario _scenario;
@@ -94,17 +96,25 @@ namespace Pal3.BattleEditor
 
         public float Duration { get; private set; } = 5;
 
-        public IReadOnlyList<string> Diagnostics => _diagnostics.Concat(Audio.Diagnostics).Concat(Effects.MovieDiagnostics)
+        // Inventory diagnostics can contain thousands of entries. Only materialize them for a reader.
+        public IReadOnlyList<string> Diagnostics => _musicDiagnostics
+            .Concat(View.Dependencies.Where(pair => !pair.Value).Select(pair => "Missing texture dependency: " + pair.Key))
+            .Concat(_abilityDiagnostics?.Messages ?? Enumerable.Empty<string>()).Concat(Audio.Diagnostics).Concat(Effects.MovieDiagnostics)
             .Concat(Effects.MissingBattleTextures.Select(texture => "缺少战斗贴图：" + texture)).Distinct().ToArray();
 
         public BattlePreview(BattleData data, BattleSetup setup, string music = null, bool manualAudioUpdate = false)
+            : this(data, setup, music, manualAudioUpdate, null)
+        {
+        }
+
+        internal BattlePreview(BattleData data, BattleSetup setup, string music, bool manualAudioUpdate, UnityEngine.Camera battleCamera)
         {
             _data = data;
             _scenario = setup.CreateInstance();
             try
             {
                 _nativeLighting = _scenario.ToonRendering ? null : new GameBoxNativeLighting(BattleData.Variant);
-                View = new ResourceModelPreview(data.Resources, _scenario.ToonRendering, _nativeLighting)
+                View = new ResourceModelPreview(data.Resources, _scenario.ToonRendering, _nativeLighting, battleCamera)
                 {
                     LimitToDisplayRefreshRate = true,
                     PreparedEnvironment = data.EnvironmentData,
@@ -147,7 +157,7 @@ namespace Pal3.BattleEditor
                         original.GameBoxPositionY, original.GameBoxPositionZ), original.Yaw, original.Pitch, original.Roll), 50, false);
                 }
                 Sample(0);
-                CollectDependencies();
+                _abilityDiagnostics = null;
             }
             catch
             {
@@ -182,7 +192,7 @@ namespace Pal3.BattleEditor
             int generation = combat.MonsterGeneration(state.Id);
             BattlePal3AFormSnapshot form = combat.Pal3AForm(state.Id);
             _actors.TryGetValue(state.Id, out ActorView previous);
-            if (previous != null && previous.Renderer != null && previous.Renderers != null &&
+            if (previous != null && previous.Renderer != null &&
                 previous.Generation == generation && previous.FormGeneration == form.Generation)
                 return previous;
             BattleParticipant participant = combat.CaptureParticipant(state.Id);
@@ -325,7 +335,7 @@ namespace Pal3.BattleEditor
             actor.Renderer = View.SetVertexModel(actor.Object, path, model, weaponPath, weapon, preserveWeaponPresentation: true, weaponTexture: weaponTexture);
             // Retired bodies can remain alive until the current physics frame ends.
             // Only the newly committed geometry owns this action's renderers.
-            actor.Renderers = actor.Renderer.GetComponentsInChildren<Renderer>(true);
+            actor.Renderer.GetComponentsInChildren(true, actor.Renderers);
             actor.Renderer.UseRenderBladeClock = BattleData.Variant == "PAL3";
             actor.Model = model;
             actor.Action = action;
@@ -340,7 +350,7 @@ namespace Pal3.BattleEditor
             actor.Loop = false;
             Duration = Mathf.Max(0.02f, actor.Duration);
             Sample(0);
-            CollectDependencies();
+            _abilityDiagnostics = null;
         }
 
         public void PlayAttack(string attacker, string target)
@@ -369,7 +379,7 @@ namespace Pal3.BattleEditor
             _attacker = attacker;
             Duration = _travel * 2 + _attackDuration;
             Sample(0);
-            CollectDependencies();
+            _abilityDiagnostics = null;
         }
 
         public void Reset()
@@ -459,15 +469,20 @@ namespace Pal3.BattleEditor
             _appliedTick = combat.Tick;
             _appliedVersion = combat.StateVersion;
             CaptureCamera(combat.Tick);
-            IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
-            foreach (BattleActorSnapshot state in actors)
+            IReadOnlyList<BattleActorSnapshot> actors = _actorBuffer.Capture(combat);
+            for (int i = 0; i < actors.Count; i++)
             {
+                BattleActorSnapshot state = actors[i];
                 ActorView actor = BattleActorView(combat, state);
                 actor.DisplaySlot = state.Slot;
                 BattleEffectActorSnapshot effectActor = combat.EffectActor(state.Id);
+                // The live effect snapshot already resolves overrides, movement and invisibility.
+                float opacity = effectActor.Blend;
+                actor.CastsBlobShadow = GameBoxBattleShadow.IsVisible(BattleData.Variant == "PAL3A", true,
+                    state.ModelAliveFlag, state.Side == BattleSide.Ally, state.Hp, opacity);
                 // The body binding owns the actual animation, including poses
                 // such as GuardHurt which have no generic catalog fallback.
-                string clip = state.NativeAnimationClip ?? effectActor?.Clip ?? catalog.Clip(state, combat.Definitions);
+                string clip = state.NativeAnimationClip ?? effectActor.Clip ?? catalog.Clip(state, combat.Definitions);
                 if (state.Side == BattleSide.Enemy && !state.ModelAliveFlag)
                     clip = null;
                 actor.Visible = clip != null && !state.Escaped && combat.CoAttackActorVisible(state.Id);
@@ -488,18 +503,16 @@ namespace Pal3.BattleEditor
                     renderer.enabled = actor.Visible;
                 actor.Object.transform.SetPositionAndRotation(BattleAnimationCatalog.UnityPosition(state.Position),
                     Quaternion.Euler(0, -state.FacingDegrees, 0));
-                float opacity = state.Movement?.Blend ?? (state.States.Any(status => status.State == BattleState.Invisible) ? 0.44f : 1f);
-                if (effectActor?.HasBlend == true)
-                    opacity = effectActor.Blend;
                 actor.Renderer.SetOpacity(opacity);
                 BattleWeaponVisibility weapons = combat.WeaponVisibility(state.Id);
                 actor.Renderer.SetWeaponVisibility(actor.Visible && weapons.Left, actor.Visible && weapons.Right);
                 float local = (float)(state.PoseTick * BattleSession.StepSeconds * catalog.PlaybackRate(state));
-                if (effectActor?.Clip != null)
-                    local = (float)(effectActor.AnimationTick * BattleSession.StepSeconds * catalog.PlaybackRate(state.Id, BattlePose.UsingSkill));
                 bool loop = state.Pose is BattlePose.Idle or BattlePose.Guard or BattlePose.Moving or BattlePose.Returning or BattlePose.Casting or BattlePose.Fleeing || state.Pose == BattlePose.Repositioning && state.Movement?.Plan.Kind is BattleMovementKind.Run or BattleMovementKind.Teleport;
-                if (effectActor?.Clip != null)
+                if (effectActor.Clip != null)
+                {
+                    local = (float)(effectActor.AnimationTick * BattleSession.StepSeconds * catalog.PlaybackRate(state.Id, BattlePose.UsingSkill));
                     loop = false;
+                }
                 if (state.NativeAnimationClip != null)
                 {
                     local = (float)state.NativeAnimationSeconds;
@@ -524,7 +537,8 @@ namespace Pal3.BattleEditor
             }
             if (_preparedAction != null && !combat.HasActiveCoAttack)
                 ClearPreparedAction();
-            ApplyShadows(combat, actors, deferGeometry);
+            if (!deferGeometry)
+                ApplyShadows(actors);
             ApplyThrownWeapons(combat, actors);
             ApplyCorpses(combat, actors);
             ApplyNumbers(combat);
@@ -532,8 +546,7 @@ namespace Pal3.BattleEditor
             ApplyHitFeedback(combat);
             ApplySwordSparks(combat, actors);
             ApplyLineups(combat);
-            CollectDependencies();
-            _diagnostics.AddRange(catalog.Diagnostics.Distinct());
+            _abilityDiagnostics = catalog.AbilityReport;
         }
 
         public string[] AnimationMarkers(string instanceId)
@@ -583,13 +596,6 @@ namespace Pal3.BattleEditor
                         BattleGui.Fill(label, new Color(.06f, .07f, .09f, .8f));
                     GUI.Label(label, content, style);
                 }
-        }
-
-        private void CollectDependencies()
-        {
-            _diagnostics.Clear();
-            _diagnostics.AddRange(_musicDiagnostics);
-            _diagnostics.AddRange(View.Dependencies.Where(pair => !pair.Value).Select(pair => "Missing texture dependency: " + pair.Key));
         }
 
         private static Vector3 ToVector(BattlePoint point) => new(point.X, point.Y, point.Z);

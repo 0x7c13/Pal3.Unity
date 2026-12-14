@@ -6,14 +6,24 @@
 namespace Pal3.BattleEditor
 {
     using System;
-    using System.Linq;
+    using System.Collections.Generic;
     using Battle;
     using Battle.Presentation;
     using UnityEngine;
 
     public sealed partial class BattleHudView
     {
-        private void DrawFormation()
+        private static readonly (string Sprite, string Label, Vector2 Offset)[] AiButtons =
+        {
+            ("control/AI/attack", "普攻", new Vector2(7, 48)),
+            ("control/AI/magic", "仙术", new Vector2(78, 73)),
+            ("control/AI/skill", "特技", new Vector2(7, 73)),
+            ("control/AI/item", "物品", new Vector2(78, 48)),
+            ("control/AI/affirmative", "全力／万全", new Vector2(7, 98)),
+            ("control/AI/ai", "自动", new Vector2(78, 98))
+        };
+
+        private void DrawFormation(IReadOnlyList<BattleActorSnapshot> actors)
         {
             Vector2 origin = new(19, 232);
             Sprite("control/Lineup/back", new Rect(origin.x, origin.y, 230, 250));
@@ -29,8 +39,11 @@ namespace Pal3.BattleEditor
                 BattleSlot slot = (BattleSlot)int.Parse(destination[5..]);
                 BattleGui.Fill(new Rect(origin + BattleHudLayout.FormationPosition(slot), new Vector2(40, 38)), new Color(1, 1, 0, .2f));
             }
-            foreach (BattleActorSnapshot actor in _battle.Actors.Where(actor => actor.Side == BattleSide.Ally))
+            for (int i = 0; i < actors.Count; i++)
             {
+                BattleActorSnapshot actor = actors[i];
+                if (actor.Side != BattleSide.Ally)
+                    continue;
                 Vector2 point = origin + BattleHudLayout.FormationPosition(actor.Slot);
                 Rect rect = new(point.x, point.y, 40, 38);
                 RegisterControl("actor:" + actor.Id, rect);
@@ -49,10 +62,10 @@ namespace Pal3.BattleEditor
                 else
                     GUI.Label(rect, ActorName(actor), Small);
             }
-            if (_navigationInput && _presenter.FormationActor != null && _presenter.FocusedId?.StartsWith("slot:", StringComparison.Ordinal) == true)
+            if (_navigationInput && _presenter.FormationActor != null && _presenter.FocusedId?.StartsWith("slot:", StringComparison.Ordinal) == true &&
+                FindActor(actors, _presenter.FormationActor) is { } selected)
             {
-                BattleActorSnapshot moving = _battle.Actors.First(actor => actor.Id == _presenter.FormationActor);
-                int identity = BattleData.PlayerIdentity(moving.ActorId);
+                int identity = BattleData.PlayerIdentity(selected.ActorId);
                 BattleSlot slot = (BattleSlot)int.Parse(_presenter.FocusedId[5..]);
                 Color saved = GUI.color;
                 GUI.color *= new Color(1, 1, 1, .65f);
@@ -63,7 +76,9 @@ namespace Pal3.BattleEditor
             TextButton(new Rect(80, 460, 100, 20), "确认阵型", controlId: "end");
             if (FormationDragActive)
             {
-                BattleActorSnapshot moving = _battle.Actors.First(actor => actor.Id == _formationDragActor);
+                BattleActorSnapshot moving = FindActor(actors, _formationDragActor);
+                if (moving == null)
+                    return;
                 int identity = BattleData.PlayerIdentity(moving.ActorId);
                 Rect dragged = new((_formationDragPosition - _pageOffset) / _pageScale, _formationDragSize / _pageScale);
                 Vector2 center = dragged.center;
@@ -80,11 +95,10 @@ namespace Pal3.BattleEditor
 
         private static readonly Rect AiPanelBounds = new(24, 316, 158, 158);
 
-        private void DrawAi()
+        private void DrawAi(IReadOnlyList<BattleActorSnapshot> actors)
         {
-            BattleActorSnapshot[] actors = _battle.Actors.ToArray();
             string actorId = _presenter.AllowToolAiEditing ? _presenter.AiActor : _presenter.Controller;
-            BattleActorSnapshot selected = actors.FirstOrDefault(actor => actor.Id == actorId) ?? actors.First();
+            BattleActorSnapshot selected = FindActor(actors, actorId) ?? actors[0];
             Sprite("control/AI/back", AiPanelBounds);
             int identity = BattleData.PlayerIdentity(selected.ActorId);
             if (identity is >= 0 and < 5)
@@ -92,14 +106,12 @@ namespace Pal3.BattleEditor
             else
                 GUI.Label(new Rect(35, 343, 130, 20), ActorName(selected), Small);
             int flags = _presenter.AiFlags(selected.Id);
-            string[] sprites = { "attack", "magic", "skill", "item", "affirmative", "ai" };
-            string[] labels = { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" };
-            Vector2[] offsets = { new(7, 48), new(78, 73), new(7, 73), new(78, 48), new(7, 98), new(78, 98) };
-            for (int bit = 0; bit < sprites.Length; bit++)
+            for (int bit = 0; bit < AiButtons.Length; bit++)
             {
-                Vector2 at = new Vector2(24, 316) + offsets[bit];
-                SpriteButton("control/AI/" + sprites[bit], new Rect(at.x, at.y, 73, 25), selected: bit == 4 ? (flags & 16) == 0 : (flags & 1 << bit) != 0,
-                    tooltip: labels[bit], disabledImage: false);
+                var button = AiButtons[bit];
+                Vector2 at = new Vector2(24, 316) + button.Offset;
+                SpriteButton(button.Sprite, new Rect(at.x, at.y, 73, 25), selected: bit == 4 ? (flags & 16) == 0 : (flags & 1 << bit) != 0,
+                    tooltip: button.Label, disabledImage: false);
             }
             SpriteButton("control/AI/ok", new Rect(59, 443, 92, 26));
 

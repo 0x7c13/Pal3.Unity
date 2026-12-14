@@ -100,7 +100,7 @@ namespace Pal3.BattleEditor
             InvalidateInitialAttacks(instanceId);
             foreach (var pair in prepared._initialAttacks.Where(pair => pair.Key.Source == instanceId || pair.Key.Target == instanceId))
                 _initialAttacks.Add(pair.Key, pair.Value);
-            Diagnostics.AddRange(prepared.Diagnostics);
+            AbilityReport.Append(prepared.AbilityReport);
         }
     }
 }

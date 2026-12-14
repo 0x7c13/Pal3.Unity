@@ -187,6 +187,29 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void SummonDiagnosticsAppendInOrderAndPreserveAnExistingReader()
+        {
+            var report = new BattleAnimationCatalog.AbilityDiagnostics();
+            var summoned = new BattleAnimationCatalog.AbilityDiagnostics();
+            report.Record(101, 42, null);
+            summoned.Record(702, 43, "missing clip");
+            report.Append(summoned);
+            List<string> displayed = report.Messages;
+            Assert.That(displayed, Is.EqualTo(new[]
+            {
+                "Actor 101, ability 42: Ability 42 has no original two-group effect linker.",
+                "Actor 702, ability 43: missing clip"
+            }));
+            summoned.Record(703, 44, "another clip");
+            report.Append(summoned);
+            Assert.That(report.Messages, Is.SameAs(displayed));
+            Assert.That(displayed.Count, Is.EqualTo(4));
+            Assert.That(displayed[3], Is.EqualTo("Actor 703, ability 44: another clip"));
+            report.Record(704, 45, "late validation");
+            Assert.That(displayed[4], Is.EqualTo("Actor 704, ability 45: late validation"));
+        }
+
+        [Test]
         public void InventoryWithoutEffectLinkersKeepsDiagnosticsAndRejectsExplicitUse()
         {
             BattleScenario scenario = Scenario();
@@ -197,6 +220,7 @@ namespace Pal3.BattleEditor.Tests
             scenario.Items.Add(new BattleItem { Id = item.Id, Count = 1 });
             var catalog = new BattleAnimationCatalog(_data, new BattleSetup(scenario), definitions);
             string reason = $"Ability {item.Id} has no original two-group effect linker.";
+            Assert.That(catalog.Diagnostics, Is.SameAs(catalog.AbilityReport.Messages));
             Assert.That(catalog.Diagnostics, Is.EqualTo(scenario.Participants.Select(actor =>
                 $"Actor {actor.ActorId}, ability {item.Id}: {reason}")));
             string source = scenario.Participants[0].InstanceId;

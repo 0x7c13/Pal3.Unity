@@ -115,6 +115,8 @@ namespace Pal3.Core.Tests
             Assert.That(packed.Length, Is.EqualTo(2));
             for (int i = 0; i < packed.Length; i++)
             {
+                Assert.That(packed[i].GameBoxTriangles, Is.EqualTo(new[] { 0, 1, 2, 3, 1, 2 }));
+                Assert.That(packed[i].NormalIndices, Is.EqualTo(new[] { 0, 1, 2, 0 }));
                 Assert.That(packed[i].GameBoxTriangles, Is.EqualTo(expanded[i].GameBoxTriangles));
                 Assert.That(packed[i].NormalIndices, Is.EqualTo(expanded[i].NormalIndices));
                 for (int k = 0; k < 2; k++)

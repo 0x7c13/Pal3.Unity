@@ -73,6 +73,7 @@ namespace Pal3.Game.Scene
 
         private IGameEntity _parent;
         private IGameEntity _mesh;
+        private PolyModelRenderer _sceneModel;
         private IGameEntity _navigationBee;
         private bool _navigationBeePaused;
         private ParticleNode _waterMagic;
@@ -325,8 +326,17 @@ namespace Pal3.Game.Scene
 
         internal IEnumerable<SceneObject> GetSceneObjects() => SceneObjectAllocations;
 
-        internal bool ContainsNativeAllocation(SceneObject sceneObject) =>
-            sceneObject != null && SceneObjectAllocations.Exists(item => ReferenceEquals(item, sceneObject));
+        internal bool ContainsNativeAllocation(SceneObject sceneObject)
+        {
+            if (sceneObject == null)
+                return false;
+            foreach (SceneObject item in SceneObjectAllocations)
+            {
+                if (ReferenceEquals(item, sceneObject))
+                    return true;
+            }
+            return false;
+        }
 
         public SceneObject GetSceneObject(int id)
         {
@@ -415,6 +425,12 @@ namespace Pal3.Game.Scene
             return false;
         }
 
+        internal void PrepareRoomTransition(ScnSceneInfo next)
+        {
+            _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
+                _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
+        }
+
         private void RenderMesh()
         {
             // Render mesh
@@ -422,13 +438,17 @@ namespace Pal3.Game.Scene
                 _parent, worldPositionStays: false);
             _mesh.IsStatic = true; // Scene mesh is static
 
-            PolyModelRenderer polyMeshRenderer = _mesh.AddComponent<PolyModelRenderer>();
-            polyMeshRenderer.Render(ScenePolyMesh.PolFile,
-                ScenePolyMesh.TextureProvider,
-                _materialManager,
-                isStaticObject: true,
-                forceOpaqueWater: _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
-            polyMeshRenderer.BatchSceneShadows();
+            bool opaqueWater = _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo);
+            _sceneModel = _resourceProvider.RoomCache.TakeModel(ScnFile.SceneInfo, ScenePolyMesh.PolFile, opaqueWater, _mesh);
+            if (_sceneModel == null)
+            {
+                IGameEntity pol = GameEntityFactory.Create("POL", _mesh, worldPositionStays: false);
+                pol.IsStatic = true;
+                _sceneModel = pol.AddComponent<PolyModelRenderer>();
+                _sceneModel.Render(ScenePolyMesh.PolFile, ScenePolyMesh.TextureProvider, _materialManager,
+                    isStaticObject: true, forceOpaqueWater: opaqueWater);
+                _sceneModel.BatchSceneShadows();
+            }
 
             if (SceneCvdMesh != null)
             {
@@ -1558,8 +1578,7 @@ namespace Pal3.Game.Scene
 
         internal void TickScriptObjectMovements(float deltaTime, double? nativeType17EngineDelta = null)
         {
-            double engineDelta = nativeType17EngineDelta ?? ServiceLocator.Instance.GetAllRegisteredServices().OfType<CameraManager>()
-                .FirstOrDefault()?.NativeCvdFrameDelta ?? 0d;
+            double engineDelta = nativeType17EngineDelta ?? ServiceLocator.GetExisting<CameraManager>()?.NativeCvdFrameDelta ?? 0d;
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
 #if PAL3A

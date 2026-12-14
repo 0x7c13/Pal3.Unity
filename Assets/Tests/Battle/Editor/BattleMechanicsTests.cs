@@ -15,6 +15,20 @@ namespace Pal3.BattleEditor.Tests
     // the original EXEs in workspace/Analysis/Battle-Stage3, not by this session.
     public sealed partial class BattleMechanicsTests
     {
+        [Test]
+        public void AttackTimingCapturesOrderedHitsIncludingSimultaneousAndBoundaryTicks()
+        {
+            int[] hits = { 0, 2, 2, 5 };
+            var timing = new AttackTiming(0, 5, hits);
+            hits[1] = 4;
+            Assert.That(timing.HitTicks, Is.EqualTo(new[] { 0, 2, 2, 5 }));
+            Assert.Throws<ArgumentException>(() => new AttackTiming(0, 5, new[] { -1 }));
+            Assert.Throws<ArgumentException>(() => new AttackTiming(0, 5, new[] { 0, 3, 2 }));
+            Assert.Throws<ArgumentException>(() => new AttackTiming(0, 5, new[] { 1, 6 }));
+            Assert.Throws<ArgumentException>(() => new AttackTiming(0, 5, Array.Empty<int>()));
+            Assert.That(new AttackTiming(0, 5, Array.Empty<int>(), allowEmptyHits: true).HitTicks, Is.Empty);
+        }
+
         private sealed class Catalog : IBattleCatalog, IBattleAbilityTimings
         {
             public readonly Dictionary<int, AttackTiming> Timings = new();
@@ -119,6 +133,65 @@ namespace Pal3.BattleEditor.Tests
         }
 
         private static BattleActorSnapshot Actor(BattleSession session, string id) => session.Actors.Single(actor => actor.Id == id);
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void HudAllyCountIncludesDefeatedPartyMembersAndSnapshotsKeepNativeOrder(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("B", BattleSide.Ally, BattleSlot.Fire, 0));
+            scenario.Participants.Add(Participant("E1", BattleSide.Enemy, BattleSlot.Fire));
+            BattleSession session = Session(scenario, Array.Empty<BattleAbilityData>(), new[]
+            {
+                new BattleActorData { InstanceId = "A", Identity = 2 },
+                new BattleActorData { InstanceId = "B", Identity = 0 }
+            });
+            IReadOnlyList<BattleActorSnapshot> before = session.Actors;
+            Assert.That(session.HudAllyCount, Is.EqualTo(2));
+            Assert.That(before.Select(actor => actor.NativeIndex), Is.Ordered);
+            Assert.That(before.First().Id, Is.EqualTo("B"));
+            Assert.That(before.Single(actor => actor.Id == "A").States, Is.Empty);
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            Steps(session, 1);
+            Assert.That(session.HudAllyCount, Is.EqualTo(session.Actors.Count(actor => actor.Side == BattleSide.Ally)));
+            Assert.That(before.Single(actor => actor.Id == "A").CurrentAction, Is.Null);
+            Assert.That(before.Single(actor => actor.Id == "A").NativePresentationTick, Is.Zero);
+            Assert.That(Actor(session, "A").NativePresentationTick, Is.GreaterThan(0));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void PresentationBuffersRefreshInPlaceWithoutChangingOtherViewsOrSavedActors(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("B", BattleSide.Ally, BattleSlot.Fire, 0));
+            BattleSession session = Session(scenario, Array.Empty<BattleAbilityData>(), new[]
+            {
+                new BattleActorData { InstanceId = "A", Identity = 2 },
+                new BattleActorData { InstanceId = "B", Identity = 0 }
+            });
+            var hud = new BattleSession.ActorPresentationBuffer();
+            var preview = new BattleSession.ActorPresentationBuffer();
+            var saved = session.Actors;
+            var other = preview.Capture(session);
+            var view = hud.Capture(session);
+            var original = view.ToArray();
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            Steps(session, 1);
+            var expected = session.Actors;
+            Assert.That(hud.Capture(session), Is.SameAs(view));
+            CollectionAssert.AreEquivalent(original, view);
+            Assert.That(view.Select(a => a.Id), Is.EqualTo(expected.Select(a => a.Id)));
+            Assert.That(view.Select(a => a.NativePresentationTick), Is.EqualTo(expected.Select(a => a.NativePresentationTick)));
+            Assert.That(view.Single(a => a.Id == "A").NativePresentationTick, Is.GreaterThan(0));
+            Assert.That(saved.Single(a => a.Id == "A").NativePresentationTick, Is.Zero);
+            Assert.That(other.Single(a => a.Id == "A").NativePresentationTick, Is.Zero);
+
+            var next = Session(Scenario(variant), Array.Empty<BattleAbilityData>());
+            var resized = hud.Capture(next);
+            Assert.That(resized.Count, Is.EqualTo(next.Actors.Count));
+            Assert.That(resized.All(a => a.CurrentAction == null), Is.True);
+        }
 
         private static void Steps(BattleSession session, int count)
         {
@@ -343,7 +416,9 @@ namespace Pal3.BattleEditor.Tests
             Steps(session, chargeTicks - 1);
             Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Casting));
             Assert.That(Actor(session, "A").Mp, Is.EqualTo(100));
-            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.Zero);
+            var beforeUse = Actor(session, "A").Skills;
+            Assert.That(beforeUse.Single().Uses, Is.Zero);
+            Assert.That(Actor(session, "A").Skills, Is.SameAs(beforeUse));
             Steps(session, 1);
             Assert.That(Actor(session, "A").CastGauge, Is.EqualTo(11500));
             Assert.That(Actor(session, "A").Pose, Is.Not.EqualTo(BattlePose.Casting));
@@ -353,6 +428,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "E").Hp, Is.LessThan(500));
             Assert.That(Actor(session, "A").Mp, Is.EqualTo(90));
             Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(1));
+            Assert.That(beforeUse.Single().Uses, Is.Zero);
         }
 
         [TestCase("PAL3", null)]
@@ -625,12 +701,17 @@ namespace Pal3.BattleEditor.Tests
             magic.States = new[] { new BattleStatusEffect(BattleState.AttackDecrease, false) };
             BattleSession session = Session(scenario, new[] { magic }, new[] { new BattleActorData
                 { InstanceId = "E", InitialStates = new[] { BattleState.Barrier } } });
+            var original = Actor(session, "A").Skills;
             session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301));
             Steps(session, 5);
             Assert.That(Actor(session, "E").Hp, Is.EqualTo(500));
             Assert.That(Actor(session, "E").States.Select(status => status.State), Is.EqualTo(new[] { BattleState.Barrier }));
             Assert.That(Actor(session, "A").Mp, Is.EqualTo(90));
-            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(expectedUses));
+            var current = Actor(session, "A").Skills;
+            Assert.That(current.Single().Uses, Is.EqualTo(expectedUses));
+            Assert.That(original.Single().Uses, Is.EqualTo(initialUses));
+            if (initialUses == expectedUses)
+                Assert.That(current, Is.SameAs(original));
         }
 
         [TestCase("PAL3", 126, 76)]

@@ -7,7 +7,6 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using Battle;
     using Battle.Presentation;
     using UnityEngine;
@@ -20,6 +19,7 @@ namespace Pal3.BattleEditor
         private BattleSwordSparkProjection _swordSparks;
         private long _swordSparkTick;
         private Material _swordSparkMaterial;
+        private Texture2D _swordSparkTexture;
 
         public IReadOnlyList<BattleSwordSparkFrame> SwordSparkFrames => _swordSparks?.Frames ?? Array.Empty<BattleSwordSparkFrame>();
 
@@ -40,8 +40,16 @@ namespace Pal3.BattleEditor
             _swordSparkTick = battle.SimulationTick;
             if (elapsed == 0)
                 return;
-            BattleActorSnapshot actor = actors.FirstOrDefault(actor => actor.Side == BattleSide.Ally &&
-                actor.NativeIndex == 0 && battle.Definitions.Actors[actor.Id].Identity == 0);
+            BattleActorSnapshot actor = null;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                BattleActorSnapshot candidate = actors[i];
+                if (candidate.Side == BattleSide.Ally && candidate.NativeIndex == 0 && battle.Definitions.Actors[candidate.Id].Identity == 0)
+                {
+                    actor = candidate;
+                    break;
+                }
+            }
             bool visible = actor?.Alive == true && !battle.IsModalPresentation;
             _swordSparks.Advance(elapsed * BattleSession.StepSeconds, visible, actor?.MagicSword?.Energy ?? 0);
         }
@@ -67,19 +75,21 @@ namespace Pal3.BattleEditor
                 _swordSparkMaterial.SetInt("_ZTest", (int)CompareFunction.Always);
                 _swordSparkMaterial.SetInt("_Cull", (int)CullMode.Off);
             }
-            Texture2D texture = View.GetTexture("basedata.cpk\\effect\\flareBlue3.bmp");
+            if (_swordSparkTexture == null)
+                _swordSparkTexture = View.GetTexture("basedata.cpk\\effect\\flareBlue3.bmp");
             var context = new BattleHudViewport(viewport, safeInsets);
             using (new BattleHudCanvas(context))
             {
-                int partyCount = _swordSparkOwner.Actors.Count(actor => actor.Side == BattleSide.Ally);
+                int partyCount = _swordSparkOwner.HudAllyCount;
                 Rect card = context.StateCard(0, partyCount);
                 float nativeY = BattleHudLayout.StateCard(0).y;
                 float scale = card.height / BattleHudLayout.StateCardHeight;
-                foreach (BattleSwordSparkFrame frame in frames)
+                for (int i = 0; i < frames.Count; i++)
                 {
+                    BattleSwordSparkFrame frame = frames[i];
                     var rect = new Rect(card.x + frame.X * scale, card.y + (frame.Y - nativeY) * scale,
                         frame.Size * scale, frame.Size * scale);
-                    Graphics.DrawTexture(rect, texture, new Rect(0, 0, 1, 1), 0, 0, 0, 0,
+                    Graphics.DrawTexture(rect, _swordSparkTexture, new Rect(0, 0, 1, 1), 0, 0, 0, 0,
                         new Color32(255, 255, 255, frame.Alpha), _swordSparkMaterial);
                 }
             }
@@ -90,6 +100,7 @@ namespace Pal3.BattleEditor
             if (_swordSparkMaterial != null)
                 Object.DestroyImmediate(_swordSparkMaterial);
             _swordSparkMaterial = null;
+            _swordSparkTexture = null;
             _swordSparks?.Clear();
             _swordSparks = null;
             _swordSparkOwner = null;

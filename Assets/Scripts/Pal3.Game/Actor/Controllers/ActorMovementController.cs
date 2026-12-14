@@ -1062,13 +1062,12 @@ namespace Pal3.Game.Actor.Controllers
         {
             passable = false;
             groundY = float.MinValue;
-            var sceneManager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+            var sceneManager = ServiceLocator.GetExisting<SceneManager>();
             GameScene scene = sceneManager?.GetCurrentScene();
             if (scene == null || !ReferenceEquals(scene.GetTilemap(), _tilemap) ||
                 !_tilemap.TryGetTile(position, layer, out NavTile tile))
                 return false;
-            var minimap = ServiceLocator.Instance.GetAllRegisteredServices()
-                .OfType<GameSystems.Minimap.MinimapManager>().FirstOrDefault();
+            var minimap = ServiceLocator.GetExisting<GameSystems.Minimap.MinimapManager>();
             var map = minimap?.GetNativeObjectOwnershipMap(scene);
             Vector2Int target = _tilemap.GetTilePosition(position, layer);
             if (map == null || !map.TryGetObjectOwnerId(layer, target.x, target.y, out int ownerId) ||
@@ -1661,12 +1660,11 @@ namespace Pal3.Game.Actor.Controllers
             BeginScriptedMovement();
             bool[] walkability = null;
 #if PAL3
-            var sceneManager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+            var sceneManager = ServiceLocator.GetExisting<SceneManager>();
             GameScene scene = sceneManager?.GetCurrentScene();
             if (scene != null && ReferenceEquals(scene.GetTilemap(), _tilemap))
             {
-                var minimap = ServiceLocator.Instance.GetAllRegisteredServices()
-                    .OfType<GameSystems.Minimap.MinimapManager>().FirstOrDefault();
+                var minimap = ServiceLocator.GetExisting<GameSystems.Minimap.MinimapManager>();
                 walkability = minimap?.GetInteractionNavigationMap(scene)?.CaptureSwordBridgeWalkability(_currentLayerIndex);
             }
 #endif

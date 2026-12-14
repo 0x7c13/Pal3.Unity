@@ -14,6 +14,7 @@ namespace Pal3.Game.Scene
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
     using Core.DataReader.Sce;
     using Core.DataReader.Scn;
     using Core.Utilities;
@@ -195,6 +196,8 @@ namespace Pal3.Game.Scene
             finally
             {
                 IsLoadingScene = previousLoading;
+                if (!completed || _currentGameScene.GetSceneInfo().SceneType != SceneType.InDoor)
+                    _resourceProvider.RoomCache.Clear();
                 SceneLoadFinished?.Invoke(completed);
             }
         }
@@ -220,7 +223,8 @@ namespace Pal3.Game.Scene
 #endif
             if (saveCurrentScene)
                 PrepareNativeArchiveQueryPublication()?.Commit();
-            DisposeCurrentScene();
+            bool allowReuse = saveCurrentScene && !restoreCheckpointObjects && !IsOverworldSuspendedForBattle;
+            DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
@@ -447,14 +451,19 @@ namespace Pal3.Game.Scene
             _temporarilyDisabledGameObjects.Clear();
         }
 
-        private void DisposeCurrentScene()
+        private void DisposeCurrentScene(ScnSceneInfo? next = null)
         {
+            if (next == null)
+                _resourceProvider.RoomCache.Clear();
+
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
 
             if (_currentGameScene != null)
             {
                 Pal3.Instance.Execute(new SceneLeavingCurrentSceneNotification());
+                if (next is { } destination)
+                    _currentGameScene.PrepareRoomTransition(destination);
                 _currentGameScene = null;
             }
 
@@ -463,7 +472,14 @@ namespace Pal3.Game.Scene
             if (_currentSceneRoot?.NativeObject is GameObject root && root != null)
             {
                 // Unregister scene and actor command targets before loading another scene this frame.
-                root.SetActive(false);
+                try
+                {
+                    root.SetActive(false);
+                }
+                finally
+                {
+                    _resourceProvider.RoomCache.EndUnload();
+                }
                 _currentSceneRoot.Destroy();
             }
 

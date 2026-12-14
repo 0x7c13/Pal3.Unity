@@ -48,6 +48,7 @@ namespace Pal3.Battle
         private void InitializeActorMechanics(Actor actor)
         {
             actor.Skills.AddRange(actor.Initial.Skills.Select(skill => skill.Copy()));
+            actor.SkillsChanged();
             if (Definitions == null)
             {
                 InitializeActorMagicSword(actor);
@@ -91,12 +92,18 @@ namespace Pal3.Battle
 
         private int[] EffectiveAttributes(Actor actor)
         {
-            int[] attributes = actor.Attributes.ToArray();
-            if (_statusRules != null)
+            var attributes = new int[actor.Attributes.Length];
+            CopyEffectiveAttributes(actor, attributes);
+            return attributes;
+        }
+
+        private void CopyEffectiveAttributes(Actor actor, Span<int> attributes)
+        {
+            actor.Attributes.AsSpan().CopyTo(attributes);
+            if (_statusRules != null && actor.States.Count != 0)
                 for (int index = 3; index <= 6; index++)
                     attributes[index] = _statusRules.ModifyAttribute(index, attributes[index], actor.States.Keys);
             AdjustPal3AEffectiveAttributes(actor, attributes);
-            return attributes;
         }
 
         private BattleParticipant RuleParticipant(Actor actor)
@@ -113,15 +120,6 @@ namespace Pal3.Battle
                 Attributes = EffectiveAttributes(actor)
             };
         }
-
-        private IReadOnlyList<BattleStatusSnapshot> StatusSnapshots(Actor actor) => Array.AsReadOnly(actor.States.Values.OrderBy(value => value.State)
-            .Select(value => new BattleStatusSnapshot
-            {
-                State = value.State,
-                LatentRounds = value.LatentRounds,
-                RemainingRounds = value.RemainingRounds,
-                Permanent = value.Permanent
-            }).ToArray());
 
         public string CanSubmit(BattleCommand command) => ValidateCommand(command, false);
 

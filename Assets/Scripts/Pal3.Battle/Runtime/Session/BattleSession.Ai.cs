@@ -13,6 +13,7 @@ namespace Pal3.Battle
     public sealed partial class BattleSession
     {
         private BattleAi _ai;
+        private BattleAiSkill[] _aiItems;
         private SessionAiPort _aiPort;
         private readonly Dictionary<int, BattleAiCommand> _aiLastCommands = new();
         private readonly Dictionary<(string Actor, int Ability), BattleSkill> _aiSkillAliases = new();
@@ -278,41 +279,49 @@ namespace Pal3.Battle
 
         private void RefreshAiSnapshot()
         {
-            for (int index = 0; index < 11; index++)
+            bool firstAlive = ActorAtNativeIndex(0)?.Alive == true;
+            for (int index = 0; index < _ai.Roles.Length; index++)
             {
                 Actor actor = ActorAtNativeIndex(index);
-                BattleAiProfile profile = _ai.Roles[index].Profile;
+                BattleAiRole role = _ai.Roles[index];
                 if (actor == null)
                 {
-                    _ai.Roles[index] = new BattleAiRole { Profile = profile };
+                    if (role.Valid)
+                        _ai.Roles[index] = new BattleAiRole { Profile = role.Profile };
                     continue;
                 }
-                int[] bad = actor.States.Keys.Where(AiBadState).Select(state => (int)state + 1).OrderBy(state => state).ToArray();
-                _ai.Roles[index] = new BattleAiRole
+
+                // Only the first state in native order is used. Zero denotes no bad state.
+                int worst = 0;
+                foreach (BattleState state in actor.States.Keys)
                 {
-                    Valid = true,
-                    Alive = actor.Alive,
-                    Fled = actor.Escaped,
-                    Fleeing = IsFleeing(actor),
-                    Boss = actor.Initial.Side == BattleSide.Enemy && actor.Definition.Boss,
-                    EnemyFriend = actor.Initial.InstanceId == _scenario.EnemyAiIgnoredActor || Definitions.Variant == "PAL3" && index == 3 &&
-                        _actors.Any(enemy => enemy.Initial.Side == BattleSide.Enemy && enemy.Initial.ActorId == 708),
-                    Identity = actor.Initial.ActorId,
-                    Hp = actor.Hp,
-                    MaxHp = actor.Attributes[0],
-                    Mp = actor.Mp,
-                    MaxMp = actor.Attributes[2],
-                    Chaos = Has(actor, BattleState.Chaos),
-                    Madness = Has(actor, BattleState.Madness),
-                    Seal = Has(actor, BattleState.Seal),
-                    BadState = bad.Length > 0,
-                    // The released getter checks role zero's alive flag before scanning any target.
-                    WorstBadState = ActorAtNativeIndex(0)?.Alive == true ? bad.FirstOrDefault() : 0,
-                    Profile = profile,
-                    Skills = CaptureAiSkills(actor)
-                };
+                    int id = (int)state + 1;
+                    if (AiBadState(state) && (worst == 0 || id < worst))
+                        worst = id;
+                }
+
+                // Roles are private to the session AI. Preserve the configured profile.
+                role.Valid = true;
+                role.Alive = actor.Alive;
+                role.Fled = actor.Escaped;
+                role.Fleeing = IsFleeing(actor);
+                role.Boss = actor.Initial.Side == BattleSide.Enemy && actor.Definition.Boss;
+                role.EnemyFriend = actor.Initial.InstanceId == _scenario.EnemyAiIgnoredActor || Definitions.Variant == "PAL3" && index == 3 &&
+                    _actors.Any(enemy => enemy.Initial.Side == BattleSide.Enemy && enemy.Initial.ActorId == 708);
+                role.Identity = actor.Initial.ActorId;
+                role.Hp = actor.Hp;
+                role.MaxHp = actor.Attributes[0];
+                role.Mp = actor.Mp;
+                role.MaxMp = actor.Attributes[2];
+                role.Chaos = Has(actor, BattleState.Chaos);
+                role.Madness = Has(actor, BattleState.Madness);
+                role.Seal = Has(actor, BattleState.Seal);
+                role.BadState = worst != 0;
+                // The released getter checks role zero's alive flag before scanning any target.
+                role.WorstBadState = firstAlive ? worst : 0;
+                role.Skills = actor.AiSkills ??= CaptureAiSkills(actor);
             }
-            _ai.Items = _inventoryOrder.Where(Definitions.Items.ContainsKey).Select(id =>
+            _ai.Items = _aiItems ??= _inventoryOrder.Where(Definitions.Items.ContainsKey).Select(id =>
                 CaptureAiSkill(Definitions.Items[id], null, _inventory[id])).ToArray();
         }
 

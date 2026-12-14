@@ -175,6 +175,20 @@ namespace Pal3.Battle
         public string CanChooseAction(string actorId, BattleAction action, int abilityId = 0) =>
             ValidateCommand(new BattleCommand(actorId, action, abilityId: abilityId), fromController: false, elementWheel: false, requireExplicitTarget: false);
 
+        public int HudAllyCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (Actor actor in _actors)
+                {
+                    if (actor.Initial.Side == BattleSide.Ally)
+                        count++;
+                }
+                return count;
+            }
+        }
+
         public bool HasAutomaticAlly
         {
             get

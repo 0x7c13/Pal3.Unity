@@ -20,9 +20,22 @@ namespace Engine.Renderer
         private MeshVertexHistory _vertexHistory;
         private IMaterial[] _materials;
 
+        public bool RetainMeshOnDisable
+        {
+            get; set;
+        }
+
         protected override void OnDisableGameEntity()
         {
-            Dispose();
+            if (!RetainMeshOnDisable)
+                Dispose();
+        }
+
+        private void OnDestroy()
+        {
+            // A suspended model can be destroyed by Unity before its owner is torn down.
+            if (RetainMeshOnDisable)
+                Dispose();
         }
 
         public Mesh Render(Vector3[] vertices,
@@ -163,6 +176,7 @@ namespace Engine.Renderer
 
         public void Dispose()
         {
+            RetainMeshOnDisable = false;
             if (_vertexHistory != null)
             {
                 _vertexHistory.Destroy();

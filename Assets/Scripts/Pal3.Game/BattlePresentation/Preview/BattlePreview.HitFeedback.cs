@@ -7,9 +7,9 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using Battle;
     using Engine.Extensions;
+    using Game.Effect.Runtime;
     using Game.Rendering.ScreenEffects;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -17,6 +17,7 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattlePreview
     {
+        private EffectQuadBuffer _feedbackQuads;
         private BattleSession _hitFeedbackOwner;
         private IReadOnlyList<BattleHitFlashSnapshot> _hitFeedbackFrames = Array.Empty<BattleHitFlashSnapshot>();
         private readonly List<BattleWeaponSpark> _weaponSparks = new();
@@ -112,20 +113,18 @@ namespace Pal3.BattleEditor
                 return;
 
             EnsureHitFeedbackMesh(false);
-            var vertices = new List<Vector3>();
-            var uv = new List<Vector2>();
-            var colors = new List<Color32>();
-            var indices = new List<int>();
+            _feedbackQuads ??= new EffectQuadBuffer();
+            _feedbackQuads.Clear();
             foreach (BattleHitFlashSnapshot flash in _hitFeedbackFrames)
             {
                 Vector3 P(float x, float z) => BattleAnimationCatalog.UnityPosition(new BattleMovementPoint(
                     flash.Position.X + x, flash.Position.Y, flash.Position.Z + z));
                 float left = flash.Frame % 4 / 4f, bottom = flash.Frame / 4 / 4f;
-                AppendFeedbackQuad(vertices, uv, colors, indices,
+                _feedbackQuads.Quad(
                     P(-100, 100), P(100, 100), P(100, -100), P(-100, -100),
                     new Vector2(left, bottom), new Vector2(left + .25f, bottom + .25f), new Color32(255, 255, 255, 255));
             }
-            UploadHitFeedback(_hitFlashMesh, vertices, uv, colors, indices);
+            _feedbackQuads.UploadTo(_hitFlashMesh);
             _hitFlashMaterial.SetInt("_ZTest", (int)(Trail.Applies ? CompareFunction.Always : CompareFunction.LessEqual));
             if (Trail.Applies)
                 return;
@@ -181,7 +180,7 @@ namespace Pal3.BattleEditor
                     if (!actor.Visible || actor.Actor.Side != BattleSide.Ally)
                         continue;
                     BattleActorDefinition definition = _hitFeedbackOwner.Definitions.Actors[actor.Actor.InstanceId];
-                    if (definition.Identity != 3 || definition.Equipment.FirstOrDefault(item => item.Slot == 0)?.WeaponType != 3 ||
+                    if (definition.Identity != 3 || definition.EquippedWeapon?.WeaponType != 3 ||
                         !actor.Renderer.RightWeaponVisible || !actor.Renderer.TryGetRightWeaponBladeTip(out Vector3 position))
                         continue;
                     _weaponSparkEmissionTime += delta;
@@ -200,44 +199,25 @@ namespace Pal3.BattleEditor
                 EnsureHitFeedbackMesh(true);
             if (_weaponSparkMesh == null)
                 return;
-            var vertices = new List<Vector3>();
-            var uv = new List<Vector2>();
-            var colors = new List<Color32>();
-            var indices = new List<int>();
+            _feedbackQuads ??= new EffectQuadBuffer();
+            _feedbackQuads.Clear();
             float radius = BattleWeaponSpark.Size / 2 / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             Vector3 right = camera.transform.right * radius, up = camera.transform.up * radius;
             foreach (BattleWeaponSpark spark in _weaponSparks)
             {
                 Vector3 center = BattleAnimationCatalog.UnityPosition(spark.Position);
-                AppendFeedbackQuad(vertices, uv, colors, indices,
+                _feedbackQuads.Quad(
                     center - right - up, center + right - up, center + right + up, center - right + up,
                     Vector2.zero, Vector2.one, new Color32(255, 255, 255, spark.Alpha));
             }
-            UploadHitFeedback(_weaponSparkMesh, vertices, uv, colors, indices);
-            _weaponSparkObject.GetComponent<MeshRenderer>().enabled = vertices.Count > 0;
-        }
-
-        private static void AppendFeedbackQuad(List<Vector3> vertices, List<Vector2> uv, List<Color32> colors, List<int> indices,
-            Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector2 minimum, Vector2 maximum, Color32 color)
-        {
-            int first = vertices.Count;
-            vertices.AddRange(new[] { a, b, c, d });
-            uv.AddRange(new[] { minimum, new Vector2(maximum.x, minimum.y), maximum, new Vector2(minimum.x, maximum.y) });
-            colors.AddRange(new[] { color, color, color, color });
-            indices.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
-        }
-
-        private static void UploadHitFeedback(Mesh mesh, List<Vector3> vertices, List<Vector2> uv, List<Color32> colors, List<int> indices)
-        {
-            mesh.Clear();
-            mesh.SetVertices(vertices);
-            mesh.SetUVs(0, uv);
-            mesh.SetColors(colors);
-            mesh.SetTriangles(indices, 0);
+            _feedbackQuads.UploadTo(_weaponSparkMesh);
+            _weaponSparkObject.GetComponent<MeshRenderer>().enabled = _feedbackQuads.QuadCount > 0;
         }
 
         private void DisposeHitFeedback()
         {
+            if (_hitFlashScreenEffects != null)
+                _hitFlashScreenEffects.BattleHitFlash = default;
             foreach (Mesh mesh in new[] { _hitFlashMesh, _weaponSparkMesh })
                 if (mesh != null)
                     Object.DestroyImmediate(mesh);
@@ -249,6 +229,7 @@ namespace Pal3.BattleEditor
                     View.ReleaseCompositeObject(root);
             _hitFeedbackFrames = Array.Empty<BattleHitFlashSnapshot>();
             _weaponSparks.Clear();
+            _feedbackQuads = null;
             _hitFeedbackOwner = null;
         }
     }

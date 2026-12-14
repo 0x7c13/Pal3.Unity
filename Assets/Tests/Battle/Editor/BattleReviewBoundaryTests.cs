@@ -327,6 +327,18 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(flashes.IsReadOnly, Is.True);
             Assert.Throws<NotSupportedException>(() => flashes[0] = null);
             Assert.That(session.HitFlashes.Single(), Is.Not.Null);
+            long first = flashes[0].Id;
+            for (int tick = 0; tick < 8; tick++)
+                session.Step();
+            Invoke(session, "ShowOriginalHitFlash", Actor(session, "E"));
+            Assert.That(session.HitFlashes.Count, Is.EqualTo(2));
+            for (int tick = 0; tick < 12; tick++)
+                session.Step();
+            Assert.That(session.HitFlashes.Single().Id, Is.GreaterThan(first));
+            for (int tick = 0; tick < 10; tick++)
+                session.Step();
+            Assert.That(session.HitFlashes, Is.SameAs(Array.Empty<BattleHitFlashSnapshot>()));
+            Assert.That(flashes.Single().Id, Is.EqualTo(first));
         }
 
         [TestCase("PAL3")]

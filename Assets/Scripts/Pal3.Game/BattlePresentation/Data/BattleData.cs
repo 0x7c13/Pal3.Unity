@@ -16,6 +16,7 @@ namespace Pal3.BattleEditor
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader;
+    using Core.DataReader.Dat;
     using Core.DataReader.Gdb;
     using Core.DataReader.Data;
     using Core.DataReader.Ini;
@@ -67,6 +68,20 @@ namespace Pal3.BattleEditor
         public string Fingerprint
         {
             get;
+        }
+
+        private IReadOnlyList<IReadOnlyList<BattleCameraTask>> _cameraLists;
+
+        internal BattleCameraController CreateCameraController(BattleCameraPose initialPose,
+            Func<int, BattleMovementPoint> tracePosition, float fieldOfView)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(BattleData));
+
+            // Only the compiled definitions belong to the data set. Playback, trace
+            // targets and timing are owned by a fresh controller for each battle.
+            _cameraLists ??= BattleCameraDirector.Compile(Read("basedata.cpk\\cbdata\\flexcam.dat", new FlexCameraFileReader()));
+            return new BattleCameraController(_cameraLists, initialPose, tracePosition, fieldOfView);
         }
 
         private EffectDefinitionFile _effectDefinitions;
@@ -362,6 +377,7 @@ namespace Pal3.BattleEditor
             _commonDefinitions = null;
             _numberGlyphs = null;
             _partyModels.Clear();
+            _cameraLists = null;
             _effectDefinitions = null;
             Resources.Dispose();
         }

@@ -16,6 +16,8 @@ namespace Engine.Utilities
     {
         private static T _instance;
 
+        protected static T ExistingInstance => _instance;
+
         public static T Instance
         {
             get

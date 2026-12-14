@@ -121,7 +121,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             if (!_nativeStateKnown || ObjectInfo.GetParameterValue(1) == 0f)
                 return;
-            var states = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneStateManager>().FirstOrDefault();
+            var states = ServiceLocator.GetExisting<SceneStateManager>();
             states?.SetNativeDoorState(SceneInfo, ObjectInfo.Id, NativeDoorInteractionCount,
                 NativeDoorInteractionState, ScriptMovementSpecialState, _nativeCompleted, RuntimeNonBlocking);
         }

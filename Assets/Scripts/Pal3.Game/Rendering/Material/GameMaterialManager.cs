@@ -70,11 +70,40 @@ namespace Pal3.Game.Rendering.Material
         private const int ALPHA_CUTOUT_MATERIAL_POOL_SIZE = 1500;
         private const int OPAQUE_MATERIAL_POOL_SIZE = 2000;
 
-        private readonly Stack<IMaterial> _waterMaterialPool = new();
-        private readonly Stack<IMaterial> _transparentMaterialPool = new();
-        private readonly Stack<IMaterial> _alphaCutoutMaterialPool = new();
-        private readonly Stack<IMaterial> _opaqueMaterialPool = new();
+        private sealed class MaterialPool : Stack<IMaterial>
+        {
+            private readonly int _defaultLimit;
 
+            public int Limit
+            {
+                get; private set;
+            }
+
+            public MaterialPool(int limit)
+            {
+                _defaultLimit = Limit = limit;
+            }
+
+            public void KeepReturnedMaterials()
+            {
+                Limit = Math.Max(_defaultLimit, Count);
+            }
+
+            public void Reset(bool clear)
+            {
+                Limit = _defaultLimit;
+                int remaining = clear ? 0 : Limit;
+                while (Count > remaining)
+                    Pop().Destroy();
+            }
+        }
+
+        private readonly MaterialPool _waterMaterialPool = new(WATER_MATERIAL_POOL_SIZE);
+        private readonly MaterialPool _transparentMaterialPool = new(TRANSPARENT_MATERIAL_POOL_SIZE);
+        private readonly MaterialPool _alphaCutoutMaterialPool = new(ALPHA_CUTOUT_MATERIAL_POOL_SIZE);
+        private readonly MaterialPool _opaqueMaterialPool = new(OPAQUE_MATERIAL_POOL_SIZE);
+
+        private bool _collectingOutdoorMaterials;
         private bool _disposed;
 
         public GameMaterialManager(IMaterialFactory materialFactory, bool usesToonRendering, Native.GameBoxNativeLighting nativeLighting = null) : base(materialFactory)
@@ -92,22 +121,39 @@ namespace Pal3.Game.Rendering.Material
             if (_disposed)
                 return;
             _disposed = true;
-            DisposePool(_waterMaterialPool);
-            DisposePool(_transparentMaterialPool);
-            DisposePool(_alphaCutoutMaterialPool);
-            DisposePool(_opaqueMaterialPool);
+            ResetScenePools(clear: true);
             _waterMaterial.Destroy();
             _transparentMaterial.Destroy();
             _alphaCutoutMaterial.Destroy();
             _opaqueMaterial.Destroy();
         }
 
-        private static void DisposePool(Stack<IMaterial> pool)
+        // Capture only materials returned by this unload. Keep that capacity while indoors
+        // so a room can borrow and return them without shrinking the outdoor working set.
+        internal void BeginOutdoorUnload()
         {
-            while (pool.TryPop(out IMaterial material))
-            {
-                material.Destroy();
-            }
+            _collectingOutdoorMaterials = true;
+        }
+
+        internal void EndOutdoorUnload()
+        {
+            if (!_collectingOutdoorMaterials)
+                return;
+
+            _collectingOutdoorMaterials = false;
+            _waterMaterialPool.KeepReturnedMaterials();
+            _transparentMaterialPool.KeepReturnedMaterials();
+            _alphaCutoutMaterialPool.KeepReturnedMaterials();
+            _opaqueMaterialPool.KeepReturnedMaterials();
+        }
+
+        internal void ResetScenePools(bool clear = false)
+        {
+            _collectingOutdoorMaterials = false;
+            _waterMaterialPool.Reset(clear);
+            _transparentMaterialPool.Reset(clear);
+            _alphaCutoutMaterialPool.Reset(clear);
+            _opaqueMaterialPool.Reset(clear);
         }
 
         /// <inheritdoc/>
@@ -208,19 +254,18 @@ namespace Pal3.Game.Rendering.Material
             if (material == null || material.IsNativeObjectDisposed)
                 return;
 
-            (Stack<IMaterial> pool, int capacity) = material.ShaderName switch
+            MaterialPool pool = material.ShaderName switch
             {
-                WaterShaderName or ToonWaterShaderName => (_waterMaterialPool, WATER_MATERIAL_POOL_SIZE),
-                TransparentShaderName or ToonTransparentShaderName => (_transparentMaterialPool, TRANSPARENT_MATERIAL_POOL_SIZE),
-                AlphaCutoutShaderName or ToonCutoutShaderName => (_alphaCutoutMaterialPool,
-                    ALPHA_CUTOUT_MATERIAL_POOL_SIZE),
-                OpaqueShaderName or ToonOpaqueShaderName => (_opaqueMaterialPool, OPAQUE_MATERIAL_POOL_SIZE),
-                _ => (null, 0),
+                WaterShaderName or ToonWaterShaderName => _waterMaterialPool,
+                TransparentShaderName or ToonTransparentShaderName => _transparentMaterialPool,
+                AlphaCutoutShaderName or ToonCutoutShaderName => _alphaCutoutMaterialPool,
+                OpaqueShaderName or ToonOpaqueShaderName => _opaqueMaterialPool,
+                _ => null,
             };
 
             if (pool == null)
                 return;
-            if (_disposed || pool.Count >= capacity)
+            if (_disposed || (!_collectingOutdoorMaterials && pool.Count >= pool.Limit))
             {
                 material.Destroy();
                 return;

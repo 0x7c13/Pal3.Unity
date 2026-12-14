@@ -10,9 +10,50 @@ namespace Pal3.Game.Tests
     using Engine.Renderer;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.TestTools.Constraints;
+    using Is = UnityEngine.TestTools.Constraints.Is;
 
     public sealed class MeshVertexHistoryTests
     {
+        [Test]
+        public void NewHistoryReusesWarmBuffersWithoutChangingTheFirstMesh()
+        {
+            var firstOwner = new GameObject("First history");
+            var secondOwner = new GameObject("Second history");
+            var first = new Mesh();
+            var second = new Mesh();
+            try
+            {
+                first.SetVertices(new[] { Vector3.left, Vector3.down, Vector3.back });
+                second.SetVertices(new[] { Vector3.one });
+                var initialize = typeof(MeshVertexHistory).GetMethod("Initialize", BindingFlags.Instance | BindingFlags.NonPublic);
+                var history = firstOwner.AddComponent<MeshVertexHistory>();
+                initialize.Invoke(history, new[] { first });
+                var other = secondOwner.AddComponent<MeshVertexHistory>();
+                var initializeOther = (System.Action<Mesh>)initialize.CreateDelegate(typeof(System.Action<Mesh>), other);
+                Assert.That(() => System.GC.KeepAlive(new byte[256]), Is.AllocatingGCMemory());
+                Assert.That(() => initializeOther(second), Is.Not.AllocatingGCMemory());
+
+                var previous = new List<Vector4>();
+                first.GetUVs(4, previous);
+                Assert.That(previous, Is.EqualTo(new[]
+                {
+                    new Vector4(-1, 0, 0, 2),
+                    new Vector4(0, -1, 0, 2),
+                    new Vector4(0, 0, -1, 2),
+                }));
+                second.GetUVs(4, previous);
+                Assert.That(previous, Is.EqualTo(new[] { new Vector4(1, 1, 1, 2) }));
+            }
+            finally
+            {
+                Object.DestroyImmediate(firstOwner);
+                Object.DestroyImmediate(secondOwner);
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+            }
+        }
+
         [Test]
         public void CameraHostSceneDoesNotRestrictHistoryButSceneOverrideAndLayersDo()
         {

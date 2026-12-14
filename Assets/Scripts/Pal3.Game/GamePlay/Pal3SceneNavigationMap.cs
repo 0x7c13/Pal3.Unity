@@ -676,7 +676,10 @@ namespace Pal3.Game.GamePlay
         private static bool SameGeometry(ObjectSnapshot a, ObjectSnapshot b) =>
             a.Info.LayerIndex == b.Info.LayerIndex && a.Position == b.Position && a.Rotation == b.Rotation &&
             a.Fallen == b.Fallen && a.ModelPath == b.ModelPath && a.Info.Type == b.Info.Type && a.Info.Name == b.Info.Name &&
-            a.Info.TileMapTriggerRect.Equals(b.Info.TileMapTriggerRect);
+            SameRect(a.Info.TileMapTriggerRect, b.Info.TileMapTriggerRect);
+
+        private static bool SameRect(GameBoxRect a, GameBoxRect b) =>
+            a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
 
         private bool Inside(int layer, int x, int y) => layer >= 0 && layer < _layers.Length &&
             x >= 0 && y >= 0 && x < _layers[layer].Width && y < _layers[layer].Height;
@@ -973,6 +976,7 @@ namespace Pal3.Game.GamePlay
             private readonly Func<string, byte[]> _readBytes;
             private readonly ScnSceneInfo _scene;
             private readonly Dictionary<string, NativeObb?> _cache = new(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, string> _authoredPaths = new(StringComparer.Ordinal);
 
             public ModelBounds(GameResourceProvider resources, ICpkFileSystem files, ScnSceneInfo scene)
             {
@@ -1011,11 +1015,16 @@ namespace Pal3.Game.GamePlay
             {
                 if (string.IsNullOrEmpty(info.Name) || info.Name.StartsWith('+'))
                     return string.Empty;
-                if (info.Name.StartsWith('_'))
-                    return FileConstants.GetGameObjectModelFileVirtualPath(_scene, info.Name);
-                return info.Name.Contains('.')
-                    ? FileConstants.GetGameObjectModelFileVirtualPath(info.Name)
-                    : FileConstants.GetGameItemModelFileVirtualPath(info.Name);
+                // Pointer hover can query the same authored model every frame.
+                // Explicit runtime model paths still bypass this scene-local lookup.
+                string name = info.Name;
+                if (_authoredPaths.TryGetValue(name, out string path))
+                    return path;
+                path = name.StartsWith('_') ? FileConstants.GetGameObjectModelFileVirtualPath(_scene, name) :
+                    name.Contains('.') ? FileConstants.GetGameObjectModelFileVirtualPath(name) :
+                    FileConstants.GetGameItemModelFileVirtualPath(name);
+                _authoredPaths.Add(name, path);
+                return path;
             }
 
             private NativeObb? Load(string path)

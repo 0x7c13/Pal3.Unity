@@ -134,6 +134,18 @@ namespace Pal3.Core.FileSystem
                 $"The file <{fileVirtualPath}> does not exist in any of the CPK archives");
         }
 
+        /// <summary>Fill the start of a caller-owned buffer and return the entry length.</summary>
+        public int ReadInto(string fileVirtualPath, byte[] destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+            if (!FileExistsInternal(fileVirtualPath, out uint crc, out string archive))
+                throw new FileNotFoundException(fileVirtualPath);
+            CpkArchive source = _cpkArchives[archive];
+            source.ReadAllBytes(crc, streamCompressedInput: false, destination: destination);
+            return checked((int)source.GetFileSizes(crc).length);
+        }
+
         /// <summary>Read uncompressed and stored sizes, including segmented archive resolution.</summary>
         public (long length, long packedLength) GetFileSizes(string fileVirtualPath)
         {

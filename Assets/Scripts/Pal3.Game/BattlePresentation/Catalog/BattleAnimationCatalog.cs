@@ -31,6 +31,8 @@ namespace Pal3.BattleEditor
             public Vector3 Home;
             public readonly Dictionary<BattlePose, string> Clips = new();
             public Dictionary<BattlePose, int> Durations = new();
+            public readonly Dictionary<string, int> AbilityBodyTicks = new(StringComparer.Ordinal);
+            public string AbilityIdleClip;
         }
 
         private readonly Dictionary<string, ActorDefinition> _actors = new(StringComparer.Ordinal);
@@ -41,7 +43,52 @@ namespace Pal3.BattleEditor
         private readonly int _sceneElement;
         private readonly EffectLinkerFile _linkers;
 
-        public List<string> Diagnostics { get; } = new();
+        // Full inventories include many items without combat effects. Capture the
+        // validation result in order, but only build the strings for a reader.
+        internal sealed class AbilityDiagnostics
+        {
+            private List<(int Actor, int Ability, string Reason)> _entries = new();
+            private List<string> _messages;
+
+            private static string Format(int actor, int ability, string reason) =>
+                $"Actor {actor}, ability {ability}: {reason ?? MissingEffectLinker(ability)}";
+
+            public void Record(int actor, int ability, string reason)
+            {
+                if (_messages == null)
+                    _entries.Add((actor, ability, reason));
+                else
+                    _messages.Add(Format(actor, ability, reason));
+            }
+
+            public void Append(AbilityDiagnostics source)
+            {
+                // A summon commits a second catalog during combat. Keep an unread
+                // report deferred, and preserve any list already held by the editor.
+                if (_messages == null && source._messages == null)
+                    _entries.AddRange(source._entries);
+                else
+                    Messages.AddRange(source.Messages);
+            }
+
+            public List<string> Messages
+            {
+                get
+                {
+                    if (_messages != null)
+                        return _messages;
+                    _messages = new List<string>(_entries.Count);
+                    foreach (var entry in _entries)
+                        _messages.Add(Format(entry.Actor, entry.Ability, entry.Reason));
+                    _entries = null;
+                    return _messages;
+                }
+            }
+        }
+
+        internal AbilityDiagnostics AbilityReport { get; } = new();
+
+        public List<string> Diagnostics => AbilityReport.Messages;
 
         public BattleAnimationCatalog(BattleData data, BattleSetup setup, BattleDefinitions definitions = null)
             : this(data, setup, definitions, data.EffectLinkers)
@@ -140,20 +187,17 @@ namespace Pal3.BattleEditor
             if (ability == null)
                 return;
 
-            // The full inventory includes items without combat effects. Keep their diagnostics
-            // without unwinding the IL2CPP stack for each item on every actor.
-            string reason;
+            string reason = null;
             try
             {
                 if (FindAbilityTiming(actor.InstanceId, ability) != null)
                     return;
-                reason = MissingEffectLinker(ability.Id);
             }
             catch (Exception ex)
             {
                 reason = ex.Message;
             }
-            Diagnostics.Add($"Actor {actor.ActorId}, ability {ability.Id}: {reason}");
+            AbilityReport.Record(actor.ActorId, ability.Id, reason);
         }
 
         public static Vector3 UnityPosition(BattleMovementPoint point) =>
@@ -284,7 +328,9 @@ namespace Pal3.BattleEditor
             BattleAbilityStageProfile ordinary = FindAbilityStage(actor, ability);
             if (ordinary == null)
                 return null;
-            string clip = ordinary.RetainsBody ? null : ordinary.BodyAnimationTicks == 0 ? _data.IdleAction(participant) : AbilityClip(participant, ability);
+            string clip = ordinary.RetainsBody ? null : ordinary.BodyAnimationTicks == 0
+                ? (_actors[actor].AbilityIdleClip ??= _data.IdleAction(participant))
+                : AbilityClip(participant, ability);
             int preparation = ordinary.Kind == BattleAbilityStageKind.Item ? 1 : ordinary.Kind == BattleAbilityStageKind.Magic ? 2 : 3;
             int hit = Math.Max(0, checked((int)Math.Ceiling(ordinary.WorkSeconds / BattleSession.StepSeconds)));
             int end = Math.Max(1, Math.Max(hit, ordinary.BodyAnimationTicks));
@@ -292,6 +338,32 @@ namespace Pal3.BattleEditor
                 bodyAnimationTicks: ordinary.BodyAnimationTicks, nativeWorkTimeSeconds: ordinary.WorkSeconds);
             _abilities.Add(key, (clip, timing));
             return timing;
+        }
+
+        private static bool IsRecoveryItem(BattleAbilityDefinition ability)
+        {
+            if (ability.ItemType != 1)
+                return false;
+            for (int i = 0; i < ability.Attributes.Count; i++)
+            {
+                BattleAttributeEffect effect = ability.Attributes[i];
+#if PAL3
+                if (effect.Attribute != 0)
+                    continue;
+#elif PAL3A
+                if (effect.Attribute is not (0 or 2))
+                    continue;
+#endif
+                if (effect.Mode == BattleValueMode.RecoverToMax ||
+                    effect.Mode is BattleValueMode.Absolute or BattleValueMode.Percentage && effect.Value > 0)
+                    return true;
+            }
+#if PAL3A
+            for (int i = 0; i < ability.States.Count; i++)
+                if (ability.States[i].State is not (BattleState.Dying or BattleState.Death))
+                    return true;
+#endif
+            return false;
         }
 
         private string AbilityClip(BattleParticipant actor, BattleAbilityDefinition ability)
@@ -310,13 +382,7 @@ namespace Pal3.BattleEditor
             }
             else if (ability.IsItem)
             {
-                bool Recover(int attribute) => ability.ItemType == 1 && ability.Attributes.Any(effect => effect.Attribute == attribute &&
-                    (effect.Mode == BattleValueMode.RecoverToMax || effect.Mode is BattleValueMode.Absolute or BattleValueMode.Percentage && effect.Value > 0));
-                bool recover = Recover(0);
-#if PAL3A
-                recover |= Recover(2) || ability.ItemType == 1 && ability.States.Any(state => state.State is not (BattleState.Dying or BattleState.Death));
-#endif
-                action = recover ? ActorActionType.UseItemRecover : ActorActionType.UseItemAttack;
+                action = IsRecoveryItem(ability) ? ActorActionType.UseItemRecover : ActorActionType.UseItemAttack;
             }
             else
             {

@@ -60,6 +60,45 @@ namespace Pal3.Game.Rendering.Renderer
         private float _opacity = 1f;
         private Vector3[][] _sourceNormals;
         private Vector3 _nativeLightAnchor;
+
+        // A preview can keep one retired model's CPU buffers. The live model stays
+        // untouched until its replacement has initialized and sampled successfully.
+        internal sealed class PreviewBuffers
+        {
+            private (MeshDataBuffer Mesh, Vector3[] Normals)[] _slots;
+
+            internal void Return(Mv3ModelRenderer retired)
+            {
+                if (retired._hasResources)
+                    throw new InvalidOperationException("Cannot recycle a live model.");
+                if (_slots == null || _slots.Length != retired._meshCount)
+                    _slots = new (MeshDataBuffer, Vector3[])[retired._meshCount];
+                for (int i = 0; i < _slots.Length; i++)
+                {
+                    RenderMeshComponent component = retired._renderMeshComponents[i];
+                    _slots[i] = (component.MeshDataBuffer, retired._sourceNormals?[i]);
+                    component.MeshDataBuffer = null;
+                }
+                retired._sourceNormals = null;
+            }
+
+            internal void Take(Mv3ModelRenderer next, int meshCount, bool toon)
+            {
+                if (_slots == null || _slots.Length != meshCount)
+                    return;
+                if (toon)
+                    next._sourceNormals = new Vector3[meshCount][];
+                next._renderMeshComponents = new RenderMeshComponent[meshCount];
+                for (int i = 0; i < meshCount; i++)
+                {
+                    next._renderMeshComponents[i] = new RenderMeshComponent { MeshDataBuffer = _slots[i].Mesh };
+                    if (toon)
+                        next._sourceNormals[i] = _slots[i].Normals;
+                    _slots[i] = default;
+                }
+            }
+        }
+
         private string[] _animationName;
         private uint[][] _frameTicks;
         private IGameEntity[] _meshEntities;
@@ -137,6 +176,10 @@ namespace Pal3.Game.Rendering.Renderer
                 if (_renderMeshComponents == null || _renderMeshComponents.Length != _meshCount)
                 {
                     _renderMeshComponents = new RenderMeshComponent[_meshCount];
+                }
+
+                if (_gbMaterials == null || _gbMaterials.Length != _meshCount)
+                {
                     _gbMaterials = new GameBoxMaterial[_meshCount];
                     _textures = new ITexture2D[_meshCount];
                     _textureHasAlphaChannel = new bool[_meshCount];

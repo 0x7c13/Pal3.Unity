@@ -128,7 +128,7 @@ namespace Pal3.Battle
             return null;
         }
 
-        private void AdjustPal3AEffectiveAttributes(Actor actor, int[] attributes)
+        private void AdjustPal3AEffectiveAttributes(Actor actor, Span<int> attributes)
         {
             if (_scenario.Variant != "PAL3A" || NativeActorIndex(actor) != 0 || !IsPal3ATransformed(actor.Initial.InstanceId))
                 return;

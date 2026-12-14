@@ -14,6 +14,8 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattleHudView
     {
+        private readonly BattleSession.ActorPresentationBuffer _actorBuffer = new();
+
         private readonly BattleHudPresenter _presenter = new();
         private readonly bool _simulateTouchWithMouse;
         private BattleSession _battle;
@@ -21,6 +23,7 @@ namespace Pal3.BattleEditor
         private BattlePreview _preview;
         private BattleHudLayout _layout;
         private readonly Dictionary<string, Texture2D> _spriteTextures = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(string Name, string Tooltip), (string Normal, string Highlight, string Disabled, GUIContent Label)> _buttonSprites = new();
         private readonly Dictionary<string, string> _sequenceSprites = new(StringComparer.OrdinalIgnoreCase);
         private Action _changed;
         private Action<string> _selectActor;
@@ -58,7 +61,10 @@ namespace Pal3.BattleEditor
             ClearHitControls();
             _spritePixels.Clear();
             _spriteTextures.Clear();
+            _buttonSprites.Clear();
             _sequenceSprites.Clear();
+            _vitalLabels.Clear();
+            _inspectControls.Clear();
             _selectedEnemyStatusIcons.Clear();
             _presenter.Synchronize(null);
             _presenter.SetFocusLayout(Array.Empty<(string, float, float)>());
@@ -106,6 +112,7 @@ namespace Pal3.BattleEditor
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
                 _sequenceSprites.Clear();
+                _inspectControls.Clear();
                 if (_preparedPointerBattle != combat || _preparedPointerPreview != preview)
                     ClearPreparedPointerClock();
                 _layout = new BattleHudLayout(combat.Variant);
@@ -195,17 +202,18 @@ namespace Pal3.BattleEditor
                 _renderFocus = menu.Focus;
                 _renderFocusedId = menu.FocusedId;
                 _pointer = _navigationInput ? new Vector2(float.NegativeInfinity, float.NegativeInfinity) : _viewport.ToCanvas(Event.current.mousePosition);
+                IReadOnlyList<BattleActorSnapshot> actors;
                 using (new BattleHudCanvas(_viewport))
                 {
                     DrawWheelControls();
                     DrawSceneField();
-                    IReadOnlyList<BattleActorSnapshot> actors = combat.Actors;
+                    actors = _actorBuffer.Capture(combat);
                     DrawStateCards(actors);
                     DrawSequence(actors);
                     DrawSelectedHealth(actors);
                 }
                 if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
-                    DrawCommandPage(menu.Abilities);
+                    DrawCommandPage(menu.Abilities, actors);
                 using (new BattleHudCanvas(_viewport))
                 {
                     if (Event.current.type == EventType.Repaint)
@@ -225,7 +233,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawCommandPage(IReadOnlyList<BattleHudAbility> abilities)
+        private void DrawCommandPage(IReadOnlyList<BattleHudAbility> abilities, IReadOnlyList<BattleActorSnapshot> actors)
         {
             _pageScale = CommandPageScale;
             _pageOffset = CommandPageOrigin(_pageScale);
@@ -247,13 +255,13 @@ namespace Pal3.BattleEditor
                             DrawAbilities(abilities);
                             break;
                         case BattleHudPage.Formation:
-                            DrawFormation();
+                            DrawFormation(actors);
                             break;
                         case BattleHudPage.Protection:
                             // Protection is selected directly on scene actors.
                             break;
                         case BattleHudPage.Ai:
-                            DrawAi();
+                            DrawAi(actors);
                             break;
                     }
                 }
@@ -349,10 +357,17 @@ namespace Pal3.BattleEditor
             bool hover = rect.Contains(_pointer);
             string control = ControlId(name);
             bool enabled = IsRenderFocusEnabled(control);
-            RegisterControl(control, rect, SpriteTexture(name + "0"));
+            // Cache only the fixed artwork names and label. Hit testing still uses
+            // the current preview's normal sprite, even when the button is lit.
+            if (!_buttonSprites.TryGetValue((name, tooltip), out var sprites))
+            {
+                sprites = (name + "0", name + "1", name + "3", new GUIContent("", tooltip));
+                _buttonSprites.Add((name, tooltip), sprites);
+            }
+            RegisterControl(control, rect, SpriteTexture(sprites.Normal));
             // Gold marks the active category only. Navigation focus has its own pulse below.
             bool highlight = category >= 0 ? _presenter.Category == category : selected || hover || control == _renderFocusedId;
-            int frame = !enabled && disabledImage ? 3 : highlight ? 1 : 0;
+            string sprite = !enabled && disabledImage ? sprites.Disabled : highlight ? sprites.Highlight : sprites.Normal;
             Color before = GUI.color;
             if (!enabled && !disabledImage)
                 GUI.color = new Color(1, 1, 1, .4f);
@@ -363,9 +378,9 @@ namespace Pal3.BattleEditor
                 float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
                 GUI.color *= new Color(pulse, pulse, pulse, 1f);
             }
-            Sprite(name + frame, rect);
+            Sprite(sprite, rect);
             GUI.color = before;
-            GUI.Label(rect, new GUIContent("", tooltip));
+            GUI.Label(rect, sprites.Label);
         }
 
         private void TextButton(Rect rect, string text, string controlId, string tooltip = null, int fontSize = 0)

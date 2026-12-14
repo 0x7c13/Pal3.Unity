@@ -170,6 +170,7 @@ namespace Pal3.Battle
             actor.Killer = null;
             actor.DeathTick = -1;
             actor.CorpseItem = 0;
+            actor.SkillsChanged();
             actor.Skills.Clear();
             actor.Skills.AddRange(participant.Skills.Select(skill => skill.Copy()));
             actor.States.Clear();

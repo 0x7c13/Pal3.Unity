@@ -336,8 +336,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void TickNativeChestCommon(float delta)
         {
-            if (!NativeChestOwnerIsCurrent() || !IsActivated || !_nativeChestApproaching)
+            if (!_nativeChestApproaching || !IsActivated || !NativeChestOwnerIsCurrent())
                 return;
+
+            // Keep the movement callbacks' closure off the idle path for every scene object.
+            TickNativeChestApproach(delta);
+        }
+
+        private void TickNativeChestApproach(float delta)
+        {
             if (_nativeChestPlayer.IsNullOrDisposed())
             {
                 CancelNativeChestApproach();

@@ -180,7 +180,15 @@ namespace Pal3.Battle
 
         private static int NativeActorIndex(Actor actor) => actor.NativeIndex;
 
-        private Actor ActorAtNativeIndex(int index) => _actors.FirstOrDefault(actor => NativeActorIndex(actor) == index);
+        private Actor ActorAtNativeIndex(int index)
+        {
+            foreach (Actor actor in _actors)
+            {
+                if (NativeActorIndex(actor) == index)
+                    return actor;
+            }
+            return null;
+        }
 
         // This runs in System.Proceed before ATB/state/stage. Native non-auto
         // CoAttack stages are deleted by their thread after the stage is Finished.

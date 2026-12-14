@@ -6,6 +6,7 @@
 namespace Pal3.Game.Effect.Runtime
 {
     using System;
+    using System.Buffers;
     using Core.DataReader.Data;
     using Core.DataReader.Par;
     using Core.Primitives;
@@ -34,7 +35,6 @@ namespace Pal3.Game.Effect.Runtime
             public ParticleEmitter Emitter;
             public ParticleShapeFile Shape;
             public ParticleSystem System;
-            public ParticleSystem.Particle[] Output;
             public Unit[] Units;
             public float CycleTime, Accumulator;
             public int Count;
@@ -82,7 +82,6 @@ namespace Pal3.Game.Effect.Runtime
                 var c = new Controller { Particle = _file.Particles[source.ParticleIndex], Emitter = _file.Emitters[source.EmitterIndex] };
                 int capacity = Mathf.Clamp(_file.Capacity, 1, 65536);
                 c.Units = new Unit[capacity];
-                c.Output = new ParticleSystem.Particle[capacity];
                 var child = new GameObject(c.Particle.Name) { hideFlags = HideFlags.DontSave, layer = root.layer };
                 child.transform.SetParent(root.transform, false);
                 c.System = child.AddComponent<ParticleSystem>();
@@ -276,36 +275,48 @@ namespace Pal3.Game.Effect.Runtime
 
         public override void Render(Camera camera)
         {
-            foreach (Controller c in _controllers)
+            if (_controllers.Length == 0)
+                return;
+            // All controllers have the file's capacity. SetParticles copies the active
+            // prefix synchronously, so a single scratch array serves the whole node.
+            var output = ArrayPool<ParticleSystem.Particle>.Shared.Rent(_controllers[0].Units.Length);
+            try
             {
-                int n = 0;
-                ParticleDescription p = c.Particle;
-                for (int i = 0; i < c.Units.Length; i++)
+                foreach (Controller c in _controllers)
                 {
-                    Unit u = c.Units[i];
-                    if (!u.Alive)
-                        continue;
-                    float phase = u.Age / u.Life;
-                    int frame = Mathf.Min(p.Columns - 1, (int)(phase * p.Columns));
-                    // Native texture-sheet lookup uses normalized remaining life.
-                    float atlasLife = (u.Row * p.Columns + frame + 0.25f) / (p.Rows * p.Columns);
-                    var color = new UnityEngine.Color(p.Color.Evaluate(phase, 0) / 255, p.Color.Evaluate(phase, 1) / 255,
-                        p.Color.Evaluate(phase, 2) / 255, p.Alpha.Evaluate(phase));
-                    // CEffgbParticle translates the view for the entire effect,
-                    // even for sgpar's world-space mode. Task motion therefore
-                    // moves existing particles as well as newly emitted ones.
-                    c.Output[n++] = new ParticleSystem.Particle
+                    int n = 0;
+                    ParticleDescription p = c.Particle;
+                    for (int i = 0; i < c.Units.Length; i++)
                     {
-                        position = UnityPosition(u.Position * (_sceneEffect && _file.Space != 0 ? _spaceScale : 1f) + Position + Orbit),
-                        startSize = Mathf.Abs(u.Size * _spaceScale / 20),
-                        rotation = -u.Rotation,
-                        startColor = color,
-                        startLifetime = 1,
-                        remainingLifetime = 1 - atlasLife,
-                        randomSeed = (uint)(i + 1)
-                    };
+                        Unit u = c.Units[i];
+                        if (!u.Alive)
+                            continue;
+                        float phase = u.Age / u.Life;
+                        int frame = Mathf.Min(p.Columns - 1, (int)(phase * p.Columns));
+                        // Native texture-sheet lookup uses normalized remaining life.
+                        float atlasLife = (u.Row * p.Columns + frame + 0.25f) / (p.Rows * p.Columns);
+                        var color = new UnityEngine.Color(p.Color.Evaluate(phase, 0) / 255, p.Color.Evaluate(phase, 1) / 255,
+                            p.Color.Evaluate(phase, 2) / 255, p.Alpha.Evaluate(phase));
+                        // CEffgbParticle translates the view for the entire effect,
+                        // even for sgpar's world-space mode. Task motion therefore
+                        // moves existing particles as well as newly emitted ones.
+                        output[n++] = new ParticleSystem.Particle
+                        {
+                            position = UnityPosition(u.Position * (_sceneEffect && _file.Space != 0 ? _spaceScale : 1f) + Position + Orbit),
+                            startSize = Mathf.Abs(u.Size * _spaceScale / 20),
+                            rotation = -u.Rotation,
+                            startColor = color,
+                            startLifetime = 1,
+                            remainingLifetime = 1 - atlasLife,
+                            randomSeed = (uint)(i + 1)
+                        };
+                    }
+                    c.System.SetParticles(output, n);
                 }
-                c.System.SetParticles(c.Output, n);
+            }
+            finally
+            {
+                ArrayPool<ParticleSystem.Particle>.Shared.Return(output);
             }
         }
 
