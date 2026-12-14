@@ -87,6 +87,13 @@ namespace Pal3.BattleEditor
             if (advance)
             {
                 Camera?.Advance(BattleSession.StepSeconds, BattleSession.StepSeconds);
+#if PAL3
+                // The last part of the victory dolly passes inside a tree on Z06.
+                // Hold the clear four-second pose while settlement continues.
+                if (result.CameraList == 3 && result.Tick == 200 &&
+                    string.Equals(_environmentScene, "Z06", StringComparison.OrdinalIgnoreCase))
+                    Camera?.StopList();
+#endif
                 CaptureCamera(result.Tick);
                 Trail.Advance(BattleSession.StepSeconds, BattleSession.StepSeconds);
                 foreach (var entry in _resultBodies)

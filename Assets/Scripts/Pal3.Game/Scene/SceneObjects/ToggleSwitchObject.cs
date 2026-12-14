@@ -58,7 +58,37 @@ namespace Pal3.Game.Scene.SceneObjects
             // Add collider to block player
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
+            LimitSwitchFootprint();
             return sceneObjectGameEntity;
+        }
+
+        private void LimitSwitchFootprint()
+        {
+            // Preserve a way back from the narrow ledges behind these controls.
+            if (SceneInfo.Is("m02", "1") && ObjectInfo.Id == 35)
+            {
+                _meshCollider.LimitFootprint(2.25f, 1.8f);
+            }
+            else if (SceneInfo.Is("m06", "1") && ObjectInfo.Id is 10 or 11)
+            {
+                _meshCollider.LimitFootprint(1.1f, 1.1f);
+            }
+            else if (SceneInfo.Is("m10", "2") && ObjectInfo.Id == 9)
+            {
+                _meshCollider.LimitFootprint(4.8f, 3.6f);
+            }
+            else if (SceneInfo.Is("m11", "9") && ObjectInfo.Id == 6)
+            {
+                _meshCollider.LimitFootprint(3.2f, 2.4f);
+            }
+            else if (SceneInfo.Is("m14", "3") && ObjectInfo.Id is 6 or 8)
+            {
+                _meshCollider.LimitFootprint(4.8f, 4.8f);
+            }
+            else if (SceneInfo.Is("m15", "1") && ObjectInfo.Id == 18)
+            {
+                _meshCollider.LimitFootprint(.6f, 1.2f);
+            }
         }
 
         private bool CompletedAnimation()

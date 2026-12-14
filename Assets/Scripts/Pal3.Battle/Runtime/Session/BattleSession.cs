@@ -951,7 +951,9 @@ namespace Pal3.Battle
                 if (run.Casting)
                     return true;
 
-                if (actor.CastGauge >= FullCastGauge && run is
+                // Instant spells set the logical gauge to full without spending a
+                // tick casting. Only a charged spell has a final slot to display.
+                if (actor.CastSpeed > 0 && actor.CastGauge >= FullCastGauge && run is
                     { Kind: BattleAction.Skill, StageHandle: null, Ability: { IsMagic: true }, ElementWheel: false })
                     return true;
             }

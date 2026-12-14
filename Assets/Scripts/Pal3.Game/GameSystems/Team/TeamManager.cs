@@ -18,6 +18,7 @@ namespace Pal3.Game.GameSystems.Team
     using Data;
     using Core.Utilities;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
     using Engine.Logging;
 #if PAL3
     using Engine.Services;
@@ -25,10 +26,9 @@ namespace Pal3.Game.GameSystems.Team
     using GamePlay;
     using GameSystems.Battle;
     using Scene;
+    using Scene.SceneObjects.Common;
 
     using CapsuleCollider = UnityEngine.CapsuleCollider;
-    using Quaternion = UnityEngine.Quaternion;
-    using Vector2 = UnityEngine.Vector2;
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
@@ -47,8 +47,8 @@ namespace Pal3.Game.GameSystems.Team
 #endif
         ICommandExecutor<ResetGameStateCommand>
     {
-        private const float TEAM_FORMATION_DISTANCE = 2.5f;
         private const float TEAM_WALK_RADIUS = 13f;
+        private const float TEAM_ROLE_RADIUS = .6f; // Original ROLE_RADIUS is 12 GameBox units.
 
         private readonly PlayerActorManager _playerActorManager;
         private readonly SceneManager _sceneManager;
@@ -66,15 +66,6 @@ namespace Pal3.Game.GameSystems.Team
             PlayerActorId.ZiXuan,
             PlayerActorId.ChangQing,
         };
-
-        private static readonly float[] ActorSpawnPositionDirectionInDegrees =
-        {
-            40f,
-            -40f,
-            0f,
-            -80f,
-            80f,
-        };
 #elif PAL3A
         // Original PAL3A StateUI::SwitchUIRender (0x0049ec1e..0x0049ed6a) iterates m_inteam[0..4] by fixed identity.
         private static readonly PlayerActorId[] NativeMenuActorOrder =
@@ -84,15 +75,6 @@ namespace Pal3.Game.GameSystems.Team
             PlayerActorId.WangPengXu,
             PlayerActorId.XingXuan,
             PlayerActorId.LeiYuanGe,
-        };
-
-        private static readonly float[] ActorSpawnPositionDirectionInDegrees =
-        {
-            -40f,
-            40f,
-            0f,
-            -80f,
-            80f,
         };
 #endif
 
@@ -182,20 +164,42 @@ namespace Pal3.Game.GameSystems.Team
 
             Tilemap tilemap = scene.GetTilemap();
 
-            Vector2Int playerTile = tilemap.GetTilePosition(playerActor.Transform.Position, currentNavLayer);
-            IReadOnlyList<PlayerActorId> team = GetActorsInTeam();
-            var obstacles = scene.GetAllActiveActorBlockingTilePositions(currentNavLayer,
-                team.Select(actor => (int)actor).Append(playerActorId).ToArray());
+            Vector3 origin = playerActor.Transform.Position;
+            Vector2Int playerTile = tilemap.GetTilePosition(origin, currentNavLayer);
+
+            // PlayerMgr::TeamOpen assigns slots by role ID, independent of the battle formation.
+            PlayerActorId[] team = _formation.Keys.OrderBy(id => (int)id).ToArray();
+            var solids = new List<SceneObjectMeshCollider>();
+            var obstacles = GetTeamObstacles(scene, currentNavLayer, team, playerActorId, solids);
             var assignedTiles = new HashSet<Vector2Int>(obstacles) { playerTile };
-            var occupiedEntryTiles = scene.GetAllActiveActorBlockingTilePositions(currentNavLayer,
-                new[] { playerActorId });
             var leaderAction = playerActor.GetComponent<ActorActionController>();
             CapsuleCollider leaderCollider = leaderAction.GetCollider();
-            HashSet<Vector2Int> leaderReachable = tilemap.GetReachableFormationTiles(playerTile, playerTile,
-                currentNavLayer, TEAM_WALK_RADIUS, obstacles);
+            bool CanWalk(Vector3 start, Vector3 end)
+            {
+                if (!tilemap.HasDirectTeamRoute(currentNavLayer, start, end, obstacles))
+                    return false;
+                foreach (var solid in solids)
+                {
+                    if (solid.BlocksFormationRoute(start, end))
+                        return false;
+                }
+                return true;
+            }
+
+            Vector3 Grounded(Vector3 point)
+            {
+                if (tilemap.TryGetTile(point, currentNavLayer, out var floor) && floor.IsWalkable())
+                    point.y = floor.GameBoxYPosition.ToUnityYPosition();
+                return point;
+            }
+
+            Vector3 entry = Grounded(origin - playerActor.Transform.Forward * TEAM_ROLE_RADIUS);
+            if (!CanWalk(origin, entry))
+                entry = origin;
+
+            HashSet<Vector2Int> leaderReachable = null;
             if (leaderCollider != null)
             {
-                Vector3 leaderPosition = playerActor.Transform.Position;
                 float clearance = leaderCollider.radius * 2f;
                 for (int x = -2; x <= 2; x++)
                 {
@@ -203,49 +207,88 @@ namespace Pal3.Game.GameSystems.Team
                     {
                         var neighbor = playerTile + new Vector2Int(x, y);
                         Vector3 position = tilemap.GetWorldPosition(neighbor, currentNavLayer);
-                        float dx = leaderPosition.x - position.x;
-                        float dz = leaderPosition.z - position.z;
+                        float dx = origin.x - position.x;
+                        float dz = origin.z - position.z;
                         if (dx * dx + dz * dz < clearance * clearance)
                             assignedTiles.Add(neighbor);
                     }
                 }
             }
 
-            int index = 0;
+            // Two distinct NAV cells can be just one role radius apart. Check the
+            // actual standing positions, including off-centre authored offsets.
+            var occupiedSlots = new List<Vector3>(team.Length) { origin };
+            float spacing = 2f * (TEAM_ROLE_RADIUS + UnityEngine.Physics.defaultContactOffset);
+            bool HasRoom(Vector3 position)
+            {
+                foreach (Vector3 slot in occupiedSlots)
+                {
+                    float dx = slot.x - position.x;
+                    float dz = slot.z - position.z;
+                    if (dx * dx + dz * dz < spacing * spacing)
+                        return false;
+                }
+                return true;
+            }
 
+            bool CanSpreadTo(Vector3 position) => HasRoom(position) && CanWalk(entry, position);
+
+            bool HasDirectRoute(Vector2Int tile) => CanSpreadTo(tilemap.GetWorldPosition(tile, currentNavLayer));
+
+            int index = 0;
             foreach (PlayerActorId actor in team.Where(actor => (int)actor != playerActorId))
             {
                 IGameEntity actorEntity = scene.GetActorGameEntity((int)actor);
                 if (actorEntity == null)
                     continue;
 
-                Vector3 destination = CalculateFormationPosition(playerActor.Transform, index++);
+                Vector3 destination = Grounded(origin + SceneTransitionOffset(playerActor.Transform.Rotation, index++, 1));
                 Vector2Int desiredTile = tilemap.GetTilePosition(destination, currentNavLayer);
                 var movement = actorEntity.GetComponent<ActorMovementController>();
                 var controller = actorEntity.GetComponent<ActorController>();
                 movement.CancelMovement();
-                // Native TeamOpen always stages companions at the leader before spreading out.
-                // A visible actor may still carry a stale position from an earlier scene or cutscene.
                 movement.SetNavLayer(currentNavLayer);
-                actorEntity.Transform.Position = playerActor.Transform.Position;
+
+                // Walk from a shared point one role radius behind the leader. Keep the exact
+                // local offset so that the next scripted move starts at the authored position.
+                Vector2Int? target = desiredTile;
+                if (assignedTiles.Contains(desiredTile) || !CanSpreadTo(destination))
+                {
+                    // Prefer a nearby visible slot over walking around a wall to the far side.
+                    target = FindFormationTile(desiredTile, HasDirectRoute, assignedTiles, radius: 2) ??
+                        FindFormationTile(playerTile, HasDirectRoute, assignedTiles, radius: 8);
+                    if (target.HasValue)
+                        destination = tilemap.GetWorldPosition(target.Value, currentNavLayer);
+                }
+
+                if (target.HasValue)
+                {
+                    assignedTiles.Add(target.Value);
+                    occupiedSlots.Add(destination);
+                    actorEntity.Transform.Position = entry;
+                    controller.IsActive = true;
+                    movement.SpreadFromLeader(destination, leaderAction);
+                    continue;
+                }
+
+                // Around a tight corner the only reachable slots may require a path.
+                actorEntity.Transform.Position = origin;
                 controller.IsActive = true;
-                Vector2Int? target = FindFormationTile(desiredTile, leaderReachable, assignedTiles, radius: 2) ??
-                    FindFormationTile(playerTile, leaderReachable, assignedTiles, radius: 8);
+                leaderReachable ??= tilemap.GetReachableFormationTiles(playerTile, playerTile,
+                    currentNavLayer, TEAM_WALK_RADIUS, obstacles);
+                // In a confined space prefer a distinct reachable cell to stacking
+                // at the leader if no full-width slot remains.
+                target = FindFormationTile(playerTile, tile => leaderReachable.Contains(tile) &&
+                    HasRoom(tilemap.GetWorldPosition(tile, currentNavLayer)), assignedTiles, radius: 8) ??
+                    FindFormationTile(playerTile, leaderReachable.Contains, assignedTiles, radius: 8);
                 if (!target.HasValue)
                 {
                     Pal3.Instance.Execute(new ActorStopActionAndStandCommand((int)actor));
                     continue;
                 }
 
-                Vector2Int? entry = FindFormationEntryTile(tilemap, currentNavLayer, playerActor.Transform,
-                    playerTile, target.Value, assignedTiles, occupiedEntryTiles, obstacles);
-                if (entry is Vector2Int entryTile)
-                {
-                    occupiedEntryTiles.Add(entryTile);
-                    actorEntity.Transform.Position = tilemap.GetWorldPosition(entryTile, currentNavLayer);
-                }
-
                 assignedTiles.Add(target.Value);
+                occupiedSlots.Add(tilemap.GetWorldPosition(target.Value, currentNavLayer));
                 movement.MoveForTeam(target.Value, obstacles, leaderAction, hideOnArrival: false);
             }
 
@@ -258,7 +301,42 @@ namespace Pal3.Game.GameSystems.Team
 #endif
         }
 
-        private static Vector2Int? FindFormationTile(Vector2Int desired, HashSet<Vector2Int> reachable,
+        private static HashSet<Vector2Int> GetTeamObstacles(GameScene scene, int layer,
+            IReadOnlyList<PlayerActorId> team, int leaderId, List<SceneObjectMeshCollider> solids = null)
+        {
+#if PAL3
+            const int followerId = (int)PlayerActorId.HuaYing;
+#elif PAL3A
+            const int followerId = (int)PlayerActorId.TaoZi;
+#endif
+            var excluded = team.Select(actor => (int)actor).Append(leaderId);
+            // A flying follower can still be visible for a frame after its target rejoins
+            // the leader. Its ground projection must not seal a narrow exit.
+            if (scene.GetActorGameEntity(followerId)?.GetComponent<HuaYingController>()?.IsFollowingTarget == true)
+                excluded = excluded.Append(followerId);
+
+            var obstacles = scene.GetAllActiveActorBlockingTilePositions(layer, excluded.ToArray());
+            var map = scene.GetTilemap();
+            var origin = scene.GetActorGameEntity(leaderId).Transform.Position;
+            var leaderTile = map.GetTilePosition(origin, layer);
+            map.AddFormationCliffs(obstacles, layer, leaderTile, TEAM_WALK_RADIUS, scene.MaxWalkingStep);
+
+            // Scripted companions have kinematic bodies. Include the actual solid
+            // footprints in the same snapshot used for direct walks and detours.
+            UnityEngine.Physics.SyncTransforms();
+            foreach (var obj in scene.GetSceneObjects())
+            {
+                if (!obj.IsActivated || obj.ObjectInfo.LayerIndex != layer)
+                    continue;
+                var solid = obj.GetGameEntity().GetComponent<SceneObjectMeshCollider>();
+                if (solid != null && solid.AddFormationObstacles(map, obstacles, layer, origin, TEAM_WALK_RADIUS))
+                    solids?.Add(solid);
+            }
+            obstacles.Remove(leaderTile);
+            return obstacles;
+        }
+
+        private static Vector2Int? FindFormationTile(Vector2Int desired, Func<Vector2Int, bool> reachable,
             HashSet<Vector2Int> assigned, int radius)
         {
             // Search nearby offsets in distance order so allies choose distinct walkable tiles.
@@ -268,68 +346,18 @@ namespace Pal3.Game.GameSystems.Team
                 {
                     int y = distance - Math.Abs(x);
                     Vector2Int candidate = desired + new Vector2Int(x, y);
-                    if (reachable.Contains(candidate) && !assigned.Contains(candidate))
+                    if (!assigned.Contains(candidate) && reachable(candidate))
                         return candidate;
 
                     candidate = desired + new Vector2Int(x, -y);
-                    if (y != 0 && reachable.Contains(candidate) && !assigned.Contains(candidate))
+                    if (y != 0 && !assigned.Contains(candidate) && reachable(candidate))
                         return candidate;
                 }
             }
             return null;
         }
 
-        private static Vector2Int? FindFormationEntryTile(Tilemap tilemap, int layer, ITransform leader,
-            Vector2Int leaderTile, Vector2Int target, HashSet<Vector2Int> assignedTiles,
-            HashSet<Vector2Int> occupiedEntryTiles, HashSet<Vector2Int> obstacles)
-        {
-            Vector2Int offset = target - leaderTile;
-            int steps = Math.Max(Math.Abs(offset.x), Math.Abs(offset.y));
-            Vector2Int previous = leaderTile;
-            Vector2Int? entry = null;
-
-            // Require an open corridor to the slot so a follower never appears across a wall.
-            bool IsClear(Vector2Int tile) =>
-                !obstacles.Contains(tile) && tilemap.TryGetTile(tile, layer, out var navTile) && navTile.IsWalkable();
-
-            for (int step = 1; step <= steps; step++)
-            {
-                Vector2Int tile = leaderTile + Vector2Int.RoundToInt((Vector2)offset * ((float)step / steps));
-                if (!IsClear(tile) ||
-                    !IsClear(new Vector2Int(tile.x, previous.y)) ||
-                    !IsClear(new Vector2Int(previous.x, tile.y)))
-                {
-                    return null;
-                }
-
-                if (!entry.HasValue && step < steps && !assignedTiles.Contains(tile) &&
-                    !occupiedEntryTiles.Contains(tile))
-                {
-                    Vector3 delta = tilemap.GetWorldPosition(tile, layer) - leader.Position;
-                    if (Vector3.Dot(delta, leader.Forward) < 0f)
-                    {
-                        entry = tile;
-                    }
-                }
-
-                previous = tile;
-            }
-
-            return entry;
-        }
-
-        private Vector3 CalculateFormationPosition(ITransform playerActorTransform, int indexInTeam)
-        {
-            float directionInDegrees = ActorSpawnPositionDirectionInDegrees[indexInTeam];
-            return playerActorTransform.Position +
-                   Quaternion.AngleAxis(directionInDegrees, Vector3.up) *
-                   -playerActorTransform.Forward *
-                   TEAM_FORMATION_DISTANCE;
-        }
-
-        public void Execute(TeamCloseCommand command) => CloseTeam();
-
-        private void CloseTeam(bool stageHiddenCompanions = false)
+        public void Execute(TeamCloseCommand command)
         {
             int playerActorId = _playerActorManager.GetPlayerActorId();
             GameScene scene = _sceneManager.GetCurrentScene();
@@ -343,17 +371,11 @@ namespace Pal3.Game.GameSystems.Team
             Vector2Int target = tilemap.GetTilePosition(playerPosition, layer);
 
             IReadOnlyList<PlayerActorId> team = GetActorsInTeam();
-            var obstacles = scene.GetAllActiveActorBlockingTilePositions(layer,
-                team.Select(actor => (int)actor).Append(playerActorId).ToArray());
+            var obstacles = GetTeamObstacles(scene, layer, team, playerActorId);
             var leaderAction = playerActor.GetComponent<ActorActionController>();
-            var takenEntryTiles = stageHiddenCompanions
-                ? scene.GetAllActiveActorBlockingTilePositions(layer, new[] { playerActorId })
-                : null;
-            int index = 0;
 
             foreach (PlayerActorId actor in team.Where(actor => (int)actor != playerActorId))
             {
-                int formationIndex = index++;
                 IGameEntity entity = scene.GetActorGameEntity((int)actor);
                 if (entity == null)
                     continue;
@@ -361,22 +383,7 @@ namespace Pal3.Game.GameSystems.Team
                 var movement = entity.GetComponent<ActorMovementController>();
                 var controller = entity.GetComponent<ActorController>();
                 if (!controller.IsActive)
-                {
-                    if (takenEntryTiles == null)
-                        continue;
-
-                    Vector2Int formation = tilemap.GetTilePosition(
-                        CalculateFormationPosition(playerActor.Transform, formationIndex), layer);
-                    Vector2Int? entry = FindFormationEntryTile(tilemap, layer, playerActor.Transform,
-                        target, formation, obstacles, takenEntryTiles, obstacles);
-                    if (entry is not Vector2Int entryTile)
-                        continue;
-
-                    takenEntryTiles.Add(entryTile);
-                    movement.SetNavLayer(layer);
-                    entity.Transform.Position = tilemap.GetWorldPosition(entryTile, layer);
-                    controller.IsActive = true;
-                }
+                    continue;
 
                 if (movement.GetCurrentLayerIndex() == layer &&
                     tilemap.TryGetTile(entity.Transform.Position, layer, out _) &&

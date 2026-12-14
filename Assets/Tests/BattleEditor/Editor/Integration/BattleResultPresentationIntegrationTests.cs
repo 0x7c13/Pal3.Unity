@@ -23,7 +23,7 @@ namespace Pal3.BattleEditor.Tests
     {
 
         private static BattleEditorSession Start(bool flee, int enemies = 1, bool deadAlly = false, bool toon = false,
-            BattleEncounter encounter = BattleEncounter.AllyAmbush)
+            BattleEncounter encounter = BattleEncounter.AllyAmbush, string scene = null)
         {
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -42,7 +42,7 @@ namespace Pal3.BattleEditor.Tests
                 {
                     Variant = BattleData.Variant,
                     DataFingerprint = data.Fingerprint,
-                    Scene = data.Scenes.First(),
+                    Scene = scene ?? data.Scenes.First(),
                     Encounter = encounter,
                     ToonRendering = toon
                 };
@@ -109,6 +109,24 @@ namespace Pal3.BattleEditor.Tests
 
         private static float ActorOpacity(BattlePreview preview, string actor) =>
             (float)typeof(Mv3ModelRenderer).GetField("_opacity", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ActorRenderer(preview, actor));
+
+#if PAL3
+        [Test]
+        public void IceValleyVictoryHoldsBeforeTheForegroundTree()
+        {
+            using var session = Start(false, scene: "Z06");
+            session.StepBattle();
+            for (int tick = 0; tick < 200; tick++)
+                session.StepBattle();
+            session.Preview.View.GetCamera(out var clear, out _, out _);
+            Assert.That(clear.z, Is.LessThan(-14f));
+            for (int tick = 0; tick < 100; tick++)
+                session.StepBattle();
+            session.Preview.View.GetCamera(out var held, out _, out _);
+            Assert.That(session.ResultPresentation.Tick, Is.GreaterThan(200));
+            Assert.That(Vector3.Distance(held, clear), Is.LessThan(.01f));
+        }
+#endif
 
         [Test]
         public void VictoryAfterEnemyAmbushFacesThePartyFormation()

@@ -7,6 +7,7 @@ namespace Pal3.Game.UI
 {
     using UnityEngine;
     using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.InputSystem.OnScreen;
 
     internal sealed class FloatingJoystick : OnScreenControl, IPointerDownHandler, IPointerUpHandler,
@@ -66,7 +67,15 @@ namespace Pal3.Game.UI
             _base.anchoredPosition = _origin;
             UpdateVisual(Vector2.zero);
             _base.gameObject.SetActive(true);
-            SendValueToControl(Vector2.zero);
+            SetStick(Vector2.zero);
+        }
+
+        // Pointer events run after the input update. Writing the virtual stick
+        // now lets gameplay read this drag or release without a queued frame.
+        private void SetStick(Vector2 value)
+        {
+            if (control?.device.added == true)
+                InputState.Change(control, value);
         }
 
         public void OnDrag(PointerEventData eventData)
@@ -78,7 +87,7 @@ namespace Pal3.Game.UI
             // ring is inset from the edge of its transparent sprite.
             Vector2 input = Vector2.ClampMagnitude(point - _origin, MovementRange) / MovementRange;
             UpdateVisual(input * (_base.rect.width * FloatingJoystickSkin.RadiusToWidth));
-            SendValueToControl(input);
+            SetStick(input);
         }
 
         public void OnPointerUp(PointerEventData eventData)
@@ -102,7 +111,7 @@ namespace Pal3.Game.UI
                 _base.gameObject.SetActive(false);
             if (_handle != null)
                 UpdateVisual(Vector2.zero);
-            SendValueToControl(Vector2.zero);
+            SetStick(Vector2.zero);
         }
 
         protected override void OnDisable()

@@ -40,6 +40,145 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangJumpPreservesDirectionAndAvoidsTheIsolatedCell()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            var scene = SceneStorageLoad("m16", "1");
+            var map = scene.GetTilemap();
+            Vector3 At(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+
+            var along = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(281, 287), Vector3.left);
+            Assert.That(map.GetTilePosition(along.position, 0), Is.EqualTo(new Vector2Int(283, 287)));
+            var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(281, 287), Vector3.left, At(286, 287));
+            Assert.That(aimed.position, Is.EqualTo(At(286, 287)));
+            var near = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(283, 289), Vector3.back, At(283, 287));
+            Assert.That(near.position, Is.EqualTo(At(283, 287)));
+            var shortTap = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(283, 288), Vector3.back, At(283, 287));
+            Assert.That(shortTap.position, Is.EqualTo(At(283, 288)));
+            var edge = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(131, 271), Vector3.right);
+            Assert.That(map.GetTilePosition(edge.position, 0), Is.EqualTo(new Vector2Int(129, 271)));
+            var diagonal = Quaternion.Euler(0f, 157.5f, 0f) * Vector3.forward;
+            var highBank = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(134, 280), diagonal);
+            Assert.That(highBank.position.y, Is.GreaterThan(8f));
+            Assert.That(map.GetTilePosition(highBank.position, 0).y, Is.GreaterThanOrEqualTo(277));
+            // A ray through the exact corner of two blocked cells must
+            // still stop at the upper bank between areas 62 and 63.
+            var corner = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(134, 281), Vector3.back, At(131, 272));
+            Assert.That(corner.position.y, Is.GreaterThan(8f));
+            var opposite = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(129, 274), Vector3.forward, At(134, 280));
+            Assert.That(opposite.position.y, Is.GreaterThan(8f));
+            var descent = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(198, 256), Vector3.right);
+            Assert.That(descent.position.y, Is.LessThan(9f));
+            var reverse = PlayerGamePlayManager.FindJumpLanding(scene, 0, At(285, 283), Vector3.forward);
+            Assert.That(reverse.position.y, Is.LessThan(6f));
+
+            // An in-place jump still turns toward the tap, without overshooting it.
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 283, 288));
+            player.Transform.Forward = Vector3.forward;
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "short tap");
+            var gameplay = Get<PlayerGamePlayManager>();
+            Call(gameplay, "StartInteraction", Call(gameplay, "JumpAsync", At(283, 287)));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "short jump");
+            Assert.That(Vector3.Dot(player.Transform.Forward, Vector3.back), Is.GreaterThan(.99f));
+            Assert.That(map.GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(283, 288)));
+
+            var atFeet = player.Transform.Position + Vector3.right * .000008f;
+            Call(gameplay, "StartInteraction", Call(gameplay, "JumpAsync", atFeet));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "tap at feet");
+            Assert.That(Vector3.Dot(player.Transform.Forward, Vector3.back), Is.GreaterThan(.99f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangThirdFloorJumpCrossesArea19()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            var scene = SceneStorageLoad("m16", "3");
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 48, 195));
+            player.Transform.Forward = Vector3.forward;
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "area 19");
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lower branch");
+            var tile = scene.GetTilemap().GetTilePosition(player.Transform.Position, 0);
+            Assert.That(tile.x, Is.EqualTo(48));
+            Assert.That(tile.y, Is.InRange(199, 204));
+            Assert.That(player.Transform.Position.y, Is.InRange(2.3f, 2.5f));
+
+            // Area 22 has two low banks separated by a high central platform.
+            var map = scene.GetTilemap();
+            var from = map.GetWorldPosition(new Vector2Int(115, 197), 0);
+            var beyond = map.GetWorldPosition(new Vector2Int(123, 188), 0);
+            var middle = PlayerGamePlayManager.FindJumpLanding(scene, 0, from, Vector3.back, beyond);
+            Assert.That(middle.position.y, Is.GreaterThan(5f));
+            from = map.GetWorldPosition(new Vector2Int(116, 196), 0);
+            beyond = map.GetWorldPosition(new Vector2Int(123, 186), 0);
+            var blocked = PlayerGamePlayManager.FindJumpLanding(scene, 0, from, Vector3.back, beyond);
+            Assert.That(map.GetTilePosition(blocked.position, 0).y, Is.GreaterThanOrEqualTo(195));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangJumpClearsTheUpperBankInBothDirections()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            var first = SceneStorageLoad("m16", "1");
+            Check(first, new Vector2Int(173, 222), new Vector2Int(166, 223), tap: true, uphill: false);
+            Check(first, new Vector2Int(128, 271), new Vector2Int(128, 269), tap: false, uphill: true);
+            Check(first, new Vector2Int(195, 255), new Vector2Int(201, 245), tap: true, uphill: true);
+            Check(SceneStorageLoad("m16", "3"), new Vector2Int(45, 192), new Vector2Int(50, 197), tap: false, uphill: false);
+
+            void Check(GameScene scene, Vector2Int from, Vector2Int to, bool tap, bool uphill)
+            {
+                var map = scene.GetTilemap();
+                Vector3 start = map.GetWorldPosition(from, 0);
+                Vector3 target = map.GetWorldPosition(to, 0);
+                var (landing, layer) = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, target - start, tap ? target : null);
+                Assert.That(layer, Is.Zero);
+                Assert.That(map.GetTilePosition(landing, layer), Is.EqualTo(to));
+                float climb = landing.y - start.y;
+                Assert.That(uphill ? climb : -climb, Is.GreaterThan(scene.MaxWalkingStep));
+                Assert.That(PlayerGamePlayManager.BranchJumpPosition(start, landing, 0f), Is.EqualTo(start));
+                for (int i = 0; i <= 100; i++)
+                {
+                    Vector3 point = PlayerGamePlayManager.BranchJumpPosition(start, landing, i / 100f);
+                    var tile = map.GetTilePosition(point, layer);
+                    if (map.TryGetTile(tile, layer, out var floor) && floor.IsWalkable())
+                        Assert.That(point.y, Is.AtLeast(map.GetWorldPosition(tile, layer).y - .01f), $"{from} to {to} at {tile}, {i}%");
+                }
+                Assert.That(PlayerGamePlayManager.BranchJumpPosition(start, landing, 1f), Is.EqualTo(landing));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangJumpDescendsToTheLowerBankOfTheSameTrigger()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            GameScene scene = SceneStorageLoad("m16", "1");
+            var player = scene.GetActorGameEntity(0);
+            var map = scene.GetTilemap();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 283, 287));
+            player.Transform.Forward = Vector3.back;
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "area 71");
+            Vector3 start = player.Transform.Position;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "Shaoyang landing");
+            Vector3 end = player.Transform.Position;
+            Vector2Int tile = map.GetTilePosition(end, 0);
+            Assert.That(start.y - end.y, Is.GreaterThan(4f));
+            Assert.That(scene.GetSceneObject(71).ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tile.x, tile.y), Is.True);
+            Assert.That(map.TryGetTile(tile, 0, out var floor) && floor.IsWalkable(), Is.True);
+            Assert.That(end.y, Is.EqualTo(map.GetWorldPosition(tile, 0).y).Within(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator GhostEntryActualJumpCrouchFlightAndLandingPublishTheirDistinctRawYWritesBeforeGhostStart()
         {
             using var poses = new GhostEntryProcessIsolation();

@@ -1256,7 +1256,7 @@ namespace Pal3.Game.Actor.Controllers
                 _currentPath.Clear();
 
             if (reachedDestination)
-                FaceTeamLeaderOnArrival(endOfPathAction);
+                TurnAfterTeamSpread(endOfPathAction);
 
             _movementWaiter?.CancelWait();
             FinishTeamMovement();
@@ -1428,7 +1428,7 @@ namespace Pal3.Game.Actor.Controllers
 
             if (fromTilePosition == toTilePosition)
             {
-                FaceTeamLeaderOnArrival(endOfPathAction);
+                TurnAfterTeamSpread(endOfPathAction);
                 CompletePathSearch(endOfPathAction, isTeamMovement);
                 yield break;
             }
@@ -1518,14 +1518,25 @@ namespace Pal3.Game.Actor.Controllers
                 _actionController.PerformAction(_actor.GetIdleAction());
         }
 
-        internal void MoveForTeam(Vector2Int destination, HashSet<Vector2Int> obstacles,
-            ActorActionController leader, bool hideOnArrival, Action onUnreachable = null)
+        private void BeginTeamMovement(ActorActionController leader)
         {
             BeginScriptedMovement();
             _teamMovement = true;
             _teamLeader = leader;
             _ownsTeamCollisionIgnore = _actionController.TryIgnoreTeamCollision(leader);
+        }
 
+        internal void SpreadFromLeader(Vector3 destination, ActorActionController leader)
+        {
+            BeginTeamMovement(leader);
+            RotateTowards(Transform.Position, destination, MovementMode.Walk, float.PositiveInfinity);
+            SetupPath(new[] { destination }, MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: true);
+        }
+
+        internal void MoveForTeam(Vector2Int destination, HashSet<Vector2Int> obstacles,
+            ActorActionController leader, bool hideOnArrival, Action onUnreachable = null)
+        {
+            BeginTeamMovement(leader);
             StartCoroutine(FindPathAndMoveToTilePositionAsync(destination, MovementMode.Walk,
                 hideOnArrival ? EndOfPathActionType.DisposeSelf : EndOfPathActionType.Idle,
                 MovementToken, isTeamMovement: true, obstacles: obstacles, onUnreachable: onUnreachable));
@@ -1541,16 +1552,14 @@ namespace Pal3.Game.Actor.Controllers
             _teamLeader = null;
         }
 
-        private void FaceTeamLeaderOnArrival(EndOfPathActionType endOfPathAction)
+        private void TurnAfterTeamSpread(EndOfPathActionType endOfPathAction)
         {
 #if PAL3
             if (_teamLeader == null || endOfPathAction != EndOfPathActionType.Idle)
                 return;
 
-            Vector3 direction = _teamLeader.GameEntity.Transform.Position - Transform.Position;
-            direction.y = 0f;
-            if (direction.sqrMagnitude > 0.0001f)
-                Transform.Forward = direction.normalized;
+            // Role's team-open action reverses the final walking direction.
+            Transform.Forward = -Transform.Forward;
 #endif
         }
 

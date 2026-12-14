@@ -24,6 +24,7 @@ namespace Pal3.Game.MiniGames
     // clocks, inventory and sounds. All artwork remains screen-owned.
     internal sealed class SkiPresentation : IDisposable
     {
+        private const float PickupLineHeight = 32f;
         private static readonly Color NativeText = new Color32(31, 251, 255, 255);
         private readonly MiniGameScreen _screen;
         private readonly SkiRoundState _state;
@@ -90,8 +91,10 @@ namespace Pal3.Game.MiniGames
                 _pickupBackground.blocksRaycasts = false;
                 for (int index = 0; index < _pickups.Length; index++)
                 {
-                    var label = screen.Label(string.Empty, _root, new Vector2(736, 24), Vector2.zero, 20);
+                    var label = screen.Label(string.Empty, _root, new Vector2(736, PickupLineHeight), Vector2.zero, 20);
                     label.name = "Native ski pickup" + index;
+                    // Fallback Chinese glyphs can exceed the nominal font size.
+                    label.overflowMode = TextOverflowModes.Overflow;
                     label.raycastTarget = false;
                     label.alignment = TextAlignmentOptions.Center;
                     label.textWrappingMode = TextWrappingModes.NoWrap;
@@ -297,7 +300,7 @@ namespace Pal3.Game.MiniGames
                     continue;
                 label.text = _pickupPrefix + _itemName(_state.Collected[index]);
                 label.color = new Color(1, 1, 1, alpha);
-                Place(label.rectTransform, new Rect(32, 28 + visible * 24, 736, 24));
+                Place(label.rectTransform, new Rect(32, 18 + visible * PickupLineHeight, 736, PickupLineHeight));
                 width = Math.Max(width, label.GetPreferredValues(label.text).x + 64);
                 maximumAlpha = Math.Max(maximumAlpha, alpha);
                 visible++;
@@ -305,7 +308,7 @@ namespace Pal3.Game.MiniGames
             _pickupFrame.gameObject.SetActive(visible > 0);
             _pickupBackground.alpha = maximumAlpha;
             width = Math.Min(800, width);
-            Place(_pickupFrame, new Rect((800 - width) / 2, 5, width, visible * 24 + 25));
+            Place(_pickupFrame, new Rect((800 - width) / 2, 5, width, visible * PickupLineHeight + 26));
         }
 
         public void Dispose()

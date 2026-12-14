@@ -36,7 +36,107 @@ namespace Pal3.Game.Tests
             return scene;
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionSwitchBasesLeaveAnExitAlongTheWall()
+        {
+            yield return BootAndEnter();
 #if PAL3
+            CheckExit("m17", "2", 1, 32, 58, 40, 58);
+            CheckExit("m17", "2", 2, 49, 3, 49, 11);
+            CheckExit("m17", "6", 3, 211, 219, 211, 225);
+            CheckExit("m17", "7", 12, 308, 209, 314, 209);
+#elif PAL3A
+            CheckExit("m02", "1", 35, 18, 168, 24, 168);
+            CheckExit("m06", "1", 10, 72, 331, 72, 337);
+            CheckExit("m06", "1", 11, 75, 26, 81, 26);
+            CheckExit("m10", "2", 9, 254, 167, 254, 173);
+            CheckExit("m11", "9", 6, 35, 25, 44, 25);
+            CheckExit("m14", "3", 6, 228, 159, 232, 159);
+            CheckExit("m14", "3", 8, 354, 14, 354, 24);
+            CheckExit("m15", "1", 18, 288, 11, 288, 14);
+#endif
+
+            void CheckExit(string city, string room, int id, int x, int y, int endX, int endY)
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                Physics.SyncTransforms();
+                var box = scene.GetSceneObject(id).GetGameEntity().GetComponent<BoxCollider>();
+                Assert.That(box.enabled && !box.isTrigger, Is.True);
+                var map = scene.GetTilemap();
+                var from = new Vector2Int(x, y);
+                var to = new Vector2Int(endX, endY);
+                int steps = Mathf.Abs(endX - x) + Mathf.Abs(endY - y);
+                var step = (to - from) / steps;
+                for (int i = 0; i <= steps; i++)
+                {
+                    var tile = from + i * step;
+                    string label = $"{city}/{room} switch {id}, tile {tile}";
+                    Assert.That(map.TryGetTile(tile, 0, out var nav) && nav.IsWalkable(), Is.True, label);
+                    Vector3 point = map.GetWorldPosition(tile, 0);
+                    point.y = box.bounds.center.y;
+                    Assert.That(Vector3.Distance(point, box.ClosestPoint(point)), Is.GreaterThan(.5f), label);
+                }
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionWellSwitchKeepsBothSidesPassableAfterUseAndReload()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m15", "3");
+            Pal3.Instance.Execute(new ActorActivateCommand(2, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 0));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(2, 0));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 19, 141));
+            yield return null;
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+            yield return null;
+            yield return Wait(() => scene.GetSceneObject(3).ObjectInfo.Times == 0 &&
+                Get<ScriptManager>().GetNumberOfRunningScripts() == 0 &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "well switch script");
+
+            yield return WalkTo(16, 141);
+            yield return WalkTo(16, 139);
+            yield return WalkTo(29, 139);
+            yield return WalkTo(29, 146);
+
+            // Reload at the closed end of the spur and leave on the opposite side.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 16, 141));
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            Native17Save99();
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            var control = scene.GetSceneObject(3);
+            Assert.That(control.ObjectInfo.Times, Is.Zero);
+            var box = control.GetGameEntity().GetComponent<BoxCollider>();
+            Assert.That(box.enabled && !box.isTrigger, Is.True);
+            var center = scene.GetTilemap().GetWorldPosition(new Vector2Int(23, 141), 0);
+            center.y += .5f;
+            Assert.That(box.ClosestPoint(center), Is.EqualTo(center));
+            yield return WalkTo(16, 144);
+            yield return WalkTo(29, 144);
+            yield return WalkTo(29, 146);
+
+            IEnumerator WalkTo(int x, int y)
+            {
+                var movement = scene.GetActorGameEntity(2).GetComponent<ActorMovementController>();
+                var tile = new Vector2Int(x, y);
+                Vector3 goal = scene.GetTilemap().GetWorldPosition(tile, 0);
+                for (int i = 0; i < 80 && Vector3.Distance(movement.GetWorldPosition(), goal) > .01f; i++)
+                {
+                    movement.MoveTowards(goal, MovementMode.Walk, false, .125f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(tile));
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionEmptyPortalsCannotExtendTheFloor()
         {
