@@ -30,6 +30,17 @@ namespace Pal3.Game.Scene.SceneObjects
         {
         }
 
+        private bool BlocksAfterFall()
+        {
+#if PAL3
+            // In the Leizhou training hall the fallen quiver spans the only
+            // exit behind the rack. Keep the upright collision and animation.
+            if (ObjectInfo.Id == 3 && SceneInfo.Is("q09", "cn12"))
+                return false;
+#endif
+            return ObjectInfo.IsNonBlocking == 0;
+        }
+
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
@@ -52,7 +63,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
                 }
 
-                if (ObjectInfo.IsNonBlocking == 0)
+                if (BlocksAfterFall())
                 {
                     _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
                 }
@@ -71,7 +82,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorExited(object sender, IGameEntity playerGameEntity)
         {
-            if (ObjectInfo is {SwitchState: 1, IsNonBlocking: 0})
+            if (ObjectInfo.SwitchState == 1 && BlocksAfterFall())
             {
                 if (_meshCollider == null)
                 {

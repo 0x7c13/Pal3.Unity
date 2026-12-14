@@ -25,6 +25,60 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator LeizhouTrainingHallQuiverAllowsRetreatAlongRackAfterFallingAndReload()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<State.SaveManager>();
+            GameScene scene = SceneStorageLoad("q09", "cn12");
+            var map = scene.GetTilemap();
+            var item = scene.GetSceneObject(3);
+            var player = scene.GetActorGameEntity(0);
+            var game = Get<PlayerGamePlayManager>();
+            Vector3 Point(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+            Vector3 hall = Point(9, 9);
+            Vector3 alongRack = Vector3.back * .26f;
+            player.Transform.Position = hall;
+            yield return new WaitForFixedUpdate();
+
+            IEnumerator RunTowards(Vector3 target, int steps, bool untilContact = false)
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    Vector3 direction = target - player.Transform.Position;
+                    direction.y = 0;
+                    if (direction.magnitude < .085f || (untilContact && item.ObjectInfo.SwitchState == 1))
+                        break;
+                    Call(game, "PlayerActorMoveTowards", direction.normalized, MovementMode.Run, 1f / 60f);
+                    yield return new WaitForFixedUpdate();
+                }
+            }
+
+            yield return RunTowards(Point(8, 3) + alongRack, 60);
+            Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
+            yield return RunTowards(Point(2, 3) + alongRack, 70, untilContact: true);
+            Assert.That(item.ObjectInfo.SwitchState, Is.EqualTo(1));
+            yield return new WaitForSeconds(2.8f);
+            yield return RunTowards(Point(2, 3) + alongRack, 18);
+            Vector3 corner = player.Transform.Position;
+            Assert.That(map.GetTilePosition(corner, 0), Is.EqualTo(new Vector2Int(3, 3)));
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            yield return RunTowards(hall, 65);
+            Assert.That(Vector3.Distance(player.Transform.Position, hall), Is.LessThan(.2f));
+
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "restore the player behind the fallen quiver");
+            scene = Get<SceneManager>().GetCurrentScene();
+            item = scene.GetSceneObject(3);
+            player = scene.GetActorGameEntity(0);
+            Assert.That(item.ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(scene.GetTilemap().GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(3, 3)));
+            yield return new WaitForFixedUpdate();
+            yield return RunTowards(hall, 65);
+            Assert.That(Vector3.Distance(player.Transform.Position, hall), Is.LessThan(.2f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator PenglaiUndergroundWallKeepsPlayerClearAndAllowsLegacyRetreat()
         {
             yield return BootAndEnter();
@@ -33,22 +87,34 @@ namespace Pal3.Game.Tests
             var actor = scene.GetActorGameEntity(0);
             var moves = actor.GetComponent<ActorMovementController>();
             Vector3 Point(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
-            foreach (int x in new[] { 42, 106, 145 })
+            foreach (var (row, inward, last) in new[] { (211, 1, 146), (230, -1, 160) })
             {
-                Vector3 wall = Point(x, 211) + (Point(x, 210) - Point(x, 211)) * .5f;
-                foreach (float step in new[] { 1f / 12f, 1f / 6f, 1f / 3f })
+                foreach (int x in new[] { 41, 100, last })
                 {
-                    actor.Transform.Position = Point(x, 215);
-                    for (int i = 0; i < 45; i++)
+                    Vector3 wall = (Point(x, row) + Point(x, row - inward)) * .5f;
+                    foreach (float step in new[] { 1f / 12f, 1f / 6f, 1f / 3f })
                     {
-                        if (moves.MoveTowards(Point(x, 208), MovementMode.Run, false, step, Mathf.PI) == MovementResult.Blocked)
-                            break;
+                        actor.Transform.Position = Point(x, row + 4 * inward);
+                        for (int i = 0; i < 45; i++)
+                        {
+                            if (moves.MoveTowards(Point(x, row - 3 * inward), MovementMode.Run, false, step, Mathf.PI) == MovementResult.Blocked)
+                                break;
+                        }
+                        Assert.That((actor.Transform.Position.z - wall.z) * inward, Is.InRange(.59f, .95f), $"({x},{row}), step {step}");
+                        Assert.That(moves.MoveTowards(Point(x, row + 5 * inward), MovementMode.Run, false, step, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
                     }
-                    Assert.That(actor.Transform.Position.z - wall.z, Is.InRange(.59f, .95f), $"column {x}, step {step}");
-                    Assert.That(moves.MoveTowards(Point(x, 216), MovementMode.Run, false, step, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+                    actor.Transform.Position = wall + .02f * inward * Vector3.forward;
+                    Assert.That(moves.MoveTowards(Point(x, row + 3 * inward), MovementMode.Walk, false, .05f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
                 }
-                actor.Transform.Position = wall + .02f * Vector3.forward;
-                Assert.That(moves.MoveTowards(Point(x, 214), MovementMode.Walk, false, .05f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+                var blocked = new HashSet<Vector2Int>();
+                Assert.That(map.PreparePointerApproach(0, new Vector2Int(100, row), blocked), Is.EqualTo(new Vector2Int(100, row + inward)));
+                Assert.That(blocked.Contains(new Vector2Int(last, row)), Is.True);
+                Assert.That(blocked.Contains(new Vector2Int(last + 1, row)), Is.False);
+            }
+            foreach (int x in new[] { 38, 218 })
+            {
+                actor.Transform.Position = Point(x, 229);
+                Assert.That(moves.MoveTowards(Point(x, 232), MovementMode.Run, false, 2f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
             }
 
             foreach (var (outside, inside) in new[] { (40, 41), (147, 146) })

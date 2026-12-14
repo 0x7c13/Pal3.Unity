@@ -136,7 +136,7 @@ namespace Pal3.BattleEditor
             string[] tabLabels = item ? ItemTabLabels : MagicTabLabels;
             for (int index = 0; index < tabSprites.Length; index++)
                 SpriteButton(tabSprites[index], new Rect(panel.x + 40 + index * 32, panel.y + 27, 32, 32),
-                    tooltip: tabLabels[index], selected: _presenter.Category == index);
+                    tooltip: tabLabels[index], category: index);
             Rect list = BattleHudText.ListBounds(_presenter.Page, _layout.IsPal3A);
             list.position += panel.position;
             const float rowHeight = AbilityRowHeight;
@@ -169,11 +169,17 @@ namespace Pal3.BattleEditor
                     GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
                     GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.22f, .26f, .24f));
                     int firstVisible = Math.Max(0, Mathf.FloorToInt(_listScroll.y / rowHeight));
-                    int lastVisibleExclusive = Math.Min(abilities.Count, Mathf.CeilToInt((_listScroll.y + list.height) / rowHeight));
+                    int visibleEnd = Mathf.CeilToInt((_listScroll.y + list.height) / rowHeight);
+                    int lastVisibleExclusive = Math.Min(abilities.Count, visibleEnd);
                     int drawnRows = 0;
                     bool pointerInList = !_navigationInput && list.Contains(_pointer);
                     Vector2 localPointer = pointerInList ? _pointer - list.position + _listScroll : default;
                     float rowWidth = list.width - 16;
+                    // Draw the rules in the same clipped content coordinates as the labels.
+                    for (int index = firstVisible + 1; index < visibleEnd; index++)
+                    {
+                        BattleGui.Fill(new Rect(0, index * rowHeight - 1, rowWidth, 1), new Color32(31, 70, 55, 170));
+                    }
                     float nameWidth = magic ? 96 : Math.Min(150, rowWidth - 43);
                     for (int index = firstVisible; index < lastVisibleExclusive; index++)
                     {

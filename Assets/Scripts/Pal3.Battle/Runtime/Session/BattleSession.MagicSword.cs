@@ -142,7 +142,7 @@ namespace Pal3.Battle
                 stage.SecondHandle = StartMagicSwordGroup(stage.Profile.SecondGroupId, stage.Profile.SecondOrigin, actor, run);
                 stage.SecondStarted = true;
             }
-            if (!stage.Worked && stage.FirstStarted && (stage.FirstHandle == 0 || !_effects.IsRunning(stage.FirstHandle)))
+            if (!stage.Worked && stage.FirstStarted && !IsStageEffectBlocking(stage.FirstHandle))
             {
                 _absoluteTimeActor = null;
                 stage.Worked = true;
@@ -207,7 +207,7 @@ namespace Pal3.Battle
                 StopEffect(stage.SecondHandle);
         }
 
-        // This marker is the effect-group-1 completion callback, never the linker work time.
+        // The first group releases the marker after its tasks, independently of linker work time.
         private bool ResolveMagicSwordMarker(Actor source, ActionRun run)
         {
             if (!IsMagicSwordAbility(run.Ability))

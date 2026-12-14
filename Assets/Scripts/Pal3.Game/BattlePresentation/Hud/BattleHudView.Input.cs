@@ -103,7 +103,11 @@ namespace Pal3.BattleEditor
             if (sprite != null)
                 rect.size = new Vector2(Math.Min(rect.width, sprite.width), Math.Min(rect.height, sprite.height));
             Vector2 nativeSize = rect.size;
-            rect = new Rect(_pageOffset + rect.position * _pageScale, rect.size * _pageScale);
+            // Scale shared edges identically. Scaling height separately can leave
+            // the exact middle of an even-row list between two hit rectangles.
+            Vector2 min = _pageOffset + rect.min * _pageScale;
+            Vector2 max = _pageOffset + rect.max * _pageScale;
+            rect = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
             _hitControls.Add((id, rect));
             if (sprite != null)
             {

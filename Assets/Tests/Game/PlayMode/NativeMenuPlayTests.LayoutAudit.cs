@@ -28,6 +28,38 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TradeFlagActionsHaveSeparateLargerTouchTargets()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                var actions = new List<string>();
+                menu.NativeRenderTradeHome("唐家堡杂货铺", "客官请随便看看！", 1000, false,
+                    () => actions.Add("购买"), () => actions.Add("出售"), () => actions.Add("交谈"), () => actions.Add("离开"));
+                yield return null;
+                CaptureLayoutScreenshot(View(), "Trade-actions");
+                string[] labels = { "购买", "出售", "交谈", "离开" };
+                foreach (string label in labels)
+                {
+                    // The bottom-right exit icon also carries the label “离开”.
+                    var button = View().Content.GetComponentsInChildren<NativeMenuControl>()
+                        .First(control => control.Label == label).GetComponent<Button>();
+                    Rect rect = ((RectTransform)button.transform).rect;
+                    Assert.That(rect.width, Is.GreaterThanOrEqualTo(140));
+                    Assert.That(rect.height, Is.GreaterThanOrEqualTo(40));
+                    yield return Activate(button, "touch");
+                }
+                Assert.That(actions, Is.EqualTo(labels));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
         // BootAndEnter reuses the same menu instance across Play Mode tests.
         private sealed class LayoutTabScope : IDisposable
         {

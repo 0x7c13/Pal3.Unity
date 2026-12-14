@@ -227,7 +227,7 @@ namespace Pal3.BattleEditor
 
         private void DrawCommandPage(IReadOnlyList<BattleHudAbility> abilities)
         {
-            _pageScale = _interaction.ScaleFor(_viewport);
+            _pageScale = CommandPageScale;
             _pageOffset = CommandPageOrigin(_pageScale);
             _pointer = (_pointer - _pageOffset) / _pageScale;
             float scale = _viewport.Scale * _pageScale;
@@ -309,8 +309,13 @@ namespace Pal3.BattleEditor
             if (!_spriteTextures.TryGetValue(name, out Texture2D texture))
             {
                 texture = _preview.View.GetTexture("basedata.cpk\\ui\\combat\\" + name.Replace('/', '\\') + ".tga");
-                if (name is "control/MagicList/MagicPanel" or "control/ItemList/ItemPanel" or "control/SkillList/SkillPanel")
-                    texture = RepairListPanel(texture);
+                texture = name switch
+                {
+                    "control/MagicList/MagicPanel" => RepairListPanel(texture, BattleHudPage.Magic),
+                    "control/ItemList/ItemPanel" => RepairListPanel(texture, BattleHudPage.Items),
+                    "control/SkillList/SkillPanel" => RepairListPanel(texture, BattleHudPage.Skills),
+                    _ => texture
+                };
                 _spriteTextures.Add(name, texture);
             }
             return texture;
@@ -339,13 +344,15 @@ namespace Pal3.BattleEditor
 
         // Controls only draw and publish their visible hit rectangles. The
         // input dispatcher is the sole path into the shared presenter.
-        private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true)
+        private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true, int category = -1)
         {
             bool hover = rect.Contains(_pointer);
             string control = ControlId(name);
             bool enabled = IsRenderFocusEnabled(control);
             RegisterControl(control, rect, SpriteTexture(name + "0"));
-            int frame = !enabled && disabledImage ? 3 : selected || hover || control == _renderFocusedId ? 1 : 0;
+            // Gold marks the active category only. Navigation focus has its own pulse below.
+            bool highlight = category >= 0 ? _presenter.Category == category : selected || hover || control == _renderFocusedId;
+            int frame = !enabled && disabledImage ? 3 : highlight ? 1 : 0;
             Color before = GUI.color;
             if (!enabled && !disabledImage)
                 GUI.color = new Color(1, 1, 1, .4f);

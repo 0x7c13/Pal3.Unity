@@ -6,6 +6,7 @@
 namespace Pal3.BattleEditor
 {
     using System.Collections.Generic;
+    using Battle.Presentation;
     using Game.UI.NativeMenus;
     using UnityEngine;
 
@@ -50,7 +51,7 @@ namespace Pal3.BattleEditor
             _scrollbarThumb.active.background = ScrollbarTexture(path + "2.tga");
         }
 
-        private Texture2D RepairListPanel(Texture2D source)
+        private Texture2D RepairListPanel(Texture2D source, BattleHudPage page)
         {
             if (source == null || source.width != 256)
                 return source;
@@ -74,6 +75,27 @@ namespace Pal3.BattleEditor
                         pixels[row * source.width + x] = pixels[row * source.width + 220];
                     changed = true;
                 }
+            }
+            // Both games print single-pixel rules into the panel. Remove only the
+            // dark horizontal strokes inside the list, leaving the header and columns intact.
+            // SpriteUv crops from the bottom left, so the top is panel.height, not source.height.
+            Rect panel = BattleHudText.AbilityPanelBounds(page, _layout.IsPal3A);
+            Rect list = BattleHudText.ListBounds(page, _layout.IsPal3A);
+            int width = source.width;
+            bool Stroke(int i) => pixels[i].g + 40 < pixels[i - width].g && pixels[i].g + 40 < pixels[i + width].g;
+            int top = Mathf.Min(source.height - 1, (int)(panel.height - list.yMin) - 5);
+            for (int y = (int)(panel.height - list.yMax) + 5; y < top; y++)
+            {
+                int row = y * width;
+                if (!Stroke(row + 60) || !Stroke(row + 100) || !Stroke(row + 150))
+                    continue;
+                for (int x = 32; x < 240; x++)
+                {
+                    int i = row + x;
+                    if (Stroke(i))
+                        pixels[i] = Color32.Lerp(pixels[i - width], pixels[i + width], .5f);
+                }
+                changed = true;
             }
             if (!changed)
                 return source;

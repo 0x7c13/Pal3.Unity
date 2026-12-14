@@ -44,6 +44,37 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsKeepZhenwuBootsOnJingtianAndRejectOtherWearers()
+        {
+            yield return BootAndEnter();
+            using var fixture = new OriginalDocumentsFixture();
+            byte[] archive = File.ReadAllBytes(fixture.Stage(OriginalDocumentsArc).Single());
+            var resources = Get<GameResourceProvider>();
+            var progress = Get<PlayerProgressManager>();
+            GameSaveSnapshot ReadArchive() => OriginalSaveImporter.Read(archive, resources, progress);
+            const int boots = 83006;
+            int shoeOffset = BitConverter.ToInt32(archive, 0x9C) + 0x20 + 0x354 + 2 * 12;
+            GameSaveSnapshot original = ReadArchive();
+            Assert.That(original.Items[boots], Is.EqualTo(1));
+            Assert.That(progress.CanEquip(0, EquipmentSlot.Shoes, boots), Is.True);
+            BitConverter.GetBytes(boots).CopyTo(archive, shoeOffset);
+            GameSaveSnapshot imported = ReadArchive();
+            Assert.That(imported.Progress[0].Equipment[(int)EquipmentSlot.Shoes], Is.EqualTo(boots));
+            Assert.That(imported.Items[boots], Is.EqualTo(original.Items[boots]));
+
+            // The next player record belongs to Xuejian, whose user flag is zero.
+            byte[] other = (byte[])archive.Clone();
+            BitConverter.GetBytes(boots).CopyTo(other, shoeOffset + 0x580);
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.Read(other, resources, progress));
+            BitConverter.GetBytes(6603).CopyTo(archive, shoeOffset);
+            Assert.Throws<InvalidDataException>(() => ReadArchive());
+            BitConverter.GetBytes(int.MaxValue).CopyTo(archive, shoeOffset);
+            Assert.Throws<InvalidDataException>(() => ReadArchive());
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsFilesAppRestoresActualArchiveAndMatchingImageThenPublicSlotReloads()
         {

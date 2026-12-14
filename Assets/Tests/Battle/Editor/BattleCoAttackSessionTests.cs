@@ -67,12 +67,13 @@ namespace Pal3.BattleEditor.Tests
                 bool targetAtHome = true, int damageDivisor = 1) => new(-10, false, false);
         }
 
-        private sealed class Director : IBattleEffectDirector, IBattleCoAttackPreloader
+        private sealed class Director : IBattleEffectDirector, IBattleCoAttackPreloader, IBattleEffectTasks
         {
             private readonly Dictionary<long, float> _running = new();
             private long _next;
             internal BattleSession Session;
             internal float Duration = .4f;
+            internal readonly HashSet<long> ResidualHandles = new();
             internal readonly List<BattleEffectRequest> Started = new();
             internal readonly List<long> Stopped = new();
             internal readonly List<int> Preloaded = new();
@@ -100,6 +101,8 @@ namespace Pal3.BattleEditor.Tests
                 _running.Add(++_next, Session.CoAttacks.Single().Steps[(int)BattleCoAttackStep.Act].StartTime);
                 return _next;
             }
+
+            public bool IsEffectBlocking(long handle) => !ResidualHandles.Contains(handle) && IsRunning(handle);
 
             public bool IsRunning(long handle)
             {
@@ -582,6 +585,34 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
             Until(session, () => session.CoAttacks.SingleOrDefault()?.Worked == true);
             Assert.That(Actor(session, "E").Hp, Is.LessThan(4700));
+        }
+
+        [TestCase(1L, 2L)]
+        [TestCase(2L, 1L)]
+        public void Pal3ComboRetiresResidualParticlesBehindTheReturnFade(long earlier, long later)
+        {
+            BattleSession session = Session(Scenario("PAL3"), out _, out Director director);
+            director.Duration = 60f;
+            Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
+            // The second group starts after the damage marker in this fixture.
+            Until(session, () => director.Started.Count == 2);
+            Assert.That(session.CoAttacks.Single().Worked, Is.True);
+
+            director.ResidualHandles.Add(earlier);
+            Step(session);
+            Assert.That(session.CoAttacks.Single().Steps[(int)BattleCoAttackStep.Act].Status, Is.EqualTo(BattleCoAttackStepStatus.Running));
+            Assert.That(director.Stopped, Is.Empty);
+
+            director.ResidualHandles.Add(later);
+            Step(session);
+            Assert.That(session.CoAttacks.Single().Steps[(int)BattleCoAttackStep.FadeOutToHome].Status, Is.EqualTo(BattleCoAttackStepStatus.Running));
+            Assert.That(director.Stopped, Is.Empty);
+            Until(session, () => director.Stopped.Count > 0);
+            Assert.That(session.CoAttackScreenOpacity, Is.EqualTo(1f));
+            Assert.That(director.Stopped, Is.EquivalentTo(new[] { earlier, later }));
+            Until(session, () => !session.HasActiveCoAttack);
+            session.Abort();
+            Assert.That(director.Stopped, Has.Count.EqualTo(2));
         }
 
         [Test]

@@ -745,27 +745,30 @@ namespace Pal3.Game.Dev
         private Button RenderScrollFlagColumn(Vector2 origin, IReadOnlyList<(string Label, Action Action, bool Enabled)> items,
             bool bindDefaultSound)
         {
-            const float btnW = 112f;
-            const float btnH = 30f;
-            const float stepH = 32f;
+            const float btnW = 144f;
+            const float headHeight = 44f;
+            const float tailHeight = 18f;
+            float available = 536f - origin.y - headHeight - tailHeight;
+            float stepH = Mathf.Min(46f, Mathf.Floor(available / Mathf.Max(1, items.Count)));
+            float btnH = Mathf.Min(40f, stepH - 2f);
 
-            _nativeView.Picture(@"ui\assistant\Deal\FlagT.tga", new Rect(origin.x + 14, origin.y, 84, 34));
+            _nativeView.Picture(@"ui\assistant\Deal\FlagT.tga", new Rect(origin.x + 18, origin.y, 108, headHeight));
             Button preferred = null;
             for (int i = 0; i < items.Count; i++)
             {
-                float y = origin.y + 34f + i * stepH;
-                _nativeView.Picture(@"ui\assistant\Deal\FlagM.tga", new Rect(origin.x + 4, y + 1, 104, stepH));
+                float y = origin.y + headHeight + i * stepH;
+                _nativeView.Picture(@"ui\assistant\Deal\FlagM.tga", new Rect(origin.x + 5, y, 134, stepH));
                 (string label, Action action, bool enabled) = items[i];
                 Button btn = NativeArtLabelButton(label, new Rect(origin.x, y, btnW, btnH),
                     bindDefaultSound ? NativeClick(action) : action,
                     enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
-                    enabled ? NativeInk : NativeInkMuted, 17, TextAlignmentOptions.Center, enabled);
+                    enabled ? NativeInk : NativeInkMuted, 21, TextAlignmentOptions.Center, enabled);
                 if (enabled)
                     preferred ??= btn;
             }
 
-            float tailY = origin.y + 34f + items.Count * stepH;
-            _nativeView.Picture(@"ui\assistant\Deal\FlagB.tga", new Rect(origin.x + 14, tailY, 84, 14));
+            float tailY = origin.y + headHeight + items.Count * stepH;
+            _nativeView.Picture(@"ui\assistant\Deal\FlagB.tga", new Rect(origin.x + 18, tailY, 108, tailHeight));
             return preferred;
         }
 

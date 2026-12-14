@@ -15,6 +15,28 @@ namespace Pal3.Core.Tests
 
     public sealed class BattleDataReaderTests
     {
+        [Test]
+        public void ItemUsersAcceptNonzeroFlagsWithoutGrantingOtherActorsAccess()
+        {
+            const int header = 160;
+            var bytes = new byte[header + 800];
+            using (var writer = new BinaryWriter(new MemoryStream(bytes)))
+            {
+                writer.BaseStream.Position = 128;
+                for (int section = 0; section < 4; section++)
+                {
+                    writer.Write(header);
+                    writer.Write(section == 2 ? 1 : 0);
+                }
+                writer.Write(83006);
+                writer.BaseStream.Position = header + 0x266;
+                writer.Write(new byte[] { 2, 0, 0, 0, 0 });
+            }
+
+            GdbFile database = ((IFileReader<GdbFile>)new GdbFileReader()).Read(bytes, 936);
+            Assert.That(database.GameItemInfos[83006].ApplicableActors, Is.EquivalentTo(new[] { (PlayerActorId)0 }));
+        }
+
         [TestCase("animation event", int.MaxValue)]
         [TestCase("vertex", int.MaxValue)]
         [TestCase("vertex frame", int.MaxValue)]

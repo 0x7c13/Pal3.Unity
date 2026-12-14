@@ -12,7 +12,7 @@ namespace Pal3.Battle
         BattleMagicSwordStageProfile MagicSword(string actor, BattleAbilityDefinition ability);
     }
 
-    // ProcWeaponSkillAct waits for group 1 to finish. WorkTime is deliberately absent.
+    // ProcWeaponSkillAct waits for group 1. WorkTime is deliberately absent.
     public sealed class BattleMagicSwordStageProfile
     {
         public const float NameDelaySeconds = 1;

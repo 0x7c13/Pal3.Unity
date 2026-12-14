@@ -49,6 +49,11 @@ namespace Pal3.Game.Effect.Runtime
         private readonly bool _continuous;
         private readonly bool _sceneEffect;
 
+        internal bool OnlyResidualParticles
+        {
+            get; private set;
+        }
+
         public override int QuadCount
         {
             get
@@ -226,6 +231,7 @@ namespace Pal3.Game.Effect.Runtime
                 return;
 
             base.Step(time, dt);
+            OnlyResidualParticles = !Alive;
             if (!Alive)
                 _loopEmission = false;
             foreach (Controller c in _controllers)
