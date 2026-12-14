@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Engine.Display;
     using NUnit.Framework;
+    using Settings;
 
     public sealed class DisplayPolicyTests
     {
@@ -213,6 +214,55 @@ namespace Pal3.Game.Tests
             FrameRatePlan plan = FrameRatePolicy.Resolve(capabilities, -1, 2);
             Assert.That(plan.FrameRate, Is.EqualTo(expectedRate));
             Assert.That(plan.VSyncCount, Is.EqualTo(expectedVSync));
+        }
+
+        [Test]
+        public void AdaptiveRequiresSustainedLoadThenLongerRecovery()
+        {
+            var adaptive = new AdaptiveResolution();
+            using var display = new DisplayController(new FakePlatform { Capabilities = Mobile(60) });
+            display.Update(0, 60, 0);
+            for (int i = 0; i < 10; i++)
+            {
+                for (int j = 0; j < 30; j++)
+                    adaptive.Sample(1d / 30, display);
+                adaptive.Sample(.5, display);
+            }
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+            // Stop exactly at the drop. Slow frames left in the next window
+            // would delay recovery by a window even after frame rate improves.
+            for (int i = 0; i < 65 && adaptive.Quality == UpscalingQuality.Quality; i++)
+                adaptive.Sample(1d / 30, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+            for (int i = 0; i < 300; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+            for (int i = 0; i < 350; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+            display.Update(20, 30, 0);
+            for (int i = 0; i < 150; i++)
+                adaptive.Sample(1d / 30, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+        }
+
+        [Test]
+        public void AdaptiveWaitsForTheRequestedRefreshModeToBecomeActive()
+        {
+            var platform = new FakePlatform { Capabilities = Mobile(60, 120) };
+            using var display = new DisplayController(platform);
+            display.Update(0, 120, 0);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(120));
+            var adaptive = new AdaptiveResolution();
+            for (int i = 0; i < 360; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+
+            platform.Capabilities = Mobile(120, 60);
+            display.Update(6, 120, 0);
+            for (int i = 0; i < 130; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
         }
 
         private sealed class FakePlatform : IDisplayPlatform

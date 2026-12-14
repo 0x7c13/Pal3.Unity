@@ -278,8 +278,13 @@ namespace Pal3.Game.Dev
                 upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", ShowSettingsUpscalers);
             if (_gameSettings.Upscaling != UpscalingMethod.Native)
             {
-                SettingsValue("清晰度", "质量档控制场景比例", QualityLabel(_gameSettings.UpscalingQuality), () =>
-                    ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>().Select(value =>
+                bool adaptive = _displaySettings.Capabilities.Platform == DisplayPlatformKind.Android &&
+                    UpscalingPolicy.SupportsAdaptive(displayedMethod);
+                var quality = !adaptive && _gameSettings.UpscalingQuality == UpscalingQuality.Adaptive
+                    ? UpscalingQuality.Quality : _gameSettings.UpscalingQuality;
+                SettingsValue("清晰度", adaptive ? "动态档按帧率调整场景比例" : "质量档控制场景比例", QualityLabel(quality), () =>
+                    ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>()
+                        .Where(value => adaptive || value != UpscalingQuality.Adaptive).Select(value =>
                         (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value), string.Empty)).ToArray()));
                 if (_gameSettings.UpscalingQuality == UpscalingQuality.Custom)
                     SettingsSlider("渲染比例", "拖动松开后应用，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
@@ -300,6 +305,7 @@ namespace Pal3.Game.Dev
         private static string QualityLabel(UpscalingQuality quality) => quality switch
         {
             UpscalingQuality.Quality => "质量",
+            UpscalingQuality.Adaptive => "动态",
             UpscalingQuality.Balanced => "均衡",
             UpscalingQuality.Performance => "性能",
             _ => "自定义",
@@ -310,6 +316,8 @@ namespace Pal3.Game.Dev
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
                 .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
+            if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.Android)
+                SettingsText("Scaling hint", "持续战斗建议使用普通缩放。动态清晰度可随帧率调整。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
                 SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }

@@ -57,8 +57,10 @@ namespace Pal3.Game.Data
 
         private const string WorldSuffix = "|world";
 
+        internal static bool IsWorldTexture(string key) => key.EndsWith(WorldSuffix, StringComparison.Ordinal);
+
         internal static bool IsWorldTextureInDirectory(string key, string directory) =>
-            key.StartsWith(directory, StringComparison.OrdinalIgnoreCase) && key.EndsWith(WorldSuffix, StringComparison.Ordinal);
+            key.StartsWith(directory, StringComparison.OrdinalIgnoreCase) && IsWorldTexture(key);
 
         private string CacheKey(string path) => path + (_usage switch
         {

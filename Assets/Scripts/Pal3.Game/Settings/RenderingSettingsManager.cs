@@ -124,9 +124,12 @@ namespace Pal3.Game.Settings
                 OnResolutionChanged();
             }
 
-            Upscaling.Update();
             if (_focused && !_paused)
+            {
                 ApplyFrameRateLimit();
+                Upscaling.SampleFrame(_display);
+            }
+            Upscaling.Update();
         }
 
         private void ApplyFrameRateLimit()

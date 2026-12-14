@@ -25,6 +25,7 @@ namespace Pal3.BattleEditor
     public sealed partial class BattlePreview : IDisposable
     {
         private readonly BattleSession.ActorPresentationBuffer _actorBuffer = new();
+        private readonly BattleEffectActorSnapshot _effectActor = new();
 
         private sealed class ActorView
         {
@@ -475,7 +476,7 @@ namespace Pal3.BattleEditor
                 BattleActorSnapshot state = actors[i];
                 ActorView actor = BattleActorView(combat, state);
                 actor.DisplaySlot = state.Slot;
-                BattleEffectActorSnapshot effectActor = combat.EffectActor(state.Id);
+                BattleEffectActorSnapshot effectActor = combat.CaptureEffectActor(state.Id, _effectActor);
                 // The live effect snapshot already resolves overrides, movement and invisibility.
                 float opacity = effectActor.Blend;
                 actor.CastsBlobShadow = GameBoxBattleShadow.IsVisible(BattleData.Variant == "PAL3A", true,

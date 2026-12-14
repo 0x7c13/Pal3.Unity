@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Assets/Scripts/Engine/Display/*.cs" Exclude="../../Assets/Scripts/Engine/Display/UnityDisplayPlatform.cs;../../Assets/Scripts/Engine/Display/AndroidDisplayPlatform.cs;../../Assets/Scripts/Engine/Display/DisplayPlatformFactory.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Game/Settings/AdaptiveResolution.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Game/Settings/UpscalingPolicy.cs" />
     <Compile Include="../../Assets/Tests/Game/Editor/DisplayPolicyTests.cs" />
     <Compile Include="../../Assets/Scripts/Engine/Display/AndroidDisplayPlatform.cs" />
     <Compile Include="AndroidBridgeTests.cs" />

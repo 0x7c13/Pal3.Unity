@@ -64,6 +64,9 @@ namespace Pal3.BattleEditor
             private GUIStyle _measuredStyle;
             private Font _font;
             private float _width;
+            private GUIStyle _baselineStyle;
+            private Font _baselineFont;
+            private float _baseline;
 
             internal GUIContent Content { get; } = new();
 
@@ -73,6 +76,7 @@ namespace Pal3.BattleEditor
                 {
                     Content.text = value.ToString();
                     _value = value;
+                    _baselineStyle = null;
                     _measuredStyle = null;
                 }
                 if (_measuredStyle != style || _font != style.font)
@@ -83,13 +87,30 @@ namespace Pal3.BattleEditor
                 }
                 return _width;
             }
+
+            internal float Baseline(GUIStyle style)
+            {
+                if (_baselineStyle != style || _baselineFont != style.font)
+                {
+                    _baseline = VitalBaseline(Content.text, style);
+                    _baselineStyle = style;
+                    _baselineFont = style.font;
+                }
+                return _baseline;
+            }
         }
 
         public static void DrawVitalNumber(Rect track, int value, string kind, float scale = 1f) =>
-            DrawVitalNumber(track, value, kind, scale, new VitalLabel());
+            DrawVitalNumber(track, value, kind, scale, null);
 
         internal static void DrawVitalNumber(Rect track, int value, string kind, float scale, VitalLabel label)
         {
+            // These digits are passive, fixed-position graphics. They do not
+            // participate in IMGUI hit testing, layout or tooltip handling.
+            if (Event.current?.type != EventType.Repaint)
+                return;
+
+            label ??= new VitalLabel();
             // CCBDisplayChain::ShowRoleState uses the progress control display value. Both
             // state/result callers publish these offsets. Keep the native baseline
             // with larger bold, pale-colored digits and a dark outline for mobile readability.
@@ -107,31 +128,29 @@ namespace Pal3.BattleEditor
             GUIContent content = label.Content;
             if (rect.width > 0 && textWidth > rect.width)
                 style = VitalStyle(Math.Max(1, Mathf.FloorToInt(fontSize * rect.width / textWidth)));
-            rect = AlignVitalNumber(rect, track.y * scale, content.text, style);
+            float baseline = label.Baseline(style);
+            if (float.IsFinite(baseline))
+                rect.y = track.y * scale + baseline;
 
             Color previousColor = GUI.color;
             try
             {
-                if (Event.current == null || Event.current.type == EventType.Repaint)
+                Vector2 offset = VitalOutlineOffset();
+                GUI.color = previousColor * VitalOutlineColor;
+                for (int i = 0; i < VitalOutlineDirections.Length; i++)
                 {
-                    Vector2 offset = VitalOutlineOffset();
-                    GUI.color = previousColor * VitalOutlineColor;
-                    for (int i = 0; i < VitalOutlineDirections.Length; i++)
-                    {
-                        Vector2 direction = VitalOutlineDirections[i];
-                        GUI.Label(
-                            new Rect(
-                                rect.x + direction.x * offset.x,
-                                rect.y + direction.y * offset.y,
-                                rect.width,
-                                rect.height),
-                            content,
-                            style);
-                    }
+                    Vector2 direction = VitalOutlineDirections[i];
+                    style.Draw(
+                        new Rect(
+                            rect.x + direction.x * offset.x,
+                            rect.y + direction.y * offset.y,
+                            rect.width,
+                            rect.height),
+                        content, false, false, false, false);
                 }
 
                 GUI.color = previousColor * color;
-                GUI.Label(rect, content, style);
+                style.Draw(rect, content, false, false, false, false);
             }
             finally
             {
@@ -139,7 +158,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private static Rect AlignVitalNumber(Rect rect, float inkBottom, string text, GUIStyle style)
+        private static float VitalBaseline(string text, GUIStyle style)
         {
             // Anchor the visible digit ink, not the top of the font's line box.
             // Recalculate after width fitting so shorter glyphs keep the same baseline.
@@ -152,9 +171,7 @@ namespace Pal3.BattleEditor
             float fontScale = font.fontSize > 0 ? style.fontSize / (float)font.fontSize :
                 style.lineHeight / Math.Max(1, font.lineHeight);
             float ascent = font.ascent * fontScale;
-            if (minimumY != int.MaxValue && ascent > 0)
-                rect.y = inkBottom + minimumY - ascent;
-            return rect;
+            return minimumY != int.MaxValue && ascent > 0 ? minimumY - ascent : float.NaN;
         }
 
         private static Vector2 VitalOutlineOffset()

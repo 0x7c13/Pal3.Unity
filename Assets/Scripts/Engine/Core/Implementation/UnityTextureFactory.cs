@@ -14,6 +14,11 @@ namespace Engine.Core.Implementation
 
     public sealed class UnityTextureFactory : ITextureFactory
     {
+        public int UploadCount
+        {
+            get; private set;
+        }
+
         public ITexture2D CreateTexture(int width, int height, byte[] rgba32DataBuffer)
         {
             using var source = new Rgba32TextureDataSource(width, height, rgba32DataBuffer);
@@ -81,6 +86,7 @@ namespace Engine.Core.Implementation
                     finally { if (rgba != null) ArrayPool<byte>.Shared.Return(rgba); }
                 }
                 if (texture.mipmapCount > 1) texture.filterMode = FilterMode.Trilinear;
+                UploadCount++;
                 return new UnityTexture2D(texture, options.KeepCpuReadable ? null : source.CreatePixelReader(), source.IsFullyOpaque);
             }
             catch

@@ -670,6 +670,7 @@ namespace Pal3.Game
 
         private void OnApplicationPause(bool paused)
         {
+            _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
             _gamepadFeedback?.SetPaused(paused);
         }
@@ -678,6 +679,7 @@ namespace Pal3.Game
         {
             if (!focused)
             {
+                _gameResourceProvider?.CancelUploadObservation();
                 _gamepadFeedback?.Disable();
             }
         }
@@ -721,6 +723,7 @@ namespace Pal3.Game
         {
             var deltaTime = Time.deltaTime;
             _gameTimeProvider.Tick(deltaTime);
+            _gameResourceProvider.UpdateSceneUploads();
 
             GameState currentState = _gameStateManager.GetCurrentState();
             bool allowFeedback = _gameSettings.GamepadVibration && Application.isFocused &&

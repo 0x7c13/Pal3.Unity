@@ -24,10 +24,10 @@ namespace Pal3.Game.Data
         private PolyModelRenderer _model;
         private bool _opaqueWater;
 
-        internal RoomTransitionCache(IMaterialManager materials, bool desktop)
+        internal RoomTransitionCache(IMaterialManager materials, bool retainModel)
         {
             _materials = materials as GameMaterialManager;
-            _retainModel = desktop && materials.UsesToonRendering && materials.NativeLighting == null;
+            _retainModel = retainModel && materials.UsesToonRendering && materials.NativeLighting == null;
         }
 
         internal void BeginUnload(ScnSceneInfo current, ScnSceneInfo next, PolFile source,

@@ -187,6 +187,43 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator FailedSceneLoadReleasesTemporaryTextureBudget()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            var cache = (TextureCache)Field(resources, "_textureCache");
+            var policyField = typeof(GameResourceProvider).GetField("_uploadPolicy", Members);
+            object previous = policyField.GetValue(resources);
+            var policy = new MobileResourcePolicy(3072);
+            policy.BeginLoad(0);
+            policy.EndLoad(500, 1);
+            policy.Sample(2);
+            const string key = "temporary-test|world";
+            using var probe = new ScenePostLoadProbe();
+            try
+            {
+                policyField.SetValue(resources, policy);
+                probe.Callback = _ =>
+                {
+                    // This texture costs just over the 32 MiB steady-state estimate.
+                    var texture = new UnityEngine.Texture2D(2048, 2048, UnityEngine.TextureFormat.Alpha8, false);
+                    cache.Add(key, new Engine.Core.Implementation.UnityTexture2D(texture), false);
+                    cache.RetireWhere(path => path == key, policy.TransitionBudgetBytes);
+                    throw new InvalidOperationException("Controlled post-load failure");
+                };
+                var error = Assert.Catch(() => Get<SceneManager>().LoadScene("m16", "1"));
+                Assert.That(error.GetBaseException().Message, Is.EqualTo("Controlled post-load failure"));
+                Assert.That(cache.TryGet(key, out _), Is.False);
+            }
+            finally
+            {
+                policyField.SetValue(resources, previous);
+                cache.DisposeWhere(path => path == key);
+                cache.TrimUnused();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MemoryPressureFloorChangeEvictsOnlyTheDepartedModelAndReloadsOnReturn()
         {
             yield return BootAndEnter();
