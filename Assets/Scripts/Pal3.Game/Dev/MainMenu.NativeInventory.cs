@@ -574,15 +574,15 @@ namespace Pal3.Game.Dev
 
             if (itemId == NavigationBeeItemId)
             {
-                if (!IsInMaze())
+                if (!TryUseNavigationBee())
                 {
                     PlayNativeSfx(NativeSfxError);
-                    NativeMessage(item.Name, "引路蜂只能在迷宫中使用。", () => ShowNativeInventory(category, page, itemId));
+                    string message = IsInMaze() ? "此处无法使用引路蜂。" : "引路蜂只能在迷宫中使用。";
+                    NativeMessage(item.Name, message, () => ShowNativeInventory(category, page, itemId));
                     return;
                 }
 
                 PlayNativeSfx(NativeSfxOk);
-                UseNavigationBee();
                 return;
             }
 
