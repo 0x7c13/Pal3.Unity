@@ -29,7 +29,7 @@ namespace Pal3.Game.State
             if (bytes == null || bytes.Length > SaveSlotStore.MaximumFileBytes)
                 throw new InvalidDataException("Invalid original completion archive size.");
             ReadOnlySpan<byte> file = bytes;
-            if (file.Length < HeaderSize || !file[..4].SequenceEqual(Magic) || file[4] != 1 ||
+            if (file.Length < HeaderSize || !HasArchiveSignature(file) || file[4] != 1 ||
                 Int32(file, HeaderOffsets) != HeaderSize || Int32(file, HeaderOffsets + 4) != HeaderSize + LocaleSize)
                 throw new InvalidDataException("Not a supported PAL3A completion archive.");
 

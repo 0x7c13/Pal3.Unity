@@ -74,6 +74,55 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+#if PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator SaveEditorUsesJournalFlagsWhenScriptHistoryDiffers()
+        {
+            yield return BootAndEnter();
+            using var fixture = new OriginalDocumentsFixture();
+            var saves = Get<SaveManager>();
+            var menu = Get<MainMenu>();
+            var tasks = Get<GameSystems.Task.TaskManager>();
+            tasks.RestoreTasks(Array.Empty<string>(), Array.Empty<string>());
+            tasks.Execute(new TaskOpenCommand("022"));
+            tasks.Execute(new TaskOpenCommand("023"));
+            tasks.Execute(new TaskCompleteCommand("023"));
+            tasks.SelectTask("023");
+            Assert.That(tasks.IsCompleted("023"), Is.False);
+            var source = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Assert.That(source.CompletedTasks, Does.Contain("023"));
+            menu.ShowMenu();
+            Call(menu, "OpenSaveEditor");
+            yield return EditorSourcesReady();
+            Func<Func<bool>, Task<GameSaveSnapshot>> read = _ => Task.FromResult(source);
+            Call(menu, "StartEditorDraft", "任务簿", read, false);
+            yield return Wait(() => Field(menu, "_editDraft") != null, "task editor");
+            (string Label, string Value, Action Action, int Item) Row(string prefix) =>
+                ((System.Collections.Generic.List<(string Label, string Value, Action Action, int Item)>)Field(menu, "_editRows"))
+                .Single(row => row.Label.StartsWith(prefix, StringComparison.Ordinal));
+            Row("五灵轮与称号").Action();
+            Row("任务记录").Action();
+            Assert.That(Row("023 ").Value, Is.EqualTo("进行中"));
+            Assert.That(Row("022 ").Value, Is.EqualTo("曾开启"));
+            Row("023 ").Action();
+            Row("已完成").Action();
+            Assert.That(Row("023 ").Value, Is.EqualTo("已完成"));
+            var draft = (SaveEditorDraft)Field(menu, "_editDraft");
+            Assert.That(draft.Save.CompletedTaskSlots, Is.EqualTo(new[] { "023" }));
+            Assert.That(tasks.IsCompleted("023"), Is.False);
+            var written = saves.WriteEditorCopyAsync(1, draft.Save, () => true);
+            yield return EditorTask(written);
+            Assert.That(written.Result, Is.True);
+            Assert.That(saves.TryLoadSlot(1, saves.GetSlotCardData(1).Revision, menu.HideMenu, out bool changed), Is.True);
+            Assert.That(changed, Is.False);
+            yield return Wait(() => !saves.IsRestoring, "edited journal");
+            Assert.That(tasks.IsCompleted("023"), Is.True);
+            Assert.That(tasks.GetOpenedTaskIds(), Does.Contain("022"));
+            Assert.That(tasks.SelectedTaskId, Is.EqualTo("023"));
+            AssertQaAudioMuted();
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator SaveEditorExternalPickerOnlyPublishesOnConfirmationAndReloadsCopy()
         {
@@ -694,7 +743,24 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("应用"), "pad");
                 yield return Activate(ButtonFor("取消"), "pad");
                 yield return Activate(ButtonFor("返回"), "pad");
-#if PAL3A
+#if PAL3
+                yield return Activate(ButtonFor("魔剑与经营"), "pad");
+                yield return Activate(ButtonFor("魔剑属性"), "pad");
+                uint originalCharge = draft.Save.Battle.MagicSword.ChargeCoefficient;
+                yield return Activate(ButtonFor("充能系数"), "pad");
+                yield return Activate(ButtonFor("最大"), "touch");
+                yield return Activate(ButtonFor("应用"), "pad");
+                Assert.That(draft.Save.Battle.MagicSword.ChargeCoefficient, Is.EqualTo(originalCharge));
+                yield return Activate(ButtonFor("仍然修改"), "pad");
+                Assert.That(draft.Save.Battle.MagicSword.ChargeCoefficient, Is.EqualTo(uint.MaxValue));
+                yield return Activate(ButtonFor("充能系数"), "pad");
+                Assert.That(NativeLabel("Input"), Is.EqualTo("4294967295"));
+                yield return Activate(ButtonFor("应用"), "pad");
+                yield return Activate(ButtonFor("撤销"), "touch");
+                Assert.That(draft.Save.Battle.MagicSword.ChargeCoefficient, Is.EqualTo(originalCharge));
+                yield return Activate(ButtonFor("返回"), "pad");
+                yield return Activate(ButtonFor("返回"), "pad");
+#elif PAL3A
                 yield return Activate(ButtonFor("五灵轮与称号"), "pad");
                 yield return Activate(ButtonFor("称号进度"), "touch");
                 CheckPage("TitleProgress");

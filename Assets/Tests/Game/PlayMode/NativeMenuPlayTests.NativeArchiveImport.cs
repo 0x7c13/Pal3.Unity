@@ -10,7 +10,6 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.IO;
     using System.Linq;
-    using System.Reflection;
     using System.Security.Cryptography;
     using System.Text;
     using Core.Contract.Constants;
@@ -25,6 +24,38 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CollisionEffectsImportSubStateSeparatelyFromTheAnimationCallback()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            var info = new byte[0x25c];
+            info[0] = 3;
+            info[1] = 1;
+            info[2] = 9;
+            foreach (byte sub in new byte[] { 0, 1 })
+            {
+                foreach (byte pose in new byte[] { 0, 1 })
+                {
+                    var record = ArchiveImportRecord(info, (byte)SceneObjectType.Shakeable, 0, sub);
+                    record[0x25c] = 1;
+                    record[0x264] = pose;
+                    var snapshot = new GameSaveSnapshot
+                    {
+                        OriginalArchiveSha256 = ArchiveImportSha256(record),
+                        OriginalImportRevision = 8,
+                    };
+                    OriginalSaveImporter.ReadScenes(ArchiveImportHistory(("q03", "n01", new[] { record })),
+                        resources, snapshot);
+                    var state = snapshot.World.Single().State;
+                    Assert.That(state.InteractionAnimationCompleted, Is.EqualTo(pose == 1));
+                    Assert.That(state.ScriptMovementSpecialState ?? pose, Is.EqualTo(sub));
+                    Assert.That(snapshot.OriginalImportRevision,
+                        Is.EqualTo(sub == pose ? 8 : OriginalSaveImporter.ShakeImportRevision));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeArchiveImportRealM04DefaultChestRetainsTypedZeroAndPublishedPresence()
         {
             yield return BootAndEnter();
@@ -38,8 +69,8 @@ namespace Pal3.Game.Tests
                 "Only the absent12-byte model extra and36-byte Sub are controlled zero data.");
 
             var candidate = new GameSaveSnapshot(); // local ReadScenes output, never written to a slot
-            ArchiveImportReader()(ArchiveImportHistory(("m04", "1", new[] { record })),
-                resources, candidate, Array.Empty<byte>());
+            OriginalSaveImporter.ReadScenes(ArchiveImportHistory(("m04", "1", new[] { record })),
+                resources, candidate);
             SavedSceneObject typed = candidate.World.Single();
             Assert.That(typed.Id, Is.EqualTo(63));
             Assert.That(typed.State.NativeChestRecord, Is.Not.Null,
@@ -92,7 +123,7 @@ namespace Pal3.Game.Tests
                 ("native_missing", "empty", Array.Empty<byte[]>()),
                 ("native_missing", "empty", new[] { missing255 }));
             var candidate = new GameSaveSnapshot();
-            ArchiveImportReader()(bytes, resources, candidate, Array.Empty<byte>());
+            OriginalSaveImporter.ReadScenes(bytes, resources, candidate);
 
             NativeArchiveQuerySnapshot projection = candidate.NativeArchiveQueries;
             Assert.That(projection, Is.Not.Null);
@@ -144,11 +175,10 @@ namespace Pal3.Game.Tests
             GameResourceProvider resources = Get<GameResourceProvider>();
             byte[] info = ArchiveImportReadRealM04ChestInfo(resources);
             byte[] valid = ArchiveImportHistory(("m04", "1", new[] { ArchiveImportRecord(info, 26, 0, 0) }));
-            var read = ArchiveImportReader();
             var validCandidate = new GameSaveSnapshot();
-            read(valid, resources, validCandidate, Array.Empty<byte>());
+            OriginalSaveImporter.ReadScenes(valid, resources, validCandidate);
             Assert.That(validCandidate.NativeArchiveQueries.Scenes.Single().Records.Single().SubState, Is.EqualTo((byte)0),
-                "The same production delegate and real-resource framing must first accept the uncorrupted control.");
+                "The original scene reader must accept the uncorrupted control.");
 
             var malformed = new (string Label, byte[] Data)[]
             {
@@ -163,7 +193,7 @@ namespace Pal3.Game.Tests
             foreach (var malformedCase in malformed)
             {
                 var candidate = new GameSaveSnapshot();
-                Assert.Throws<InvalidDataException>(() => read(malformedCase.Data, resources, candidate, Array.Empty<byte>()),
+                Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadScenes(malformedCase.Data, resources, candidate),
                     malformedCase.Label);
                 Assert.That(candidate.NativeArchiveQueries, Is.Null, malformedCase.Label);
                 Assert.That(candidate.World, Is.Empty, malformedCase.Label);
@@ -196,33 +226,30 @@ namespace Pal3.Game.Tests
             byte[] infoBytes = scn.Skip(offset + index * 0x25c).Take(0x25c).ToArray();
             Assert.That(ArchiveImportSha256(infoBytes), Is.EqualTo("d10a710914e924ab75f53a084d7d3187058c5bf52c7a63e59fda650068386fb4"));
             byte[] record = ArchiveImportRecord(infoBytes, 2, infoBytes[3], 0);
+            // A CVD element switch has its own animation bit, even when false.
+            // Pair it with a real untouched pickup that needs no override at all.
+            int pickupIndex = Array.FindIndex(authored.ObjectInfos, info => info.Id == 71);
+            Assert.That(pickupIndex, Is.GreaterThanOrEqualTo(0));
+            ScnObjectInfo pickup = authored.ObjectInfos[pickupIndex];
+            Assert.That(pickup.Type, Is.EqualTo(SceneObjectType.Collectable));
+            byte[] pickupInfo = scn.AsSpan(offset + pickupIndex * 0x25c, 0x25c).ToArray();
+            byte[] untouched = ArchiveImportRecord(pickupInfo, (byte)pickup.Type, pickup.SwitchState, 0);
             var candidate = new GameSaveSnapshot();
-            ArchiveImportReader()(ArchiveImportHistory(("m04", "1", new[] { record })),
-                resources, candidate, Array.Empty<byte>());
-            Assert.That(candidate.World, Is.Empty,
-                "An unchanged ordinary non-child record still has no modern sparse override.");
+            OriginalSaveImporter.ReadScenes(ArchiveImportHistory(("m04", "1", new[] { record, untouched })),
+                resources, candidate);
+            SavedSceneObject saved = candidate.World.Single();
+            Assert.That(saved.Id, Is.EqualTo(ordinary.Id));
+            Assert.That(saved.State, Is.EqualTo(new SceneObjectStateOverride { InteractionAnimationCompleted = false }));
             Assert.That(candidate.Monsters, Is.Empty);
             var ledger = new NativeArchiveQueryLedger();
             ledger.Restore(candidate.NativeArchiveQueries);
+            Assert.That(ledger.Lookup("m04", "1", pickup.Id).Status, Is.EqualTo(NativeArchiveQueryStatus.Found));
             NativeArchiveQueryResult found = ledger.Lookup("m04", "1", 64);
             Assert.That(found.Status, Is.EqualTo(NativeArchiveQueryStatus.Found));
             Assert.That(found.Record.Type, Is.EqualTo(2));
             Assert.That(found.Record.Switch, Is.EqualTo(ordinary.SwitchState));
             Assert.That(found.Record.SubState, Is.Null);
             AssertQaAudioMuted();
-        }
-
-        private delegate void ArchiveImportScenesReader(ReadOnlySpan<byte> data, GameResourceProvider resources,
-            GameSaveSnapshot save, ReadOnlySpan<byte> misc);
-
-        private static ArchiveImportScenesReader ArchiveImportReader()
-        {
-            MethodInfo method = typeof(OriginalSaveImporter).GetMethod("ReadScenes", BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.That(method, Is.Not.Null);
-            CollectionAssert.AreEqual(new[] { typeof(ReadOnlySpan<byte>), typeof(GameResourceProvider), typeof(GameSaveSnapshot), typeof(ReadOnlySpan<byte>) },
-                method.GetParameters().Select(parameter => parameter.ParameterType).ToArray());
-            Assert.That(method.ReturnType, Is.EqualTo(typeof(void)));
-            return (ArchiveImportScenesReader)method.CreateDelegate(typeof(ArchiveImportScenesReader));
         }
 
         private static byte[] ArchiveImportReadRealM04ChestInfo(GameResourceProvider resources)

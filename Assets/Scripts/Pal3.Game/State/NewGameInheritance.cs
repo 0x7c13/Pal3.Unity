@@ -26,12 +26,12 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Items = new();
         [JsonProperty(Required = Required.Always)] public int Money;
         [JsonProperty(Required = Required.Always)] public double PlayTimeSeconds;
-        [JsonProperty(Required = Required.Always)] public HashSet<int> DefeatedMonsters = new();
+        [JsonProperty(Required = Required.Always)] public List<int> DefeatedMonsters = new();
         public TitleAchievementProgress Titles;
 
         internal bool IsValid() => Money >= 0 && PlayTimeTracker.IsValid(PlayTimeSeconds) &&
             Items != null && Items.All(item => item.Key > 0 && item.Value > 0) &&
-            DefeatedMonsters != null && DefeatedMonsters.All(id => id > 0) &&
+            SavedBattleProgress.IsValidCatalogue(DefeatedMonsters) &&
             (Titles == null || Titles.IsValid());
 
         internal static NewGameInheritance FromSnapshot(GameSaveSnapshot snapshot) => new()
@@ -40,7 +40,7 @@ namespace Pal3.Game.State
             Money = snapshot.Money,
             PlayTimeSeconds = snapshot.PlayTimeSeconds,
             DefeatedMonsters = snapshot.Battle?.DefeatedMonsters == null
-                ? new HashSet<int>() : new HashSet<int>(snapshot.Battle.DefeatedMonsters),
+                ? new List<int>() : new List<int>(snapshot.Battle.DefeatedMonsters),
             Titles = snapshot.Titles?.Copy(),
         };
 

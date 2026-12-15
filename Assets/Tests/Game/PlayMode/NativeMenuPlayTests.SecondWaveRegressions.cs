@@ -135,6 +135,18 @@ namespace Pal3.Game.Tests
                 map.Execute(new PlayerActorTilePositionUpdatedNotification(unexploredTile.x, unexploredTile.y, 0, false));
                 Assert.That(map.Capture().Layers[0].IsRevealed(unexploredTile.x, unexploredTile.y), Is.True,
                     "Normal walking exploration must remain enabled after restore.");
+
+                exactMinimap.VisitedScenes.Add(exactMinimap.CurrentScene);
+                map.Restore(exactMinimap);
+                map.Execute(new PlayerActorTilePositionUpdatedNotification(unexploredTile.x, unexploredTile.y, 0, false));
+                var revisited = map.Capture().Layers[0];
+                Assert.That(revisited.IsRevealed(preExploredTile.x, preExploredTile.y), Is.True);
+                Assert.That(revisited.IsRevealed(actorZeroTile.x, actorZeroTile.y), Is.False);
+#if PAL3
+                Assert.That(revisited.Bits, Is.EqualTo(exactLayer0.Bits));
+#elif PAL3A
+                Assert.That(revisited.IsRevealed(unexploredTile.x, unexploredTile.y), Is.True);
+#endif
             }
             finally
             {

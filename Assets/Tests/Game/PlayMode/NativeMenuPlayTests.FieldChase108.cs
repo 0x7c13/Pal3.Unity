@@ -47,7 +47,7 @@ namespace Pal3.Game.Tests
                 {
                     Vector3 direction = target - player.Transform.Position;
                     direction.y = 0;
-                    if (direction.magnitude < .085f || (untilContact && item.ObjectInfo.SwitchState == 1))
+                    if (direction.magnitude < .085f || (untilContact && item.GetCvdModelRenderer().GetCurrentAnimationTime() > 0f))
                         break;
                     Call(game, "PlayerActorMoveTowards", direction.normalized, MovementMode.Run, 1f / 60f);
                     yield return new WaitForFixedUpdate();
@@ -55,10 +55,14 @@ namespace Pal3.Game.Tests
             }
 
             yield return RunTowards(Point(8, 3) + alongRack, 60);
-            Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(item.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.Zero);
             yield return RunTowards(Point(2, 3) + alongRack, 70, untilContact: true);
-            Assert.That(item.ObjectInfo.SwitchState, Is.EqualTo(1));
+            // PAL3 does not set Info.switch on contact. Only the live quiver
+            // falls, so verify the animation before testing the escape route.
             yield return new WaitForSeconds(2.8f);
+            var renderer = item.GetCvdModelRenderer();
+            Assert.That(renderer.GetCurrentAnimationTime(), Is.EqualTo(renderer.GetDefaultAnimationDuration()).Within(.001f));
+            Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
             yield return RunTowards(Point(2, 3) + alongRack, 18);
             Vector3 corner = player.Transform.Position;
             Assert.That(map.GetTilePosition(corner, 0), Is.EqualTo(new Vector2Int(3, 3)));
@@ -71,7 +75,8 @@ namespace Pal3.Game.Tests
             scene = Get<SceneManager>().GetCurrentScene();
             item = scene.GetSceneObject(3);
             player = scene.GetActorGameEntity(0);
-            Assert.That(item.ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(item.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.Zero);
             Assert.That(scene.GetTilemap().GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(3, 3)));
             yield return new WaitForFixedUpdate();
             yield return RunTowards(hall, 65);

@@ -94,7 +94,7 @@ namespace Pal3.Game.Dev
                     EditorToggle($"{info.Name}  {id}", Editing.Battle?.DefeatedMonsters.Contains(id) == true, v =>
                     {
                         if (v)
-                            _editDraft.Battle.DefeatedMonsters.Add(id);
+                            _editDraft.Battle.RecordMonster(id);
                         else
                             _editDraft.Battle.DefeatedMonsters.Remove(id);
                     });
@@ -168,6 +168,9 @@ namespace Pal3.Game.Dev
                 int current = Editing.Special?.Compose.GetValueOrDefault(actor)?.GetValueOrDefault(id, -1) ?? -1;
                 EditorNumber(EditorItemName(id), current, 100, value =>
                 {
+                    if (current == value)
+                        return;
+
                     var compose = _editDraft.Special.Compose;
                     if (!compose.TryGetValue(actor, out var recipes))
                         compose[actor] = recipes = new Dictionary<int, int>();
@@ -177,6 +180,7 @@ namespace Pal3.Game.Dev
                         throw new InvalidOperationException("已学满六种，请先遗忘一种。");
                     else
                         recipes[id] = value;
+                    _editDraft.Special.ClearMedicineRate(actor, id);
                 }, -1, "设为 −1 遗忘配方。", current < 0 ? "未习得" : $"{current} / 100");
             }
         }
@@ -232,8 +236,8 @@ namespace Pal3.Game.Dev
                     EditorToggle(titles[i], (Editing.TitleMiniGames & bit) != 0,
                         v => Editing.TitleMiniGames = v ? Editing.TitleMiniGames | bit : Editing.TitleMiniGames & ~bit);
                 }
-                EditorNumber("捉狼胜场", Editing.Challenge?.WolfWins ?? 0, 9999,
-                    v => (Editing.Challenge ??= new SceneChallengeState()).WolfWins = v);
+                EditorInteger("捉狼胜场", Editing.Challenge?.WolfWins ?? 0, uint.MaxValue,
+                    v => (Editing.Challenge ??= new SceneChallengeState()).WolfWins = (uint)v);
             });
         }
 
@@ -253,7 +257,7 @@ namespace Pal3.Game.Dev
                 RefreshEditorSword();
             }, warning: v => v > 220 ? "超过正常净化可达的攻击加成上限 220。" : null);
             EditorNumber("能量", (int)sword.Energy, 200, v => _editDraft.Battle.MagicSword.Energy = v);
-            EditorNumber("充能系数", (int)sword.ChargeCoefficient, 200, v => _editDraft.Battle.MagicSword.ChargeCoefficient = (uint)v,
+            EditorInteger("充能系数", sword.ChargeCoefficient, uint.MaxValue, v => _editDraft.Battle.MagicSword.ChargeCoefficient = (uint)v,
                 warning: v => v is < 1 or > 20 ? "正常充能系数为 1 至 20。设为 0 后游戏会按 1 处理。" : null);
             EditorChoice("五灵", (int)sword.SelectedElement, elements,
                 v =>
@@ -373,18 +377,24 @@ namespace Pal3.Game.Dev
                     "查看标记", DrawEditor, () => EditorPush("原始称号标记", () => EditorTitles(true), search: true)));
             EditorSection("任务记录", "主线 / 支线", () =>
             {
-                _editHint = "仅修改任务簿，剧情变量不会随之改变。";
+                _editHint = "同类任务只保留一个当前阶段。曾开启、曾完成表示历史记录。修改不会改变剧情变量。";
                 var tasks = _partyResources.GetGameResourceFile<Core.DataReader.Txt.TaskDefinitionFile>(FileConstants.DataScriptFolderVirtualPath + "task.txt");
+                var journal = GameSystems.Task.TaskManager.GetEditorJournal(Editing, tasks);
                 foreach (var task in tasks.Tasks)
                 {
                     string id = task.Id;
-                    int state = Editing.CompletedTasks.Contains(id) ? 2 : Editing.OpenedTasks.Contains(id) ? 1 : 0;
-                    EditorChoice(id + " " + task.Title, state, new[] { "未开启", "进行中", "已完成" }, v =>
+                    string[] options = { "未开启", "进行中", "已完成" };
+                    int state = 0;
+                    if (journal.TryGetValue(id, out bool done))
+                        state = done ? 2 : 1;
+                    else if (Editing.CompletedTasks.Contains(id) || Editing.OpenedTasks.Contains(id))
                     {
-                        string[] Set(string[] list, bool add) => add ? list.Append(id).Distinct().ToArray() : list.Where(t => t != id).ToArray();
-                        Editing.OpenedTasks = Set(Editing.OpenedTasks, v == 1);
-                        Editing.CompletedTasks = Set(Editing.CompletedTasks, v == 2);
-                    });
+                        // Historical entries must still allow selecting either live journal state.
+                        state = options.Length;
+                        options = options.Append(Editing.CompletedTasks.Contains(id) ? "曾完成" : "曾开启").ToArray();
+                    }
+                    EditorChoice(id + " " + task.Title, state, options,
+                        v => GameSystems.Task.TaskManager.EditTask(Editing, tasks, id, v));
                 }
             }, search: true);
             bool completed = Editing.CompletedTasks.Contains("041");

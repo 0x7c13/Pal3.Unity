@@ -30,10 +30,10 @@ namespace Pal3.Game.GameSystems.Special
     {
         public int Kind;
         public float Elapsed;
-        public int WolfWins;
+        public uint WolfWins;
 
         internal bool IsValid() => Kind is >= 0 and <= 2 && float.IsFinite(Elapsed) &&
-            Elapsed is >= 0 and <= 180 && WolfWins >= 0;
+            Elapsed is >= 0 and <= 180;
 
         internal SceneChallengeState Copy() => (SceneChallengeState)MemberwiseClone();
     }
@@ -339,7 +339,7 @@ namespace Pal3.Game.GameSystems.Special
                         int[] rewards = { 80015, 83012, 8153, 8154 };
                         if (_state.WolfWins < rewards.Length && _inventory.TryAdd(rewards[_state.WolfWins], 1))
                             _inventory.NotifyItemGranted(rewards[_state.WolfWins], 1);
-                        _state.WolfWins = Math.Min(int.MaxValue - 1, _state.WolfWins) + 1;
+                        _state.WolfWins = unchecked(_state.WolfWins + 1u);
                     }
                     Finish(_replayCompleted == null ? 98u : 96u);
                     return;

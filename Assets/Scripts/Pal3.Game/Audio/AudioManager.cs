@@ -24,7 +24,6 @@ namespace Pal3.Game.Audio
     using Engine.DataLoader;
     using Engine.Extensions;
     using Engine.Services;
-    using GameSystems.Battle;
     using Scene;
     using Settings;
     using State;
@@ -55,6 +54,19 @@ namespace Pal3.Game.Audio
 
         private string _currentMusicClipName = string.Empty;
         private string _currentScriptMusic = string.Empty;
+        private PlayScriptMusicCommand _suppressedCheckpointMusic;
+
+        internal string CheckpointScriptMusic => _suppressedCheckpointMusic?.MusicName ?? _currentScriptMusic;
+
+        internal int CheckpointScriptMusicLoop => _suppressedCheckpointMusic?.Loop ?? ScriptMusicLoop;
+
+        internal int ScriptMusicLoop
+        {
+            get; private set;
+        }
+
+        internal float[] CaptureAudioLevels() => new[] { _sfxVolume, _sfxVolume, _musicVolume };
+
         private readonly Dictionary<string, CancellationTokenSource> _cameraSfx = new();
 
         // TODO: Maybe it is better to control movement sfx
@@ -389,7 +401,7 @@ namespace Pal3.Game.Audio
             _resumeSceneMusicAfterBattle = hasSeparateTrack &&
                 (!hasOverride && !string.IsNullOrEmpty(_currentMusicClipName) ||
                  replacesScriptMusic && hasScriptTrack);
-            if (replacesScriptMusic && hasScriptTrack)
+            if (replacesScriptMusic && (hasScriptTrack || _suppressedCheckpointMusic != null))
                 StopScriptMusic(resumeSceneMusic: false);
 
             _musicPlayer.mute = hasSeparateTrack;
@@ -573,29 +585,48 @@ namespace Pal3.Game.Audio
             }
         }
 
+        private bool SuppressCombatMusic(string name) =>
+            !_gameSettings.IsTurnBasedCombatEnabled &&
+            (MusicConstants.CombatMusicInfo.Values.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+                string.Equals(name, "PI25A", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "PI25", StringComparison.OrdinalIgnoreCase));
+
+        internal void RestoreScriptMusic(string name, int loop)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                Pal3.Instance.Execute(new StopScriptMusicCommand());
+                return;
+            }
+
+            var command = new PlayScriptMusicCommand(name, loop);
+            if (SuppressCombatMusic(name))
+            {
+                // Keep the archived cue for another device without suppressing local scene music.
+                StopScriptMusic(resumeSceneMusic: true);
+                _suppressedCheckpointMusic = command;
+                return;
+            }
+            Pal3.Instance.Execute(command);
+        }
+
         public void Execute(PlayScriptMusicCommand command)
         {
+            if (SuppressCombatMusic(command.MusicName))
+                return;
+
+            _suppressedCheckpointMusic = null;
             if (string.Equals(command.MusicName, AudioConstants.StopMusicName, StringComparison.OrdinalIgnoreCase))
             {
                 // NONE is an explicit script override that must survive scene changes and checkpoints.
                 _currentScriptMusic = AudioConstants.StopMusicName;
+                ScriptMusicLoop = command.Loop;
                 BeginMusicPlayback(string.Empty);
                 return;
             }
 
-            // Ignore combat music if combat is not enabled
-            if (!ServiceLocator.Instance.Get<BattleCoordinator>().EncountersEnabled)
-            {
-                if (MusicConstants.CombatMusicInfo.Any(musicInfo =>
-                        command.MusicName.Equals(musicInfo.Value, StringComparison.OrdinalIgnoreCase)) ||
-                    command.MusicName.Equals("PI25A", StringComparison.OrdinalIgnoreCase) ||
-                    command.MusicName.Equals("PI25", StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
-            }
-
             _currentScriptMusic = command.MusicName;
+            ScriptMusicLoop = command.Loop;
             CancellationToken token = BeginMusicPlayback(command.MusicName, command.Loop == 0 ? -1 : command.Loop);
             string musicFileVirtualPath = FileConstants.GetMusicFileVirtualPath(command.MusicName);
             Pal3.Instance.StartCoroutine(PlayMusicAsync(musicFileVirtualPath,
@@ -607,10 +638,12 @@ namespace Pal3.Game.Audio
 
         private void StopScriptMusic(bool resumeSceneMusic)
         {
+            _suppressedCheckpointMusic = null;
             if (string.IsNullOrEmpty(_currentScriptMusic))
                 return;
 
             _currentScriptMusic = string.Empty;
+            ScriptMusicLoop = 0;
             BeginMusicPlayback(string.Empty);
 
             if (resumeSceneMusic)
@@ -647,6 +680,7 @@ namespace Pal3.Game.Audio
 
         public void Execute(ResetGameStateCommand command)
         {
+            _suppressedCheckpointMusic = null;
             DiscardVideoMusic();
             DestroyAllSfxAudioSource();
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
@@ -654,6 +688,7 @@ namespace Pal3.Game.Audio
             _sceneAudioCts.Dispose();
             _sceneAudioCts = new CancellationTokenSource();
             _currentScriptMusic = string.Empty;
+            ScriptMusicLoop = 0;
             BeginMusicPlayback(string.Empty);
         }
 

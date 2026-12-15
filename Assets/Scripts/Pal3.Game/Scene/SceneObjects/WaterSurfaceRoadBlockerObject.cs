@@ -37,7 +37,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             if (SceneInfo.IsCity("m09"))
@@ -55,7 +56,10 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            // Type 31 never spends Times (even M01/1 #22 keeps its one use).
+            if (!IsActivated || ObjectInfo.Times == 0 || ctx.CurrentScene == null ||
+                !ReferenceEquals(ctx.CurrentScene, _sceneManager.GetCurrentScene()))
+                yield break;
 
             IGameEntity waterSurfaceGameEntity = GetGameEntity();
             Vector3 finalPosition = waterSurfaceGameEntity.Transform.Position;
@@ -67,12 +71,20 @@ namespace Pal3.Game.Scene.SceneObjects
                 SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, false));
             PlaySfx("wc007");
 
-            yield return waterSurfaceGameEntity.Transform.MoveAsync(finalPosition,
-                WATER_ANIMATION_DURATION,
-                AnimationCurveType.Sine);
-
-            if (ReferenceEquals(waterSurfaceGameEntity, GetGameEntity()))
-                ChangeAndSaveActivationState(false);
+            try
+            {
+                yield return waterSurfaceGameEntity.Transform.MoveAsync(finalPosition,
+                    WATER_ANIMATION_DURATION,
+                    AnimationCurveType.Sine);
+            }
+            finally
+            {
+                // Replacing the parent switch can dispose this child mid-drain.
+                // Release M09's soil tiles in the live room as well as on load.
+                if (IsActivated && ReferenceEquals(waterSurfaceGameEntity, GetGameEntity()) &&
+                    ReferenceEquals(ctx.CurrentScene, _sceneManager.GetCurrentScene()))
+                    ctx.CurrentScene.SetNativeMechanismActivation(this, false);
+            }
         }
 
         public override void Deactivate()

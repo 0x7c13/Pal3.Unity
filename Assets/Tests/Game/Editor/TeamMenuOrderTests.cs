@@ -6,6 +6,7 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections.Generic;
+    using System.Linq;
     using System.Reflection;
     using System.Runtime.Serialization;
     using Core.Contract.Enums;
@@ -35,12 +36,21 @@ namespace Pal3.Game.Tests
         [Test]
         public void NewGameOpeningJoinDecouplesMenuOrderFromFormationSlot()
         {
-            TeamManager team = CreateTeam();
+            TeamManager team = TestTeam.Create();
 
-            // Matches MainMenu.StartNewGame: protagonist enters AllyWind (2), next ally fills AllyWater (0).
-            team.AddActor(Actor0);
-            Assert.That(team.TrySetFormationPosition(Actor0, ElementPosition.AllyWind), Is.True);
+            team.InitializeNewGameFormation();
+            var absent = team.CaptureInactiveFormation();
+            Assert.That(absent.Count, Is.EqualTo(4));
+#if PAL3
+            int[] expected = { 4, 0, 1, 3 };
+#elif PAL3A
+            int[] expected = { 1, 3, 4, 0 };
+#endif
+            for (int id = 1; id <= 4; id++)
+                Assert.That(absent[id], Is.EqualTo(expected[id - 1]));
+
             team.AddActor(Actor1);
+            Assert.That(team.CaptureInactiveFormation().ContainsKey((int)Actor1), Is.False);
 
             Assert.That(team.GetFormationPosition(Actor0), Is.EqualTo(ElementPosition.AllyWind));
             Assert.That(team.GetFormationPosition(Actor1), Is.EqualTo(ElementPosition.AllyWater));
@@ -53,7 +63,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void FormationSwapAndRepositionKeepCanonicalMenuOrderIncludingFifthActor()
         {
-            TeamManager team = CreateTeam();
+            TeamManager team = TestTeam.Create();
             team.AddActor(Actor0);
             team.AddActor(Actor1);
             team.AddActor(Actor2);
@@ -78,7 +88,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void LeaveAndRejoinPreserveCanonicalIdentityOrderRatherThanJoinOrder()
         {
-            TeamManager team = CreateTeam();
+            TeamManager team = TestTeam.Create();
             team.AddActor(Actor0);
             Assert.That(team.TrySetFormationPosition(Actor0, ElementPosition.AllyWind), Is.True);
             team.AddActor(Actor1); // Water (0)
@@ -105,7 +115,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void RestoreFormationPreservesSavedBattleSlotsAndCanonicalMenuOrder()
         {
-            TeamManager team = CreateTeam();
+            TeamManager team = TestTeam.Create();
             var savedFormation = new Dictionary<int, int>
             {
                 [(int)Actor4] = (int)ElementPosition.AllyWater,
@@ -127,7 +137,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void EmptyTeamAndNonPlayableCompanionIdentityAreHandledSafely()
         {
-            TeamManager team = CreateTeam();
+            TeamManager team = TestTeam.Create();
             Assert.That(team.GetActorsInMenuOrder(), Is.Empty);
 
             team.AddActor(NonPartyCompanion);
@@ -142,13 +152,61 @@ namespace Pal3.Game.Tests
                 [(int)Actor0] = (int)ElementPosition.AllyWind,
             });
             Assert.That(team.GetActorsInMenuOrder(), Is.EqualTo(new[] { Actor0, Actor4 }));
+            Assert.That(team.IsActorInTeam(NonPartyCompanion), Is.False);
+            team.RemoveActor(NonPartyCompanion);
+            Assert.That(team.CaptureInactiveFormation(), Is.Null);
         }
 
-        private static TeamManager CreateTeam()
+        [Test]
+        public void BattleFormationKeepsOnlyPlayableAbsentRolesFromTheCheckpoint()
+        {
+            TeamManager team = TestTeam.Create();
+            var active = new Dictionary<int, int> { [(int)Actor0] = (int)ElementPosition.AllyWind };
+            team.RestoreParty(active, new Dictionary<int, int>
+            {
+                [(int)Actor1] = (int)ElementPosition.AllyFire,
+                [(int)NonPartyCompanion] = (int)ElementPosition.AllyWater,
+            });
+            active[(int)Actor0] = (int)ElementPosition.AllyFire;
+            team.RestoreFormation(active);
+            var absent = team.CaptureInactiveFormation();
+            Assert.That(absent.Count, Is.EqualTo(1));
+            Assert.That(absent[(int)Actor1], Is.EqualTo((int)ElementPosition.AllyFire));
+            team.RestoreParty(active, null);
+            Assert.That(team.CaptureInactiveFormation(), Is.Null);
+        }
+
+        [Test]
+        public void InactiveSlotsSurvivePartyRestoreAndClearOnRejoinOrOlderSave()
+        {
+            var team = TestTeam.Create(0, 1);
+            Assert.That(team.TrySetFormationPosition(Actor1, ElementPosition.AllyWind), Is.True);
+            team.RemoveActor(Actor1);
+            var inactive = team.CaptureInactiveFormation();
+            Assert.That(inactive[(int)Actor1], Is.EqualTo((int)ElementPosition.AllyWind));
+            var active = new Dictionary<int, int> { [(int)Actor0] = (int)ElementPosition.AllyWind };
+            team.RestoreParty(active, inactive);
+            inactive.Clear();
+            Assert.That(team.CaptureInactiveFormation()[(int)Actor1], Is.EqualTo((int)ElementPosition.AllyWind));
+            team.AddActor(Actor1);
+            Assert.That(team.GetFormationPosition(Actor1), Is.EqualTo(ElementPosition.AllyWater));
+            Assert.That(team.CaptureInactiveFormation(), Is.Null);
+            team.RemoveActor(Actor1);
+            team.RestoreParty(active, null);
+            Assert.That(team.CaptureInactiveFormation(), Is.Null);
+        }
+    }
+
+    internal static class TestTeam
+    {
+        internal static TeamManager Create(params int[] actors)
         {
             var team = (TeamManager)FormatterServices.GetUninitializedObject(typeof(TeamManager));
             FieldInfo formationField = typeof(TeamManager).GetField("_formation", BindingFlags.Instance | BindingFlags.NonPublic);
             formationField.SetValue(team, new Dictionary<PlayerActorId, ElementPosition>());
+            FieldInfo inactive = typeof(TeamManager).GetField("_inactiveFormation", BindingFlags.Instance | BindingFlags.NonPublic);
+            inactive.SetValue(team, new Dictionary<int, int>());
+            team.RestoreFormation(actors.Select((actor, index) => (actor, index)).ToDictionary(item => item.actor, item => item.index));
             FieldInfo sceneManagerField = typeof(TeamManager).GetField("_sceneManager", BindingFlags.Instance | BindingFlags.NonPublic);
             sceneManagerField.SetValue(team, (SceneManager)FormatterServices.GetUninitializedObject(typeof(SceneManager)));
             return team;

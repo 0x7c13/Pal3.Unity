@@ -31,7 +31,9 @@ namespace Pal3.Game.Scene.SceneObjects
     [ScnSceneObject(SceneObjectType.GravitySwitch)]
     public sealed class GravitySwitchObject : SceneObject
     {
-        private const float DESCENDING_HEIGHT = 0.5f;
+        // Type 29 moves seven GameBox units, unlike the five-unit type 33
+        // pedal. Both the live animation and restored resting pose use this step.
+        private const float GAME_BOX_DROP = 7f;
         private const float DESCENDING_ANIMATION_DURATION = 2.5f;
 
         private StandingPlatformController _platformController;
@@ -54,7 +56,7 @@ namespace Pal3.Game.Scene.SceneObjects
             var saved = info.GameBoxPosition;
             const float tolerance = .01f;
             if (MathF.Abs(saved.X - origin.X) > tolerance || MathF.Abs(saved.Z - origin.Z) > tolerance ||
-                MathF.Abs(saved.Y - origin.Y + 7f) > tolerance || (info.Times != authored.Times && info.Times != 0))
+                MathF.Abs(saved.Y - origin.Y + GAME_BOX_DROP) > tolerance || (info.Times != authored.Times && info.Times != 0))
                 return;
 
             state.TimesCount = 0;
@@ -66,7 +68,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -85,7 +88,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (ObjectInfo.Times == 0)
             {
                 Vector3 finalPosition = sceneObjectGameEntity.Transform.Position;
-                finalPosition.y -= DESCENDING_HEIGHT;
+                finalPosition.y -= GAME_BOX_DROP.ToUnityYPosition();
                 sceneObjectGameEntity.Transform.Position = finalPosition;
             }
 
@@ -115,7 +118,23 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            IGameEntity gravityTriggerEntity = GetGameEntity();
+            if (!IsActivated || HasPendingMotion)
+                yield break;
+            var owner = GetGameEntity();
+            try
+            {
+                yield return PressAsync(ctx, owner);
+            }
+            finally
+            {
+                if (ReferenceEquals(owner, GetGameEntity()))
+                    _pendingStep = false;
+            }
+        }
+
+        private IEnumerator PressAsync(InteractionContext ctx, IGameEntity gravityTriggerEntity)
+        {
+            using var motion = new PendingMotion(this);
             Vector3 platformPosition = _platformController.Transform.Position;
             Vector3 actorStandingPosition = new(
                 platformPosition.x,
@@ -137,7 +156,7 @@ namespace Pal3.Game.Scene.SceneObjects
             PlaySfx("wg005");
 
             Vector3 finalPosition = gravityTriggerEntity.Transform.Position;
-            finalPosition.y -= DESCENDING_HEIGHT;
+            finalPosition.y -= GAME_BOX_DROP.ToUnityYPosition();
             yield return gravityTriggerEntity.Transform.MoveAsync(finalPosition,
                 DESCENDING_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
@@ -145,6 +164,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!ReferenceEquals(gravityTriggerEntity, GetGameEntity()))
                 yield break;
 
+            motion.Commit();
             if (_pendingStep)
             {
                 _pendingStep = false;

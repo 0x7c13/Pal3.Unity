@@ -47,6 +47,114 @@ namespace Pal3.Game.Tests
             return scene;
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator ObjectMovementCarrierKeepsDepartureSideAcrossScriptMovementAndReload()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string city = "m17";
+            const string room = "7";
+            const int id = 17;
+#elif PAL3A
+            const string city = "m07";
+            const string room = "2";
+            const int id = 3;
+#endif
+            var scene = ObjectMovementLoad(city, room);
+            var carrier = (MovableCarrierObject)scene.GetSceneObject(id);
+            var path = carrier.ObjectInfo.Path;
+            var first = path.GameBoxWaypoints[0];
+            var last = path.GameBoxWaypoints[path.NumberOfWaypoints - 1];
+            ObjectMovementAssertPosition(carrier, first.ToUnityPosition());
+            var offset = last - first;
+            Pal3.Instance.Execute(new SceneMoveObjectCommand(id, offset.X, offset.Y, offset.Z, .04f));
+            scene.TickScriptObjectMovements(.1f);
+            ObjectMovementAssertPosition(carrier, last.ToUnityPosition());
+            Assert.That(ObjectMovementSaved(scene, id).NativeCarrierAtEnd, Is.False);
+
+            scene = ObjectMovementLoad(city, room);
+            carrier = (MovableCarrierObject)scene.GetSceneObject(id);
+            ObjectMovementAssertPosition(carrier, last.ToUnityPosition());
+            Assert.That(carrier.NativeCarrierAtEnd, Is.False);
+
+            // A linked trigger should still send the carrier to the last stop.
+            // Inferring direction from its scripted position would send it back.
+            yield return carrier.InteractAsync(new InteractionContext { InitObjectId = 0 });
+            ObjectMovementAssertPosition(carrier, last.ToUnityPosition());
+            Assert.That(carrier.NativeCarrierAtEnd, Is.Null);
+            Assert.That(ObjectMovementSaved(scene, id).NativeCarrierAtEnd, Is.Null);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PedalSwitchRestoresAnExplicitHeightOrReconstructsTheLegacyDropOnce()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string city = "m11";
+            const string room = "1";
+            const int id = 3;
+#elif PAL3A
+            const string city = "m07";
+            const string room = "1";
+            const int id = 4;
+#endif
+            var scene = ObjectMovementLoad(city, room);
+            var origin = ObjectMovementAuthored(scene, id).GameBoxPosition;
+            var pressed = origin;
+            pressed.Y -= 5f;
+            var states = Get<SceneStateManager>();
+            states.Execute(new SceneSaveGlobalObjectTimesCountCommand(city, room, id, 0));
+            var legacy = ObjectMovementLoad(city, room).GetSceneObject(id);
+            ObjectMovementAssertPosition(legacy, pressed.ToUnityPosition(), "Count-only slots reconstruct the drop.");
+            Assert.That(legacy.ObjectInfo.GameBoxPosition, Is.EqualTo(pressed));
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                ObjectMovementAssertPosition(legacy, pressed.ToUnityPosition());
+            }
+
+            foreach (var saved in new[] { pressed, origin })
+            {
+                states.Execute(new SceneSaveGlobalObjectPositionCommand(city, room, id, saved.X, saved.Y, saved.Z));
+                var pedal = ObjectMovementLoad(city, room).GetSceneObject(id);
+                Assert.That(pedal, Is.TypeOf<PedalSwitchObject>());
+                Assert.That(pedal.ObjectInfo.Times, Is.Zero);
+                ObjectMovementAssertPosition(pedal, saved.ToUnityPosition(), "Info.pos already includes the drop.");
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                ObjectMovementAssertPosition(pedal, saved.ToUnityPosition());
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ObjectMovementCarrierLeavingDuringBoardingCancelsTheOldTrip()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string city = "m17";
+            const string room = "7";
+            const int id = 17;
+#elif PAL3A
+            const string city = "m07";
+            const string room = "2";
+            const int id = 3;
+#endif
+            var scene = ObjectMovementLoad(city, room);
+            var carrier = scene.GetSceneObject(id);
+            var trip = carrier.InteractAsync(new InteractionContext
+            {
+                CurrentScene = scene,
+                InitObjectId = id,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+            });
+            Assert.That(trip.MoveNext(), Is.True);
+            var replacement = ObjectMovementLoad(city, room).GetSceneObject(id);
+            var position = replacement.ScriptMovementPosition;
+            Assert.That(trip.MoveNext(), Is.False);
+            ObjectMovementAssertPosition(replacement, position);
+        }
+
         private static (GameScene scene, SceneObject target) ObjectMovementFixture()
         {
 #if PAL3
@@ -291,6 +399,165 @@ namespace Pal3.Game.Tests
             yield return Wait(() => !fresh.HasPendingScriptMovement, "zero-duration safe compatibility tick");
             ObjectMovementAssertPosition(fresh, start + new GameBoxVector3(12, 0, 0).ToUnityPosition());
             Assert.That(float.IsNaN(fresh.ScriptMovementPosition.x), Is.False);
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ObjectMovementVisibilityUsesTheSameEligibilityForWorldAndArchive()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = ObjectMovementLoad("m06", "1");
+            // 27 and 29 use the same model but different p[1]. Saving point
+            // 32 is hidden by the room script and starts visible in the SCN.
+            foreach (int id in new[] { 27, 29, 32 })
+            {
+                Assert.That(scene.GetSceneObject(id).IsActivated, Is.True);
+                scene.Execute(new SceneActivateObjectCommand(id, 0));
+                Assert.That(scene.GetSceneObject(id).IsActivated, Is.False);
+                Assert.That(scene.GetSceneObject(id).ObjectInfo.ScriptActivated, Is.EqualTo(1u));
+            }
+
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            var checkpoint = ObjectMovementRead99();
+            var records = checkpoint.NativeArchiveQueries.Scenes.Single(s =>
+                NativeArchiveQueryNames.Matches(s.City, "m06") && s.Room == "1").Records;
+            foreach (int id in new[] { 27, 29, 32 })
+            {
+                Assert.That(records.Any(r => r.Id == id), Is.EqualTo(id == 29));
+                Assert.That(checkpoint.World.Any(r => r.City == "m06" && r.Scene == "1" && r.Id == id), Is.EqualTo(id == 29));
+            }
+
+            // Do not run entry script 6003 here. It would hide 32 again.
+            scene = ObjectMovementLoad("m06", "1");
+            Assert.That(scene.GetSceneObject(32).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(27).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(29).IsActivated, Is.False);
+
+            // Once movement is admitted the latest visibility must survive,
+            // even if the scene is captured before the first movement tick.
+            scene.Execute(new SceneActivateObjectCommand(27, 0));
+            scene.Execute(new SceneMoveObjectCommand(27, 20f, 0f, 0f, 1f));
+            var moved = ObjectMovementSaved(scene, 27);
+            Assert.That(moved.ScriptMoved, Is.EqualTo(1u));
+            Assert.That(moved.ScriptActivated, Is.EqualTo(1u));
+            Assert.That(moved.IsActivated, Is.False);
+            scene = ObjectMovementLoad("m06", "1");
+            Assert.That(scene.GetSceneObject(27).IsActivated, Is.False);
+
+            Get<SceneStateManager>().RestoreOverrides(checkpoint.World);
+            scene = ObjectMovementLoad("m06", "1");
+            Assert.That(scene.GetSceneObject(27).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(29).IsActivated, Is.False);
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LegacyAutoTriggerRecoversOnlyAfterAnUnarchivedRoomVisit()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var state = Get<SceneStateManager>();
+#if PAL3
+            const string city = "q16", room = "q16";
+            const int id = 67;
+#elif PAL3A
+            const string city = "q02", room = "ht";
+            const int id = 30;
+#endif
+            var old = new SavedSceneObject { City = city, Scene = room, Id = id };
+            old.State.TimesCount = 0;
+            old.State.LayerIndex = 0;
+            state.RestoreOverrides(new[] { old });
+            state.NativeArchiveQueries.Restore(null);
+            var scene = ObjectMovementLoad(city, room);
+            Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero, "Unknown history is not evidence of absence.");
+
+            // A checkpoint and an ordinary arrival have different semantics.
+            state.NativeArchiveQueries.Publish(city, room, Array.Empty<NativeArchiveQueryRecord>());
+            scene = Get<SceneManager>().LoadScene(city, room, saveCurrentScene: false, restoreCheckpointObjects: true);
+            Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
+            scene = ObjectMovementLoad(city, room);
+            Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.EqualTo(1));
+            var saved = ObjectMovementSaved(scene, id);
+            Assert.That(saved.TimesCount, Is.Null);
+            Assert.That(saved.LayerIndex, Is.Zero);
+            Assert.That(old.State.TimesCount, Is.Zero, "Never mutate the source slot.");
+
+            // Neither actual archive rows nor positions explicitly marked as
+            // persistent may be undone by the count-only correction.
+            var file = Get<GameResourceProvider>().GetGameResourceFile<ScnFile>(
+                FileConstants.GetScnFileVirtualPath(city, room));
+            state.RestoreOverrides(new[] { old });
+            state.NativeArchiveQueries.Publish(city, room, new[] { new NativeArchiveQueryRecord { Id = id, Type = 0 } });
+            state.ResetTransientTriggerUses(file);
+            Assert.That(ObjectMovementSaved(scene, id).TimesCount, Is.Zero);
+            state.NativeArchiveQueries.Publish(city, room, Array.Empty<NativeArchiveQueryRecord>());
+            ObjectMovementSaved(scene, id).ScriptMovementRecordEligible = true;
+            state.ResetTransientTriggerUses(file);
+            Assert.That(ObjectMovementSaved(scene, id).TimesCount, Is.Zero);
+#if PAL3
+            // Old PAL3 85 has visibility but no separate activation flag.
+            old.State.IsActivated = true;
+            old.State.TimesCount = null;
+            state.RestoreOverrides(new[] { old });
+            scene = ObjectMovementLoad(city, room);
+            Assert.That(scene.GetSceneObject(id).IsInteractableBasedOnTimesCount(), Is.True);
+            scene = ObjectMovementLoad(city, room);
+            Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
+#endif
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator AutoTriggerUsesOnlySurviveWhenTheObjectIsArchived()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var state = Get<SceneStateManager>();
+#if PAL3
+            const string city = "q16", room = "q16";
+            const int id = 67;
+#elif PAL3A
+            const string city = "q02", room = "ht";
+            const int id = 30;
+            // Older builds persisted 1301's activation without a script flag.
+            state.RestoreOverrides(new[]
+            {
+                new SavedSceneObject { City = city, Scene = room, Id = id, State = new SceneObjectStateOverride { IsActivated = true } },
+            });
+#endif
+            var scene = ObjectMovementLoad(city, room);
+            var trigger = scene.GetSceneObject(id);
+            Assert.That(trigger.IsActivated, Is.True);
+            Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.True);
+            Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.False);
+#if PAL3A
+            scene.Execute(new SceneActivateObjectCommand(id, 0));
+            Assert.That(trigger.IsActivated, Is.False);
+#endif
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            var checkpoint = ObjectMovementRead99();
+            state.RestoreOverrides(checkpoint.World);
+            scene = ObjectMovementLoad(city, room);
+            trigger = scene.GetSceneObject(id);
+            bool recorded = checkpoint.World.Any(row => row.City == city && row.Scene == room && row.Id == id);
+            Assert.That((recorded, trigger.ObjectInfo.Times, trigger.IsActivated),
+                Is.EqualTo((false, (byte)1, ObjectMovementAuthored(scene, id).InitActive != 0)));
+
+#if PAL3A
+            scene.Execute(new SceneActivateObjectCommand(id, 1));
+#endif
+            Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.True);
+#if PAL3
+            scene.Execute(new SceneActivateObjectCommand(id, 0));
+#elif PAL3A
+            scene.Execute(new SceneMoveObjectCommand(id, 20f, 0f, 0f, 1f));
+#endif
+            Assert.That(ObjectMovementSaved(scene, id).TimesCount, Is.EqualTo(0));
+            scene = ObjectMovementLoad(city, room);
+            Assert.That(scene.GetSceneObject(id).IsInteractableBasedOnTimesCount(), Is.False);
         }
 
         [UnityTest, Category("LocalGameData")]

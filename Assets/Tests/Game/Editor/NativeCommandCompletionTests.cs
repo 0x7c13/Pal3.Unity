@@ -248,6 +248,39 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ProtagonistFavorSurvivesBattleChangesButDoesNotEnterStoryExtrema()
+        {
+            using var favor = new FavorManager();
+#if PAL3
+            const int initial = 20;
+#elif PAL3A
+            const int initial = 0;
+#endif
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(initial));
+            favor.RestoreFavor(new Dictionary<int, int> { [0] = -4 });
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(16));
+            favor.ApplyBattleFavor(0, 16, 500);
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(500));
+            Assert.That(favor.GetMostFavorableActorId(), Is.EqualTo(1));
+            favor.RestoreFavor(new Dictionary<int, int>());
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(initial));
+        }
+
+        [TestCase(int.MinValue, 0, 25, int.MinValue + 25)]
+        [TestCase(int.MinValue + 19, 0, 1, int.MinValue + 20)]
+        [TestCase(int.MaxValue, 999, 998, int.MaxValue - 1)]
+        [TestCase(int.MaxValue, 999, 1000, int.MaxValue)]
+        [TestCase(int.MinValue, 0, -1, int.MinValue)]
+        public void BattleFavorAppliesDeltaBeforeConvertingToStoredOffset(int raw, int start, int finish, int expected)
+        {
+            using var favor = new FavorManager();
+            favor.RestoreFavor(new Dictionary<int, int> { [0] = unchecked(raw - 20) });
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(raw));
+            favor.ApplyBattleFavor(0, start, finish);
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(expected));
+        }
+
+        [Test]
         public void FavorQueriesUseNativeCandidatesThresholdsAndFirstTie()
         {
             using var favor = new FavorManager();

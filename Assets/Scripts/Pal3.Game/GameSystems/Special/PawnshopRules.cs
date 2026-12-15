@@ -11,12 +11,15 @@ namespace Pal3.Game.GameSystems.Special
     using System.Globalization;
     using System.Linq;
     using System.Text.RegularExpressions;
+    using Newtonsoft.Json;
     using UnityEngine.Scripting;
 
     [Preserve]
     internal sealed class PawnshopState
     {
         public int Investment;
+        // Historical amount only. The global script variable authorizes the next payment.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int LastDividend;
         public int Manage;
         public int Period = 1;
         public int Accrual = 1;
@@ -29,7 +32,7 @@ namespace Pal3.Game.GameSystems.Special
 
         internal int Level => Math.Min(4, Investment / 125000);
 
-        internal bool IsValid() => Investment is >= 0 and <= 500000 && Manage is >= 0 and <= 3 &&
+        internal bool IsValid() => Investment is >= 0 and <= 500000 && LastDividend >= 0 && Manage is >= 0 and <= 3 &&
             Period is >= 0 and <= 2 && Accrual is >= 0 and <= 2 && Unhock is >= 0 and <= 2 &&
             Stock != null && Stock.All(pair => pair.Key is >= 0 and <= 3 && pair.Value != null &&
                 pair.Value.Count <= 50 && pair.Value.Count == pair.Value.Distinct().Count()) && Bought != null && Purchased != null && Visible != null &&
@@ -40,6 +43,7 @@ namespace Pal3.Game.GameSystems.Special
         internal PawnshopState Copy() => new()
         {
             Investment = Investment,
+            LastDividend = LastDividend,
             Manage = Manage,
             Period = Period,
             Accrual = Accrual,

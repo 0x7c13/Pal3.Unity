@@ -421,12 +421,16 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!IsActivated)
                 return;
 
+            // A display toggle retains the last settled pose. A half-finished
+            // animation is not the starting point of the next interaction.
+            _pendingMotion?.Dispose();
             if (!_sceneObjectGameEntity.IsNullOrDisposed())
             {
                 RetainedRuntimePose = new RuntimePose(_sceneObjectGameEntity.Transform.Position,
                     _sceneObjectGameEntity.Transform.Rotation, ModelFileVirtualPath);
             }
             IsActivated = false;
+            _interactionOwner = null;
 
             if (_effectComponent != null)
             {
@@ -463,6 +467,112 @@ namespace Pal3.Game.Scene.SceneObjects
             Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(ObjectInfo.Id));
         }
 
+        private IGameEntity _interactionOwner;
+        private PendingMotion _pendingMotion;
+
+        // Hide/show captures the pose before the suspended coroutine can
+        // unwind. Roll back here as well as on ordinary iterator disposal.
+        internal bool HasPendingMotion => _pendingMotion != null;
+
+        internal sealed class PendingMotion : IDisposable
+        {
+            private readonly SceneObject _target;
+            private readonly IGameEntity _owner;
+            private readonly Vector3 _position;
+            private readonly Quaternion _rotation;
+
+            internal PendingMotion(SceneObject target, Vector3? settledPosition = null)
+            {
+                _target = target;
+                _owner = target.GetGameEntity();
+                _position = settledPosition ?? _owner.Transform.Position;
+                _rotation = _owner.Transform.Rotation;
+                target._pendingMotion = this;
+            }
+
+            internal bool IsCurrent => _target._pendingMotion == this &&
+                ReferenceEquals(_owner, _target.GetGameEntity()) && !_owner.IsNullOrDisposed();
+
+            internal void Commit()
+            {
+                if (_target._pendingMotion == this)
+                    _target._pendingMotion = null;
+            }
+
+            public void Dispose()
+            {
+                if (IsCurrent)
+                    _owner.Transform.SetPositionAndRotation(_position, _rotation);
+                Commit();
+            }
+        }
+
+        protected static bool IsCurrentRoom(InteractionContext ctx) =>
+            !ctx.PlayerActorGameEntity.IsNullOrDisposed() &&
+            ctx.CurrentScene != null && ReferenceEquals(ctx.CurrentScene, ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene());
+
+        protected IEnumerator RunExclusiveInteraction(IEnumerator interaction)
+        {
+            var entity = GetGameEntity();
+            if (!IsActivated || entity == null || ReferenceEquals(entity, _interactionOwner))
+                yield break;
+
+            _interactionOwner = entity;
+            try
+            {
+                yield return interaction;
+            }
+            finally
+            {
+                if (ReferenceEquals(entity, _interactionOwner))
+                    _interactionOwner = null;
+            }
+        }
+
+#if PAL3A
+        protected void RecordInteraction() =>
+            ServiceLocator.Instance.Get<State.SceneStateManager>().RecordInteraction(SceneInfo, ObjectInfo.Id);
+
+        protected State.SceneObjectStateOverride SavedInteraction()
+        {
+            var states = ServiceLocator.Instance.Get<State.SceneStateManager>();
+            states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var saved);
+            return saved;
+        }
+
+        protected bool? SavedAnimationCompleted() => SavedInteraction()?.InteractionAnimationCompleted;
+
+        protected void SaveCompletedAnimation()
+        {
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectAnimationCompletedCommand(
+                SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, true));
+        }
+#endif
+
+        internal bool RewardCollected
+        {
+            get; set;
+        }
+
+        internal bool CanCollectReward => IsActivated && !RewardCollected && ObjectInfo.Times != 0;
+
+        // Type 24 and PAL3 type 41 clear Info.active directly, not via
+        // script command 85. Preserve both the script flag and native Times.
+        protected bool TryCollectReward()
+        {
+            var scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
+            if (!CanCollectReward || scene == null || !ReferenceEquals(scene.GetSceneObject(ObjectInfo.Id), this))
+                return false;
+
+            RewardCollected = true;
+            var info = ObjectInfo;
+            info.InitActive = 0;
+            ObjectInfo = info;
+            ServiceLocator.Instance.Get<State.SceneStateManager>().MarkRewardCollected(SceneInfo, info.Id);
+            scene.DeactivateSceneObject(info.Id);
+            return true;
+        }
+
         internal bool IsInteractableBasedOnTimesCount()
         {
             switch (ObjectInfo.Times)
@@ -477,12 +587,27 @@ namespace Pal3.Game.Scene.SceneObjects
                     updatedInfo.Times--;
                     ObjectInfo = updatedInfo;
                 }
-                    Pal3.Instance.Execute(new SceneSaveGlobalObjectTimesCountCommand(
-                            SceneInfo.CityName,
-                            SceneInfo.SceneName,
-                            ObjectInfo.Id,
-                            ObjectInfo.Times));
+                // AutoTrigger spends the use immediately, even when IfNeedSave
+                // omits it. Such triggers reset on re-entry (e.g. q16/q16 67).
+                if (this is AutoTriggerObject && !State.NativeArchiveQueryEligibility.IsEligible(ObjectInfo, SceneInfo))
+                {
+#if PAL3
+                    // Old PAL3 slots only had IsActivated for 85. Preserve the
+                    // remaining use without inventing an archive script flag.
+                    var states = ServiceLocator.Instance.Get<State.SceneStateManager>();
+                    if (!states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var saved) ||
+                        !saved.IsActivated.HasValue || saved.ScriptActivated.HasValue)
+                        return true;
+#elif PAL3A
                     return true;
+#endif
+                }
+                Pal3.Instance.Execute(new SceneSaveGlobalObjectTimesCountCommand(
+                        SceneInfo.CityName,
+                        SceneInfo.SceneName,
+                        ObjectInfo.Id,
+                        ObjectInfo.Times));
+                return true;
             }
         }
 
@@ -685,9 +810,20 @@ namespace Pal3.Game.Scene.SceneObjects
                     layerIndex));
         }
 
-        internal void SaveCurrentPosition()
+        internal void SaveCurrentPosition(bool updateAnchor = false) =>
+            SavePosition(_sceneObjectGameEntity.Transform.Position, updateAnchor);
+
+        protected void SavePosition(Vector3 position, bool updateAnchor)
         {
-            GameBoxVector3 gameBoxPosition = _sceneObjectGameEntity.Transform.Position.ToGameBoxPosition();
+            GameBoxVector3 gameBoxPosition = position.ToGameBoxPosition();
+            if (updateAnchor)
+            {
+                // Some mechanisms still use their authored origin to compute
+                // travel. Only absolute endpoints replace the live anchor.
+                var info = ObjectInfo;
+                info.GameBoxPosition = gameBoxPosition;
+                ObjectInfo = info;
+            }
             Pal3.Instance.Execute(new SceneSaveGlobalObjectPositionCommand(SceneInfo.CityName,
                     SceneInfo.SceneName,
                     ObjectInfo.Id,
@@ -696,12 +832,15 @@ namespace Pal3.Game.Scene.SceneObjects
                     gameBoxPosition.Z));
         }
 
-        internal void SaveCurrentYRotation()
+        internal void SaveYRotation(float gameBoxAngle)
         {
+            // Unity Euler angles wrap every turn. The archive keeps the signed
+            // cumulative angle (e.g. M19/3 +630 and PAL3A M09/1 -858).
+            var info = ObjectInfo;
+            info.GameBoxYRotation = gameBoxAngle;
+            ObjectInfo = info;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectYRotationCommand(SceneInfo.CityName,
-                    SceneInfo.SceneName,
-                    ObjectInfo.Id,
-                    _sceneObjectGameEntity.Transform.EulerAngles.y.ToGameBoxYEulerAngle()));
+                SceneInfo.SceneName, info.Id, gameBoxAngle));
         }
 
         internal IEnumerator MoveCameraToLookAtPointAsync(

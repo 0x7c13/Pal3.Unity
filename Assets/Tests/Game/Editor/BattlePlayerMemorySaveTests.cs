@@ -32,6 +32,39 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if PAL3
+        [Test]
+        public void LegacyReservedBytesDifferFromSevenExhaustedTreasures()
+        {
+            var battle = new SavedBattleProgress();
+            var tail = new byte[80];
+            OriginalSaveImporter.ReadPal3TreasureTail(Array.Empty<byte>(), battle);
+            OriginalSaveImporter.ReadPal3TreasureTail(tail, battle);
+            Assert.That(battle.TreasureUses, Is.Empty);
+            tail[0] = 3;
+            OriginalSaveImporter.ReadPal3TreasureTail(tail, battle);
+            Assert.That(battle.TreasureUses.Count, Is.EqualTo(7));
+            Assert.That(battle.TreasureUses.Values, Is.All.EqualTo(0));
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadPal3TreasureTail(new byte[7], battle));
+        }
+#endif
+
+        [Test]
+        public void NativeTreasureCountersKeepZeroAndMapElementsToItems()
+        {
+            var battle = new SavedBattleProgress();
+            OriginalSaveImporter.ReadTreasureUses(new byte[] { 9, 1, 2, 0, 4, 5, 6, 7 }, battle);
+#if PAL3
+            int[] expected = { 0, 4, 1, 2, 5, 7, 6 };
+#elif PAL3A
+            int[] expected = { 0, 4, 1, 2, 5, 7 };
+#endif
+            Assert.That(battle.TreasureUses.Count, Is.EqualTo(expected.Length));
+            for (int i = 0; i < expected.Length; i++)
+                Assert.That(battle.TreasureUses[6119 + i], Is.EqualTo(expected[i]));
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadTreasureUses(new byte[7], battle));
+        }
+
         private static SavedBattlePlayerMemory Player() => new()
         {
             ActorIdentity = 0,
@@ -76,7 +109,7 @@ namespace Pal3.Game.Tests
             var players = new List<SavedBattlePlayerMemory> { player };
             var commands = BattlePlayerMemoryStorage.Commands(players);
             var menu = BattlePlayerMemoryStorage.Menu(players);
-            var encoded = BattlePlayerMemoryStorage.Capture(commands, menu);
+            var encoded = BattlePlayerMemoryStorage.Capture(commands, menu, Array.Empty<SavedBattlePlayerMemory>());
             Assert.That(encoded.Single().ActorIdentity, Is.Zero);
             Assert.That(encoded.Single().AbilityRows.Select(row => row.AbilityId), Is.EquivalentTo(new[] { 301, 201 }));
             player.Repeat.AbilityId = 9997;
@@ -85,7 +118,8 @@ namespace Pal3.Game.Tests
             Assert.That(encoded[0].Repeat.AbilityId, Is.EqualTo(301));
             Assert.That(encoded[0].AbilityRows, Has.Count.EqualTo(2));
             var custom = new Hud.BattleHudMenuMemory(new Dictionary<string, int> { ["A"] = 3 }, null);
-            Assert.That(BattlePlayerMemoryStorage.Capture(new Dictionary<int, Model.BattleRepeatCommand>(), custom), Is.Empty);
+            Assert.That(BattlePlayerMemoryStorage.Capture(new Dictionary<int, Model.BattleRepeatCommand>(),
+                custom, Array.Empty<SavedBattlePlayerMemory>()), Is.Empty);
         }
 
         [Test]
@@ -104,20 +138,29 @@ namespace Pal3.Game.Tests
             Assert.That(owner.Capture().PlayerMemory[0].MagicPage, Is.EqualTo(4));
         }
 
+#if PAL3
         [TestCase(0, 0x4E00)]
         [TestCase(1, 0x3000)]
         [TestCase(2, 0x2000)]
         [TestCase(3, 0x2000)]
+#elif PAL3A
+        [TestCase(0, 0x3FE)]
+        [TestCase(1, 0x3FE)]
+        [TestCase(2, 0x3F0)]
+        [TestCase(3, 0x3F0)]
+#endif
         public void FixedMiscEndsBeforeEveryApplicableExplorationLayer(int layers, int length)
         {
-            var file = new byte[0x5000];
 #if PAL3
             const int maps = 0xB0;
+            const int first = 0x3000, second = 0x2000;
 #elif PAL3A
             const int maps = 0xB8;
+            const int first = 0x3FE, second = 0x3F0;
 #endif
-            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(maps), 0x200 + 0x3000);
-            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(maps + 4), 0x200 + 0x2000);
+            var file = new byte[layers == 0 ? 0x200 + length : 0x5000];
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(maps), 0x200 + first);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(maps + 4), 0x200 + second);
             Assert.That(OriginalSaveImporter.ReadFixedMisc(file, 0x200, file.Length, layers).Length, Is.EqualTo(length));
             BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(maps), 0x201);
             Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadFixedMisc(file, 0x200, file.Length, 1).Length.ToString());
@@ -172,13 +215,18 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        private const int MemoryOffset = 0x27978;
+#elif PAL3A
+        private const int MemoryOffset = 0x44;
+#endif
+
         private static byte[] NativeMemory(int page)
         {
-            var data = new byte[0x27CB4];
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x27978), 0x105);
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x27978 + 4), 301);
-            data[0x27978 + 0x28] = 1;
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x27978 + 0x2C), page);
+            var data = new byte[MemoryOffset + 11 * 0x34];
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(MemoryOffset), 0x105);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(MemoryOffset + 4), 301);
+            data[MemoryOffset + 0x28] = 1;
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(MemoryOffset + 0x2C), page);
             return data;
         }
 
@@ -207,7 +255,7 @@ namespace Pal3.Game.Tests
             int[] pages = { 2, 3, 5, 0, 4 };
             for (int identity = 0; identity < 5; identity++)
             {
-                int offset = 0x27978 + identity * 0x34;
+                int offset = MemoryOffset + identity * 0x34;
                 BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 0x2C), pages[identity]);
             }
             var players = OriginalSaveImporter.ReadOriginalBattlePlayerMemory(bytes);
@@ -233,17 +281,18 @@ namespace Pal3.Game.Tests
         {
             var bytes = NativeMemory(3);
             if (problem == 0)
-                bytes[0x27978 + 0x28] = 2;
+                bytes[MemoryOffset + 0x28] = 2;
             else if (problem == 1)
-                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0x27978 + 8), 1);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(MemoryOffset + 8), 1);
             else
-                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0x27978), 0x999);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(MemoryOffset), 0x999);
             var player = OriginalSaveImporter.ReadOriginalBattlePlayerMemory(bytes).Single(player => player.ActorIdentity == 0);
             Assert.That(player.Repeat, Is.Null);
             Assert.That(player.MagicPage, Is.EqualTo(3));
             Assert.That(player.AbilityRows, Is.Empty);
         }
 
+#if PAL3
         [Test, Category("LocalGameData")]
         public void ActualOriginalArchivesKeepWindAndEarthPagesWithoutInventedRows()
         {
@@ -269,18 +318,24 @@ namespace Pal3.Game.Tests
             }
         }
 
+#endif
         [Test]
         public void ShortOriginalMiscDoesNotReadMapMasksAsPlayerState()
         {
             Assert.That(OriginalSaveImporter.ReadOriginalBattlePlayerMemory(new byte[0x128]), Is.Empty);
-            Assert.That(OriginalSaveImporter.ReadOriginalBattlePlayerMemory(new byte[0x27978 + 5 * 0x34]), Is.Empty);
+            Assert.That(OriginalSaveImporter.ReadOriginalBattlePlayerMemory(new byte[MemoryOffset + 5 * 0x34]), Is.Empty);
         }
-#elif PAL3A
+
+#if PAL3A
         [Test]
-        public void Pal3AMustNotGuessThePal3OriginalPlayerSection()
+        public void Pal3AUsesItsOwnRecordEvenWithPlausiblePal3Bytes()
         {
-            Assert.That(typeof(OriginalSaveImporter).GetMethod("ReadOriginalBattlePlayerMemory",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic), Is.Null);
+            var data = new byte[0x27CB4];
+            NativeMemory(4).CopyTo(data, 0);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x27978 + 0x2C), 1);
+            var first = OriginalSaveImporter.ReadOriginalBattlePlayerMemory(data).Single(x => x.ActorIdentity == 0);
+            Assert.That(first.MagicPage, Is.EqualTo(4));
+            Assert.That(first.Repeat.AbilityId, Is.EqualTo(301));
         }
 #endif
     }

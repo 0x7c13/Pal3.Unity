@@ -9,6 +9,7 @@ namespace Pal3.Game.Dev
     using System.Collections;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
     using System.Threading.Tasks;
     using Core.Command.SceCommands;
     using State;
@@ -586,7 +587,13 @@ namespace Pal3.Game.Dev
             NativeBegin(NativeMenuPage.Dialog, "选择存档分组", back, navigation: false);
             NativePanel(new Rect(90, 94, 620, 414));
             _nativeView.Text("Save group title", "选择存档分组", new Rect(128, 116, 544, 36), 24, NativeLight);
-            _nativeView.Text("Save group count", "99 个手动存档位 · 自动存档位于第一组", new Rect(128, 156, 544, 24), 16, NativeLight);
+            // The last slot number includes the reserved completion slot in PAL3A.
+            int manualSlots = Enumerable.Range(1, SaveSlotStore.ManualSlotCount).Count(SaveManager.IsManualSaveSlot);
+            string slotInfo = $"{manualSlots} 个手动存档位";
+#if PAL3A
+            slotInfo += $" · {SaveManager.CompletionSaveSlotIndex} 号为通关档";
+#endif
+            _nativeView.Text("Save group count", slotInfo + " · 自动存档位于第一组", new Rect(128, 156, 544, 24), 16, NativeLight);
             Button preferred = null;
             for (int group = 0; group < SaveGroupCount; group++)
             {

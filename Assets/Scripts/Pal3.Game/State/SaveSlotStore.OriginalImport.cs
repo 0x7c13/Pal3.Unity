@@ -29,11 +29,23 @@ namespace Pal3.Game.State
             internal string Message => Error ?? $"已导入 {Imported} 个存档，跳过 {Duplicates} 个重复存档。";
         }
 
-        private static bool SameOriginal(GameSaveSnapshot first, GameSaveSnapshot second,
+#if PAL3A
+        // Used on the import worker as well as the main thread. Only the immutable task definitions are needed.
+        internal Func<GameSaveSnapshot, GameSaveSnapshot> ResolveOriginalTasks
+        {
+            get; set;
+        }
+#endif
+
+        private bool SameOriginal(GameSaveSnapshot first, GameSaveSnapshot second,
             Dictionary<GameSaveSnapshot, string> progressHashes)
         {
             if (first.OriginalArchiveSha256 != null && second.OriginalArchiveSha256 != null)
-                return first.OriginalArchiveSha256 == second.OriginalArchiveSha256;
+                // An older import cannot suppress a
+                // newly recovered field, but an equal or newer copy covers it.
+                // The hash-only ImportIdentity check below is just a prefilter.
+                return first.OriginalArchiveSha256 == second.OriginalArchiveSha256 &&
+                    first.OriginalImportRevision >= second.OriginalImportRevision;
             if (first.Money != second.Money || first.City != second.City || first.Scene != second.Scene)
                 return false;
             // Serialize each legacy slot or candidate at most once per import,
@@ -42,9 +54,30 @@ namespace Pal3.Game.State
             {
                 if (progressHashes.TryGetValue(save, out string cached))
                     return cached;
+                // A shared .save already has script IDs. A matching old ARC slot may still contain row indices.
+#if PAL3A
+                var value = JObject.FromObject(ResolveOriginalTasks?.Invoke(save) ?? save);
+#elif PAL3
                 var value = JObject.FromObject(save);
+                // Shared .save files have no ARC hash. Compare the same chest
+                // state that would be restored, without changing either input.
+                if (value[nameof(GameSaveSnapshot.World)] is JArray world)
+                {
+                    for (int i = 0; i < world.Count; i++)
+                    {
+                        var state = save.World[i].State;
+                        var restored = state.ResolveLegacyRareChest();
+                        if (!ReferenceEquals(restored, state))
+                            world[i][nameof(SavedSceneObject.State)] = JObject.FromObject(restored);
+                    }
+                }
+#endif
+                // Object keys are sorted below, but the inventory's native order is part of the save.
+                if (save.Items != null)
+                    value[nameof(GameSaveSnapshot.Items)] = new JArray(save.Items.Select(item => new JArray(item.Key, item.Value)));
                 value.Remove(nameof(GameSaveSnapshot.Screenshot));
                 value.Remove(nameof(GameSaveSnapshot.OriginalArchiveSha256));
+                value.Remove(nameof(GameSaveSnapshot.OriginalImportRevision));
                 JToken Canonical(JToken token)
                 {
                     if (token is JObject obj)
@@ -221,7 +254,7 @@ namespace Pal3.Game.State
             internal readonly List<GameSaveSnapshot> Pending = new();
         }
 
-        private static ImportPlan PlanImports(IReadOnlyList<GameSaveSnapshot> snapshots, List<GameSaveSnapshot> known,
+        private ImportPlan PlanImports(IReadOnlyList<GameSaveSnapshot> snapshots, List<GameSaveSnapshot> known,
             HashSet<GameSaveSnapshot> duplicates = null)
         {
             var plan = new ImportPlan();
@@ -312,9 +345,12 @@ namespace Pal3.Game.State
             return expected.Matches(primary.Revision, secondary.Revision);
         }
 
-        private int[] FreeImportSlots() => Enumerable.Range(1, ManualSlotCount).Where(SaveManager.IsManualSaveSlot)
-            .Where(slot => GetVisibleSlotPath(slot) == null && !Directory.Exists(GetSlotPath(slot)) &&
-                !Directory.Exists(GetSlotPath(slot) + ".bak")).ToArray();
+        internal IEnumerable<int> FreeManualSlots() => Enumerable.Range(1, ManualSlotCount)
+            .Where(SaveManager.IsManualSaveSlot).Where(slot =>
+            {
+                lock (SlotLock)
+                    return IsSlotEmpty(GetSlotPath(slot));
+            });
 
         internal async Task<OriginalImportResult> ImportOriginalBatchAsync(IReadOnlyList<GameSaveSnapshot> snapshots,
             Func<GameSaveSnapshot, bool> validate, Func<bool> canCommit
@@ -381,7 +417,11 @@ namespace Pal3.Game.State
                 if (!canCommit())
                     return cancelled;
                 if (snapshot == null || !await ValidateAsync(snapshot))
+                {
+                    if (!canCommit())
+                        return cancelled;
                     return new OriginalImportResult { Error = "存档校验失败，未导入任何存档。" };
+                }
                 await Task.Yield();
             }
 
@@ -398,7 +438,7 @@ namespace Pal3.Game.State
                 excluded.Clear();
             }
 
-            int capacity = FreeImportSlots().Length;
+            int capacity = FreeManualSlots().Count();
             if (plan.Pending.Count > capacity)
                 return InsufficientCapacity(plan, capacity);
 
@@ -433,7 +473,7 @@ namespace Pal3.Game.State
                 lock (SlotLock)
                 {
                     if (stamps.Any(stamp => ImportStamp(stamp.Key) != stamp.Value) ||
-                        revisions.Any(entry => !entry.Value.Occupied && GetVisibleSlotPath(entry.Key) != null))
+                        revisions.Any(entry => !entry.Value.Occupied && !IsSlotEmpty(GetSlotPath(entry.Key))))
                         return changed;
                     foreach (var entry in excluded)
                     {
@@ -479,7 +519,7 @@ namespace Pal3.Game.State
         {
             string path = GetSlotPath(slot);
             using var writer = OpenWriterLock(path);
-            if (File.Exists(path) || File.Exists(path + ".bak") || Directory.Exists(path) || Directory.Exists(path + ".bak"))
+            if (!IsSlotEmpty(path))
                 return false;
             File.Move(temporary.Path, path);
             RememberIdentity(temporary.Checksum, snapshot);
@@ -497,8 +537,10 @@ namespace Pal3.Game.State
             var pending = plan.Pending;
 #if PAL3A
             OriginalCompletionRecord pendingCompletion = null;
+            // Match the inheritance screen. A valid ordinary save in legacy
+            // slot 98 must not hide a completion backup during duplicate checks.
             var completionPreview = completions is { Count: > 0 }
-                ? ReadCompletionPreview(save => CompletionSnapshotValidator?.Invoke(save) == true || validate(save))
+                ? ReadCompletionPreview(CompletionSnapshotValidator ?? (save => save.CompletionSave && validate(save)))
                 : default;
             OriginalCompletionRecord existingCompletion = completionPreview.Original;
             if (existingCompletion == null && completionPreview.Snapshot?.CompletionSave == true)
@@ -511,7 +553,10 @@ namespace Pal3.Game.State
                     return result;
                 }
                 OriginalCompletionRecord knownCompletion = pendingCompletion ?? existingCompletion;
-                if (knownCompletion != null && JToken.DeepEquals(JObject.FromObject(knownCompletion), JObject.FromObject(record)))
+                // JObject equality ignores property order, but new-game inheritance retains bag order.
+                if (knownCompletion?.Inheritance?.Items is { } knownItems &&
+                    knownItems.SequenceEqual(record.Inheritance.Items) &&
+                    JToken.DeepEquals(JObject.FromObject(knownCompletion), JObject.FromObject(record)))
                 {
                     result.Duplicates++;
                     continue;
@@ -524,7 +569,7 @@ namespace Pal3.Game.State
                 pendingCompletion = record;
             }
 #endif
-            int[] free = FreeImportSlots();
+            int[] free = FreeManualSlots().ToArray();
             if (pending.Count > free.Length)
                 return InsufficientCapacity(plan, free.Length);
             try

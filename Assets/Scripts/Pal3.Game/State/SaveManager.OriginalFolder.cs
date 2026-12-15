@@ -14,8 +14,10 @@ namespace Pal3.Game.State
     public sealed partial class SaveManager
     {
 #if PAL3A
-        private static bool IsOriginalCompletionArchive(string name) =>
-            string.Equals(name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase);
+        // A renamed remake file still carries its own completion metadata.
+        // Only the native format needs the original slot name to identify it.
+        private static bool IsOriginalCompletionArchive(string name, byte[] data) =>
+            string.Equals(name, "pal3a98.arc", StringComparison.OrdinalIgnoreCase) && OriginalSaveImporter.HasArchiveSignature(data);
 #endif
 
         internal async Task<SaveSlotStore.OriginalImportResult> ImportOriginalFolderAsync(
@@ -37,7 +39,7 @@ namespace Pal3.Game.State
                 try
                 {
                     byte[] data = archive.Data;
-                    bool original = data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0;
+                    bool original = OriginalSaveImporter.HasArchiveSignature(data);
                     GameSaveSnapshot snapshot = null;
                     if (!original)
                     {
@@ -57,11 +59,15 @@ namespace Pal3.Game.State
                         }
 #endif
                         if (snapshot == null || !await ValidateImportSnapshotAsync(snapshot, CanImport))
+                        {
+                            if (!CanImport())
+                                return cancelled;
                             throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
-                        snapshot.OriginalArchiveSha256 = null;
+                        }
+                        snapshot = DetachOriginalArchive(snapshot);
                     }
 #if PAL3A
-                    if (IsOriginalCompletionArchive(archive.Name))
+                    if (IsOriginalCompletionArchive(archive.Name, data))
                     {
                         completions.Add(ParseOriginalCompletion(data));
                         continue;
@@ -83,14 +89,43 @@ namespace Pal3.Game.State
 #endif
                 , validateAsync: save => ValidateImportSnapshotAsync(save, CanImport));
 #if PAL3
-            if (result.Imported > 0)
-                foreach (GameSaveSnapshot snapshot in result.ImportedSnapshots)
-                    ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+            // A confirmed duplicate can repair missing title preferences. On
+            // partial failure, merge only slots that actually reached disk.
+            var accepted = result.Error == null ? snapshots : result.ImportedSnapshots;
+            if (accepted.Count > 0)
+            {
+                int unlocks = 0;
+                foreach (GameSaveSnapshot snapshot in accepted)
+                    unlocks |= snapshot.TitleMiniGames;
+                // Even a zero mask retries pending preference writes.
+                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(unlocks);
+            }
 #elif PAL3A
-            if (result.ImportedCompletion)
-                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+            if (completions.Count > 0)
+                PublishCompletionImport(result);
 #endif
             return result;
         }
+
+#if PAL3A
+        private static void PublishCompletionImport(SaveSlotStore.OriginalImportResult result)
+        {
+            // Slot 98 and FINISH are separate writes. A successful duplicate
+            // check can retry the preference without replacing the archive.
+            // A later manual slot failure must not undo a published completion.
+            if (result.Error != null && !result.ImportedCompletion)
+                return;
+
+            try
+            {
+                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or UnityEngine.PlayerPrefsException)
+            {
+                EngineLogger.LogWarning($"Unable to persist completion flag after import: {exception.Message}");
+                result.Error = result.Message + " 通关标记保存失败，请重新导入同一通关档。";
+            }
+        }
+#endif
     }
 }

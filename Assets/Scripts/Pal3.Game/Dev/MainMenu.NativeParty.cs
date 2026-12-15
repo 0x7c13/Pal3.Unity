@@ -141,7 +141,7 @@ namespace Pal3.Game.Dev
             int level = _progress.GetLevel(actorId);
             int exp = _progress.GetExperience(actorId);
             int[] current = _progress.GetCurrentAttributes(actorId);
-            ActorCombatStateType? poison = _progress.GetFieldPoison(actorId);
+            ActorCombatStateType? poison = _progress.GetRolePoison(actorId);
 
 #if PAL3
             const float shadeHeight = 530f;
@@ -339,7 +339,7 @@ namespace Pal3.Game.Dev
                 int portrait = NativePortraitIndex(member);
                 int[] cur = _progress.GetCurrentAttributes(actorId);
                 int[] max = _progress.GetMaximumAttributes(actorId);
-                ActorCombatStateType? poison = _progress.GetFieldPoison(actorId);
+                ActorCombatStateType? poison = _progress.GetRolePoison(actorId);
 
 #if PAL3
                 // Exact original PAL3 C++ (stateui.cpp:382-434,1174-1205; mainpropui.cpp; mainequipui.cpp; magicui.cpp)
@@ -482,7 +482,7 @@ namespace Pal3.Game.Dev
             int actorId = (int)actor;
             int portrait = NativePortraitIndex(actor);
             int[] current = _progress.GetCurrentAttributes(actorId);
-            ActorCombatStateType? poison = _progress.GetFieldPoison(actorId);
+            ActorCombatStateType? poison = _progress.GetRolePoison(actorId);
 
 #if PAL3
             DrawNativePicture(view, @"ui\GameMainUI\Communal\EquipTopFrame\TopFrameL.tga", new Rect(12f, 0f, 29f, 119f));

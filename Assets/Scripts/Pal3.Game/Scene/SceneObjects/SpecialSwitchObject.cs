@@ -40,12 +40,13 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             // Add collider to block player, also make the bounds of the collider a little bit bigger
             // to make sure the player can't walk through the collider
-            Vector3 boundsSizeOffset = (PlayerActorId) ObjectInfo.Parameters[0] switch
+            Vector3 boundsSizeOffset = (PlayerActorId)ObjectInfo.Parameters[0] switch
             {
                 PlayerActorId.JingTian => new Vector3(1.5f, 0f, 1.5f),
                 PlayerActorId.XueJian => new Vector3(1f, 0f, 1f),
@@ -68,20 +69,26 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance)
         {
-            return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+            return IsActivated && ObjectInfo.Times != 0 && distance < MAX_INTERACTION_DISTANCE;
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            if (!IsActivated || ObjectInfo.Times == 0 || !IsCurrentRoom(ctx))
+                yield break;
+
+            var owner = GetGameEntity();
+            bool IsCurrent() => IsCurrentRoom(ctx) && IsActivated && ReferenceEquals(owner, GetGameEntity());
             PlayerActorId actorId = (PlayerActorId)ctx.PlayerActorGameEntity
                 .GetComponent<ActorController>().GetActor().Id;
 
-            if (!Enum.IsDefined(typeof(PlayerActorId), actorId)) yield break;
+            if (!Enum.IsDefined(typeof(PlayerActorId), actorId))
+                yield break;
 
             // Only specified actor can interact with this object
-            if ((int) actorId != ObjectInfo.Parameters[0])
+            if ((int)actorId != ObjectInfo.Parameters[0])
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("我不能打开这个机关..."));
                 yield break;
@@ -93,6 +100,9 @@ namespace Pal3.Game.Scene.SceneObjects
                     ActorConstants.ActionToNameMap[ActorActionType.Skill], 1));
 
             yield return CoroutineYieldInstruction.WaitForGameSeconds(1.2f); // Wait for actor animation to finish
+
+            if (!IsCurrent())
+                yield break;
 
             string sfxName = actorId switch
             {
@@ -112,13 +122,19 @@ namespace Pal3.Game.Scene.SceneObjects
             if (ModelType == SceneObjectModelType.CvdModel)
             {
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                if (!IsCurrent())
+                    yield break;
             }
 
             if (GraphicsEffectType == GraphicsEffectType.PoisonFog &&
                 GetGameEntity().GetComponent<Effect.PoisonFogEffect>() is { } fog)
                 yield return fog.DissipateAsync();
 
-            ChangeAndSaveActivationState(false);
+            // Native type 12 spends finite uses and clears Info.active without
+            // script 85. Commit both on completion so canceling the animation
+            // cannot leave a blocking model with no remaining use.
+            if (IsCurrent() && IsInteractableBasedOnTimesCount())
+                ctx.CurrentScene.SetNativeMechanismActivation(this, false);
         }
 
         public override void Deactivate()

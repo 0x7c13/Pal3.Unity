@@ -149,7 +149,7 @@ namespace Pal3.Game.Tests
                 Get<PlayerProgressManager>());
             Assert.That(checkpoint.Variables[ScriptConstants.MainStoryVariableId], Is.EqualTo(41300));
             int pengXu = (int)PlayerActorId.WangPengXu;
-            Assert.That(checkpoint.Actors[pengXu].Scale, Is.Null);
+            Assert.That(checkpoint.Actors[pengXu].Scale, Is.EqualTo(0.3f));
             Assert.That(slots.Write(99, checkpoint, snapshot => (bool)Call(saves, "ValidateSnapshot", snapshot)), Is.True);
             yield return LoadPengXuCheckpoint(saves);
             Assert.That(Get<SceneManager>().GetCurrentScene().GetActorGameEntity(pengXu).Transform.LocalScale.x,

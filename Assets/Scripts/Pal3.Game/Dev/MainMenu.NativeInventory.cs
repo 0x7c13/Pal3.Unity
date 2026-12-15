@@ -445,7 +445,7 @@ namespace Pal3.Game.Dev
         private List<KeyValuePair<int, int>> CollectNativeInventoryItems(int category)
         {
             var list = new List<KeyValuePair<int, int>>();
-            foreach (KeyValuePair<int, int> pair in _inventory.GetAllItems())
+            foreach (KeyValuePair<int, int> pair in _inventory.GetItemsInBagOrder())
             {
                 if (pair.Value <= 0 || !_inventory.TryGetItemInfo(pair.Key, out GameItemInfo item))
                 {

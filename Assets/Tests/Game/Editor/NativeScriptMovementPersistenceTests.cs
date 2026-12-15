@@ -188,6 +188,121 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [TestCase(0, 3, 42)]
+        [TestCase(0, 0, 12)]
+        [TestCase(1, 3, 12)]
+        public void OriginalCarrierOnlyUsesTheFinalWaypointForACompletedOrdinaryTrip(int mode, byte stop, int expected)
+        {
+#if PAL3
+            var bytes = new byte[0x290];
+#elif PAL3A
+            var bytes = new byte[0x28C];
+#endif
+            var info = ObjectInfo();
+            info.Type = SceneObjectType.MovableCarrier;
+            info.Parameters[0] = mode;
+            info.Path = new ScnPath
+            {
+                NumberOfWaypoints = 2,
+                GameBoxWaypoints = new[] { new GameBoxVector3(12, 0, 0), new GameBoxVector3(42, 0, 0), default },
+            };
+            bytes[0x48] = (byte)info.Type;
+            bytes[^8] = stop;
+            BitConverter.GetBytes(12f).CopyTo(bytes, 0x28);
+            var read = (ReadOriginalObject)typeof(OriginalSaveImporter).GetMethod("ReadObject", BindingFlags.NonPublic | BindingFlags.Static)
+                .CreateDelegate(typeof(ReadOriginalObject));
+            var state = read(bytes, info, default, null, -1);
+            Assert.That(state.GameBoxPosition, Is.EqualTo(new GameBoxVector3(expected, 0, 0)));
+
+            if (mode == 0 && stop == 3)
+            {
+                BitConverter.GetBytes(float.NaN).CopyTo(bytes, 0x28);
+                Assert.Throws<InvalidDataException>(() => read(bytes, info, default, null, -1));
+            }
+        }
+
+#if PAL3
+        [TestCase(null, null, true)]
+        [TestCase(false, null, false)]
+        [TestCase(null, true, false)]
+        public void OnlyLegacyImportedRareChestsRecoverVisibility(bool? completed, bool? scriptRecord, bool recover)
+        {
+            using var states = new SceneStateManager();
+            var input = new SceneObjectStateOverride
+            {
+                IsActivated = false,
+                RareChestFailures = 0,
+                RareChestCompleted = completed,
+                ScriptMovementRecordEligible = scriptRecord,
+            };
+            states.RestoreOverrides(new[]
+            {
+                new SavedSceneObject { City = "m02", Scene = "1", Id = 35, State = input },
+            });
+            Assert.That(states.TryGetSceneObjectStateOverride("m02", "1", 35, out var restored), Is.True);
+            Assert.That(restored.IsActivated.HasValue, Is.EqualTo(!recover));
+            Assert.That(restored.RareChestCompleted == true, Is.EqualTo(recover));
+            Assert.That(input.IsActivated, Is.False);
+            Assert.That(input.RareChestCompleted, Is.EqualTo(completed));
+        }
+#endif
+
+        [Test]
+        public void SpentPedalAtItsAuthoredPositionRetainsAnExplicitPose()
+        {
+#if PAL3
+            var bytes = new byte[0x290];
+#elif PAL3A
+            var bytes = new byte[0x28C];
+#endif
+            var info = ObjectInfo();
+            info.Type = SceneObjectType.PedalSwitch;
+            info.Times = 1;
+            bytes[0x48] = (byte)info.Type;
+            var read = (ReadOriginalObject)typeof(OriginalSaveImporter).GetMethod("ReadObject", BindingFlags.NonPublic | BindingFlags.Static)
+                .CreateDelegate(typeof(ReadOriginalObject));
+            var state = read(bytes, info, default, null, -1);
+            Assert.That(state.TimesCount, Is.Zero);
+            Assert.That(state.GameBoxPosition, Is.EqualTo(info.GameBoxPosition));
+        }
+
+        [TestCase(3, 13, true)]
+        [TestCase(0, 41, false)]
+        public void ScriptedCarrierKeepsTheNativeStopUntilItsNextTrip(byte stop, int x, bool atEnd)
+        {
+#if PAL3
+            var bytes = new byte[0x290];
+            const int movedOffset = 0x198;
+#elif PAL3A
+            var bytes = new byte[0x28C];
+            const int movedOffset = 0x1A4;
+#endif
+            var info = ObjectInfo();
+            info.Type = SceneObjectType.MovableCarrier;
+            info.Parameters[0] = 0;
+            info.Path = new ScnPath
+            {
+                NumberOfWaypoints = 2,
+                GameBoxWaypoints = new[] { new GameBoxVector3(12, 0, 0), new GameBoxVector3(42, 0, 0) },
+            };
+            bytes[0x48] = (byte)info.Type;
+            bytes[^8] = stop;
+            BitConverter.GetBytes((float)x).CopyTo(bytes, 0x28);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(movedOffset), 0x100u);
+            var read = (ReadOriginalObject)typeof(OriginalSaveImporter).GetMethod("ReadObject", BindingFlags.NonPublic | BindingFlags.Static)
+                .CreateDelegate(typeof(ReadOriginalObject));
+            var state = read(bytes, info, default, null, -1);
+            var saved = JsonConvert.DeserializeObject<SceneObjectStateOverride>(JsonConvert.SerializeObject(state));
+            Assert.That(saved.ScriptMoved, Is.EqualTo(0x100u));
+            Assert.That(saved.NativeCarrierAtEnd, Is.EqualTo(atEnd));
+            Assert.That(saved.GameBoxPosition, Is.EqualTo(new GameBoxVector3(x, 0, 0)));
+            using var states = new SceneStateManager();
+            states.GetSceneObjectStateOverrides().Add(("m07", "2", info.Id), saved);
+            states.Execute(new SceneSaveGlobalObjectPositionCommand("m07", "2", info.Id, atEnd ? 12 : 42, 0, 0));
+            Assert.That(saved.NativeCarrierAtEnd, Is.Null);
+            Assert.That(saved.ScriptMoved, Is.EqualTo(0x100u));
+        }
+
         private static ScnObjectInfo ObjectInfo() => new()
         {
             Id = 14,

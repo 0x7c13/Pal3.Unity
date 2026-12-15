@@ -49,6 +49,7 @@ namespace Pal3.Game.GameSystems.WorldMap
         private WorldMapView _view;
         private bool _isVisible;
         private string _previousScriptMusic;
+        private int _previousScriptMusicLoop;
 #if PAL3
         private Action _restoreMapNavigation;
 #endif
@@ -171,7 +172,9 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
             _gameStateManager.AddGamePlayStateLocker(_stateLockerGuid);
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-            _previousScriptMusic = ServiceLocator.Instance.Get<AudioManager>().GetCurrentScriptMusic();
+            var audio = ServiceLocator.Instance.Get<AudioManager>();
+            _previousScriptMusic = audio.CheckpointScriptMusic;
+            _previousScriptMusicLoop = audio.CheckpointScriptMusicLoop;
             try
             {
 #if PAL3
@@ -255,10 +258,7 @@ namespace Pal3.Game.GameSystems.WorldMap
             _gameStateManager.RemoveGamePlayStateLocker(_stateLockerGuid);
             if (wasVisible && restoreMusic)
             {
-                if (string.IsNullOrEmpty(_previousScriptMusic))
-                    Pal3.Instance.Execute(new StopScriptMusicCommand());
-                else
-                    Pal3.Instance.Execute(new PlayScriptMusicCommand(_previousScriptMusic, 0));
+                ServiceLocator.Instance.Get<AudioManager>().RestoreScriptMusic(_previousScriptMusic, _previousScriptMusicLoop);
             }
             _previousScriptMusic = null;
         }

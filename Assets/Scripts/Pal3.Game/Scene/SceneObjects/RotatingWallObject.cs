@@ -13,6 +13,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.DataReader.Cpk;
     using Core.DataReader.Pol;
     using Core.DataReader.Scn;
+    using Core.Primitives;
     using Core.Utilities;
     using Data;
     using Engine.Animation;
@@ -22,7 +23,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Rendering.Renderer;
 
     using Color = Core.Primitives.Color;
-    using Quaternion = UnityEngine.Quaternion;
     using Vector3 = UnityEngine.Vector3;
 
     [ScnSceneObject(SceneObjectType.RotatingWall)]
@@ -40,7 +40,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             // Add mesh collider to block player
@@ -76,17 +77,26 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
+        public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(RotateWallAsync());
+
+        private IEnumerator RotateWallAsync()
         {
             PlaySfxIfAny();
 
-            ITransform objectTransform = GetGameEntity().Transform;
-            Quaternion rotation = objectTransform.Rotation;
-            Quaternion targetRotation = rotation * Quaternion.Euler(0, -ObjectInfo.Parameters[1], 0);
+            using var motion = new PendingMotion(this);
+            var entity = GetGameEntity();
+            ITransform objectTransform = entity.Transform;
+            float angle = ObjectInfo.GameBoxYRotation + ObjectInfo.GetParameterValue(1);
+            var targetRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, angle,
+                ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
 
             yield return objectTransform.RotateAsync(targetRotation, 2.2f, AnimationCurveType.Sine);
 
-            SaveCurrentYRotation();
+            if (!motion.IsCurrent)
+                yield break;
+            motion.Commit();
+            SaveYRotation(angle);
+            RecordInteraction();
         }
 
         public override void Deactivate()

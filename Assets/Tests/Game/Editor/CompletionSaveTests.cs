@@ -72,6 +72,8 @@ namespace Pal3.Game.Tests
             {
                 var slots = new SaveSlotStore(root);
                 var progress = new GlobalProgress(store);
+                var ordinary = new GameSaveSnapshot { City = "q01", Scene = "q01", Money = 17 };
+                Assert.That(slots.Write(98, ordinary, _ => true), Is.True);
                 var card = slots.ReadPreview(98, _ => true).Revision;
                 var snapshot = new GameSaveSnapshot { City = "q01", Scene = "q01", CompletionSave = true };
                 Assert.Throws<IOException>(() => SaveManager.WriteCompletionSnapshot(slots, snapshot, _ => true, card, progress, out _));
@@ -80,7 +82,11 @@ namespace Pal3.Game.Tests
                 Assert.That(slots.Read(98, _ => true).Snapshot, Is.Not.Null, "The archive itself was published before the preference failed.");
                 store.Fail = false;
                 card = slots.ReadPreview(98, _ => true).Revision;
-                Assert.That(SaveManager.WriteCompletionSnapshot(slots, snapshot, _ => true, card, progress, out _), Is.True);
+                int opened = 0;
+                Assert.That(SaveManager.WriteCompletionSnapshot(slots, snapshot, _ => true, card, progress, out _,
+                    onPrimaryOpened: () => opened++), Is.True);
+                Assert.That(opened, Is.EqualTo(1), "Retry must still publish the prepared archive history.");
+                Assert.That(slots.ReadBackup(98, _ => true).Money, Is.EqualTo(17), "Retry must preserve the previous ordinary save.");
                 Assert.That(new GlobalProgress(store).HasFinished, Is.True);
                 Assert.That(new GlobalProgress(store, "PAL3").HasFinished, Is.False);
             }

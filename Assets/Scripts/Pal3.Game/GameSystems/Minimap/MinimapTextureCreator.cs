@@ -143,9 +143,11 @@ namespace Pal3.Game.GameSystems.Minimap
             return new Color32(0, 0, 0, 0);
         }
 
-        internal void Reveal(ITexture2D texture, NavLayer layer, MinimapLayerExploration exploration, int x, int y, int rank = 0)
+        internal void Reveal(ITexture2D texture, NavLayer layer, MinimapLayerExploration exploration, int x, int y,
+            int rank = 0, bool trackExploration = true)
         {
-            exploration.Reveal(x, y);
+            if (trackExploration)
+                exploration.Reveal(x, y);
             var native = (UnityEngine.Texture2D)texture.NativeObject;
 #if PAL3A
             PaintState state = _paintStates.GetValue(texture, static _ => new PaintState());

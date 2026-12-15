@@ -45,6 +45,14 @@ namespace Pal3.Game.State
             get; set;
         }
 
+        // A scripted carrier can be near one end but logically docked at
+        // the other. Null lets older saves infer its stop from the live pose.
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? NativeCarrierAtEnd
+        {
+            get; set;
+        }
+
         // Null preserves older remake snapshots and non-opcode90 position
         // writes. Explicit zero is a native saved flag, not missing metadata.
         public uint? ScriptMoved
@@ -96,6 +104,15 @@ namespace Pal3.Game.State
 
         internal bool HasNativeType17State => NativeType17Record != null;
 
+        // Type 24 keeps Times even after pickup. A hidden object can also be
+        // unclaimed, so neither its use count nor activation encodes the reward.
+        // PAL3 small chests use the same terminal flag (SubObj.state == 2).
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public bool RewardCollected
+        {
+            get; set;
+        }
+
         // Special object states
 #if PAL3
         public int? BidirectionalPushableObjectState
@@ -104,6 +121,12 @@ namespace Pal3.Game.State
         }
 
         public int? RareChestFailures
+        {
+            get; set;
+        }
+
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? RareChestCompleted
         {
             get; set;
         }
@@ -117,6 +140,31 @@ namespace Pal3.Game.State
         {
             get; set;
         }
+
+        // The native interaction block is independent of Info.Times (uses left)
+        // and Info.SwitchState. Zero is the initial counter and idle state.
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public int InteractionCount
+        {
+            get; set;
+        }
+
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public int InteractionState
+        {
+            get; set;
+        }
+
+        internal static bool HasInteractionCounter(SceneObjectType type) =>
+            type is SceneObjectType.Shakeable or SceneObjectType.ElementSwitch or SceneObjectType.Trap
+                or SceneObjectType.Teapot or SceneObjectType.VirtualInvestigationTrigger or SceneObjectType.ToggleSwitch
+                or SceneObjectType.PiranhaFlower or SceneObjectType.PaperweightDesk or SceneObjectType.RetractableBlocker
+                or SceneObjectType.RotatingWall or SceneObjectType.SectorBridge;
+
+        internal static bool HasInteractionAnimation(ScnObjectInfo info) =>
+            info.Type is (SceneObjectType.Shakeable or SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch
+                or SceneObjectType.PiranhaFlower or SceneObjectType.SectorBridge) &&
+            info.Name?.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase) == true;
 
         public bool? InteractionAnimationCompleted
         {
@@ -158,6 +206,23 @@ namespace Pal3.Game.State
         public NativeChestObjectRecord NativeChestRecord
         {
             get; set;
+        }
+
+        // Chest and water records contain a complete Info, including zero values
+        // that a sparse scene override would usually inherit from the SCN.
+        internal void ApplyNativeInfo(ScnObjectInfo info)
+        {
+            ScriptMovementRecordEligible = true;
+            IsActivated = info.InitActive != 0;
+            GameBoxPosition = info.GameBoxPosition;
+            GameBoxXRotation = info.GameBoxXRotation;
+            GameBoxYRotation = info.GameBoxYRotation;
+            GameBoxZRotation = info.GameBoxZRotation;
+            ScriptActivated = info.ScriptActivated;
+            ScriptMoved = info.ScriptMoved;
+            LayerIndex = info.LayerIndex;
+            SwitchState = info.SwitchState;
+            TimesCount = info.Times;
         }
 
         public int? ThreePhaseSwitchPreviousState
@@ -213,6 +278,21 @@ namespace Pal3.Game.State
         }
 #endif
 
+#if PAL3
+        // Old ARC imports hid completed chests but always retained a failure
+        // count, even zero. Explicit script visibility and new hidden, unopened
+        // records must survive. Share the same interpretation with import deduplication.
+        internal SceneObjectStateOverride ResolveLegacyRareChest() =>
+            RareChestFailures.HasValue && !RareChestCompleted.HasValue && IsActivated == false &&
+            !ScriptActivated.HasValue && !ScriptMovementRecordEligible.HasValue
+                ? this with
+                {
+                    RareChestCompleted = true,
+                    IsActivated = null
+                }
+                : this;
+#endif
+
         internal SceneObjectStateOverride Copy()
         {
             var copy = this with
@@ -251,7 +331,18 @@ namespace Pal3.Game.State
                 if (IsActivated.HasValue)
                     objectInfo.InitActive = IsActivated.Value ? (byte)1 : (byte)0;
             }
-#if PAL3A
+            // These mechanisms change Info.active independently of command 85.
+            // Restore the native value as well as the visible model on re-entry.
+#if PAL3
+            if (IsActivated.HasValue && objectInfo.Type is SceneObjectType.SpecialSwitch or SceneObjectType.WaterSurfaceRoadBlocker)
+                objectInfo.InitActive = IsActivated.Value ? (byte)1 : (byte)0;
+#elif PAL3A
+            // Native type 25 accepts saved Info only for a positive parameter.
+            // This includes the effects hidden directly by type 2 and 27.
+            if (IsActivated.HasValue && (objectInfo.Type is SceneObjectType.Trap or SceneObjectType.PiranhaFlower
+                or SceneObjectType.AutoTrigger or SceneObjectType.Climbable or SceneObjectType.LiftingPlatform ||
+                (objectInfo.Type == SceneObjectType.General && objectInfo.GetParameterValue(0) > 0f)))
+                objectInfo.InitActive = IsActivated.Value ? (byte)1 : (byte)0;
             if (NativeWaterRecord != null)
                 return NativeObjectInfo.Copy(NativeWaterRecord.Info);
             if (NativeChestRecord != null)
@@ -365,6 +456,8 @@ namespace Pal3.Game.State
 #if PAL3A
         internal NativeThreePhaseProcessState NativeThreePhase { get; } = new();
 
+        internal NativeEarthOrbState EarthOrb { get; } = new();
+
         internal NativeSceneCounterState NativeWater53 { get; } = new();
 
 #endif
@@ -409,11 +502,51 @@ namespace Pal3.Game.State
         }
 
 #if PAL3
+        internal static readonly (string City, string Room, int Id) DivineTreeMaster = ("m16", "4", 22);
+
+        internal bool? NativeDivineTreeFlowersOpen
+        {
+            get; set;
+        }
+
+        internal bool DivineTreeFlowersOpen => NativeDivineTreeFlowersOpen ??
+            (!_sceneObjectStateOverrides.TryGetValue(DivineTreeMaster, out var master) || master.SwitchState != 1);
+
         internal void RemoveSceneObjectStateOverride(ScnSceneInfo scene, int objectId)
         {
             _sceneObjectStateOverrides.Remove((scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId));
         }
 #endif
+
+        internal void ResetTransientTriggerUses(ScnFile file)
+        {
+            // Old remake saves wrote a spent use even when IfNeedSave omitted
+            // the trigger. Only repair an ordinary arrival with known history,
+            // never a live checkpoint, a moved object or an actual archive row.
+            var scene = file.SceneInfo;
+            foreach (var info in file.ObjectInfos)
+            {
+                if (info.Type != SceneObjectType.AutoTrigger || info.Times != 1)
+                    continue;
+                var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), (int)info.Id);
+                if (!_sceneObjectStateOverrides.TryGetValue(key, out var saved) || saved.TimesCount != 0 ||
+                    saved.ScriptMoved.HasValue || saved.ScriptMovementRecordEligible == true)
+                    continue;
+#if PAL3
+                // Before ScriptActivated was serialized, IsActivated was the
+                // only evidence of command 85. It qualifies a PAL3 trigger.
+                if (saved.IsActivated.HasValue || saved.ScriptActivated > 0)
+                    continue;
+#endif
+                if (NativeArchiveQueryEligibility.IsEligible(info, scene) ||
+                    NativeArchiveQueries.Lookup(scene.CityName, scene.SceneName, info.Id).Status != NativeArchiveQueryStatus.Absent)
+                    continue;
+
+                saved.TimesCount = null;
+                if (saved == new SceneObjectStateOverride())
+                    _sceneObjectStateOverrides.Remove(key);
+            }
+        }
 
         internal void RestoreOverrides(IEnumerable<SavedSceneObject> items)
         {
@@ -421,7 +554,11 @@ namespace Pal3.Game.State
             foreach (SavedSceneObject item in items)
             {
                 var key = (item.City.ToLowerInvariant(), item.Scene.ToLowerInvariant(), item.Id);
-                _sceneObjectStateOverrides.Add(key, item.State.Copy());
+                var state = item.State.Copy();
+#if PAL3
+                state = state.ResolveLegacyRareChest();
+#endif
+                _sceneObjectStateOverrides.Add(key, state);
             }
         }
 
@@ -627,6 +764,38 @@ namespace Pal3.Game.State
             saved.ScriptMovementRecordEligible = true;
         }
 
+        internal void ApplyEarthOrbReset(ScnSceneInfo info, ScnObjectInfo[] objects)
+        {
+            if (!EarthOrb.Consume(info))
+                return;
+
+            foreach (ScnObjectInfo obj in objects)
+            {
+                if (obj.Type is not (SceneObjectType.MovableCarrier or SceneObjectType.RotatingWall))
+                    continue;
+
+                var key = (info.CityName.ToLowerInvariant(), info.SceneName.ToLowerInvariant(), (int)obj.Id);
+                InitKeyIfNotExists(key);
+                var state = _sceneObjectStateOverrides[key];
+                if (obj.Type == SceneObjectType.MovableCarrier)
+                {
+                    // Earth Orb runs after OnLoad and resets both the logical
+                    // stop and position. Path[0] can differ from SCN Info.pos.
+                    state.NativeCarrierAtEnd = null;
+                    if (obj.Path.GameBoxWaypoints is { Length: > 0 } path)
+                        state.GameBoxPosition = path[0];
+                }
+                else
+                {
+                    // Reset all three original angles without clearing the
+                    // wall's interaction count, activation or switch state.
+                    state.GameBoxXRotation = obj.GameBoxXRotation;
+                    state.GameBoxYRotation = obj.GameBoxYRotation;
+                    state.GameBoxZRotation = obj.GameBoxZRotation;
+                }
+            }
+        }
+
         internal void SetNativeThreePhaseState(ScnSceneInfo scene, int objectId,
             NativeThreePhaseObjectRecord record, byte subState, ScnObjectInfo info)
         {
@@ -672,6 +841,15 @@ namespace Pal3.Game.State
             saved.ThreePhaseSwitchCurrentState = null;
         }
 
+        internal void RecordInteraction(ScnSceneInfo scene, int objectId)
+        {
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            InitKeyIfNotExists(key);
+            var saved = _sceneObjectStateOverrides[key];
+            saved.InteractionCount = unchecked(saved.InteractionCount + 1);
+            saved.InteractionState = 0;
+        }
+
         public void Execute(SceneSaveGlobalObjectAnimationCompletedCommand command)
         {
             var key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
@@ -701,17 +879,7 @@ namespace Pal3.Game.State
             var saved = _sceneObjectStateOverrides[key];
             saved.NativeChestRecord = record.Copy();
             saved.ChestState = record.SubState;
-            saved.ScriptMovementRecordEligible = true;
-            saved.IsActivated = record.Info.InitActive != 0;
-            saved.GameBoxPosition = record.Info.GameBoxPosition;
-            saved.GameBoxXRotation = record.Info.GameBoxXRotation;
-            saved.GameBoxYRotation = record.Info.GameBoxYRotation;
-            saved.GameBoxZRotation = record.Info.GameBoxZRotation;
-            saved.ScriptActivated = record.Info.ScriptActivated;
-            saved.ScriptMoved = record.Info.ScriptMoved;
-            saved.LayerIndex = record.Info.LayerIndex;
-            saved.SwitchState = record.Info.SwitchState;
-            saved.TimesCount = record.Info.Times;
+            saved.ApplyNativeInfo(record.Info);
             saved.ScriptMovementSpecialState = null;
         }
 
@@ -722,6 +890,44 @@ namespace Pal3.Game.State
             _sceneObjectStateOverrides[key].ChestState = state;
         }
 #endif
+
+        internal void MarkRewardCollected(ScnSceneInfo scene, int objectId)
+        {
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            InitKeyIfNotExists(key);
+            var saved = _sceneObjectStateOverrides[key];
+            saved.RewardCollected = true;
+            saved.IsActivated = false;
+        }
+
+#if PAL3A
+        internal void ForgetScriptActivation(ScnSceneInfo scene, int objectId)
+        {
+            // Older builds wrote 85 even for transient objects, sometimes
+            // without ScriptActivated. A new 85 supersedes that visibility
+            // (q02/ht 1301 -> 1302), but must leave unrelated progress alone.
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            if (!_sceneObjectStateOverrides.TryGetValue(key, out var saved))
+                return;
+            saved.IsActivated = null;
+            saved.ScriptActivated = null;
+            if (saved == new SceneObjectStateOverride())
+                _sceneObjectStateOverrides.Remove(key);
+        }
+#endif
+
+        internal void SaveScriptActivation(ScnSceneInfo scene, ScnObjectInfo info)
+        {
+            Execute(new SceneSaveGlobalObjectActivationStateCommand(
+                scene.CityName, scene.SceneName, info.Id, info.InitActive != 0));
+            var saved = _sceneObjectStateOverrides[(scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), info.Id)];
+#if PAL3A
+            // Complete object records publish their own Info as a unit.
+            if (saved.NativeChestRecord != null || saved.NativeWaterRecord != null)
+                return;
+#endif
+            saved.ScriptActivated = info.ScriptActivated;
+        }
 
         public void Execute(SceneSaveGlobalObjectActivationStateCommand command)
         {
@@ -741,7 +947,10 @@ namespace Pal3.Game.State
             (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].SwitchState = command.SwitchState;
-#if PAL3A
+#if PAL3
+            if (key == DivineTreeMaster)
+                NativeDivineTreeFlowersOpen = null;
+#elif PAL3A
             UpdateNativeWaterInfo(_sceneObjectStateOverrides[key]);
 #endif
         }
@@ -770,6 +979,9 @@ namespace Pal3.Game.State
         {
             (string, string, int ObjectId) key = (command.CityName.ToLowerInvariant(), command.SceneName.ToLowerInvariant(), command.ObjectId);
             InitKeyIfNotExists(key);
+            // A mechanical arrival replaces the imported stop. Script motion
+            // goes through SetScriptObjectMovement and keeps the logical stop.
+            _sceneObjectStateOverrides[key].NativeCarrierAtEnd = null;
             _sceneObjectStateOverrides[key].GameBoxPosition =
                 new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition, command.GameBoxZPosition);
 #if PAL3A
@@ -778,11 +990,14 @@ namespace Pal3.Game.State
         }
 
         internal void SetScriptObjectMovement(ScnSceneInfo scene, int objectId, uint scriptMoved,
-            GameBoxVector3? position = null, bool? recordEligible = null)
+            GameBoxVector3? position = null, bool? recordEligible = null, bool? carrierAtEnd = null)
         {
             var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].ScriptMoved = scriptMoved;
+            // Subsequent frame samples supply only a position, never a new stop.
+            if (carrierAtEnd.HasValue)
+                _sceneObjectStateOverrides[key].NativeCarrierAtEnd = carrierAtEnd;
             if (recordEligible.HasValue && _sceneObjectStateOverrides[key].ScriptMovementRecordEligible != true)
                 _sceneObjectStateOverrides[key].ScriptMovementRecordEligible = recordEligible;
             if (position.HasValue)
@@ -822,6 +1037,13 @@ namespace Pal3.Game.State
             _sceneObjectStateOverrides[key].RareChestFailures = failures;
         }
 
+        internal void CompleteRareChest(ScnSceneInfo scene, int objectId, int failures)
+        {
+            SetRareChestFailures(scene, objectId, failures);
+            var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
+            _sceneObjectStateOverrides[key].RareChestCompleted = true;
+        }
+
         internal void MarkStoryAnimationStarted(ScnSceneInfo scene, int objectId)
         {
             var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), objectId);
@@ -852,6 +1074,7 @@ namespace Pal3.Game.State
             _mainActorScales.Clear();
             NativeType17Semantics = true;
 #if PAL3
+            NativeDivineTreeFlowersOpen = null;
             Compatibility = LegacySaveCompatibility.None;
 #elif PAL3A
             // Reset starts a new story, not a new native process. A missing
@@ -859,6 +1082,7 @@ namespace Pal3.Game.State
             Compatibility = NativeWater53.Value.HasValue ? LegacySaveCompatibility.None :
                 Compatibility & LegacySaveCompatibility.WaterCheckpoint;
             NativeThreePhase.ResetStoryPolicy();
+            EarthOrb.Restore(null);
 #endif
             NativeArchiveQueries.Reset();
         }

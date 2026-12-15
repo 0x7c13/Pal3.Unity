@@ -22,7 +22,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Extensions;
 
     using Color = Core.Primitives.Color;
-    using Vector3 = UnityEngine.Vector3;
 
     [ScnSceneObject(SceneObjectType.FallableObstacle)]
     public sealed class FallableObstacleObject : SceneObject
@@ -31,6 +30,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private SceneObjectMeshCollider _meshCollider;
         private TilemapTriggerController _triggerController;
+        private IGameEntity _fallOwner;
+
+        private bool CanFall => IsActivated && ObjectInfo.Times != 0 && _fallOwner == null;
 
         public FallableObstacleObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -40,7 +42,8 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -56,8 +59,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
         {
-            if (!IsInteractableBasedOnTimesCount()) return;
-            RequestForInteraction();
+            if (CanFall)
+                RequestForInteraction();
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
@@ -66,34 +69,80 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+            if (!CanFall)
+                yield break;
 
-            PlaySfx("wg009");
+            // M18/2 rocks 35 and 36 point at one another. Native LinkObject
+            // starts both drops and the pending state stops the return link.
+            // Do not recurse through generic link traversal for this pair.
+            var linked = ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) as FallableObstacleObject;
+            if (ReferenceEquals(linked, this) || linked?.CanFall != true)
+                linked = null;
 
-            IGameEntity obstacleEntity = GetGameEntity();
-
-            Vector3 currentPosition = obstacleEntity.Transform.Position;
-
-            var finalYPosition = ctx.PlayerActorGameEntity.Transform.Position.y;
-            if (ctx.CurrentScene.GetTilemap().TryGetTile(currentPosition,
-                    ObjectInfo.LayerIndex,
-                    out NavTile tile))
+            var owner = _fallOwner = GetGameEntity();
+            var other = linked?.GetGameEntity();
+            if (linked != null)
+                linked._fallOwner = other;
+            try
             {
-                finalYPosition = tile.GameBoxYPosition.ToUnityYPosition();
+                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+                PlaySfx("wg009");
+                using var firstMotion = new PendingMotion(this);
+                using var secondMotion = linked == null ? null : new PendingMotion(linked);
+                var fall = Fall(ctx);
+                var second = linked?.Fall(ctx);
+                // MoveAsync advances one frame per step. Commit both positions
+                // together so cancellation cannot leave a saved half-pair.
+                using var firstSteps = fall as System.IDisposable;
+                using var secondSteps = second as System.IDisposable;
+                while (true)
+                {
+                    // A script can hide either rock without unloading M18.
+                    // Stop before advancing either transform on that frame.
+                    if (!firstMotion.IsCurrent || secondMotion?.IsCurrent == false)
+                        yield break;
+                    if (!(fall.MoveNext() | (second?.MoveNext() == true)))
+                        break;
+                    yield return null;
+                }
+                firstMotion.Commit();
+                secondMotion?.Commit();
+                CommitFall(ctx);
+                linked?.CommitFall(ctx);
+            }
+            finally
+            {
+                if (ReferenceEquals(owner, _fallOwner))
+                    _fallOwner = null;
+                if (linked != null && ReferenceEquals(other, linked._fallOwner))
+                    linked._fallOwner = null;
             }
 
-            yield return obstacleEntity.Transform.MoveAsync(
-                new Vector3(currentPosition.x, finalYPosition, currentPosition.z),
-                FALLING_DURATION);
-
-            SaveCurrentPosition();
-            ctx.CurrentScene.GetTilemap().SetPlayerBarrier(this, true);
-
+            // Both members of the pair use the same scene script (500).
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+        }
+
+        private IEnumerator Fall(InteractionContext ctx)
+        {
+            var transform = GetGameEntity().Transform;
+            var position = transform.Position;
+            position.y = ctx.CurrentScene.GetTilemap().TryGetTile(position, ObjectInfo.LayerIndex, out NavTile tile)
+                ? tile.GameBoxYPosition.ToUnityYPosition()
+                : ctx.PlayerActorGameEntity.Transform.Position.y;
+            return transform.MoveAsync(position, FALLING_DURATION);
+        }
+
+        private void CommitFall(InteractionContext ctx)
+        {
+            // Match the importer's representation of native SubObj.state 2.
+            IsInteractableBasedOnTimesCount();
+            SaveCurrentPosition(updateAnchor: true);
+            ctx.CurrentScene.GetTilemap().SetPlayerBarrier(this, true);
         }
 
         public override void Deactivate()
         {
+            _fallOwner = null;
             if (_meshCollider != null)
             {
                 _meshCollider.Destroy();

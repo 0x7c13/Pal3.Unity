@@ -230,6 +230,11 @@ namespace Pal3.Game.Tests
             Assert.That(move.bindings.Any(binding => binding.effectivePath == "<Gamepad>/leftStick/up"), Is.True);
             yield return Activate(ButtonFor("系统"), "mouse");
             yield return Activate(ButtonFor("存档 01–09"), "pad");
+#if PAL3
+            Assert.That(NativeLabel("Save group count"), Does.Contain("99 个手动存档位"));
+#elif PAL3A
+            Assert.That(NativeLabel("Save group count"), Does.Contain("98 个手动存档位").And.Contain("98 号为通关档"));
+#endif
             Capture(View(), "Save-groups");
             yield return Activate(ButtonFor("90–99"), "touch");
             Button[] scrollArrows = View().Content.GetComponentsInChildren<Button>()
@@ -300,7 +305,7 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
             var battle = Get<BattleManager>().Progress;
             var recorded = battle.Capture();
-            recorded.DefeatedMonsters.UnionWith(Get<GameResourceProvider>().GetCombatActorInfos().Values
+            recorded.RecordMonsters(Get<GameResourceProvider>().GetCombatActorInfos().Values
                 .Where(actor => actor.Type != 0).Take(20).Select(actor => (int)actor.Id));
             battle.Restore(recorded, recalculateAttributes: false);
             menu.ShowMenu();

@@ -600,7 +600,7 @@ namespace Pal3.Game.Dev
         {
             // Original PAL3 MainEquipUI::FillEquipList (mainequipui.cpp:1716-1959) builds the full
             // TypeArrayBuild list for the active slot category and greys out items where user[Role] is false.
-            var list = _inventory.GetAllItems()
+            var list = _inventory.GetItemsInBagOrder()
                 .Where(pair => pair.Value > 0 &&
                     _inventory.TryGetItemInfo(pair.Key, out GameItemInfo item) &&
                     MatchesNativeEquipmentSlot(slot, item))

@@ -207,6 +207,23 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void VisitedRoomKeepsSavedMaskAndOnlyBuildsMissingOrResizedLayers()
+        {
+            var state = new MinimapExplorationState();
+            state.Enter("m03/1");
+            state.VisitedScenes.Add(state.CurrentScene);
+            var saved = state.GetLayer(0, 9, 7, false);
+            saved.Reveal(2, 3, 0);
+            byte[] expected = (byte[])saved.Bits.Clone();
+
+            var restored = state.Copy();
+            Assert.That(restored.GetLayer(0, 9, 7, true).Bits, Is.EqualTo(expected));
+            Assert.That(restored.GetLayer(1, 9, 7, true).IsRevealed(8, 6), Is.True);
+            Assert.That(restored.GetLayer(0, 10, 8, true).IsRevealed(9, 7), Is.True);
+            Assert.That(restored.Layers.Count, Is.EqualTo(2));
+        }
+
+        [Test]
         public void SlotRoundTripKeepsExplorationAndRejectsMalformedMasks()
         {
             string root = Path.Combine(Path.GetTempPath(), "pal3-minimap-" + Guid.NewGuid().ToString("N"));
@@ -232,6 +249,45 @@ namespace Pal3.Game.Tests
                     Directory.Delete(root, true);
             }
         }
+
+#if PAL3A
+        [TestCase(0x3F0)]
+        [TestCase(0x3FE)]
+        public void OriginalMasksMustAccountForEveryByteBeforeTheNpcTable(int size)
+        {
+            const int past = 0x200;
+            const int misc = past + 4;
+            int first = misc + size;
+            int second = first + 20;
+            int end = second + 20;
+            var bytes = new byte[end + 8];
+            var nav = new NavFile(Enumerable.Range(0, 2).Select(_ => new NavLayer { Width = 4, Height = 3 }).ToArray(),
+                Array.Empty<NavMeshData>());
+            foreach (int start in new[] { first, second })
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(start), 4);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(start + 4), 3);
+            }
+
+            int Read(int lower, int upper, int boundary)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0xB8), lower);
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0xBC), upper);
+                return OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, boundary, "m09", "1", out _).Layers.Count;
+            }
+
+            Assert.That(Read(0, 0, first), Is.Zero);
+            Assert.That(Read(first, 0, second), Is.EqualTo(1));
+            Assert.That(Read(0, first, second), Is.EqualTo(1));
+            Assert.That(Read(first, second, end), Is.EqualTo(2));
+            Assert.Throws<InvalidDataException>(() => Read(0, 0, second));
+            Assert.Throws<InvalidDataException>(() => Read(0, second, end));
+            Assert.Throws<InvalidDataException>(() => Read(first, 0, end));
+            Assert.Throws<InvalidDataException>(() => Read(first, first, end));
+            Assert.Throws<InvalidDataException>(() => Read(first, second, end - 1));
+            Assert.Throws<InvalidDataException>(() => Read(first, second, end + 1));
+        }
+#endif
 
         [Test]
         public void OriginalArchiveImportsBothLayerMasksAndPastRoomsAndChecksDimensions()
@@ -261,7 +317,7 @@ namespace Pal3.Game.Tests
                 bytes[offset + 8 + i * 5] = 1;
             }
             var nav = new NavFile(Enumerable.Range(0, 2).Select(_ => new NavLayer { Width = 4, Height = 3 }).ToArray(), Array.Empty<NavMeshData>());
-            var imported = OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1");
+            var imported = OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1", out _);
             Assert.That(imported.VisitedScenes, Does.Contain("q01/q01"));
             Assert.That(imported.Layers[0].IsRevealed(0, 0), Is.True);
             Assert.That(imported.Layers[0].IsRevealed(1, 1), Is.False);
@@ -271,12 +327,12 @@ namespace Pal3.Game.Tests
             foreach (int prefixOffset in new[] { 0x284, 0x2E8, 0x368, 0x3FD })
             {
                 BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24), misc + prefixOffset);
-                Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1"));
+                Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1", out _));
             }
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(header + 24), firstMap);
 #endif
             bytes[secondMap] = 5;
-            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1"));
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadMinimap(bytes, nav, past, misc, npcs, "m09", "1", out _));
         }
     }
 }

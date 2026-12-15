@@ -28,6 +28,7 @@ namespace Pal3.Game.State
         private readonly HashSet<string> _pendingMovies = new(StringComparer.Ordinal);
 #if PAL3
         private readonly HashSet<TitleMiniGame> _pendingMiniGames = new();
+        private int? _storyMiniGames;
 #elif PAL3A
         private int? _pendingGhostLevel;
 #endif
@@ -257,11 +258,24 @@ namespace Pal3.Game.State
         internal int MiniGameUnlockMask => Enumerable.Range(1, 3).Aggregate(0,
             (mask, id) => IsMiniGameUnlocked((TitleMiniGame)id) ? mask | (1 << (id - 1)) : mask);
 
+        // A new story starts with the title unlocks. An existing slot owns its
+        // three flags even if other slots have unlocked more games on this device.
+        internal int StoryMiniGameUnlockMask => _storyMiniGames ?? MiniGameUnlockMask;
+
+        internal void RestoreStoryMiniGames(int? mask)
+        {
+            if (mask is < 0 or > 7)
+                throw new ArgumentOutOfRangeException(nameof(mask));
+            _storyMiniGames = mask;
+        }
+
         internal void UnlockMiniGame(TitleMiniGame game)
         {
             if (game is < TitleMiniGame.Wolf or > TitleMiniGame.Ski)
                 throw new ArgumentOutOfRangeException(nameof(game));
 
+            // Playing a game in this story counts even if the title already offers it.
+            _storyMiniGames = StoryMiniGameUnlockMask | (1 << ((int)game - 1));
             bool added = !IsMiniGamePersisted(game) && _pendingMiniGames.Add(game);
             if (!added && !HasPendingWrites)
                 return;
@@ -274,6 +288,8 @@ namespace Pal3.Game.State
             if (mask is < 0 or > 7)
                 throw new ArgumentOutOfRangeException(nameof(mask));
 
+            // A folder import can add title unlocks without loading a different slot.
+            _storyMiniGames ??= MiniGameUnlockMask;
             List<TitleMiniGame> added = null;
             for (int id = 1; id <= 3; id++)
             {

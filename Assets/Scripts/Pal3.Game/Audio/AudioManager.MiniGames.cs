@@ -45,15 +45,16 @@ namespace Pal3.Game.Audio
             const string cue = "P52";
 #endif
             return _resourceProvider.FileExists(FileConstants.GetMusicFileVirtualPath(cue))
-                ? BeginTemporaryMusic(cue, _currentMusicLoopCount)
+                ? BeginTemporaryMusic(cue)
                 : null;
         }
 
-        internal IDisposable BeginMiniGameMusic(string name) => BeginTemporaryMusic(name, -1);
+        internal IDisposable BeginMiniGameMusic(string name) => BeginTemporaryMusic(name);
 
-        private IDisposable BeginTemporaryMusic(string name, int restoreLoops)
+        private IDisposable BeginTemporaryMusic(string name)
         {
             string previousScript = _currentScriptMusic;
+            int restoreLoops = ScriptMusicLoop;
             CancellationToken token = BeginMusicPlayback(name);
             CancellationTokenSource owner = _musicCts;
             if (!string.IsNullOrEmpty(name) && name != AudioConstants.StopMusicName)

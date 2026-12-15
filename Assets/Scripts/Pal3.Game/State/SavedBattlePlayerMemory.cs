@@ -7,6 +7,7 @@ namespace Pal3.Game.State
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using Newtonsoft.Json;
     using UnityEngine.Scripting;
     using Model = global::Pal3.Battle;
     using Hud = global::Pal3.Battle.Presentation;
@@ -17,6 +18,8 @@ namespace Pal3.Game.State
         public int ActorIdentity;
         public Model.BattleRepeatCommand Repeat;
         public int? MagicPage;
+        // The native item page has no matching selector in the remake HUD.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int NativeItemPage;
         // Remake extension: stable ability IDs, not native list row positions.
         public List<SavedBattleAbilityMemory> AbilityRows = new();
 
@@ -31,6 +34,7 @@ namespace Pal3.Game.State
             ActorIdentity = ActorIdentity,
             Repeat = Repeat?.Copy(),
             MagicPage = MagicPage,
+            NativeItemPage = NativeItemPage,
             AbilityRows = AbilityRows?.Select(row => row?.Copy()).ToList(),
         };
     }
@@ -66,7 +70,7 @@ namespace Pal3.Game.State
         }
 
         internal static List<SavedBattlePlayerMemory> Capture(IReadOnlyDictionary<int, Model.BattleRepeatCommand> commands,
-            Hud.BattleHudMenuMemory menu)
+            Hud.BattleHudMenuMemory menu, IReadOnlyList<SavedBattlePlayerMemory> previous)
         {
             var players = new Dictionary<int, SavedBattlePlayerMemory>();
             SavedBattlePlayerMemory Player(int identity)
@@ -75,6 +79,9 @@ namespace Pal3.Game.State
                     players.Add(identity, player = new SavedBattlePlayerMemory { ActorIdentity = identity });
                 return player;
             }
+            foreach (var player in previous)
+                if (player.NativeItemPage != 0)
+                    Player(player.ActorIdentity).NativeItemPage = player.NativeItemPage;
             foreach (var entry in commands)
                 Player(entry.Key).Repeat = entry.Value.Copy();
             // Use the presenter's existing persistence policy before converting

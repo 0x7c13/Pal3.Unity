@@ -33,7 +33,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
             if (ObjectInfo.IsNonBlocking == 0)
             {
@@ -58,28 +59,45 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance)
         {
-            return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+            return IsActivated && ObjectInfo.Times != 0 && distance < MAX_INTERACTION_DISTANCE;
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            // Both investigation types require direct inspection (touch 1).
+            // Type 16 only checks Times. Consuming it breaks repeat inspections
+            // after script 85 shows Q01/Q01 #30 again in PAL3A.
+            if (!IsActivated || !ctx.StartedByPlayer || ctx.InitObjectId != ObjectInfo.Id || ObjectInfo.Times == 0)
+                yield break;
 
-            if (ctx.StartedByPlayer && ctx.InitObjectId == ObjectInfo.Id)
+            bool virtualBox = ObjectInfo.Type == SceneObjectType.VirtualInvestigationTrigger;
+            if (virtualBox && !IsInteractableBasedOnTimesCount())
+                yield break;
+
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+
+#if PAL3A
+            if (virtualBox && ObjectInfo.GetParameterValue(0) > 0f)
             {
-                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+                // Type 20 flips Info.switch on arrival. Imported counters and
+                // switch values are independent, even in the same puzzle.
+                RecordInteraction();
+                FlipAndSaveSwitchState();
             }
 
-            #if PAL3A
+            // Keep the existing check animation independent of save semantics.
             if (ObjectInfo.Parameters[0] == 1)
             {
+                var entity = GetGameEntity();
                 Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
-                        ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
+                    ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
                 yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
+                if (!ReferenceEquals(entity, GetGameEntity()))
+                    yield break;
             }
-            #endif
+#endif
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
         }

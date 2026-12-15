@@ -47,31 +47,40 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         internal static int RemainingHp(int current, int maximum, int percent) =>
             Math.Max(1, (int)Math.Truncate(current - (double)maximum * (percent * .01f)));
 
-        internal static IEnumerator AttemptAsync(SceneObject owner, InteractionContext ctx, Action<bool> finished)
+        internal static IEnumerator AttemptAsync(SceneObject owner, InteractionContext ctx, Action accepted,
+            Action<(int Actor, int Percent)?> finished,
+            Func<bool> canRoll = null)
         {
             int actor = ctx.PlayerActorGameEntity.GetComponent<ActorController>().GetActor().Id;
             if (actor is < 0 or > 4 || (int)owner.ObjectInfo.ElementType is < 0 or > 4)
             {
-                finished(false);
+                finished(null);
                 yield break;
             }
+            // Both PAL3A mechanisms count a valid attempt before rolling for
+            // success. Rejected requests above must leave the archive untouched.
+            var entity = owner.GetGameEntity();
+            accepted();
             var action = ctx.PlayerActorGameEntity.GetComponent<ActorActionController>();
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(actor));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(owner.ObjectInfo.Id));
             yield return action.PerformActionAsync(ActorConstants.ActionToNameMap[ActorActionType.Check]);
+            // The approach can outlive its room. Never apply its XP or HP
+            // roll to the party that has just been restored from another slot.
+            if (!owner.IsActivated || !ReferenceEquals(entity, owner.GetGameEntity()) || canRoll?.Invoke() == false)
+                yield break;
             if (owner.ObjectInfo.CanOnlyBeTriggeredOnce == 0)
             {
-                finished(true);
+                finished((actor, 0));
                 yield break;
             }
             var rates = Rates(actor, owner.ObjectInfo.ElementType);
             var progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
             if (Passes(rates.Success, UnityEngine.Random.Range(0, 1024)))
             {
-                int gained = progress.AwardMechanismExperience(actor, rates.Experience);
-                if (gained > 0)
-                    Pal3.Instance.Execute(new UIDisplayNoteCommand($"{progress.GetName(actor)}获得 {gained} 经验。"));
-                finished(true);
+                // A successful roll may precede a cancellable animation.
+                // Award XP only when the caller spends the matching use.
+                finished((actor, rates.Experience));
             }
             else
             {
@@ -79,17 +88,33 @@ namespace Pal3.Game.Scene.SceneObjects.Common
                 int remaining = RemainingHp(hp, progress.GetMaximumAttributes(actor)[0], rates.Failure);
                 progress.Execute(new ActorSetAttributeValueCommand(actor, 0, remaining));
                 yield return action.PerformActionAsync(ActorConstants.ActionToNameMap[ActorActionType.BeAttack]);
+                if (!owner.IsActivated || !ReferenceEquals(entity, owner.GetGameEntity()))
+                    yield break;
                 Pal3.Instance.Execute(new UIDisplayNoteCommand($"机关未能开启，{progress.GetName(actor)}损失 {Math.Max(0, hp - remaining)} 精。可以再次尝试。"));
-                finished(false);
+                finished(null);
             }
         }
 
-        internal static void CommitSpecialUse(SceneObject owner)
+        internal static void HideSpentEffect(GameScene scene, SceneObject owner)
+        {
+            // M05/1 lights and M06/2 switches hide a type 25 effect as part
+            // of the use. Command 85 would also set the unrelated script flag.
+            var info = owner.ObjectInfo;
+            if (info.Times == 0 && info.EffectModelType != 0 &&
+                scene.GetSceneObject((int)info.EffectModelType) is { } effect)
+                scene.SetNativeMechanismActivation(effect, false);
+        }
+
+        internal static void CommitSpecialUse(SceneObject owner, (int Actor, int Percent) reward)
         {
             var updatedInfo = owner.ObjectInfo;
             updatedInfo.Times = 0;
             owner.ObjectInfo = updatedInfo;
             Pal3.Instance.Execute(new SceneSaveGlobalObjectTimesCountCommand(owner.SceneInfo.CityName, owner.SceneInfo.SceneName, owner.ObjectInfo.Id, 0));
+            var progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
+            int gained = progress.AwardMechanismExperience(reward.Actor, reward.Percent);
+            if (gained > 0)
+                Pal3.Instance.Execute(new UIDisplayNoteCommand($"{progress.GetName(reward.Actor)}获得 {gained} 经验。"));
         }
     }
 }

@@ -34,8 +34,15 @@ namespace Pal3.Game.State
 
     public sealed partial class SaveManager
     {
+        private const int PetActorId = 5;
+
         private readonly Guid _loadLocker = Guid.NewGuid();
         private readonly PlayTimeTracker _playTime = new();
+        private float[] _savedAudioLevels;
+#if PAL3A
+        private byte[] _nativeStarData;
+        private int? _nativeProtectionTarget;
+#endif
         private int _loadGeneration;
         private bool _isRestoring;
         // A legacy world keeps its checkpoint semantics when saved again;
@@ -643,8 +650,7 @@ namespace Pal3.Game.State
             }
         }
 
-        internal bool HasFreeManualSlot() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
-            .Any(slot => IsManualSaveSlot(slot) && !SaveSlotExists(slot));
+        internal int FirstFreeManualSlot() => _slots.FreeManualSlots().FirstOrDefault();
 
         internal static bool IsManualSaveSlot(int slot)
         {
@@ -659,15 +665,16 @@ namespace Pal3.Game.State
 
         internal int OriginalImportGeneration => _loadGeneration;
 
-        internal bool TryImportOriginalDocumentBytes(byte[] data, byte[] screenshot, int generation, Action onValidated) =>
-            generation == _loadGeneration && TryRestoreOriginalSave(() => data, onValidated,
+        internal bool TryImportOriginalDocumentBytes(byte[] data, byte[] screenshot, int generation, Action onValidated,
+            string archiveName = null) =>
+            generation == _loadGeneration && TryRestoreOriginalSave(archiveName, () => data, onValidated,
                 () => SaveScreenshot.IsValid(screenshot) ? screenshot : null);
 
         internal bool TryImportOriginalSave(string path, Action onValidated, string screenshotPath = null) =>
-            TryRestoreOriginalSave(() => SaveSlotStore.ReadBounded(path), onValidated,
+            TryRestoreOriginalSave(Path.GetFileName(path), () => SaveSlotStore.ReadBounded(path), onValidated,
                 () => screenshotPath == null ? SaveScreenshot.ReadOriginalSidecar(path) : SaveScreenshot.ReadFile(screenshotPath));
 
-        private bool TryRestoreOriginalSave(Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot = null)
+        private bool TryRestoreOriginalSave(string archiveName, Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot)
         {
             if (_isRestoring || !CanLoadFromCurrentLocation)
                 return false;
@@ -677,11 +684,14 @@ namespace Pal3.Game.State
             {
                 byte[] data = read();
 #if PAL3A
-                if (_slots.ReadImportedCompletion(data) is { } completion)
+                // The native completion ARC can also decode as a playable scene.
+                // Use the same slot name as folder import before attempting a full restore.
+                var completion = IsOriginalCompletionArchive(archiveName, data)
+                    ? ParseOriginalCompletion(data) : _slots.ReadImportedCompletion(data);
+                if (completion != null)
                 {
                     var result = _slots.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), ValidateSnapshot, new[] { completion });
-                    if (result.ImportedCompletion)
-                        ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+                    PublishCompletionImport(result);
                     Pal3.Instance.Execute(new UIDisplayNoteCommand(result.Message));
                     return true;
                 }
@@ -699,10 +709,14 @@ namespace Pal3.Game.State
 
             if (_slots.ContainsOriginal(snapshot, ValidateSnapshot))
             {
+#if PAL3
+                // Retry the title unlocks without loading or rewriting the matching slot.
+                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+#endif
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("此存档已导入，已跳过重复存档。"));
                 return true;
             }
-            if (!HasFreeManualSlot())
+            if (FirstFreeManualSlot() == 0)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("存档槽不足：需要 1 个空闲槽位，当前只有 0 个。"));
                 return true;
@@ -713,13 +727,23 @@ namespace Pal3.Game.State
 
         private GameSaveSnapshot ReadImportSnapshot(byte[] data)
         {
-            if (data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0)
+            if (OriginalSaveImporter.HasArchiveSignature(data))
                 return OriginalSaveImporter.Read(data, _resources, _playerProgress);
             GameSaveSnapshot snapshot = SaveSlotStore.ReadImportedSnapshot(data, ValidateSnapshot);
             if (snapshot == null)
                 throw new InvalidDataException("存档损坏、作品不匹配或版本不兼容。");
-            // An imported ARC's provenance does not identify a later remake save's progress.
+            return DetachOriginalArchive(snapshot);
+        }
+
+        private GameSaveSnapshot DetachOriginalArchive(GameSaveSnapshot snapshot)
+        {
+            // An edited or shared copy must not be mistaken for its source ARC.
+            // Resolve old task row indices while the import revision is still available.
+#if PAL3A
+            snapshot = _taskManager.ResolveOriginalTasks(snapshot);
+#endif
             snapshot.OriginalArchiveSha256 = null;
+            snapshot.OriginalImportRevision = 0;
             return snapshot;
         }
 
@@ -728,11 +752,8 @@ namespace Pal3.Game.State
 #if PAL3
             ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
 #endif
-            for (int slot = 1; slot <= SaveSlotStore.ManualSlotCount; slot++)
+            foreach (int slot in _slots.FreeManualSlots())
             {
-                if (!IsManualSaveSlot(slot) || SaveSlotExists(slot))
-                    continue;
-
                 try
                 {
                     if (_slots.Write(slot, snapshot, ValidateSnapshot, replaceExisting: false))
@@ -770,13 +791,14 @@ namespace Pal3.Game.State
                 Player = _playerActorManager.GetPlayerActorId(),
                 Formation = _teamManager.GetActorsInTeam().ToDictionary(
                     id => (int)id, id => (int)_teamManager.GetFormationPosition(id)),
+                InactiveFormation = _teamManager.CaptureInactiveFormation(),
                 Progress = _playerProgress.CaptureProgress(),
                 Money = _inventoryManager.GetTotalMoney(),
                 PlayTimeSeconds = _playTime.TotalSeconds,
                 Battle = ServiceLocator.Instance.Get<BattleManager>().Progress.Capture(),
                 Special = ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Capture(),
                 Minimap = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Capture(),
-                Items = _inventoryManager.GetAllItems().ToDictionary(item => item.Key, item => item.Value),
+                Items = _inventoryManager.GetItemsInBagOrder().ToDictionary(item => item.Key, item => item.Value),
                 Favor = new Dictionary<int, int>(_favorManager.GetAllActorFavorInfo()),
                 Variables = _userVariableStore
                     .Where(entry => (entry.Key & ScriptConstants.GlobalVariableFlag) != 0)
@@ -791,14 +813,26 @@ namespace Pal3.Game.State
                         State = entry.Value.Copy(),
                     }).ToList(),
                 Monsters = _sceneStateManager.CaptureMonsters().ToList(),
-                ScriptMusic = _audioManager.GetCurrentScriptMusic(),
+                ScriptMusic = _audioManager.CheckpointScriptMusic,
+                ScriptMusicLoop = _audioManager.CheckpointScriptMusicLoop,
+                AudioLevels = (float[])_savedAudioLevels?.Clone() ?? _audioManager.CaptureAudioLevels(),
                 ScreenEffect = _postProcessManager.GetCurrentAppliedEffectMode(),
                 RainActive = _postProcessManager.IsRainActive,
 #if PAL3A
                 SnowActive = _postProcessManager.IsSnowActive,
+                WaterMagicActive = _sceneManager.IsWaterMagicActive,
+                Fog = scene.CaptureFog(),
+                NativeSceneData = _sceneStateManager.EarthOrb.Capture(),
+                NativeStarData = (byte[])_nativeStarData?.Clone(),
+                NativeProtectionTarget = _nativeProtectionTarget,
+                NativeTaskSeek = _taskManager.NativeTaskSeek,
+                SelectedTaskId = _taskManager.SelectedTaskId,
+                TaskOrder = _taskManager.GetTaskOrder(),
+                CompletedTaskSlots = _taskManager.GetCompletedTaskSlots(),
 #endif
 #if PAL3
-                TitleMiniGames = ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MiniGameUnlockMask,
+                NativeDivineTreeFlowersOpen = _sceneStateManager.NativeDivineTreeFlowersOpen,
+                TitleMiniGames = ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.StoryMiniGameUnlockMask,
                 Pawnshop = ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Capture(),
                 Challenge = ServiceLocator.Instance.Get<GameSystems.Special.SceneChallengeManager>().Capture(),
                 SnowActive = _postProcessManager.IsSnowActive,
@@ -826,23 +860,34 @@ namespace Pal3.Game.State
             float cameraDistance = _cameraManager.GetCheckpointDistance();
             result.Camera.Distance = cameraDistance > 0f ? cameraDistance : null;
             result.Camera.FieldOfView = _cameraManager.GetFieldOfView();
+            result.Camera.GameBoxLookAt = _cameraManager.CaptureCheckpointFocus();
 
             foreach ((int id, IGameEntity entity) in scene.GetAllActorGameEntities())
             {
                 GameActor actor = scene.GetActor(id);
                 bool active = entity.GetComponent<ActorController>().IsActive;
                 var state = new SavedSceneActor { Active = active };
-                if (actor.Info.Type == ActorType.MainActor &&
-                    ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))
+                bool mainActor = actor.Info.Type == ActorType.MainActor &&
+                    ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id);
+                if (mainActor)
                 {
                     float scale = _sceneStateManager.GetMainActorScale(id).Target;
                     if (scale != 1f || HasLegacySmallForm(result, id))
                         state.Scale = scale;
                 }
-                if (active && (id == result.Player ||
-                    actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
+                // Native SetArcInfo restores non-HOLD poses even for temporarily inactive NPCs.
+                // Actor 5 has a saved flying pose in both games, independent of visibility and follow mode.
+                bool nativePose = mainActor || id == PetActorId || (actor.Info.Type != ActorType.MainActor &&
+                    actor.Info.InitBehaviour != ActorBehaviourType.Hold);
+                if (id == result.Player || nativePose ||
+                    (active && actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
                 {
                     CapturePose(entity, state);
+                    // Unplaced actors may have a sentinel layer. Retain their position and heading.
+                    if (id != result.Player && (state.Layer < 0 || state.Layer >= scene.GetTilemap().GetLayerCount()))
+                        state.Layer = null;
+                    if (id == PetActorId && id != result.Player)
+                        state.Layer = entity.GetComponent<ActorMovementController>().ArchivedPetLayer ?? state.Layer;
                 }
                 if (actor.IsScriptIdChanged())
                     state.Script = unchecked((int)actor.GetScriptId());
@@ -861,8 +906,6 @@ namespace Pal3.Game.State
             IGameEntity huaYing = scene.GetActorGameEntity((int)PlayerActorId.HuaYing);
             result.HuaYingMode = huaYing.GetComponent<HuaYingController>().GetCurrentMode();
             result.PetFollowing = huaYing.GetComponent<HuaYingController>().IsFollowingTarget;
-            if (result.PetFollowing == false && result.Actors[(int)PlayerActorId.HuaYing].Active == true)
-                CapturePose(huaYing, result.Actors[(int)PlayerActorId.HuaYing]);
 #elif PAL3A
             result.LegacyFlowerToggled = ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled;
             result.LegacyActorMode = scene.GetActorGameEntity((int)PlayerActorId.LeiYuanGe)
@@ -870,8 +913,6 @@ namespace Pal3.Game.State
             var pet = scene.GetActorGameEntity((int)PlayerActorId.TaoZi);
             result.PetMode = pet.GetComponent<HuaYingController>().GetCurrentMode();
             result.PetFollowing = pet.GetComponent<HuaYingController>().IsFollowingTarget;
-            if (result.PetFollowing == false && result.Actors[(int)PlayerActorId.TaoZi].Active == true)
-                CapturePose(pet, result.Actors[(int)PlayerActorId.TaoZi]);
             result.GhostHunt = ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Capture();
             result.Titles = ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Capture();
             result.OpenedTasks = _taskManager.GetOpenedTaskIds();
@@ -957,12 +998,21 @@ namespace Pal3.Game.State
                 (save.Minimap != null && !save.Minimap.IsValid()) ||
                 !SaveScreenshot.IsValid(save.Screenshot) ||
 #if PAL3A
+                (save.NativeSceneData != null && save.NativeSceneData.Length != NativeEarthOrbState.FullSize &&
+                    save.NativeSceneData.Length != NativeEarthOrbState.ShortSize) ||
+                (save.NativeStarData != null && save.NativeStarData.Length != OriginalSaveImporter.StarDataSize) ||
+                (save.Fog != null && !save.Fog.IsValid()) ||
                 (save.GhostHunt != null && !save.GhostHunt.IsValid()) ||
                 (save.Titles != null && !save.Titles.IsValid()) ||
 #endif
                 save.Game != GameSaveSnapshot.CurrentGame || !IsResourceName(save.City) || !IsResourceName(save.Scene) ||
                 !Enum.IsDefined(typeof(PlayerActorId), save.Player) || save.Money < 0 ||
                 !PlayTimeTracker.IsValid(save.PlayTimeSeconds) ||
+                (save.AudioLevels != null && (save.AudioLevels.Length != 3 ||
+                    save.AudioLevels.Any(level => !(level is >= 0f and <= 1f)))) ||
+                (save.InactiveFormation != null && save.InactiveFormation.Any(entry =>
+                    entry.Value is < 0 or > 5 || save.Formation.ContainsKey(entry.Key) ||
+                    !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)entry.Key))) ||
                 !save.Actors.TryGetValue(save.Player, out SavedSceneActor leader) ||
                 leader is not { Active: true, Layer: not null, X: not null, Y: not null, Z: not null, Facing: not null } ||
                 save.Formation.Count > ActorConstants.MainActorCombatActorIdMap.Count ||
@@ -978,10 +1028,12 @@ namespace Pal3.Game.State
                     region.Value is < 0 or > 2) ||
                 save.Camera.TransformOption is < 0 or > 3 ||
                 !Finite(save.Camera.X) || !Finite(save.Camera.Y) || !Finite(save.Camera.Z) ||
+                (save.Camera.GameBoxLookAt is { } focus && (!Finite(focus.X) || !Finite(focus.Y) || !Finite(focus.Z))) ||
                 !Finite(save.Camera.Distance) || save.Camera.Distance is <= 0f ||
                 !Finite(save.Camera.FieldOfView) || save.Camera.FieldOfView is <= 0f or >= 180f ||
                 save.ScreenEffect is < -1 or > 1 ||
-                (!string.IsNullOrEmpty(save.ScriptMusic) && !IsResourceName(save.ScriptMusic)))
+                save.ScriptMusicLoop < -1 ||
+                (string.IsNullOrEmpty(save.ScriptMusic) ? save.ScriptMusicLoop != 0 : !IsResourceName(save.ScriptMusic)))
                 return false;
 
             if (save.NativeArchiveQueries != null && !save.NativeArchiveQueries.IsValid())
@@ -1007,6 +1059,10 @@ namespace Pal3.Game.State
                 save.Camera.DirectionX.HasValue != save.Camera.DirectionZ.HasValue ||
                 (save.Camera.DirectionX is { } x && save.Camera.DirectionZ is { } z &&
                     MathF.Abs(x) + MathF.Abs(z) <= 0.000001f) ||
+                (save.TaskOrder != null && !AreTaskIdsValid(save.TaskOrder)) ||
+                (save.CompletedTaskSlots != null && (!AreTaskIdsValid(save.CompletedTaskSlots) ||
+                    save.TaskOrder == null || save.CompletedTaskSlots.Except(save.TaskOrder).Any())) ||
+                (save.SelectedTaskId is { } selected && (string.IsNullOrWhiteSpace(selected) || selected.Length > 64)) ||
                 !AreTaskIdsValid(save.OpenedTasks) || !AreTaskIdsValid(save.CompletedTasks))
                 return false;
 #endif
@@ -1023,7 +1079,7 @@ namespace Pal3.Game.State
             actorIds.UnionWith(Enum.GetValues(typeof(FengYaSongActorId)).Cast<FengYaSongActorId>().Select(id => (int)id));
 #endif
             if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
-                !IsValidActor(item.Key, item.Value, navigation.Layers.Length)))
+                !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player)))
                 return false;
 
             var map = new Tilemap(navigation);
@@ -1092,6 +1148,15 @@ namespace Pal3.Game.State
         {
             if (!Finite(state.GameBoxXRotation))
                 return false;
+            if (state.RewardCollected && info.Type != SceneObjectType.Collectable
+#if PAL3
+                && info.Type != SceneObjectType.Chest
+#endif
+                )
+                return false;
+            if (state.NativeCarrierAtEnd.HasValue &&
+                (info.Type != SceneObjectType.MovableCarrier || info.GetParameterValue(0) == 1f))
+                return false;
             if (state.HasNativeType17State &&
                 (info.Type != SceneObjectType.StaticOrAnimated ||
                  state.NativeType17Record is not { } nativeType17 || !nativeType17.IsValid() ||
@@ -1123,6 +1188,8 @@ namespace Pal3.Game.State
             }
 
 #if PAL3
+            if (state.RareChestCompleted.HasValue && info.Type != SceneObjectType.RareChest)
+                return false;
             if (state.RareChestFailures is { } failures && (info.Type != SceneObjectType.RareChest || failures is < 0 or > 3))
                 return false;
             if (state.StoryAnimationStarted.HasValue &&
@@ -1155,7 +1222,8 @@ namespace Pal3.Game.State
                 !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
                 return false;
             if (state.ScriptMovementSpecialState is { } specialState &&
-                !((info.Type == SceneObjectType.LiftingPlatform && specialState <= 3) ||
+                !(info.Type == SceneObjectType.Shakeable ||
+                  (info.Type == SceneObjectType.LiftingPlatform && specialState <= 3) ||
                   (info.Type == SceneObjectType.RoadElevatorOrBlocker && nativeRoad) || nativeThreePhase))
                 return false;
             bool statefulDoor = info.Type == SceneObjectType.Door && info.GetParameterValue(1) != 0f;
@@ -1163,9 +1231,10 @@ namespace Pal3.Game.State
                  state.DoorSubState.HasValue || state.DoorNonBlocking.HasValue) && !statefulDoor)
                 return false;
             if (!Finite(state.GameBoxXRotation) || !Finite(state.GameBoxZRotation) ||
+                (state.InteractionCount != 0 || state.InteractionState != 0) &&
+                !SceneObjectStateOverride.HasInteractionCounter(info.Type) ||
                 state.InteractionAnimationCompleted.HasValue && !statefulDoor && !nativeRoad &&
-                (info.Type is not (SceneObjectType.ElementSwitch or SceneObjectType.ToggleSwitch) ||
-                 !info.Name.EndsWith(".cvd", StringComparison.OrdinalIgnoreCase)))
+                !SceneObjectStateOverride.HasInteractionAnimation(info))
                 return false;
             if (state.NativeWaterRecord is { } water &&
                 (!water.IsValid() || (int)water.Info.Type != 53 || water.Info.Id != info.Id || water.Info.Type != info.Type ||
@@ -1232,13 +1301,14 @@ namespace Pal3.Game.State
         }
 #endif
 
-        private static bool IsValidActor(int id, SavedSceneActor actor, int layerCount) =>
+        private static bool IsValidActor(int id, SavedSceneActor actor, int layerCount, int player) =>
 #if PAL3A
             (!actor.WolfForm || (id == (int)PlayerActorId.NanGongHuang && actor.Active == true)) &&
 #endif
             (!actor.Scale.HasValue || (Finite(actor.Scale) &&
                 ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))) &&
-            !(actor.Layer is { } layer && (layer < 0 || layer >= layerCount)) &&
+            (actor.Layer is not { } layer || (layer >= 0 && layer < layerCount) ||
+                (id == PetActorId && id != player && layer == 1 && layerCount == 1)) &&
             actor.X.HasValue == actor.Z.HasValue &&
             Finite(actor.X) && Finite(actor.Y) && Finite(actor.Z) && Finite(actor.Facing);
 
@@ -1415,7 +1485,7 @@ namespace Pal3.Game.State
                 _sceneStateManager.RestoreOverrides(snapshot.World);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
                 if (!string.IsNullOrEmpty(snapshot.ScriptMusic))
-                    Pal3.Instance.Execute(new PlayScriptMusicCommand(snapshot.ScriptMusic, 0));
+                    _audioManager.RestoreScriptMusic(snapshot.ScriptMusic, snapshot.ScriptMusicLoop);
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(snapshot.ScreenEffect));
                 Pal3.Instance.Execute(new CameraSetInitialStateOnNextSceneLoadCommand(
                     snapshot.Camera.X, snapshot.Camera.Y, snapshot.Camera.Z, snapshot.Camera.TransformOption));
@@ -1453,8 +1523,18 @@ namespace Pal3.Game.State
                 CompleteRestore(snapshot, onRestored);
         }
 
-        private void RestoreProgressState(GameSaveSnapshot snapshot) =>
+        private void RestoreProgressState(GameSaveSnapshot snapshot)
+        {
+            // Restore these before LoadScene. Creating the master flower or
+            // entering an Earth Orb room can consume an override. FinishRestore
+            // replays only the core progression so that consumption survives.
+#if PAL3
+            _sceneStateManager.NativeDivineTreeFlowersOpen = snapshot.NativeDivineTreeFlowersOpen;
+#elif PAL3A
+            _sceneStateManager.EarthOrb.Restore(snapshot.NativeSceneData);
+#endif
             RestoreProgressStateCore(snapshot, restoreMinimap: true);
+        }
 
         private void RestoreProgressStateCore(GameSaveSnapshot snapshot, bool restoreMinimap)
         {
@@ -1462,7 +1542,24 @@ namespace Pal3.Game.State
             if (restoreMinimap)
                 ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
             _userVariableStore.RestoreGlobals(snapshot.Variables);
-            _teamManager.RestoreFormation(snapshot.Formation);
+#if PAL3A
+            // Older builds gave item 6649 without running Q09 script 3014.
+            // Entry 6007 exposes the pickup at stage 1, but 1021 requires
+            // stage 2 AND the item. Never rewind later stages or infer a
+            // pickup from visibility alone. Do not mutate the source slot.
+            if (snapshot.Variables.TryGetValue(0x800F, out int pickupStage) && pickupStage == 1 &&
+                snapshot.Items.GetValueOrDefault(6649) > 0 &&
+                snapshot.World.Any(item => item.Id == 3 && item.City.Equals("q09", StringComparison.OrdinalIgnoreCase) &&
+                    item.Scene.Equals("sn01c", StringComparison.OrdinalIgnoreCase) &&
+                    item.State is { TimesCount: 0, RewardCollected: false }))
+                _userVariableStore.Set(0x800F, 2);
+#endif
+            _teamManager.RestoreParty(snapshot.Formation, snapshot.InactiveFormation);
+            _savedAudioLevels = (float[])snapshot.AudioLevels?.Clone();
+#if PAL3A
+            _nativeStarData = (byte[])snapshot.NativeStarData?.Clone();
+            _nativeProtectionTarget = snapshot.NativeProtectionTarget;
+#endif
             _playerProgress.RestoreProgress(snapshot.Progress);
             _inventoryManager.RestoreInventory(snapshot.Money, snapshot.Items);
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle, recalculateAttributes: false);
@@ -1471,6 +1568,7 @@ namespace Pal3.Game.State
             _postProcessManager.Execute(new SceneEnableRainCommand(snapshot.RainActive ? 1 : 0));
             _worldMapManager.RestoreRegionEnablement(snapshot.MapRegions);
 #if PAL3
+            ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.RestoreStoryMiniGames(snapshot.TitleMiniGames);
             ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Restore(snapshot.Pawnshop);
             ServiceLocator.Instance.Get<GameSystems.Special.SceneChallengeManager>().Restore(snapshot.Challenge);
 #endif
@@ -1478,9 +1576,11 @@ namespace Pal3.Game.State
 #if PAL3A
             ServiceLocator.Instance.Get<GameSystems.Special.TitleAchievementManager>().Restore(snapshot.Titles);
             ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled = snapshot.LegacyFlowerToggled;
-            _taskManager.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks);
+            var tasks = _taskManager.ResolveOriginalTasks(snapshot);
+            _taskManager.RestoreTasks(tasks.OpenedTasks, tasks.CompletedTasks,
+                tasks.SelectedTaskId, tasks.NativeTaskSeek, tasks.TaskOrder, tasks.CompletedTaskSlots);
             ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Restore(
-                snapshot.GhostHunt, snapshot.CompletedTasks.Contains("041"));
+                snapshot.GhostHunt, tasks.CompletedTasks.Contains("041"));
             ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState.Restore(
                 snapshot.CombatFlags, snapshot.LostHp, snapshot.LostMp);
 #endif
@@ -1553,7 +1653,12 @@ namespace Pal3.Game.State
 
             try
             {
-                if (!ReferenceEquals(scene, _sceneManager.GetCurrentScene()))
+                // A post-load listener can synchronously redirect before LoadScene returns.
+                // Its return value then already points at the destination scene.
+                (string city, string room) = _sceneManager.CurrentSceneAddress;
+                if (!ReferenceEquals(scene, _sceneManager.GetCurrentScene()) ||
+                    !string.Equals(city, snapshot.City, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(room, snapshot.Scene, StringComparison.OrdinalIgnoreCase))
                 {
                     EndRestore(generation);
                     if (onSceneRedirected != null)
@@ -1564,13 +1669,13 @@ namespace Pal3.Game.State
 
                     if (_sceneManager.GetCurrentScene() != null)
                     {
+#if PAL3
+                        // A normal entry redirect commits the new story without CompleteRestore.
+                        ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+#endif
                         if (_gameStateManager.GetCurrentState() == GameState.Cutscene)
                         {
-#if PAL3A
                             Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(_playerActorManager.GetPlayerActorId()));
-#elif PAL3
-                            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(_playerActorManager.GetPlayerActorId()));
-#endif
                             Pal3.Instance.Execute(new CameraFadeInCommand());
                             Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
                         }
@@ -1584,11 +1689,7 @@ namespace Pal3.Game.State
                 if (snapshot.KeepSceneEntryObjectChanges != true)
                     RestoreWorldState(snapshot, scene);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
-#if PAL3A
                 Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(snapshot.Player));
-#elif PAL3
-                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(snapshot.Player));
-#endif
 #if PAL3
                 Pal3.Instance.Execute(new LongKuiSwitchModeCommand(snapshot.LongKuiMode));
                 Pal3.Instance.Execute(new HuaYingSwitchBehaviourModeCommand(snapshot.HuaYingMode));
@@ -1604,7 +1705,7 @@ namespace Pal3.Game.State
                         lift.RestoreLegacyRiderLayer(scene, snapshot.Player);
 #endif
                 if (snapshot.PetFollowing is { } following)
-                    scene.GetActorGameEntity(5).GetComponent<HuaYingController>().RestoreFollowing(following);
+                    scene.GetActorGameEntity(PetActorId).GetComponent<HuaYingController>().RestoreFollowing(following);
                 // Rebuild minimap fog only after world state, saved leader binding, and final actor positions are restored.
                 ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
                 RestorePresentation(snapshot, scene);
@@ -1629,14 +1730,11 @@ namespace Pal3.Game.State
 
         private void RestorePresentation(GameSaveSnapshot snapshot, GameScene scene)
         {
-            string currentMusic = _audioManager.GetCurrentScriptMusic();
+            string currentMusic = _audioManager.CheckpointScriptMusic;
             if (!string.Equals(currentMusic ?? string.Empty, snapshot.ScriptMusic ?? string.Empty,
-                StringComparison.OrdinalIgnoreCase))
+                StringComparison.OrdinalIgnoreCase) || _audioManager.CheckpointScriptMusicLoop != snapshot.ScriptMusicLoop)
             {
-                if (string.IsNullOrEmpty(snapshot.ScriptMusic))
-                    Pal3.Instance.Execute(new StopScriptMusicCommand());
-                else
-                    Pal3.Instance.Execute(new PlayScriptMusicCommand(snapshot.ScriptMusic, 0));
+                _audioManager.RestoreScriptMusic(snapshot.ScriptMusic, snapshot.ScriptMusicLoop);
             }
 
             if (_postProcessManager.GetCurrentAppliedEffectMode() != snapshot.ScreenEffect)
@@ -1657,6 +1755,9 @@ namespace Pal3.Game.State
             // remake v2 metadata keeps the scene's existing fallback result.
             if (snapshot.SnowActive is { } snowActive)
                 _postProcessManager.Execute(new EffectShowSnowCommand(snowActive ? 1 : 0));
+            if (snapshot.WaterMagicActive is { } waterMagic)
+                _sceneManager.Execute(new EffectShowWaterMagicCommand(waterMagic ? 1 : 0));
+            scene.RestoreFog(snapshot.Fog);
             if (snapshot.Camera.DirectionX is { } x && snapshot.Camera.DirectionZ is { } z)
             {
                 GameBoxVector3 direction = new Vector3(x, 0f, z).ToGameBoxPosition();
@@ -1668,6 +1769,7 @@ namespace Pal3.Game.State
             }
             _cameraManager.RestoreLegacyCamera(snapshot.Camera);
 #endif
+            _cameraManager.RestoreCheckpointFocus(snapshot.Camera.GameBoxLookAt);
         }
 
         private void RestoreWorldState(GameSaveSnapshot snapshot, GameScene scene)
@@ -1675,13 +1777,25 @@ namespace Pal3.Game.State
             // Map entry scripts can change persistent objects as part of an ordinary arrival.
             // Apply the checkpoint again and rebuild only the objects whose overrides drifted.
             ScnSceneInfo info = scene.GetSceneInfo();
-            var saved = snapshot.World
-                .Where(item => info.Is(item.City, item.Scene))
-                .ToDictionary(item => item.Id, item => item.State);
-            var live = _sceneStateManager.GetSceneObjectStateOverrides()
-                .Where(item => info.Is(item.Key.cityName, item.Key.sceneName))
-                .ToDictionary(item => item.Key.objectId, item => item.Value);
+            var live = RoomOverrides();
             _sceneStateManager.RestoreOverrides(snapshot.World);
+#if PAL3A
+            // Older slots reapply the pre-entry World list here, undoing any
+            // Earth Orb reset. Reconsume the saved rows against that same list
+            // before comparing poses, leaving unrelated rooms pending.
+            if (snapshot.NativeSceneData != null)
+            {
+                _sceneStateManager.EarthOrb.Restore(snapshot.NativeSceneData);
+                _sceneStateManager.ApplyEarthOrbReset(info, scene.GetAuthoredNativeObjects());
+            }
+#endif
+            var saved = RoomOverrides();
+
+            Dictionary<int, SceneObjectStateOverride> RoomOverrides() =>
+                _sceneStateManager.GetSceneObjectStateOverrides()
+                    .Where(item => info.Is(item.Key.cityName, item.Key.sceneName))
+                    .ToDictionary(item => item.Key.objectId, item => item.Value);
+
             int[] drift = saved.Keys.Union(live.Keys).Where(id => saved.GetValueOrDefault(id) != live.GetValueOrDefault(id)).ToArray();
             foreach (int id in drift)
 #if PAL3A
@@ -1732,7 +1846,12 @@ namespace Pal3.Game.State
                 var movement = entity.GetComponent<ActorMovementController>();
                 movement.CancelMovement();
                 if (state.Layer is { } layer)
-                    movement.SetNavLayer(layer);
+                {
+                    if (id == PetActorId)
+                        movement.RestorePetLayer(layer);
+                    else
+                        movement.SetNavLayer(layer);
+                }
 
                 Vector3 position = entity.Transform.Position;
                 entity.Transform.Position = new Vector3(state.X ?? position.x, state.Y ?? position.y,
@@ -1789,6 +1908,13 @@ namespace Pal3.Game.State
             _keepSceneEntryObjectChanges = true;
             IsAutoSaveEnabled = false;
             _playTime.Reset();
+            _savedAudioLevels = null;
+#if PAL3
+            ServiceLocator.GetExisting<Settings.GameSettings>()?.Progress.RestoreStoryMiniGames(null);
+#elif PAL3A
+            _nativeStarData = null;
+            _nativeProtectionTarget = null;
+#endif
         }
     }
 }

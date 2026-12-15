@@ -102,6 +102,7 @@ namespace Pal3.Game.State
 #if PAL3A
             _slots.CompletionValidator = record => IsValidInheritance(record.Inheritance);
             _slots.CompletionSnapshotValidator = ValidateCompletionSource;
+            _slots.ResolveOriginalTasks = _taskManager.ResolveOriginalTasks;
 #endif
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);

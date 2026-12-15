@@ -93,21 +93,9 @@ namespace Pal3.Game.State
             if (!IsValid() || (int)Info.Type != 53)
                 throw new System.ArgumentException("Invalid native water record.");
             NativeSceneObjectRecord copy = Copy();
-            return new SceneObjectStateOverride
-            {
-                NativeWaterRecord = copy,
-                IsActivated = copy.Info.InitActive != 0,
-                GameBoxPosition = copy.Info.GameBoxPosition,
-                GameBoxXRotation = copy.Info.GameBoxXRotation,
-                GameBoxYRotation = copy.Info.GameBoxYRotation,
-                GameBoxZRotation = copy.Info.GameBoxZRotation,
-                LayerIndex = copy.Info.LayerIndex,
-                ScriptActivated = copy.Info.ScriptActivated,
-                ScriptMoved = copy.Info.ScriptMoved,
-                SwitchState = copy.Info.SwitchState,
-                TimesCount = copy.Info.Times,
-                ScriptMovementRecordEligible = true,
-            };
+            var state = new SceneObjectStateOverride { NativeWaterRecord = copy };
+            state.ApplyNativeInfo(copy.Info);
+            return state;
         }
     }
 }

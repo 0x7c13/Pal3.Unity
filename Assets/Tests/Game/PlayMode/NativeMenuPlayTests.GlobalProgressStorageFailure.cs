@@ -106,6 +106,65 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator Pal3DuplicateImportsRepairTitleUnlocksWithoutChangingStoryFlags()
+        {
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var saves = Get<SaveManager>();
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            var progress = Get<GameSettings>().Progress;
+            progress.RestoreStoryMiniGames(1);
+            Assert.That(saves.SaveGameStateToSlot(1), Is.True);
+            progress.RestoreStoryMiniGames(4);
+            Assert.That(saves.SaveGameStateToSlot(2), Is.True);
+            progress.RestoreStoryMiniGames(2);
+            Assert.That(progress.MiniGameUnlockMask, Is.Zero);
+
+            Assert.That(saves.TryImportOriginalSave(store.GetSlotPath(1), () => Assert.Fail("Duplicate restored the scene.")), Is.True);
+            var archive = new OriginalArchiveBytes { Name = "copy.save", Data = File.ReadAllBytes(store.GetSlotPath(2)) };
+            var import = saves.ImportOriginalFolderAsync(new[] { archive }, saves.OriginalImportGeneration, () => true);
+            yield return Wait(() => import.IsCompleted, "duplicate folder import");
+            Assert.That(import.Result.Error, Is.Null);
+            Assert.That(import.Result.Duplicates, Is.EqualTo(1));
+            Assert.That(import.Result.Imported, Is.Zero);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(5));
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator Pal3RedirectedSlotLoadMergesTitleUnlocksWithoutChangingStoryFlags()
+        {
+            yield return BootAndEnter();
+            using var slotScope = new SceneStorageSlotScope();
+            using var preferences = new ReplayPreferences();
+            var saves = Get<SaveManager>();
+            var progress = Get<GameSettings>().Progress;
+            progress.RestoreStoryMiniGames(2);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            progress.UnlockMiniGame(TitleMiniGame.Ski);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(4));
+
+            using var probe = new ScenePostLoadProbe();
+            bool redirected = false;
+            probe.Callback = _ =>
+            {
+                if (redirected)
+                    return;
+                redirected = true;
+                Pal3.Instance.Execute(new SceneLoadCommand("m03", "1"));
+            };
+
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "Redirected slot load completes");
+            Assert.That(redirected, Is.True);
+            Assert.That(Get<Scene.SceneManager>().GetCurrentScene().GetSceneInfo().Is("m03", "1"), Is.True);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(6));
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator Pal3LoadWithTitleMiniGamesSurvivesPlayerPrefsFailureAtSetAndCommitWithoutMarkingPrimaryRestoreFailed()
         {
             yield return BootAndEnter();

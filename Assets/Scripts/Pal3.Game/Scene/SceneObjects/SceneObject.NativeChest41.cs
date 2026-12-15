@@ -102,6 +102,10 @@ namespace Pal3.Game.Scene.SceneObjects
                 _nativeChest.SubState = 2;
                 _nativeChest.InteractionState = 0;
                 var updatedInfo = ObjectInfo;
+                // The native type 41 action flips Info.switch once on arrival.
+                // Our interrupted openings roll back to a closed chest, so commit
+                // the flip with the reward. Open archives have both Times 0 and 1.
+                updatedInfo.SwitchState = updatedInfo.SwitchState == 0 ? (byte)1 : (byte)0;
                 updatedInfo.InitActive = 0;
                 ObjectInfo = updatedInfo;
                 ServiceLocator.Instance.Get<MinimapManager>().WriteNativeChestFootprint(_nativeChestScene, ObjectInfo.Id, clear: true);

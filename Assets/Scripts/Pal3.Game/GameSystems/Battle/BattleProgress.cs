@@ -49,6 +49,8 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal bool ScriptReportsSuccess => _state.LastOutcome != EncounterOutcome.Defeat;
 
+        internal IReadOnlyList<int> RecordedMonsters => _state.DefeatedMonsters;
+
         internal bool IsMonsterRecorded(int id) => _state.DefeatedMonsters.Contains(id);
 
 #if PAL3A
@@ -62,7 +64,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal SavedBattleProgress Capture()
         {
-            _state.PlayerMemory = BattlePlayerMemoryStorage.Capture(_repeatCommands, _menuMemory);
+            _state.PlayerMemory = BattlePlayerMemoryStorage.Capture(_repeatCommands, _menuMemory, _state.PlayerMemory);
             return _state.Copy();
         }
 
@@ -81,6 +83,11 @@ namespace Pal3.Game.GameSystems.Battle
             _state = replacement;
             _repeatCommands = commands;
             _menuMemory = menu;
+        }
+
+        internal void RecordBattleEntry()
+        {
+            _state.BattleCount = unchecked(_state.BattleCount + 1);
         }
 
         internal void CaptureRepeatCommands(BattleModel.BattleSession session)
@@ -117,7 +124,7 @@ namespace Pal3.Game.GameSystems.Battle
                 ToonRendering = toon,
                 Encounter = encounter,
                 Money = _inventory.GetTotalMoney(),
-                Items = _inventory.GetAllItems().Select(item => new BattleModel.BattleItem { Id = item.Key, Count = item.Value }).ToList(),
+                Items = _inventory.GetItemsInBagOrder().Select(item => new BattleModel.BattleItem { Id = item.Key, Count = item.Value }).ToList(),
 #if PAL3A
                 Pal3A = new BattleModel.BattlePal3AState
                 {
@@ -276,7 +283,8 @@ namespace Pal3.Game.GameSystems.Battle
 
             // The global setting reapplies on entry; do not bake its enable bit into a save.
             StoreAiProfiles(session, globalAutomaticBattle);
-            var items = result.Items.Where(item => item.Count > 0).ToDictionary(item => item.Id, item => item.Count);
+            // Result.Items is sorted by ID. The live battle bag retains stack removal and pickup order.
+            var items = session.InventoryEntries.Where(item => item.Count > 0).ToDictionary(item => item.Id, item => item.Count);
             var treasureUses = result.TreasureUses.ToDictionary(item => item.Id, item => item.Count);
             bool writeActorProgress = result.Escaped || result.Winner == BattleModel.BattleSide.Ally;
             var formation = new Dictionary<int, int>();
@@ -295,7 +303,7 @@ namespace Pal3.Game.GameSystems.Battle
                     formation.Add(identity, (int)actor.Slot);
             }
             if (writeActorProgress)
-                _state.DefeatedMonsters.UnionWith(result.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Enemy && actor.Hp <= 0)
+                _state.RecordMonsters(result.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Enemy && actor.Hp <= 0)
                     .Select(actor => actor.ActorId));
             _team.RestoreFormation(formation);
             _inventory.RestoreInventory(writeActorProgress ? result.MoneyAfter : result.MoneyBefore, items);

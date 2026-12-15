@@ -289,7 +289,7 @@ namespace Pal3.Game.GameSystems.Special
                 string[] categories = { "全部", "恢复", "仙宝", "投掷", "装备", "古董", "材料" };
                 int money = _inventory.GetTotalMoney();
                 var offers = new List<MainMenu.NativeTradeOffer>();
-                foreach ((int id, int owned) in _inventory.GetAllItems())
+                foreach ((int id, int owned) in _inventory.GetItemsInBagOrder())
                 {
                     if (!_items.TryGetValue(id, out GameItemInfo info) || !CanSellItem(id, info))
                     {
@@ -379,6 +379,7 @@ namespace Pal3.Game.GameSystems.Special
                     int dividend = _rules.Dividend(_state);
                     if (_inventory.TryApplyInventoryChanges(new Dictionary<int, long>(), dividend))
                     {
+                        _state.LastDividend = dividend;
                         _variables.Set(DividendVariable, 0);
 
                         if (dividend > 0)

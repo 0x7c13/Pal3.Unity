@@ -14,7 +14,8 @@ namespace Pal3.Core.Command.SceCommands
             ActorId = actorId;
         }
 
-#if PAL3A
+        // A decoded 204 calls SetCtrl. Rebinding a scene or save only
+        // attaches the actor and preserves the current field poison timer.
         private bool _copyNativePose = true;
 
         // Methods/private fields do not add SCE constructor parameters.
@@ -22,8 +23,11 @@ namespace Pal3.Core.Command.SceCommands
 
         public static ActorEnablePlayerControlCommand ForBindingOnly(int actorId) =>
             new ActorEnablePlayerControlCommand(actorId) { _copyNativePose = false };
-#endif
 
-        [SceActorId] public int ActorId { get; set; }
+        [SceActorId]
+        public int ActorId
+        {
+            get; set;
+        }
     }
 }

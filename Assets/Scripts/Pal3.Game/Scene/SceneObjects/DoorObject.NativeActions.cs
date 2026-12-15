@@ -142,10 +142,18 @@ namespace Pal3.Game.Scene.SceneObjects
                 });
         }
 
-        internal int EnqueueNativeDoorInteraction(InteractionContext context)
+        internal int EnqueueNativeDoorInteraction(InteractionContext context, bool deferUse = false)
         {
             bool directTouch = context.StartedByPlayer && context.InitObjectId == ObjectInfo.Id;
-            if (ObjectInfo.Times == 0 || ObjectInfo.GetParameterValue(1) != 0f && directTouch)
+            // M20/1 script 1301 opens #3 then #1. A canceled waiter can
+            // leave #3 spent mid-animation or #1 already open. On replay,
+            // finish the interrupted CVD and never toggle an open door shut.
+            bool exitScript = !context.StartedByPlayer && context.InitObjectId == ObjectInfo.Id &&
+                ObjectInfo.Id is 1 or 3 && SceneInfo.Is("m20", "1");
+            if (exitScript && (HasNativeDoorAction || (_nativeCompleted && RuntimeNonBlocking)))
+                return _nativeDoorVersion;
+            bool resume = exitScript && ScriptMovementSpecialState == 1 && !_nativeCompleted;
+            if ((ObjectInfo.Times == 0 && !resume) || (ObjectInfo.GetParameterValue(1) != 0f && directTouch))
                 return _nativeDoorVersion;
             // Native clears the old chain before checking a nonzero154 state.
             CancelNativeDoorActions();
@@ -169,7 +177,10 @@ namespace Pal3.Game.Scene.SceneObjects
                         ScriptMovementSpecialState = 1;
                     else
                         context.CurrentScene.SetNativeDoorActivation(this, !IsActivated);
-                    IsInteractableBasedOnTimesCount();
+                    // A one-shot type 27 commits both uses with its follow-up
+                    // script. A canceled door must still accept the next touch.
+                    if (!deferUse)
+                        IsInteractableBasedOnTimesCount();
                 }
             }
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(

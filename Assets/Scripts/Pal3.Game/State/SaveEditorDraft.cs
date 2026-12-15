@@ -23,6 +23,7 @@ namespace Pal3.Game.State
         internal GameSaveSnapshot CopyForEdit()
         {
             var copy = (GameSaveSnapshot)MemberwiseClone();
+            copy.AudioLevels = (float[])AudioLevels?.Clone();
             copy.Actors = new(Actors);
             if (Actors.TryGetValue(5, out var pet))
                 copy.Actors[5] = pet.Copy();
@@ -30,6 +31,7 @@ namespace Pal3.Game.State
             copy.Items = new(Items);
             copy.Favor = new(Favor);
             copy.Formation = new(Formation);
+            copy.InactiveFormation = InactiveFormation == null ? null : new(InactiveFormation);
             copy.Variables = new(Variables);
             copy.MapRegions = new(MapRegions);
             copy.Battle = Battle?.Copy();
@@ -38,6 +40,11 @@ namespace Pal3.Game.State
             copy.Pawnshop = Pawnshop?.Copy();
             copy.Challenge = Challenge?.Copy();
 #elif PAL3A
+            copy.Fog = Fog?.Copy();
+            copy.NativeSceneData = (byte[])NativeSceneData?.Clone();
+            copy.NativeStarData = (byte[])NativeStarData?.Clone();
+            copy.TaskOrder = (string[])TaskOrder?.Clone();
+            copy.CompletedTaskSlots = (string[])CompletedTaskSlots?.Clone();
             copy.Titles = Titles?.Copy();
             copy.GhostHunt = GhostHunt?.Copy();
             copy.OpenedTasks = OpenedTasks.ToArray();
@@ -180,9 +187,8 @@ namespace Pal3.Game.State
 #if PAL3
         internal void SetSwordFace(int face, bool purified)
         {
-            int mask = 1 << face;
             Special.SwordFacesKnown = true;
-            Special.PurifiedFaces = purified ? Special.PurifiedFaces | mask : Special.PurifiedFaces & ~mask;
+            Special.SetSwordFace(face, purified);
             int faces = Enumerable.Range(0, 10).Count(b => (Special.PurifiedFaces & 1 << b) != 0);
             Battle.MagicSword.PurificationCount = Math.Min(9, faces);
         }
@@ -228,7 +234,7 @@ namespace Pal3.Game.State
             }
             else
             {
-                Save.Items.Remove(item);
+                RemoveItem(item);
                 if (index is >= 8 and <= 12)
                     Array.Clear(progress.Counters, 8, 5);
             }
@@ -253,6 +259,13 @@ namespace Pal3.Game.State
         }
 #endif
 
+        private void RemoveItem(int id)
+        {
+            // Compact the remaining entries so a subsequent acquisition appends at the end.
+            if (Save.Items.Remove(id))
+                Save.Items = new Dictionary<int, int>(Save.Items);
+        }
+
         internal void SetQuantity(int id, int count)
         {
 #if PAL3A
@@ -260,11 +273,9 @@ namespace Pal3.Game.State
             if (title != 0)
                 SetTitle(title, count > 0);
 #endif
+            // The native treasure counter survives losing and reacquiring the item.
             if (count == 0)
-            {
-                Save.Items.Remove(id);
-                Save.Battle?.TreasureUses.Remove(id);
-            }
+                RemoveItem(id);
             else
                 Save.Items[id] = count;
         }
@@ -371,7 +382,11 @@ namespace Pal3.Game.State
             {
                 if (actor == Save.Player || formation.Count <= 1)
                     throw new InvalidOperationException("领队和最后一名队员不能离队。");
-                formation.Remove(actor);
+                if (formation.Remove(actor, out int oldPosition))
+                {
+                    Save.InactiveFormation ??= new();
+                    Save.InactiveFormation[actor] = oldPosition;
+                }
                 return;
             }
             if (formation.ContainsValue(position))
@@ -381,6 +396,7 @@ namespace Pal3.Game.State
                     throw new InvalidOperationException("请为新队员选择空位。");
                 formation[other] = previous;
             }
+            Save.InactiveFormation?.Remove(actor);
             formation[actor] = position;
         }
     }

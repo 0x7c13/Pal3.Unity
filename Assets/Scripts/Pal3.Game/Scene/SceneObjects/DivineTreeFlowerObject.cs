@@ -37,23 +37,17 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
-            bool isFlowerInOpenState;
-
-            // The flower object state is controlled by the master flower located
-            // in the scene m16 4
-            if (_sceneStateManager.TryGetSceneObjectStateOverride(
-                    "m16", "4", 22, out SceneObjectStateOverride state) &&
-                state.SwitchState == 1)
+            bool isFlowerInOpenState = _sceneStateManager.DivineTreeFlowersOpen;
+            if (!isFlowerInOpenState)
             {
-                isFlowerInOpenState = false;
                 ModelFileVirtualPath = ModelFileVirtualPath.Replace("1.pol", "2.pol",
                     StringComparison.OrdinalIgnoreCase);
             }
             else
             {
-                isFlowerInOpenState = true;
                 ModelFileVirtualPath = ModelFileVirtualPath.Replace("2.pol", "1.pol",
                     StringComparison.OrdinalIgnoreCase);
             }

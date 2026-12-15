@@ -109,6 +109,18 @@ namespace Pal3.Game.GamePlay
             }
         }
 
+#if PAL3A
+        // Only actual tile contact can trigger a hidden type 6. Script 124
+        // and other hidden objects keep the normal activation checks.
+        internal void EnterHiddenTrap(GameScene scene, TrapObject trap)
+        {
+            if (trap.HasPersistentTrigger && !trap.IsActivated &&
+                ReferenceEquals(scene, _sceneManager.GetCurrentScene()) &&
+                ReferenceEquals(scene.GetSceneObject(trap.ObjectInfo.Id), trap))
+                Pal3.Instance.StartCoroutine(WaitForBattleThenInteract(scene, trap));
+        }
+#endif
+
         public void Execute(PlayerInteractWithObjectCommand command)
         {
 #if PAL3A
@@ -232,8 +244,13 @@ namespace Pal3.Game.GamePlay
         private IEnumerator WaitForBattleThenInteract(GameScene scene, SceneObject sceneObject)
         {
             int generation = _interactionGeneration;
-            bool IsCurrent() => generation == _interactionGeneration && sceneObject.IsActivated &&
-                ReferenceEquals(scene, _sceneManager.GetCurrentScene());
+            // A tile contact can coincide with the start of combat. Resume
+            // only its original allocation in its original visibility state,
+            // including PAL3A traps whose model had already disappeared.
+            bool activeAtContact = sceneObject.IsActivated;
+            bool IsCurrent() => generation == _interactionGeneration && sceneObject.IsActivated == activeAtContact &&
+                ReferenceEquals(scene, _sceneManager.GetCurrentScene()) &&
+                ReferenceEquals(scene.GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject);
 
             while (IsCurrent() && _gameStateManager.GetCurrentState() == GameState.Combat)
                 yield return null;

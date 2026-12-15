@@ -38,7 +38,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool IsDirectlyInteractable(float distance)
         {
+#if PAL3
+            return CanCollectReward && distance < MAX_INTERACTION_DISTANCE;
+#elif PAL3A
             return IsActivated && distance < MAX_INTERACTION_DISTANCE;
+#endif
         }
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() =>
@@ -53,6 +57,15 @@ namespace Pal3.Game.Scene.SceneObjects
             if (IsActivated)
                 return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+#if PAL3
+            if (RewardCollected)
+            {
+                var model = GetCvdModelRenderer();
+                if (model != null)
+                    model.SetCurrentTime(model.GetDefaultAnimationDuration());
+                return sceneObjectGameEntity;
+            }
+#endif
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 #if PAL3A
             SynchronizeNativeChestPose();
@@ -64,13 +77,23 @@ namespace Pal3.Game.Scene.SceneObjects
         {
 #if PAL3A
             if (UsesNativeChest)
-            {
-                yield return InteractNativeChest41Async(ctx);
-                yield break;
-            }
+                return InteractNativeChest41Async(ctx);
 #endif
-            if (!IsInteractableBasedOnTimesCount())
+            // Reward and use are committed after the animation. Until then
+            // a second request must not restart the same model playback.
+            return RunExclusiveInteraction(OpenChestAsync());
+        }
+
+        private IEnumerator OpenChestAsync()
+        {
+#if PAL3A
+            if (!IsActivated || ObjectInfo.Times == 0)
                 yield break;
+#elif PAL3
+            if (!CanCollectReward)
+                yield break;
+#endif
+            var entity = GetGameEntity();
 
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
@@ -82,10 +105,16 @@ namespace Pal3.Game.Scene.SceneObjects
             if (ModelType == SceneObjectModelType.CvdModel)
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
 
+            if (!ReferenceEquals(entity, GetGameEntity()))
+                yield break;
 #if PAL3A
+            // A legacy override has no native chest record. Commit both
+            // the use and the switch only if this opening still owns the box.
+            if (!IsInteractableBasedOnTimesCount())
+                yield break;
+            FlipAndSaveSwitchState();
             RememberLegacyChestCompletion(2);
             ServiceLocator.Instance.Get<SceneStateManager>().SetChestState(SceneInfo, ObjectInfo.Id, 2);
-#endif
             ChangeAndSaveActivationState(false);
             ExecuteScriptIfAny();
 
@@ -97,13 +126,29 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
             }
 
-#if PAL3A
             if (ObjectInfo.Parameters[5] != 0) // money
             {
                 Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[5]));
             }
+#elif PAL3
+            CollectSmallChest();
 #endif
         }
+
+#if PAL3
+        // Both normal inspection and boat contact consume the same SubObj.
+        // Parameter 2 is money in PAL3, not another item ID.
+        internal void CollectSmallChest()
+        {
+            if (!TryCollectReward())
+                return;
+            ExecuteScriptIfAny();
+            if (ObjectInfo.Parameters[0] != 0)
+                Pal3.Instance.Execute(new InventoryAddItemCommand(ObjectInfo.Parameters[0], 1));
+            if (ObjectInfo.Parameters[2] != 0)
+                Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[2]));
+        }
+#endif
 
         public override void Deactivate()
         {

@@ -123,7 +123,7 @@ namespace Pal3.Game.Actor.Controllers
             _actor = actor;
             _tilemap = tilemap;
             _actionController = actionController;
-            _currentLayerIndex = actor.Info.LayerIndex;
+            SetNavLayer(actor.Info.LayerIndex);
             _movementMaxYDifferential = movementMaxYDifferential;
             _movementMaxYDifferentialCrossLayer = movementMaxYDifferentialCrossLayer;
             _movementMaxYDifferentialCrossPlatform = movementMaxYDifferentialCrossPlatform;
@@ -163,8 +163,27 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        // A flying pet can carry layer 1 into a single-layer scene. Keep it out of tile lookups.
+        internal int? ArchivedPetLayer
+        {
+            get; private set;
+        }
+
+        internal void RestorePetLayer(int layerIndex)
+        {
+            if (layerIndex == 1 && _tilemap.GetLayerCount() == 1)
+            {
+                _currentLayerIndex = 0;
+                ArchivedPetLayer = layerIndex;
+                return;
+            }
+
+            SetNavLayer(layerIndex);
+        }
+
         public void SetNavLayer(int layerIndex)
         {
+            ArchivedPetLayer = null;
             _currentLayerIndex = layerIndex;
         }
 

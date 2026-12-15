@@ -16,6 +16,28 @@ namespace Pal3.Game.Tests
     public sealed class TitleReplayTests
     {
         [Test]
+        public void StoryMiniGamesStayIndependentOfTitleUnlocksAcrossImportsAndSlotChanges()
+        {
+            var progress = new GlobalProgress(new InMemoryKeyValueStore());
+            progress.UnlockMiniGame(TitleMiniGame.Appraisal);
+            progress.MergeMiniGames(4);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(6));
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+
+            progress.RestoreStoryMiniGames(0);
+            progress.MergeMiniGames(0);
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.Zero);
+            progress.UnlockMiniGame(TitleMiniGame.Ski);
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(4));
+            progress.RestoreStoryMiniGames(2);
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(6));
+            progress.RestoreStoryMiniGames(null);
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(6));
+            Assert.Throws<ArgumentOutOfRangeException>(() => progress.RestoreStoryMiniGames(8));
+        }
+
+        [Test]
         public void MiniGameUnlocksPersistAcrossSettingsAndMergeWithoutRelocking()
         {
             var store = new InMemoryKeyValueStore();

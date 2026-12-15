@@ -85,13 +85,13 @@ namespace Pal3.Game.State
         internal async Task<GameSaveSnapshot> OpenEditorDocumentAsync(byte[] bytes, byte[] screenshot, string archiveName, Func<bool> active)
         {
 #if PAL3A
-            if (IsOriginalCompletionArchive(archiveName))
+            if (IsOriginalCompletionArchive(archiveName, bytes))
                 throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
 #endif
             if (!active())
                 throw new OperationCanceledException();
             GameSaveSnapshot save;
-            if (bytes is { Length: >= 4 } && bytes[0] == 'P' && bytes[1] == 'A' && bytes[2] == 'L' && bytes[3] == 0)
+            if (OriginalSaveImporter.HasArchiveSignature(bytes))
             {
                 save = await OriginalSaveImporter.ReadForEditorAsync(bytes, _resources, _playerProgress, active);
                 save = await ValidateEditorSaveAsync(save, active);
@@ -105,7 +105,7 @@ namespace Pal3.Game.State
             return save;
         }
 
-        private static GameSaveSnapshot PrepareEditorSnapshot(GameSaveSnapshot save)
+        private GameSaveSnapshot PrepareEditorSnapshot(GameSaveSnapshot save)
         {
             if (save == null)
                 throw new InvalidDataException("请选择本作可正常读取的 .arc 或 .save 存档。");
@@ -113,16 +113,15 @@ namespace Pal3.Game.State
             if (save.CompletionSave)
                 throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
 #endif
-            // An edited copy must never satisfy duplicate detection for its original ARC.
-            save.OriginalArchiveSha256 = null;
-            return save;
+            return DetachOriginalArchive(save);
         }
 
         internal async Task<bool> WriteEditorCopyAsync(int slot, GameSaveSnapshot save, Func<bool> active)
         {
             if (!IsManualSaveSlot(slot) || _isRestoring || save == null)
                 return false;
-            if (await ValidateEditorSaveAsync(PrepareEditorSnapshot(save), active) == null)
+            save = PrepareEditorSnapshot(save);
+            if (await ValidateEditorSaveAsync(save, active) == null)
                 throw new InvalidDataException("修改后的存档未通过校验。");
             if (_isRestoring)
                 return false;

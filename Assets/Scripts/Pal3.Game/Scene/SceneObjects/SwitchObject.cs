@@ -48,10 +48,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            if (ObjectInfo.SwitchState == 1 && ModelType == SceneObjectModelType.CvdModel)
+            // Reusable switches start at rest even when their logical state is on.
+            bool atEnd = IsDivineTreeMasterFlower()
+                ? ObjectInfo.SwitchState == 1
+                : ObjectInfo.Times == 0 || (ObjectInfo.Parameters[0] != 0 && ObjectInfo.SwitchState != 0);
+            if (atEnd && ModelType == SceneObjectModelType.CvdModel)
             {
                 CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
                 cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
@@ -124,10 +129,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void SyncLiftState(byte liftState)
         {
-            if (ObjectInfo.SwitchState == liftState)
-                return;
+            // Binding a lift after scene creation must also align the handle pose
+            // when the saved bit already matches the last completed stop.
+            if (ObjectInfo.SwitchState != liftState)
+                FlipAndSaveSwitchState();
 
-            FlipAndSaveSwitchState();
             if (IsActivated && ModelType == SceneObjectModelType.CvdModel)
             {
                 var renderer = GetCvdModelRenderer();
@@ -161,7 +167,6 @@ namespace Pal3.Game.Scene.SceneObjects
             bool liftControl = ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID &&
                 ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is LiftingPlatformObject lift &&
                 lift.IsControlledBy(this);
-            _linkPending = deferLink || liftControl;
 
             bool shouldResetCamera = false;
 
@@ -171,6 +176,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield break;
             }
 
+            _linkPending = deferLink || liftControl;
+
             // A remote gate must open in the same frame its parent is spent,
             // before the camera can yield control to a different room.
             byte switchStateBeforeInteraction = ObjectInfo.SwitchState;
@@ -179,81 +186,91 @@ namespace Pal3.Game.Scene.SceneObjects
             if (linkedGate)
                 CommitSwitch();
 
-            if (ctx.InitObjectId != ObjectInfo.Id && !IsFullyVisibleToCamera())
+            try
             {
-                shouldResetCamera = true;
-                yield return MoveCameraToLookAtPointAsync(
-                    GetGameEntity().Transform.Position,
-                    ctx.PlayerActorGameEntity.Transform);
-                if (!ReferenceEquals(owner, GetGameEntity()))
-                    yield break;
-                CameraFocusOnObject(ObjectInfo.Id);
-            }
-
-            if (!deferLink && !linkedGate && !liftControl)
-                CommitSwitch();
-
-            if (ctx.StartedByPlayer &&
-                ctx.InitObjectId == ObjectInfo.Id &&
-                ObjectInfo.Parameters[1] == 0)
-            {
-                Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-                Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
-                Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
-                        ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
-            }
-
-            PlaySfxIfAny();
-
-            if (ModelType == SceneObjectModelType.CvdModel)
-            {
-                yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true,
-                    switchStateBeforeInteraction == 0 ? 1f : -1f);
-
-                if (!ReferenceEquals(owner, GetGameEntity()))
-                    yield break;
-
-                // Remove collider to allow player to pass through
-                if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
+                if (ctx.InitObjectId != ObjectInfo.Id && !IsFullyVisibleToCamera())
                 {
-                    _meshCollider.Destroy();
+                    shouldResetCamera = true;
+                    yield return MoveCameraToLookAtPointAsync(
+                        GetGameEntity().Transform.Position,
+                        ctx.PlayerActorGameEntity.Transform);
+                    if (!ReferenceEquals(owner, GetGameEntity()))
+                        yield break;
+                    CameraFocusOnObject(ObjectInfo.Id);
                 }
-            }
 
-            if (deferLink)
-            {
-                _linkPending = false;
-                if (!IsInteractableBasedOnTimesCount())
+                if (!deferLink && !linkedGate && !liftControl)
+                    CommitSwitch();
+
+                if (ctx.StartedByPlayer &&
+                    ctx.InitObjectId == ObjectInfo.Id &&
+                    ObjectInfo.Parameters[1] == 0)
+                {
+                    Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+                    Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
+                    Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
+                            ActorConstants.ActionToNameMap[ActorActionType.Check], 1));
+                }
+
+                PlaySfxIfAny();
+
+                if (ModelType == SceneObjectModelType.CvdModel)
+                {
+                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true,
+                        switchStateBeforeInteraction == 0 ? 1f : -1f);
+
+                    if (!ReferenceEquals(owner, GetGameEntity()))
+                        yield break;
+
+                    // Remove collider to allow player to pass through
+                    if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
+                    {
+                        _meshCollider.Destroy();
+                        _meshCollider = null;
+                    }
+                }
+
+                if (deferLink)
+                {
+                    if (!IsInteractableBasedOnTimesCount())
+                        yield break;
+                    CommitSwitch();
+                }
+
+                ExecuteScriptIfAny();
+                yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
+                    ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId),
+                    () => !ReferenceEquals(owner, GetGameEntity()));
+                if (!ReferenceEquals(owner, GetGameEntity()))
                     yield break;
-                CommitSwitch();
+
+                // CommitSwitch already saved the master state before the animation.
+                if (IsDivineTreeMasterFlower())
+                    ctx.CurrentScene.RefreshDivineTreeFlowers();
             }
-
-            ExecuteScriptIfAny();
-            yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
-                ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId),
-                () => !ReferenceEquals(owner, GetGameEntity()));
-            if (!ReferenceEquals(owner, GetGameEntity()))
-                yield break;
-
-            if (liftControl)
-                _linkPending = false;
-
-            // Special handling for master flower switch located in
-            // the scene m16 4
-            if (IsDivineTreeMasterFlower())
+            finally
             {
-                // Save master flower switch state
-                Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand(SceneInfo.CityName,
-                        SceneInfo.SceneName,
-                        ObjectInfo.Id,
-                        ObjectInfo.SwitchState));
-
-                ctx.CurrentScene.RefreshDivineTreeFlowers();
-            }
-
-            if (shouldResetCamera)
-            {
-                ResetCamera();
+                // An unspent handle can be retried after disposal. A remote
+                // gate, however, was already committed before the camera pan.
+                if (ReferenceEquals(owner, GetGameEntity()))
+                {
+                    _linkPending = false;
+                    if (linkedGate && ObjectInfo.SwitchState == 1 && IsActivated && IsCurrentRoom(ctx))
+                    {
+                        if (ModelType == SceneObjectModelType.CvdModel)
+                        {
+                            var renderer = GetCvdModelRenderer();
+                            renderer.SetCurrentTime(renderer.GetDefaultAnimationDuration());
+                        }
+                        if (_meshCollider != null)
+                        {
+                            _meshCollider.Destroy();
+                            _meshCollider = null;
+                        }
+                    }
+                }
+                if (shouldResetCamera && IsCurrentRoom(ctx))
+                    ResetCamera();
             }
         }
 
@@ -274,9 +291,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private bool IsDivineTreeMasterFlower()
         {
-            return ObjectInfo.Parameters[2] == 1 &&
-                   ObjectInfo.Id == 22 &&
-                   SceneInfo.Is("m16", "4");
+            var master = State.SceneStateManager.DivineTreeMaster;
+            return ObjectInfo.Parameters[2] == 1 && ObjectInfo.Id == master.Id && SceneInfo.Is(master.City, master.Room);
         }
 
         public override void Deactivate()

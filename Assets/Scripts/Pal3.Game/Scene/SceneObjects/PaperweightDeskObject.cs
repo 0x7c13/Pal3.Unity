@@ -87,6 +87,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         ShowNativePaperweightOutOfDistance();
                     yield break;
                 }
+                RecordInteraction();
                 movement.BeginNativeMechanismApproach(selection);
                 try
                 {

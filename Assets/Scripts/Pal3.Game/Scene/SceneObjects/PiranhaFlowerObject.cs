@@ -35,9 +35,17 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
+#if PAL3A
+            if (ModelType == SceneObjectModelType.CvdModel && SavedAnimationCompleted() == true)
+            {
+                var renderer = GetCvdModelRenderer();
+                renderer.SetCurrentTime(renderer.GetDefaultAnimationDuration());
+            }
+#endif
             _triggerController = sceneObjectGameEntity.AddComponent<TilemapTriggerController>();
             _triggerController.Init(ObjectInfo.TileMapTriggerRect, ObjectInfo.LayerIndex);
             _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
@@ -54,63 +62,99 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
+        public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(TransportAsync(ctx));
+
+        private IEnumerator TransportAsync(InteractionContext ctx)
         {
             var trigger = _triggerController;
-            if (trigger == null)
+            if (trigger == null || ObjectInfo.Times == 0)
                 yield break;
 
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 0));
-            Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(ObjectInfo.Id));
+            bool delivered = false;
+            try
+            {
+                Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(ObjectInfo.Id));
 
-            PlaySfx("wg008");
+                PlaySfx("wg008");
 
-            // Unloading the room cancels the animation. Its caller can still
-            // resume after a different room has taken over the player and camera.
+                // Unloading the room cancels the animation. Its caller can still
+                // resume after a different room has taken over the player and camera.
 #if PAL3
-            yield return GetCvdModelRenderer().PlayAnimationAsync(2f, 1, 0.5f, true);
+                yield return GetCvdModelRenderer().PlayAnimationAsync(2f, 1, 0.5f, true);
 
-            if (!ReferenceEquals(trigger, _triggerController))
-                yield break;
+                if (!ReferenceEquals(trigger, _triggerController))
+                    yield break;
 
-            int portalToFlowerObjectId = ObjectInfo.Parameters[2];
+                int portalToFlowerObjectId = ObjectInfo.Parameters[2];
 
-            Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(portalToFlowerObjectId));
+                Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(portalToFlowerObjectId));
 
-            SceneObject portalToFlowerObject = ctx.CurrentScene.GetSceneObject(portalToFlowerObjectId);
+                SceneObject portalToFlowerObject = ctx.CurrentScene.GetSceneObject(portalToFlowerObjectId);
 
-            CvdModelRenderer portalToFlowerObjectCvdModelRenderer = portalToFlowerObject.GetCvdModelRenderer();
+                if (portalToFlowerObject?.IsActivated != true)
+                    yield break;
+                var destination = portalToFlowerObject.GetGameEntity();
+                CvdModelRenderer portalToFlowerObjectCvdModelRenderer = portalToFlowerObject.GetCvdModelRenderer();
 
-            // Skip part of the animation, start from 80% of the animation
-            portalToFlowerObjectCvdModelRenderer.SetCurrentTime(
-                portalToFlowerObjectCvdModelRenderer.GetDefaultAnimationDuration() * 0.80f);
+                // Skip part of the animation, start from 80% of the animation
+                portalToFlowerObjectCvdModelRenderer.SetCurrentTime(
+                    portalToFlowerObjectCvdModelRenderer.GetDefaultAnimationDuration() * 0.80f);
 
-            // Play reverse animation on portal to flower object
-            yield return portalToFlowerObjectCvdModelRenderer.PlayAnimationAsync(-2f, 1, 1f, false);
+                // Play reverse animation on portal to flower object
+                yield return portalToFlowerObjectCvdModelRenderer.PlayAnimationAsync(-2f, 1, 1f, false);
 
-            if (!ReferenceEquals(trigger, _triggerController))
-                yield break;
+                if (!ReferenceEquals(trigger, _triggerController) || !ReferenceEquals(destination, portalToFlowerObject.GetGameEntity()))
+                    yield break;
 
-            Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
-            Pal3.Instance.Execute(new ActorSetTilePositionCommand(ActorConstants.PlayerActorVirtualID,
-                    ObjectInfo.Parameters[0],
-                    ObjectInfo.Parameters[1]));
-            ResetCamera();
+                IsInteractableBasedOnTimesCount();
+                Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(ActorConstants.PlayerActorVirtualID,
+                        ObjectInfo.Parameters[0],
+                        ObjectInfo.Parameters[1]));
+                delivered = true;
 #elif PAL3A
-            yield return GetCvdModelRenderer().PlayAnimationAsync(1.9f, 1, 1f, true);
+                yield return GetCvdModelRenderer().PlayAnimationAsync(1.9f, 1, 1f, true);
 
-            if (!ReferenceEquals(trigger, _triggerController))
-                yield break;
+                if (!ReferenceEquals(trigger, _triggerController))
+                    yield break;
 
-            Vector3 worldPosition = new GameBoxVector3(
-                    ObjectInfo.Parameters[0],
-                    0f,
-                    ObjectInfo.Parameters[1]).ToUnityPosition();
+                IsInteractableBasedOnTimesCount();
+                RecordInteraction();
+                SaveCompletedAnimation();
+                Vector3 worldPosition = new GameBoxVector3(
+                        ObjectInfo.Parameters[0],
+                        0f,
+                        ObjectInfo.Parameters[1]).ToUnityPosition();
 
-            Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
-            Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, worldPosition.x, worldPosition.z));
-            ResetCamera();
+                Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
+                Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, worldPosition.x, worldPosition.z));
+                delivered = true;
+#endif
+            }
+            finally
+            {
+                // A script can hide a flower without unloading the scene.
+                // Undo only our own disappearance, never the next room's.
+                if (IsCurrentRoom(ctx))
+                {
+                    if (!delivered)
+                        Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
+                    ResetCamera();
+                }
+            }
+#if PAL3A
+            // PAL3A M08 pairs share a group, not a link ID. The return flower
+            // can be hidden in an imported archive. Keep its own animation
+            // and counter when it reappears, and retire only the source.
+            foreach (var other in ctx.CurrentScene.GetAllSceneObjects().Values)
+            {
+                if (other is PiranhaFlowerObject && other.ObjectInfo.Id != ObjectInfo.Id &&
+                    other.ObjectInfo.LinkedObjectGroupId == ObjectInfo.LinkedObjectGroupId)
+                    ctx.CurrentScene.SetNativeMechanismActivation(other, true);
+            }
+            ctx.CurrentScene.SetNativeMechanismActivation(this, false);
 #endif
         }
 

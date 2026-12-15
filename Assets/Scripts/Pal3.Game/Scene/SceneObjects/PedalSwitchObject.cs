@@ -25,7 +25,7 @@ namespace Pal3.Game.Scene.SceneObjects
     [ScnSceneObject(SceneObjectType.PedalSwitch)]
     public sealed class PedalSwitchObject : SceneObject
     {
-        private const float DESCENDING_HEIGHT = 0.25f;
+        private const float GAME_BOX_DROP = 5f;
         private const float DESCENDING_ANIMATION_DURATION = 2f;
 
         private StandingPlatformController _platformController;
@@ -40,15 +40,26 @@ namespace Pal3.Game.Scene.SceneObjects
             _gameStateManager = ServiceLocator.Instance.Get<GameStateManager>();
         }
 
+        internal void RestoreLegacyDepression(ScnObjectInfo authored)
+        {
+            // Both games restore type 33 directly from Info.pos, which already
+            // includes the last step. Remake slots with only a use count need this
+            // reconstruction. Use the SCN once, never a retained display pose.
+            var info = ObjectInfo;
+            info.GameBoxPosition.Y = authored.GameBoxPosition.Y - GAME_BOX_DROP;
+            ObjectInfo = info;
+        }
+
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             Bounds bounds = GetMeshBounds();
 
-            #if PAL3
+#if PAL3
             if (SceneInfo.IsCity("m11") &&
                 ObjectInfo.Name.Equals("_h1.pol", StringComparison.OrdinalIgnoreCase))
             {
@@ -67,19 +78,11 @@ namespace Pal3.Game.Scene.SceneObjects
                     size = new Vector3(3.5f, 0.5f, 6f),
                 };
             }
-            #endif
+#endif
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
             _platformController.OnPlayerActorEntered += OnPlayerActorEntered;
-
-            // Set to final position if it is already activated
-            if (ObjectInfo.Times == 0)
-            {
-                Vector3 finalPosition = sceneObjectGameEntity.Transform.Position;
-                finalPosition.y -= DESCENDING_HEIGHT;
-                sceneObjectGameEntity.Transform.Position = finalPosition;
-            }
 
             return sceneObjectGameEntity;
         }
@@ -87,7 +90,8 @@ namespace Pal3.Game.Scene.SceneObjects
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
             // Prevent duplicate triggers
-            if (_gameStateManager.GetCurrentState() != GameState.Gameplay) return;
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return;
 
             if (_isInteractionInProgress || ObjectInfo.Times == 0)
                 return;
@@ -102,7 +106,23 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            IGameEntity pedalSwitchEntity = GetGameEntity();
+            if (!IsActivated || HasPendingMotion)
+                yield break;
+            var owner = GetGameEntity();
+            try
+            {
+                yield return PressAsync(ctx, owner);
+            }
+            finally
+            {
+                if (ReferenceEquals(owner, GetGameEntity()))
+                    _isInteractionInProgress = false;
+            }
+        }
+
+        private IEnumerator PressAsync(InteractionContext ctx, IGameEntity pedalSwitchEntity)
+        {
+            using var motion = new PendingMotion(this);
             Vector3 platformCenterPosition = _platformController.GetCollider().bounds.center;
             Vector3 actorStandingPosition = new(
                 platformCenterPosition.x,
@@ -118,31 +138,49 @@ namespace Pal3.Game.Scene.SceneObjects
 
             // Play descending animation
             Vector3 finalPosition = pedalSwitchEntity.Transform.Position;
-            finalPosition.y -= DESCENDING_HEIGHT;
+            finalPosition.y -= GAME_BOX_DROP.ToUnityYPosition();
 
             yield return pedalSwitchEntity.Transform.MoveAsync(finalPosition,
                 DESCENDING_ANIMATION_DURATION,
                 AnimationCurveType.Sine);
 
-            // Only a physical step consumes a use. Leaving during the descent
-            // must not strand an untriggered lift behind a spent plate.
-            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()) ||
-                (_isInteractionInProgress && !IsInteractableBasedOnTimesCount()))
+            if (!motion.IsCurrent)
+                yield break;
+
+            bool CommitStep()
+            {
+                // Only a physical step consumes a use. A scripted move
+                // may have supplied a different starting height.
+                if (!motion.IsCurrent || (_isInteractionInProgress && !IsInteractableBasedOnTimesCount()))
+                    return false;
+                motion.Commit();
+                if (_isInteractionInProgress && ObjectInfo.Times == 0)
+                    SaveCurrentPosition(updateAnchor: true);
+#if PAL3A
+                // The original flips before running the plate script.
+                FlipAndSaveSwitchState();
+#endif
+                return true;
+            }
+
+#if PAL3A
+            // M07/1 has no plate script. Its one use buys the linked
+            // teapot's tilt and route script. Keep the plate retryable
+            // until the pot reaches its endpoint, even on a display toggle.
+            if (_isInteractionInProgress &&
+                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is TeapotObject pot)
+            {
+                yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
+                    pot.TiltFromPlateAsync(CommitStep), () => !ReferenceEquals(pedalSwitchEntity, GetGameEntity()));
+                yield break;
+            }
+#endif
+            if (!CommitStep())
                 yield break;
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
-                yield break;
-
-            yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
-            if (!ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
-                yield break;
-
-            #if PAL3A
-            FlipAndSaveSwitchState();
-            #endif
-
-            _isInteractionInProgress = false;
+            if (ReferenceEquals(pedalSwitchEntity, GetGameEntity()))
+                yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
         }
 
         public override void Deactivate()

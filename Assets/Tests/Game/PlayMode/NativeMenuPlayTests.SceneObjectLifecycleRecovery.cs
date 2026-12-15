@@ -139,6 +139,45 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeChest41LegacySlotCommitsSwitchOnlyAfterSuccessfulOpening()
+        {
+            yield return BootAndEnter();
+            using var economy = new RareChestWorldScope();
+            using var world = new NativeChestAllocationWorldScope();
+            var states = Get<SceneStateManager>();
+            GameScene scene = ObjectMovementLoad("m04", "1");
+            states.GetSceneObjectStateOverrides()[("m04", "1", 68)] = new SceneObjectStateOverride { ChestState = 0 };
+            scene.RestoreObjectState(68, restoreCheckpointObjects: true);
+            var chest = (ChestObject)scene.GetSceneObject(68);
+            Assert.That(chest.UsesLegacyChestCheckpoint, Is.True);
+            var context = new InteractionContext
+            {
+                CurrentScene = scene,
+                InitObjectId = 68,
+                StartedByPlayer = true,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+            };
+            var opening = chest.InteractAsync(context);
+            Assert.That(opening.MoveNext(), Is.True);
+            var animation = (IEnumerator)opening.Current;
+            Assert.That(animation.MoveNext(), Is.True);
+            Assert.That(chest.InteractAsync(context).MoveNext(), Is.False, "Ignore a second opening during playback.");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(68, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(68, 1));
+            Assert.That(animation.MoveNext(), Is.False);
+            Assert.That(opening.MoveNext(), Is.False);
+            Assert.That(chest.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(chest.ObjectInfo.Times, Is.EqualTo(1));
+
+            yield return chest.InteractAsync(context);
+            Assert.That(states.TryGetSceneObjectStateOverride("m04", "1", 68, out var opened), Is.True);
+            Assert.That(opened.SwitchState, Is.EqualTo(1));
+            Assert.That(opened.TimesCount, Is.Zero);
+            Assert.That(opened.ChestState, Is.EqualTo(2));
+            Assert.That(opened.NativeChestRecord, Is.Null);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeChest41InterruptedByHideCancelOrSceneLeaveCleansUpAndAwardsExactlyOnce()
         {
             using var poses = new GhostEntryProcessIsolation();
@@ -175,6 +214,7 @@ namespace Pal3.Game.Tests
                     Is.EquivalentTo(beforeItems));
             }
 
+            Assert.That(chest.ObjectInfo.SwitchState, Is.Zero);
             // Path A: Hide mid-animation via SceneActivateObjectCommand(68, 0).
             StartChest41(chest);
             Assert.That(chest.NativeChestRecord.InteractionState, Is.EqualTo(1));
@@ -207,6 +247,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("m04", "1", 68, out SceneObjectStateOverride savedAfterCancel),
                 Is.True);
             Assert.That(savedAfterCancel.NativeChestRecord.InteractionState, Is.Zero);
+            Assert.That(savedAfterCancel.NativeChestRecord.Info.SwitchState, Is.Zero);
             AssertNoRewardsYet();
 
             // Path C: Leave scene mid-animation, re-enter, then open to completion once.
@@ -234,6 +275,11 @@ namespace Pal3.Game.Tests
                 "Re-opening the previously interrupted chest completes normally.");
             Assert.That(playerManager.IsPlayerActorControlEnabled(), Is.True);
             Assert.That(reenteredChest.NativeChestRecord.InteractionState, Is.Zero);
+
+            Assert.That(reenteredChest.ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("m04", "1", 68, out var opened), Is.True);
+            Assert.That(opened.SwitchState, Is.EqualTo(1));
+            Assert.That(opened.NativeChestRecord.Info.SwitchState, Is.EqualTo(1));
 
             foreach (IGrouping<int, float> item in Enumerable.Range(0, 4)
                 .Select(reenteredChest.ObjectInfo.GetParameterValue)

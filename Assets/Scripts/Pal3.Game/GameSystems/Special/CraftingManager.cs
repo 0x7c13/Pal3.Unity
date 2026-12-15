@@ -139,7 +139,7 @@ namespace Pal3.Game.GameSystems.Special
                     break;
 #if PAL3A
                 case NativeMenuPage.Tasks:
-                    ShowTasks(0, back);
+                    ShowTasks(back);
                     break;
 #endif
                 case NativeMenuPage.Crafting:
@@ -289,7 +289,7 @@ namespace Pal3.Game.GameSystems.Special
                 rows.Add(("御剑飞行", () => _menu().OpenSwordTravel()));
 #elif PAL3A
             var rows = new List<(string, Action)> { ("合成与制作", () => ShowCrafting(0, () => ShowHome(back))) };
-            rows.Add(("任务", () => ShowTasks(0, () => ShowHome(back))));
+            rows.Add(("任务", () => ShowTasks(() => ShowHome(back))));
 #endif
             if (_state.JusticeBookEnabled)
                 rows.Add(("降妖谱", () => ShowCatalogue(0, () => ShowHome(back))));
@@ -297,26 +297,41 @@ namespace Pal3.Game.GameSystems.Special
         }
 
 #if PAL3A
-        private void ShowTasks(int selectedIndex, Action back)
+        private void ShowTasks(Action back)
         {
-            var tasks = ServiceLocator.Instance.Get<Task.TaskManager>().GetOpenedTasks();
+            var manager = ServiceLocator.Instance.Get<Task.TaskManager>();
+            var tasks = manager.GetMenuTasks();
             _menu().NativeRenderTasksView(
                 tasks,
-                selectedIndex,
-                next => ShowTasks(next, back),
-                () => ShowCrafting(0, () => ShowTasks(selectedIndex, back)),
-                _state.JusticeBookEnabled ? () => ShowCatalogue(0, () => ShowTasks(selectedIndex, back)) : null,
-                back);
+                manager.GetSelectedIndex(tasks),
+                next =>
+                {
+                    if ((uint)next < (uint)tasks.Length)
+                        manager.SelectTask(tasks[next].Id);
+                    ShowTasks(back);
+                },
+                () => ShowCrafting(0, () => ShowTasks(back)),
+                _state.JusticeBookEnabled ? () => ShowCatalogue(0, () => ShowTasks(back)) : null,
+                back, manager.IsCompleted);
         }
 #endif
 
-        private void ShowCatalogue(int page, Action back)
+        private CombatActorInfo[] GetCatalogueEntries()
         {
             var progress = ServiceLocator.Instance.Get<Battle.BattleManager>().Progress;
-            var allRecorded = _resources.GetCombatActorInfos().Values
-                .Where(actor => (int)actor.Type != 0 && progress.IsMonsterRecorded((int)actor.Id))
-                .OrderBy(actor => actor.Id)
-                .ToArray();
+            return CatalogueEntries(progress.RecordedMonsters, _resources.GetCombatActorInfos()).ToArray();
+        }
+
+        internal static IEnumerable<CombatActorInfo> CatalogueEntries(IEnumerable<int> ids, IDictionary<int, CombatActorInfo> actors)
+        {
+            foreach (int id in ids)
+                if (actors.TryGetValue(id, out var actor) && actor.Type != CombatActorType.MainActor)
+                    yield return actor;
+        }
+
+        private void ShowCatalogue(int page, Action back)
+        {
+            var allRecorded = GetCatalogueEntries();
 
             CombatActorType[] raceOrder =
             {
@@ -343,11 +358,7 @@ namespace Pal3.Game.GameSystems.Special
 
         private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back)
         {
-            var progress = ServiceLocator.Instance.Get<Battle.BattleManager>().Progress;
-            var allRecorded = _resources.GetCombatActorInfos().Values
-                .Where(actor => (int)actor.Type != 0 && progress.IsMonsterRecorded((int)actor.Id))
-                .OrderBy(actor => actor.Id)
-                .ToArray();
+            var allRecorded = GetCatalogueEntries();
 
             CombatActorType[] raceOrder =
             {
@@ -491,6 +502,7 @@ namespace Pal3.Game.GameSystems.Special
                 return false;
             }
 
+#if PAL3
             bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
             int currentPractice = 0;
             if (medicine && (!_state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) ||
@@ -500,15 +512,22 @@ namespace Pal3.Game.GameSystems.Special
                 return false;
             }
 
-            int currentChance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, currentPractice + 1) : 100;
+            // MagicUI::ComboFinal increments the saved float before truncating it for the roll.
+            float nextRate = medicine ? Math.Min(1f, _state.MedicineRate(recipe.Actor, recipe.Product) + 0.01f) : 1f;
+            int currentChance = (int)(nextRate * 100f);
+#elif PAL3A
+            const int currentChance = 100;
+#endif
             int roll = rollPercent != null ? rollPercent() : UnityEngine.Random.Range(0, 100);
             bool success = roll < currentChance;
             bool committed = CraftingRules.TryCraft(_inventory, recipe, success);
+#if PAL3
             if (committed && medicine)
             {
                 _state.Compose[recipe.Actor][recipe.Product] = Math.Min(100, currentPractice + 1);
+                _state.SetMedicineRate(recipe.Actor, recipe.Product, nextRate);
             }
-#if PAL3A
+#elif PAL3A
             if (committed && recipe.Blueprint != 0)
             {
                 _state.CraftedBlueprints.Add(recipe.Blueprint);
@@ -562,20 +581,17 @@ namespace Pal3.Game.GameSystems.Special
                 CraftingRecipe recipe = filtered[i];
                 int entryIndex = i;
                 bool medicine = recipe.Blueprint == 0 && recipe.Actor >= 0;
-                int practice = medicine && _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> actorRecipes) &&
-                    actorRecipes.TryGetValue(recipe.Product, out int learnedPractice)
-                    ? learnedPractice
-                    : 0;
-                int chance = medicine ? CraftingRules.SuccessChance(recipe.Actor, recipe.Product, practice + 1) : 100;
-#if PAL3A
+#if PAL3
+                int chance = medicine ? (int)(_state.MedicineRate(recipe.Actor, recipe.Product) * 100f) : 100;
+                bool needsLearning = false;
+                bool alreadyCrafted = false;
+                bool canLearn = false;
+#elif PAL3A
+                const int chance = 100;
                 bool needsLearning = recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint);
                 bool alreadyCrafted = recipe.Blueprint != 0 && recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint);
                 bool canLearn = needsLearning && _inventory.HaveItem(recipe.Blueprint) &&
                     _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor);
-#elif PAL3
-                bool needsLearning = false;
-                bool alreadyCrafted = false;
-                bool canLearn = false;
 #endif
                 bool canCraft = CanCraft(recipe, isSmeltingEntry);
                 var materials = recipe.Materials

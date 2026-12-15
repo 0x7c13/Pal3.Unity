@@ -34,8 +34,11 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public Dictionary<int, PlayerProgressManager.ActorProgress> Progress = new();
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Items = new();
         [JsonProperty(Required = Required.Always)] public int Money;
+        // Positions of absent members can overlap the live formation.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Dictionary<int, int> InactiveFormation;
         public double PlayTimeSeconds;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string OriginalArchiveSha256;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int OriginalImportRevision;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] Screenshot;
         public SavedBattleProgress Battle;
         public GameSystems.Special.SpecialGameplayState Special;
@@ -62,8 +65,14 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public Dictionary<int, SavedSceneActor> Actors = new();
         [JsonProperty(Required = Required.Always)] public SavedCamera Camera = new();
         [JsonProperty(Required = Required.AllowNull)] public string ScriptMusic;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int ScriptMusicLoop;
+        // Archive metadata, in 2D, 3D, music order. Loading a slot must not change local preferences.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float[] AudioLevels;
         [JsonProperty(Required = Required.Always)] public int ScreenEffect = -1;
 #if PAL3
+        // Only store WishPool.flower when it differs from the inferred
+        // M16/4 switch. Null keeps older v2 slots on the master-switch rule.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? NativeDivineTreeFlowersOpen;
         public int TitleMiniGames;
         public GameSystems.Special.PawnshopState Pawnshop;
         public GameSystems.Special.SceneChallengeState Challenge;
@@ -74,9 +83,24 @@ namespace Pal3.Game.State
 #elif PAL3A
         // Older A v2 slots omit snow: null preserves scene-entry fallback.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? SnowActive;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? WaterMagicActive;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedSceneFog Fog;
         public int? NativeThreePhaseCycle;
         // Missing in old v2 saves means unknown, not native process initialization.
         public int? NativeWater53Count;
+        // Keep the original 128 or 142 bytes, including the opaque suffix.
+        // Padding a short block in place would reinterpret suffix bytes as rooms.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] NativeSceneData;
+        // PAL3A's lineup panel writes -1 when cleared. Preserve the distinct
+        // zero found in original archives and leave older v2 saves unspecified.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeProtectionTarget;
+        // Separate 20-byte block after the pet pose in the players section.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] NativeStarData;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeTaskSeek;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string SelectedTaskId;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string[] TaskOrder;
+        // The native completion flag belongs to the task slot, independently of script history.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string[] CompletedTaskSlots;
         public GameSystems.Special.TitleAchievementProgress Titles;
         public bool CompletionSave;
         public bool LegacyFlowerToggled;
@@ -103,6 +127,8 @@ namespace Pal3.Game.State
     internal sealed class SavedBattleProgress
     {
         public EncounterOutcome LastOutcome;
+        // Older v2 saves have no baseline. Count only known entries after loading those slots.
+        public uint BattleCount;
 
         // A previous v2 build could save a synthetic story checkpoint. Only accept played or imported progress.
         [Preserve]
@@ -116,7 +142,8 @@ namespace Pal3.Game.State
         public Dictionary<int, int> AiProfiles = new();
         // Optional v2 extension; missing older slots start with no memory.
         public List<SavedBattlePlayerMemory> PlayerMemory = new();
-        public HashSet<int> DefeatedMonsters = new();
+        // The catalogue pages within each race follow first encounters, not numeric IDs.
+        public List<int> DefeatedMonsters = new();
 #if PAL3
         public BattleModel.BattleMagicSword MagicSword = new();
 #elif PAL3A
@@ -124,11 +151,26 @@ namespace Pal3.Game.State
         public int SpiritWheelUseCount;
 #endif
 
+        internal static bool IsValidCatalogue(List<int> ids) => ids != null &&
+            ids.All(id => id > 0) && ids.Distinct().Count() == ids.Count;
+
+        internal void RecordMonster(int id)
+        {
+            if (!DefeatedMonsters.Contains(id))
+                DefeatedMonsters.Add(id);
+        }
+
+        internal void RecordMonsters(IEnumerable<int> ids)
+        {
+            foreach (int id in ids)
+                RecordMonster(id);
+        }
+
         internal bool IsValid()
         {
             if (StoryPreview || !Enum.IsDefined(typeof(EncounterOutcome), LastOutcome) ||
                 !BattlePlayerMemoryStorage.IsValid(PlayerMemory) ||
-                DefeatedMonsters == null || DefeatedMonsters.Any(id => id <= 0) ||
+                !IsValidCatalogue(DefeatedMonsters) ||
                 AiProfiles == null || AiProfiles.Any(profile => profile.Value is < 0 or > 63 ||
                     !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)profile.Key)) ||
                 TreasureUses == null || TreasureUses.Any(item =>
@@ -159,10 +201,11 @@ namespace Pal3.Game.State
         internal SavedBattleProgress Copy() => new()
         {
             LastOutcome = LastOutcome,
+            BattleCount = BattleCount,
             TreasureUses = new Dictionary<int, int>(TreasureUses),
             AiProfiles = new Dictionary<int, int>(AiProfiles),
             PlayerMemory = PlayerMemory?.Select(player => player?.Copy()).ToList(),
-            DefeatedMonsters = new HashSet<int>(DefeatedMonsters),
+            DefeatedMonsters = new List<int>(DefeatedMonsters),
 #if PAL3
             MagicSword = MagicSword.Copy(),
 #elif PAL3A
@@ -218,6 +261,8 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public int TransformOption;
         public float? Distance;
         public float? FieldOfView;
+        // The original spring stores its current focus, including the indoor height offset.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Core.Primitives.GameBoxVector3? GameBoxLookAt;
 #if PAL3A
         public float? DirectionX;
         public float? DirectionZ;
@@ -226,6 +271,25 @@ namespace Pal3.Game.State
     }
 
 #if PAL3A
+    [Preserve]
+    internal sealed class SavedSceneFog
+    {
+        // Native mode 0 explicitly disables fog. Missing v2 data keeps scene script behavior.
+        public int Mode;
+        public float Red, Green, Blue, Alpha;
+        public float Start, End, Intensity, Height;
+
+        // Native color channels can round slightly outside the byte range.
+        internal static float Channel(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 255f) : value;
+
+        internal SavedSceneFog Copy() => (SavedSceneFog)MemberwiseClone();
+
+        internal bool IsValid() => Mode is >= 0 and <= 2 &&
+            Red is >= 0f and <= 255f && Green is >= 0f and <= 255f && Blue is >= 0f and <= 255f &&
+            Alpha is >= 0f and <= 255f &&
+            float.IsFinite(Start) && float.IsFinite(End) && float.IsFinite(Intensity) && float.IsFinite(Height);
+    }
+
     [Preserve]
     internal sealed class SavedLegacyCamera
     {

@@ -9,8 +9,6 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
-    using System.Reflection;
-    using System.Runtime.Serialization;
     using Constants;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
@@ -28,6 +26,63 @@ namespace Pal3.Game.Tests
     public sealed class CraftingEntryPolicyTests
     {
 #if PAL3
+        [Test]
+        public void MedicineUsesNativeFloatStepsAndOnlyUpdatesOnCommittedAttempts()
+        {
+            var items = new Dictionary<int, GameItemInfo>
+            {
+                [6201] = new() { Id = 6201, Type = ItemType.Healing },
+                [6202] = new() { Id = 6202, Type = ItemType.Healing },
+            };
+            TeamManager team = TestTeam.Create(0);
+            using var inventory = new InventoryManager(items);
+            using var favor = new FavorManager();
+            using var actors = CreateProgress(items, team, inventory);
+            using var crafting = new CraftingManager(items, inventory, actors, team, favor);
+            var state = new SpecialGameplayState { Compose = new() { [0] = new() { [6202] = 30 } } };
+            var medicine = CraftingRules.Medicine(6202);
+            medicine.Actor = 0;
+            crafting.Restore(state);
+            Assert.That((int)(state.MedicineRate(0, 6202) * 100f), Is.EqualTo(89));
+            Assert.That(crafting.TryCraftForEntry(medicine, false, () => 0, out _, out _), Is.False);
+            Assert.That(crafting.Capture().Compose[0][6202], Is.EqualTo(30));
+
+            Assert.That(inventory.TryAdd(6201, 22), Is.True);
+            for (int attempt = 1; attempt <= 11; attempt++)
+            {
+                int roll = attempt == 1 ? 90 : 99;
+                Assert.That(crafting.TryCraftForEntry(medicine, false, () => roll, out bool success, out _), Is.True);
+                Assert.That(success, Is.EqualTo(attempt == 11));
+                var snapshot = crafting.Capture();
+                if (attempt == 10)
+                {
+                    Assert.That(snapshot.MedicineRate(0, 6202), Is.LessThan(1f));
+                    Assert.That(snapshot.MedicineRateOverrides, Is.Not.Null);
+                }
+                crafting.Restore(Newtonsoft.Json.JsonConvert.DeserializeObject<SpecialGameplayState>(
+                    Newtonsoft.Json.JsonConvert.SerializeObject(snapshot)));
+            }
+            Assert.That(inventory.GetQuantity(6202), Is.EqualTo(1));
+            Assert.That(crafting.Capture().MedicineRate(0, 6202), Is.EqualTo(1f));
+            Assert.That(crafting.Capture().MedicineRateOverrides, Is.Null);
+        }
+
+        [Test]
+        public void MedicineOverridesAreValidatedCopiedAndClearedIndependently()
+        {
+            var state = new SpecialGameplayState();
+            state.SetMedicineRate(0, 6202, 0.735f);
+            Assert.That(state.IsValid(), Is.True);
+            var copy = state.Copy();
+            copy.ClearMedicineRate(0, 6202);
+            Assert.That(copy.MedicineRate(0, 6202), Is.EqualTo(0.6f));
+            Assert.That(state.MedicineRate(0, 6202), Is.EqualTo(0.735f));
+            state.SetMedicineRate(0, 6202, float.NaN);
+            Assert.That(state.IsValid(), Is.False);
+            state.SetMedicineRate(0, 6202, 1.1f);
+            Assert.That(state.IsValid(), Is.False);
+        }
+
         [Test]
         public void PortableCraftingAndNpcSmeltingEnforceSeparateRecipePoolsAndConserveInventory()
         {
@@ -49,7 +104,7 @@ namespace Pal3.Game.Tests
                 [82101] = new() { Id = 82101, Name = "测试神兵", Type = ItemType.Weapon },
             };
 
-            TeamManager team = CreateTeam(0);
+            TeamManager team = TestTeam.Create(0);
             using var inventory = new InventoryManager(items);
             using var favor = new FavorManager();
             using var actors = CreateProgress(items, team, inventory);
@@ -131,7 +186,7 @@ namespace Pal3.Game.Tests
                 FileConstants.CombatDataFolderVirtualPath + GameConstants.AppName + "_Softstar.gdb"));
             GdbFile database = new GdbFileReader().Read(input, 936);
 
-            TeamManager team = CreateTeam(0);
+            TeamManager team = TestTeam.Create(0);
             using var inventory = new InventoryManager(database.GameItemInfos);
             using var favor = new FavorManager();
             using var actors = new PlayerProgressManager(database.CombatActorInfos, database.GameItemInfos, team, inventory, database.SkillInfos);
@@ -174,7 +229,7 @@ namespace Pal3.Game.Tests
                 [82101] = new() { Id = 82101, Name = "测试成品", Type = ItemType.Weapon },
             };
 
-            TeamManager team = CreateTeam(0);
+            TeamManager team = TestTeam.Create(0);
             using var inventory = new InventoryManager(items);
             using var favor = new FavorManager();
             using var actors = CreateProgress(items, team, inventory);
@@ -200,15 +255,6 @@ namespace Pal3.Game.Tests
             Assert.That(inventory.GetQuantity(82101), Is.EqualTo(1));
         }
 #endif
-
-        private static TeamManager CreateTeam(params int[] actors)
-        {
-            var team = (TeamManager)FormatterServices.GetUninitializedObject(typeof(TeamManager));
-            FieldInfo formation = typeof(TeamManager).GetField("_formation", BindingFlags.Instance | BindingFlags.NonPublic);
-            formation.SetValue(team, new Dictionary<PlayerActorId, ElementPosition>());
-            team.RestoreFormation(actors.Select((actor, index) => (actor, index)).ToDictionary(item => item.actor, item => item.index));
-            return team;
-        }
 
         private static PlayerProgressManager CreateProgress(IDictionary<int, GameItemInfo> items,
             TeamManager team, InventoryManager inventory) => new(

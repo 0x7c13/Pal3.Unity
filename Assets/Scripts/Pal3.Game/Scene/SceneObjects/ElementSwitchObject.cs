@@ -8,6 +8,7 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+    using System.Linq;
     using Command;
     using Command.Extensions;
     using Common;
@@ -30,6 +31,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private const float MAX_INTERACTION_DISTANCE = 3f;
 
         private SceneObjectMeshCollider _meshCollider;
+        private IGameEntity _pendingOwner;
 
         public ElementSwitchObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -38,30 +40,28 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            if (CompletedAnimation() && ModelType == SceneObjectModelType.CvdModel)
+            bool completed = CompletedAnimation();
+            if (completed && ModelType == SceneObjectModelType.CvdModel)
             {
                 CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
                 cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
             }
 
-            if (ObjectInfo.IsNonBlocking == 0)
-            {
-                if (!(ObjectInfo.SwitchState == 1 && ObjectInfo.Parameters[0] == 1))
-                {
-                    // Add collider to block player
-                    _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                }
-            }
+            // An odd number of attempts can mean a failed roll. Restore passage
+            // from the completed animation, just as the live interaction does.
+            if (ObjectInfo.IsNonBlocking == 0 && !(completed && ObjectInfo.Parameters[0] == 1))
+                _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
             return sceneObjectGameEntity;
         }
 
         public override bool IsDirectlyInteractable(float distance)
         {
-            return IsActivated &&
+            return IsActivated && _pendingOwner == null &&
                    distance < MAX_INTERACTION_DISTANCE &&
                    ObjectInfo.Times > 0;
         }
@@ -73,76 +73,148 @@ namespace Pal3.Game.Scene.SceneObjects
             // Native touch type 1 only: direct scripts and linked-object interactions are rejected.
             if (!ctx.StartedByPlayer || ctx.InitObjectId != ObjectInfo.Id || ObjectInfo.Times == 0)
                 yield break;
-            if (ObjectInfo.LinkedObjectId == INVALID_SCENE_OBJECT_ID ||
-                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) == null)
+            if (!IsActivated || _pendingOwner != null || !IsCurrentRoom(ctx) ||
+                ObjectInfo.LinkedObjectId == INVALID_SCENE_OBJECT_ID ||
+                ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is not { } linked)
                 yield break;
-            bool success = false;
-            yield return ElementMechanismRules.AttemptAsync(this, ctx, value => success = value);
-            if (!success)
-                yield break;
-            if (ObjectInfo.CanOnlyBeTriggeredOnce != 0)
-                ElementMechanismRules.CommitSpecialUse(this);
 
-            PlaySfxIfAny();
-
-            if (ModelType == SceneObjectModelType.CvdModel)
+            var entity = GetGameEntity();
+            _pendingOwner = entity;
+            bool Current() => IsCurrentRoom(ctx) && IsActivated && ReferenceEquals(entity, GetGameEntity()) &&
+                ReferenceEquals(ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId), linked);
+            bool animated = false;
+            bool cameraMoved = false;
+            bool committed = false;
+            try
             {
-                yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-                Pal3.Instance.Execute(new SceneSaveGlobalObjectAnimationCompletedCommand(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, true));
+                (int Actor, int Percent)? reward = null;
+                yield return ElementMechanismRules.AttemptAsync(this, ctx, RecordAttempt, value => reward = value, Current);
+                if (reward == null || !Current())
+                    yield break;
 
-                // Remove collider to allow player to pass through
-                if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
+                PlaySfxIfAny();
+                if (ModelType == SceneObjectModelType.CvdModel)
                 {
-                    _meshCollider.Destroy();
-                    _meshCollider = null;
-                }
-            }
-
-            // Disable associated effect object if any
-            if (ObjectInfo.Times == 0 && ObjectInfo.EffectModelType != 0)
-            {
-                Pal3.Instance.Execute(new SceneActivateObjectCommand((int)ObjectInfo.EffectModelType, 0));
-            }
-
-            var shouldResetCamera = false;
-
-            // Interact with linked object if any
-            if (ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID)
-            {
-                SceneObject linkedObject = ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId);
-
-                shouldResetCamera = true;
-
-                yield return MoveCameraToLookAtPointAsync(
-                    linkedObject.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                    ctx.PlayerActorGameEntity.Transform);
-
-                if (!string.IsNullOrEmpty(linkedObject.ObjectInfo.SfxName))
-                {
-                    Pal3.Instance.Execute(new PlaySfxCommand(linkedObject.ObjectInfo.SfxName, 1));
+                    animated = true;
+                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                    if (!Current())
+                        yield break;
                 }
 
-                yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
-                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-                yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
+                cameraMoved = true;
+                yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
+                    MoveCameraToLookAtPointAsync(linked.ObjectInfo.GameBoxPosition.ToUnityPosition(),
+                        ctx.PlayerActorGameEntity.Transform), () => !Current());
+                if (!Current())
+                    yield break;
+
+                // The attempt and parity were recorded on approach. Spend the
+                // one use and award XP only when its destination can be published
+                // in the same frame. Otherwise M01/2 can lose its ladder forever.
+                if (ObjectInfo.CanOnlyBeTriggeredOnce != 0)
+                    ElementMechanismRules.CommitSpecialUse(this, reward.Value);
+                committed = true;
+                if (ModelType == SceneObjectModelType.CvdModel)
+                {
+                    SaveCompletedAnimation();
+                    if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
+                    {
+                        _meshCollider.Destroy();
+                        _meshCollider = null;
+                    }
+                }
+                ElementMechanismRules.HideSpentEffect(ctx.CurrentScene, this);
+
+                // Scripts can hide their own switch. Only cancel the remaining
+                // presentation when the room itself is gone.
+                var presentation = CommitLink(ctx, linked);
+                yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
+                    FinishLinkAsync(presentation), () => !IsCurrentRoom(ctx));
+            }
+            finally
+            {
+                if (ReferenceEquals(_pendingOwner, entity))
+                {
+                    _pendingOwner = null;
+                    if (!committed && animated && Current())
+                        GetCvdModelRenderer().SetCurrentTime(0);
+                }
+                if (cameraMoved && IsCurrentRoom(ctx))
+                    ResetCamera();
+            }
+        }
+
+        private IEnumerator CommitLink(InteractionContext ctx, SceneObject linked)
+        {
+            if (!string.IsNullOrEmpty(linked.ObjectInfo.SfxName))
+                Pal3.Instance.Execute(new PlaySfxCommand(linked.ObjectInfo.SfxName, 1));
+
+            if (linked is DoorObject door)
+            {
+                door.EnqueueNativeDoorInteraction(ctx);
+                return null;
             }
 
-            if (shouldResetCamera)
+            if (!linked.IsActivated && linked is ClimbableObject or LiftingPlatformObject or AutoTriggerObject)
             {
-                ResetCamera();
+                // Native LinkObject changes active without setting the script
+                // flag. In M05/1 the last of five lights also reveals ladder 2.
+                var scene = ctx.CurrentScene;
+                scene.SetNativeMechanismActivation(linked, true);
+                ushort nextId = linked.ObjectInfo.LinkedObjectId;
+                if (nextId != INVALID_SCENE_OBJECT_ID && scene.GetSceneObject(nextId) is ClimbableObject ladder &&
+                    !ladder.IsActivated && scene.GetSceneObjects().Where(item => item.ObjectInfo.LinkedObjectId == nextId)
+                        .All(item => item.IsActivated))
+                {
+                    scene.SetNativeMechanismActivation(ladder, true);
+                    return ShowLadderAsync(ctx, ladder);
+                }
+                return null;
             }
+
+            return ActivateOrInteractWithObjectIfAnyAsync(ctx, linked.ObjectInfo.Id);
+        }
+
+        private IEnumerator ShowLadderAsync(InteractionContext ctx, SceneObject ladder)
+        {
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
+            ResetCamera();
+            yield return null;
+            yield return MoveCameraToLookAtPointAsync(ladder.ObjectInfo.GameBoxPosition.ToUnityPosition(),
+                ctx.PlayerActorGameEntity.Transform);
+        }
+
+        private IEnumerator FinishLinkAsync(IEnumerator presentation)
+        {
+            if (presentation != null)
+                yield return presentation;
+            yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
+        }
+
+        private void RecordAttempt()
+        {
+            // Type 2 toggles during approach, even on failure. The use limit
+            // and final animation are committed only after success.
+            RecordInteraction();
+            FlipAndSaveSwitchState();
         }
 
         private bool CompletedAnimation()
         {
             var states = Engine.Services.ServiceLocator.Instance.Get<State.SceneStateManager>();
-            return states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var state) &&
-                (state.InteractionAnimationCompleted == true || state.InteractionAnimationCompleted == null &&
-                    ObjectInfo.SwitchState == 1 && ObjectInfo.Times == 0);
+            if (!states.TryGetSceneObjectStateOverride(SceneInfo.CityName, SceneInfo.SceneName, ObjectInfo.Id, out var state))
+                return false;
+
+            // Old slots may only have the spent use. Type 2 flips on failed
+            // attempts too, so a completed one-shot can have even parity.
+            return state.InteractionAnimationCompleted ??
+                (ObjectInfo.Times == 0 && (ObjectInfo.CanOnlyBeTriggeredOnce != 0 || ObjectInfo.SwitchState == 1));
         }
 
         public override void Deactivate()
         {
+            _pendingOwner = null;
             if (_meshCollider != null)
             {
                 _meshCollider.Destroy();

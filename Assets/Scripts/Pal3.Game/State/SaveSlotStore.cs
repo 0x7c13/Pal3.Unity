@@ -94,6 +94,11 @@ namespace Pal3.Game.State
             return Path.Combine(_variantRoot, $"slot_{slot}.save");
         }
 
+        // A directory at either file name prevents a usable, revision-checked
+        // save. Check both paths when selecting a slot and again at publication.
+        private static bool IsSlotEmpty(string path) =>
+            !File.Exists(path) && !File.Exists(path + ".bak") && !Directory.Exists(path) && !Directory.Exists(path + ".bak");
+
         internal string GetVisibleSlotPath(int slot)
         {
             lock (SlotLock)
@@ -307,7 +312,7 @@ namespace Pal3.Game.State
                 Directory.CreateDirectory(_variantRoot);
                 using var writer = OpenWriterLock(path);
                 string backup = path + ".bak";
-                if (!replaceExisting && (File.Exists(path) || File.Exists(backup)))
+                if (!replaceExisting && !IsSlotEmpty(path))
                     return false;
 
                 // Validate the same bytes that passed the revision check.
@@ -319,7 +324,8 @@ namespace Pal3.Game.State
 
                 string primaryPayload = DecodePayload(primary.Bytes);
                 string backupPayload = DecodePayload(secondary.Bytes);
-                bool primaryValid = ReadValidated(primaryPayload, validate, out bool newerPrimary) != null;
+                GameSaveSnapshot primarySnapshot = ReadValidated(primaryPayload, validate, out bool newerPrimary);
+                bool primaryValid = primarySnapshot != null;
                 bool backupValid = ReadValidated(backupPayload, validate, out bool newerBackup) != null;
 #if PAL3A
                 if (slot == SaveManager.CompletionSaveSlotIndex)
@@ -343,10 +349,33 @@ namespace Pal3.Game.State
                     throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
                 // Keep the backup if the primary failed validation or scene restoration.
-                if (primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes))
-                    Publish(backup, primary.Bytes, Array.Empty<byte>());
+                bool rotateBackup = primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes);
+#if PAL3A
+                // FINISH can fail after slot 98 commits. An identical import is
+                // already complete. In-game saves must still open the primary to
+                // publish archive history, but need not displace a valid backup.
+                if (slot == SaveManager.CompletionSaveSlotIndex && primaryValid && GetFileChecksum(primary.Bytes) == checksum)
+                {
+                    if (record is OriginalCompletionRecord)
+                        return true;
+                    if (backupValid && primarySnapshot?.CompletionSave == true)
+                        rotateBackup = false;
+                }
+#endif
+                string backupOnReplace = null;
+                if (rotateBackup)
+                {
+#if PAL3A
+                    // A legacy ordinary save in slot 98 may have the only usable
+                    // completion in its backup. Defer rotation until the new primary commits.
+                    if (slot == SaveManager.CompletionSaveSlotIndex && primarySnapshot is { CompletionSave: false } && backupValid)
+                        backupOnReplace = backup;
+                    else
+#endif
+                        Publish(backup, primary.Bytes, Array.Empty<byte>());
+                }
 
-                Publish(path, header, payload, onPrimaryOpened, replaceExisting);
+                Publish(path, header, payload, onPrimaryOpened, replaceExisting, backupOnReplace);
                 if (record is GameSaveSnapshot saved)
                     RememberIdentity(checksum, saved);
                 _unsavedRestoreFailures.Remove(slot);
@@ -508,7 +537,7 @@ namespace Pal3.Game.State
         private static string GetFileChecksum(byte[] bytes) => Utf8.GetString(bytes, HeaderPrefix.Length, HashLength);
 
         private static void Publish(string path, byte[] bytes, byte[] payload, Action onOpened = null,
-            bool replaceExisting = true)
+            bool replaceExisting = true, string backupOnReplace = null)
         {
             string temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
             try
@@ -526,10 +555,27 @@ namespace Pal3.Game.State
                 }
 
                 // A non-cooperating writer may have created the target during the flush.
-                if (!replaceExisting && File.Exists(path + ".bak"))
-                    throw new IOException("A backup appeared in the selected save slot.");
+                if (!replaceExisting && !IsSlotEmpty(path))
+                    throw new IOException("The selected save slot is no longer empty.");
                 if (replaceExisting && File.Exists(path))
-                    File.Replace(temporaryPath, path, null);
+                {
+                    // Unity can move the old primary before installing its replacement.
+                    // Leave the existing backup in place across both steps.
+                    string previous = backupOnReplace == null ? null : temporaryPath + ".previous";
+                    File.Replace(temporaryPath, path, previous);
+                    if (previous != null)
+                    {
+                        try
+                        {
+                            File.Replace(previous, backupOnReplace, null);
+                        }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        {
+                            // The primary is committed. Retain the previous save for recovery.
+                            Engine.Logging.EngineLogger.LogWarning($"Unable to rotate save backup from {previous}: {exception.Message}");
+                        }
+                    }
+                }
                 else
                     File.Move(temporaryPath, path);
             }
