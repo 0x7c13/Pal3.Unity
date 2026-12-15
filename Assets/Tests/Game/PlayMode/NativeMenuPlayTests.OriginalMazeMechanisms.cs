@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System;
     using System.Buffers.Binary;
     using System.Collections;
+    using System.Linq;
     using System.Reflection;
     using Actor.Controllers;
     using Core.Command.SceCommands;
@@ -48,6 +49,60 @@ namespace Pal3.Game.Tests
                 .GetMethod("ReadObject", BindingFlags.Static | BindingFlags.NonPublic)
                 .CreateDelegate(typeof(ObjectMovementOriginalRecordReader));
             return reader(record, info, scene.GetSceneInfo(), Get<GameResourceProvider>(), -1);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsApplyNativeReloadRules()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var box = ObjectMovementAuthored(scene, 13);
+            Assert.That(box.Type, Is.EqualTo(SceneObjectType.Pushable));
+            var moved = box.GameBoxPosition;
+            moved.X += 50f;
+            Assert.That(ImportMazeObject(scene, box, moved).GameBoxPosition, Is.EqualTo(moved));
+            box.ScriptId = 2019;
+            Assert.That(ImportMazeObject(scene, box, moved), Is.Null);
+            box.ScriptId = 0;
+            box.Parameters = (int[])box.Parameters.Clone();
+            box.Parameters[0] = 0;
+            Assert.That(ImportMazeObject(scene, box, moved), Is.Null);
+            box.Parameters[0] = 1;
+            var resources = Get<GameResourceProvider>();
+            ScnFile ReadScene(string city, string room) => resources.GetGameResourceFile<ScnFile>(
+                Core.Contract.Constants.FileConstants.GetScnFileVirtualPath(city, room));
+            Assert.That(PushableObject.CanRestorePosition(box, ReadScene("m02", "3").SceneInfo), Is.False);
+
+            var file = ReadScene("q17", "n02");
+            var info = file.ObjectInfos.Single(o => o.Id == 5);
+            Assert.That(info.Type, Is.EqualTo(SceneObjectType.Switch));
+            info.Parameters = (int[])info.Parameters.Clone();
+            void CheckPose(byte times, byte on, int door, bool atEnd)
+            {
+                info.Times = times;
+                info.SwitchState = on;
+                info.Parameters[0] = door;
+                var toggle = new SwitchObject(info, file.SceneInfo);
+                try
+                {
+                    toggle.Activate(resources, Core.Primitives.Color.White);
+                    var renderer = toggle.GetCvdModelRenderer();
+                    float duration = renderer.GetDefaultAnimationDuration();
+                    Assert.That(duration, Is.GreaterThan(0f));
+                    Assert.That(renderer.GetCurrentAnimationTime(), Is.EqualTo(atEnd ? duration : 0f).Within(.001f));
+                    Assert.That(toggle.ObjectInfo.SwitchState, Is.EqualTo(on));
+                }
+                finally
+                {
+                    toggle.Deactivate();
+                }
+            }
+            CheckPose(255, 1, 0, false);
+            CheckPose(255, 1, 1, true);
+            CheckPose(255, 0, 1, false);
+            CheckPose(0, 0, 0, true);
+            info.Parameters[2] = 2;
+            Assert.That(ImportMazeObject(scene, info, moved, switchState: 1), Is.Null);
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
@@ -275,7 +330,7 @@ namespace Pal3.Game.Tests
                 var expected = normalize ? authored.GameBoxPosition : position;
                 Assert.That(live.GameBoxPosition.Value, Is.EqualTo(expected));
                 Assert.That(plate.GetGameEntity().Transform.Position.y,
-                    Is.EqualTo(expected.ToUnityPosition().y - (normalize ? .5f : 0f)).Within(.001f));
+                    Is.EqualTo(expected.ToUnityPosition().y - (normalize ? .35f : 0f)).Within(.001f));
             }
 
             var first = scene.GetSceneObject(17).GetGameEntity().Transform;
@@ -328,7 +383,7 @@ namespace Pal3.Game.Tests
             });
             sword = LoadMazeWithoutCombatNpcs("m24", "3");
             var restored = sword.GetSceneObject(8).GetGameEntity().Transform;
-            Assert.That(restored.Position.y, Is.EqualTo(plate.GameBoxPosition.ToUnityPosition().y - .5f).Within(.001f));
+            Assert.That(restored.Position.y, Is.EqualTo(plate.GameBoxPosition.ToUnityPosition().y - .35f).Within(.001f));
             var first = sword.GetSceneObject(17).GetGameEntity().Transform;
             var second = sword.GetSceneObject(10).GetGameEntity().Transform;
             var firstPosition = first.Position;

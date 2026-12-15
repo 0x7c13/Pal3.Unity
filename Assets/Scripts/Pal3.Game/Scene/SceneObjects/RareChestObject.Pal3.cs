@@ -12,6 +12,12 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Cpk;
+    using Core.DataReader.Cvd;
+    using Core.Primitives;
+    using Core.Utilities;
+    using Data;
+    using Engine.Extensions;
     using Engine.Services;
     using GameSystems.Team;
     using State;
@@ -19,6 +25,57 @@ namespace Pal3.Game.Scene.SceneObjects
     public sealed partial class RareChestObject
     {
         private bool _pal3Opening;
+
+        private Color _pal3Tint;
+
+        internal bool Pal3ChestCompleted
+        {
+            get; private set;
+        }
+
+        internal void RestorePal3Chest(SceneObjectStateOverride state)
+        {
+            Pal3ChestCompleted = state?.RareChestCompleted == true || state?.RareChestFailures == 3;
+            if (state?.RareChestFailures == 3)
+                ModelFileVirtualPath = BrokenPal3ChestPath();
+        }
+
+        // Native SceneObj::OnLoad replaces wz02_N.cvd with wz20_N.cvd on
+        // the third failure. Keep the authored name for later scene rebuilds.
+        private string BrokenPal3ChestPath() =>
+            FileConstants.GetGameObjectModelFileVirtualPath($"wz20_{ObjectInfo.Name[^5]}.cvd");
+
+        private void HoldFinalPal3ChestFrame()
+        {
+            var model = GetCvdModelRenderer();
+            if (model != null)
+                model.SetCurrentTime(model.GetDefaultAnimationDuration());
+        }
+
+        private void CompletePal3Chest(SceneStateManager states, int failures)
+        {
+            // Commit before awarding items. A completed chest is visible but
+            // no longer owns navigation cells, blocks the player or accepts input.
+            Pal3ChestCompleted = true;
+            states.CompleteRareChest(SceneInfo, ObjectInfo.Id, failures);
+            if (_meshCollider != null)
+            {
+                _meshCollider.DisableNativeCollision();
+                _meshCollider.Destroy();
+                _meshCollider = null;
+            }
+            if (failures == 3)
+            {
+                var resources = ServiceLocator.Instance.Get<GameResourceProvider>();
+                ModelFileVirtualPath = BrokenPal3ChestPath();
+                var textureProvider = resources.CreateTextureResourceProvider(
+                    CoreUtility.GetDirectoryName(ModelFileVirtualPath, CpkConstants.DirectorySeparatorChar));
+                GetCvdModelRenderer().Init(resources.GetGameResourceFile<CvdFile>(ModelFileVirtualPath),
+                    textureProvider, resources.GetMaterialManager(), _pal3Tint);
+            }
+            HoldFinalPal3ChestFrame();
+            NotifyNativeMapChanged();
+        }
 
         private static readonly int[,] OpeningChance =
         {
@@ -46,7 +103,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator InteractPal3RareChestAsync(InteractionContext context)
         {
-            if (_pal3Opening || !IsActivated || context.CurrentScene == null ||
+            if (_pal3Opening || Pal3ChestCompleted || !IsActivated || context.CurrentScene == null ||
                 !ReferenceEquals(ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene(), context.CurrentScene))
                 yield break;
             bool IsCurrent() => IsActivated &&
@@ -79,7 +136,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         yield break;
                     if (actor != 0)
                         Pal3.Instance.Execute(new FavorAddCommand(actor, -2));
-                    ChangeAndSaveActivationState(false);
+                    CompletePal3Chest(states, failures);
                     yield break;
                 }
                 PlaySfx("wg011");
@@ -87,8 +144,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
                 if (!IsCurrent())
                     yield break;
-                // Consume the allocation before delivering rewards, preventing duplicate interaction.
-                ChangeAndSaveActivationState(false);
+                CompletePal3Chest(states, failures);
                 for (int index = 0; index < 6; index++)
                     if (ObjectInfo.Parameters[index] != 0)
                         Pal3.Instance.Execute(new InventoryAddItemCommand(ObjectInfo.Parameters[index], 1));

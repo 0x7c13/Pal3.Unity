@@ -214,6 +214,8 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
                 _battleManager.ActivateTitleProgress(context);
 #endif
+                // A failed transition cancels the encounter before play begins.
+                _battleManager.Progress.RecordBattleEntry();
             }
             catch (Exception exception)
             {

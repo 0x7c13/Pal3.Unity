@@ -172,7 +172,7 @@ namespace Pal3.Game.Tests
             var resources = Get<GameResourceProvider>();
             var inventory = Get<InventoryManager>();
             var menu = Get<MainMenu>();
-            Dictionary<int, int> savedItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            Dictionary<int, int> savedItems = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
             int savedMoney = inventory.GetTotalMoney();
             Action restoreSize = SetRenderSize(new Vector2Int(800, 600));
             using var catalog = ResourceCatalog.OpenBattleRuntimeData(resources.DataRoot, resources.Codepage);
@@ -185,11 +185,23 @@ namespace Pal3.Game.Tests
             try
             {
                 yield return WaitForRenderSize(new Vector2Int(800, 600));
-                inventory.RestoreInventory(1000000, goods.ToDictionary(item => (int)item.Id, _ => 1));
+                // Make the restored bag order different from the numeric item order.
+                Array.Reverse(goods);
+#if PAL3
+                int[] protectedIds = { 6408 };
+                const int sellableId = 82116;
+#elif PAL3A
+                int[] protectedIds = { 8146, 8147, 8149, 8150, 8151, 8152, 8159, 82116 };
+                const int sellableId = 8148;
+#endif
+                goods = goods.Prepend(resources.GetGameItemInfos()[sellableId]).ToArray();
+                var bag = protectedIds.Concat(goods.Select(item => (int)item.Id)).ToDictionary(id => id, _ => 1);
+                inventory.RestoreInventory(1000000, bag);
                 Pal3.Instance.Execute(new UIShowDealerMenuCommand(shops[0].Path));
                 yield return null;
                 yield return null;
                 yield return Activate(ButtonFor("出售"), "touch");
+                Assert.That(TradeScrollRows().Select(row => row.name), Is.EqualTo(goods.Select(item => item.Name)));
                 SetTradeScrollOffset(420);
                 yield return null;
                 const int removed = 18;
@@ -197,6 +209,8 @@ namespace Pal3.Game.Tests
                 float before = TradeScrollList().content.anchoredPosition.y;
                 yield return Activate(ButtonFor("确认出售"), "mouse");
                 Assert.That(inventory.GetQuantity((int)goods[removed].Id), Is.Zero);
+                Assert.That(TradeScrollRows().Select(row => row.name),
+                    Is.EqualTo(goods.Where((_, index) => index != removed).Select(item => item.Name)));
                 Assert.That(TradeScrollList().content.anchoredPosition.y, Is.EqualTo(before).Within(1));
                 AssertVisibleTradeSelection(goods[removed + 1].Name, controllerFocus: false);
                 Capture(View(), "F04-actual-dealer-sold-middle");
@@ -275,7 +289,7 @@ namespace Pal3.Game.Tests
             var pawnshop = Get<PawnshopManager>();
             var menu = Get<MainMenu>();
             PawnshopState savedPawnshop = pawnshop.Capture();
-            Dictionary<int, int> savedItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            Dictionary<int, int> savedItems = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
             int savedMoney = inventory.GetTotalMoney();
             Action restoreSize = SetRenderSize(new Vector2Int(800, 600));
             var goods = resources.GetGameItemInfos().Values.Where(item => item.Type == ItemType.Healing && item.Price > 0 &&
@@ -323,13 +337,16 @@ namespace Pal3.Game.Tests
                 AssertVisibleTradeSelection(goods[^2].Name, controllerFocus: true);
 
                 yield return Activate(ButtonFor("返回"), "mouse");
-                inventory.RestoreInventory(1000000, ids.ToDictionary(id => id, _ => 1));
+                // Sale rows follow the restored bag, independently of the pawnshop's stock.
+                Array.Reverse(goods);
+                inventory.RestoreInventory(1000000, goods.ToDictionary(item => (int)item.Id, _ => 1));
                 yield return Activate(ButtonFor("出售物品"), "mouse");
+                Assert.That(TradeScrollRows().Select(row => row.name), Is.EqualTo(goods.Select(item => item.Name)));
                 SetTradeScrollOffset(420);
                 yield return null;
                 yield return Activate(TradeScrollRows()[removed], "mouse");
                 yield return Activate(ButtonFor("确认出售"), "touch");
-                Assert.That(inventory.GetQuantity(ids[removed]), Is.Zero);
+                Assert.That(inventory.GetQuantity((int)goods[removed].Id), Is.Zero);
                 AssertVisibleTradeSelection(goods[removed + 1].Name, controllerFocus: false);
             }
             finally

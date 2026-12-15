@@ -62,7 +62,11 @@ namespace Pal3.Game.Dev
                     display: $"{value} / {maximum[i]}");
             }
             EditorSection("永久属性", "基础值 / 五灵", EditorBaseStats, true);
-            EditorChoice("中毒", (int?)actor.FieldPoison + 1 ?? 0, new[] { "无", "风毒", "雷毒", "水毒", "火毒", "土毒" },
+            // The picker treats the current choice as Back. Show a locale-only
+            // poison too, so choosing None can clear it without healing HP.
+            var poison = actor.RolePoison ?? actor.FieldPoison;
+            string poisonLabel = actor.RolePoison == null && poison != null ? "场景中毒" : "中毒";
+            EditorChoice(poisonLabel, (int?)poison + 1 ?? 0, new[] { "无", "风毒", "雷毒", "水毒", "火毒", "土毒" },
                 v => _editDraft.Actor(id).SetFieldPoison(v == 0 ? null : (ActorCombatStateType)(v - 1)));
             EditorLink("完全恢复", NeedsRecovery(id) ? "回满 / 解毒" : "已恢复", () =>
             {
@@ -77,7 +81,7 @@ namespace Pal3.Game.Dev
         {
             var actor = _editDraft.Preview(id);
             int[] max = _editDraft.Maximum(id);
-            return actor.FieldPoison.HasValue || Enumerable.Range(0, 3).Any(i => actor.AttributeOverrides[i] is int v && v != max[i]);
+            return actor.RolePoison.HasValue || actor.FieldPoison.HasValue || Enumerable.Range(0, 3).Any(i => actor.AttributeOverrides[i] is int v && v != max[i]);
         }
 
         private void RestoreEditorActor(int id)
@@ -118,7 +122,7 @@ namespace Pal3.Game.Dev
                 new[] { "离队" }.Concat(FormationLabels).ToArray(), v => _editDraft.SetPosition(id, v - 1));
             int flags = Editing.Battle?.AiProfiles.GetValueOrDefault(id) ?? 0;
             EditorSection("自动战斗策略", (flags & 32) == 0 ? "手动" : (flags & 1) == 0 ? "需调整" : "自动", EditorStrategy, true);
-            for (int i = 1; i <= 5; i++)
+            for (int i = 0; i <= 5; i++)
             {
                 int actor = i;
 #if PAL3
@@ -126,9 +130,9 @@ namespace Pal3.Game.Dev
                 int initial = 0;
 #elif PAL3A
                 string name = i == 5 ? "旧版槽 5" : _progress.GetName(i);
-                int initial = i >= 3 ? -20 : 0;
+                int initial = i is 1 or 2 ? 0 : -20;
 #endif
-                EditorNumber(name + "好感", Editing.Favor.GetValueOrDefault(actor, initial) + 20, 999,
+                EditorNumber(name + "好感", unchecked(Editing.Favor.GetValueOrDefault(actor, initial) + 20), 999,
                     value => Editing.Favor[actor] = value - 20, -999, "显示值包含游戏的 20 点基础好感。",
                     target: name + "好感", warning: v => v < 0 ? NegativeFavorWarning : null);
             }

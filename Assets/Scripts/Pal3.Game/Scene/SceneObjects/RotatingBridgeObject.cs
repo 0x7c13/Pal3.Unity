@@ -12,6 +12,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
+    using Core.Primitives;
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
@@ -20,7 +21,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
     using Vector3 = UnityEngine.Vector3;
-    using Quaternion = UnityEngine.Quaternion;
 
     [ScnSceneObject(SceneObjectType.RotatingBridge)]
     public sealed class RotatingBridgeObject : SceneObject
@@ -36,7 +36,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -71,28 +72,48 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
+        public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(RotateBridgeAsync(ctx));
+
+        private IEnumerator RotateBridgeAsync(InteractionContext ctx)
         {
-            ITransform bridgeObjectTransform = GetGameEntity().Transform;
+            if (ObjectInfo.Times == 0)
+                yield break;
+            var entity = GetGameEntity();
+            ITransform bridgeObjectTransform = entity.Transform;
 
-            yield return MoveCameraToLookAtPointAsync(
-                bridgeObjectTransform.Position,
-                ctx.PlayerActorGameEntity.Transform);
+            using var motion = new PendingMotion(this);
+            try
+            {
+                yield return MoveCameraToLookAtPointAsync(
+                    bridgeObjectTransform.Position,
+                    ctx.PlayerActorGameEntity.Transform);
 
-            CameraFocusOnObject(ObjectInfo.Id);
+                if (!motion.IsCurrent)
+                    yield break;
+                CameraFocusOnObject(ObjectInfo.Id);
 
-            Vector3 eulerAngles = bridgeObjectTransform.EulerAngles;
-            float targetYRotation = (eulerAngles.y  + 90f) % 360f;
-            Vector3 targetRotation = new(eulerAngles.x, targetYRotation, eulerAngles.z);
+                // SceneObj type 7 adds 90 in GameBox space, which reverses Unity yaw.
+                float angle = ObjectInfo.GameBoxYRotation + 90f;
+                var targetRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, angle, 0f).ToUnityQuaternion();
 
-            PlaySfx("wg004");
+                PlaySfx("wg004");
 
-            yield return bridgeObjectTransform.RotateAsync(Quaternion.Euler(targetRotation),
-                ROTATION_ANIMATION_DURATION, AnimationCurveType.Sine);
+                yield return bridgeObjectTransform.RotateAsync(targetRotation,
+                    ROTATION_ANIMATION_DURATION, AnimationCurveType.Sine);
 
-            SaveCurrentYRotation();
-
-            ResetCamera();
+                if (!motion.IsCurrent)
+                    yield break;
+                if (IsInteractableBasedOnTimesCount())
+                {
+                    motion.Commit();
+                    SaveYRotation(angle);
+                }
+            }
+            finally
+            {
+                if (IsCurrentRoom(ctx))
+                    ResetCamera();
+            }
         }
 
         public override void Deactivate()

@@ -62,7 +62,7 @@ namespace Pal3.Game.State
                 }),
                 Money = data.Money,
                 PlayTimeSeconds = data.PlayTimeSeconds,
-                DefeatedMonsters = new HashSet<int>(data.DefeatedMonsters),
+                DefeatedMonsters = new List<int>(data.DefeatedMonsters),
                 Titles = data.Titles?.Copy(),
             };
             return true;
@@ -76,7 +76,7 @@ namespace Pal3.Game.State
             _playTime.Restore(prepared.PlayTimeSeconds);
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(new SavedBattleProgress
             {
-                DefeatedMonsters = new HashSet<int>(prepared.DefeatedMonsters),
+                DefeatedMonsters = new List<int>(prepared.DefeatedMonsters),
             }, recalculateAttributes: false);
             ServiceLocator.Instance.Get<TitleAchievementManager>().Restore(prepared.Titles);
         }

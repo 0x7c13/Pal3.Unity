@@ -77,9 +77,16 @@ namespace Pal3.Game.Dev
         private void EditorNumber(string label, int value, int max, Action<int> set, int min = 0,
             string hint = null, string display = null, int item = 0, string target = null, Func<int, string> warning = null)
         {
+            EditorInteger(label, value, max, n => set((int)n), min, hint, display, item, target,
+                warning == null ? null : n => warning((int)n));
+        }
+
+        private void EditorInteger(string label, long value, long max, Action<long> set, long min = 0,
+            string hint = null, string display = null, int item = 0, string target = null, Func<long, string> warning = null)
+        {
             target ??= EditorTarget(label);
             EditorLink(label, display ?? value.ToString(), () =>
-                EditorPad(label, value, min, max, hint, result =>
+                EditorIntegerPad(label, value, min, max, hint, result =>
                 {
                     if (result == value)
                     {
@@ -317,6 +324,12 @@ namespace Pal3.Game.Dev
 
         private void EditorPad(string title, int value, int min, int max, string hint, Action<int> commit, Action<string> search = null)
         {
+            EditorIntegerPad(title, value, min, max, hint, n => commit((int)n), search);
+        }
+
+        private void EditorIntegerPad(string title, long value, long min, long max, string hint,
+            Action<long> commit, Action<string> search = null)
+        {
             bool finding = search != null;
             BeginSettingsFrame(DrawEditor, false, finding ? "查找" : "修改数值");
             var heading = SettingsText("Field", title, new Rect(52, 140, 325, 56), 21);
@@ -338,7 +351,7 @@ namespace Pal3.Game.Dev
             {
                 if (finding)
                     search(buffer.Trim());
-                else if (int.TryParse(buffer, out int number) && (number == value || number >= min && number <= max))
+                else if (long.TryParse(buffer, out long number) && (number == value || number >= min && number <= max))
                     commit(number);
                 else
                     detail.text = $"请输入 {min} 至 {max} 之间的整数。";
@@ -373,13 +386,13 @@ namespace Pal3.Game.Dev
             }
             if (!finding)
             {
-                void Set(int n)
+                void Set(long n)
                 {
                     output.text = buffer = n.ToString();
                     detail.text = hint;
                     replace = true;
                 }
-                int Shift(int delta) => (int)Math.Clamp((long)(int.TryParse(buffer, out int n) ? n : 0) + delta, min, max);
+                long Shift(int delta) => Math.Clamp((long.TryParse(buffer, out long n) ? n : 0) + delta, min, max);
                 SettingsButton("最小", new Rect(403, 425, 107, 46), () => Set(min));
                 SettingsButton("最大", new Rect(520, 425, 107, 46), () => Set(max));
                 SettingsButton("原值", new Rect(637, 425, 107, 46), () => Set(value));

@@ -106,6 +106,37 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator Pal3RedirectedSlotLoadMergesTitleUnlocksWithoutChangingStoryFlags()
+        {
+            yield return BootAndEnter();
+            using var slotScope = new SceneStorageSlotScope();
+            using var preferences = new ReplayPreferences();
+            var saves = Get<SaveManager>();
+            var progress = Get<GameSettings>().Progress;
+            progress.RestoreStoryMiniGames(2);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            progress.UnlockMiniGame(TitleMiniGame.Ski);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(4));
+
+            using var probe = new ScenePostLoadProbe();
+            bool redirected = false;
+            probe.Callback = _ =>
+            {
+                if (redirected)
+                    return;
+                redirected = true;
+                Pal3.Instance.Execute(new SceneLoadCommand("m03", "1"));
+            };
+
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "Redirected slot load completes");
+            Assert.That(redirected, Is.True);
+            Assert.That(Get<Scene.SceneManager>().GetCurrentScene().GetSceneInfo().Is("m03", "1"), Is.True);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(6));
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator Pal3LoadWithTitleMiniGamesSurvivesPlayerPrefsFailureAtSetAndCommitWithoutMarkingPrimaryRestoreFailed()
         {
             yield return BootAndEnter();

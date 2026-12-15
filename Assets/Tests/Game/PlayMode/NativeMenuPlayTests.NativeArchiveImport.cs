@@ -25,6 +25,38 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CollisionEffectsImportSubStateSeparatelyFromTheAnimationCallback()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            var info = new byte[0x25c];
+            info[0] = 3;
+            info[1] = 1;
+            info[2] = 9;
+            foreach (byte sub in new byte[] { 0, 1 })
+            {
+                foreach (byte pose in new byte[] { 0, 1 })
+                {
+                    var record = ArchiveImportRecord(info, (byte)SceneObjectType.Shakeable, 0, sub);
+                    record[0x25c] = 1;
+                    record[0x264] = pose;
+                    var snapshot = new GameSaveSnapshot
+                    {
+                        OriginalArchiveSha256 = ArchiveImportSha256(record),
+                        OriginalImportRevision = 8,
+                    };
+                    ArchiveImportReader()(ArchiveImportHistory(("q03", "n01", new[] { record })),
+                        resources, snapshot, Array.Empty<byte>());
+                    var state = snapshot.World.Single().State;
+                    Assert.That(state.InteractionAnimationCompleted, Is.EqualTo(pose == 1));
+                    Assert.That(state.ScriptMovementSpecialState ?? pose, Is.EqualTo(sub));
+                    Assert.That(snapshot.OriginalImportRevision,
+                        Is.EqualTo(sub == pose ? 8 : OriginalSaveImporter.ShakeImportRevision));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeArchiveImportRealM04DefaultChestRetainsTypedZeroAndPublishedPresence()
         {
             yield return BootAndEnter();

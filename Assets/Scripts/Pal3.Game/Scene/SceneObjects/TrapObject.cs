@@ -26,6 +26,8 @@ namespace Pal3.Game.Scene.SceneObjects
     public sealed class TrapObject : SceneObject
     {
         private TilemapTriggerController _triggerController;
+        private bool _falling;
+        private System.Action _cancelDrop;
 
         public TrapObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -35,10 +37,45 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            // Make trap trigger rect a bit smaller for better game experience
+#if PAL3A
+            if (HasPersistentTrigger)
+                return sceneObjectGameEntity;
+#endif
+            _triggerController = CreateTrigger(sceneObjectGameEntity);
+            _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
+            return sceneObjectGameEntity;
+        }
+
+#if PAL3A
+        internal bool HasPersistentTrigger => ObjectInfo.GetParameterValue(3) > 0f;
+
+        // PAL3A M16 keeps the floor trigger after the model drops out of
+        // sight. Own it on the room so hide/show cannot remove or duplicate
+        // it. Resolve the live object again after a checkpoint rebuild.
+        internal void AttachRoomTrigger(GameScene scene)
+        {
+            int id = ObjectInfo.Id;
+            var trigger = CreateTrigger(scene.GameEntity);
+            trigger.OnPlayerActorEntered += (_, _) =>
+            {
+                if (scene.GetSceneObject(id) is not TrapObject { HasPersistentTrigger: true } trap)
+                    return;
+                if (trap.IsActivated)
+                    trap.RequestForInteraction();
+                else
+                    Engine.Services.ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>()
+                        .EnterHiddenTrap(scene, trap);
+            };
+        }
+#endif
+
+        private TilemapTriggerController CreateTrigger(IGameEntity owner)
+        {
+            // Keep the existing one-tile inset for both visible and hidden traps.
             GameBoxRect triggerRect = new()
             {
                 Left = ObjectInfo.TileMapTriggerRect.Left + 1,
@@ -47,11 +84,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 Bottom = ObjectInfo.TileMapTriggerRect.Bottom - 1
             };
 
-            _triggerController = sceneObjectGameEntity.AddComponent<TilemapTriggerController>();
-            _triggerController.Init(triggerRect, ObjectInfo.LayerIndex);
-            _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
-
-            return sceneObjectGameEntity;
+            var trigger = owner.AddComponent<TilemapTriggerController>();
+            trigger.Init(triggerRect, ObjectInfo.LayerIndex);
+            return trigger;
         }
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
@@ -65,41 +100,121 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            // The M16 room trigger outlives its visible model. Keep one
+            // owner through the script, including the hidden return path.
+            if (_falling || ObjectInfo.Times == 0)
+                yield break;
+            _falling = true;
+            try
+            {
+                yield return FallAsync(ctx);
+            }
+            finally
+            {
+                _falling = false;
+            }
+        }
+
+        private IEnumerator FallAsync(InteractionContext ctx)
+        {
+#if PAL3A
+            if (!IsActivated)
+            {
+                // The trap is already down. Repeat the floor transition
+                // without touching a destroyed POL or replaying its fall.
+                if (HasPersistentTrigger && ReferenceEquals(ctx.CurrentScene?.GetSceneObject(ObjectInfo.Id), this))
+                {
+                    Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
+                    RecordInteraction();
+                    yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+                }
+                yield break;
+            }
+#endif
+            if (!IsActivated)
+                yield break;
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
 
-            #if PAL3
+#if PAL3
             PlaySfx("wg007");
-            #elif PAL3A
+#elif PAL3A
             PlaySfxIfAny();
-            #endif
+#endif
 
-            // Let player actor fall down
-            if (ctx.PlayerActorGameEntity.GetComponent<Rigidbody>() is { } rigidbody)
+            // Hiding the trap during its animation cancels the drop. Do
+            // not leave gravity enabled or spend a use in the restored room.
+            using var motion = new PendingMotion(this);
+            var body = ctx.PlayerActorGameEntity.GetComponent<Rigidbody>();
+            bool gravity = body != null && body.useGravity;
+            bool kinematic = body != null && body.isKinematic;
+            var constraints = body != null ? body.constraints : default;
+            // A newly placed actor can still have the previous room's
+            // Rigidbody position until the first physics sync.
+            var position = ctx.PlayerActorGameEntity.Transform.Position;
+            var velocity = body != null ? body.linearVelocity : default;
+            _cancelDrop = () =>
             {
-                rigidbody.useGravity = true;
-                rigidbody.constraints = RigidbodyConstraints.FreezeRotation;
-                rigidbody.isKinematic = false;
-            }
+                if (body != null && IsCurrentRoom(ctx))
+                {
+                    body.position = position;
+                    ctx.PlayerActorGameEntity.Transform.Position = position;
+                    body.constraints = constraints;
+                    body.useGravity = gravity;
+                    body.isKinematic = kinematic;
+                    if (!kinematic)
+                        body.linearVelocity = velocity;
+                }
+            };
+            try
+            {
+                if (body != null)
+                {
+                    body.useGravity = true;
+                    body.constraints = RigidbodyConstraints.FreezeRotation;
+                    body.isKinematic = false;
+                }
 
-            if (ModelType == SceneObjectModelType.CvdModel)
-            {
-                yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                if (ModelType == SceneObjectModelType.CvdModel)
+                {
+                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                }
+#if PAL3A
+                else
+                {
+                    var transform = GetGameEntity().Transform;
+                    float yOffset = ObjectInfo.GetParameterValue(2).ToUnityDistance();
+                    yield return transform.MoveAsync(transform.Position - Vector3.up * yOffset, 0.5f);
+                }
+#endif
+                if (!motion.IsCurrent)
+                    yield break;
+                motion.Commit();
+                _cancelDrop = null;
             }
-            else
+            finally
             {
-                #if PAL3A
-                ITransform transform = GetGameEntity().Transform;
-                float yOffset = ((float)ObjectInfo.Parameters[2]).ToUnityDistance();
-                Vector3 finalPosition = transform.Position + new Vector3(0f, -yOffset, 0f);
-                yield return transform.MoveAsync(finalPosition, 0.5f);
-                #endif
+                CancelDrop();
             }
-
+#if PAL3A
+            RecordInteraction();
+            if (HasPersistentTrigger)
+                ctx.CurrentScene.SetNativeMechanismActivation(this, false);
+#endif
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+        }
+
+        private void CancelDrop()
+        {
+            var cancel = _cancelDrop;
+            _cancelDrop = null;
+            cancel?.Invoke();
         }
 
         public override void Deactivate()
         {
+            // Command 85 can be followed by a teleport in the same frame.
+            // Restore physics before that command, never on a later resume.
+            CancelDrop();
             if (_triggerController != null)
             {
                 _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;

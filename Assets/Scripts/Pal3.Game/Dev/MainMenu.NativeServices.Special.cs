@@ -1042,7 +1042,7 @@ namespace Pal3.Game.Dev
 
 #if PAL3A
         internal void NativeRenderTasksView(Task[] tasks, int selectedIndex, Action<int> selectTask,
-            Action openCrafting, Action openCatalogue, Action back)
+            Action openCrafting, Action openCatalogue, Action back, Func<string, bool> isCompleted = null)
         {
             _nativeServicePage = NativeMenuPage.Tasks;
             bool showToolbar = ShouldShowServiceToolbar(back);
@@ -1062,6 +1062,8 @@ namespace Pal3.Game.Dev
                 Task current = tasks[sel];
                 // Upper black frame (native task image slot; screenshot feature deferred): keep kind summary only without duplicating title.
                 string kindBadge = current.IsMainTask ? "【主线任务】" : "【支线任务】";
+                if (isCompleted?.Invoke(current.Id) == true)
+                    kindBadge += " 已完成";
                 TextMeshProUGUI badgeText = _nativeView.Text("Task badge", kindBadge,
                     new Rect(122f, 122f, 188f, 32f), 17, NativeAccentCyan);
                 badgeText.alignment = TextAlignmentOptions.Center;
@@ -1118,7 +1120,8 @@ namespace Pal3.Game.Dev
                     new Rect(0f, 2f + i * rowStep, rowWidth, rowHeight),
                     NativeClick(() => selectTask(idx), NativeSfxSelect), prefix, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
-                TextMeshProUGUI rowLabel = _nativeView.Text("Label", tasks[i].Title,
+                string label = isCompleted?.Invoke(tasks[i].Id) == true ? "已完成 · " + tasks[i].Title : tasks[i].Title;
+                TextMeshProUGUI rowLabel = _nativeView.Text("Label", label,
                     new Rect(rowLabelLeft, 2f, rowWidth - rowLabelLeft - rowLabelRight, rowHeight - 4f),
                     15, NativeInk, btn.transform);
                 rowLabel.alignment = TextAlignmentOptions.MidlineLeft;

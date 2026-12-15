@@ -57,8 +57,16 @@ namespace Pal3.Game.State
                         }
 #endif
                         if (snapshot == null || !await ValidateImportSnapshotAsync(snapshot, CanImport))
+                        {
+                            if (!CanImport())
+                                return cancelled;
                             throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
+                        }
+#if PAL3A
+                        snapshot = _taskManager.ResolveOriginalTasks(snapshot);
+#endif
                         snapshot.OriginalArchiveSha256 = null;
+                        snapshot.OriginalImportRevision = 0;
                     }
 #if PAL3A
                     if (IsOriginalCompletionArchive(archive.Name))

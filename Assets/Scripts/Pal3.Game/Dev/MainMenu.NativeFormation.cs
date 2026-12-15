@@ -219,7 +219,7 @@ namespace Pal3.Game.Dev
                     int occPortrait = NativePortraitIndex(occupant);
                     DrawNativePicture(view, $@"ui\GameMainUI\Lineup\Head{occPortrait}0.tga",
                         new Rect(8f, 24f, 46f, 48f), slotBtn.transform,
-                        preserveAspect: true, color: GetNativePoisonTint(_progress.GetFieldPoison(occId)));
+                        preserveAspect: true, color: GetNativePoisonTint(_progress.GetRolePoison(occId)));
 
                     TextMeshProUGUI occName = view.Text("Occupant", _progress.GetName(occId),
                         new Rect(56f, 22f, 58f, 22f), 14, NativeLight, slotBtn.transform);
@@ -328,7 +328,7 @@ namespace Pal3.Game.Dev
             DrawNativePicture(view, @"ui\GameMainUI\Communal\HeadBk.tga", new Rect(left, top, 115f, 100f));
             DrawNativePicture(view, $@"ui\GameMainUI\Communal\RoleHead{portrait}0.tga",
                 new Rect(left + 25f, top + 10f, 65f, 86f),
-                color: GetNativePoisonTint(_progress.GetFieldPoison(actorId)));
+                color: GetNativePoisonTint(_progress.GetRolePoison(actorId)));
             DrawNativeCenteredPicture(view, NativeRoleNameArt[portrait],
                 new Rect(left + 85f, top + 36.5f, 14f, 32f));
 #elif PAL3A
@@ -342,7 +342,7 @@ namespace Pal3.Game.Dev
 
             DrawNativePicture(view, $@"ui\GameMainUI\Communal\RoleHead{portrait}0.tga",
                 new Rect(panelX + (panelW - 65f) * 0.5f, 118f, 65f, 86f),
-                color: GetNativePoisonTint(_progress.GetFieldPoison(actorId)));
+                color: GetNativePoisonTint(_progress.GetRolePoison(actorId)));
 #endif
 
             TextMeshProUGUI slotInfo = view.Text("LineupActorSlot",

@@ -140,6 +140,7 @@ namespace Pal3.Game.Camera
         private Vector3 _cameraMoveVelocity = Vector3.zero;
         private Vector3 _actualPosition = Vector3.zero;
         private Vector3 _actualLookAtPoint = Vector3.zero;
+        private bool _checkpointFocusPending;
         private Vector3 _cameraOffset = Vector3.zero;
         private float _lookAtPointYOffset;
 
@@ -351,7 +352,11 @@ namespace Pal3.Game.Camera
         public void LateUpdate(float deltaTime)
         {
             SyncClimbCameraOrbitInput();
-            UpdateCameraTransform(deltaTime);
+            // Present the archived spring position once before following the live target again.
+            bool keepFocus = _checkpointFocusPending && !_shouldResetVelocity;
+            _checkpointFocusPending = false;
+            if (!keepFocus)
+                UpdateCameraTransform(deltaTime);
             if (_sceneRotation == Vector3.zero)
                 return;
 
@@ -416,7 +421,7 @@ namespace Pal3.Game.Camera
 
         internal void SynchronizeAfterGameplayResume()
         {
-            if (!CanSynchronizeOrdinaryPlayerFollow())
+            if (_checkpointFocusPending || !CanSynchronizeOrdinaryPlayerFollow())
             {
                 return;
             }
@@ -969,6 +974,43 @@ namespace Pal3.Game.Camera
 
         internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
 
+        internal GameBoxVector3 CaptureCheckpointFocus()
+        {
+#if PAL3A
+            // The constrained indoor view has a different sight-line length from the free orbit.
+            if (_legacyPositionLocked || HorizontalDirectionConstraint.HasValue)
+                return (_actualLookAtPoint + Vector3.up * _lookAtPointYOffset).ToGameBoxPosition();
+#endif
+            // The displayed focus can lag behind the actor while the camera follows.
+            return (_cameraTransform.Position + _cameraTransform.Forward * GetCheckpointDistance()).ToGameBoxPosition();
+        }
+
+        internal void RestoreCheckpointFocus(GameBoxVector3? focus)
+        {
+            if (focus is not { } saved || _manualViewDepth != 0 ||
+                !_lookAtGameEntity.IsNullOrDisposed() || _fixedLookAtPoint.HasValue)
+                return;
+
+            Vector3 target = saved.ToUnityPosition();
+            _actualLookAtPoint = target - Vector3.up * _lookAtPointYOffset;
+            _actualPosition = _actualLookAtPoint + GetEffectiveFollowOffset();
+#if PAL3A
+            if (_nativeThreePhaseSpring)
+                _nativeThreePhaseLookAt = _actualLookAtPoint;
+            if (_legacyPositionLocked)
+                _actualPosition = _legacyConstraintPosition;
+#endif
+            _cameraTransform.Position = _actualPosition;
+#if PAL3A
+            if ((_legacyPositionLocked || HorizontalDirectionConstraint.HasValue) &&
+                Vector3.SqrMagnitude(target - _actualPosition) > 0.000001f)
+                _cameraTransform.LookAt(target);
+#endif
+            _cameraMoveVelocity = Vector3.zero;
+            _shouldResetVelocity = false;
+            _checkpointFocusPending = true;
+        }
+
         internal void RestoreCheckpointView(Vector3 playerPosition, Vector3 rotation, int transformOption,
             float? distance, float? fieldOfView)
         {
@@ -1089,6 +1131,7 @@ namespace Pal3.Game.Camera
 
         private void CancelScriptCameraMotion()
         {
+            _checkpointFocusPending = false;
 #if PAL3A
             // An explicit camera command takes ownership of its normal path.
             // Native55 target binding itself never calls this cancellation.

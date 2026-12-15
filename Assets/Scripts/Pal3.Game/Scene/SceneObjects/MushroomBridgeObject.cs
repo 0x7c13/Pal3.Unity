@@ -7,9 +7,9 @@
 
 namespace Pal3.Game.Scene.SceneObjects
 {
-    using System;
     using System.Collections;
     using Common;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Data;
@@ -19,6 +19,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
+    using Quaternion = UnityEngine.Quaternion;
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
@@ -29,6 +30,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private StandingPlatformController _platformController;
         private readonly Tilemap _tilemap;
+        private bool _turned;
+        private float _displayYaw;
+
+        private Vector3 Pivot => _tilemap.GetWorldPosition(
+            new Vector2Int(ObjectInfo.Parameters[0], ObjectInfo.Parameters[1]), ObjectInfo.LayerIndex);
 
         public MushroomBridgeObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -38,7 +44,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             Bounds bounds = new()
@@ -51,12 +58,30 @@ namespace Pal3.Game.Scene.SceneObjects
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
 
-            if (ObjectInfo.SwitchState == 1)
+            // M15/1 #12 and #19 store absolute XYZ and signed yaw (361
+            // and 179), not the switch or count of the linked type 27.
+            // Recover the direction from this bridge's own authored pose.
+            var file = resourceProvider.GetGameResourceFile<ScnFile>(
+                FileConstants.GetScnFileVirtualPath(SceneInfo.CityName, SceneInfo.SceneName));
+            _displayYaw = ObjectInfo.GameBoxYRotation;
+            _turned = false;
+            foreach (var authored in file.ObjectInfos)
             {
-                Vector2Int centerTile = new Vector2Int(ObjectInfo.Parameters[0], ObjectInfo.Parameters[1]);
-                Vector3 centerPoint = _tilemap.GetWorldPosition(centerTile, ObjectInfo.LayerIndex);
-                float toDegrees = ObjectInfo.Parameters[2];
-                sceneObjectGameEntity.Transform.RotateAround(centerPoint, Vector3.up, toDegrees);
+                if (authored.Id != ObjectInfo.Id || authored.Type != ObjectInfo.Type)
+                    continue;
+                float angle = ObjectInfo.GetParameterValue(2);
+                _turned = UnityEngine.Mathf.Abs(UnityEngine.Mathf.DeltaAngle(
+                    authored.GameBoxYRotation - angle, _displayYaw)) < 0.01f;
+                // Older remake slots saved only a switch. A visibility
+                // toggle already has the rotated pose, so never apply it twice.
+                if (!_turned && ObjectInfo.SwitchState == 1)
+                {
+                    _turned = true;
+                    _displayYaw -= angle;
+                    if (!IsActivatingForDisplay || RetainedRuntimePose == null)
+                        sceneObjectGameEntity.Transform.RotateAround(Pivot, Vector3.up, angle);
+                }
+                break;
             }
 
             return sceneObjectGameEntity;
@@ -66,37 +91,40 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
-        {
-            FlipAndSaveSwitchState();
+        public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(TurnAsync());
 
+        private IEnumerator TurnAsync()
+        {
+            using var motion = new PendingMotion(this);
             PlaySfxIfAny();
 
-            Vector2Int centerTile = new Vector2Int(ObjectInfo.Parameters[0], ObjectInfo.Parameters[1]);
-            Vector3 centerPoint = ctx.CurrentScene.GetTilemap().GetWorldPosition(centerTile, ObjectInfo.LayerIndex);
-
-            float toDegrees = ObjectInfo.Parameters[2];
-            float currentDegrees = 0f;
-
-            float direction = ObjectInfo.SwitchState == 1 ? MathF.Sign(toDegrees) : -MathF.Sign(toDegrees);
-            toDegrees = MathF.Abs(toDegrees);
-
-            ITransform entityTransform = GetGameEntity().Transform;
-
-            while (currentDegrees < toDegrees)
+            var transform = GetGameEntity().Transform;
+            var center = Pivot;
+            var offset = transform.Position - center;
+            var rotation = transform.Rotation;
+            float angle = ObjectInfo.GetParameterValue(2) * (_turned ? -1f : 1f);
+            float current = 0f;
+            // Evaluate every frame from the starting pose. Incremental
+            // RotateAround would accumulate drift across saves and returns.
+            while (current != angle)
             {
-                float deltaDegrees = ROTATION_DEGREES_PER_SECOND * GameTimeProvider.Instance.DeltaTime;
-
-                if (deltaDegrees + currentDegrees > toDegrees)
-                {
-                    deltaDegrees = toDegrees - currentDegrees;
-                }
-
-                entityTransform.RotateAround(centerPoint, Vector3.up, deltaDegrees * direction);
-
-                currentDegrees += deltaDegrees;
-                yield return null;
+                if (!motion.IsCurrent)
+                    yield break;
+                current = UnityEngine.Mathf.MoveTowards(current, angle,
+                    ROTATION_DEGREES_PER_SECOND * GameTimeProvider.Instance.DeltaTime);
+                var turn = Quaternion.AngleAxis(current, Vector3.up);
+                transform.SetPositionAndRotation(center + turn * offset, turn * rotation);
+                if (current != angle)
+                    yield return null;
             }
+
+            motion.Commit();
+            _turned = !_turned;
+            _displayYaw -= angle;
+            SaveCurrentPosition(updateAnchor: true);
+            SaveYRotation(_displayYaw);
+            if (ObjectInfo.SwitchState == 1)
+                FlipAndSaveSwitchState();
         }
 
         public override void Deactivate()

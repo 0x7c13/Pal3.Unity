@@ -20,7 +20,6 @@ namespace Pal3.Game.Dev
     using Data;
     using Engine.Extensions;
     using Engine.Services;
-    using GameSystems.Battle;
     using GameSystems.Team;
     using GameSystems.Inventory;
     using Input;
@@ -410,10 +409,7 @@ namespace Pal3.Game.Dev
             // Add init script
             _scriptManager.AddScript(ScriptConstants.InitScriptId);
 
-            // Both original games start the protagonist in the Wind slot.
-            const PlayerActorId protagonist = 0;
-            _teamManager.AddActor(protagonist);
-            _teamManager.TrySetFormationPosition(protagonist, ElementPosition.AllyWind);
+            _teamManager.InitializeNewGameFormation();
 
 #if PAL3A // Add initial task
             Pal3.Instance.Execute(new TaskOpenCommand(TaskConstants.InitTaskId));

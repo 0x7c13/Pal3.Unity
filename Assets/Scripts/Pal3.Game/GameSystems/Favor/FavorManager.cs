@@ -21,7 +21,7 @@ namespace Pal3.Game.GameSystems.Favor
     {
         private const int BASE_FAVOR_AMOUNT = 20;
 
-        private readonly Dictionary<int, int> _actorFavor = new ();
+        private readonly Dictionary<int, int> _actorFavor = new();
 
         public FavorManager()
         {
@@ -37,19 +37,21 @@ namespace Pal3.Game.GameSystems.Favor
         private void Init()
         {
             // Keep native legacy slots too: PAL3A extrema query 1, 3, 4, and 5.
-            #if PAL3
+#if PAL3
+            _actorFavor[(int)PlayerActorId.JingTian] = 0;
             _actorFavor[(int)PlayerActorId.XueJian] = 0;
             _actorFavor[(int)PlayerActorId.LongKui] = 0;
             _actorFavor[(int)PlayerActorId.ZiXuan] = 0;
             _actorFavor[(int)PlayerActorId.ChangQing] = 0;
             _actorFavor[(int)PlayerActorId.HuaYing] = 0;
-            #elif PAL3A
+#elif PAL3A
+            _actorFavor[(int)PlayerActorId.NanGongHuang] = -BASE_FAVOR_AMOUNT;
             _actorFavor[(int)PlayerActorId.WenHui] = 0;
             _actorFavor[(int)PlayerActorId.WangPengXu] = 0;
             _actorFavor[3] = -BASE_FAVOR_AMOUNT;
             _actorFavor[4] = -BASE_FAVOR_AMOUNT;
             _actorFavor[5] = -BASE_FAVOR_AMOUNT;
-            #endif
+#endif
         }
 
         public Dictionary<int, int> GetAllActorFavorInfo()
@@ -67,14 +69,20 @@ namespace Pal3.Game.GameSystems.Favor
         public int GetFavorByActor(int actorId)
         {
             return _actorFavor.TryGetValue(actorId, out var favor) ?
-                favor + BASE_FAVOR_AMOUNT :
+                unchecked(favor + BASE_FAVOR_AMOUNT) :
                 BASE_FAVOR_AMOUNT;
         }
 
         internal void ApplyBattleFavor(int actorId, int start, int finish)
         {
-            if (_actorFavor.TryGetValue(actorId, out int original))
-                _actorFavor[actorId] = (int)System.Math.Clamp((long)original + finish - start, int.MinValue, int.MaxValue);
+            if (!_actorFavor.ContainsKey(actorId))
+                return;
+
+            // The stored offset can wrap at the bottom of the native signed range.
+            // Apply the battle delta to the actual value before converting it back.
+            long adjusted = (long)GetFavorByActor(actorId) + finish - start;
+            int value = (int)Math.Clamp(adjusted, int.MinValue, int.MaxValue);
+            _actorFavor[actorId] = unchecked(value - BASE_FAVOR_AMOUNT);
         }
 
         public void Execute(FavorAddCommand command)

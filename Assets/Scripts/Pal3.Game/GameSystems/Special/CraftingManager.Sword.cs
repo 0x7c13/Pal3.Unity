@@ -162,7 +162,7 @@ namespace Pal3.Game.GameSystems.Special
             changes[6408] = -1;
             if (!_inventory.TryApplyInventoryChanges(changes))
                 return false;
-            _state.PurifiedFaces |= 1 << face;
+            _state.SetSwordFace(face, true);
             snapshot.MagicSword = sword;
             battle.Restore(snapshot);
             return true;

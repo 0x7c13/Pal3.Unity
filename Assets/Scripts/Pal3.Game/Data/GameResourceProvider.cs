@@ -219,6 +219,8 @@ namespace Pal3.Game.Data
             return _gameDatabase.CombatActorInfos;
         }
 
+        internal IReadOnlyList<int> SkillOrder => _gameDatabase.SkillOrder;
+
         public IDictionary<int, SkillInfo> GetSkillInfos()
         {
             return _gameDatabase.SkillInfos;

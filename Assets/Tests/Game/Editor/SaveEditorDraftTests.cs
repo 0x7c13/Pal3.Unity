@@ -32,6 +32,57 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ClearingLocaleOnlyPoisonAndUndoKeepTheRoleFlagIndependent()
+        {
+            var draft = Create();
+            var actor = draft.Actor(0);
+            actor.SetFieldPoison(ActorCombatStateType.PoisonEarth);
+            actor.NativeRolePoison = PlayerProgressManager.NoNativePoison;
+            actor.FieldPoisonCounter = 17;
+            draft.Change("Clear", () => draft.Actor(0).SetFieldPoison(null));
+            Assert.That(draft.Preview(0).FieldPoison, Is.Null);
+            Assert.That(draft.Preview(0).NativeRolePoison, Is.Null);
+            draft.Undo();
+            Assert.That(draft.Preview(0).FieldPoison, Is.EqualTo(ActorCombatStateType.PoisonEarth));
+            Assert.That(draft.Preview(0).FieldPoisonCounter, Is.EqualTo(17));
+            Assert.That(draft.Preview(0).RolePoison, Is.Null);
+        }
+
+        [TestCase(0)]
+        [TestCase(2)]
+        public void EditingTreasureQuantityKeepsTheIndependentCounter(int remaining)
+        {
+            var draft = Create();
+            draft.SetQuantity(6119, 1);
+            draft.Battle.TreasureUses[6119] = remaining;
+            draft.Change("Remove", () => draft.SetQuantity(6119, 0));
+            Assert.That(draft.Save.Items.ContainsKey(6119), Is.False);
+            Assert.That(draft.Battle.TreasureUses[6119], Is.EqualTo(remaining));
+            draft.Change("Recover", () => draft.SetQuantity(6119, 1));
+            Assert.That(draft.TreasureUses(6119), Is.EqualTo(remaining));
+            draft.Undo();
+            Assert.That(draft.Save.Items.ContainsKey(6119), Is.False);
+            Assert.That(draft.TreasureUses(6119), Is.EqualTo(remaining));
+        }
+
+        [Test]
+        public void ReacquiringInTheEditorAppendsAndUndoRestoresThePriorOrder()
+        {
+            var draft = Create();
+            draft.SetQuantity(6203, 1);
+            draft.SetQuantity(6201, 1);
+            draft.SetQuantity(6202, 1);
+            draft.Change("Reacquire", () =>
+            {
+                draft.SetQuantity(6203, 0);
+                draft.SetQuantity(6203, 2);
+            });
+            Assert.That(draft.Save.Items.Keys, Is.EqualTo(new[] { 6201, 6202, 6203 }));
+            draft.Undo();
+            Assert.That(draft.Save.Items.Keys, Is.EqualTo(new[] { 6203, 6201, 6202 }));
+        }
+
+        [Test]
         public void LearnForgetAndUndoPreserveOriginalSpellSlotAndUpdateBothTables()
         {
             var draft = Create();
@@ -64,6 +115,23 @@ namespace Pal3.Game.Tests
             Assert.That(draft.Actor(0).BattleSkills[4101].Level, Is.EqualTo(4));
             draft.SetSkill(0, 4101, new SkillInfo { Type = SkillType.Technique }, 2, 1);
             Assert.That(draft.Actor(0).BattleSkills[4101].Level, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void RejoiningAnotherSlotAndUndoPreserveInactivePositions()
+        {
+            var draft = Create();
+            draft.Change("Leave", () => draft.SetPosition(1, -1));
+            Assert.That(draft.Save.InactiveFormation[1], Is.EqualTo(1));
+            draft.Change("Join", () => draft.SetPosition(1, 3));
+            Assert.That(draft.Save.Formation[1], Is.EqualTo(3));
+            Assert.That(draft.Save.InactiveFormation?.ContainsKey(1) ?? false, Is.False);
+            draft.Undo();
+            Assert.That(draft.Save.InactiveFormation[1], Is.EqualTo(1));
+            Assert.That(draft.Save.Formation.ContainsKey(1), Is.False);
+            draft.Undo();
+            Assert.That(draft.Save.InactiveFormation, Is.Null);
+            Assert.That(draft.Save.Formation[1], Is.EqualTo(1));
         }
 
         [Test]
@@ -159,6 +227,24 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [Test]
+        public void SwordHistoryKeepsTheFirstSideAndUndoRestoresIt()
+        {
+            var draft = Create();
+            draft.SetSwordFace(1, true);
+            draft.SetSwordFace(0, true);
+            draft.SetSwordFace(8, true);
+            draft.SetSwordFace(9, true);
+            Assert.That(draft.Special.SwordCompletionHistory, Is.EqualTo(6 | (5 << 12)));
+            Assert.That(draft.Special.IsValid(), Is.True);
+            draft.Change("Remove face", () => draft.SetSwordFace(1, false));
+            Assert.That(draft.Special.SwordCompletionHistory, Is.EqualTo(5 << 12));
+            draft.Undo();
+            Assert.That(draft.Special.SwordCompletionHistory, Is.EqualTo(6 | (5 << 12)));
+            draft.Special.SwordCompletionHistory = 5 << 3;
+            Assert.That(draft.Special.IsValid(), Is.False);
+        }
+
         [Test]
         public void LastSwordFacePreservesTheNinthPowerTierAndUndo()
         {

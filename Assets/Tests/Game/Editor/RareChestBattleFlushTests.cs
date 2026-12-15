@@ -9,8 +9,6 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Reflection;
-    using System.Runtime.Serialization;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -44,7 +42,7 @@ namespace Pal3.Game.Tests
         [TestCase(15)]
         public void DirectBattleSettleRetiresPendingRareChestLevelWithoutOverwritingSettledVitals(int postBattleHp)
         {
-            TeamManager team = CreateTeam(0, 1);
+            TeamManager team = TestTeam.Create(0, 1);
             using var inventory = new InventoryManager(CreateItems());
             using var favor = new FavorManager();
             using var progress = CreateProgress(team, inventory);
@@ -135,7 +133,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void FieldMenuRecalculateAndHealingItemBoundariesFlushPendingRareChestLevelWithoutWastingItems()
         {
-            TeamManager team = CreateTeam(0);
+            TeamManager team = TestTeam.Create(0);
             using var inventory = new InventoryManager(CreateItems());
             inventory.TryAdd(6201, 2);
             using var progress = CreateProgress(team, inventory);
@@ -159,7 +157,7 @@ namespace Pal3.Game.Tests
         [Test]
         public void RecalculateAttributesAndEquipBoundariesFlushPendingRareChestLevelAtomically()
         {
-            TeamManager team = CreateTeam(0);
+            TeamManager team = TestTeam.Create(0);
             using var inventory = new InventoryManager(CreateItems());
             inventory.TryAdd(82102, 1);
             using var progress = CreateProgress(team, inventory);
@@ -193,15 +191,6 @@ namespace Pal3.Game.Tests
             progress.Execute(new ActorSetAttributeValueCommand(actorId, (int)ActorAttributeType.Hp, hp));
             progress.Execute(new ActorSetAttributeValueCommand(actorId, (int)ActorAttributeType.Sp, sp));
             progress.Execute(new ActorSetAttributeValueCommand(actorId, (int)ActorAttributeType.Mp, mp));
-        }
-
-        private static TeamManager CreateTeam(params int[] actors)
-        {
-            var team = (TeamManager)FormatterServices.GetUninitializedObject(typeof(TeamManager));
-            FieldInfo formation = typeof(TeamManager).GetField("_formation", BindingFlags.Instance | BindingFlags.NonPublic);
-            formation.SetValue(team, new Dictionary<PlayerActorId, ElementPosition>());
-            team.RestoreFormation(actors.Select((actor, index) => (actor, index)).ToDictionary(item => item.actor, item => item.index));
-            return team;
         }
 
         private static Dictionary<int, GameItemInfo> CreateItems() => new()

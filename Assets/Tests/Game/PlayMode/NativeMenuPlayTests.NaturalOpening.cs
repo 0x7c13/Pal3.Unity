@@ -142,6 +142,10 @@ namespace Pal3.Game.Tests
             var savedScene = Get<SceneManager>().CurrentSceneAddress;
             int savedStory = story.Get(ScriptConstants.MainStoryVariableId);
             int savedMoney = Get<InventoryManager>().GetTotalMoney();
+            var team = Get<GameSystems.Team.TeamManager>();
+            var absent = team.CaptureInactiveFormation();
+            Assert.That(absent, Is.Not.Null);
+            Assert.That(absent.Count + team.GetActorsInTeam().Count(), Is.EqualTo(5));
             Assert.That(saves.SaveGameStateToSlot(slot), Is.True);
             NaturalOpeningAssertScreenshot(saves.GetSlotCardData(slot).Screenshot);
             int movieCount = events.Movies.Count;
@@ -158,6 +162,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo(savedScene));
             Assert.That(story.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(savedStory));
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(savedMoney));
+            Assert.That(team.CaptureInactiveFormation(), Is.EquivalentTo(absent));
             Assert.That(events.Movies.Count, Is.EqualTo(movieCount), "Loading the first save must not replay the opening.");
             NaturalOpeningAssertVideoClosed();
             yield return NaturalOpeningMoveWithKeyboard();
@@ -180,7 +185,14 @@ namespace Pal3.Game.Tests
             if (Keyboard.current == null || Keyboard.current.native)
                 InputSystem.AddDevice<Keyboard>();
             PlayerPrefs.SetString("GameDataFolderPath", Environment.GetEnvironmentVariable(GameSaveSnapshot.CurrentGame + "_TEST_DATA_ROOT"));
-            UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+            // A previous PlayMode case may already own the persistent game services.
+            // Re-enter the title through the game so live actors are released before a new story.
+            var existing = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
+                .OfType<MainMenu>().FirstOrDefault();
+            if (existing == null)
+                UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+            else
+                Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return null;
             yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                 .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "natural boot to title");

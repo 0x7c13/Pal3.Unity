@@ -300,7 +300,7 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
             var battle = Get<BattleManager>().Progress;
             var recorded = battle.Capture();
-            recorded.DefeatedMonsters.UnionWith(Get<GameResourceProvider>().GetCombatActorInfos().Values
+            recorded.RecordMonsters(Get<GameResourceProvider>().GetCombatActorInfos().Values
                 .Where(actor => actor.Type != 0).Take(20).Select(actor => (int)actor.Id));
             battle.Restore(recorded, recalculateAttributes: false);
             menu.ShowMenu();

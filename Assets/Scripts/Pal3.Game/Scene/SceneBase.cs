@@ -305,9 +305,12 @@ namespace Pal3.Game.Scene
         protected static void RestoreMechanismState(SceneObject sceneObject, ScnObjectInfo authored,
             SceneObjectStateOverride state)
         {
+            sceneObject.RewardCollected = state?.RewardCollected == true;
 #if PAL3
             if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: false } animated)
                 animated.StoryAnimationStarted = state?.StoryAnimationStarted == true;
+            if (sceneObject is RareChestObject chest)
+                chest.RestorePal3Chest(state);
             if (sceneObject is ElevatorDoorObject door && state?.GameBoxPosition != null)
                 door.RestoreLegacyDoorHeight(authored);
             if (sceneObject is GravitySwitchObject plate && state?.GameBoxPosition != null)
@@ -337,6 +340,10 @@ namespace Pal3.Game.Scene
             if (sceneObject is RoadElevatorOrBlockerObject road && state != null)
                 road.RestoreNativeRoadState(state);
 #endif
+            if (sceneObject is PedalSwitchObject pedal && state is { TimesCount: 0, GameBoxPosition: null })
+                pedal.RestoreLegacyDepression(authored);
+            if (sceneObject is MovableCarrierObject carrier)
+                carrier.NativeCarrierAtEnd = state?.NativeCarrierAtEnd;
             if (sceneObject is LiftingPlatformObject platform && state?.LiftingPlatformNonBlocking is { } nonBlocking)
                 platform.RuntimeNonBlocking = nonBlocking;
         }

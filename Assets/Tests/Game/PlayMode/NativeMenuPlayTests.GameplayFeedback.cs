@@ -7,6 +7,7 @@ namespace Pal3.Game.Tests
 {
     using System;
     using BattleEditor;
+    using CameraManager = global::Pal3.Game.Camera.CameraManager;
     using System.IO;
     using System.Collections;
     using System.Collections.Generic;
@@ -38,6 +39,1084 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private static InteractionContext MechanismContact(GameScene scene, int id, bool direct = false) => new()
+        {
+            CurrentScene = scene,
+            InitObjectId = id,
+            StartedByPlayer = direct,
+            PlayerActorGameEntity = scene.GetActorGameEntity(0),
+        };
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MechanismSpecialClearPersistsNativeUseAndIgnoresReplacedModels()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var scene = ObjectMovementLoad("m01", "2");
+            var target = scene.GetSceneObject(4);
+            var pending = target.InteractAsync(MechanismContact(scene, 4, true));
+            Assert.That(pending.MoveNext(), Is.True);
+            scene.DeactivateSceneObject(4);
+            scene.ActivateSceneObject(4);
+            Assert.That(pending.MoveNext(), Is.False);
+            Assert.That(target.IsActivated, Is.True);
+            Assert.That(target.ObjectInfo.Times, Is.EqualTo(1));
+            yield return target.InteractAsync(MechanismContact(scene, 4, true));
+            Assert.That(target.IsActivated, Is.False);
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            var state = snapshot.World.Single(x => x.City == "m01" && x.Scene == "2" && x.Id == 4).State;
+            Assert.That(state.TimesCount, Is.Zero);
+            Assert.That(state.ScriptActivated ?? 0, Is.Zero);
+            Assert.That(slots.Write(99, snapshot, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "special switch restore");
+            scene = Get<SceneManager>().GetCurrentScene();
+            target = scene.GetSceneObject(4);
+            Assert.That(target.IsActivated, Is.False);
+            Assert.That(target.ObjectInfo.InitActive, Is.Zero);
+            Assert.That(target.ObjectInfo.ScriptActivated, Is.Zero);
+            Assert.That(target.ObjectInfo.Times, Is.Zero);
+            scene.ActivateSceneObject(4);
+            Assert.That(target.IsDirectlyInteractable(0f), Is.False);
+            Assert.That(target.InteractAsync(MechanismContact(scene, 4, true)).MoveNext(), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismDrainDisposalOpensTheCurrentRoomAndPreservesNativeTimes()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, id, source) in new[] { ("m01", "1", 22, 8), ("m09", "2", 33, 15) })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var water = scene.GetSceneObject(id);
+                byte uses = water.ObjectInfo.Times;
+                var drain = water.InteractAsync(MechanismContact(scene, source));
+                Assert.That(drain.MoveNext(), Is.True);
+                ((IDisposable)drain).Dispose();
+                Assert.That(water.IsActivated, Is.False);
+                Assert.That(water.ObjectInfo.Times, Is.EqualTo(uses));
+                Assert.That(water.ObjectInfo.ScriptActivated, Is.Zero);
+                scene = ObjectMovementLoad(city, room);
+                water = scene.GetSceneObject(id);
+                Assert.That(water.IsActivated, Is.False);
+                Assert.That(water.ObjectInfo.InitActive, Is.Zero);
+                Assert.That(water.ObjectInfo.Times, Is.EqualTo(uses));
+                Assert.That(water.ObjectInfo.ScriptActivated, Is.Zero);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismGateDisposalReleasesUnspentHandleAndOpensSpentGate()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m15", "2");
+            var handle = scene.GetSceneObject(7);
+            var pending = handle.InteractAsync(MechanismContact(scene, 7, true));
+            Assert.That(pending.MoveNext(), Is.True);
+            ((IDisposable)pending).Dispose();
+            Assert.That(handle.IsDirectlyInteractable(0f), Is.True);
+            Assert.That(handle.ObjectInfo.Times, Is.EqualTo(1));
+
+            var gate = scene.GetSceneObject(6);
+            var run = PlayerGamePlayManager.RunInteractionAsync(
+                handle.InteractAsync(MechanismContact(scene, 7, true)), () => false);
+            while (gate.ObjectInfo.Times != 0 && run.MoveNext())
+                yield return run.Current;
+            ((IDisposable)run).Dispose();
+            yield return null;
+            Assert.That(handle.ObjectInfo.Times, Is.Zero);
+            Assert.That(gate.ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(gate.GetGameEntity().GetComponent<Scene.SceneObjects.Common.SceneObjectMeshCollider>() == null, Is.True);
+            Assert.That((bool)Field(Get<CameraManager>(), "_cameraFollowPlayer"), Is.True);
+            scene = ObjectMovementLoad("m15", "2");
+            Assert.That(scene.GetSceneObject(7).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(6).ObjectInfo.SwitchState, Is.EqualTo(1));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementSpentEffectsKeepNativeActivationAcrossReload()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, sourceId, effectId) in new[] { ("m05", "1", 20, 245), ("m06", "2", 35, 93) })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var source = scene.GetSceneObject(sourceId);
+                Assert.That(source.ObjectInfo.EffectModelType, Is.EqualTo(effectId));
+                Assert.That(scene.GetSceneObject(effectId).IsActivated, Is.True);
+                var routine = source.InteractAsync(MechanismContact(scene, sourceId, true));
+                yield return SuccessfulMechanismRoll(routine);
+                var run = PlayerGamePlayManager.RunInteractionAsync(routine, () => false);
+                if (source.ObjectInfo.Times != 0)
+                    yield return routine.Current;
+                while (source.ObjectInfo.Times != 0 && run.MoveNext())
+                    yield return run.Current;
+                ((IDisposable)run).Dispose();
+                ((IDisposable)routine).Dispose();
+                Assert.That(source.ObjectInfo.Times, Is.Zero);
+                var effect = scene.GetSceneObject(effectId);
+                Assert.That(effect.IsActivated, Is.False);
+                Assert.That(effect.ObjectInfo.ScriptActivated, Is.Zero);
+                var snapshot = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+                Get<SceneStateManager>().RestoreOverrides(snapshot.World);
+                effect = ObjectMovementLoad(city, room).GetSceneObject(effectId);
+                Assert.That(effect.IsActivated, Is.False);
+                Assert.That(effect.ObjectInfo.InitActive, Is.Zero);
+                Assert.That(effect.ObjectInfo.ScriptActivated, Is.Zero);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementScriptRetryFinishesSpentDoorWithoutClosingOpenDoor()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m20", "1");
+            var first = (DoorObject)scene.GetSceneObject(3);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+            Assert.That(first.ObjectInfo.Times, Is.Zero);
+            Assert.That(first.NativeDoorCompleted, Is.False);
+            scene = ObjectMovementLoad("m20", "1");
+            first = (DoorObject)scene.GetSceneObject(3);
+            var last = (DoorObject)scene.GetSceneObject(1);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+            yield return Wait(() => first.NativeDoorCompleted && !first.HasNativeDoorAction, "resume interrupted door");
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(1));
+            yield return Wait(() => last.NativeDoorCompleted && !last.HasNativeDoorAction, "last door");
+            Assert.That(last.RuntimeNonBlocking, Is.True);
+
+            // The 1301 runner may have outlived its canceled switch waiter.
+            // Reissuing both 124 commands must leave both passages open.
+            var routine = scene.GetSceneObject(2).InteractAsync(MechanismContact(scene, 2, true));
+            yield return SuccessfulMechanismRoll(routine);
+            yield return routine.Current;
+            yield return routine;
+            Assert.That(scene.GetSceneObject(2).ObjectInfo.Times, Is.Zero);
+            Assert.That(first.RuntimeNonBlocking, Is.True);
+            Assert.That(last.RuntimeNonBlocking, Is.True);
+            Assert.That(last.HasNativeDoorAction, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementScriptOnlySwitchRetriesWithoutKeepingHalfATurn()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, id) in new[] { ("m20", "1", 2), ("m12", "2", 7) })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var source = scene.GetSceneObject(id);
+                var rotation = source.GetGameEntity().Transform.Rotation;
+                var routine = source.InteractAsync(MechanismContact(scene, id, true));
+                yield return SuccessfulMechanismRoll(routine);
+                var run = PlayerGamePlayManager.RunInteractionAsync((IEnumerator)routine.Current, () => false);
+                for (int frame = 0; frame < 3; frame++)
+                {
+                    Assert.That(run.MoveNext(), Is.True);
+                    yield return run.Current;
+                }
+                ((IDisposable)run).Dispose();
+                ((IDisposable)routine).Dispose();
+                Assert.That(source.IsDirectlyInteractable(0f), Is.True);
+                Assert.That(Quaternion.Angle(source.GetGameEntity().Transform.Rotation, rotation), Is.LessThan(.1f));
+                Assert.That(ObjectMovementSaved(scene, id).TimesCount ?? byte.MaxValue, Is.EqualTo(byte.MaxValue));
+            }
+
+            var maze = ObjectMovementLoad("m12", "2");
+            var retry = maze.GetSceneObject(7).InteractAsync(MechanismContact(maze, 7, true));
+            yield return SuccessfulMechanismRoll(retry);
+            yield return retry.Current;
+            yield return retry;
+            maze = ObjectMovementLoad("m12", "2");
+            Assert.That(maze.GetSceneObject(7).ObjectInfo.Times, Is.Zero);
+            Assert.That(maze.GetSceneObject(6).IsActivated, Is.True);
+            Assert.That(ObjectMovementSaved(maze, 7).GameBoxYRotation, Is.EqualTo(450f).Within(.001f));
+            Assert.That(maze.GetSceneObject(7).ObjectInfo.GameBoxYRotation, Is.EqualTo(450f).Within(.001f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementDoorCanceledBeforeExitScriptCanRetryAfterReload()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m13", "5");
+            var source = scene.GetSceneObject(9);
+            var door = (DoorObject)scene.GetSceneObject(8);
+            int experience = Get<PlayerProgressManager>().GetExperience(0);
+            var routine = source.InteractAsync(MechanismContact(scene, 9, true));
+            yield return SuccessfulMechanismRoll(routine);
+            var opening = PlayerGamePlayManager.RunInteractionAsync((IEnumerator)routine.Current, () => false);
+            while (!door.NativeDoorCompleted && opening.MoveNext())
+                yield return opening.Current;
+            ((IDisposable)opening).Dispose();
+            ((IDisposable)routine).Dispose();
+            Assert.That(door.NativeDoorCompleted, Is.True);
+            Assert.That(scene.GetSceneObject(10).IsActivated, Is.False);
+            Assert.That(Get<PlayerProgressManager>().GetExperience(0), Is.EqualTo(experience));
+            Assert.That(source.IsDirectlyInteractable(0f), Is.True);
+            var snapshot = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            Get<SceneStateManager>().RestoreOverrides(snapshot.World);
+            scene = ObjectMovementLoad("m13", "5");
+            source = scene.GetSceneObject(9);
+            door = (DoorObject)scene.GetSceneObject(8);
+            Assert.That(source.ObjectInfo.Times, Is.EqualTo(byte.MaxValue));
+            Assert.That(door.ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(door.RuntimeNonBlocking, Is.True);
+
+            routine = source.InteractAsync(MechanismContact(scene, 9, true));
+            yield return SuccessfulMechanismRoll(routine);
+            yield return routine.Current;
+            yield return routine;
+            Assert.That(scene.GetSceneObject(10).IsActivated, Is.True);
+            Assert.That(door.RuntimeNonBlocking, Is.True);
+            Assert.That(door.ObjectInfo.Times, Is.Zero);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
+            scene = ObjectMovementLoad("m13", "5");
+            Assert.That(scene.GetSceneObject(10).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(9).ObjectInfo.Times, Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismElementBusyDoorRejectsAnotherRollBeforeRecordingTheAttempt()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m19", "2");
+            var source = scene.GetSceneObject(30);
+            var door = (DoorObject)scene.GetSceneObject(12);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(12));
+            Assert.That(door.HasNativeDoorAction, Is.True);
+            Assert.That(source.InteractAsync(MechanismContact(scene, 30, true)).MoveNext(), Is.False);
+            Get<SceneStateManager>().TryGetSceneObjectStateOverride("m19", "2", 30, out var saved);
+            Assert.That(saved?.InteractionCount ?? 0, Is.Zero);
+            Assert.That(source.ObjectInfo.Times, Is.EqualTo(byte.MaxValue));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MechanismElementDoorRetainsNativeAndScriptActivationSeparately()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m04", "1");
+            var routine = scene.GetSceneObject(64).InteractAsync(MechanismContact(scene, 64, true));
+            yield return SuccessfulMechanismRoll(routine);
+            yield return routine.Current;
+            yield return routine;
+            scene = ObjectMovementLoad("m04", "1");
+            Assert.That(scene.GetSceneObject(64).ObjectInfo.Times, Is.Zero);
+            foreach (int id in new[] { 55, 56, 57 })
+            {
+                Assert.That(scene.GetSceneObject(id).IsActivated, Is.False);
+                Assert.That(scene.GetSceneObject(id).ObjectInfo.ScriptActivated, Is.EqualTo(id == 55 ? 0 : 1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementRetrySpendsRewardWithTheLadderAndSurvivesSlotLoad()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var progress = Get<PlayerProgressManager>();
+            var scene = ObjectMovementLoad("m01", "2");
+            var source = scene.GetSceneObject(15);
+            int experience = progress.GetExperience(0);
+            var routine = source.InteractAsync(MechanismContact(scene, 15, true));
+            yield return SuccessfulMechanismRoll(routine);
+            Assert.That(source.InteractAsync(MechanismContact(scene, 15, true)).MoveNext(), Is.False);
+            var animation = PlayerGamePlayManager.RunInteractionAsync((IEnumerator)routine.Current, () => false);
+            Assert.That(animation.MoveNext(), Is.True);
+            yield return animation.Current;
+            ((IDisposable)animation).Dispose();
+            ((IDisposable)routine).Dispose();
+            Assert.That(source.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.EqualTo(0f).Within(.001f));
+            Assert.That(progress.GetExperience(0), Is.EqualTo(experience));
+            Assert.That(source.IsDirectlyInteractable(0f), Is.True);
+            scene = ObjectMovementLoad("m01", "2");
+            source = scene.GetSceneObject(15);
+            Assert.That(scene.GetSceneObject(14).IsActivated, Is.False);
+            Assert.That(source.ObjectInfo.Times, Is.EqualTo(byte.MaxValue));
+            Assert.That(ObjectMovementSaved(scene, 15).InteractionCount, Is.EqualTo(1));
+
+            routine = source.InteractAsync(MechanismContact(scene, 15, true));
+            yield return SuccessfulMechanismRoll(routine);
+            yield return routine.Current;
+            yield return routine;
+            Assert.That(scene.GetSceneObject(14).IsActivated, Is.True);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Assert.That(slots.Write(99, snapshot, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "element switch restore");
+            scene = Get<SceneManager>().GetCurrentScene();
+            var ladder = scene.GetSceneObject(14);
+            Assert.That(ladder.IsActivated, Is.True);
+            Assert.That(ladder.ObjectInfo.InitActive, Is.EqualTo(1));
+            Assert.That(ladder.ObjectInfo.ScriptActivated, Is.Zero);
+            var state = ObjectMovementSaved(scene, 15);
+            Assert.That(state.TimesCount, Is.Zero);
+            Assert.That(state.SwitchState, Is.Zero, "Two attempts have even parity.");
+            Assert.That(state.InteractionCount, Is.EqualTo(2));
+            Assert.That(state.InteractionAnimationCompleted, Is.True);
+
+            state.InteractionAnimationCompleted = null;
+            var legacy = ObjectMovementLoad("m01", "2").GetSceneObject(15).GetCvdModelRenderer();
+            Assert.That(legacy.GetCurrentAnimationTime(), Is.EqualTo(legacy.GetDefaultAnimationDuration()).Within(.001f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementLastLightRevealsLadderBeforeSecondCameraPan()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m05", "1");
+            foreach (int id in new[] { 24, 26, 27, 28 })
+                scene.SetNativeMechanismActivation(scene.GetSceneObject(id), true);
+            Assert.That(scene.GetSceneObject(2).IsActivated, Is.False);
+            var source = scene.GetSceneObject(20);
+            var routine = source.InteractAsync(MechanismContact(scene, 20, true));
+            yield return SuccessfulMechanismRoll(routine);
+            var run = PlayerGamePlayManager.RunInteractionAsync(routine, () => false);
+            yield return routine.Current;
+            while (source.ObjectInfo.Times != 0 && run.MoveNext())
+                yield return run.Current;
+            ((IDisposable)run).Dispose();
+            Assert.That((bool)Field(Get<CameraManager>(), "_cameraFollowPlayer"), Is.True);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(2).IsActivated, Is.True);
+            scene = ObjectMovementLoad("m05", "1");
+            foreach (int id in new[] { 2, 24, 25, 26, 27, 28 })
+            {
+                Assert.That(scene.GetSceneObject(id).IsActivated, Is.True);
+                Assert.That(scene.GetSceneObject(id).ObjectInfo.ScriptActivated, Is.Zero);
+            }
+        }
+#endif
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MechanismLinkedBoxRetriesAfterEitherModelIsReplaced()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m21", "1");
+            var box = scene.GetSceneObject(5);
+            var door = scene.GetSceneObject(4);
+            var transform = box.GetGameEntity().Transform;
+            var origin = transform.Position;
+            var closed = door.GetGameEntity().Transform.Position;
+            var player = scene.GetActorGameEntity(0);
+            var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+            var holding = origin - transform.Forward * ((size.x + size.z) * .4f);
+            var manager = Get<SceneStateManager>();
+            foreach (int id in new[] { 4, 5 })
+            {
+                player.Transform.Position = holding;
+                Call(box, "OnPlayerActorEntered", null, player);
+                yield return Wait(() => door.GetGameEntity().Transform.Position.y < closed.y - .1f, "door lowering");
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "interrupted door");
+                Assert.That(box.GetGameEntity().Transform.Position, Is.EqualTo(origin));
+                Assert.That(door.GetGameEntity().Transform.Position, Is.EqualTo(closed));
+                manager.TryGetSceneObjectStateOverride("m21", "1", 5, out var canceled);
+                Assert.That(canceled?.BidirectionalPushableObjectState ?? 0, Is.Zero);
+                Assert.That(door.ObjectInfo.SwitchState, Is.Zero);
+            }
+
+            player.Transform.Position = holding;
+            Call(box, "OnPlayerActorEntered", null, player);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "retry door");
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            manager.RestoreOverrides(save.World);
+            scene = LoadMazeWithoutCombatNpcs("m21", "1");
+            Assert.That(manager.TryGetSceneObjectStateOverride("m21", "1", 5, out var pushed), Is.True);
+            Assert.That(pushed.BidirectionalPushableObjectState, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(4).ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(Vector3.Distance(scene.GetSceneObject(5).GetGameEntity().Transform.Position, origin), Is.GreaterThan(2f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismLinkedElevatorKeepsItsFloorWhenHiddenDuringTravel()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m15", "c");
+            var pedal = scene.GetSceneObject(3);
+            var start = pedal.GetGameEntity().Transform.Position;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            scene.GetActorGameEntity(0).Transform.Position = start;
+            Physics.SyncTransforms();
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+            yield return Wait(() => Mathf.Abs(pedal.GetGameEntity().Transform.Position.y - start.y) > .1f, "lift moving");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(3, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(3, 1));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift stopped");
+            Assert.That(pedal.ObjectInfo.LayerIndex, Is.EqualTo(1));
+            Assert.That(pedal.ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(Vector3.Distance(pedal.GetGameEntity().Transform.Position, start), Is.LessThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismLinkedSuspensionBridgeIsWalkableWhenTheCameraPanIsCanceled()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m01", "1");
+            var bridge = scene.GetSceneObject(11);
+            var run = PlayerGamePlayManager.RunInteractionAsync(bridge.InteractAsync(MechanismContact(scene, 10)), () => false);
+            Assert.That(run.MoveNext(), Is.True);
+            Assert.That(bridge.ObjectInfo.Times, Is.Zero);
+            ((IDisposable)run).Dispose();
+            Assert.That(bridge.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>() != null, Is.True);
+            Assert.That(ObjectMovementLoad("m01", "1").GetSceneObject(11).ObjectInfo.Times, Is.Zero);
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MechanismLinkedTeapotCanRetryAfterReplacementAndRestoresItsRoute()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m07", "1");
+            var plate = scene.GetSceneObject(4);
+            var pot = scene.GetSceneObject(3);
+            var player = scene.GetActorGameEntity(0);
+            var origin = plate.GetGameEntity().Transform.Position;
+            var routeStart = scene.GetSceneObject(6).ObjectInfo.GameBoxPosition;
+            var rotation = pot.GetGameEntity().Transform.Rotation;
+            player.Transform.Position = origin + Vector3.up;
+            Call(plate, "OnPlayerActorEntered", null, player);
+            yield return Wait(() => Quaternion.Angle(pot.GetGameEntity().Transform.Rotation, rotation) > .2f, "pot tilt");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(3, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(3, 1));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "interrupted tilt");
+            Assert.That(plate.ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(plate.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(plate.GetGameEntity().Transform.Position, Is.EqualTo(origin));
+            Assert.That(Quaternion.Angle(pot.GetGameEntity().Transform.Rotation, rotation), Is.LessThan(.1f));
+            Assert.That(pot.ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(5).IsActivated, Is.False);
+
+            Call(plate, "OnPlayerActorEntered", null, player);
+            yield return Wait(() => plate.ObjectInfo.Times == 0 &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "retry and open water route");
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            Get<SceneStateManager>().RestoreOverrides(save.World);
+            scene = ObjectMovementLoad("m07", "1");
+            Assert.That(scene.GetSceneObject(4).ObjectInfo.SwitchState, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(4).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position.y, Is.EqualTo(origin.y - .25f).Within(.01f));
+            Assert.That(scene.GetSceneObject(3).ObjectInfo.GameBoxZRotation, Is.EqualTo(7f));
+            Assert.That(scene.GetSceneObject(3).ObjectInfo.Times, Is.Zero);
+            Assert.That(ObjectMovementSaved(scene, 3).InteractionCount, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(5).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(46).IsActivated, Is.True);
+            // Script 1301 shows both objects and moves platform 6. The
+            // movement queue itself is not part of the save format.
+            Assert.That(ObjectMovementSaved(scene, 5).ScriptActivated, Is.EqualTo(1u));
+            Assert.That(ObjectMovementSaved(scene, 46).ScriptActivated, Is.EqualTo(1u));
+            var route = scene.GetSceneObject(6);
+            Assert.That(route.ScriptMovementSpecialState, Is.EqualTo(2));
+            Assert.That(route.ObjectInfo.GameBoxPosition.X, Is.EqualTo(routeStart.X + 625f).Within(.01f));
+            Assert.That(route.ObjectInfo.GameBoxPosition.Z, Is.EqualTo(routeStart.Z + 8.3f).Within(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismLinkedSectorBridgeKeepsBothSpansAfterOneShotCancellation()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m15", "2");
+            var source = scene.GetSceneObject(24);
+            var routine = source.InteractAsync(MechanismContact(scene, 24, true));
+            yield return SuccessfulMechanismRoll(routine);
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            ((IDisposable)routine).Dispose();
+            foreach (int id in new[] { 20, 21 })
+                Assert.That(((SectorBridgeObject)scene.GetSceneObject(id)).RuntimeNonBlocking, Is.True);
+            Get<SceneStateManager>().RestoreOverrides(save.World);
+            scene = ObjectMovementLoad("m15", "2");
+            Assert.That(scene.GetSceneObject(24).ObjectInfo.Times, Is.Zero);
+            foreach (int id in new[] { 20, 21 })
+            {
+                var bridge = (SectorBridgeObject)scene.GetSceneObject(id);
+                Assert.That(bridge.RuntimeNonBlocking, Is.True);
+                Assert.That(ObjectMovementSaved(scene, id).InteractionCount, Is.EqualTo(1));
+                Assert.That(ObjectMovementSaved(scene, id).InteractionAnimationCompleted, Is.True);
+                yield return bridge.InteractAsync(MechanismContact(scene, 24));
+                Assert.That(ObjectMovementSaved(scene, id).InteractionCount, Is.EqualTo(1));
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismInterruptedFlowerReturnsControlWithoutSpendingAUse()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m10", "1");
+            const int id = 32;
+#elif PAL3A
+            var scene = ObjectMovementLoad("m08", "1");
+            const int id = 47;
+#endif
+            var flower = scene.GetSceneObject(id);
+            var info = flower.ObjectInfo;
+            info.Times = 1;
+            flower.ObjectInfo = info;
+            var ctx = MechanismContact(scene, id);
+            var player = ctx.PlayerActorGameEntity.GetComponent<ActorController>();
+            var run = PlayerGamePlayManager.RunInteractionAsync(flower.InteractAsync(ctx), () => false);
+            Assert.That(run.MoveNext(), Is.True);
+            Assert.That(player.IsActive, Is.False);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+            ((IDisposable)run).Dispose();
+            Assert.That(player.IsActive, Is.True);
+            Assert.That(flower.ObjectInfo.Times, Is.EqualTo(1));
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            var record = save.World.Single(x => x.City == flower.SceneInfo.CityName.ToLowerInvariant() &&
+                x.Scene == "1" && x.Id == id).State;
+            Assert.That(record.TimesCount, Is.Null);
+#if PAL3A
+            Assert.That(record.InteractionCount, Is.Zero);
+            Assert.That(record.InteractionAnimationCompleted, Is.Not.True);
+#endif
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismInterruptedTrapReleasesThePlayerAndRejectsReentry()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m06", "2");
+            const int id = 10;
+#elif PAL3A
+            var scene = ObjectMovementLoad("m16", "1");
+            const int id = 2;
+#endif
+            var trap = scene.GetSceneObject(id);
+            var ctx = MechanismContact(scene, id);
+            var body = ctx.PlayerActorGameEntity.GetComponent<Rigidbody>();
+            Physics.SyncTransforms();
+            var initial = (body.useGravity, body.isKinematic, body.constraints, body.position);
+            var run = PlayerGamePlayManager.RunInteractionAsync(trap.InteractAsync(ctx), () => false);
+            Assert.That(run.MoveNext(), Is.True);
+            Assert.That(body.useGravity, Is.True);
+            Assert.That(trap.InteractAsync(ctx).MoveNext(), Is.False);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+            // Command 85 must restore gravity immediately. A subsequent
+            // teleport in the same script must survive delayed disposal.
+            Assert.That((body.useGravity, body.isKinematic, body.constraints), Is.EqualTo(
+                (initial.useGravity, initial.isKinematic, initial.constraints)));
+            Assert.That(Vector3.Distance(body.position, initial.position), Is.LessThan(0.01f));
+            var destination = initial.position + Vector3.forward;
+            ctx.PlayerActorGameEntity.Transform.Position = destination;
+            ((IDisposable)run).Dispose();
+            Assert.That(ctx.PlayerActorGameEntity.Transform.Position, Is.EqualTo(destination));
+#if PAL3A
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("m16", "1", id, out var saved), Is.True);
+            Assert.That(saved.InteractionCount, Is.Zero);
+#endif
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismInterruptedPairRestoresBothRocksBeforeRetry()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m18", "2");
+            var first = scene.GetSceneObject(35);
+            var second = scene.GetSceneObject(36);
+            var a = first.GetGameEntity().Transform.Position;
+            var b = second.GetGameEntity().Transform.Position;
+            var run = first.InteractAsync(MechanismContact(scene, 35));
+            for (int frame = 0; frame < 4; frame++)
+            {
+                Assert.That(run.MoveNext(), Is.True);
+                yield return null;
+            }
+            Assert.That(first.GetGameEntity().Transform.Position.y, Is.LessThan(a.y));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(36, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(36, 1));
+            Assert.That(run.MoveNext(), Is.False);
+            Assert.That(first.GetGameEntity().Transform.Position, Is.EqualTo(a));
+            Assert.That(second.GetGameEntity().Transform.Position, Is.EqualTo(b));
+            Assert.That(first.ObjectInfo.Times, Is.EqualTo(1));
+            Assert.That(second.ObjectInfo.Times, Is.EqualTo(1));
+            yield return second.InteractAsync(MechanismContact(scene, 36));
+            Assert.That(first.ObjectInfo.GameBoxPosition.Y, Is.LessThan(0f));
+            Assert.That(second.ObjectInfo.GameBoxPosition.Y, Is.LessThan(0f));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismBlockerOneShotCommitsWithTheSwitchBeforeTheCameraPan()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m10", "2");
+            var source = scene.GetSceneObject(9);
+            var blocker = scene.GetSceneObject(3);
+            var start = blocker.GetGameEntity().Transform.Position;
+            var routine = source.InteractAsync(MechanismContact(scene, 9, true));
+            yield return SuccessfulMechanismRoll(routine);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            var parent = save.World.Single(x => x.City == "m10" && x.Scene == "2" && x.Id == 9).State;
+            var child = save.World.Single(x => x.City == "m10" && x.Scene == "2" && x.Id == 3).State;
+            Assert.That(parent.InteractionAnimationCompleted, Is.True);
+            Assert.That(child.InteractionCount, Is.EqualTo(1));
+            Assert.That(child.GameBoxPosition, Is.Not.Null);
+            ((IDisposable)routine).Dispose();
+            var end = blocker.GetGameEntity().Transform.Position;
+            Assert.That(Vector3.Distance(start, end), Is.GreaterThan(1f));
+            Get<SceneStateManager>().RestoreOverrides(save.World);
+            scene = ObjectMovementLoad("m10", "2");
+            blocker = scene.GetSceneObject(3);
+            Assert.That(scene.GetSceneObject(9).ObjectInfo.Times, Is.Zero);
+            Assert.That(Vector3.Distance(blocker.GetGameEntity().Transform.Position, end), Is.LessThan(.01f));
+            Assert.That(GameSystems.Minimap.NativeMinimapObjectMap.ResolveRuntimeNonBlocking(blocker), Is.True);
+        }
+
+        private static IEnumerator SuccessfulMechanismRoll(IEnumerator routine)
+        {
+            Assert.That(routine.MoveNext(), Is.True);
+            var attempt = (IEnumerator)routine.Current;
+            Assert.That(attempt.MoveNext(), Is.True);
+            yield return attempt.Current;
+            // Exercise a successful roll without changing gameplay random state.
+            var previous = UnityEngine.Random.state;
+            try
+            {
+                int seed = 0;
+                do
+                {
+                    UnityEngine.Random.InitState(++seed);
+                }
+                while (UnityEngine.Random.Range(0, 1024) >= 200);
+                UnityEngine.Random.InitState(seed);
+                Assert.That(attempt.MoveNext(), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Random.state = previous;
+            }
+            Assert.That(routine.MoveNext(), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismBlockerRestoresCollisionAndReversesOnSecondTrip()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m10", "2");
+            var blocker = scene.GetSceneObject(3);
+            var start = blocker.GetGameEntity().Transform.Position;
+            for (int trip = 0; trip <= 2; trip++)
+            {
+                bool open = trip == 1;
+                Assert.That(GameSystems.Minimap.NativeMinimapObjectMap.ResolveRuntimeNonBlocking(blocker), Is.EqualTo(open));
+                Assert.That(blocker.GetGameEntity().GetComponent<Scene.SceneObjects.Common.SceneObjectMeshCollider>() == null,
+                    Is.EqualTo(open));
+                if (trip == 2)
+                    break;
+                yield return blocker.InteractAsync(MechanismContact(scene, 3));
+                Assert.That(GameSystems.Minimap.NativeMinimapObjectMap.ResolveRuntimeNonBlocking(blocker), Is.EqualTo(!open));
+                var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+                var state = save.World.Single(x => x.City == "m10" && x.Scene == "2" && x.Id == 3).State;
+                Assert.That(state.InteractionCount, Is.EqualTo(trip + 1));
+                Assert.That(state.GameBoxPosition, Is.EqualTo(blocker.ObjectInfo.GameBoxPosition));
+                Get<SceneStateManager>().RestoreOverrides(save.World);
+                scene = ObjectMovementLoad("m10", "2");
+                blocker = scene.GetSceneObject(3);
+            }
+            Assert.That(Vector3.Distance(blocker.GetGameEntity().Transform.Position, start), Is.LessThan(0.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismMushroomRestoresNativeEndpointsAndLegacySwitchOnce()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var scene = ObjectMovementLoad("m15", "1");
+            var ids = new[] { 12, 19 };
+            var starts = ids.Select(id => scene.GetSceneObject(id).GetGameEntity().Transform.Position).ToArray();
+            foreach (int id in ids)
+                yield return scene.GetSceneObject(id).InteractAsync(MechanismContact(scene, id));
+            var save = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            foreach (int id in ids)
+            {
+                var state = save.World.Single(x => x.City == "m15" && x.Scene == "1" && x.Id == id).State;
+                Assert.That(state.SwitchState ?? 0, Is.Zero);
+                Assert.That(state.GameBoxYRotation, Is.EqualTo(id == 12 ? 361f : 179f));
+                Assert.That(state.GameBoxPosition.Value.X, Is.EqualTo(id == 12 ? 45.867f : -1285.133f).Within(0.01f));
+                Assert.That(state.GameBoxPosition.Value.Z, Is.EqualTo(id == 12 ? -172.384f : 558.616f).Within(0.01f));
+            }
+            Assert.That(slots.Write(99, save, s => (bool)Call(saves, "ValidateSnapshot", s)), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "mushroom restore");
+            scene = Get<SceneManager>().GetCurrentScene();
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var bridge = scene.GetSceneObject(ids[i]);
+                yield return bridge.InteractAsync(MechanismContact(scene, ids[i]));
+                Assert.That(Vector3.Distance(bridge.GetGameEntity().Transform.Position, starts[i]), Is.LessThan(0.01f));
+                Assert.That(bridge.ObjectInfo.GameBoxYRotation, Is.EqualTo(i == 0 ? 271f : 269f));
+            }
+
+            // A legacy slot has no endpoint or yaw. Hide/show must not
+            // rotate it again before the return trip.
+            Get<SceneStateManager>().RestoreOverrides(Array.Empty<SavedSceneObject>());
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m15", "1", 12, 1));
+            scene = ObjectMovementLoad("m15", "1");
+            var legacy = scene.GetSceneObject(12);
+            var turned = legacy.GetGameEntity().Transform.Position;
+            Assert.That(Vector3.Distance(turned, starts[0]), Is.GreaterThan(1f));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(12, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(12, 1));
+            Assert.That(Vector3.Distance(legacy.GetGameEntity().Transform.Position, turned), Is.LessThan(0.01f));
+            yield return legacy.InteractAsync(MechanismContact(scene, 12));
+            Assert.That(Vector3.Distance(legacy.GetGameEntity().Transform.Position, starts[0]), Is.LessThan(0.01f));
+            Assert.That(legacy.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(legacy.ObjectInfo.GameBoxYRotation, Is.EqualTo(271f));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismRotationPreservesSignedTurnsAcrossTwoSlotLoads()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+#if PAL3
+            const string city = "m19", room = "3";
+            const int id = 2;
+            const float initial = 630f, expected = 720f;
+#elif PAL3A
+            const string city = "m09", room = "1";
+            const int id = 37;
+            const float initial = -858f, expected = -948f;
+#endif
+            Get<SceneStateManager>().Execute(new SceneSaveGlobalObjectYRotationCommand(city, room, id, initial));
+            var scene = ObjectMovementLoad(city, room);
+            var target = scene.GetSceneObject(id);
+            Assert.That(target.ObjectInfo.GameBoxYRotation, Is.EqualTo(initial));
+            yield return target.InteractAsync(MechanismContact(scene, id));
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Assert.That(target.ObjectInfo.GameBoxYRotation, Is.EqualTo(expected));
+                var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                var state = snapshot.World.Single(x => x.City == city && x.Scene == room && x.Id == id).State;
+                Assert.That(state.GameBoxYRotation, Is.EqualTo(expected));
+#if PAL3A
+                Assert.That(state.InteractionCount, Is.EqualTo(1));
+#endif
+                Assert.That(slots.Write(99, snapshot, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+                Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+                yield return Wait(() => !saves.IsRestoring, "rotation restore");
+                target = Get<SceneManager>().GetCurrentScene().GetSceneObject(id);
+                Assert.That(target.ObjectInfo.GameBoxYRotation, Is.EqualTo(expected));
+                Assert.That(Quaternion.Angle(target.GetGameEntity().Transform.Rotation,
+                    Quaternion.Euler(0f, -expected, 0f)), Is.LessThan(.1f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismInvestigationRequiresDirectContactAndPreservesNativeFields()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m24", "1");
+            const int id = 52;
+#elif PAL3A
+            var scene = ObjectMovementLoad("q03", "n02");
+            const int id = 3;
+#endif
+            var box = (InvestigationTriggerObject)scene.GetSceneObject(id);
+            var initial = box.ObjectInfo;
+            Assert.That(box.InteractAsync(MechanismContact(scene, id)).MoveNext(), Is.False);
+            Assert.That(box.ObjectInfo.Times, Is.EqualTo(initial.Times));
+            Assert.That(box.ObjectInfo.SwitchState, Is.EqualTo(initial.SwitchState));
+            // Stop at the first yield, before the authored story script starts.
+            Assert.That(box.InteractAsync(MechanismContact(scene, id, true)).MoveNext(), Is.True);
+#if PAL3
+            Assert.That(box.ObjectInfo.Times, Is.Zero);
+            Assert.That(box.ObjectInfo.SwitchState, Is.Zero);
+            Assert.That(box.IsDirectlyInteractable(0f), Is.False);
+#elif PAL3A
+            var states = Get<SceneStateManager>();
+            Assert.That(states.TryGetSceneObjectStateOverride("q03", "n02", id, out var saved), Is.True);
+            Assert.That(saved.InteractionCount, Is.EqualTo(1));
+            Assert.That(saved.SwitchState, Is.EqualTo(1));
+            // Some original records have an even count and switch 1.
+            saved.InteractionCount = 4;
+            scene = ObjectMovementLoad("q03", "n02");
+            Assert.That(scene.GetSceneObject(id).InteractAsync(MechanismContact(scene, id, true)).MoveNext(), Is.True);
+            Assert.That(saved.SwitchState, Is.Zero);
+            Assert.That(saved.InteractionCount, Is.EqualTo(5));
+
+            scene = ObjectMovementLoad("q01", "q01");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(30, 1));
+            var prop = scene.GetSceneObject(30);
+            Assert.That(prop.InteractAsync(MechanismContact(scene, 30, true)).MoveNext(), Is.True);
+            Assert.That(prop.ObjectInfo.Times, Is.EqualTo(1));
+#endif
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismPairedRocksCommitBothDropsAndDoNotFallAgain()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m18", "2");
+            var rock = scene.GetSceneObject(35);
+            yield return rock.InteractAsync(MechanismContact(scene, 35));
+            var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            Get<SceneStateManager>().RestoreOverrides(save.World);
+            scene = ObjectMovementLoad("m18", "2");
+            foreach (int id in new[] { 35, 36 })
+            {
+                var record = save.World.Single(x => x.City == "m18" && x.Scene == "2" && x.Id == id).State;
+                Assert.That(record.TimesCount, Is.Zero);
+                Assert.That(record.GameBoxPosition.Value.Y, Is.LessThan(0f));
+                var restored = scene.GetSceneObject(id);
+                Assert.That(restored.ObjectInfo.GameBoxPosition, Is.EqualTo(record.GameBoxPosition.Value));
+                Assert.That(restored.InteractAsync(MechanismContact(scene, id)).MoveNext(), Is.False);
+            }
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismFlowerRestoresTheHiddenReturnRouteWithoutScriptActivation()
+        {
+            yield return BootAndEnter();
+            var states = Get<SceneStateManager>();
+            states.Execute(new SceneSaveGlobalObjectActivationStateCommand("m08", "1", 2, false));
+            foreach (int source in new[] { 47, 2 })
+            {
+                int other = source == 47 ? 2 : 47;
+                var scene = ObjectMovementLoad("m08", "1");
+                Assert.That(scene.GetSceneObject(other).IsActivated, Is.False);
+                yield return scene.GetSceneObject(source).InteractAsync(MechanismContact(scene, source));
+                Assert.That(scene.GetSceneObject(other).IsActivated, Is.True);
+                Assert.That(scene.GetSceneObject(source).IsActivated, Is.False);
+                Assert.That(scene.GetSceneObject(1).IsActivated, Is.True);
+                var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+                var state = save.World.Single(x => x.City == "m08" && x.Scene == "1" && x.Id == source).State;
+                Assert.That(state.InteractionCount, Is.EqualTo(1));
+                Assert.That(state.InteractionAnimationCompleted, Is.True);
+                Assert.That(state.ScriptActivated, Is.Null);
+                Assert.That(state.IsActivated, Is.False);
+                states.RestoreOverrides(save.World);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismHiddenTrapRetainsFloorContactAfterReload()
+        {
+            yield return BootAndEnter();
+            var states = Get<SceneStateManager>();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var scene = ObjectMovementLoad("m16", "1");
+                var trap = scene.GetSceneObject(2);
+                Assert.That(trap.IsActivated, Is.EqualTo(pass == 0));
+                Assert.That(trap.ObjectInfo.InitActive, Is.EqualTo(pass == 0 ? 1 : 0));
+                Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(80, 11, 0, true));
+                Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene));
+                var game = Get<GameStateManager>();
+                var holdsCombat = game.HoldsCombatState;
+                try
+                {
+                    if (pass == 1)
+                    {
+                        game.HoldsCombatState = () => true;
+                        Assert.That(game.TryGoToState(GameState.Combat), Is.True);
+                    }
+                    Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(80, 11, 0, false));
+                    if (pass == 1)
+                    {
+                        yield return null;
+                        Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene));
+                    }
+                }
+                finally
+                {
+                    game.HoldsCombatState = holdsCombat;
+                    if (pass == 1)
+                        game.TryGoToState(GameState.Gameplay);
+                }
+                yield return Wait(() => Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("m16", "2") == true &&
+                    Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "trap exits to M16/2");
+                var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+                var state = save.World.Single(x => x.City == "m16" && x.Scene == "1" && x.Id == 2).State;
+                Assert.That(state.IsActivated, Is.False);
+                Assert.That(state.ScriptActivated, Is.Null);
+                Assert.That(state.InteractionCount, Is.EqualTo(pass + 1));
+                states.RestoreOverrides(save.World);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator CollisionEffectsRespectNativeLifetimeAcrossSaveAndReentry()
+        {
+            yield return BootAndEnter();
+            var states = Get<SceneStateManager>();
+            var saves = Get<SaveManager>();
+#if PAL3
+            var samples = new[] { ("q09", "cn10", 5), ("q01", "b", 75) };
+#elif PAL3A
+            var samples = new[] { ("q03", "n01", 3) };
+#endif
+            foreach (var (city, room, id) in samples)
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var target = (CollidableObject)scene.GetSceneObject(id);
+                var renderer = target.GetCvdModelRenderer();
+                Assert.That(renderer.GetDefaultAnimationDuration(), Is.Positive);
+                Assert.That(renderer.GetCurrentAnimationTime(), Is.Zero);
+                InteractionContext Contact() => new()
+                {
+                    CurrentScene = scene,
+                    InitObjectId = id,
+                    PlayerActorGameEntity = scene.GetActorGameEntity(0),
+                };
+                yield return target.InteractAsync(Contact());
+                Assert.That(target.ObjectInfo.SwitchState, Is.Zero);
+                var save = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                var record = save.World.SingleOrDefault(x => x.City == city && x.Scene == room && x.Id == id);
+#if PAL3
+                bool falls = target.ObjectInfo.Type == SceneObjectType.Collidable;
+                Assert.That(renderer.GetCurrentAnimationTime(),
+                    Is.EqualTo(falls ? renderer.GetDefaultAnimationDuration() : 0f).Within(.001f));
+                Assert.That(record?.State.SwitchState, Is.Null);
+                if (!falls)
+                {
+                    var collider = target.GetGameEntity().GetComponent<BoxCollider>();
+                    Assert.That(collider.isTrigger, Is.False);
+                    var repeat = target.InteractAsync(Contact());
+                    Assert.That(repeat.MoveNext(), Is.True);
+                    var animation = (IEnumerator)repeat.Current;
+                    Assert.That(animation.MoveNext(), Is.True, "A second contact should start another shake.");
+                    yield return animation.Current;
+                    yield return animation;
+                    yield return repeat;
+                    Assert.That(renderer.GetCurrentAnimationTime(), Is.Zero);
+                    Assert.That(collider.isTrigger, Is.False);
+                }
+
+                // Reproduce the stale permanent switch in a pre-fix remake slot.
+                states.Execute(new SceneSaveGlobalObjectSwitchStateCommand(city, room, id, 1));
+                scene = ObjectMovementLoad(city, room);
+                target = (CollidableObject)scene.GetSceneObject(id);
+                renderer = target.GetCvdModelRenderer();
+                Assert.That(renderer.GetCurrentAnimationTime(), Is.Zero);
+                yield return target.InteractAsync(Contact());
+                Assert.That(renderer.GetCurrentAnimationTime(),
+                    Is.EqualTo(falls ? renderer.GetDefaultAnimationDuration() : 0f).Within(.001f));
+#elif PAL3A
+                Assert.That(record.State.TimesCount, Is.EqualTo(9));
+                Assert.That(record.State.ScriptMovementSpecialState, Is.EqualTo(1));
+                Assert.That(record.State.InteractionAnimationCompleted, Is.True);
+                Assert.That((bool)Call(saves, "ValidateSnapshot", save), Is.True);
+                // Test the completed pose in an older slot, then a native
+                // contact captured before its independent animation callback.
+                foreach (bool completed in new[] { true, false })
+                {
+                    record.State.ScriptMovementSpecialState = completed ? null : (byte)1;
+                    record.State.InteractionAnimationCompleted = completed;
+                    states.RestoreOverrides(save.World);
+                    scene = ObjectMovementLoad(city, room);
+                    target = (CollidableObject)scene.GetSceneObject(id);
+                    renderer = target.GetCvdModelRenderer();
+                    Assert.That(renderer.GetCurrentAnimationTime(),
+                        Is.EqualTo(completed ? renderer.GetDefaultAnimationDuration() : 0f).Within(.001f));
+                    yield return target.InteractAsync(Contact());
+                    Assert.That(target.ObjectInfo.Times, Is.EqualTo(9));
+                    Assert.That(states.TryGetSceneObjectStateOverride(city, room, id, out var saved), Is.True);
+                    Assert.That(saved.InteractionCount, Is.EqualTo(1));
+                    Assert.That(saved.InteractionAnimationCompleted, Is.EqualTo(completed));
+                }
+#endif
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PickupRewardSurvivesReactivationAndSave()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<InventoryManager>();
+            var saves = Get<SaveManager>();
+#if PAL3
+            var scene = ObjectMovementLoad("m22", "3");
+            int id = 12;
+            int item = 6408;
+#elif PAL3A
+            var globals = Get<IUserVariableStore<ushort, int>>();
+            globals.Set(0x800F, 1);
+            var scene = ObjectMovementLoad("q09", "sn01c");
+            int id = 3;
+            int item = 6649;
+#endif
+            var target = (CollectableObject)scene.GetSceneObject(id);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+            int count = inventory.GetQuantity(item);
+            byte times = target.ObjectInfo.Times;
+            InteractionContext Investigate(GameScene current, int objectId) => new()
+            {
+                CurrentScene = current,
+                InitObjectId = objectId,
+                StartedByPlayer = true,
+                PlayerActorGameEntity = current.GetActorGameEntity(0),
+            };
+            yield return target.InteractAsync(default);
+            Assert.That(inventory.GetQuantity(item), Is.EqualTo(count));
+            Assert.That(target.RewardCollected, Is.False);
+            yield return target.InteractAsync(Investigate(scene, id));
+            Assert.That(inventory.GetQuantity(item), Is.EqualTo(count + 1));
+            Assert.That(target.ObjectInfo.Times, Is.EqualTo(times));
+            Assert.That(target.IsActivated, Is.False);
+            var save = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            var record = save.World.Single(o => o.City == save.City && o.Scene == save.Scene && o.Id == id);
+            Assert.That(record.State.RewardCollected, Is.True);
+            Get<SceneStateManager>().RestoreOverrides(save.World);
+            scene = ObjectMovementLoad(save.City, save.Scene);
+            target = (CollectableObject)scene.GetSceneObject(id);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+            Assert.That(target.IsDirectlyInteractable(0), Is.False);
+            yield return target.InteractAsync(Investigate(scene, id));
+            Assert.That(inventory.GetQuantity(item), Is.EqualTo(count + 1));
+
+#if PAL3
+            var chest = (ChestObject)ObjectMovementLoad("m05", "2").GetSceneObject(5);
+            int money = inventory.GetTotalMoney();
+            chest.CollectSmallChest();
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money + 230));
+            chest = (ChestObject)ObjectMovementLoad("m05", "2").GetSceneObject(5);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(5, 1));
+            Assert.That(chest.IsDirectlyInteractable(0), Is.False);
+            chest.CollectSmallChest();
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money + 230));
+#elif PAL3A
+            Assert.That(save.Variables[0x800F], Is.EqualTo(2));
+            Assert.That(globals.Get(0x800F), Is.EqualTo(2));
+            scene = ObjectMovementLoad("q09", "bn01a");
+            var both = (CollectableObject)scene.GetSceneObject(2);
+            int money = inventory.GetTotalMoney();
+            int quantity = inventory.GetQuantity(6341);
+            yield return both.InteractAsync(Investigate(scene, 2));
+            Assert.That(inventory.GetQuantity(6341), Is.EqualTo(quantity + 1));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money + 22));
+
+            // Simulate a pre-fix slot. Only the stalled stage may advance.
+            record.State.RewardCollected = false;
+            record.State.TimesCount = 0;
+            foreach (int stage in new[] { 1, 7 })
+            {
+                save.Variables[0x800F] = stage;
+                Call(saves, "RestoreProgressStateCore", save, false);
+                Assert.That(globals.Get(0x800F), Is.EqualTo(stage == 1 ? 2 : stage));
+                Assert.That(save.Variables[0x800F], Is.EqualTo(stage));
+            }
+            save.Variables[0x800F] = 1;
+            save.Items.Remove(6649);
+            Call(saves, "RestoreProgressStateCore", save, false);
+            Assert.That(globals.Get(0x800F), Is.EqualTo(1));
+#endif
+        }
+
         private static IEnumerator GameplayFeedbackFocusGameView()
         {
 #if UNITY_EDITOR
@@ -392,7 +1471,7 @@ namespace Pal3.Game.Tests
             Assert.That(rewardMessages, Does.Contain("得到" + Get<Data.GameResourceProvider>().GetGameItemInfos()[item].Name),
                 "The experience notification must preserve the chest's visible item reward messages.");
             Assert.That(rewardMessages, Does.Contain("获得经验 11"));
-            Assert.That(chest.IsActivated, Is.False);
+            AssertCompletedPal3Chest(chest, broken: false);
             yield return chest.InteractAsync(new InteractionContext { CurrentScene = scene, PlayerActorGameEntity = scene.GetActorGameEntity(actor), StartedByPlayer = true });
             Assert.That(progress.GetExperience(actor), Is.EqualTo(before + 11));
             scene = SceneStorageLoad("m02", "2");
@@ -402,9 +1481,19 @@ namespace Pal3.Game.Tests
             items = inventory.GetQuantity(item);
             for (int attempt = 0; attempt < 3; attempt++)
                 yield return GameplayFeedbackChestAttempt(chest, scene, 99);
-            Assert.That(chest.IsActivated, Is.False);
+            AssertCompletedPal3Chest(chest, broken: true);
             Assert.That(progress.GetExperience(actor), Is.EqualTo(before));
             Assert.That(inventory.GetQuantity(item), Is.EqualTo(items));
+        }
+
+        private static void AssertCompletedPal3Chest(RareChestObject chest, bool broken)
+        {
+            Assert.That(chest.IsActivated, Is.True);
+            Assert.That(chest.Pal3ChestCompleted, Is.True);
+            Assert.That(chest.IsDirectlyInteractable(0), Is.False);
+            Assert.That(chest.ModelFileVirtualPath.Contains("wz20_", StringComparison.OrdinalIgnoreCase), Is.EqualTo(broken));
+            var model = chest.GetCvdModelRenderer();
+            Assert.That(model.GetCurrentAnimationTime(), Is.EqualTo(model.GetDefaultAnimationDuration()).Within(.001f));
         }
 
         private static IEnumerator GameplayFeedbackChestAttempt(RareChestObject chest, GameScene scene, int roll)

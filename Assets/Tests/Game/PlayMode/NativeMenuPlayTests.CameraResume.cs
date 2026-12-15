@@ -36,6 +36,75 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ConstrainedIndoorCameraPreservesFocusAcrossRepeatedRestores()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "n01");
+            Assert.That(scene.GetSceneInfo().SceneType, Is.EqualTo(SceneType.InDoor));
+            var camera = Get<CameraManager>();
+            Vector3 player = scene.GetActorGameEntity(0).Transform.Position;
+            Vector3 target = player + new Vector3(1f, 1.6f, -.5f);
+            GameBoxVector3 focus = target.ToGameBoxPosition();
+            try
+            {
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    camera.RestoreCheckpointView(player, new Vector3(35f, 60f, 0f), 1, 20f, 30f);
+                    camera.Execute(new CameraSetHorizontalDirectionCommand(0f, 0f, 100f, 0f));
+                    camera.RestoreCheckpointFocus(focus);
+                    focus = camera.CaptureCheckpointFocus();
+                    Assert.That(Vector3.Distance(focus.ToUnityPosition(), target), Is.LessThan(.001f));
+                    var view = camera.GetCameraTransform();
+                    Assert.That(Vector3.Angle(target - view.Position, view.Forward), Is.LessThan(.05f));
+                }
+            }
+            finally
+            {
+                camera.Execute(new CameraResetHorizontalDirectionCommand());
+            }
+            AssertQaAudioMuted();
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator CameraRestoresSavedFocusBeforeFollowingAndClearsItOnLegacyLoad()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var camera = Get<CameraManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            bool Valid(GameSaveSnapshot state) => (bool)Call(saves, "ValidateSnapshot", state);
+            snapshot.Camera.GameBoxLookAt = new GameBoxVector3(0f, float.NaN, 0f);
+            Assert.That(Valid(snapshot), Is.False);
+
+            var leader = snapshot.Actors[snapshot.Player];
+            Vector3 centered = new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value) +
+                Vector3.up * (float)Field(camera, "_lookAtPointYOffset");
+            Vector3 savedFocus = centered + new Vector3(1.7f, .2f, -.4f);
+            snapshot.Camera.GameBoxLookAt = savedFocus.ToGameBoxPosition();
+            Assert.That(slots.Write(99, snapshot, Valid), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
+                Get<MainMenu>().HideMenu, out bool changed), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "restore saved camera focus");
+            var recaptured = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Vector3 restored = recaptured.Camera.GameBoxLookAt.Value.ToUnityPosition();
+            Assert.That(Vector3.Distance(restored, savedFocus), Is.LessThan(.001f));
+            yield return Wait(() => Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), centered) < .05f,
+                "restored camera resumes following the leader");
+
+            snapshot.Camera.GameBoxLookAt = null;
+            Assert.That(slots.Write(99, snapshot, Valid), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
+                Get<MainMenu>().HideMenu, out changed), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "legacy camera without focus");
+            Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), centered), Is.LessThan(.001f));
+            AssertQaAudioMuted();
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator CameraPreservesOrdinarySmoothingCentersAfterMenuInteractionControlSwitchAndProtectsOwnedModes()
         {

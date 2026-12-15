@@ -307,7 +307,7 @@ namespace Pal3.Game.Tests
             {
                 var recorded = battle.Capture();
                 recorded.DefeatedMonsters.Clear();
-                recorded.DefeatedMonsters.UnionWith(Get<GameResourceProvider>().GetCombatActorInfos().Values
+                recorded.RecordMonsters(Get<GameResourceProvider>().GetCombatActorInfos().Values
                     .Where(actor => actor.Type == CombatActorType.Demon).Take(2).Select(actor => (int)actor.Id));
                 Assert.That(recorded.DefeatedMonsters.Count, Is.EqualTo(2));
                 battle.Restore(recorded, recalculateAttributes: false);

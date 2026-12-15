@@ -14,7 +14,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
-    using Rendering.Renderer;
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
@@ -32,15 +31,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             // Set to final position if the bridge is already activated
             if (ObjectInfo.Times == 0)
             {
-                CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
-                cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
-                EnableStandingPlatform();
+                RestoreLoweredBridge();
             }
 
             return sceneObjectGameEntity;
@@ -52,15 +50,38 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            if (!IsInteractableBasedOnTimesCount())
+                yield break;
 
-            bool shouldResetCamera = false;
-            if (!IsFullyVisibleToCamera())
+            // The gravity plate has already spent its use. If the plate
+            // disappears during the camera pan, the saved bridge must still
+            // be walkable in this room without forcing a reload.
+            var owner = GetGameEntity();
+            bool shouldResetCamera = !IsFullyVisibleToCamera();
+            try
             {
-                shouldResetCamera = true;
+                yield return LowerAsync(ctx, owner, shouldResetCamera);
+            }
+            finally
+            {
+                if (ReferenceEquals(owner, GetGameEntity()) && IsActivated && ObjectInfo.Times == 0)
+                {
+                    RestoreLoweredBridge();
+                }
+                if (shouldResetCamera && IsCurrentRoom(ctx))
+                    ResetCamera();
+            }
+        }
+
+        private IEnumerator LowerAsync(InteractionContext ctx, IGameEntity owner, bool shouldResetCamera)
+        {
+            if (shouldResetCamera)
+            {
                 yield return MoveCameraToLookAtPointAsync(
                     GetGameEntity().Transform.Position,
                     ctx.PlayerActorGameEntity.Transform);
+                if (!ReferenceEquals(owner, GetGameEntity()))
+                    yield break;
                 CameraFocusOnObject(ObjectInfo.Id);
             }
 
@@ -71,12 +92,15 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
             }
 
-            EnableStandingPlatform();
+            if (ObjectInfo.Times != 0 && ReferenceEquals(owner, GetGameEntity()))
+                EnableStandingPlatform();
+        }
 
-            if (shouldResetCamera)
-            {
-                ResetCamera();
-            }
+        private void RestoreLoweredBridge()
+        {
+            if (GetCvdModelRenderer() is { } renderer)
+                renderer.SetCurrentTime(renderer.GetDefaultAnimationDuration());
+            EnableStandingPlatform();
         }
 
         private void EnableStandingPlatform()

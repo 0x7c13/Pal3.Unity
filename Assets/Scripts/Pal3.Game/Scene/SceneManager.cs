@@ -223,7 +223,10 @@ namespace Pal3.Game.Scene
                 _currentGameScene?.DiscardNativeWaterCheckpoints();
 #endif
             if (saveCurrentScene)
+            {
                 PrepareNativeArchiveQueryPublication()?.Commit();
+                _sceneStateManager.ResetTransientTriggerUses(scnFile);
+            }
             bool allowReuse = saveCurrentScene && !restoreCheckpointObjects && !IsOverworldSuspendedForBattle;
             DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
@@ -236,6 +239,10 @@ namespace Pal3.Game.Scene
             try
             {
 #if PAL3
+                // Creating the master switch synchronizes the native flower flag.
+                if (scnFile.SceneInfo.Is("m16", "4"))
+                    _sceneStateManager.NativeDivineTreeFlowersOpen = null;
+
                 // M15/C entry 1502 repositions both bridges from the D1 switch.
                 // Match the exclusions in transitions 105, 109 and 112 so loading
                 // a checkpoint cannot add that offset to an already moved bridge.
@@ -255,6 +262,8 @@ namespace Pal3.Game.Scene
                     ServiceLocator.Instance.Get<PlayerProgressManager>());
 #if PAL3A
                 _currentGameScene.RestoreCheckpointObjects = restoreCheckpointObjects;
+                // Apply to the restored overrides before creating objects and their map footprints.
+                _sceneStateManager.ApplyEarthOrbReset(scnFile.SceneInfo, scnFile.ObjectInfos);
 #endif
                 _currentGameScene.Load(scnFile, _currentSceneRoot, CurrentSceneAddress);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);

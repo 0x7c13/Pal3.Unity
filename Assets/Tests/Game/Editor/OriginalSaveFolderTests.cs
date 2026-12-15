@@ -64,6 +64,46 @@ namespace Pal3.Game.Tests
             Assert.That(large.Archives, Is.Null);
         }
 
+#if PAL3
+        [Test]
+        public void SharedLegacyChestMatchesTheSameOpenedArcButNotAnUnopenedChest()
+        {
+            var store = new SaveSlotStore(_root);
+            var shared = Save(20);
+            var original = Save(20, "original");
+            var hidden = new SceneObjectStateOverride { IsActivated = false, RareChestFailures = 0 };
+            shared.World.Add(new SavedSceneObject { City = "m02", Scene = "1", Id = 35, State = hidden });
+            original.World.Add(new SavedSceneObject
+            {
+                City = "m02",
+                Scene = "1",
+                Id = 35,
+                State = new SceneObjectStateOverride { RareChestCompleted = true, RareChestFailures = 0 },
+            });
+            Assert.That(store.Write(1, original, Valid), Is.True);
+            Assert.That(store.ContainsOriginal(shared, Valid), Is.True);
+            Assert.That(hidden.IsActivated, Is.False);
+            Assert.That(hidden.RareChestCompleted, Is.Null);
+            hidden.RareChestCompleted = false;
+            Assert.That(store.ContainsOriginal(shared, Valid), Is.False);
+        }
+#endif
+
+        [Test]
+        public void SharedSavesWithDifferentBagOrderRemainDistinct()
+        {
+            var store = new SaveSlotStore(_root);
+            var first = Save(20);
+            first.Items[6203] = 1;
+            first.Items[6201] = 2;
+            Assert.That(store.Write(1, first, Valid), Is.True);
+            Assert.That(store.ContainsOriginal(first, Valid), Is.True);
+            var other = Save(20);
+            other.Items[6201] = 2;
+            other.Items[6203] = 1;
+            Assert.That(store.ContainsOriginal(other, Valid), Is.False);
+        }
+
         [Test]
         public void ImportFilterSkipsUnrelatedSlotsAndOnlyAcceptsTheValidatedSource()
         {
@@ -98,6 +138,72 @@ namespace Pal3.Game.Tests
             Assert.That(reopened.ReadPreview(2, Valid).Snapshot.Money, Is.EqualTo(2));
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+#if PAL3
+        [TestCase(2)]
+#elif PAL3A
+        [TestCase(OriginalSaveImporter.TaskIndexFixRevision)]
+        [TestCase(OriginalSaveImporter.ShakeImportRevision)]
+        [TestCase(OriginalSaveImporter.ProtectionImportRevision)]
+#endif
+        [TestCase(OriginalSaveImporter.ImportRevision)]
+        [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(OriginalSaveImporter.MechanismImportRevision)]
+        [TestCase(OriginalSaveImporter.CarrierImportRevision)]
+        [TestCase(OriginalSaveImporter.PedalImportRevision)]
+        public async Task UpgradedArcGetsOneNewSlotAndDoesNotOverwriteTheOlderImport(int revision)
+        {
+            var store = new SaveSlotStore(_root);
+            var previous = Save(42, "same");
+            previous.OriginalImportRevision = revision;
+            store.Write(1, previous, Valid);
+            var upgraded = Save(42, "same");
+            upgraded.OriginalImportRevision = OriginalSaveImporter.IndependentStateImportRevision;
+#if PAL3A
+            upgraded.NativeProtectionTarget = 0;
+#endif
+            Assert.That(store.ContainsOriginal(upgraded, Valid), Is.False);
+            var result = await store.ImportOriginalBatchAsync(new[] { upgraded, upgraded }, Valid, () => true);
+            Assert.That(result.Imported, Is.EqualTo(1));
+            Assert.That(store.Read(1, Valid).Snapshot.OriginalImportRevision, Is.EqualTo(previous.OriginalImportRevision));
+            Assert.That(store.Read(2, Valid).Snapshot.OriginalImportRevision, Is.EqualTo(upgraded.OriginalImportRevision));
+            Assert.That(store.ContainsOriginal(upgraded, Valid), Is.True);
+            Assert.That(store.ImportOriginalBatch(new[] { upgraded }, Valid).Duplicates, Is.EqualTo(1));
+            Assert.That(store.ContainsOriginal(Save(42), Valid), Is.True);
+        }
+
+#if PAL3A
+        [Test]
+        public async Task OldArcAndSharedSaveCompareResolvedTaskIdsWithoutChangingTheStoredRows()
+        {
+            var definitions = new Core.DataReader.Txt.TaskDefinitionFile(new[]
+            {
+                new Core.DataReader.Txt.Task { Id = "001", Type = "1" },
+                new Core.DataReader.Txt.Task { Id = "071", Type = "0" },
+            });
+            using var manager = new GameSystems.Task.TaskManager(definitions);
+            var store = new SaveSlotStore(_root) { ResolveOriginalTasks = manager.ResolveOriginalTasks };
+            var old = Save(42, "arc");
+            old.OpenedTasks = new[] { "001" };
+            Assert.That(store.Write(1, old, Valid), Is.True);
+
+            var same = Save(42);
+            same.OpenedTasks = new[] { "071" };
+            var different = Save(42);
+            different.OpenedTasks = new[] { "001" };
+            Assert.That(store.ContainsOriginal(same, Valid), Is.True);
+            Assert.That(store.ContainsOriginal(different, Valid), Is.False);
+            Assert.That(store.ImportOriginalBatch(new[] { same }, Valid).Duplicates, Is.EqualTo(1));
+            var result = await store.ImportOriginalBatchAsync(new[] { same, different }, Valid, () => true);
+            Assert.That(result.Duplicates, Is.EqualTo(1));
+            Assert.That(result.Imported, Is.EqualTo(1));
+            Assert.That(store.Read(2, Valid).Snapshot.OpenedTasks, Is.EqualTo(different.OpenedTasks));
+            Assert.That(store.Read(1, Valid).Snapshot.OpenedTasks, Is.EqualTo(old.OpenedTasks));
+        }
+#endif
+
         [Test]
         public void PreviouslyImportedSlotsWithoutHashesStillDeduplicateByProgress()
         {
@@ -131,6 +237,33 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [Test]
+        public void CompletionBagOrderMattersBothWithinABatchAndAgainstSlot98()
+        {
+            var store = new SaveSlotStore(_root);
+            var first = new OriginalCompletionRecord { Inheritance = new NewGameInheritance() };
+            first.Inheritance.Items.Add(82101, 1);
+            first.Inheritance.Items.Add(84116, 1);
+            var other = new OriginalCompletionRecord { Inheritance = new NewGameInheritance() };
+            other.Inheritance.Items.Add(84116, 1);
+            other.Inheritance.Items.Add(82101, 1);
+            var empty = Array.Empty<GameSaveSnapshot>();
+
+            var conflict = store.ImportOriginalBatch(empty, Valid, new[] { first, other });
+            Assert.That(conflict.Error, Does.Contain("98"));
+            Assert.That(conflict.Duplicates, Is.Zero);
+            Assert.That(File.Exists(store.GetSlotPath(98)), Is.False);
+
+            var same = store.ImportOriginalBatch(empty, Valid, new[] { first, first });
+            Assert.That(same.Imported, Is.EqualTo(1));
+            Assert.That(same.Duplicates, Is.EqualTo(1));
+            byte[] before = File.ReadAllBytes(store.GetSlotPath(98));
+            conflict = store.ImportOriginalBatch(empty, Valid, new[] { other });
+            Assert.That(conflict.Error, Does.Contain("98"));
+            Assert.That(conflict.Duplicates, Is.Zero);
+            Assert.That(File.ReadAllBytes(store.GetSlotPath(98)), Is.EqualTo(before));
+        }
+
         [Test]
         public void FolderCompletionUsesOnlySlot98AndNeverReplacesADifferentExistingRecord()
         {
@@ -195,6 +328,22 @@ namespace Pal3.Game.Tests
             Assert.That(result.Error, Is.Null);
             Assert.That(result.Imported, Is.Zero);
             Assert.That(result.Duplicates, Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task CancellationDuringValidationDoesNotReportACorruptArchive()
+        {
+            var store = new SaveSlotStore(_root);
+            bool active = true;
+            var result = await store.ImportOriginalBatchAsync(new[] { Save(1, "new") }, Valid, () => active,
+                validateAsync: async _ =>
+                {
+                    await Task.Yield();
+                    active = false;
+                    return false;
+                });
+            Assert.That(result.Error, Does.Contain("游戏状态已变化"));
+            Assert.That(store.GetVisibleSlotPath(1), Is.Null);
         }
 
         [Test]

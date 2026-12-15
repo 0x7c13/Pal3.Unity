@@ -55,6 +55,7 @@ namespace Pal3.Game.GameSystems.Team
         private readonly GameResourceProvider _resources;
 
         private readonly Dictionary<PlayerActorId, ElementPosition> _formation = new();
+        private readonly Dictionary<int, int> _inactiveFormation = new();
 
 #if PAL3
         // Original PAL3 StateUI / MainPropUI / MainEquipUI / MagicUI / DealUI iterate m_inteam[0..4] by fixed identity.
@@ -122,11 +123,53 @@ namespace Pal3.Game.GameSystems.Team
 
         public ElementPosition GetFormationPosition(PlayerActorId actor) => _formation[actor];
 
+        internal void InitializeNewGameFormation()
+        {
+            _formation.Clear();
+            _formation.Add(0, ElementPosition.AllyWind);
+            _inactiveFormation.Clear();
+
+            // The original initializes byLineup for all five roles before anyone else joins.
+#if PAL3
+            _inactiveFormation[(int)PlayerActorId.XueJian] = (int)ElementPosition.AllyEarth;
+            _inactiveFormation[(int)PlayerActorId.LongKui] = (int)ElementPosition.AllyWater;
+            _inactiveFormation[(int)PlayerActorId.ZiXuan] = (int)ElementPosition.AllyFire;
+            _inactiveFormation[(int)PlayerActorId.ChangQing] = (int)ElementPosition.AllyThunder;
+#elif PAL3A
+            // PAL3A 0x40A48D stores one-based slots in each player record.
+            _inactiveFormation[(int)PlayerActorId.WenHui] = (int)ElementPosition.AllyFire;
+            _inactiveFormation[(int)PlayerActorId.WangPengXu] = (int)ElementPosition.AllyThunder;
+            _inactiveFormation[(int)PlayerActorId.XingXuan] = (int)ElementPosition.AllyEarth;
+            _inactiveFormation[(int)PlayerActorId.LeiYuanGe] = (int)ElementPosition.AllyWater;
+#endif
+        }
+
+        internal Dictionary<int, int> CaptureInactiveFormation() =>
+            _inactiveFormation.Count == 0 ? null : new Dictionary<int, int>(_inactiveFormation);
+
+        internal void RestoreParty(Dictionary<int, int> formation, Dictionary<int, int> inactive)
+        {
+            _inactiveFormation.Clear();
+            if (inactive != null)
+            {
+                foreach ((int actor, int slot) in inactive)
+                    if (ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actor))
+                        _inactiveFormation.Add(actor, slot);
+            }
+            RestoreFormation(formation);
+        }
+
+        // Battle settlement replaces only active slots. A full checkpoint goes through RestoreParty.
         internal void RestoreFormation(Dictionary<int, int> formation)
         {
             _formation.Clear();
             foreach ((int actor, int position) in formation)
+            {
+                if (!ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actor))
+                    continue;
+                _inactiveFormation.Remove(actor);
                 _formation.Add((PlayerActorId)actor, (ElementPosition)position);
+            }
         }
 
         public bool TrySetFormationPosition(PlayerActorId actor, ElementPosition position)
@@ -404,15 +447,22 @@ namespace Pal3.Game.GameSystems.Team
             {
                 if (!_formation.ContainsValue(slot))
                 {
+                    // Scripted re-entry takes the first free position even if the absent role had a saved slot.
+                    _inactiveFormation.Remove((int)actorId);
                     _formation.Add(actorId, slot);
                     return;
                 }
             }
         }
 
-        public void RemoveActor(PlayerActorId actorId)
+        public void RemoveActor(PlayerActorId actorId) => RemoveMember(actorId, true);
+
+        private void RemoveMember(PlayerActorId actorId, bool updateWorldMovement)
         {
-            if (!_formation.Remove(actorId))
+            if (!_formation.Remove(actorId, out ElementPosition position))
+                return;
+            _inactiveFormation[(int)actorId] = (int)position;
+            if (!updateWorldMovement)
                 return;
 
             _sceneManager.GetCurrentScene()?.GetActorGameEntity((int)actorId)?
@@ -463,10 +513,7 @@ namespace Pal3.Game.GameSystems.Team
             }
             else
             {
-                if (updateWorldMovement)
-                    RemoveActor(actor);
-                else
-                    _formation.Remove(actor);
+                RemoveMember(actor, updateWorldMovement);
             }
 
 #if PAL3
@@ -492,6 +539,7 @@ namespace Pal3.Game.GameSystems.Team
         {
             EndSceneTransition(cancel: true);
             _formation.Clear();
+            _inactiveFormation.Clear();
         }
     }
 }

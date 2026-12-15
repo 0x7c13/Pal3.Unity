@@ -1053,6 +1053,8 @@ namespace Pal3.Game.GameSystems.Minimap
             { UsesNativeChest: true } chest => chest.ObjectInfo.IsNonBlocking != 0,
             LiftingPlatformObject platform => platform.RuntimeNonBlocking,
             DoorObject door => door.RuntimeNonBlocking,
+            RetractableBlockerObject blocker => blocker.ObjectInfo.IsNonBlocking != 0,
+            SectorBridgeObject bridge => bridge.RuntimeNonBlocking,
             RoadElevatorOrBlockerObject road => road.RuntimeNonBlocking,
             NativeThreePhaseObject threePhase when threePhase.IsNativeThreePhase => threePhase.ObjectInfo.IsNonBlocking != 0,
             _ => null,

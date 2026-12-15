@@ -16,8 +16,12 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
+    using Data;
+    using Dev;
     using GamePlay;
+    using GameSystems.Team;
     using Engine.Extensions;
+    using State;
     using Scene;
     using NUnit.Framework;
     using Scene.SceneObjects;
@@ -27,6 +31,130 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private static int ClearPal3RewardSubstates(byte[] bytes)
+        {
+            // pal01.arc contains claimed pickups and chests (revision 8).
+            // Clear only their SubObj.state in a private copy, so the flower
+            // flag can still independently exercise revisions 4 and 5.
+            const int recordSize = 0x290;
+            int rareChest = -1;
+            int offset = BitConverter.ToInt32(bytes, 0xA4);
+            int scenes = BitConverter.ToInt32(bytes, offset);
+            offset += sizeof(int);
+            for (int i = 0; i < scenes; i++)
+            {
+                offset += 0x84;
+                int objects = BitConverter.ToInt32(bytes, offset);
+                offset += sizeof(int);
+                for (int j = 0; j < objects; j++, offset += recordSize)
+                {
+                    var type = (SceneObjectType)bytes[offset + 0x48];
+                    if (type == SceneObjectType.RareChest && bytes[offset + 1] == 1)
+                        rareChest = offset;
+                    if (type is SceneObjectType.Collectable or SceneObjectType.Chest)
+                        bytes[offset + recordSize - 8] = 0;
+                }
+
+                int monsters = BitConverter.ToInt32(bytes, offset);
+                offset += sizeof(int) + monsters * 2;
+            }
+            Assert.That(offset, Is.EqualTo(BitConverter.ToInt32(bytes, 0xA8)));
+            return rareChest;
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OriginalClosedDivineTreeFlowersSurviveResaveUntilTheMasterIsLoaded()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var resources = Get<GameResourceProvider>();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            bool Valid(GameSaveSnapshot save) => (bool)Call(saves, "ValidateSnapshot", save);
+            string path = Path.GetFullPath(Path.Combine(resources.DataRoot, "..", "..", "others", "游戏存档",
+                GameSaveSnapshot.CurrentGame, "save", "pal01.arc"));
+            if (!File.Exists(path))
+                Assert.Ignore("Requires local original archive pal01.arc");
+
+            byte[] bytes = File.ReadAllBytes(path);
+            int misc = BitConverter.ToInt32(bytes, 0xAC);
+            bytes[misc + 8] = 1;
+            var claimed = OriginalSaveImporter.Read(bytes, resources, Get<PlayerProgressManager>());
+            Assert.That(claimed.World.Any(item => item.State.RewardCollected), Is.True);
+            Assert.That(claimed.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.ImportRevision));
+
+            byte[] flowerOnly = (byte[])bytes.Clone();
+            int rareChest = ClearPal3RewardSubstates(flowerOnly);
+            var unchanged = OriginalSaveImporter.Read(flowerOnly, resources, Get<PlayerProgressManager>());
+            Assert.That(unchanged.World.Any(item => item.State.RewardCollected), Is.False);
+            Assert.That(unchanged.OriginalImportRevision, Is.EqualTo(4), "Keep unchanged imports deduplicated.");
+            // Hidden and unopened used to look like a completed rare chest.
+            Assert.That(rareChest, Is.GreaterThan(0));
+            var hidden = (byte[])flowerOnly.Clone();
+            hidden[rareChest + 1] = 0;
+            hidden[rareChest + 0x290 - 8] = 0;
+            var hiddenChest = OriginalSaveImporter.Read(hidden, resources, Get<PlayerProgressManager>());
+            Assert.That(hiddenChest.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.IndependentStateImportRevision));
+            Assert.That(hiddenChest.World.Any(row => row.State.RareChestCompleted == false && row.State.IsActivated == false), Is.True);
+            // An old completed chest with an explicit 85 flag cannot be
+            // disambiguated by ResolveLegacyRareChest. Allow the ARC to repair it.
+            var scripted = (byte[])flowerOnly.Clone();
+            scripted[rareChest + 0x290 - 8] = 1;
+            BitConverter.GetBytes(1u).CopyTo(scripted, rareChest + 0x194);
+            var scriptedChest = OriginalSaveImporter.Read(scripted, resources, Get<PlayerProgressManager>());
+            Assert.That(scriptedChest.World.Any(row => row.State is
+            { RareChestCompleted: true, IsActivated: null, ScriptActivated: 1 }), Is.True);
+            Assert.That(scriptedChest.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.IndependentStateImportRevision));
+            flowerOnly[misc + 8] = 0;
+            var closed = OriginalSaveImporter.Read(flowerOnly, resources, Get<PlayerProgressManager>());
+            Assert.That(closed.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.MechanismImportRevision));
+
+            bytes[misc + 8] = 0;
+            var original = OriginalSaveImporter.Read(bytes, resources, Get<PlayerProgressManager>());
+            var document = saves.OpenEditorDocumentAsync(bytes, null, "pal01.arc", () => true);
+            while (!document.IsCompleted)
+                yield return null;
+
+            var edited = document.GetAwaiter().GetResult();
+            Assert.That(original.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.ImportRevision));
+            Assert.That(edited.OriginalImportRevision, Is.Zero);
+            foreach (var imported in new[] { original, edited })
+            {
+                var save = imported;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    Assert.That(slots.Write(99, save, Valid), Is.True);
+                    Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
+                        Get<MainMenu>().HideMenu, out bool changed), Is.True);
+                    Assert.That(changed, Is.False);
+                    yield return Wait(() => !saves.IsRestoring, "restore the native flower state");
+                    // First arrive by transition, then reload directly into the flower room.
+                    var room = pass == 0 ? SceneStorageLoad("m16", "5") : Get<SceneManager>().GetCurrentScene();
+                    var flower = room.GetSceneObject(11);
+                    save = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                    Assert.That(save.NativeDivineTreeFlowersOpen, Is.False);
+                    Assert.That(save.World.Any(o => o.City == "m16" && o.Scene == "4" && o.Id == 22), Is.False);
+                    Assert.That(flower.GetGameEntity().GetComponent<StandingPlatformController>(), Is.Null,
+                        "The closed native flower must not provide a standing platform.");
+                    SceneStorageLoad("m16", "4");
+                    Assert.That(Get<SceneStateManager>().NativeDivineTreeFlowersOpen, Is.Null);
+                    flower = SceneStorageLoad("m16", "5").GetSceneObject(11);
+                    Assert.That(flower.GetGameEntity().GetComponent<StandingPlatformController>(), Is.Not.Null);
+                }
+            }
+
+            SceneStorageLoad("m16", "4");
+            var masterRoom = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            masterRoom.NativeDivineTreeFlowersOpen = false;
+            Assert.That(slots.Write(99, masterRoom, Valid), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
+                Get<MainMenu>().HideMenu, out bool recovered), Is.True);
+            Assert.That(recovered, Is.False);
+            yield return Wait(() => !saves.IsRestoring, "restore the master switch room");
+            Assert.That(Get<SceneStateManager>().NativeDivineTreeFlowersOpen, Is.Null);
+            Assert.That(Get<SceneStateManager>().DivineTreeFlowersOpen, Is.True);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator DivineTreeSecondFloorBranchRequiresFourthFloorSwitch()
         {

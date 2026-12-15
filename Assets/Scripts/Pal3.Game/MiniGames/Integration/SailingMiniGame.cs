@@ -321,16 +321,10 @@ namespace Pal3.Game.GameSystems.MiniGames
             // Native boat contact collects a small chest without starting a field interaction.
             var objects = ServiceLocator.Instance.Get<Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
             if (objects?.TryGetObjectOwnerId(0, tile.x, tile.y, out int owner) != true ||
-                scene.GetSceneObject(owner) is not ChestObject { IsActivated: true } chest ||
-                !chest.IsInteractableBasedOnTimesCount())
+                scene.GetSceneObject(owner) is not ChestObject chest)
                 return;
 
-            int[] rewards = chest.ObjectInfo.Parameters;
-            chest.ChangeAndSaveActivationState(false);
-            if (rewards[0] != 0)
-                Pal3.Instance.Execute(new InventoryAddItemCommand(rewards[0], 1));
-            if (rewards[2] != 0)
-                Pal3.Instance.Execute(new InventoryAddMoneyCommand(rewards[2]));
+            chest.CollectSmallChest();
         }
 
         private void CheckEncounter(GameScene scene)

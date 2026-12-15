@@ -124,7 +124,7 @@ namespace Pal3.Game.GameSystems.Trading
                 int money = _inventory.GetTotalMoney();
                 IEnumerable<int> sourceIds = purchase
                     ? shop.Stock
-                    : _inventory.GetAllItems().Select(item => item.Key);
+                    : _inventory.GetItemsInBagOrder().Select(item => item.Key);
 
                 var offers = new List<MainMenu.NativeTradeOffer>();
                 foreach (int id in sourceIds)
@@ -474,6 +474,11 @@ namespace Pal3.Game.GameSystems.Trading
 #if PAL3
             // The original sale list protects unique cultivation supplies, treasures and throwing items.
             if (!purchase && id is >= 6408 and <= 6413 or 6427 or >= 6119 and <= 6125)
+                return null;
+#elif PAL3A
+            // PAL3A filters these equipment IDs even when priced, both on opening and refreshing the sale list.
+            // Original SaleUI at 0x474e33 and 0x475525 leaves 8148 available.
+            if (!purchase && id is 8146 or 8147 or (>= 8149 and <= 8152) or 8159 or 82116)
                 return null;
 #endif
 

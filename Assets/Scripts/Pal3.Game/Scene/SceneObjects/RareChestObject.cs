@@ -40,7 +40,7 @@ namespace Pal3.Game.Scene.SceneObjects
         public override bool IsDirectlyInteractable(float distance)
         {
 #if PAL3
-            return IsActivated && distance < MAX_INTERACTION_DISTANCE && !_pal3Opening &&
+            return IsActivated && distance < MAX_INTERACTION_DISTANCE && !_pal3Opening && !Pal3ChestCompleted &&
                 GetPal3FailureCount(ServiceLocator.Instance.Get<SceneStateManager>()) < 3;
 #elif PAL3A
             if (UsesNativeChest)
@@ -61,8 +61,14 @@ namespace Pal3.Game.Scene.SceneObjects
             if (IsActivated)
                 return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+#if PAL3
+            _pal3Tint = tintColor;
+            if (Pal3ChestCompleted)
+                HoldFinalPal3ChestFrame();
+            else
+                _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+#elif PAL3A
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-#if PAL3A
             SynchronizeNativeChestPose();
 #endif
             return sceneObjectGameEntity;

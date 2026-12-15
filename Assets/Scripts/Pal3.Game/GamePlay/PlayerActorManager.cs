@@ -73,6 +73,18 @@ namespace Pal3.Game.GamePlay
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
+        internal event Action<int, int> LeaderSelected;
+
+        private void SelectLeader(PlayerActorId actor, bool reselect = false)
+        {
+            if (_playerActor == actor && !reselect)
+                return;
+
+            int previous = (int)_playerActor;
+            _playerActor = actor;
+            LeaderSelected?.Invoke(previous, (int)actor);
+        }
+
         public int GetPlayerActorId()
         {
             return (int)_playerActor;
@@ -146,7 +158,7 @@ namespace Pal3.Game.GamePlay
 #if PAL3A
                 NativePoses.UnprovenSelection((int)_playerActor, 0);
 #endif
-                _playerActor = 0;
+                SelectLeader(0);
             }
         }
 
@@ -171,7 +183,7 @@ namespace Pal3.Game.GamePlay
         // do not dispatch an entity activation cycle into the frozen old scene.
         internal void SelectNativeFrameReturnRoleZero()
         {
-            _playerActor = PlayerActorId.NanGongHuang;
+            SelectLeader(PlayerActorId.NanGongHuang);
             _playerActorControlEnabled = true;
         }
 #endif
@@ -185,7 +197,9 @@ namespace Pal3.Game.GamePlay
                 if (command.CopiesNativePose())
                     NativePoses.CopyRole((int)_playerActor, command.ActorId);
 #endif
-                _playerActor = (PlayerActorId)command.ActorId;
+                // A real 204 reselects the same actor. Binding a freshly
+                // created scene entity must not run SetCtrl a second time.
+                SelectLeader((PlayerActorId)command.ActorId, reselect: command.CopiesNativePose());
                 _playerActorControlEnabled = true;
             }
             else

@@ -300,6 +300,7 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(_playerProgressManager =
                 new PlayerProgressManager(_gameResourceProvider, _teamManager, _inventoryManager));
             _playerProgressManager.WeaponChanged += RefreshSceneWeapon;
+            _playerActorManager.LeaderSelected += OnLeaderSelected;
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
                 new TouchControlUIManager(_gameResourceProvider, _sceneManager,
@@ -916,6 +917,13 @@ namespace Pal3.Game
             }
         }
 
+        private void OnLeaderSelected(int previous, int current)
+        {
+            // Loading binds the saved leader after restoring the archive's poison timer.
+            if (_saveManager?.IsRestoring != true)
+                _playerProgressManager.TransferFieldPoison(previous, current);
+        }
+
         private void RefreshSceneWeapon(int actorId)
         {
             _sceneManager.GetCurrentScene()?.GetActorGameEntity(actorId)?
@@ -944,6 +952,8 @@ namespace Pal3.Game
             {
                 if (_playerProgressManager != null)
                     _playerProgressManager.WeaponChanged -= RefreshSceneWeapon;
+                if (_playerActorManager != null)
+                    _playerActorManager.LeaderSelected -= OnLeaderSelected;
                 if (_toonCameraLighting != null)
                     _toonCameraLighting.Detach();
                 if (_gameSettings != null)

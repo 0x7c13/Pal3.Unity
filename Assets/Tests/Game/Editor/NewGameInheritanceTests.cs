@@ -64,7 +64,7 @@ namespace Pal3.Game.Tests
             NewGameInheritance data = OriginalSaveImporter.ReadCompletionInheritance(OriginalArchive(header, bag));
             Assert.That(data.Money, Is.EqualTo(header));
             Assert.That(data.Items, Is.EquivalentTo(new Dictionary<int, int> { [82101] = 5, [6601] = 1 }));
-            Assert.That(data.DefeatedMonsters, Is.EquivalentTo(new[] { 7412, 7401 }));
+            Assert.That(data.DefeatedMonsters, Is.EqualTo(new[] { 7412, 7401 }));
             Assert.That(data.PlayTimeSeconds, Is.EqualTo(123456.75));
             Assert.That(data.Titles.MainFlags, Is.EqualTo(0xA123456789ABCDEFUL));
             Assert.That(data.Titles.CombinedAttackFlags, Is.EqualTo(0xFF0003FFU));
@@ -112,7 +112,7 @@ namespace Pal3.Game.Tests
                 Money = 11,
                 PlayTimeSeconds = 123.5,
                 Titles = new TitleAchievementProgress { GoldenStatue = 0x10 },
-                Battle = new SavedBattleProgress { DefeatedMonsters = new HashSet<int> { 7412 }, SpiritWheelUseCount = 50 },
+                Battle = new SavedBattleProgress { DefeatedMonsters = new List<int> { 7412 }, SpiritWheelUseCount = 50 },
             };
             NewGameInheritance data = NewGameInheritance.FromSnapshot(snapshot);
             snapshot.Items[82101] = 999;

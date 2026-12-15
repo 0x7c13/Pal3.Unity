@@ -66,10 +66,12 @@ namespace Pal3.Game.GameSystems.Minimap
                 if (layer != null)
                     Layers.Remove(layer);
                 layer = new MinimapLayerExploration(index, width, height);
+                // A loaded layer replaces the native Build mask, even in a visited room.
+                // Only initialize a fully explored mask when there is no saved layer.
+                if (revealAll)
+                    Array.Fill(layer.Bits, byte.MaxValue);
                 Layers.Add(layer);
             }
-            if (revealAll)
-                Array.Fill(layer.Bits, byte.MaxValue);
             return layer;
         }
     }

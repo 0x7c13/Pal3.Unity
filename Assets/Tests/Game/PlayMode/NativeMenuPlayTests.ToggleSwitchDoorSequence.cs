@@ -9,13 +9,18 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Collections.Generic;
+    using System.IO;
     using Actor.Controllers;
+    using Data;
+    using GameSystems.Team;
+    using Scene.SceneObjects.Common;
     using Command;
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
     using NUnit.Framework;
@@ -28,6 +33,199 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalMechanismsRestoreAnimationIndependentlyOfSwitchAndUses()
+        {
+            yield return BootAndEnter();
+            var resources = Get<GameResourceProvider>();
+            string path = Path.GetFullPath(Path.Combine(resources.DataRoot, "..", "..", "others", "游戏存档",
+                GameSaveSnapshot.CurrentGame, "save", "pal3a25.arc"));
+            if (!File.Exists(path))
+                Assert.Ignore("Requires local original archive pal3a25.arc");
+
+            using var world = new NativeChestAllocationWorldScope();
+            var snapshot = OriginalSaveImporter.Read(File.ReadAllBytes(path), resources, Get<PlayerProgressManager>());
+            Assert.That((bool)Call(Get<SaveManager>(), "ValidateSnapshot", snapshot), Is.True);
+            var states = Get<SceneStateManager>();
+            states.RestoreOverrides(snapshot.World);
+
+            SceneObjectStateOverride Saved(string city, string room, int id)
+            {
+                Assert.That(states.TryGetSceneObjectStateOverride(city, room, id, out var saved), Is.True);
+                return saved;
+            }
+
+            SceneObject Check(string city, string room, int id, int count, bool completed)
+            {
+                var saved = Saved(city, room, id);
+                Assert.That(saved.InteractionAnimationCompleted, Is.EqualTo(completed));
+                Assert.That(saved.InteractionCount, Is.EqualTo(count));
+                var target = ObjectMovementLoad(city, room).GetSceneObject(id);
+                Assert.That(target.ObjectInfo.SwitchState, Is.Zero);
+                var renderer = target.GetCvdModelRenderer();
+                Assert.That(renderer.GetDefaultAnimationDuration(), Is.Positive);
+                Assert.That(renderer.GetCurrentAnimationTime(),
+                    Is.EqualTo(completed ? renderer.GetDefaultAnimationDuration() : 0f).Within(.001f), city + "/" + room);
+                return target;
+            }
+
+            Check("m05", "1", 23, 2, true);
+            Check("m05", "3", 2, 2, true);
+            var spent = Check("q06", "q06", 68, 1, true);
+            Assert.That(spent.GetGameEntity().GetComponent<BoundsTriggerController>(), Is.Null);
+            Assert.That(spent.GetGameEntity().GetComponent<SceneObjectMeshCollider>(), Is.Not.Null);
+            Check("m08", "1", 1, 1, true);
+            Check("m08", "1", 3, 0, false);
+
+            var bridge = Check("m15", "2", 17, 1, true);
+            var platform = bridge.GetGameEntity().GetComponent<StandingPlatformController>();
+            Assert.That(platform, Is.Not.Null);
+            Assert.That(GameSystems.Minimap.NativeMinimapObjectMap.ResolveRuntimeNonBlocking(bridge), Is.True);
+            yield return bridge.InteractAsync(default);
+            Assert.That(bridge.GetGameEntity().GetComponent<StandingPlatformController>(), Is.SameAs(platform));
+            Assert.That(Saved("m15", "2", 17).InteractionCount, Is.EqualTo(1));
+            Assert.That(bridge.ObjectInfo.SwitchState, Is.Zero);
+
+            var tea = ObjectMovementLoad("m07", "1").GetSceneObject(3);
+            Assert.That(tea.ObjectInfo.GameBoxZRotation, Is.EqualTo(7f));
+            Assert.That(tea.GetGameEntity().Transform.EulerAngles.z, Is.EqualTo(7f).Within(.01f));
+            yield return tea.InteractAsync(default);
+            Assert.That(Saved("m07", "1", 3).InteractionCount, Is.EqualTo(1));
+
+            var blocker = ObjectMovementLoad("m10", "2").GetSceneObject(3);
+            var transform = blocker.GetGameEntity().Transform;
+            var start = transform.Position;
+            yield return blocker.InteractAsync(default);
+            Assert.That(Saved("m10", "2", 3).InteractionCount, Is.EqualTo(2));
+            Assert.That(Vector3.Dot(transform.Position - start, transform.Forward), Is.Positive);
+            yield return blocker.InteractAsync(default);
+            Assert.That(Vector3.Distance(start, transform.Position), Is.LessThan(.001f));
+
+            var previous = Saved("m10", "2", 3);
+            previous.InteractionCount = 0;
+            var legacy = Saved("m15", "2", 17);
+            legacy.InteractionAnimationCompleted = null;
+            legacy.SwitchState = 1;
+            var oldBridge = ObjectMovementLoad("m15", "2").GetSceneObject(17);
+            Assert.That(oldBridge.GetGameEntity().GetComponent<StandingPlatformController>(), Is.Not.Null);
+
+            var oldBlocker = ObjectMovementLoad("m10", "2").GetSceneObject(3);
+            Assert.That(Saved("m10", "2", 3).InteractionCount, Is.EqualTo(1));
+            var before = oldBlocker.GetGameEntity().Transform.Position;
+            var first = oldBlocker.InteractAsync(default);
+            Assert.That(first.MoveNext(), Is.True);
+            Assert.That(oldBlocker.InteractAsync(default).MoveNext(), Is.False);
+            var moving = (IEnumerator)first.Current;
+            Assert.That(moving.MoveNext(), Is.True);
+            oldBlocker.Deactivate();
+            Assert.That(moving.MoveNext(), Is.False);
+            Assert.That(first.MoveNext(), Is.False);
+            Assert.That(previous.InteractionCount, Is.EqualTo(1));
+            Assert.That(Vector3.Distance(before, previous.GameBoxPosition.Value.ToUnityPosition()), Is.LessThan(.001f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ElementMechanismLeavingDuringApproachCancelsTheRoll()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m01", "2");
+            var target = scene.GetSceneObject(12);
+            var ctx = new InteractionContext
+            {
+                CurrentScene = scene,
+                InitObjectId = 12,
+                StartedByPlayer = true,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+            };
+            bool rolled = false;
+            var attempt = ElementMechanismRules.AttemptAsync(target, ctx, () => { }, _ => rolled = true);
+            Assert.That(attempt.MoveNext(), Is.True);
+            yield return attempt.Current;
+            ObjectMovementLoad("m02", "1");
+            Assert.That(attempt.MoveNext(), Is.False);
+            Assert.That(rolled, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ElementMechanismFailedAttemptPersistsBeforeRetry()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, id) in new[] { ("m01", "2", 12), ("m02", "1", 35) })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                Assert.That(target.ObjectInfo.CanOnlyBeTriggeredOnce, Is.Not.Zero);
+                var ctx = new InteractionContext
+                {
+                    CurrentScene = scene,
+                    InitObjectId = id,
+                    StartedByPlayer = true,
+                    PlayerActorGameEntity = scene.GetActorGameEntity(0),
+                };
+                var routine = target.InteractAsync(ctx);
+                Assert.That(routine.MoveNext(), Is.True);
+                var attempt = (IEnumerator)routine.Current;
+                Assert.That(attempt.MoveNext(), Is.True);
+                yield return attempt.Current;
+                // Choose a failed check without changing the next gameplay roll.
+                var previous = UnityEngine.Random.state;
+                try
+                {
+                    int seed = 0;
+                    do
+                    {
+                        UnityEngine.Random.InitState(++seed);
+                    }
+                    while (UnityEngine.Random.Range(0, 1024) < 900);
+                    UnityEngine.Random.InitState(seed);
+                    Assert.That(attempt.MoveNext(), Is.True);
+                }
+                finally
+                {
+                    UnityEngine.Random.state = previous;
+                }
+                yield return attempt.Current;
+                Assert.That(attempt.MoveNext(), Is.False);
+                Assert.That(routine.MoveNext(), Is.False);
+                scene = ObjectMovementLoad(city, room);
+                var restored = scene.GetSceneObject(id);
+                Assert.That(ObjectMovementSaved(scene, id).InteractionCount, Is.EqualTo(1));
+                Assert.That(restored.ObjectInfo.Times, Is.EqualTo(byte.MaxValue));
+                Assert.That(restored.ObjectInfo.SwitchState, Is.EqualTo(target is ElementSwitchObject ? 1 : 0));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ElementMechanismPassageRequiresCompletionRegardlessOfAttemptParity()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m01", "2");
+            var info = ObjectMovementAuthored(scene, 12);
+            // Exercise the passable variant without modifying shared SCN resources.
+            info.Parameters = (int[])info.Parameters.Clone();
+            info.Parameters[0] = 1;
+            info.IsNonBlocking = 0;
+            var states = Get<SceneStateManager>();
+            foreach (bool completed in new[] { false, true })
+            {
+                info.SwitchState = completed ? (byte)0 : (byte)1;
+                states.GetSceneObjectStateOverrides()[("m01", "2", 12)] = new SceneObjectStateOverride
+                {
+                    InteractionAnimationCompleted = completed,
+                };
+                var target = new ElementSwitchObject(info, scene.GetSceneInfo());
+                try
+                {
+                    var entity = target.Activate(Get<GameResourceProvider>(), Core.Primitives.Color.White);
+                    Assert.That(entity.GetComponent<SceneObjectMeshCollider>() != null, Is.EqualTo(!completed));
+                }
+                finally
+                {
+                    target.Deactivate();
+                }
+            }
+        }
+
         private sealed class ToggleSwitchDoorUnexpectedErrors : IDisposable
         {
             private readonly List<string> _errors = new();

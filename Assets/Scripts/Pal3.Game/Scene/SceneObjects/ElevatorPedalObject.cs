@@ -41,7 +41,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -74,9 +75,11 @@ namespace Pal3.Game.Scene.SceneObjects
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
             // Prevent duplicate triggers
-            if (_gameStateManager.GetCurrentState() != GameState.Gameplay) return;
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay)
+                return;
 
-            if (!IsInteractableBasedOnTimesCount()) return;
+            if (!IsInteractableBasedOnTimesCount())
+                return;
 
             RequestForInteraction();
         }
@@ -87,10 +90,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
+            if (!IsActivated || HasPendingMotion)
+                yield break;
+            // Hide/show keeps a live display pose. It must belong to the
+            // saved layer, never to a point halfway through the ride.
+            using var motion = new PendingMotion(this);
             Tilemap tilemap = ctx.CurrentScene.GetTilemap();
 
             byte fromLayer = ObjectInfo.LayerIndex;
-            byte toLayer = (byte) ((fromLayer + 1) % 2);
+            byte toLayer = (byte)((fromLayer + 1) % 2);
 
             Vector2Int[] tilePositions = new Vector2Int[2];
             Vector3[] positions = new Vector3[2];
@@ -128,6 +136,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!CanContinueRide())
                 yield break;
 
+            motion.Commit();
             FlipAndSaveSwitchState();
             ChangeAndSaveNavLayerIndex(toLayer);
             _platformController.SetLayerIndex(toLayer);

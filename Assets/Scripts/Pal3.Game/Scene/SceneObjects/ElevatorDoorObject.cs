@@ -78,7 +78,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
             // Add collider to block player
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
@@ -91,7 +92,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            if (!IsActivated || HasPendingMotion || ObjectInfo.Times == 0)
+                yield break;
+            using var motion = new PendingMotion(this);
 
             PlaySfx("wg005");
 
@@ -101,11 +104,12 @@ namespace Pal3.Game.Scene.SceneObjects
                 (ObjectInfo.SwitchState == 0 ? Vector3.down : Vector3.up) * (GetMeshBounds().size.y + OpenClearance);
 
             yield return doorEntity.Transform.MoveAsync(toPosition, 2f);
-            if (!ReferenceEquals(doorEntity, GetGameEntity()) || doorEntity.IsNullOrDisposed())
+            if (!motion.IsCurrent || !IsInteractableBasedOnTimesCount())
                 yield break;
 
+            motion.Commit();
             FlipAndSaveSwitchState();
-            SaveCurrentPosition();
+            SaveCurrentPosition(updateAnchor: true);
         }
 
         public override void Deactivate()

@@ -27,6 +27,45 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapSlotWithOnlyVisitedScenesRebuildsTheActiveRoom()
+        {
+            yield return BootAndEnter();
+            using var slotScope = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            snapshot.Minimap = new MinimapExplorationState { VisitedScenes = { "m03/1" } };
+            Assert.That(slots.Write(99, snapshot, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "Visited-only slot load completes");
+
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var map = Get<MinimapManager>();
+            var restored = map.Capture();
+            Assert.That(restored.CurrentScene, Is.EqualTo(MinimapExplorationState.SceneKey(snapshot.City, snapshot.Scene)));
+            Assert.That(restored.VisitedScenes, Does.Contain("m03/1"));
+            Assert.That(restored.Layers.Count, Is.EqualTo(scene.GetTilemap().GetLayerCount()));
+#if PAL3A
+            Assert.That(map.GetInteractionObjectMap(scene), Is.Not.Null);
+#endif
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapIgnoresLatePostLoadFromTheRoomBeforeARedirect()
+        {
+            yield return BootAndEnter();
+            var map = Get<MinimapManager>();
+            var oldRoom = Get<SceneManager>().GetCurrentScene().GetSceneInfo();
+            oldRoom.CityName = "m03";
+            oldRoom.SceneName = "1";
+            oldRoom.SceneType = SceneType.Maze;
+            var textures = Field(map, "_miniMapTextures");
+            Assert.That(textures, Is.Not.Null);
+            map.Execute(new ScenePostLoadingNotification(oldRoom, 0));
+            Assert.That(Field(map, "_miniMapTextures"), Is.SameAs(textures));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionMinimapImportsTheActualOriginalArchives()
         {
             yield return BootAndEnter();
@@ -58,6 +97,41 @@ namespace Pal3.Game.Tests
             }
             Assert.That(maps, Is.Positive, "At least one native maze save must contain a real exploration bitmap.");
         }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapRestoreProjectsLeaderPositionOntoEachOffsetGrid()
+        {
+            yield return BootAndEnter();
+            var map = Get<MinimapManager>();
+            foreach (var entry in new[]
+            {
+                ("m22", "3", 0, new Vector3(-38.8904724f, 0.00336694275f, -62.6662674f)),
+                ("m11", "1", 1, new Vector3(-120.507568f, 15.3077545f, 59.75234f)),
+            })
+            {
+                var (city, room, layer, position) = entry;
+                GameScene scene = Get<SceneManager>().LoadScene(city, room);
+                Call(Get<ScriptManager>(), "ClearScripts");
+                Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                scene.GetActorGameEntity(0).Transform.Position = position;
+                var tilemap = scene.GetTilemap();
+                int other = 1 - layer;
+                var tile = tilemap.GetTilePosition(position, layer);
+                var projected = tilemap.GetTilePosition(position, other);
+                Assert.That(tilemap.GetTilePosition(tilemap.GetWorldPosition(tile, layer), other), Is.Not.EqualTo(projected));
+
+                map.Restore(null);
+                map.Execute(new PlayerActorTilePositionUpdatedNotification(tile.x, tile.y, layer, false));
+                var actual = map.Capture().Layers.Single(item => item.Layer == other);
+                var expected = new MinimapLayerExploration(other, actual.Width, actual.Height);
+                expected.Reveal(projected.x, projected.y);
+                Assert.That(actual.Bits, Is.EqualTo(expected.Bits), city);
+            }
+        }
+#endif
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionMinimapRevealsSavesResumesAndTogglesWithoutBlockingMenus()

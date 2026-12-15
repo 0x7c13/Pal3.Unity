@@ -51,6 +51,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private ISprite[] _miniMapSprites;
         private Image[] _layerImages;
         private MinimapLayerExploration[] _layerExploration;
+        private bool _trackExploration;
         private MinimapExplorationState _exploration = new();
         private Tilemap _currentTilemap;
         private GameScene _objectMapScene;
@@ -361,12 +362,10 @@ namespace Pal3.Game.GameSystems.Minimap
             bool rebuild = _currentTilemap != null;
             DisposeCurrentMap(preserveObjectOwnership: true);
             _exploration = state?.Copy() ?? new MinimapExplorationState();
+            // A valid older checkpoint may carry only visited rooms. Re-enter the
+            // live room after restoring history, even when no current mask was saved.
             if (rebuild)
-            {
-                (string city, string scene) = _sceneManager.CurrentSceneAddress;
-                if (state == null || _exploration.CurrentScene == MinimapExplorationState.SceneKey(city, scene))
-                    BuildCurrentMap(_sceneManager.GetCurrentScene().GetSceneInfo().SceneType);
-            }
+                BuildCurrentMap(_sceneManager.GetCurrentScene());
         }
 
         private void OnToggle(InputAction.CallbackContext context) => ToggleExpanded();
@@ -394,7 +393,13 @@ namespace Pal3.Game.GameSystems.Minimap
         {
             if (_currentTilemap == null || command.LayerIndex < 0 || command.LayerIndex >= _currentTilemap.GetLayerCount())
                 return;
-            _playerMapPosition = _currentTilemap.GetWorldPosition(new Vector2Int(command.TileXPosition, command.TileYPosition), command.LayerIndex);
+            // Layers may have different grid origins. Project the actual leader position
+            // onto each layer, retaining the tile fallback for detached notifications.
+            var tile = new Vector2Int(command.TileXPosition, command.TileYPosition);
+            var actor = PlayerEntity();
+            _playerMapPosition = actor != null && _currentTilemap.GetTilePosition(actor.Transform.Position, command.LayerIndex) == tile
+                ? actor.Transform.Position
+                : _currentTilemap.GetWorldPosition(tile, command.LayerIndex);
             _hasPlayerMapPosition = true;
             if (reveal)
                 RevealLayers(_playerMapPosition);
@@ -419,7 +424,7 @@ namespace Pal3.Game.GameSystems.Minimap
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 Vector2Int tile = _currentTilemap.GetTilePosition(position, i);
-                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, _layerExploration[i], tile.x, tile.y, LayerRank(i));
+                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, _layerExploration[i], tile.x, tile.y, LayerRank(i), _trackExploration);
             }
         }
 
@@ -461,7 +466,15 @@ namespace Pal3.Game.GameSystems.Minimap
             _exploration = new MinimapExplorationState();
         }
 
-        public void Execute(ScenePostLoadingNotification command) => BuildCurrentMap(command.NewSceneInfo.SceneType);
+        public void Execute(ScenePostLoadingNotification command)
+        {
+            // An earlier listener may have synchronously entered another room and
+            // already built its map before the outer notification reaches us.
+            GameScene current = _sceneManager.GetCurrentScene();
+            if (current == null || ReferenceEquals(_currentTilemap, current.GetTilemap()))
+                return;
+            BuildCurrentMap(current);
+        }
 
 #if PAL3
         internal Pal3SceneNavigationMap GetInteractionNavigationMap(GameScene scene, bool refresh = true)
@@ -497,9 +510,9 @@ namespace Pal3.Game.GameSystems.Minimap
         }
 #endif
 
-        private void BuildCurrentMap(SceneType sceneType)
+        private void BuildCurrentMap(GameScene current)
         {
-            GameScene current = _sceneManager.GetCurrentScene();
+            SceneType sceneType = current.GetSceneInfo().SceneType;
             _currentTilemap = current.GetTilemap();
             EnsureSceneObjectOwnership(current);
             RefreshObjectOwnership();
@@ -507,6 +520,12 @@ namespace Pal3.Game.GameSystems.Minimap
             string key = MinimapExplorationState.SceneKey(city, scene);
             _exploration.Enter(key);
             bool revealAll = sceneType == SceneType.OutDoor || _exploration.VisitedScenes.Contains(key);
+#if PAL3
+            _trackExploration = !revealAll;
+#elif PAL3A
+            // PAL3A still updates the player's field of view in a previously built maze.
+            _trackExploration = !revealAll || sceneType == SceneType.Maze;
+#endif
             int count = _currentTilemap.GetLayerCount();
             _miniMapTextures = new ITexture2D[count];
             _miniMapSprites = new ISprite[count];
@@ -516,7 +535,16 @@ namespace Pal3.Game.GameSystems.Minimap
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 _layerExploration[i] = _exploration.GetLayer(i, layer.Width, layer.Height, revealAll);
-                _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer, _layerExploration[i], LayerRank(i));
+                // Native Build paints the texture before Read restores the saved mask.
+                // On PAL3A an unknown upper pixel is repainted with the fog background.
+                int rank = LayerRank(i);
+#if PAL3
+                bool prepainted = revealAll;
+#elif PAL3A
+                bool prepainted = revealAll && rank == 0;
+#endif
+                _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer,
+                    prepainted ? null : _layerExploration[i], rank);
                 // Minimap exploration mutates alpha in place via Texture2D.Apply.
                 // Tight sprite meshes freeze alpha padding to the initially revealed pixels,
                 // clipping newly explored terrain outside the initial sprite bounds.

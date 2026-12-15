@@ -97,6 +97,40 @@ namespace Pal3.Game.Tests
             Assert.That(states.NativeWater53.Value, Is.EqualTo(9), "Decoding/preview never installs the candidate process state.");
         }
 
+        [TestCase(0x3F0)]
+        [TestCase(0x3FE)]
+        public void BothOriginalSceneDataLengthsRoundtripWithoutUsingTheFollowingMask(int size)
+        {
+            const int start = 0x200;
+            const int scene = 0x370;
+            var file = new byte[start + size + 20];
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(0xB8), start + size);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(start + 0x368), 17);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(start + 0x36C), 2);
+            for (int i = scene; i < size; i++)
+                file[start + i] = (byte)(i - scene + 1);
+            file[start + size] = 0xFF;
+
+            var candidate = Snapshot(null);
+            FullMiscReader()(OriginalSaveImporter.ReadFixedMisc(file, start, file.Length, 1), candidate);
+            var restored = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(candidate));
+            Assert.That(restored.NativeWater53Count, Is.EqualTo(17));
+            Assert.That(restored.NativeThreePhaseCycle, Is.EqualTo(2));
+            Assert.That(restored.NativeSceneData, Is.EqualTo(file.AsSpan(start + scene, size - scene).ToArray()));
+        }
+
+        [TestCase(0x3EF)]
+        [TestCase(0x3F1)]
+        [TestCase(0x3FD)]
+        public void DamagedFixedBlocksCannotBorrowExplorationBytes(int size)
+        {
+            const int start = 0x200;
+            var file = new byte[start + size + 32];
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(0xB8), start + size);
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadFixedMisc(file, start, file.Length, 1).Length.ToString());
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadFixedMisc(file, start, start + size, 0).Length.ToString());
+        }
+
         [TestCase(-2)]
         [TestCase(4)]
         public void RejectedFullMiscDoesNotPartiallyPublishTheCandidateCounter(int invalidCycle)

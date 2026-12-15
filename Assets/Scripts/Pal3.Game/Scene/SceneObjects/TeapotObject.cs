@@ -7,7 +7,9 @@
 
 namespace Pal3.Game.Scene.SceneObjects
 {
+    using System;
     using System.Collections;
+    using Command.Extensions;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -28,10 +30,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            if (ObjectInfo.SwitchState == 1)
+            if (ObjectInfo.SwitchState == 1 && SavedInteraction()?.GameBoxZRotation == null)
             {
                 sceneObjectGameEntity.Transform.Rotation *= Quaternion.Euler(0, 0, -ObjectInfo.Parameters[2]);
             }
@@ -43,19 +46,35 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
-        public override IEnumerator InteractAsync(InteractionContext ctx)
+        public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(TiltAsync(null));
+
+        internal IEnumerator TiltFromPlateAsync(Func<bool> commitStep) => RunExclusiveInteraction(TiltAsync(commitStep));
+
+        private IEnumerator TiltAsync(Func<bool> commitStep)
         {
-            if (ObjectInfo.SwitchState == 1) yield break;
+            if (ObjectInfo.SwitchState == 1 || ObjectInfo.Times == 0)
+                yield break;
 
-            FlipAndSaveSwitchState();
-
+            using var motion = new PendingMotion(this);
             PlaySfxIfAny();
-
-            ITransform objectTransform = GetGameEntity().Transform;
-            Quaternion rotation = objectTransform.Rotation;
-            Quaternion targetRotation = rotation * Quaternion.Euler(0, 0, -ObjectInfo.Parameters[2]);
-
+            var entity = GetGameEntity();
+            ITransform objectTransform = entity.Transform;
+            float tilt = ObjectInfo.GetParameterValue(2);
+            Quaternion targetRotation = objectTransform.Rotation * Quaternion.Euler(0, 0, tilt);
             yield return objectTransform.RotateAsync(targetRotation, 1f, AnimationCurveType.Sine);
+            // Never consume one half of the M07 pair. Neither commit
+            // yields before the other or before dispatching the route script.
+            if (!motion.IsCurrent || ObjectInfo.Times == 0 || commitStep?.Invoke() == false)
+                yield break;
+            motion.Commit();
+            IsInteractableBasedOnTimesCount();
+            RecordInteraction();
+            var info = ObjectInfo;
+            info.GameBoxZRotation += tilt;
+            ObjectInfo = info;
+            Pal3.Instance.Execute(new SceneSaveGlobalObjectRotationCommand(
+                SceneInfo.CityName, SceneInfo.SceneName, info.Id,
+                info.GameBoxXRotation, info.GameBoxYRotation, info.GameBoxZRotation));
 
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
         }

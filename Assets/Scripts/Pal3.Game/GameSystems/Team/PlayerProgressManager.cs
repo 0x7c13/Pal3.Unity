@@ -16,6 +16,7 @@ namespace Pal3.Game.GameSystems.Team
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Core.DataReader.Ini;
+    using Core.Primitives;
     using Data;
     using Inventory;
     using Newtonsoft.Json;
@@ -61,6 +62,7 @@ namespace Pal3.Game.GameSystems.Team
         };
 #endif
 
+        internal const int NoNativePoison = 31; // FS_NUM in both archives
         private const int MaximumLevel = 100;
         private const int WholeTeamActorId = 6;
 
@@ -77,21 +79,43 @@ namespace Pal3.Game.GameSystems.Team
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] BaseAttributeAdjustments;
             public Dictionary<int, BattleSkill> BattleSkills = new();
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public ActorCombatStateType? FieldPoison;
+            // Absent in older saves and when the leader's role agrees with the locale.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeRolePoison;
+            // Only old snapshots omit the counter. Native zero still owes its first hit.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? FieldPoisonCounter;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldPoisonLastHurt;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldPoisonTime;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldPoisonDistance;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public GameBoxVector3? FieldPoisonLastPosition;
             // Retain the archive key used when the shared clock only tracked 神炼水.
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float FieldExperienceBoostRemaining;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public FieldEffects ActiveFieldEffects;
 
+            // Original saves and story sword swaps can retain maxima until the next stat refresh.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] StorySwordAttributes;
 
             [JsonIgnore] public int[] MaximumAttributes;
 
+            // Antidotes and party status consult fightstate. Only the leader's
+            // terrain damage and field HUD follow the active locale instead.
+            [JsonIgnore]
+            internal ActorCombatStateType? RolePoison => NativeRolePoison switch
+            {
+                null => FieldPoison,
+                NoNativePoison => null,
+                int poison => (ActorCombatStateType)poison,
+            };
+
             internal void SetFieldPoison(ActorCombatStateType? poison)
             {
+                NativeRolePoison = null;
                 FieldPoison = poison;
+                // A newly applied poison owes its first hit. Original role flags are restored separately.
+                FieldPoisonCounter = poison.HasValue ? 0 : null;
+                FieldPoisonLastHurt = 0f;
                 FieldPoisonTime = 0f;
                 FieldPoisonDistance = 0f;
+                FieldPoisonLastPosition = null;
             }
         }
 
@@ -100,6 +124,7 @@ namespace Pal3.Game.GameSystems.Team
         private readonly IDictionary<int, CombatActorInfo> _actors;
         private readonly IDictionary<int, GameItemInfo> _items;
         private readonly IDictionary<int, SkillInfo> _skills;
+        private readonly Dictionary<int, int> _techniqueOrder = new();
         private readonly int[] _experienceThresholds;
         private readonly Action<string, string> _notifySkillLearned;
         private readonly TeamManager _team;
@@ -118,7 +143,7 @@ namespace Pal3.Game.GameSystems.Team
         public PlayerProgressManager(GameResourceProvider resources, TeamManager team, InventoryManager inventory)
             : this(resources.GetCombatActorInfos(), resources.GetGameItemInfos(), team, inventory,
                 resources.GetSkillInfos(), resources.GetGameResourceFile<CombatConfigFile>(
-                    FileConstants.DataScriptFolderVirtualPath + "combat.ini").LevelExperienceTable)
+                    FileConstants.DataScriptFolderVirtualPath + "combat.ini").LevelExperienceTable, resources.SkillOrder)
         {
             string learned = resources.Codepage == 950 ? "習得" : "习得";
             _notifySkillLearned = (actor, skill) =>
@@ -127,13 +152,20 @@ namespace Pal3.Game.GameSystems.Team
 
         internal PlayerProgressManager(IDictionary<int, CombatActorInfo> actors,
             IDictionary<int, GameItemInfo> items, TeamManager team, InventoryManager inventory = null,
-            IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null)
+            IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null, IReadOnlyList<int> skillOrder = null)
         {
             _actors = actors;
             _items = items;
             _team = team;
             _inventory = inventory;
             _skills = skills ?? new Dictionary<int, SkillInfo>();
+            if (skillOrder != null)
+            {
+                foreach (int id in skillOrder)
+                    if (_skills.TryGetValue(id, out var skill) && skill.Type == SkillType.Technique)
+                        _techniqueOrder.TryAdd(id, _techniqueOrder.Count);
+            }
+
             _experienceThresholds = experienceThresholds ?? Array.Empty<int>();
             if (_inventory != null)
                 _inventory.RemoveEquippedItems += TryRemoveEquippedItems;
@@ -223,10 +255,22 @@ namespace Pal3.Game.GameSystems.Team
         public (int Id, string Name, int Uses, int Proficiency)[] GetSkills(int actorId)
         {
             ActorProgress progress = Get(actorId);
-            return progress.SkillUses.OrderBy(pair => pair.Key).Select(pair =>
+            int[] ids = progress.SkillUses.Keys.OrderBy(id => id).ToArray();
+            if (_techniqueOrder.Count > 0)
             {
-                SkillInfo skill = _skills[pair.Key];
-                return (pair.Key, skill.Name, pair.Value, GetSkillProficiency(progress, pair.Key, skill));
+                // Native technique slots follow the GDB table. Only replace technique
+                // rows so the combined menu keeps each spell in its original position.
+                int[] techniques = ids.Where(_techniqueOrder.ContainsKey).OrderBy(id => _techniqueOrder[id]).ToArray();
+                int slot = 0;
+                for (int i = 0; i < ids.Length; i++)
+                    if (_techniqueOrder.ContainsKey(ids[i]))
+                        ids[i] = techniques[slot++];
+            }
+
+            return ids.Select(id =>
+            {
+                SkillInfo skill = _skills[id];
+                return (id, skill.Name, progress.SkillUses[id], GetSkillProficiency(progress, id, skill));
             }).ToArray();
         }
 
@@ -684,8 +728,12 @@ namespace Pal3.Game.GameSystems.Team
             SkillUses = new Dictionary<int, int>(source.SkillUses),
             BattleSkills = source.BattleSkills.ToDictionary(pair => pair.Key, pair => pair.Value.Copy()),
             FieldPoison = source.FieldPoison,
+            NativeRolePoison = source.NativeRolePoison,
+            FieldPoisonCounter = source.FieldPoisonCounter,
+            FieldPoisonLastHurt = source.FieldPoisonLastHurt,
             FieldPoisonTime = source.FieldPoisonTime,
             FieldPoisonDistance = source.FieldPoisonDistance,
+            FieldPoisonLastPosition = source.FieldPoisonLastPosition,
             FieldExperienceBoostRemaining = source.FieldExperienceBoostRemaining,
             ActiveFieldEffects = source.ActiveFieldEffects,
         };

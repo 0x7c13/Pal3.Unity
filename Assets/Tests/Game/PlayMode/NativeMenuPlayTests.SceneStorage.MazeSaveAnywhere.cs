@@ -188,7 +188,10 @@ namespace Pal3.Game.Tests
                 }
 
 #if PAL3A
-                if (type is SceneObjectType.RoadElevatorOrBlocker or SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch ||
+                // This round trip needs a persistent 85 target. M11/4 starts
+                // with two temporary '+' effects that reset on room entry.
+                if (!NativeArchiveQueryEligibility.IsEligible(candidate.ObjectInfo) ||
+                    type is SceneObjectType.RoadElevatorOrBlocker or SceneObjectType.ThreePhaseBridge or SceneObjectType.ThreePhaseSwitch ||
                     (int)type == 53)
                 {
                     continue;

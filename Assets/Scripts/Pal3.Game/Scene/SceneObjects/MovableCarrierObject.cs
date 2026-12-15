@@ -34,6 +34,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private bool _isInteractionInProgress;
 
+        internal bool? NativeCarrierAtEnd
+        {
+            get; set;
+        }
+
         public MovableCarrierObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
@@ -41,14 +46,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
             Bounds bounds = GetMeshBounds();
             bounds.size += new Vector3(0.6f, 0.2f, 0.6f); // Extend the bounds a little bit
 
-            #if PAL3
+#if PAL3
             if (SceneInfo.Is("m23", "5") &&
                 ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
             {
@@ -58,7 +64,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     size = new Vector3(8.5f, 13.5f, 8.5f),
                 };
             }
-            #elif PAL3A
+#elif PAL3A
             if (SceneInfo.Is("m10", "2") &&
                 (ObjectInfo.Name.Equals("_f.pol", StringComparison.OrdinalIgnoreCase) ||
                  ObjectInfo.Name.Equals("_g.pol", StringComparison.OrdinalIgnoreCase)))
@@ -69,7 +75,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     size = new Vector3(6f, 0.7f, 6f),
                 };
             }
-            #endif
+#endif
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
@@ -80,7 +86,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
-            if (_isInteractionInProgress) return;
+            if (_isInteractionInProgress)
+                return;
 
             // Make sure player is at the same height as the platform
             if (MathF.Abs(playerActorGameEntity.Transform.Position.y -
@@ -97,7 +104,17 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            #if PAL3
+            // A slot load or scene change can retire the carrier during boarding
+            // or a nested move. Do not resume against a replacement entity or
+            // publish a stale arrival into the newly restored scene.
+            var entity = GetGameEntity();
+            return GamePlay.PlayerGamePlayManager.RunInteractionAsync(TravelAsync(ctx),
+                () => !ReferenceEquals(entity, GetGameEntity()) || entity.IsNullOrDisposed());
+        }
+
+        private IEnumerator TravelAsync(InteractionContext ctx)
+        {
+#if PAL3
             if (SceneInfo.Is("m23", "5") &&
                 ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
             {
@@ -111,7 +128,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
                 yield break;
             }
-            #endif
+#endif
 
             IGameEntity carrierEntity = GetGameEntity();
             bool isNearFirstWaypoint = IsNearFirstWaypoint();
@@ -123,12 +140,12 @@ namespace Pal3.Game.Scene.SceneObjects
                     ObjectInfo.Path.GameBoxWaypoints[ObjectInfo.Path.NumberOfWaypoints - 1] :
                     ObjectInfo.Path.GameBoxWaypoints[0]).ToUnityPosition();
 
-                SaveCurrentPosition();
+                SaveArrival();
                 yield break;
             }
             else
             {
-                #if PAL3A
+#if PAL3A
                 // PAL3A has additional interaction logic for grouped objects
                 // This is to sync moving carriers in m07-2 scene
                 if (SceneInfo.Is("m07", "2") &&
@@ -147,7 +164,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
                     }
                 }
-                #endif
+#endif
             }
 
             ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
@@ -203,13 +220,13 @@ namespace Pal3.Game.Scene.SceneObjects
                 // Do not ignore obstacles when moving out of the carrier in
                 // PAL3 scene m17-7 and PAL3A scene m11-4 (锁妖塔4层)
                 // since the final position might be blocked by a lifted platform
-                #if PAL3
+#if PAL3
                 bool ignoreObstacle = !SceneInfo.Is("m17", "7");
-                #elif PAL3A
+#elif PAL3A
                 bool ignoreObstacle = !SceneInfo.Is("m11", "4");
-                #else
+#else
                 bool ignoreObstacle = true;
-                #endif
+#endif
 
                 yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, ignoreObstacle);
 
@@ -220,7 +237,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         new Vector2(ctx.PlayerActorGameEntity.Transform.Position.x,
                             ctx.PlayerActorGameEntity.Transform.Position.z)) < 0.1f)
                 {
-                    SaveCurrentPosition();
+                    SaveArrival();
                     _isInteractionInProgress = false;
                     yield break;
                 }
@@ -251,8 +268,16 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, true);
             }
 
-            SaveCurrentPosition();
+            SaveArrival();
             _isInteractionInProgress = false;
+        }
+
+        private void SaveArrival()
+        {
+            // The new endpoint now determines direction, including a blocked
+            // crossing that returned the player to the departure side.
+            NativeCarrierAtEnd = null;
+            SaveCurrentPosition();
         }
 
 #if PAL3
@@ -308,9 +333,24 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 #endif
 
+        internal bool? RememberStopForScriptMovement()
+        {
+            if (ObjectInfo.GetParameterValue(0) == 1f || ObjectInfo.Path.NumberOfWaypoints <= 0 ||
+                ObjectInfo.Path.GameBoxWaypoints == null || ObjectInfo.Path.NumberOfWaypoints > ObjectInfo.Path.GameBoxWaypoints.Length)
+                return null;
+
+            // Opcode 90 changes Info.pos without changing SubObj.state. Capture the
+            // departure side before the first queued move can cross the midpoint.
+            NativeCarrierAtEnd ??= !IsNearFirstWaypoint();
+            return NativeCarrierAtEnd;
+        }
+
         private bool IsNearFirstWaypoint()
         {
-            Vector3 position = GetGameEntity().Transform.Position;
+            if (NativeCarrierAtEnd is { } atEnd)
+                return !atEnd;
+
+            Vector3 position = ScriptMovementPosition;
             Vector3 firstWaypoint = ObjectInfo.Path.GameBoxWaypoints[0].ToUnityPosition();
             Vector3 lastWaypoint = ObjectInfo.Path.GameBoxWaypoints[ObjectInfo.Path.NumberOfWaypoints - 1].ToUnityPosition();
             return Vector3.Distance(position, firstWaypoint) < Vector3.Distance(position, lastWaypoint);
@@ -318,6 +358,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            _isInteractionInProgress = false;
             if (_platformController != null)
             {
                 _platformController.OnPlayerActorEntered -= OnPlayerActorEntered;

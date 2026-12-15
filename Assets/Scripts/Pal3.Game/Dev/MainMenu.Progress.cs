@@ -73,6 +73,11 @@ namespace Pal3.Game.Dev
             if (!CanUseEarthOrb() || _inventory.GetQuantity(EarthOrbItemId) == 0 ||
                 !_scriptManager.TryAddCurrentSceneScript(EarthOrbScriptId))
                 return;
+#if PAL3A
+            // Script 1601 is queued at this point. Record the departure
+            // room before it transfers the party, only if queuing succeeded.
+            ServiceLocator.Instance.Get<SceneStateManager>().EarthOrb.Schedule(_sceneManager.GetCurrentScene().GetSceneInfo());
+#endif
 
             HideMenu();
             _gameStateManager.TryGoToState(GameState.Cutscene);
@@ -152,7 +157,7 @@ namespace Pal3.Game.Dev
         {
             int[] current = _progress.GetCurrentAttributes((int)actor);
             int[] maximum = _progress.GetMaximumAttributes((int)actor);
-            string status = _progress.GetFieldPoison((int)actor) switch
+            string status = _progress.GetRolePoison((int)actor) switch
             {
                 ActorCombatStateType.PoisonWind => " · 风毒",
                 ActorCombatStateType.PoisonThunder => " · 雷毒",

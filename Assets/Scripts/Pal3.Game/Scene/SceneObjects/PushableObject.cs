@@ -59,6 +59,9 @@ namespace Pal3.Game.Scene.SceneObjects
             _physicsManager = ServiceLocator.Instance.Get<IPhysicsManager>();
         }
 
+        internal static bool CanRestorePosition(ScnObjectInfo info, ScnSceneInfo scene) =>
+            info.ScriptId == ScriptConstants.InvalidScriptId && !scene.IsCity("m02") && info.Parameters[0] > 0;
+
         internal static GameBoxVector3? GetBidirectionalEndpoint(ScnObjectInfo info,
             float rotation, int direction, PolFile model)
         {
@@ -114,7 +117,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
-            if (IsActivated) return GetGameEntity();
+            if (IsActivated)
+                return GetGameEntity();
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
@@ -184,7 +188,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 return;
             }
 
-            if (_isInteractionInProgress) return;
+            if (_isInteractionInProgress || ObjectInfo.Times == 0)
+                return;
             _isInteractionInProgress = true;
 
             Vector3 playerActorPosition = playerActorGameEntity.Transform.Position;
@@ -264,7 +269,8 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
             // A room change can interrupt alignment, the push or the linked door.
-            // Stop the entire chain before it advances another animation or saves state.
+            // The driver checks this box before every nested door step, even
+            // if only the box was hidden and re-created in the same frame.
             IGameEntity owner = GetGameEntity();
             return GamePlay.PlayerGamePlayManager.RunInteractionAsync(PushAsync(ctx, owner),
                 () => !ReferenceEquals(owner, GetGameEntity()) || owner.IsNullOrDisposed() ||
@@ -273,8 +279,46 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator PushAsync(InteractionContext ctx, IGameEntity pushableEntity)
         {
-            if (!IsInteractableBasedOnTimesCount()) yield break;
+            if (HasPendingMotion || ObjectInfo.Times == 0)
+                yield break;
 
+            // A push and its M21 door are one move. If either model is
+            // replaced, restore the pre-push pose before accepting a retry.
+            using var motion = new PendingMotion(this);
+            var playerStart = ctx.PlayerActorGameEntity.Transform.Position;
+            var boxStart = pushableEntity.Transform.Position;
+            bool completed = false;
+            void Commit()
+            {
+                motion.Commit();
+                completed = true;
+            }
+
+            try
+            {
+                yield return MoveAsync(ctx, pushableEntity, Commit);
+            }
+            finally
+            {
+                // Do not undo a canceled approach or a scripted teleport.
+                // A finished push can leave the player inside the returning box.
+                if (!completed && ObjectInfo.Parameters[0] == 2 && IsCurrentRoom(ctx))
+                {
+                    var player = ctx.PlayerActorGameEntity.Transform;
+                    if (Vector3.Distance(player.Position, boxStart) < Vector3.Distance(playerStart, boxStart))
+                        player.Position = playerStart;
+                }
+                if (ReferenceEquals(pushableEntity, GetGameEntity()))
+                {
+                    _bidiPushableCurrentState = 0;
+                    _bidiPushableGoalState = 0;
+                    _isInteractionInProgress = false;
+                }
+            }
+        }
+
+        private IEnumerator MoveAsync(InteractionContext ctx, IGameEntity pushableEntity, Action complete)
+        {
             ITransform playerActorTransform = ctx.PlayerActorGameEntity.Transform;
             ITransform pushableObjectTransform = pushableEntity.Transform;
 
@@ -296,7 +340,6 @@ namespace Pal3.Game.Scene.SceneObjects
             if (Vector2.Distance(new Vector2(actorHoldingPosition.x, actorHoldingPosition.z)
                     , new Vector2(actorCurrentPosition.x, actorCurrentPosition.z)) > 0.1f)
             {
-                _isInteractionInProgress = false;
                 yield break; // Actor cannot reach the holding position, abort.
             }
 
@@ -321,6 +364,11 @@ namespace Pal3.Game.Scene.SceneObjects
             Vector3 actorFinalPosition = actorInitPosition + movingDirection * (movingDistance - 1f);
             yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, true);
 
+            if (ObjectInfo.Parameters[0] != 2)
+            {
+                IsInteractableBasedOnTimesCount();
+                complete();
+            }
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
 
             // Trigger script based on bidirectional pushable object state
@@ -329,14 +377,25 @@ namespace Pal3.Game.Scene.SceneObjects
                 ushort leftLinkedObjectId = (ushort)ObjectInfo.Parameters[1];
                 ushort rightLinkedObjectId = (ushort)ObjectInfo.Parameters[2];
 
-                yield return _bidiPushableGoalState switch
+                ushort doorId = _bidiPushableGoalState switch
                 {
-                    -1 => ActivateOrInteractWithObjectIfAnyAsync(ctx, leftLinkedObjectId),
-                    1 => ActivateOrInteractWithObjectIfAnyAsync(ctx, rightLinkedObjectId),
-                    0 when _bidiPushableCurrentState == -1 => ActivateOrInteractWithObjectIfAnyAsync(ctx, leftLinkedObjectId),
-                    0 when _bidiPushableCurrentState == 1 => ActivateOrInteractWithObjectIfAnyAsync(ctx, rightLinkedObjectId),
+                    -1 => leftLinkedObjectId,
+                    1 => rightLinkedObjectId,
+                    0 when _bidiPushableCurrentState == -1 => leftLinkedObjectId,
+                    0 when _bidiPushableCurrentState == 1 => rightLinkedObjectId,
                     _ => throw new NotSupportedException($"Unsupported bidirectional pushable state: {_bidiPushableGoalState}")
                 };
+                if (ctx.CurrentScene.GetSceneObject(doorId) is not ElevatorDoorObject { IsActivated: true } door ||
+                    door.HasPendingMotion)
+                    yield break;
+                var owner = door.GetGameEntity();
+                byte previous = door.ObjectInfo.SwitchState;
+                yield return door.InteractAsync(ctx);
+                // A canceled door coroutine also returns to its caller. Only
+                // the same door completing a toggle authorizes a new direction.
+                if (!ReferenceEquals(owner, door.GetGameEntity()) || previous == door.ObjectInfo.SwitchState)
+                    yield break;
+                IsInteractableBasedOnTimesCount();
 
                 // The approach can be interrupted before the box moves. Commit
                 // the direction with the completed door and box positions.
@@ -346,19 +405,13 @@ namespace Pal3.Game.Scene.SceneObjects
                         ObjectInfo.Id,
                         _bidiPushableGoalState));
 
-                _bidiPushableCurrentState = 0;
-                _bidiPushableGoalState = 0;
+                complete();
             }
 
-            // Do not persist position if the object is triggered by script
-            // or if the pushable object is in m02.
-            if (ObjectInfo.ScriptId == ScriptConstants.InvalidScriptId &&
-                !SceneInfo.IsCity("m02"))
+            if (CanRestorePosition(ObjectInfo, SceneInfo))
             {
-                SaveCurrentPosition();
+                SaveCurrentPosition(updateAnchor: true);
             }
-
-            _isInteractionInProgress = false;
         }
 
         private bool CanPushTo(Vector3 direction, float distance)
@@ -380,7 +433,8 @@ namespace Pal3.Game.Scene.SceneObjects
                         -1 when pushableObjectForwardDirection == -direction => false,
                         _ => true
                     };
-                    if (!canPush) return false;
+                    if (!canPush)
+                        return false;
 
                     _bidiPushableCurrentState = state.BidirectionalPushableObjectState.Value;
                 }
@@ -395,20 +449,24 @@ namespace Pal3.Game.Scene.SceneObjects
                 // Check if target position is blocked by another object or not
                 // distance x 2 because we need to consider the size of the other
                 // pushable object as well
-                if (IsDirectionBlockedByOtherObjects(direction, distance * 2f)) return false;
+                if (IsDirectionBlockedByOtherObjects(direction, distance * 2f))
+                    return false;
 
                 // Also check if other direction has blocker or not since player
                 // needs to walk to the pushing position first
-                if (IsDirectionBlockedByOtherObjects(-direction, distance)) return false;
+                if (IsDirectionBlockedByOtherObjects(-direction, distance))
+                    return false;
 
                 // Ignore the vertical raycast check for boxes in PAL3 M24-3 scene
                 if (ObjectInfo.Parameters[0] != 1)
                 {
                     // Check if there is any pushable object on top of the current one
-                    if (IsDirectionBlockedByOtherObjects(Vector3.up, distance * 2f)) return false;
+                    if (IsDirectionBlockedByOtherObjects(Vector3.up, distance * 2f))
+                        return false;
 
                     // Check if there is any pushable object below the current one
-                    if (IsDirectionBlockedByOtherObjects(Vector3.down, distance * 2f)) return false;
+                    if (IsDirectionBlockedByOtherObjects(Vector3.down, distance * 2f))
+                        return false;
                 }
 
                 // Check if target position is within the scene bounds
@@ -424,6 +482,7 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 
         private readonly (Vector3 hitPoint, IGameEntity colliderGameEntity)[] _hitResults = new (Vector3, IGameEntity)[10];
+
         private bool IsDirectionBlockedByOtherObjects(Vector3 direction, float distanceCheckRange)
         {
             IGameEntity pushableEntity = GetGameEntity();

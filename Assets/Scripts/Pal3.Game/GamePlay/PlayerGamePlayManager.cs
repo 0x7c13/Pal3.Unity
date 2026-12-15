@@ -39,6 +39,7 @@ namespace Pal3.Game.GamePlay
     public partial class PlayerGamePlayManager : IDisposable,
         ICommandExecutor<ActorEnablePlayerControlCommand>,
         ICommandExecutor<ActorSetTilePositionCommand>,
+        ICommandExecutor<ActorSetWorldPositionCommand>,
         ICommandExecutor<PlayerEnableInputCommand>,
         ICommandExecutor<GameStateChangedNotification>,
 #if PAL3
@@ -176,11 +177,9 @@ namespace Pal3.Game.GamePlay
                 layerIndex >= 0 && layerIndex < tilemap.GetLayerCount())
             {
                 var floor = tilemap.TryGetTile(position, layerIndex, out var tile) ? tile.FloorType : FloorType.Default;
-                float traveled = _playerActorManager.LastKnownLayerIndex == layerIndex &&
-                    _playerActorManager.LastKnownPosition is { } lastPosition && !_isTilePositionPendingNotify
-                    ? Vector3.Distance(lastPosition, position) * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit
-                    : 0f;
-                if (_progress.UpdateFieldPoison((PlayerActorId)_playerActor.Id, floor, deltaTime, traveled))
+                if (_playerActorManager.LastKnownLayerIndex is { } previousLayer && previousLayer != layerIndex)
+                    _progress.ClearFieldPoisonPosition(_playerActor.Id);
+                if (_progress.UpdateFieldPoisonPosition((PlayerActorId)_playerActor.Id, floor, deltaTime, position.ToGameBoxPosition()))
                     Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(_playerActor.Id)}中毒"));
             }
 
@@ -488,16 +487,25 @@ namespace Pal3.Game.GamePlay
             }
         }
 
+        public void Execute(ActorSetWorldPositionCommand command)
+        {
+            // Flower portals use world coordinates and the movement controller resolves the tile locally.
+            if (_playerActor != null && _playerActor.Id == command.ActorId)
+                _progress.ClearFieldPoisonPosition(command.ActorId);
+        }
+
         public void Execute(ActorSetTilePositionCommand command)
         {
             if (_playerActor != null && _playerActor.Id == command.ActorId)
             {
+                _progress.ClearFieldPoisonPosition(command.ActorId);
                 _isTilePositionPendingNotify = true;
             }
         }
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            _progress.ClearFieldPoisonPosition(_playerActorManager.GetPlayerActorId());
             AdvanceSpecialActionGeneration();
             CancelPointerApproach();
             CancelSavingPointApproach();
@@ -552,11 +560,7 @@ namespace Pal3.Game.GamePlay
 
             if (_playerActorManager.IsPlayerActorControlEnabled())
             {
-#if PAL3A
                 Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(playerActorId));
-#elif PAL3
-                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(playerActorId));
-#endif
             }
 
             if (_playerActorManager.IsPlayerInputEnabled())

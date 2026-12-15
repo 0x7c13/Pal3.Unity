@@ -36,6 +36,7 @@ namespace Pal3.Game.GameSystems.Inventory
 
         private readonly IDictionary<int, GameItemInfo> _gameItemInfos;
         private readonly IDictionary<int, int> _items = new Dictionary<int, int>();
+        private readonly List<int> _itemOrder = new();
 
         private readonly Action<string> _notify;
         private readonly Func<int> _getFrameCount;
@@ -104,14 +105,33 @@ namespace Pal3.Game.GameSystems.Inventory
 
         public IEnumerable<KeyValuePair<int, int>> GetAllItems() => _items.OrderBy(item => item.Key);
 
+        // Native bags append newly acquired stacks. Removing a stack must not leave a reusable slot.
+        internal IEnumerable<KeyValuePair<int, int>> GetItemsInBagOrder() =>
+            _itemOrder.Select(id => new KeyValuePair<int, int>(id, _items[id]));
+
+        private void SetQuantity(int id, int quantity)
+        {
+            if (quantity == 0)
+            {
+                _items.Remove(id);
+                _itemOrder.Remove(id);
+                return;
+            }
+
+            if (!_items.ContainsKey(id))
+                _itemOrder.Add(id);
+            _items[id] = quantity;
+        }
+
         public bool TryGetItemInfo(int itemId, out GameItemInfo item) => _gameItemInfos.TryGetValue(itemId, out item);
 
         internal void RestoreInventory(int money, Dictionary<int, int> items)
         {
             _money = money;
             _items.Clear();
+            _itemOrder.Clear();
             foreach ((int id, int quantity) in items)
-                _items.Add(id, quantity);
+                SetQuantity(id, quantity);
         }
 
         internal bool TryAdd(int itemId, int count)
@@ -120,7 +140,7 @@ namespace Pal3.Game.GameSystems.Inventory
                 count > int.MaxValue - GetQuantity(itemId))
                 return false;
 
-            _items[itemId] = GetQuantity(itemId) + count;
+            SetQuantity(itemId, GetQuantity(itemId) + count);
             return true;
         }
 
@@ -130,10 +150,7 @@ namespace Pal3.Game.GameSystems.Inventory
             if (count <= 0 || count > previous)
                 return false;
 
-            if (count == previous)
-                _items.Remove(itemId);
-            else
-                _items[itemId] = previous - count;
+            SetQuantity(itemId, previous - count);
             return true;
         }
 
@@ -210,11 +227,7 @@ namespace Pal3.Game.GameSystems.Inventory
                 if (delta == 0)
                     continue;
 
-                int quantity = GetQuantity(itemId) + (int)delta;
-                if (quantity == 0)
-                    _items.Remove(itemId);
-                else
-                    _items[itemId] = quantity;
+                SetQuantity(itemId, GetQuantity(itemId) + (int)delta);
             }
 
             _money += (int)moneyDelta;
@@ -364,6 +377,7 @@ namespace Pal3.Game.GameSystems.Inventory
         public void Execute(ResetGameStateCommand command)
         {
             _items.Clear();
+            _itemOrder.Clear();
             _money = 0;
             _lastGainSfxFrame = int.MinValue;
             _lastGainSfxOwnedByInventory = false;

@@ -26,6 +26,28 @@ namespace Pal3.Game.Tests
     public sealed class SpecialGameplayTests
     {
         [Test]
+        public void CatalogueKeepsFirstDefeatOrderAndAppendsAfterRemoval()
+        {
+            var state = new State.SavedBattleProgress();
+            state.RecordMonsters(new[] { 7423, 7412, 7401, 7412 });
+            Assert.That(state.DefeatedMonsters, Is.EqualTo(new[] { 7423, 7412, 7401 }));
+            state.DefeatedMonsters.Remove(7412);
+            state.RecordMonster(7412);
+            var saved = JsonConvert.DeserializeObject<State.SavedBattleProgress>(JsonConvert.SerializeObject(state.Copy()));
+            Assert.That(saved.DefeatedMonsters, Is.EqualTo(new[] { 7423, 7401, 7412 }));
+            var actors = new Dictionary<int, CombatActorInfo>
+            {
+                [7401] = new() { Id = 7401, Type = CombatActorType.Monster },
+                [7412] = new() { Id = 7412, Type = CombatActorType.Monster },
+                [7423] = new() { Id = 7423, Type = CombatActorType.Monster },
+            };
+            Assert.That(CraftingManager.CatalogueEntries(saved.DefeatedMonsters, actors).Select(actor => (int)actor.Id),
+                Is.EqualTo(new[] { 7423, 7401, 7412 }));
+            saved.DefeatedMonsters.Add(7401);
+            Assert.That(saved.IsValid(), Is.False);
+        }
+
+        [Test]
         public void MonsterCatalogueSnapshotsAreIndependentAndOldSnapshotsStartEmpty()
         {
             var state = new State.SavedBattleProgress();
@@ -510,6 +532,7 @@ namespace Pal3.Game.Tests
             var bytes = new byte[tail + 32];
             void Int(int offset, int value) => BitConverter.GetBytes(value).CopyTo(bytes, offset);
             Int(0, 250000);
+            Int(4, 125000);
             Int(tail, 2);
             Int(tail + 4, 1);
             Int(records, 6201);
@@ -523,6 +546,7 @@ namespace Pal3.Game.Tests
             Int(tail + 28, 1);
             PawnshopState state = State.OriginalSaveImporter.ReadOriginalPawnshop(bytes);
             Assert.That(state.Level, Is.EqualTo(2));
+            Assert.That(state.Copy().LastDividend, Is.EqualTo(125000));
             Assert.That(state.Manage, Is.EqualTo(1));
             Assert.That(state.Period, Is.EqualTo(2));
             Assert.That(state.Purchased[0], Does.Contain(6201));

@@ -114,7 +114,7 @@ namespace Pal3.Game.Tests
 #endif
                 var battle = Get<GameSystems.Battle.BattleManager>().Progress;
                 var progress = battle.Capture();
-                progress.DefeatedMonsters.UnionWith(resources.GetCombatActorInfos().Values
+                progress.RecordMonsters(resources.GetCombatActorInfos().Values
                     .Where(actor => actor.Type != 0).Select(actor => (int)actor.Id));
                 battle.Restore(progress, recalculateAttributes: false);
                 menu.ShowMenu();
@@ -698,7 +698,7 @@ namespace Pal3.Game.Tests
             var battle = Get<GameSystems.Battle.BattleManager>().Progress;
             var progress = battle.Capture();
             var monsters = resources.GetCombatActorInfos().Values.Where(actor => actor.Type != 0).ToArray();
-            progress.DefeatedMonsters.UnionWith(monsters.Select(actor => (int)actor.Id));
+            progress.RecordMonsters(monsters.Select(actor => (int)actor.Id));
             battle.Restore(progress, recalculateAttributes: false);
             CombatActorType[] races = { CombatActorType.God, CombatActorType.Fairy, CombatActorType.Ghost,
                 CombatActorType.Monster, CombatActorType.Human, CombatActorType.Demon };

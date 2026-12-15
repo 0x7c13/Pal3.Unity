@@ -105,16 +105,18 @@ namespace Pal3.Game.State
             return save;
         }
 
-        private static GameSaveSnapshot PrepareEditorSnapshot(GameSaveSnapshot save)
+        private GameSaveSnapshot PrepareEditorSnapshot(GameSaveSnapshot save)
         {
             if (save == null)
                 throw new InvalidDataException("请选择本作可正常读取的 .arc 或 .save 存档。");
 #if PAL3A
             if (save.CompletionSave)
                 throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
+            save = _taskManager.ResolveOriginalTasks(save);
 #endif
             // An edited copy must never satisfy duplicate detection for its original ARC.
             save.OriginalArchiveSha256 = null;
+            save.OriginalImportRevision = 0;
             return save;
         }
 
@@ -122,7 +124,8 @@ namespace Pal3.Game.State
         {
             if (!IsManualSaveSlot(slot) || _isRestoring || save == null)
                 return false;
-            if (await ValidateEditorSaveAsync(PrepareEditorSnapshot(save), active) == null)
+            save = PrepareEditorSnapshot(save);
+            if (await ValidateEditorSaveAsync(save, active) == null)
                 throw new InvalidDataException("修改后的存档未通过校验。");
             if (_isRestoring)
                 return false;
