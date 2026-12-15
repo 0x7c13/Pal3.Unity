@@ -91,10 +91,31 @@ namespace Pal3.Game.State
                 foreach (GameSaveSnapshot snapshot in result.ImportedSnapshots)
                     ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
 #elif PAL3A
-            if (result.ImportedCompletion)
-                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+            if (completions.Count > 0)
+                PublishCompletionImport(result);
 #endif
             return result;
         }
+
+#if PAL3A
+        private static void PublishCompletionImport(SaveSlotStore.OriginalImportResult result)
+        {
+            // Slot 98 and FINISH are separate writes. A successful duplicate
+            // check can retry the preference without replacing the archive.
+            // A later manual slot failure must not undo a published completion.
+            if (result.Error != null && !result.ImportedCompletion)
+                return;
+
+            try
+            {
+                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or UnityEngine.PlayerPrefsException)
+            {
+                EngineLogger.LogWarning($"Unable to persist completion flag after import: {exception.Message}");
+                result.Error = result.Message + " 通关标记保存失败，请重新导入同一通关档。";
+            }
+        }
+#endif
     }
 }

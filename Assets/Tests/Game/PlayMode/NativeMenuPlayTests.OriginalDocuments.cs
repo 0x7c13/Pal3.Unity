@@ -412,6 +412,42 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSingleNativeCompletionAndRetryKeepTheCurrentWorld()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string original = fixture.Stage("others/游戏存档/PAL3A/save/pal3a98.arc").Single();
+            var saves = Get<SaveManager>();
+            var progress = Get<GameSettings>().Progress;
+            int money = Get<InventoryManager>().GetTotalMoney();
+            progress.SetGameFinished(false);
+
+            var request = fixture.Queue(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsPressFiles(fixture);
+            request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { original });
+            yield return OriginalDocumentsReleased(request);
+            Assert.That(saves.InspectCompletion(out var inherited, out var revision, out bool backup),
+                Is.EqualTo(SaveManager.CompletionAvailability.Available));
+            Assert.That(backup, Is.False);
+            Assert.That(inherited.Money, Is.EqualTo(saves.ParseOriginalCompletion(File.ReadAllBytes(original)).Inheritance.Money));
+            Assert.That(progress.HasFinished, Is.True);
+
+            // A failed preference commit leaves the slot on disk. Retry through
+            // the desktop file path and check that the archive is untouched.
+            progress.SetGameFinished(false);
+            Assert.That(saves.TryImportOriginalSave(original, () => Assert.Fail("A completion must not load the old scene.")), Is.True);
+            Assert.That(progress.HasFinished, Is.True);
+            Assert.That(saves.InspectCompletion(out _, out var after, out _), Is.EqualTo(SaveManager.CompletionAvailability.Available));
+            Assert.That(after.Matches(revision), Is.True);
+            Assert.That(fixture.ManualSlots(), Is.Empty);
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsFolderIncludesNativeCompletionWithoutChangingWorldOrOverwriting98()
         {
             using var poses = new GhostEntryProcessIsolation();
@@ -423,6 +459,9 @@ namespace Pal3.Game.Tests
             int money = Get<InventoryManager>().GetTotalMoney();
             for (int attempt = 0; attempt < 2; attempt++)
             {
+                // Reimporting the identical folder must repair a missing FINISH
+                // preference even when every archive is already present.
+                Get<GameSettings>().Progress.SetGameFinished(false);
                 var request = fixture.Queue(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsPressFiles(fixture);

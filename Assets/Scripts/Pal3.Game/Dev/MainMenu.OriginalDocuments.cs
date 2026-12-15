@@ -409,7 +409,7 @@ namespace Pal3.Game.Dev
 #endif
                         NativeMessage("导入存档", import.Result, () => ShowNativeSaveSlots(NativeSaveMode.Load));
                     }
-                    else if (!_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot, generation, HideMenu))
+                    else if (!_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot, generation, HideMenu, bytes.ArchiveName))
                         ReportOriginalDocumentFailure(kind);
                 }
                 else

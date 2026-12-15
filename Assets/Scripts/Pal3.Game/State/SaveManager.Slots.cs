@@ -666,15 +666,16 @@ namespace Pal3.Game.State
 
         internal int OriginalImportGeneration => _loadGeneration;
 
-        internal bool TryImportOriginalDocumentBytes(byte[] data, byte[] screenshot, int generation, Action onValidated) =>
-            generation == _loadGeneration && TryRestoreOriginalSave(() => data, onValidated,
+        internal bool TryImportOriginalDocumentBytes(byte[] data, byte[] screenshot, int generation, Action onValidated,
+            string archiveName = null) =>
+            generation == _loadGeneration && TryRestoreOriginalSave(archiveName, () => data, onValidated,
                 () => SaveScreenshot.IsValid(screenshot) ? screenshot : null);
 
         internal bool TryImportOriginalSave(string path, Action onValidated, string screenshotPath = null) =>
-            TryRestoreOriginalSave(() => SaveSlotStore.ReadBounded(path), onValidated,
+            TryRestoreOriginalSave(Path.GetFileName(path), () => SaveSlotStore.ReadBounded(path), onValidated,
                 () => screenshotPath == null ? SaveScreenshot.ReadOriginalSidecar(path) : SaveScreenshot.ReadFile(screenshotPath));
 
-        private bool TryRestoreOriginalSave(Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot = null)
+        private bool TryRestoreOriginalSave(string archiveName, Func<byte[]> read, Action onValidated, Func<byte[]> readScreenshot)
         {
             if (_isRestoring || !CanLoadFromCurrentLocation)
                 return false;
@@ -684,11 +685,14 @@ namespace Pal3.Game.State
             {
                 byte[] data = read();
 #if PAL3A
-                if (_slots.ReadImportedCompletion(data) is { } completion)
+                // The native completion ARC can also decode as a playable scene.
+                // Use the same slot name as folder import before attempting a full restore.
+                var completion = OriginalSaveImporter.HasArchiveSignature(data) && IsOriginalCompletionArchive(archiveName)
+                    ? ParseOriginalCompletion(data) : _slots.ReadImportedCompletion(data);
+                if (completion != null)
                 {
                     var result = _slots.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), ValidateSnapshot, new[] { completion });
-                    if (result.ImportedCompletion)
-                        ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.SetGameFinished(true);
+                    PublishCompletionImport(result);
                     Pal3.Instance.Execute(new UIDisplayNoteCommand(result.Message));
                     return true;
                 }
