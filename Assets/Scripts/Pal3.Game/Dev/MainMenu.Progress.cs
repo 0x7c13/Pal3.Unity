@@ -91,16 +91,17 @@ namespace Pal3.Game.Dev
         }
 #endif
 
-        private void UseNavigationBee()
+        private bool TryUseNavigationBee()
         {
             if (_sceneManager.GetCurrentScene()?.GetSceneInfo() is not { SceneType: SceneType.Maze } scene ||
-                !_inventory.TryTake(NavigationBeeItemId, 1))
-                return;
+                !_inventory.HaveItem(NavigationBeeItemId) ||
+                !_scriptManager.TryAddCurrentSceneScript($"_ylf_{scene.CityName}_{scene.SceneName}"))
+                return false;
 
-            // The original consumes the bee in any maze, including rooms without a route.
-            bool hasRoute = _scriptManager.TryAddCurrentSceneScript($"_ylf_{scene.CityName}_{scene.SceneName}");
+            _inventory.TryTake(NavigationBeeItemId, 1);
             HideMenu();
-            _gameStateManager.TryGoToState(hasRoute ? GameState.Cutscene : GameState.Gameplay);
+            _gameStateManager.TryGoToState(GameState.Cutscene);
+            return true;
         }
 
         private void ShowRecoveryTargets(string title, TargetRangeType range, Action back,
