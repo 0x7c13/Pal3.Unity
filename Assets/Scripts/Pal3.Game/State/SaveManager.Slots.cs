@@ -650,8 +650,7 @@ namespace Pal3.Game.State
             }
         }
 
-        internal bool HasFreeManualSlot() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
-            .Any(slot => IsManualSaveSlot(slot) && !SaveSlotExists(slot));
+        internal int FirstFreeManualSlot() => _slots.FreeManualSlots().FirstOrDefault();
 
         internal static bool IsManualSaveSlot(int slot)
         {
@@ -717,7 +716,7 @@ namespace Pal3.Game.State
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("此存档已导入，已跳过重复存档。"));
                 return true;
             }
-            if (!HasFreeManualSlot())
+            if (FirstFreeManualSlot() == 0)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("存档槽不足：需要 1 个空闲槽位，当前只有 0 个。"));
                 return true;
@@ -753,11 +752,8 @@ namespace Pal3.Game.State
 #if PAL3
             ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
 #endif
-            for (int slot = 1; slot <= SaveSlotStore.ManualSlotCount; slot++)
+            foreach (int slot in _slots.FreeManualSlots())
             {
-                if (!IsManualSaveSlot(slot) || SaveSlotExists(slot))
-                    continue;
-
                 try
                 {
                     if (_slots.Write(slot, snapshot, ValidateSnapshot, replaceExisting: false))

@@ -298,7 +298,7 @@ namespace Pal3.Game.Dev
             bool Active() => OwnsEditorPage(owner);
             try
             {
-                bool hasSpace = await Task.Run(_saveManager.HasFreeManualSlot);
+                bool hasSpace = await Task.Run(_saveManager.FirstFreeManualSlot) != 0;
                 if (!Active())
                     return;
                 if (!hasSpace)
@@ -344,8 +344,7 @@ namespace Pal3.Game.Dev
             int slot;
             try
             {
-                slot = await Task.Run(() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
-                    .FirstOrDefault(id => SaveManager.IsManualSaveSlot(id) && !_saveManager.SaveSlotExists(id)));
+                slot = await Task.Run(_saveManager.FirstFreeManualSlot);
             }
             catch (Exception error)
             {

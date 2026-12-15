@@ -7,6 +7,7 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using NUnit.Framework;
@@ -330,6 +331,33 @@ namespace Pal3.Game.Tests
 
             Assert.That(store.Read(1, IsCurrentVariant).Snapshot.Money, Is.EqualTo(17));
             Assert.That(File.Exists(store.GetSlotPath(1) + ".bak"), Is.False);
+        }
+
+        [TestCase("")]
+        [TestCase(".bak")]
+        public void EmptySlotPublicationRejectsDirectoriesAtEitherPath(string suffix)
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            string path = store.GetSlotPath(1);
+            Directory.CreateDirectory(path + suffix);
+            Assert.That(store.FreeManualSlots().First(), Is.EqualTo(2));
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, replaceExisting: false), Is.False);
+            Assert.That(store.PublishEditorCopy(1, snapshot), Is.False);
+            Assert.That(Directory.Exists(path + suffix), Is.True);
+            Assert.That(File.Exists(path), Is.False);
+        }
+
+        [Test]
+        public void EmptySlotPublicationRejectsABackupDirectoryCreatedDuringTheWrite()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            string path = store.GetSlotPath(1);
+            Assert.Catch<IOException>(() => store.Write(1, snapshot, IsCurrentVariant, replaceExisting: false,
+                onPrimaryOpened: () => Directory.CreateDirectory(path + ".bak")));
+            Assert.That(Directory.Exists(path + ".bak"), Is.True);
+            Assert.That(File.Exists(path), Is.False);
         }
 
         [TestCase("")]

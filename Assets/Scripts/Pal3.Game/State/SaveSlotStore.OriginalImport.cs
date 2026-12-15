@@ -345,9 +345,12 @@ namespace Pal3.Game.State
             return expected.Matches(primary.Revision, secondary.Revision);
         }
 
-        private int[] FreeImportSlots() => Enumerable.Range(1, ManualSlotCount).Where(SaveManager.IsManualSaveSlot)
-            .Where(slot => GetVisibleSlotPath(slot) == null && !Directory.Exists(GetSlotPath(slot)) &&
-                !Directory.Exists(GetSlotPath(slot) + ".bak")).ToArray();
+        internal IEnumerable<int> FreeManualSlots() => Enumerable.Range(1, ManualSlotCount)
+            .Where(SaveManager.IsManualSaveSlot).Where(slot =>
+            {
+                lock (SlotLock)
+                    return IsSlotEmpty(GetSlotPath(slot));
+            });
 
         internal async Task<OriginalImportResult> ImportOriginalBatchAsync(IReadOnlyList<GameSaveSnapshot> snapshots,
             Func<GameSaveSnapshot, bool> validate, Func<bool> canCommit
@@ -435,7 +438,7 @@ namespace Pal3.Game.State
                 excluded.Clear();
             }
 
-            int capacity = FreeImportSlots().Length;
+            int capacity = FreeManualSlots().Count();
             if (plan.Pending.Count > capacity)
                 return InsufficientCapacity(plan, capacity);
 
@@ -470,7 +473,7 @@ namespace Pal3.Game.State
                 lock (SlotLock)
                 {
                     if (stamps.Any(stamp => ImportStamp(stamp.Key) != stamp.Value) ||
-                        revisions.Any(entry => !entry.Value.Occupied && GetVisibleSlotPath(entry.Key) != null))
+                        revisions.Any(entry => !entry.Value.Occupied && !IsSlotEmpty(GetSlotPath(entry.Key))))
                         return changed;
                     foreach (var entry in excluded)
                     {
@@ -516,7 +519,7 @@ namespace Pal3.Game.State
         {
             string path = GetSlotPath(slot);
             using var writer = OpenWriterLock(path);
-            if (File.Exists(path) || File.Exists(path + ".bak") || Directory.Exists(path) || Directory.Exists(path + ".bak"))
+            if (!IsSlotEmpty(path))
                 return false;
             File.Move(temporary.Path, path);
             RememberIdentity(temporary.Checksum, snapshot);
@@ -566,7 +569,7 @@ namespace Pal3.Game.State
                 pendingCompletion = record;
             }
 #endif
-            int[] free = FreeImportSlots();
+            int[] free = FreeManualSlots().ToArray();
             if (pending.Count > free.Length)
                 return InsufficientCapacity(plan, free.Length);
             try

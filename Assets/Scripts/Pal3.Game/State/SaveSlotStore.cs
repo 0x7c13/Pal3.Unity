@@ -94,6 +94,11 @@ namespace Pal3.Game.State
             return Path.Combine(_variantRoot, $"slot_{slot}.save");
         }
 
+        // A directory at either file name prevents a usable, revision-checked
+        // save. Check both paths when selecting a slot and again at publication.
+        private static bool IsSlotEmpty(string path) =>
+            !File.Exists(path) && !File.Exists(path + ".bak") && !Directory.Exists(path) && !Directory.Exists(path + ".bak");
+
         internal string GetVisibleSlotPath(int slot)
         {
             lock (SlotLock)
@@ -307,7 +312,7 @@ namespace Pal3.Game.State
                 Directory.CreateDirectory(_variantRoot);
                 using var writer = OpenWriterLock(path);
                 string backup = path + ".bak";
-                if (!replaceExisting && (File.Exists(path) || File.Exists(backup)))
+                if (!replaceExisting && !IsSlotEmpty(path))
                     return false;
 
                 // Validate the same bytes that passed the revision check.
@@ -343,16 +348,22 @@ namespace Pal3.Game.State
                     (File.Exists(path) || File.Exists(backup)))
                     throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
-#if PAL3A
-                // The dedicated import picker can retry after FINISH failed to persist.
-                // Only an identical, verified primary can skip rotation. A matching
-                // backup must still be promoted when the primary is damaged.
-                if (record is OriginalCompletionRecord && primaryValid && GetFileChecksum(primary.Bytes) == checksum)
-                    return true;
-#endif
                 // Keep the backup if the primary failed validation or scene restoration.
+                bool rotateBackup = primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes);
+#if PAL3A
+                // FINISH can fail after slot 98 commits. An identical import is
+                // already complete. In-game saves must still open the primary to
+                // publish archive history, but need not displace a valid backup.
+                if (slot == SaveManager.CompletionSaveSlotIndex && primaryValid && GetFileChecksum(primary.Bytes) == checksum)
+                {
+                    if (record is OriginalCompletionRecord)
+                        return true;
+                    if (backupValid && primarySnapshot?.CompletionSave == true)
+                        rotateBackup = false;
+                }
+#endif
                 string backupOnReplace = null;
-                if (primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes))
+                if (rotateBackup)
                 {
 #if PAL3A
                     // A legacy ordinary save in slot 98 may have the only usable
@@ -544,8 +555,8 @@ namespace Pal3.Game.State
                 }
 
                 // A non-cooperating writer may have created the target during the flush.
-                if (!replaceExisting && File.Exists(path + ".bak"))
-                    throw new IOException("A backup appeared in the selected save slot.");
+                if (!replaceExisting && !IsSlotEmpty(path))
+                    throw new IOException("The selected save slot is no longer empty.");
                 if (replaceExisting && File.Exists(path))
                 {
                     // Unity can move the old primary before installing its replacement.
