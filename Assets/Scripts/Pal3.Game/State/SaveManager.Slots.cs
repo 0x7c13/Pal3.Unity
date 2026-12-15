@@ -687,7 +687,7 @@ namespace Pal3.Game.State
 #if PAL3A
                 // The native completion ARC can also decode as a playable scene.
                 // Use the same slot name as folder import before attempting a full restore.
-                var completion = OriginalSaveImporter.HasArchiveSignature(data) && IsOriginalCompletionArchive(archiveName)
+                var completion = IsOriginalCompletionArchive(archiveName, data)
                     ? ParseOriginalCompletion(data) : _slots.ReadImportedCompletion(data);
                 if (completion != null)
                 {
@@ -710,6 +710,10 @@ namespace Pal3.Game.State
 
             if (_slots.ContainsOriginal(snapshot, ValidateSnapshot))
             {
+#if PAL3
+                // Retry the title unlocks without loading or rewriting the matching slot.
+                ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.MergeMiniGames(snapshot.TitleMiniGames);
+#endif
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("此存档已导入，已跳过重复存档。"));
                 return true;
             }

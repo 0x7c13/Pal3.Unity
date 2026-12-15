@@ -412,6 +412,29 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsRenamedRemakeSaveIsNotANativeCompletion()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(1), Is.True);
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            byte[] bytes = File.ReadAllBytes(store.GetSlotPath(1));
+            Assert.That(saves.TryDeleteSlot(1, saves.GetSlotCardData(1).Revision, out _), Is.True);
+            var archive = new OriginalArchiveBytes { Name = "PAL3A98.ARC", Data = bytes };
+            var import = saves.ImportOriginalFolderAsync(new[] { archive }, saves.OriginalImportGeneration, () => true);
+            yield return Wait(() => import.IsCompleted, "ordinary remake save with a native filename");
+            Assert.That(import.Result.Error, Is.Null);
+            Assert.That(import.Result.Imported, Is.EqualTo(1));
+            Assert.That(saves.SaveSlotExists(1), Is.True);
+            Assert.That(saves.SaveSlotExists(SaveManager.CompletionSaveSlotIndex), Is.False);
+            yield return EditorTask(saves.OpenEditorDocumentAsync(bytes, null, archive.Name, () => true));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsSingleNativeCompletionAndRetryKeepTheCurrentWorld()
         {
             using var poses = new GhostEntryProcessIsolation();

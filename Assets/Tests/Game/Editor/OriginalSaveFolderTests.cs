@@ -304,6 +304,64 @@ namespace Pal3.Game.Tests
             Assert.That(File.ReadAllBytes(path + ".bak"), Is.EqualTo(backup));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void InterruptedSlot98WritePreservesTheOnlyCompletionBackup(bool original)
+        {
+            var store = new SaveSlotStore(_root);
+            const int slot = SaveManager.CompletionSaveSlotIndex;
+            var completed = Save(73);
+            completed.CompletionSave = true;
+            if (original)
+            {
+                var record = new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(completed) };
+                Assert.That(store.WriteOriginalCompletion(record, Valid, store.ReadPreview(slot, Valid).Revision), Is.True);
+            }
+            else
+            {
+                Assert.That(store.Write(slot, completed, Valid), Is.True);
+            }
+
+            Assert.That(store.Write(slot, Save(10), Valid), Is.True);
+            var before = store.ReadCompletionPreview(save => save.CompletionSave);
+            Assert.That(before.RecoveredBackup, Is.True);
+            completed.Money = 74;
+            Assert.Throws<IOException>(() => store.Write(slot, completed, Valid, expectedRevision: before.Revision,
+                onPrimaryOpened: () => throw new IOException("Simulated failure before writing slot 98.")));
+
+            var after = store.ReadCompletionPreview(save => save.CompletionSave);
+            Assert.That(after.Revision.Matches(before.Revision), Is.True, "Neither file should change on a failed write.");
+            Assert.That(after.RecoveredBackup, Is.True);
+            Assert.That(store.Write(slot, completed, Valid, expectedRevision: before.Revision), Is.True);
+            Assert.That(store.Read(slot, Valid).Snapshot.Money, Is.EqualTo(74));
+            Assert.That(store.ReadBackup(slot, Valid).Money, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void FailedBackupRotationKeepsTheCommittedCompletionAndThePreviousSave()
+        {
+            var store = new SaveSlotStore(_root);
+            const int slot = SaveManager.CompletionSaveSlotIndex;
+            var completed = Save(73);
+            completed.CompletionSave = true;
+            Assert.That(store.Write(slot, completed, Valid), Is.True);
+            Assert.That(store.Write(slot, Save(10), Valid), Is.True);
+            string path = store.GetSlotPath(slot);
+            byte[] previous = File.ReadAllBytes(path);
+
+            completed.Money = 74;
+            Assert.That(store.Write(slot, completed, Valid, onPrimaryOpened: () =>
+            {
+                // Block only the final backup rename after validation has succeeded.
+                File.Delete(path + ".bak");
+                Directory.CreateDirectory(path + ".bak");
+            }), Is.True);
+
+            Assert.That(store.ReadCompletionPreview(save => save.CompletionSave).Snapshot.Money, Is.EqualTo(74));
+            string retained = Directory.GetFiles(_root, "*.previous", SearchOption.AllDirectories).Single();
+            Assert.That(File.ReadAllBytes(retained), Is.EqualTo(previous));
+        }
+
         [Test]
         public void FolderCompletionUsesOnlySlot98AndNeverReplacesADifferentExistingRecord()
         {

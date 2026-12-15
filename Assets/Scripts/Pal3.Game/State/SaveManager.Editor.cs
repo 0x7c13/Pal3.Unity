@@ -85,7 +85,7 @@ namespace Pal3.Game.State
         internal async Task<GameSaveSnapshot> OpenEditorDocumentAsync(byte[] bytes, byte[] screenshot, string archiveName, Func<bool> active)
         {
 #if PAL3A
-            if (IsOriginalCompletionArchive(archiveName))
+            if (IsOriginalCompletionArchive(archiveName, bytes))
                 throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
 #endif
             if (!active())

@@ -106,6 +106,34 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator Pal3DuplicateImportsRepairTitleUnlocksWithoutChangingStoryFlags()
+        {
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var saves = Get<SaveManager>();
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            var progress = Get<GameSettings>().Progress;
+            progress.RestoreStoryMiniGames(1);
+            Assert.That(saves.SaveGameStateToSlot(1), Is.True);
+            progress.RestoreStoryMiniGames(4);
+            Assert.That(saves.SaveGameStateToSlot(2), Is.True);
+            progress.RestoreStoryMiniGames(2);
+            Assert.That(progress.MiniGameUnlockMask, Is.Zero);
+
+            Assert.That(saves.TryImportOriginalSave(store.GetSlotPath(1), () => Assert.Fail("Duplicate restored the scene.")), Is.True);
+            var archive = new OriginalArchiveBytes { Name = "copy.save", Data = File.ReadAllBytes(store.GetSlotPath(2)) };
+            var import = saves.ImportOriginalFolderAsync(new[] { archive }, saves.OriginalImportGeneration, () => true);
+            yield return Wait(() => import.IsCompleted, "duplicate folder import");
+            Assert.That(import.Result.Error, Is.Null);
+            Assert.That(import.Result.Duplicates, Is.EqualTo(1));
+            Assert.That(import.Result.Imported, Is.Zero);
+            Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(5));
+            Assert.That(progress.StoryMiniGameUnlockMask, Is.EqualTo(2));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator Pal3RedirectedSlotLoadMergesTitleUnlocksWithoutChangingStoryFlags()
         {
             yield return BootAndEnter();
