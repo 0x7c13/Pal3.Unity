@@ -230,6 +230,11 @@ namespace Pal3.Game.Tests
             Assert.That(move.bindings.Any(binding => binding.effectivePath == "<Gamepad>/leftStick/up"), Is.True);
             yield return Activate(ButtonFor("系统"), "mouse");
             yield return Activate(ButtonFor("存档 01–09"), "pad");
+#if PAL3
+            Assert.That(NativeLabel("Save group count"), Does.Contain("99 个手动存档位"));
+#elif PAL3A
+            Assert.That(NativeLabel("Save group count"), Does.Contain("98 个手动存档位").And.Contain("98 号为通关档"));
+#endif
             Capture(View(), "Save-groups");
             yield return Activate(ButtonFor("90–99"), "touch");
             Button[] scrollArrows = View().Content.GetComponentsInChildren<Button>()

@@ -343,6 +343,13 @@ namespace Pal3.Game.State
                     (File.Exists(path) || File.Exists(backup)))
                     throw new InvalidDataException("Cannot replace a corrupt or unreadable save slot.");
 
+#if PAL3A
+                // The dedicated import picker can retry after FINISH failed to persist.
+                // Only an identical, verified primary can skip rotation. A matching
+                // backup must still be promoted when the primary is damaged.
+                if (record is OriginalCompletionRecord && primaryValid && GetFileChecksum(primary.Bytes) == checksum)
+                    return true;
+#endif
                 // Keep the backup if the primary failed validation or scene restoration.
                 string backupOnReplace = null;
                 if (primaryValid && !ShouldPreserveBackup(slot, path, primary.Bytes))

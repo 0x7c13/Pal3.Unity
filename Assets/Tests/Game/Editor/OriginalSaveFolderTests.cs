@@ -338,6 +338,33 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void RetryingTheSameOriginalCompletionPreservesThePreviousOrdinarySave()
+        {
+            var store = new SaveSlotStore(_root);
+            const int slot = SaveManager.CompletionSaveSlotIndex;
+            Assert.That(store.Write(slot, Save(10), Valid), Is.True);
+            var record = new OriginalCompletionRecord { Inheritance = new NewGameInheritance { Money = 73 } };
+            var approved = store.ReadPreview(slot, Valid).Revision;
+            Assert.That(store.WriteOriginalCompletion(record, Valid, approved), Is.True);
+
+            // FINISH may fail after the archive commits. The dedicated picker
+            // obtains a fresh approval when the player retries the same file.
+            var saved = store.ReadCompletionPreview(Valid);
+            Assert.That(store.WriteOriginalCompletion(record, Valid, approved), Is.False);
+            Assert.That(store.WriteOriginalCompletion(record, Valid, saved.Revision), Is.True);
+            Assert.That(store.ReadCompletionPreview(Valid).Revision.Matches(saved.Revision), Is.True);
+            Assert.That(store.ReadBackup(slot, Valid).Money, Is.EqualTo(10));
+
+            // A matching header alone must not suppress repair of a damaged payload.
+            File.AppendAllText(store.GetSlotPath(slot), "corrupt");
+            var damaged = store.ReadCompletionPreview(Valid);
+            Assert.That(damaged.RecoveredBackup, Is.True);
+            Assert.That(store.WriteOriginalCompletion(record, Valid, damaged.Revision), Is.True);
+            Assert.That(store.ReadCompletionPreview(Valid).Original.Inheritance.Money, Is.EqualTo(73));
+            Assert.That(store.ReadBackup(slot, Valid).Money, Is.EqualTo(10));
+        }
+
+        [Test]
         public void FailedBackupRotationKeepsTheCommittedCompletionAndThePreviousSave()
         {
             var store = new SaveSlotStore(_root);
