@@ -537,6 +537,162 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OriginalPlaneFogUsesNativeColorsAndScenePasses()
+        {
+            yield return BootAndEnter();
+            var scene = Get<Scene.SceneManager>().GetCurrentScene();
+#if PAL3A
+            scene.RestoreFog(new SavedSceneFog { NativeFalloff = 2 });
+#endif
+            scene.Execute(new SceneEnablePlaneFogCommand(50f, 10, 20, 30));
+            var color = UnityEngine.Shader.GetGlobalColor("_Pal3PlaneFogColor");
+            Assert.That(color.r, Is.EqualTo(30f / 255f).Within(0.0001f));
+            Assert.That(color.g, Is.EqualTo(20f / 255f).Within(0.0001f));
+            Assert.That(color.b, Is.EqualTo(10f / 255f).Within(0.0001f));
+
+            var block = new UnityEngine.MaterialPropertyBlock();
+            bool ReceivesFog(UnityEngine.Renderer renderer)
+            {
+                renderer.GetPropertyBlock(block);
+                return block.GetFloat("_Pal3PlaneFogReceiver") == 1f;
+            }
+
+            var actors = scene.GetAllActorGameEntities().Values;
+            Assert.That(actors.SelectMany(a => a.GetComponentsInChildren<UnityEngine.MeshRenderer>()).Any(ReceivesFog), Is.True);
+            var room = (Engine.Core.Abstraction.IGameEntity)Field(scene, "_mesh");
+            var meshes = room.GetComponentsInChildren<UnityEngine.MeshRenderer>();
+            Assert.That(meshes, Is.Not.Empty);
+#if PAL3
+            Assert.That(meshes.Any(ReceivesFog), Is.False);
+            Scene.ScenePlaneFog.Clear();
+#elif PAL3A
+            Assert.That(meshes.All(ReceivesFog), Is.True);
+
+            // The starting room has no active object model. M01/2 has a
+            // visible elemental switch with a CVD model that can be rebuilt.
+            scene = ObjectMovementLoad("m01", "2");
+            Assert.That(UnityEngine.Shader.GetGlobalVector("_Pal3PlaneFog"), Is.EqualTo(UnityEngine.Vector4.zero));
+            var arrival = scene.CaptureFog();
+            Assert.That(arrival.Mode, Is.Zero);
+            Assert.That(arrival.Height, Is.Zero);
+            Assert.That(arrival.NativeFalloff, Is.EqualTo(2));
+            var item = scene.GetSceneObject(15);
+            var original = item.GetGameEntity();
+            var parts = original.GetComponentsInChildren<UnityEngine.MeshRenderer>();
+            Assert.That(parts, Is.Not.Empty);
+            Assert.That(parts.Any(ReceivesFog), Is.False);
+            scene.Execute(new SceneEnablePlaneFogCommand(50f, 10, 20, 30));
+            Assert.That(parts.All(ReceivesFog), Is.True);
+            scene.DeactivateSceneObject(item.ObjectInfo.Id);
+            Assert.That(item.IsActivated, Is.False);
+            scene.ActivateSceneObject(item.ObjectInfo.Id);
+            Assert.That(item.IsActivated, Is.True);
+            Assert.That(item.GetGameEntity(), Is.Not.SameAs(original));
+            var rebuilt = item.GetGameEntity().GetComponentsInChildren<UnityEngine.MeshRenderer>();
+            Assert.That(rebuilt, Is.Not.Empty);
+            Assert.That(rebuilt.All(ReceivesFog), Is.True);
+            scene.Execute(new SceneEnableFogCommand(10f, 100f, 1f, 10f, 20f, 30f, 255f));
+            Assert.That(UnityEngine.Shader.GetGlobalVector("_Pal3PlaneFog"), Is.EqualTo(UnityEngine.Vector4.zero));
+            Assert.That(UnityEngine.RenderSettings.fog, Is.True);
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+
+            // The ghost minigame reloads the room without archiving it.
+            scene = Get<Scene.SceneManager>().LoadScene("m01", "2", saveCurrentScene: false);
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+            Assert.That(UnityEngine.RenderSettings.fog, Is.False);
+
+            // A new game must not inherit the previous playthrough's enum.
+            yield return BootAndEnter();
+            Assert.That(Get<Scene.SceneManager>().GetCurrentScene().CaptureFog().NativeFalloff, Is.Zero);
+#endif
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OriginalDistanceFogClampsSnapshotsAndClearsPreviousFog()
+        {
+            yield return BootAndEnter();
+            var scene = Get<Scene.SceneManager>().GetCurrentScene();
+            // M16 script 6001 passes 1.1. The original ARC stores 1.0.
+            var m16 = new SceneEnableFogCommand(0f, 2500f, 1.1f, 255f, 255f, 255f, 1f);
+            scene.Execute(m16);
+            var legacy = scene.CaptureFog();
+            Assert.That(legacy.Intensity, Is.EqualTo(1f));
+            legacy.Intensity = 1.1f;
+            legacy.NativeFalloff = 2;
+            scene.RestoreFog(legacy);
+            Assert.That(legacy.Intensity, Is.EqualTo(1.1f), "Restore must not mutate the source slot.");
+            Assert.That(scene.CaptureFog().Intensity, Is.EqualTo(1f));
+            scene.Execute(m16);
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+
+            scene.Execute(new SceneEnablePlaneFogCommand(20f, 10, 20, 30));
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+            scene.Execute(new SceneEnableFogCommand(0f, 2500f, 0f, 10f, 20f, 30f, 1f));
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+            Assert.That(scene.CaptureFog().Mode, Is.Zero);
+            Assert.That(UnityEngine.Shader.GetGlobalVector("_Pal3PlaneFog"), Is.EqualTo(UnityEngine.Vector4.zero));
+            Assert.That(UnityEngine.Shader.GetGlobalFloat("_Pal3FogReduction"), Is.Zero);
+            Assert.That(UnityEngine.RenderSettings.fog, Is.False);
+
+            // Loading a different slot replaces the enum, including when
+            // the incoming slot has no active fog or predates this field.
+            scene.RestoreFog(new SavedSceneFog { NativeFalloff = 1 });
+            scene.Execute(m16);
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(1));
+            legacy.Intensity = -1f;
+            scene.RestoreFog(legacy);
+            Assert.That(scene.CaptureFog().Mode, Is.Zero);
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.EqualTo(2));
+            Assert.That(UnityEngine.RenderSettings.fog, Is.False);
+            scene.RestoreFog(new SavedSceneFog());
+            Assert.That(scene.CaptureFog().NativeFalloff, Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OriginalPlaneFogRestoresSavedPlaneAndScriptResetsIt()
+        {
+            yield return BootAndEnter();
+            var scene = Get<Scene.SceneManager>().GetCurrentScene();
+            var data = new byte[0x34];
+            data[0] = 2;
+            BitConverter.GetBytes(10f / 255f).CopyTo(data, 4);
+            BitConverter.GetBytes(30f / 255f).CopyTo(data, 12);
+            BitConverter.GetBytes(200f).CopyTo(data, 0x1C);
+            BitConverter.GetBytes(0.6f).CopyTo(data, 0x24);
+            BitConverter.GetBytes(0.8f).CopyTo(data, 0x2C);
+            BitConverter.GetBytes(-40f).CopyTo(data, 0x30);
+            scene.RestoreFog(OriginalSaveImporter.ReadFog(data));
+            var saved = JsonConvert.DeserializeObject<SavedSceneFog>(JsonConvert.SerializeObject(scene.CaptureFog()));
+            Assert.That(saved.PlaneNormal.Value, Is.EqualTo(new Core.Primitives.GameBoxVector3(0.6f, 0f, 0.8f)));
+            Assert.That(saved.End, Is.EqualTo(200f));
+
+            UnityEngine.Vector4 Plane() => UnityEngine.Shader.GetGlobalVector("_Pal3PlaneFog");
+            scene.RestoreFog(saved);
+            var color = UnityEngine.Shader.GetGlobalColor("_Pal3PlaneFogColor");
+            Assert.That(color.r, Is.EqualTo(30f / 255f).Within(0.0001f));
+            Assert.That(color.b, Is.EqualTo(10f / 255f).Within(0.0001f));
+            Assert.That(Plane() == new UnityEngine.Vector4(-0.06f, 0, 0.08f, -0.2f), Is.True);
+
+            // A positive end can still overflow the shader coefficients after scaling.
+            saved.End = 2e-38f;
+            scene.RestoreFog(saved);
+            Assert.That(Plane() == new UnityEngine.Vector4(0, 0.2f, 0, -0.4f), Is.True);
+            scene.Execute(new SceneEnablePlaneFogCommand(50f, 10, 20, 30));
+            Assert.That(Plane() == new UnityEngine.Vector4(0, 0.2f, 0, 0.5f), Is.True);
+            var scripted = scene.CaptureFog();
+            Assert.That(scripted.PlaneNormal, Is.Null);
+            Assert.That(scripted.End, Is.Zero);
+            scene.RestoreFog(scripted);
+            Assert.That(Plane() == new UnityEngine.Vector4(0, 0.2f, 0, 0.5f), Is.True);
+            scene.RestoreFog(new SavedSceneFog { Mode = 2, Height = 25f });
+            Assert.That(Plane() == new UnityEngine.Vector4(0, 0.2f, 0, 0.25f), Is.True);
+            scene.RestoreFog(new SavedSceneFog());
+            Assert.That(Plane(), Is.EqualTo(UnityEngine.Vector4.zero));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator OriginalBattleAndPatrolSurviveTwoSlotLoads()
         {
             yield return BootAndEnter();
@@ -626,6 +782,38 @@ namespace Pal3.Game.Tests
 #if PAL3A
             var protectedParty = OriginalSaveImporter.Read(original, resources, actors);
             Assert.That(protectedParty.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.ProtectionImportRevision));
+            Assert.That(protectedParty.NativePal3Favor, Is.Null);
+            Assert.That(protectedParty.NativeSwordAttackBonus, Is.Null);
+            // Each recovered field must independently allow reimport of the same ARC.
+            foreach (var (offset, value) in new[] { (players + 4, 86), (players + 8, 42), (locale + 0x1A4, 2) })
+            {
+                var isolated = (byte[])original.Clone();
+                BitConverter.GetBytes(value).CopyTo(isolated, offset);
+                var singleField = OriginalSaveImporter.Read(isolated, resources, actors);
+                Assert.That(singleField.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.PlayerAndFogImportRevision),
+                    $"ARC offset 0x{offset:X}");
+            }
+
+            // A default horizontal plane already renders correctly in an older slot.
+            var planeArc = (byte[])original.Clone();
+            Array.Clear(planeArc, locale + 0x190, 0x34);
+            planeArc[locale + 0x190] = 2;
+            int PlaneRevision() => OriginalSaveImporter.Read(planeArc, resources, actors).OriginalImportRevision;
+            Assert.That(PlaneRevision(), Is.EqualTo(protectedParty.OriginalImportRevision));
+            BitConverter.GetBytes(1f).CopyTo(planeArc, locale + 0x1B8);
+            BitConverter.GetBytes(100f).CopyTo(planeArc, locale + 0x1AC);
+            Assert.That(PlaneRevision(), Is.EqualTo(protectedParty.OriginalImportRevision));
+            BitConverter.GetBytes(200f).CopyTo(planeArc, locale + 0x1AC);
+            Assert.That(PlaneRevision(), Is.EqualTo(OriginalSaveImporter.PlayerAndFogImportRevision));
+            BitConverter.GetBytes(100f).CopyTo(planeArc, locale + 0x1AC);
+            BitConverter.GetBytes(0.6f).CopyTo(planeArc, locale + 0x1B4);
+            Assert.That(PlaneRevision(), Is.EqualTo(OriginalSaveImporter.PlayerAndFogImportRevision));
+
+            // Simulate a carry-over from PAL3 in an in-memory copy of the ARC.
+            BitConverter.GetBytes(2).CopyTo(original, locale + 0x1A4);
+            BitConverter.GetBytes(86).CopyTo(original, players + 4);
+            BitConverter.GetBytes(42).CopyTo(original, players + 8);
+            BitConverter.GetBytes(-7).CopyTo(original, players + 0x1C);
 #endif
             // Conversely the locale can be poisoned with no role flag.
             BitConverter.GetBytes((int)ActorCombatStateType.PoisonEarth).CopyTo(original, locale + 0x164);
@@ -647,8 +835,16 @@ namespace Pal3.Game.Tests
 #if PAL3A
             Assert.That(imported.Actors[(int)PlayerActorId.WangPengXu].Scale, Is.EqualTo(0.3f));
             Assert.That(imported.NativeTaskSeek, Is.EqualTo(7));
-#endif
+            Assert.That(imported.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.PlayerAndFogImportRevision));
+            var invalidHeader = imported.CopyForEdit();
+            invalidHeader.NativePal3Favor = new int[5];
+            Assert.That(Validate(invalidHeader), Is.False);
+            invalidHeader.NativePal3Favor = null;
+            invalidHeader.NativeSwordAttackBonus = 34;
+            Assert.That(Validate(invalidHeader), Is.False);
+#elif PAL3
             Assert.That(imported.OriginalImportRevision, Is.EqualTo(OriginalSaveImporter.IndependentStateImportRevision));
+#endif
             Assert.That(imported.ScriptMusic, Is.EqualTo(AudioConstants.StopMusicName));
             Assert.That(imported.ScriptMusicLoop, Is.EqualTo(3));
             Assert.That(imported.Battle.PlayerMemory[0].NativeItemPage, Is.EqualTo(2));
@@ -717,10 +913,13 @@ namespace Pal3.Game.Tests
 #if PAL3A
                 Assert.That(current.NativeSceneData, Is.EqualTo(imported.NativeSceneData));
                 Assert.That(current.NativeStarData, Is.EqualTo(imported.NativeStarData));
+                Assert.That(current.NativePal3Favor, Is.EqualTo(new[] { 42, 0, 0, 0, 0, -7 }));
+                Assert.That(current.NativeSwordAttackBonus, Is.EqualTo(86));
                 Assert.That(current.NativeProtectionTarget, Is.EqualTo(2));
                 Assert.That(current.NativeTaskSeek, Is.EqualTo(7));
                 Assert.That(current.WaterMagicActive, Is.EqualTo(imported.WaterMagicActive));
                 Assert.That(current.Fog.Mode, Is.EqualTo(1));
+                Assert.That(current.Fog.NativeFalloff, Is.EqualTo(2));
                 Assert.That(current.Fog.Blue, Is.EqualTo(63.75f));
                 Assert.That(current.Fog.Red, Is.EqualTo(127.5f));
                 Assert.That(current.Fog.End, Is.EqualTo(1200f));
@@ -960,6 +1159,9 @@ namespace Pal3.Game.Tests
                 Assert.That(checkpoint.Battle.BattleCount, Is.EqualTo(initialCount + 1));
 #if PAL3A
                 checkpoint.NativeProtectionTarget = 0;
+                checkpoint.NativePal3Favor = new[] { 14, 32, 20, 31, 8, 6 };
+                checkpoint.NativeSwordAttackBonus = 75;
+                checkpoint.Fog.NativeFalloff = 2;
 #endif
                 Assert.That(slots.Write(99, checkpoint, Validate), Is.True);
                 manager.Progress.Restore(null);
@@ -999,8 +1201,12 @@ namespace Pal3.Game.Tests
 #if PAL3A
                 oldJson.Remove("NativeSceneData");
                 oldJson.Remove("NativeStarData");
-                Assert.That(((GameSaveSnapshot)Call(saves, "CaptureSnapshot")).NativeProtectionTarget, Is.Zero);
+                var restoredSlot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                Assert.That(restoredSlot.NativeProtectionTarget, Is.Zero);
+                Assert.That(restoredSlot.Fog.NativeFalloff, Is.EqualTo(2));
                 oldJson.Remove("NativeProtectionTarget");
+                oldJson.Remove("NativePal3Favor");
+                oldJson.Remove("NativeSwordAttackBonus");
                 oldJson.Remove("NativeTaskSeek");
                 oldJson.Remove("SelectedTaskId");
                 oldJson.Remove("TaskOrder");
@@ -1014,7 +1220,11 @@ namespace Pal3.Game.Tests
                     Get<MainMenu>().HideMenu, out changed), Is.True);
                 yield return Wait(() => !saves.IsRestoring, "older v2 slot clears prior player's memory");
 #if PAL3A
-                Assert.That(((GameSaveSnapshot)Call(saves, "CaptureSnapshot")).NativeProtectionTarget, Is.Null);
+                var legacy = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                Assert.That(legacy.NativeProtectionTarget, Is.Null);
+                Assert.That(legacy.NativePal3Favor, Is.Null);
+                Assert.That(legacy.NativeSwordAttackBonus, Is.Null);
+                Assert.That(legacy.Fog.NativeFalloff, Is.Zero);
 #endif
                 Assert.That(manager.Progress.Capture().BattleCount, Is.Zero);
                 Assert.That(manager.MenuMemory.MagicCategories, Is.Empty);

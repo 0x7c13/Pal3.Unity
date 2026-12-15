@@ -1442,6 +1442,7 @@ namespace Pal3.Game.Tests
             ThreePhaseSave99();
             var candidate = ObjectMovementRead99();
             candidate.NativeThreePhaseCycle = 0;
+            candidate.Fog = new SavedSceneFog { Mode = 2, Height = 50f, NativeFalloff = 2 };
             Assert.That(((SaveSlotStore)Field(Get<SaveManager>(), "_slots")).Write(99, candidate,
                 snapshot => (bool)Call(Get<SaveManager>(), "ValidateSnapshot", snapshot)), Is.True);
             using var probe = new ThreePhaseLoadProbe();
@@ -1458,6 +1459,11 @@ namespace Pal3.Game.Tests
             yield return ObjectMovementRestore99();
             Assert.That(redirected, Is.True);
             Assert.That(beforeRedirectPhase, Is.EqualTo(1));
+            // The redirect skips presentation restore. Only the shared falloff
+            // follows the player to M13/4, not M13/1's plane.
+            var fog = Get<SceneManager>().GetCurrentScene().CaptureFog();
+            Assert.That(fog.NativeFalloff, Is.EqualTo(2));
+            Assert.That(fog.Mode, Is.Zero);
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m13", "4"), Is.True);
             Assert.That(ThreePhaseProcess.Cycle, Is.Zero);
             Assert.That(ThreePhaseSource(Get<SceneManager>().GetCurrentScene(), 12).NativePhase, Is.EqualTo(1));

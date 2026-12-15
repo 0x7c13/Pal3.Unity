@@ -111,6 +111,7 @@ namespace Pal3.Game.Tests
                 Assert.That((bool)Call(saves, "ValidateSnapshot", candidate), Is.True,
                     "A legal legacy process without WaterRecords may retain Unknown.");
                 candidate.NativeWater53Count = 3;
+                candidate.Fog.NativeFalloff = 2;
                 candidate.Compatibility = LegacySaveCompatibility.None;
                 Assert.That((bool)Call(saves, "ValidateSnapshot", candidate), Is.True);
                 // Inject only after validating the real q01 candidate. The missing
@@ -147,6 +148,9 @@ namespace Pal3.Game.Tests
                     (Action)(() => restored++), (Func<GameSaveSnapshot>)NoBackupAfterRollback, false);
                 yield return Wait(() => !saves.IsRestoring && Get<MainMenu>().IsInInitView && Get<MainMenu>().IsOpen,
                     "Real failed candidate with no previous/backup returns through the actual title service");
+                // Returning to the title resets story state even when no playable
+                // snapshot was available to replace the failed candidate.
+                Assert.That(states.NativeFogFalloff, Is.Zero);
                 Assert.That(title.Calls, Is.EqualTo(1), "Actual recovery sent GameSwitchToMainMenu after the controlled failure; pre-existing title visibility alone is insufficient.");
                 Assert.That(validated, Is.EqualTo(1));
                 Assert.That(restored, Is.Zero);

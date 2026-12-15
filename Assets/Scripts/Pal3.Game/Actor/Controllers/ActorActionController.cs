@@ -341,7 +341,7 @@ namespace Pal3.Game.Actor.Controllers
             _currentActionWaiter = waiter;
             _currentAction = actionName.ToLower();
             ApplyPendingActionTimeScale();
-            Scene.ScenePlaneFog.ApplyActor(GameEntity);
+            Scene.ScenePlaneFog.ApplyToModel(GameEntity);
             CurrentActionLoopCount = loopCount;
 
             if (_isDropShadowEnabled)
