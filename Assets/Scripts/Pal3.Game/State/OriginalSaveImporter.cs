@@ -24,6 +24,7 @@ namespace Pal3.Game.State
     using Core.Primitives;
     using Data;
     using Engine.Extensions;
+    using GameSystems.Favor;
     using GameSystems.Team;
     using Scene;
     using Scene.SceneObjects;
@@ -59,6 +60,7 @@ namespace Pal3.Game.State
         private const int ActorCount = 5;
         private const int RoleFightStateOffset = 0x2AC;
         private const int ActorPoseSize = 0x1C;
+        internal const int StarDataSize = 2 * 10; // active[10] followed by exp[10].
         private const int SceneInfoSize = 0x84;
         private const int GlobalSize = 0x18;
         private const int HeaderPlayTimeOffset = 0x48;
@@ -66,6 +68,7 @@ namespace Pal3.Game.State
         private const int HeaderSize = 0xDC;
         private const int HeaderOffsets = 0x98;
         private const int LocaleSize = 0x1D0;
+        private const int FavorOffset = 8;
         private const int ActorsOffset = 0x20;
         private const int PlayerRecordSize = 0x580;
         private const int InventoryOffset = 0x1BA5;
@@ -85,6 +88,7 @@ namespace Pal3.Game.State
         private const int HeaderSize = 0xE0;
         private const int HeaderOffsets = 0xA0;
         private const int LocaleSize = 0x1E4;
+        private const int FavorOffset = 0x20;
         private const int ActorsOffset = 0x38;
         private const int PlayerRecordSize = 0x5F4;
         private const int InventoryOffset = 0x1F91;
@@ -106,16 +110,16 @@ namespace Pal3.Game.State
         // Both ARC variants report the same version. At +0x370 the scene
         // block holds 10 or 12 seven-byte Earth Orb rows, then 58 opaque bytes.
         // The fixed block therefore ends at +0x3F0 or +0x3FE, before any mask.
-        internal const int ShortSceneDataSize = 0x80;
-        internal const int SceneDataSize = 0x54 + 0x3A;
-        private const int MinimumMiscSize = SceneDataOffset + ShortSceneDataSize;
-        private const int NativeMiscSize = SceneDataOffset + SceneDataSize;
+        private const int MinimumMiscSize = SceneDataOffset + NativeEarthOrbState.ShortSize;
+        private const int NativeMiscSize = SceneDataOffset + NativeEarthOrbState.FullSize;
 #endif
+
+        internal static bool HasArchiveSignature(ReadOnlySpan<byte> data) => data.StartsWith(Magic);
 
         internal static GameSaveSnapshot Read(byte[] bytes, GameResourceProvider resources,
             PlayerProgressManager progress)
         {
-            var save = ReadState(bytes, resources, progress, out var scenes, out var misc);
+            var save = ReadState(bytes, resources, progress, out var scenes);
             save.OriginalArchiveSha256 = OriginalSaveFolder.Hash(bytes);
             save.OriginalImportRevision = BaseImportRevision;
 #if PAL3A
@@ -126,7 +130,7 @@ namespace Pal3.Game.State
 #endif
             if (save.Progress.TryGetValue(save.Player, out var leader) && leader.NativeRolePoison.HasValue)
                 save.OriginalImportRevision = IndependentStateImportRevision;
-            ReadScenes(scenes.Span, resources, save, misc.Span);
+            ReadScenes(scenes.Span, resources, save);
             return save;
         }
 
@@ -135,7 +139,7 @@ namespace Pal3.Game.State
         internal static async Task<GameSaveSnapshot> ReadForEditorAsync(byte[] bytes, GameResourceProvider resources,
             PlayerProgressManager progress, Func<bool> active)
         {
-            var save = ReadState(bytes, resources, progress, out var scenes, out _);
+            var save = ReadState(bytes, resources, progress, out var scenes);
             var history = new SceneHistory();
             do
             {
@@ -150,10 +154,10 @@ namespace Pal3.Game.State
         }
 
         private static GameSaveSnapshot ReadState(byte[] bytes, GameResourceProvider resources,
-            PlayerProgressManager progress, out ReadOnlyMemory<byte> scenes, out ReadOnlyMemory<byte> fixedMisc)
+            PlayerProgressManager progress, out ReadOnlyMemory<byte> scenes)
         {
             ReadOnlySpan<byte> file = bytes;
-            if (file.Length < HeaderSize || !file[..4].SequenceEqual(Magic) || file[4] != 1)
+            if (file.Length < HeaderSize || !HasArchiveSignature(file) || file[4] != 1)
                 throw new InvalidDataException("Unsupported original save signature or version.");
 
             // The two releases share the signature. Their header and locale layouts identify the title.
@@ -229,7 +233,6 @@ namespace Pal3.Game.State
             ReadGlobals(file[globalsOffset..scenesOffset], save);
             save.Minimap = ReadMinimap(file, navigation, pastOffset, miscOffset, mapEnd, city, room, out var misc);
             scenes = bytes.AsMemory(scenesOffset, soundOffset - scenesOffset);
-            fixedMisc = bytes.AsMemory(miscOffset, misc.Length);
             ReadMisc(misc, save);
             ReadSavedAttributes(file[playersOffset..globalsOffset], progress, save);
 #if PAL3
@@ -567,11 +570,14 @@ namespace Pal3.Game.State
                     throw new InvalidDataException($"Invalid original inventory entry {item} ({count}).");
             }
 
+            for (int actor = 0; actor < FavorManager.SlotCount; actor++)
+                save.Favor.Add(actor, FavorManager.ToOffset(Int32(data, FavorOffset + actor * sizeof(int))));
+
             save.Money = Int32(inventory, 0);
             inventory = inventory[4..];
             save.Battle.DefeatedMonsters = ReadOriginalMonsterCatalogue(ref inventory);
             // The retail builds store ECBGem counters after the pet and two 10-byte star arrays.
-            const int gems = ActorPoseSize + 20;
+            const int gems = ActorPoseSize + StarDataSize;
 #if PAL3
             if (inventory.Length < gems)
                 throw new InvalidDataException("Truncated original pet/star forest record.");
@@ -583,8 +589,6 @@ namespace Pal3.Game.State
             {
                 StarForest = GameSystems.Special.StarForestState.FromOriginal(inventory[ActorPoseSize..]),
             };
-            for (int actor = 0; actor < 6; actor++)
-                save.Favor.Add(actor, unchecked(Int32(data, 8 + actor * 4) - 20));
 
             ReadOnlySpan<byte> sword = data.Slice(ActorsOffset, PlayerRecordSize);
             int skill = Int32(sword, 0x3FC);
@@ -596,14 +600,12 @@ namespace Pal3.Game.State
             // PAL3A Lineup reads/writes the first role's +0x3FC (0x480519,
             // 0x48057A). PAL3 uses this offset for the magic sword instead.
             save.NativeProtectionTarget = Int32(data, ActorsOffset + 0x3FC);
-            for (int actor = 0; actor < 6; actor++)
-                save.Favor.Add(actor, unchecked(Int32(data, 0x20 + actor * 4) - 20));
             const int petRecordSize = gems + 8;
             if (inventory.Length < petRecordSize)
                 throw new InvalidDataException("Truncated original save pet record.");
 
             save.Actors[(int)PlayerActorId.TaoZi] = ReadPetPose(inventory, map, layers, save.PetMode);
-            save.NativeStarData = inventory.Slice(ActorPoseSize, 20).ToArray();
+            save.NativeStarData = inventory.Slice(ActorPoseSize, StarDataSize).ToArray();
             ReadTreasureUses(inventory.Slice(gems, 8), save.Battle);
             var definitions = resources.GetGameResourceFile<Core.DataReader.Txt.TaskDefinitionFile>(
                 FileConstants.DataScriptFolderVirtualPath + "task.txt");
@@ -954,7 +956,7 @@ namespace Pal3.Game.State
             save.NativeThreePhaseCycle = nativeThreePhaseCycle;
             save.NativeWater53Count = Int32(data, NativeWater53CountOffset);
             // Preserve the original bytes without padding or consuming map data.
-            int sceneSize = data.Length == MinimumMiscSize ? ShortSceneDataSize : SceneDataSize;
+            int sceneSize = data.Length == MinimumMiscSize ? NativeEarthOrbState.ShortSize : NativeEarthOrbState.FullSize;
             save.NativeSceneData = data.Slice(SceneDataOffset, sceneSize).ToArray();
             save.Titles = ReadOriginalTitleProgress(data);
             save.CombatFlags = (data[0x2D] != 0 ? 1 : 0) | (data[0x2C] != 0 ? 2 : 0);
@@ -1037,8 +1039,7 @@ namespace Pal3.Game.State
             }
         }
 
-        private static void ReadScenes(ReadOnlySpan<byte> data, GameResourceProvider resources, GameSaveSnapshot save,
-            ReadOnlySpan<byte> misc)
+        internal static void ReadScenes(ReadOnlySpan<byte> data, GameResourceProvider resources, GameSaveSnapshot save)
         {
             ReadSceneBatch(data, resources, save, new SceneHistory(), null);
         }
@@ -1207,7 +1208,7 @@ namespace Pal3.Game.State
             // Preserve that difference without inventing a visit to M16/4.
             if (save.NativeDivineTreeFlowersOpen is { } open)
             {
-                objects.TryGetValue(("m16", "4", 22), out var master);
+                objects.TryGetValue(SceneStateManager.DivineTreeMaster, out var master);
                 if (open == (master?.State.SwitchState != 1))
                     save.NativeDivineTreeFlowersOpen = null;
                 else if (save.OriginalArchiveSha256 != null)
@@ -1256,23 +1257,7 @@ namespace Pal3.Game.State
             var state = new SceneObjectStateOverride();
 #if PAL3A
             if ((int)info.Type == 53)
-            {
-                NativeSceneObjectRecord child = ReadNativeWaterRecord(data, resources);
-                if (!child.IsValid())
-                    throw new InvalidDataException("Invalid original native water record.");
-                state.NativeWaterRecord = child;
-                state.ScriptMovementRecordEligible = true;
-                state.LayerIndex = child.Info.LayerIndex;
-                state.ScriptMoved = child.Info.ScriptMoved;
-                state.ScriptActivated = child.Info.ScriptActivated;
-                state.SwitchState = child.Info.SwitchState;
-                state.TimesCount = child.Info.Times;
-                state.IsActivated = child.Info.InitActive != 0;
-                state.GameBoxPosition = child.Info.GameBoxPosition;
-                state.GameBoxXRotation = child.Info.GameBoxXRotation;
-                state.GameBoxYRotation = child.Info.GameBoxYRotation;
-                state.GameBoxZRotation = child.Info.GameBoxZRotation;
-            }
+                return ReadNativeWaterRecord(data, resources).ToWaterOverride();
             if (info.Type is SceneObjectType.RareChest or SceneObjectType.Chest)
             {
                 var child = new NativeChestObjectRecord
@@ -1290,18 +1275,8 @@ namespace Pal3.Game.State
                 if (!child.IsValid())
                     throw new InvalidDataException("Invalid original native chest record.");
                 state.NativeChestRecord = child;
-                state.ScriptMovementRecordEligible = true;
                 state.ChestState = child.SubState;
-                state.LayerIndex = child.Info.LayerIndex;
-                state.ScriptMoved = child.Info.ScriptMoved;
-                state.ScriptActivated = child.Info.ScriptActivated;
-                state.SwitchState = child.Info.SwitchState;
-                state.TimesCount = child.Info.Times;
-                state.IsActivated = child.Info.InitActive != 0;
-                state.GameBoxPosition = child.Info.GameBoxPosition;
-                state.GameBoxXRotation = child.Info.GameBoxXRotation;
-                state.GameBoxYRotation = child.Info.GameBoxYRotation;
-                state.GameBoxZRotation = child.Info.GameBoxZRotation;
+                state.ApplyNativeInfo(child.Info);
             }
 #endif
             // A script may reapply the authored active state. PAL3 still
@@ -1418,18 +1393,9 @@ namespace Pal3.Game.State
                 if (mechanismState == 1 || !active)
                     state.RareChestCompleted = mechanismState == 1;
             }
-#elif PAL3A
-            if (info.Type is SceneObjectType.Chest or SceneObjectType.RareChest && mechanismState != 0)
-                state.ChestState = mechanismState;
-#endif
+
             switch (info.Type)
             {
-#if PAL3A
-                case SceneObjectType.RareChest when mechanismState == 1 && state.NativeChestRecord == null:
-                case SceneObjectType.Chest when mechanismState == 2 && state.NativeChestRecord == null:
-                    state.IsActivated = false;
-                    break;
-#elif PAL3
                 case SceneObjectType.Chest when mechanismState == 2:
                     // OnLoad holds the last frame and clears the footprint.
                     // Keep Info.active independent, even for a reactivated box.
@@ -1478,8 +1444,8 @@ namespace Pal3.Game.State
                         }
                     }
                     break;
-#endif
             }
+#endif
             return state == new SceneObjectStateOverride() ? null : state;
         }
 

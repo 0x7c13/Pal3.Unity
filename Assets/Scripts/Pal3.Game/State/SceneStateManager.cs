@@ -208,6 +208,23 @@ namespace Pal3.Game.State
             get; set;
         }
 
+        // Chest and water records contain a complete Info, including zero values
+        // that a sparse scene override would usually inherit from the SCN.
+        internal void ApplyNativeInfo(ScnObjectInfo info)
+        {
+            ScriptMovementRecordEligible = true;
+            IsActivated = info.InitActive != 0;
+            GameBoxPosition = info.GameBoxPosition;
+            GameBoxXRotation = info.GameBoxXRotation;
+            GameBoxYRotation = info.GameBoxYRotation;
+            GameBoxZRotation = info.GameBoxZRotation;
+            ScriptActivated = info.ScriptActivated;
+            ScriptMoved = info.ScriptMoved;
+            LayerIndex = info.LayerIndex;
+            SwitchState = info.SwitchState;
+            TimesCount = info.Times;
+        }
+
         public int? ThreePhaseSwitchPreviousState
         {
             get; set;
@@ -485,13 +502,15 @@ namespace Pal3.Game.State
         }
 
 #if PAL3
+        internal static readonly (string City, string Room, int Id) DivineTreeMaster = ("m16", "4", 22);
+
         internal bool? NativeDivineTreeFlowersOpen
         {
             get; set;
         }
 
         internal bool DivineTreeFlowersOpen => NativeDivineTreeFlowersOpen ??
-            (!TryGetSceneObjectStateOverride("m16", "4", 22, out var master) || master.SwitchState != 1);
+            (!_sceneObjectStateOverrides.TryGetValue(DivineTreeMaster, out var master) || master.SwitchState != 1);
 
         internal void RemoveSceneObjectStateOverride(ScnSceneInfo scene, int objectId)
         {
@@ -860,17 +879,7 @@ namespace Pal3.Game.State
             var saved = _sceneObjectStateOverrides[key];
             saved.NativeChestRecord = record.Copy();
             saved.ChestState = record.SubState;
-            saved.ScriptMovementRecordEligible = true;
-            saved.IsActivated = record.Info.InitActive != 0;
-            saved.GameBoxPosition = record.Info.GameBoxPosition;
-            saved.GameBoxXRotation = record.Info.GameBoxXRotation;
-            saved.GameBoxYRotation = record.Info.GameBoxYRotation;
-            saved.GameBoxZRotation = record.Info.GameBoxZRotation;
-            saved.ScriptActivated = record.Info.ScriptActivated;
-            saved.ScriptMoved = record.Info.ScriptMoved;
-            saved.LayerIndex = record.Info.LayerIndex;
-            saved.SwitchState = record.Info.SwitchState;
-            saved.TimesCount = record.Info.Times;
+            saved.ApplyNativeInfo(record.Info);
             saved.ScriptMovementSpecialState = null;
         }
 
@@ -939,7 +948,7 @@ namespace Pal3.Game.State
             InitKeyIfNotExists(key);
             _sceneObjectStateOverrides[key].SwitchState = command.SwitchState;
 #if PAL3
-            if (key == ("m16", "4", 22))
+            if (key == DivineTreeMaster)
                 NativeDivineTreeFlowersOpen = null;
 #elif PAL3A
             UpdateNativeWaterInfo(_sceneObjectStateOverrides[key]);

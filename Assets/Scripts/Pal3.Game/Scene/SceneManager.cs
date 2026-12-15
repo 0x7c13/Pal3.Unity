@@ -240,7 +240,8 @@ namespace Pal3.Game.Scene
             {
 #if PAL3
                 // Creating the master switch synchronizes the native flower flag.
-                if (scnFile.SceneInfo.Is("m16", "4"))
+                var master = SceneStateManager.DivineTreeMaster;
+                if (scnFile.SceneInfo.Is(master.City, master.Room))
                     _sceneStateManager.NativeDivineTreeFlowersOpen = null;
 
                 // M15/C entry 1502 repositions both bridges from the D1 switch.

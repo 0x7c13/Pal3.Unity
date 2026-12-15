@@ -10,6 +10,7 @@ namespace Pal3.Game.Dev
     using System.Linq;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
+    using GameSystems.Favor;
     using GameSystems.Team;
     using State;
     using ActorProgress = GameSystems.Team.PlayerProgressManager.ActorProgress;
@@ -122,18 +123,17 @@ namespace Pal3.Game.Dev
                 new[] { "离队" }.Concat(FormationLabels).ToArray(), v => _editDraft.SetPosition(id, v - 1));
             int flags = Editing.Battle?.AiProfiles.GetValueOrDefault(id) ?? 0;
             EditorSection("自动战斗策略", (flags & 32) == 0 ? "手动" : (flags & 1) == 0 ? "需调整" : "自动", EditorStrategy, true);
-            for (int i = 0; i <= 5; i++)
+            for (int i = 0; i < FavorManager.SlotCount; i++)
             {
                 int actor = i;
 #if PAL3
                 string name = i == 5 ? "花楹" : _progress.GetName(i);
-                int initial = 0;
 #elif PAL3A
                 string name = i == 5 ? "旧版槽 5" : _progress.GetName(i);
-                int initial = i is 1 or 2 ? 0 : -20;
 #endif
-                EditorNumber(name + "好感", unchecked(Editing.Favor.GetValueOrDefault(actor, initial) + 20), 999,
-                    value => Editing.Favor[actor] = value - 20, -999, "显示值包含游戏的 20 点基础好感。",
+                int offset = Editing.Favor.GetValueOrDefault(actor, FavorManager.InitialOffset(actor));
+                EditorNumber(name + "好感", FavorManager.FromOffset(offset), 999,
+                    value => Editing.Favor[actor] = FavorManager.ToOffset(value), -999, "显示值包含游戏的 20 点基础好感。",
                     target: name + "好感", warning: v => v < 0 ? NegativeFavorWarning : null);
             }
         }

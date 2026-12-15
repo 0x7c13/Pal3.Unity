@@ -119,8 +119,13 @@ namespace Pal3.Game.Tests
                 .GetMethod("ReadObject", BindingFlags.Static | BindingFlags.NonPublic)
                 .CreateDelegate(typeof(ReadOriginalObject));
             SceneObjectStateOverride imported = read(bytes, info, default, null, -1);
-            Assert.That(imported?.LiftingPlatformNonBlocking, Is.Null,
+            // The filled range includes bScriptActivated, a mapped DWORD.
+            // Its high bits must survive without turning into a passability latch.
+            Assert.That(imported.ScriptActivated, Is.EqualTo(uint.MaxValue));
+            Assert.That(imported.LiftingPlatformNonBlocking, Is.Null,
                 "Unknown archived mechanism bytes are not a proven native cango field.");
+            Array.Clear(bytes, 0x194, sizeof(uint));
+            imported = read(bytes, info, default, null, -1);
             if (mechanismState == 0)
                 Assert.That(imported, Is.Null, "An unchanged original object needs no override record.");
             else

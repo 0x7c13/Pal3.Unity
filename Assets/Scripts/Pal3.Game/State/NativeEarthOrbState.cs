@@ -15,6 +15,8 @@ namespace Pal3.Game.State
     {
         private const int RowSize = 7;
         private const int TailSize = 58;
+        internal const int ShortSize = 10 * RowSize + TailSize;
+        internal const int FullSize = 12 * RowSize + TailSize;
         private byte[] _data;
 
         private int TableSize => _data == null ? 0 : _data.Length - TailSize;
@@ -84,12 +86,12 @@ namespace Pal3.Game.State
                 offset = free >= 0 ? free : TableSize;
             if (offset >= TableSize)
             {
-                if (_data?.Length == OriginalSaveImporter.SceneDataSize)
+                if (_data?.Length == FullSize)
                     return;
 
                 // The extra rows belong before the 58-byte suffix. Reading or
                 // consuming an old save alone must never change its length.
-                var expanded = new byte[OriginalSaveImporter.SceneDataSize];
+                var expanded = new byte[FullSize];
                 if (_data != null)
                 {
                     Array.Copy(_data, expanded, TableSize);

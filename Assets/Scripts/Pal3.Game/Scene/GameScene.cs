@@ -1599,22 +1599,15 @@ namespace Pal3.Game.Scene
             if (_sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName,
                     sceneObject.ObjectInfo.Id, out SceneObjectStateOverride saved) && saved.ScriptMovementRecordEligible == true)
                 return true;
-            if (sceneObject.ObjectInfo.ScriptMoved != 0)
-                return true;
 #if PAL3
-            if (sceneObject.ObjectInfo.ScriptActivated != 0 || saved?.IsActivated.HasValue == true)
-                return true;
-            return (int)sceneObject.ObjectInfo.Type switch
-            {
-                0 => ScnFile.SceneInfo.Is("m22", "4"),
-                1 or 2 or 3 or 13 or 14 or 15 or 18 or 21 or 25 or 27 or 42 or 43 => false,
-                17 => sceneObject.ObjectInfo.Parameters[1] == 1,
-                _ => true,
-            };
+            // Old remake slots could retain the visibility override without the
+            // native script flag. Otherwise follow the same rule as SaveScene.
+            return saved?.IsActivated.HasValue == true ||
+                NativeArchiveQueryEligibility.IsEligible(sceneObject.ObjectInfo, ScnFile.SceneInfo);
 #elif PAL3A
             // Every valid A90 sets ScriptMoved before this query. Do not copy
             // PAL3's ActiveChanged shortcut into the different A IfNeedSave.
-            return false;
+            return sceneObject.ObjectInfo.ScriptMoved != 0;
 #endif
         }
 

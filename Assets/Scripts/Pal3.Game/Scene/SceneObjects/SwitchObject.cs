@@ -244,18 +244,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (!ReferenceEquals(owner, GetGameEntity()))
                     yield break;
 
-                // Special handling for master flower switch located in
-                // the scene m16 4
+                // CommitSwitch already saved the master state before the animation.
                 if (IsDivineTreeMasterFlower())
-                {
-                    // Save master flower switch state
-                    Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand(SceneInfo.CityName,
-                            SceneInfo.SceneName,
-                            ObjectInfo.Id,
-                            ObjectInfo.SwitchState));
-
                     ctx.CurrentScene.RefreshDivineTreeFlowers();
-                }
             }
             finally
             {
@@ -300,9 +291,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private bool IsDivineTreeMasterFlower()
         {
-            return ObjectInfo.Parameters[2] == 1 &&
-                   ObjectInfo.Id == 22 &&
-                   SceneInfo.Is("m16", "4");
+            var master = State.SceneStateManager.DivineTreeMaster;
+            return ObjectInfo.Parameters[2] == 1 && ObjectInfo.Id == master.Id && SceneInfo.Is(master.City, master.Room);
         }
 
         public override void Deactivate()

@@ -720,12 +720,18 @@ namespace Pal3.Game.State
 
         private GameSaveSnapshot ReadImportSnapshot(byte[] data)
         {
-            if (data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0)
+            if (OriginalSaveImporter.HasArchiveSignature(data))
                 return OriginalSaveImporter.Read(data, _resources, _playerProgress);
             GameSaveSnapshot snapshot = SaveSlotStore.ReadImportedSnapshot(data, ValidateSnapshot);
             if (snapshot == null)
                 throw new InvalidDataException("存档损坏、作品不匹配或版本不兼容。");
-            // An imported ARC's provenance does not identify a later remake save's progress.
+            return DetachOriginalArchive(snapshot);
+        }
+
+        private GameSaveSnapshot DetachOriginalArchive(GameSaveSnapshot snapshot)
+        {
+            // An edited or shared copy must not be mistaken for its source ARC.
+            // Resolve old task row indices while the import revision is still available.
 #if PAL3A
             snapshot = _taskManager.ResolveOriginalTasks(snapshot);
 #endif
@@ -988,9 +994,9 @@ namespace Pal3.Game.State
                 (save.Minimap != null && !save.Minimap.IsValid()) ||
                 !SaveScreenshot.IsValid(save.Screenshot) ||
 #if PAL3A
-                (save.NativeSceneData != null && save.NativeSceneData.Length != OriginalSaveImporter.SceneDataSize &&
-                    save.NativeSceneData.Length != OriginalSaveImporter.ShortSceneDataSize) ||
-                (save.NativeStarData != null && save.NativeStarData.Length != 20) ||
+                (save.NativeSceneData != null && save.NativeSceneData.Length != NativeEarthOrbState.FullSize &&
+                    save.NativeSceneData.Length != NativeEarthOrbState.ShortSize) ||
+                (save.NativeStarData != null && save.NativeStarData.Length != OriginalSaveImporter.StarDataSize) ||
                 (save.Fog != null && !save.Fog.IsValid()) ||
                 (save.GhostHunt != null && !save.GhostHunt.IsValid()) ||
                 (save.Titles != null && !save.Titles.IsValid()) ||

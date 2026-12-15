@@ -19,7 +19,8 @@ namespace Pal3.Game.GameSystems.Favor
         ICommandExecutor<FavorAddCommand>,
         ICommandExecutor<ResetGameStateCommand>
     {
-        private const int BASE_FAVOR_AMOUNT = 20;
+        internal const int SlotCount = 6;
+        private const int BaseFavor = 20;
 
         private readonly Dictionary<int, int> _actorFavor = new();
 
@@ -34,24 +35,26 @@ namespace Pal3.Game.GameSystems.Favor
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
+        // ARC and script values are absolute. Remake slots store signed
+        // offsets, including values that wrap at the native integer limits.
+        internal static int ToOffset(int value) => unchecked(value - BaseFavor);
+
+        internal static int FromOffset(int offset) => unchecked(offset + BaseFavor);
+
+        internal static int InitialOffset(int actor)
+        {
+#if PAL3
+            return 0;
+#elif PAL3A
+            // Native extrema queries also inspect the legacy slots 3, 4 and 5.
+            return (PlayerActorId)actor is PlayerActorId.WenHui or PlayerActorId.WangPengXu ? 0 : -BaseFavor;
+#endif
+        }
+
         private void Init()
         {
-            // Keep native legacy slots too: PAL3A extrema query 1, 3, 4, and 5.
-#if PAL3
-            _actorFavor[(int)PlayerActorId.JingTian] = 0;
-            _actorFavor[(int)PlayerActorId.XueJian] = 0;
-            _actorFavor[(int)PlayerActorId.LongKui] = 0;
-            _actorFavor[(int)PlayerActorId.ZiXuan] = 0;
-            _actorFavor[(int)PlayerActorId.ChangQing] = 0;
-            _actorFavor[(int)PlayerActorId.HuaYing] = 0;
-#elif PAL3A
-            _actorFavor[(int)PlayerActorId.NanGongHuang] = -BASE_FAVOR_AMOUNT;
-            _actorFavor[(int)PlayerActorId.WenHui] = 0;
-            _actorFavor[(int)PlayerActorId.WangPengXu] = 0;
-            _actorFavor[3] = -BASE_FAVOR_AMOUNT;
-            _actorFavor[4] = -BASE_FAVOR_AMOUNT;
-            _actorFavor[5] = -BASE_FAVOR_AMOUNT;
-#endif
+            for (int actor = 0; actor < SlotCount; actor++)
+                _actorFavor[actor] = InitialOffset(actor);
         }
 
         public Dictionary<int, int> GetAllActorFavorInfo()
@@ -68,9 +71,7 @@ namespace Pal3.Game.GameSystems.Favor
 
         public int GetFavorByActor(int actorId)
         {
-            return _actorFavor.TryGetValue(actorId, out var favor) ?
-                unchecked(favor + BASE_FAVOR_AMOUNT) :
-                BASE_FAVOR_AMOUNT;
+            return _actorFavor.TryGetValue(actorId, out var favor) ? FromOffset(favor) : BaseFavor;
         }
 
         internal void ApplyBattleFavor(int actorId, int start, int finish)
@@ -82,7 +83,7 @@ namespace Pal3.Game.GameSystems.Favor
             // Apply the battle delta to the actual value before converting it back.
             long adjusted = (long)GetFavorByActor(actorId) + finish - start;
             int value = (int)Math.Clamp(adjusted, int.MinValue, int.MaxValue);
-            _actorFavor[actorId] = unchecked(value - BASE_FAVOR_AMOUNT);
+            _actorFavor[actorId] = ToOffset(value);
         }
 
         public void Execute(FavorAddCommand command)

@@ -37,7 +37,7 @@ namespace Pal3.Game.State
                 try
                 {
                     byte[] data = archive.Data;
-                    bool original = data is { Length: >= 4 } && data[0] == 'P' && data[1] == 'A' && data[2] == 'L' && data[3] == 0;
+                    bool original = OriginalSaveImporter.HasArchiveSignature(data);
                     GameSaveSnapshot snapshot = null;
                     if (!original)
                     {
@@ -62,11 +62,7 @@ namespace Pal3.Game.State
                                 return cancelled;
                             throw new System.IO.InvalidDataException("存档状态与当前游戏不兼容。");
                         }
-#if PAL3A
-                        snapshot = _taskManager.ResolveOriginalTasks(snapshot);
-#endif
-                        snapshot.OriginalArchiveSha256 = null;
-                        snapshot.OriginalImportRevision = 0;
+                        snapshot = DetachOriginalArchive(snapshot);
                     }
 #if PAL3A
                     if (IsOriginalCompletionArchive(archive.Name))

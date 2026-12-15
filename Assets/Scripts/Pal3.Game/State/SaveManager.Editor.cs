@@ -91,7 +91,7 @@ namespace Pal3.Game.State
             if (!active())
                 throw new OperationCanceledException();
             GameSaveSnapshot save;
-            if (bytes is { Length: >= 4 } && bytes[0] == 'P' && bytes[1] == 'A' && bytes[2] == 'L' && bytes[3] == 0)
+            if (OriginalSaveImporter.HasArchiveSignature(bytes))
             {
                 save = await OriginalSaveImporter.ReadForEditorAsync(bytes, _resources, _playerProgress, active);
                 save = await ValidateEditorSaveAsync(save, active);
@@ -112,12 +112,8 @@ namespace Pal3.Game.State
 #if PAL3A
             if (save.CompletionSave)
                 throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
-            save = _taskManager.ResolveOriginalTasks(save);
 #endif
-            // An edited copy must never satisfy duplicate detection for its original ARC.
-            save.OriginalArchiveSha256 = null;
-            save.OriginalImportRevision = 0;
-            return save;
+            return DetachOriginalArchive(save);
         }
 
         internal async Task<bool> WriteEditorCopyAsync(int slot, GameSaveSnapshot save, Func<bool> active)
