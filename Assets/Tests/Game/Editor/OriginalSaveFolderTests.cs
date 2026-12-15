@@ -264,6 +264,46 @@ namespace Pal3.Game.Tests
             Assert.That(File.ReadAllBytes(store.GetSlotPath(98)), Is.EqualTo(before));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FolderImportRecognizesCompletionBackupBehindOrdinarySlot98(bool original)
+        {
+            var store = new SaveSlotStore(_root) { CompletionSnapshotValidator = save => save.CompletionSave && Valid(save) };
+            int slot = SaveManager.CompletionSaveSlotIndex;
+            var snapshot = Save(73);
+            snapshot.CompletionSave = true;
+            var completion = new OriginalCompletionRecord { Inheritance = NewGameInheritance.FromSnapshot(snapshot) };
+            if (original)
+            {
+                var first = store.ImportOriginalBatch(Array.Empty<GameSaveSnapshot>(), Valid, new[] { completion });
+                Assert.That(first.ImportedCompletion, Is.True);
+            }
+            else
+            {
+                Assert.That(store.Write(slot, snapshot, Valid), Is.True);
+            }
+
+            // An older build could use slot 98 for ordinary saves. Inheritance
+            // still reads its completion backup, so a folder import must too.
+            Assert.That(store.Write(slot, Save(10), Valid), Is.True);
+            string path = store.GetSlotPath(slot);
+            byte[] primary = File.ReadAllBytes(path);
+            byte[] backup = File.ReadAllBytes(path + ".bak");
+
+            var result = store.ImportOriginalBatch(new[] { Save(21) }, Valid, new[] { completion });
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Duplicates, Is.EqualTo(1));
+            Assert.That(result.Imported, Is.EqualTo(1));
+            Assert.That(store.Read(1, Valid).Snapshot.Money, Is.EqualTo(21));
+
+            var different = new OriginalCompletionRecord { Inheritance = new NewGameInheritance { Money = 74 } };
+            var conflict = store.ImportOriginalBatch(new[] { Save(22) }, Valid, new[] { different });
+            Assert.That(conflict.Error, Does.Contain("98"));
+            Assert.That(conflict.Imported, Is.Zero);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(primary));
+            Assert.That(File.ReadAllBytes(path + ".bak"), Is.EqualTo(backup));
+        }
+
         [Test]
         public void FolderCompletionUsesOnlySlot98AndNeverReplacesADifferentExistingRecord()
         {

@@ -534,8 +534,10 @@ namespace Pal3.Game.State
             var pending = plan.Pending;
 #if PAL3A
             OriginalCompletionRecord pendingCompletion = null;
+            // Match the inheritance screen. A valid ordinary save in legacy
+            // slot 98 must not hide a completion backup during duplicate checks.
             var completionPreview = completions is { Count: > 0 }
-                ? ReadCompletionPreview(save => CompletionSnapshotValidator?.Invoke(save) == true || validate(save))
+                ? ReadCompletionPreview(CompletionSnapshotValidator ?? (save => save.CompletionSave && validate(save)))
                 : default;
             OriginalCompletionRecord existingCompletion = completionPreview.Original;
             if (existingCompletion == null && completionPreview.Snapshot?.CompletionSave == true)
