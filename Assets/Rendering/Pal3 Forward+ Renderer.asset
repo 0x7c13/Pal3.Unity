@@ -102,20 +102,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: Pal3.Game::Pal3.Game.Rendering.Toon.ToonAmbientOcclusionFeature
   m_Active: 1
   m_Settings:
-    AOMethod: 0
+    AOMethod: 1
     Downsample: 1
     AfterOpaque: 0
     Source: 1
     NormalSamples: 2
-    Intensity: 1.95
+    Intensity: 1.65
     DirectLightingStrength: 0
-    Radius: 0.82
+    Radius: 1.18
     Samples: 1
     BlurQuality: 0
     Falloff: 105
     SampleCount: -1
     Mode: 1
-    GTAOMinimumRadiusInPixels: 40
+    GTAOMinimumRadiusInPixels: 36
     UseComputeShader: 0
     GTAOTemporalFilterEnabled: 0
     GTAOGhostingMitigation: 0.5

@@ -573,6 +573,8 @@ namespace Pal3.Game.Tests
                 Assert.That(ao.mode, Is.EqualTo(ScreenSpaceAmbientOcclusionMode.GTAO));
                 Assert.That(ao.useComputeShader, Is.False);
                 Assert.That(ao.temporalFilter, Is.False);
+                Assert.That(ao.method, Is.EqualTo(ScreenSpaceAmbientOcclusionNoiseMethod.InterleavedGradient),
+                    "Without temporal filtering, the GTAO sample pattern must stay fixed between frames.");
                 yield return Activate(ButtonFor("游戏"), "mouse");
                 settings.IsAutomaticCombatEnabled = true;
                 settings.IsTurnBasedCombatEnabled = true;

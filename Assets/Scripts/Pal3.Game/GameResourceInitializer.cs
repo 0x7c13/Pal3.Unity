@@ -34,6 +34,7 @@ namespace Pal3.Game
     using Settings;
     using SimpleFileBrowser;
     using TMPro;
+    using UI;
     using UnityEngine;
     using UnityEngine.Assemblies;
     using Transform = UnityEngine.Transform;
@@ -61,8 +62,12 @@ namespace Pal3.Game
         private IEnumerator Start()
         {
             _resourceImportCancellation = new CancellationTokenSource();
-            loadingText.text = "正在加载游戏数据...";
-            yield return null; // Wait for next frame to make sure the text is updated
+            yield return StartupNotice.Show(loadingText, _resourceImportCancellation.Token);
+            if (!InitializationRetired)
+            {
+                loadingText.text = "正在加载游戏数据...";
+                yield return null;
+            }
 
             if (!InitializationRetired)
             {
