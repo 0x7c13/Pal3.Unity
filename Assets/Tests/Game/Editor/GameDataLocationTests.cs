@@ -511,6 +511,43 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(1f)]
+        [TestCase(1.2f)]
+        [TestCase(1.5f)]
+        [TestCase(2f)]
+        public void GlobalSpeedSurvivesReloadAndResetsToNormal(float speed)
+        {
+            var store = new FaultInjectedKeyValueStore();
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            Assert.That(settings.GameSpeed, Is.EqualTo(1f));
+            Assert.That(settings.TrySaveGlobalSettings(true, speed, out _), Is.True);
+            using var reloaded = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            reloaded.InitOrLoadSettings();
+            Assert.That(reloaded.GameSpeed, Is.EqualTo(speed));
+            reloaded.ResetSettings();
+            Assert.That(reloaded.GameSpeed, Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void InvalidSpeedFallsBackToNormalAndCommitFailureRollsBackBothSettings()
+        {
+            var store = new FaultInjectedKeyValueStore();
+            store.Set(nameof(GameSettings.GameSpeed), 0f);
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            Assert.That(settings.GameSpeed, Is.EqualTo(1f));
+            Assert.That(settings.TrySaveGlobalSettings(false, 3f, out _), Is.False);
+            Assert.That(settings.TrySaveGlobalSettings(true, 1.2f, out _), Is.True);
+            store.FailCommit = () => new IOException("Commit failed");
+            Assert.That(settings.TrySaveGlobalSettings(false, 2f, out _), Is.False);
+            Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
+            Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
+            Assert.That(store.TryGet(nameof(GameSettings.GameSpeed), out float saved), Is.True);
+            Assert.That(saved, Is.EqualTo(1.2f));
+            Assert.That(store.TryGet(SettingsBase.TurnBasedCombatPreference, out bool _), Is.False);
+        }
+
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, true)]
@@ -533,8 +570,8 @@ namespace Pal3.Game.Tests
             else
                 store.FailSetKey = name => name == key ? new PlayerPrefsException("Set failed") : null;
 
-            Assert.That(settings.TrySaveTurnBasedCombat(original, out _), Is.True);
-            Assert.That(settings.TrySaveTurnBasedCombat(!original, out Exception error), Is.False);
+            Assert.That(settings.TrySaveGlobalSettings(original, 1f, out _), Is.True);
+            Assert.That(settings.TrySaveGlobalSettings(!original, 1f, out Exception error), Is.False);
             Assert.That(error, Is.Not.Null);
             Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(original));
             Assert.That(notifications, Is.Empty);
@@ -549,7 +586,7 @@ namespace Pal3.Game.Tests
             afterFailure.InitOrLoadSettings();
             Assert.That(afterFailure.IsTurnBasedCombatEnabled, Is.EqualTo(original));
 
-            Assert.That(settings.TrySaveTurnBasedCombat(!original, out Exception retryError), Is.True);
+            Assert.That(settings.TrySaveGlobalSettings(!original, 1f, out Exception retryError), Is.True);
             Assert.That(retryError, Is.Null);
             Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!original));
             Assert.That(notifications, Is.EqualTo(new[] { nameof(GameSettings.IsTurnBasedCombatEnabled) }));

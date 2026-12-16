@@ -199,6 +199,28 @@ namespace Pal3.Game.Scene.SceneObjects
             GraphicsEffectType = GetEffectType(objectInfo);
         }
 
+        internal Quaternion ObjectInfoRotation
+        {
+            get
+            {
+#if PAL3
+                const float roll = 0f;
+#elif PAL3A
+                float roll = _objectInfo.GameBoxZRotation;
+                // The two fixed Q04 crossings slope along local X. Reflecting X
+                // reverses the deck roll. The separately scripted floating bridge
+                // in WN shares the mesh but has a different placement and motion.
+                if (roll != 0f && _objectInfo.Type == SceneObjectType.General &&
+                    string.Equals(SceneInfo.CityName, "q04", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase) &&
+                    ((_objectInfo.Id == 7 && string.Equals(SceneInfo.SceneName, "wb", StringComparison.OrdinalIgnoreCase)) ||
+                     (_objectInfo.Id == 25 && string.Equals(SceneInfo.SceneName, "wn", StringComparison.OrdinalIgnoreCase))))
+                    roll = -roll;
+#endif
+                return new GameBoxVector3(_objectInfo.GameBoxXRotation, _objectInfo.GameBoxYRotation, roll).ToUnityQuaternion();
+            }
+        }
+
         private GraphicsEffectType GetEffectType(ScnObjectInfo objectInfo)
         {
             if (!objectInfo.Name.StartsWith('+'))
@@ -307,17 +329,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             Vector3 newPosition = ObjectInfo.GameBoxPosition.ToUnityPosition();
-#if PAL3
-            Quaternion newRotation = new GameBoxVector3(
-                    ObjectInfo.GameBoxXRotation,
-                    ObjectInfo.GameBoxYRotation,
-                    0f).ToUnityQuaternion();
-#elif PAL3A
-            Quaternion newRotation = new GameBoxVector3(
-                    ObjectInfo.GameBoxXRotation,
-                    ObjectInfo.GameBoxYRotation,
-                    ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
-#endif
+            Quaternion newRotation = ObjectInfoRotation;
 
             if (_displayActivationPose is { } retained)
             {

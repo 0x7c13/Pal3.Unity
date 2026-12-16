@@ -24,6 +24,19 @@ namespace Pal3.Game.GamePlay
 
         internal bool IsApproachingSavingPoint => _savingPointOwner != null;
 
+        internal void TapNearbySavingPoint(Vector2 origin)
+        {
+            // The movement half has no generic interact action. Only a direct hit
+            // on a nearby, reachable point can consume a stationary tap here.
+            if (IsApproachingSavingPoint || _playerActorGameEntity.IsNullOrDisposed() ||
+                !TrySelectNearbyTouchSavingPoint(out var nearby) ||
+                SelectPointerTarget(origin, hover: false).Object != nearby)
+                return;
+
+            CancelPointerApproach();
+            StartInteraction(InteractWithSceneObjectAsync(nearby, startedByPlayer: true));
+        }
+
         private bool TrySelectNearbyTouchSavingPoint(out SceneObject selected)
         {
             // A right-half tap has no world target. Pick a nearby point using its
@@ -183,6 +196,9 @@ namespace Pal3.Game.GamePlay
         }
 
 #if PAL3A
+        private static bool IsSavingPointHeightReachable(float ground, float playerY) =>
+            float.IsFinite(ground) && Math.Abs(ground - playerY) <= 36f / 20f;
+
         internal bool CanApproachSavingPointOnStraightLine(GameScene scene, SavingPointObject point, Vector3 player, int layer)
         {
             Tilemap map = scene.GetTilemap();
@@ -193,7 +209,7 @@ namespace Pal3.Game.GamePlay
             if (owners == null)
                 return false;
             float targetGround = owners.GetGroundHeight(layer, target);
-            if (!float.IsFinite(targetGround) || Math.Abs(targetGround - player.y) > 36f / 20f)
+            if (!IsSavingPointHeightReachable(targetGround, player.y))
                 return false;
             return SavingPointInteractionRules.IsStraightLineClear(map.GetTilePosition(player, layer),
                 map.GetTilePosition(target, layer), (x, y) => map.TryGetTile(new Vector2Int(x, y), layer, out var step) &&

@@ -27,7 +27,7 @@ namespace Pal3.Game.State
             data.Items.Keys.All(id => _inventoryManager.TryGetItemInfo(id, out _));
 
         private bool ValidateCompletionSource(GameSaveSnapshot save) => save != null &&
-            save.Version == GameSaveSnapshot.CurrentVersion && save.Game == GameSaveSnapshot.CurrentGame &&
+            GameSaveSnapshot.SupportsVersion(save.Version) && save.Game == GameSaveSnapshot.CurrentGame &&
             save.CompletionSave && IsValidInheritance(NewGameInheritance.FromSnapshot(save));
 
         internal CompletionAvailability InspectCompletion(out NewGameInheritance data,

@@ -21,12 +21,42 @@ namespace Pal3.Game.Scene.SceneObjects.Common
     using State;
     using UnityEngine;
 
-    // One clock per loaded scene, shared by arrows, falling objects and sword tomb weapons.
+    // One clock per loaded scene, shared by projectiles, wall rams and sword tomb weapons.
     public sealed class SceneTrapDamageClock : MonoBehaviour
     {
         private double _readyAt;
+        private RaycastHit[] _sweepHits;
+
+        // Sweeps run sequentially on the main thread and only need to find the player.
+        internal bool SweepHitsBody(Vector3 center, Vector3 halfSize, Vector3 offset, Quaternion rotation, Collider body)
+        {
+            _sweepHits ??= new RaycastHit[16];
+            float distance = offset.magnitude;
+            Vector3 direction = offset / distance;
+            int layerMask = 1 << body.gameObject.layer;
+            while (true)
+            {
+                int count = Physics.BoxCastNonAlloc(center, halfSize, direction, _sweepHits,
+                    rotation, distance, layerMask, QueryTriggerInteraction.Collide);
+                for (int i = 0; i < count; i++)
+                {
+                    if (_sweepHits[i].collider == body)
+                        return true;
+                }
+                if (count < _sweepHits.Length)
+                    return false;
+                // A full buffer is unordered and can omit the player. Retry without dropping hits.
+                Array.Resize(ref _sweepHits, _sweepHits.Length * 2);
+            }
+        }
 
         internal bool Ready => GameTimeProvider.Instance.TimeSinceStartup >= _readyAt;
+
+        internal static SceneTrapDamageClock ForScene(SceneManager scenes)
+        {
+            IGameEntity root = scenes.GetSceneRootGameEntity();
+            return root.GetComponent<SceneTrapDamageClock>() ?? root.AddComponent<SceneTrapDamageClock>();
+        }
 
         internal void Consume() => _readyAt = GameTimeProvider.Instance.TimeSinceStartup + 1.2;
     }
@@ -60,8 +90,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _scenes = ServiceLocator.Instance.Get<SceneManager>();
             _players = ServiceLocator.Instance.Get<PlayerActorManager>();
             _states = ServiceLocator.Instance.Get<GameStateManager>();
-            IGameEntity root = _scenes.GetSceneRootGameEntity();
-            _clock = root.GetComponent<SceneTrapDamageClock>() ?? root.AddComponent<SceneTrapDamageClock>();
+            _clock = SceneTrapDamageClock.ForScene(_scenes);
             _origin = _pose.Position;
             _rotation = _pose.Rotation;
             _box = body.AddComponent<BoxCollider>();
@@ -297,25 +326,38 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             Vector3 offset = pose.position - previous;
             if (!collision && offset.sqrMagnitude > .000001f)
             {
-                foreach (RaycastHit hit in Physics.BoxCastAll(previous + center,
-                    new Vector3(Mathf.Abs(halfSize.x), Mathf.Abs(halfSize.y), Mathf.Abs(halfSize.z)), offset.normalized, pose.rotation, offset.magnitude, ~0, QueryTriggerInteraction.Collide))
-                    collision |= hit.collider == body;
+                var extents = new Vector3(Mathf.Abs(halfSize.x), Mathf.Abs(halfSize.y), Mathf.Abs(halfSize.z));
+                collision = _clock.SweepHitsBody(previous + center, extents, offset, pose.rotation, body);
             }
-            if (!collision)
+            return collision && TryDamageParty(_clock, actor, percent, react);
+        }
+
+        internal static bool TryDamageParty(SceneTrapDamageClock clock, IGameEntity actor,
+            int percent, bool react)
+        {
+            if (!clock.Ready)
                 return false;
-            _clock.Consume();
+            clock.Consume();
             var progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
+            int leader = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
+            int lost = 0;
             foreach (PlayerActorId id in ServiceLocator.Instance.Get<TeamManager>().GetActorsInTeam())
             {
-                int current = progress.GetCurrentAttributes((int)id)[0];
-                if (current > 0)
-                    progress.Execute(new ActorSetAttributeValueCommand((int)id, 0,
-                        RemainingHp(current, progress.GetMaximumAttributes((int)id)[0], percent)));
+                var (current, maximum) = progress.GetHp((int)id);
+                if (current <= 0)
+                    continue;
+                int remaining = RemainingHp(current, maximum, percent);
+                progress.Execute(new ActorSetAttributeValueCommand((int)id, 0, remaining));
+                if ((int)id == leader)
+                    lost = current - remaining;
             }
             if (react)
                 Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
                     ActorConstants.ActionToNameMap[ActorActionType.BeAttack], 1));
-            _owner.PlaySfx($"we{15 + _players.GetPlayerActorId():000}");
+            // PlayerMgr::Obj_Hurt only announces the controlled actor's actual loss.
+            if (lost > 0)
+                Pal3.Instance.PlayFieldHurtVoice(leader);
+            Pal3.Instance.ShowFieldDamage(actor, lost);
             return true;
         }
 

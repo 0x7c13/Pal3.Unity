@@ -209,9 +209,10 @@ namespace Pal3.Game.Dev
                 }
 
                 int? displayId = itemId ?? activeItemId;
+                int? highlightId = view.Highlights.PreviewingDrag ? displayId : activeItemId;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    SetNativeListRowSelected(pair.Value, activeItemId.HasValue && pair.Key == activeItemId.Value);
+                    SetNativeListRowSelected(pair.Value, pair.Key == highlightId);
                 }
 
                 if (!displayId.HasValue || !_inventory.TryGetItemInfo(displayId.Value, out GameItemInfo item) ||

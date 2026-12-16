@@ -216,7 +216,10 @@ namespace Pal3.Battle
             get; private set;
         }
 
-        public IReadOnlyList<BattleEvent> Events => _events.AsReadOnly();
+        public IReadOnlyList<BattleEvent> Events
+        {
+            get;
+        }
 
         public IReadOnlyList<BattleInput> Inputs => Array.AsReadOnly(_inputs.Select(input => input.Copy()).ToArray());
 
@@ -373,6 +376,7 @@ namespace Pal3.Battle
             Action<BattleSession, BattleProgressSignal> progress = null)
         {
             BattleScenario scenario = setup?.CreateInstance() ?? throw new ArgumentNullException(nameof(setup));
+            Events = _events.AsReadOnly();
             _progress = progress;
             _effects = effects;
             _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));

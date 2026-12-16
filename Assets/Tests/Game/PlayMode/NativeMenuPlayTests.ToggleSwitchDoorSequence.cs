@@ -167,6 +167,8 @@ namespace Pal3.Game.Tests
                 var attempt = (IEnumerator)routine.Current;
                 Assert.That(attempt.MoveNext(), Is.True);
                 yield return attempt.Current;
+                var progress = Get<PlayerProgressManager>();
+                int before = progress.GetCurrentAttributes(0)[0];
                 // Choose a failed check without changing the next gameplay roll.
                 var previous = UnityEngine.Random.state;
                 try
@@ -184,6 +186,9 @@ namespace Pal3.Game.Tests
                 {
                     UnityEngine.Random.state = previous;
                 }
+                int lost = before - progress.GetCurrentAttributes(0)[0];
+                Assert.That(lost, Is.Positive);
+                Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
                 yield return attempt.Current;
                 Assert.That(attempt.MoveNext(), Is.False);
                 Assert.That(routine.MoveNext(), Is.False);

@@ -62,6 +62,7 @@ namespace Pal3.BattleEditor
         private readonly Dictionary<string, AudioClip> _clips = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Decode> _pending = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<object, Request> _desired = new();
+        private readonly List<object> _expiredVoices = new();
 
         private StreamingMusic _music;
         private double _time;
@@ -131,10 +132,15 @@ namespace Pal3.BattleEditor
             if (!double.IsFinite(seconds) || seconds < 0)
                 throw new ArgumentOutOfRangeException(nameof(seconds));
             _time = seconds;
-            foreach (var pair in _desired.ToArray())
+            foreach (var pair in _desired)
+            {
                 if (!pair.Value.Loop && _clips.TryGetValue(pair.Value.File, out AudioClip clip) &&
                     _time - pair.Value.Start >= WaveClipLoader.GetDurationSeconds(clip))
-                    RemoveVoice(pair.Key);
+                    _expiredVoices.Add(pair.Key);
+            }
+            foreach (object voice in _expiredVoices)
+                RemoveVoice(voice);
+            _expiredVoices.Clear();
             UpdateTransport();
         }
 

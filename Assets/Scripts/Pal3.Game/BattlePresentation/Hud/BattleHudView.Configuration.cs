@@ -23,11 +23,16 @@ namespace Pal3.BattleEditor
             ("control/AI/ai", "自动", new Vector2(78, 98))
         };
 
+        private static readonly Rect FormationPanelBounds = new(19, 192, 320, 290);
+
         private void DrawFormation(IReadOnlyList<BattleActorSnapshot> actors)
         {
             Vector2 origin = new(19, 232);
             Sprite("control/Lineup/back", new Rect(origin.x, origin.y, 230, 250));
-            GUI.Label(new Rect(19, 192, 320, 36), "阵法 · 拖动头像换位\n右键或确认结束；原阵型不耗条", Small);
+            GUI.Label(new Rect(FormationPanelBounds.position, new Vector2(FormationPanelBounds.width, 36)),
+                _battle.HasFormationChanges
+                    ? "阵法 · 拖动头像换位\n确认换位消耗本回合，复原后可取消"
+                    : "阵法 · 拖动头像换位\n点击右侧空白取消，原阵型不耗条", Small);
             foreach (BattleSlot slot in Enum.GetValues(typeof(BattleSlot)))
             {
                 Vector2 point = origin + BattleHudLayout.FormationPosition(slot);

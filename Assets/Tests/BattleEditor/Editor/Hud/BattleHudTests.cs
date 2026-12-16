@@ -1133,6 +1133,7 @@ namespace Pal3.BattleEditor.Tests
                 ElementMask = 1,
                 IsItem = page == BattleHudPage.Items,
                 ItemType = 1,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 1) },
                 Range = BattleTargetRange.OpponentSingle,
                 ApplicableIdentities = new[] { 0 },
                 Costs = new[] { new BattleCost(2, BattleValueMode.Absolute, 100000) }

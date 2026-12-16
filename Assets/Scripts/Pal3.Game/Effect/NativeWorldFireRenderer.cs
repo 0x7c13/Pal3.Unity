@@ -52,6 +52,8 @@ namespace Pal3.Game.Effect
                     CreateLayer(shader, "Native world Flare4", profile.FlareWidthGB, profile.FlareHeightGB,
                         profile.FlareBottomGB, _flareTexture[0], 3001, out _flareObject, out _flareMesh,
                         out _flareMaterial, out _flareRenderer, out _flareRadius);
+                    if (profile.IsLampOrCandle && resourceProvider.GetMaterialManager().UsesToonRendering)
+                        _flareMaterial.SetFloat("_WarmFlare", 1f);
                 }
                 RefreshBounds();
                 _initialized = true;

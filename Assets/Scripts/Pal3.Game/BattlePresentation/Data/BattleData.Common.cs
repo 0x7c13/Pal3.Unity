@@ -7,7 +7,6 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -59,8 +58,6 @@ namespace Pal3.BattleEditor
             _environmentCancellation = null;
         }
 
-        internal const string NumberFontPath = "basedata.cpk\\gbdata\\unicode20.tft";
-        private Dictionary<char, byte[]> _numberGlyphs;
         private readonly Dictionary<string, Mv3File> _partyModels = new(StringComparer.OrdinalIgnoreCase);
         private EffectLinkerFile _effectLinkers;
         private BattleDefinitions _commonDefinitions;
@@ -88,29 +85,6 @@ namespace Pal3.BattleEditor
 
         internal int PreparedAnimationCount => _animationMetadata.Count;
 
-        internal byte[] PreparedNumberGlyph(char character)
-        {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(BattleData));
-            return _numberGlyphs != null && _numberGlyphs.TryGetValue(character, out byte[] glyph)
-                ? (byte[])glyph.Clone() : null;
-        }
-
-        private void PrepareNumberGlyphs(CancellationToken cancellation)
-        {
-            // Both languages of BattleNumberProjection. Editor previews and custom text still load on demand.
-            if (_numberGlyphs != null || Resources.Find(NumberFontPath) == null)
-                return;
-            try
-            {
-                _numberGlyphs = BattleNumberFont.ReadGlyphs(Bytes(NumberFontPath, cancellation), "0123456789-MIS 蛊蠱文钱錢");
-            }
-            catch (Exception error) when (error is IOException or InvalidDataException or OverflowException)
-            {
-                // A damaged optional font should still fail only when the preview requests it.
-            }
-        }
-
         internal Mv3File ActorModel(string path, bool includeNativeNormals, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -129,7 +103,6 @@ namespace Pal3.BattleEditor
             cancellation.ThrowIfCancellationRequested();
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
             cancellation.ThrowIfCancellationRequested();
-            PrepareNumberGlyphs(cancellation);
             // Area hits and victory can change every party model on one tick.
             // Decode these clips once on the startup worker during the existing metadata scan.
             string hurt = ActorConstants.ActionToNameMap[ActorActionType.BeAttack];

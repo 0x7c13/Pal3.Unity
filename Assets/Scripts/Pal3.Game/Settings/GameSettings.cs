@@ -304,6 +304,7 @@ namespace Pal3.Game.Settings
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
+            ApplyGameSpeed(SettingsStore.TryGet(nameof(GameSpeed), out float speed) && GameSpeeds.Contains(speed) ? speed : 1f);
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
             {
@@ -492,31 +493,49 @@ namespace Pal3.Game.Settings
             }
         }
 
-        internal bool TrySaveTurnBasedCombat(bool enabled, out Exception error)
+        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, out Exception error)
         {
             error = null;
-            if (enabled == IsTurnBasedCombatEnabled)
+            if (!GameSpeeds.Contains(speed))
+            {
+                error = new ArgumentOutOfRangeException(nameof(speed));
+                return false;
+            }
+
+            bool changeCombat = combatEnabled != IsTurnBasedCombatEnabled;
+            bool changeSpeed = speed != GameSpeed;
+            if (!changeCombat && !changeSpeed)
                 return true;
 
             bool snapshotCaptured = false;
-            bool hadValue = false;
-            bool previousValue = false;
+            bool previousCombat = false;
+            float previousSpeed = 1f;
+            bool hadCombat = false;
+            bool hadSpeed = false;
             try
             {
-                hadValue = SettingsStore.TryGet(TurnBasedCombatPreference, out previousValue);
+                hadCombat = changeCombat && SettingsStore.TryGet(TurnBasedCombatPreference, out previousCombat);
+                hadSpeed = changeSpeed && SettingsStore.TryGet(nameof(GameSpeed), out previousSpeed);
                 snapshotCaptured = true;
-                SettingsStore.Set(TurnBasedCombatPreference, enabled);
+                if (changeCombat)
+                    SettingsStore.Set(TurnBasedCombatPreference, combatEnabled);
+                if (changeSpeed)
+                    SettingsStore.Set(nameof(GameSpeed), speed);
                 SaveSettings();
             }
             catch (Exception exception)
             {
-                if (snapshotCaptured)
-                    TryRestoreRawStoreKey(TurnBasedCombatPreference, hadValue, previousValue);
+                if (snapshotCaptured && changeCombat)
+                    TryRestoreRawStoreKey(TurnBasedCombatPreference, hadCombat, previousCombat);
+                if (snapshotCaptured && changeSpeed)
+                    TryRestoreRawStoreKey(nameof(GameSpeed), hadSpeed, previousSpeed);
                 error = exception;
                 return false;
             }
 
-            ApplyTurnBasedCombat(enabled);
+            if (changeCombat)
+                ApplyTurnBasedCombat(combatEnabled);
+            ApplyGameSpeed(speed);
             return true;
         }
 

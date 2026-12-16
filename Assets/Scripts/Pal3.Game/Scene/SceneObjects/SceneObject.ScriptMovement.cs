@@ -6,7 +6,6 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System;
-    using Core.Primitives;
     using Engine.Extensions;
     using UnityEngine;
 
@@ -121,13 +120,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 #endif
             ObjectInfo = restore.RuntimeInfo;
-#if PAL3
-            Quaternion restoredRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation,
-                ObjectInfo.GameBoxYRotation, 0f).ToUnityQuaternion();
-#elif PAL3A
-            Quaternion restoredRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation,
-                ObjectInfo.GameBoxYRotation, ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
-#endif
+            Quaternion restoredRotation = ObjectInfoRotation;
             if (!_sceneObjectGameEntity.IsNullOrDisposed())
                 _sceneObjectGameEntity.Transform.Rotation = restoredRotation;
             else if (RetainedRuntimePose is { } retained)
@@ -158,25 +151,14 @@ namespace Pal3.Game.Scene.SceneObjects
                 _sceneObjectGameEntity.Transform.Position = position;
             else
             {
-#if PAL3
-                Quaternion authoredRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, ObjectInfo.GameBoxYRotation, 0f).ToUnityQuaternion();
-#elif PAL3A
-                Quaternion authoredRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, ObjectInfo.GameBoxYRotation,
-                    ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
-#endif
-                Quaternion rotation = RetainedRuntimePose?.Rotation ?? authoredRotation;
+                Quaternion rotation = RetainedRuntimePose?.Rotation ?? ObjectInfoRotation;
                 RetainedRuntimePose = new RuntimePose(position, rotation, ModelFileVirtualPath);
             }
         }
 
         internal void SynchronizeNativeRuntimeRotation()
         {
-#if PAL3
-            Quaternion rotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, ObjectInfo.GameBoxYRotation, 0f).ToUnityQuaternion();
-#elif PAL3A
-            Quaternion rotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, ObjectInfo.GameBoxYRotation,
-                ObjectInfo.GameBoxZRotation).ToUnityQuaternion();
-#endif
+            Quaternion rotation = ObjectInfoRotation;
             if (!_sceneObjectGameEntity.IsNullOrDisposed())
                 _sceneObjectGameEntity.Transform.Rotation = rotation;
             else

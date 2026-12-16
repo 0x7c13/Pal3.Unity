@@ -23,7 +23,7 @@ namespace Pal3.Game.Video
     using UnityEngine.UI;
     using UnityEngine.Video;
 
-    public sealed class VideoManager : IDisposable,
+    public sealed partial class VideoManager : IDisposable,
         ICommandExecutor<PlayVideoCommand>,
         ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<ResetGameStateCommand>
@@ -58,21 +58,8 @@ namespace Pal3.Game.Video
         private readonly Canvas _videoPlayerUI;
         private readonly GameObject _videoBackground;
         private readonly Action<string> _onPlay;
-        private readonly Func<string, string> _defaultVideoPathResolver;
-        private VideoPlayer _videoPlayer;
-        private WaitUntilCanceled _videoPlayingWaiter;
         private Playback _playback;
         private bool _disposed;
-
-        internal Func<string, string> VideoPathResolver
-        {
-            get; set;
-        }
-
-        internal float PreparationTimeoutSeconds
-        {
-            get; set;
-        } = 30f;
 
         internal bool AudioPlaybackEnabled { get; set; } = true;
 
@@ -81,16 +68,15 @@ namespace Pal3.Game.Video
             PlayerInputActions inputActions,
             Canvas videoPlayerUI,
             VideoPlayer videoPlayer,
-            Action<string> onPlay = null)
+            Action<string> onPlay = null,
+            TMPro.TMP_FontAsset menuFont = null)
         {
             _resourceProvider = Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _inputActions = Requires.IsNotNull(inputActions, nameof(inputActions));
             _videoPlayerUI = Requires.IsNotNull(videoPlayerUI, nameof(videoPlayerUI));
-            _videoPlayerTemplate = _videoPlayer = Requires.IsNotNull(videoPlayer, nameof(videoPlayer));
+            _videoPlayerTemplate = Requires.IsNotNull(videoPlayer, nameof(videoPlayer));
             _onPlay = onPlay;
-            _defaultVideoPathResolver = _resourceProvider.GetVideoFilePath;
-            VideoPathResolver = _defaultVideoPathResolver;
             _videoPlayerUI.enabled = false;
             _videoBackground = new GameObject("Video black background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image))
             {
@@ -107,6 +93,7 @@ namespace Pal3.Game.Video
             var backgroundImage = _videoBackground.GetComponent<Image>();
             backgroundImage.color = Color.black;
             backgroundImage.raycastTarget = false;
+            CreateSkipHint(menuFont);
             _videoPlayerTemplate.Stop();
             _videoPlayerTemplate.playOnAwake = false;
             _videoPlayerTemplate.enabled = false;
@@ -122,21 +109,14 @@ namespace Pal3.Game.Video
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.VideoPlaying.SkipVideo.performed -= SkipVideoPerformed;
             Finish(_playback, restoreState: false);
+            if (_skipHint != null)
+                UnityEngine.Object.Destroy(_skipHint.gameObject);
             if (_videoBackground != null)
                 UnityEngine.Object.Destroy(_videoBackground);
         }
 
         private bool Owns(Playback playback) => playback != null && !_disposed && ReferenceEquals(playback, _playback) &&
             _videoPlayerUI != null && _gameStateManager.GetCurrentState() == GameState.VideoPlaying;
-
-        private void SkipVideoPerformed(InputAction.CallbackContext _) => Finish(_playback, restoreState: true);
-
-        private void StopVideoInternal(VideoPlayer source)
-        {
-            if (_playback != null && (ReferenceEquals(source, _playback.Player) ||
-                (_playback.Player == null && ReferenceEquals(source, _videoPlayer))))
-                Finish(_playback, restoreState: true);
-        }
 
         private void Fail(Playback playback, string message, bool stopRoutine = true)
         {
@@ -175,10 +155,7 @@ namespace Pal3.Game.Video
             {
                 if (!Prepare(playback, path))
                     yield break;
-                float timeout = PreparationTimeoutSeconds;
-                if (!float.IsFinite(timeout) || timeout <= 0)
-                    timeout = 30f;
-                double deadline = Time.realtimeSinceStartupAsDouble + timeout;
+                double deadline = Time.realtimeSinceStartupAsDouble + 30;
                 while (Owns(playback) && playback.Player != null && !playback.Player.isPrepared &&
                     Time.realtimeSinceStartupAsDouble < deadline)
                     yield return null;
@@ -289,8 +266,9 @@ namespace Pal3.Game.Video
                 return;
             // Retire ownership before Stop/state notifications can re-enter.
             _playback = null;
-            _videoPlayingWaiter = null;
-            _videoPlayer = _videoPlayerTemplate;
+            CancelSkipHold();
+            if (_skipHint != null)
+                _skipHint.gameObject.SetActive(false);
             if (_videoPlayerUI != null)
                 _videoPlayerUI.enabled = false;
             if (playback.Image != null)
@@ -389,7 +367,6 @@ namespace Pal3.Game.Video
                 }
                 if (!Owns(playback))
                     return;
-                _videoPlayingWaiter = playback.Waiter;
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(playback.Waiter));
                 if (!Owns(playback))
                     return;
@@ -399,36 +376,27 @@ namespace Pal3.Game.Video
                 if (!Owns(playback))
                     return;
 
-                bool usesCustomResolver = VideoPathResolver != null &&
-                                          !Equals(VideoPathResolver, _defaultVideoPathResolver);
-                string path;
-                if (usesCustomResolver)
+                // Prefer the original movie even if the directory contains a converted copy.
+                if (_resourceProvider.TryOpenBinkVideoStream(command.Name, out Stream binkStream))
                 {
-                    path = VideoPathResolver(command.Name);
-                }
-                else if (!_resourceProvider.TryGetVideoFilePath(command.Name, out path))
-                {
-                    if (_resourceProvider.TryOpenBinkVideoStream(command.Name, out Stream binkStream))
+                    if (!Owns(playback))
                     {
-                        if (!Owns(playback))
-                        {
-                            binkStream.Dispose();
-                            return;
-                        }
-                        StartBinkPlayback(playback, binkStream);
+                        binkStream.Dispose();
                         return;
                     }
-
-                    throw new FileNotFoundException($"Cannot find video file or .bik entry for: {command.Name}");
+                    StartBinkPlayback(playback, binkStream);
+                    return;
                 }
 
+                if (!_resourceProvider.TryGetVideoFilePath(command.Name, out string path))
+                    throw new FileNotFoundException($"Cannot find a movie for: {command.Name}");
                 if (!Owns(playback))
                     return;
                 // Native events carry only a VideoPlayer, not a request ID.
                 // Each session gets a distinct component, so a retired native
                 // callback can never be mistaken for the new preparation.
                 VideoPlayer player = UnityEngine.Object.Instantiate(_videoPlayerTemplate, _videoPlayerTemplate.transform.parent);
-                playback.Player = _videoPlayer = player;
+                playback.Player = player;
                 player.gameObject.name = "Owned video playback";
                 player.playOnAwake = false;
                 playback.Completed = source =>

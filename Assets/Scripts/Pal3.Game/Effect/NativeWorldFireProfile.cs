@@ -21,6 +21,12 @@ namespace Pal3.Game.Effect
 
         internal bool HasFlare => FlareWidthGB > 0;
 
+#if PAL3
+        internal bool IsLampOrCandle => Subtype is 2 or 4;
+#elif PAL3A
+        internal bool IsLampOrCandle => Subtype is 2 or 3 or 4 or 5;
+#endif
+
         private NativeWorldFireProfile(uint subtype, float width, float height, GameBoxVector3 anchor,
             float flareWidth = 0, float flareHeight = 0, float flareBottom = 0)
         {

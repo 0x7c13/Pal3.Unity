@@ -28,6 +28,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Extensions;
     using Engine.Services;
     using Rendering.Renderer;
+    using State;
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
@@ -91,7 +92,16 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorHit(object sender, IGameEntity playerActorGameEntity)
         {
-            if (_isDuringInteraction) return; // Prevent multiple interactions during animation
+            if (_isDuringInteraction || ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState() != GameState.Gameplay)
+                return;
+
+            // Native type 13 shares the party damage timer with arrows. Its own
+            // interaction already handles the hit animation and displacement.
+            if (ServiceLocator.Instance.Get<SceneManager>().IsOverworldSuspendedForBattle ||
+                !SceneDamageTrapController.TryDamageParty(_subObjectController.Clock,
+                    playerActorGameEntity, 5, react: false))
+                return;
+
             _isDuringInteraction = true;
 
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
@@ -151,11 +161,19 @@ namespace Pal3.Game.Scene.SceneObjects
         private BoundsTriggerController _triggerController;
         private UnityEngine.BoxCollider _collider;
         private SceneManager _sceneManager;
+        private GameStateManager _states;
         private float _phase;
+
+        internal SceneTrapDamageClock Clock
+        {
+            get; private set;
+        }
 
         public void Init(Bounds bounds)
         {
             _sceneManager = ServiceLocator.Instance.Get<SceneManager>();
+            _states = ServiceLocator.Instance.Get<GameStateManager>();
+            Clock = SceneTrapDamageClock.ForScene(_sceneManager);
             _triggerController = GameEntity.AddComponent<BoundsTriggerController>();
             _triggerController.SetBounds(bounds, true);
             _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
@@ -166,11 +184,14 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void Update()
         {
-            if (_triggerController == null || _sceneManager.IsOverworldSuspendedForBattle)
+            if (_triggerController == null)
                 return;
             float deltaTime = GameTimeProvider.Instance.DeltaTime;
-            if (deltaTime <= 0f)
+            if (_sceneManager.IsOverworldSuspendedForBattle || deltaTime <= 0f)
+            {
+                _collider.enabled = false;
                 return;
+            }
             _phase += deltaTime * 1.4f;
             UpdatePose();
         }
@@ -185,11 +206,21 @@ namespace Pal3.Game.Scene.SceneObjects
                 UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             Transform.LocalPosition = Vector3.forward * displacement;
             // Native collision is disabled while fully withdrawn on the positive half-cycle.
-            _collider.enabled = stroke <= 60f;
+            // A character can stay inside the next ram during the shared cooldown.
+            // Re-enable contact when damage becomes available so Enter is delivered again.
+            _collider.enabled = stroke <= 60f && Clock.Ready && _states.GetCurrentState() == GameState.Gameplay;
         }
 
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
+            // Physics can report Enter before Update sees the menu or battle.
+            // Re-arm on resume even if the player never leaves the trigger.
+            if (_sceneManager.IsOverworldSuspendedForBattle || _states.GetCurrentState() != GameState.Gameplay ||
+                GameTimeProvider.Instance.IsPaused)
+            {
+                _collider.enabled = false;
+                return;
+            }
             OnPlayerActorHit?.Invoke(sender, playerActorGameEntity);
         }
 

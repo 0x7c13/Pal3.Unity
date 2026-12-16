@@ -10,6 +10,7 @@ Shader "Pal3/WorldFire"
         _MainTex ("Original MXFire frame", 2D) = "black" {}
         _Tint ("Original diffuse RGBA", Color) = (1, 1, 1, 1)
         _DrawEnabled ("Current Game-camera admission", Float) = 0
+        _WarmFlare ("Lamp and candle glow", Float) = 0
     }
     SubShader
     {
@@ -52,6 +53,7 @@ Shader "Pal3/WorldFire"
             CBUFFER_START(UnityPerMaterial)
                 half4 _Tint;
                 float _DrawEnabled;
+                float _WarmFlare;
             CBUFFER_END
 
             Varyings Vert(Attributes input)
@@ -73,7 +75,15 @@ Shader "Pal3/WorldFire"
                 clip(_DrawEnabled - .5);
                 // Retain original DDS alpha, including DXT3 coverage. No forced
                 // opaque alpha and no premultiply before SrcAlpha/One blending.
-                return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Tint;
+                half4 sampleColor = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
+                if (_WarmFlare > .5)
+                {
+                    // Keep Flare4's soft blue-channel falloff, fading out before its lens ring.
+                    half2 delta = input.uv - .5h;
+                    half fade = saturate(1.0h - 15.0h * dot(delta, delta));
+                    sampleColor.rgb = half3(.62h, .24h, .045h) * (sampleColor.b * fade * fade);
+                }
+                return sampleColor * _Tint;
             }
             ENDHLSL
         }

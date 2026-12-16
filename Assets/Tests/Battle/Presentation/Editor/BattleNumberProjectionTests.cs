@@ -136,6 +136,46 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void ScatterIsStableForRepeatedValuesAcrossRepaintsAndBatchedReplay()
+        {
+            var events = Enumerable.Range(0, 7).Select(_ => Number()).ToList();
+            var projection = new BattleNumberProjection();
+            projection.Synchronize(events.Take(3).ToArray(), 0);
+            var first = projection.Sample().Select(f => f.Scatter).ToArray();
+            projection.Synchronize(events, 1);
+            var offsets = projection.Sample().Select(f => f.Scatter).ToArray();
+            Assert.That(offsets.Take(3), Is.EqualTo(first));
+            Assert.That(offsets.Select(p => p.X).Distinct().Count(), Is.EqualTo(7));
+            Assert.That(offsets.Select(p => p.Y).Distinct().Count(), Is.EqualTo(7));
+            Assert.That(offsets.All(p => Math.Abs(p.X) <= 1 && Math.Abs(p.Y) <= 1), Is.True);
+            Assert.That(offsets.Last(), Is.Not.EqualTo((0f, 0f)));
+            projection.Synchronize(events, 4);
+            Assert.That(projection.Sample().Select(f => f.Scatter), Is.EqualTo(offsets));
+            projection.Clear();
+            projection.Synchronize(events, 4);
+            Assert.That(projection.Sample().Select(f => f.Scatter), Is.EqualTo(offsets));
+        }
+
+        [Test]
+        public void ExpiredMissesCannotChangeScatterWhenReplayingInOneBatch()
+        {
+            var events = new List<BattleEvent> { Number() };
+            for (int i = 0; i < 12; i++)
+                events.Add(Number(duration: 1, miss: true));
+            var live = new BattleNumberProjection();
+            live.Synchronize(events, 0);
+            live.Synchronize(events, 51);
+            Assert.That(live.Sample(), Has.Count.EqualTo(1));
+
+            events.Add(Number(tick: 52, start: 1.04f));
+            live.Synchronize(events, 52);
+            var replay = new BattleNumberProjection();
+            replay.Synchronize(events, 52);
+            Assert.That(replay.Sample().Select(frame => frame.Scatter),
+                Is.EqualTo(live.Sample().Select(frame => frame.Scatter)));
+        }
+
+        [Test]
         public void SimultaneousNumbersStackAndBatchedSteppingPreservesTheirOrder()
         {
             var events = new List<BattleEvent> { Number(), Number(), Number(tick: 10, start: .2f) };
@@ -152,11 +192,47 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void RepaintAndRewindUseSimulationAgeWithoutKeepingExpiredLabels()
+        {
+            var projection = new BattleNumberProjection();
+            var samples = new List<BattleNumberFrame>();
+            var events = new[] { Number(tick: 10, start: .2f) };
+            projection.Synchronize(events, 15);
+            projection.SampleInto(samples);
+            var first = samples.Single();
+            Assert.That(first.AgeSeconds, Is.EqualTo(.1f).Within(.001f));
+            projection.SampleInto(samples);
+            Span<char> text = stackalloc char[16];
+            int written = samples.Single().WriteText(text);
+            Assert.That(text.Slice(0, written).ToString(), Is.EqualTo(first.Text));
+            projection.Synchronize(events, 120);
+            projection.SampleInto(samples);
+            Assert.That(samples, Is.Empty);
+            projection.Synchronize(events, 10);
+            projection.SampleInto(samples);
+            Assert.That(samples.Single().AgeSeconds, Is.EqualTo(0f).Within(.001f));
+        }
+
+        [Test]
         public void MissDoesNotConsumeTheNumericVerticalStack()
         {
             var projection = new BattleNumberProjection();
             projection.Synchronize(new[] { Number(), Number(miss: true), Number() }, 0);
             Assert.That(projection.Sample().Select(frame => frame.OffsetY), Is.EqualTo(new[] { 10, 16, 20 }));
+        }
+
+        [TestCase(int.MinValue, 10, "-2147483648文錢")]
+        [TestCase(-40, 16, "蠱 -40")]
+        [TestCase(int.MaxValue, 1, "2147483647")]
+        public void BufferedCaptionsMatchThePublicSnapshot(int value, int resource, string expected)
+        {
+            var projection = new BattleNumberProjection("蠱", "文錢");
+            projection.Synchronize(new[] { Number(value, resource) }, 0);
+            var frame = projection.Sample().Single();
+            Span<char> buffer = stackalloc char[16];
+            int written = frame.WriteText(buffer);
+            Assert.That(buffer.Slice(0, written).ToString(), Is.EqualTo(expected));
+            Assert.That(frame.Text, Is.EqualTo(expected));
         }
 
         [Test]

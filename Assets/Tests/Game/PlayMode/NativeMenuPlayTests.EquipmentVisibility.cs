@@ -30,6 +30,70 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryReadyPoseUsesEquippedSocketsAndRefreshesOnReplacement()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var world = new LegacyCheckpointWorldScope();
+            using var paused = new Native17PausedWorld();
+            var scene = ObjectMovementLoad("q02", "qn01y");
+            var progress = Get<PlayerProgressManager>();
+            var inventory = Get<InventoryManager>();
+            var savedProgress = progress.CaptureProgress();
+            var savedItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int savedMoney = inventory.GetTotalMoney();
+            try
+            {
+                Check(PlayerActorId.WenHui, 82209, (false, true), 82201, (true, true));
+                Check(PlayerActorId.WangPengXu, 82301, (true, false), 82308, (true, true));
+                Check(PlayerActorId.XingXuan, 82402, (false, true), 82409, (true, false));
+            }
+            finally
+            {
+                progress.RestoreProgress(savedProgress);
+                inventory.RestoreInventory(savedMoney, savedItems);
+            }
+
+            void Check(PlayerActorId actor, int first, (bool Left, bool Right) original, int second, (bool Left, bool Right) replacement)
+            {
+                int id = (int)actor;
+                Pal3.Instance.Execute(new Core.Command.SceCommands.ActorActivateCommand(id, 1));
+                var entity = scene.GetActorGameEntity(id);
+                var action = entity.GetComponent<Actor.Controllers.VertexAnimationActorActionController>();
+                var model = Get<GameResourceProvider>().GetGameResourceFile<Core.DataReader.Mv3.Mv3File>(
+                    scene.GetActor(id).GetActionFilePath("z03"));
+                var renderer = entity.GetComponent<Rendering.Renderer.Mv3ModelRenderer>();
+                Assert.That(inventory.TryAdd(first, 1), Is.True);
+                Assert.That(inventory.TryAdd(second, 1), Is.True);
+                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, first), Is.True);
+                action.PerformAction("z03", overwrite: true);
+                AssertSockets(original);
+                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, second), Is.True);
+                AssertSockets(replacement);
+                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, first), Is.True);
+                AssertSockets(original);
+
+                void AssertSockets((bool Left, bool Right) expected)
+                {
+                    var nodes = (Engine.Core.Abstraction.IGameEntity[])Field(renderer, "_tagNodes");
+                    bool Visible(string name)
+                    {
+                        int index = Array.FindIndex(model.TagNodes, tag => tag.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                        Assert.That(index, Is.GreaterThanOrEqualTo(0));
+                        return nodes[index]?.NativeObject is GameObject root &&
+                            root.GetComponentsInChildren<MeshRenderer>().Any(mesh => mesh.enabled);
+                    }
+                    Assert.That(Visible("tag_weapon2"), Is.EqualTo(expected.Left), actor.ToString());
+                    Assert.That(Visible("tag_weapon1"), Is.EqualTo(expected.Right), actor.ToString());
+                }
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator GamepadEquipmentSlotsLinkBothDirectionsAfterNavigationRefresh()
         {

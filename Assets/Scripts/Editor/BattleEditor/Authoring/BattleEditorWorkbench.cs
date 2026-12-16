@@ -31,7 +31,7 @@ namespace Pal3.BattleEditor
         [SerializeField] private WorkspaceDrawer _drawer;
         [SerializeField] private int _configurationPage;
         [SerializeField] private int _diagnosticPage;
-        [SerializeField] private BattleDamageNumberColorMode _damageNumberColor;
+        [SerializeField] private BattleDamageNumberColorMode _damageNumberColor = BattleDamageNumberColorMode.ByTarget;
         private bool _addParticipant;
         private string[] _validation;
         private readonly Dictionary<string, bool> _sections = new();
@@ -581,7 +581,7 @@ namespace Pal3.BattleEditor
             _expandCamera = EditorGUILayout.Toggle("扩展原版视野", _expandCamera);
             _touchHud = EditorGUILayout.Toggle("触屏操作", _touchHud);
             _hudSafeInsets = EditorGUILayout.Vector4Field("安全区 左／上／右／下", _hudSafeInsets);
-            int color = EditorGUILayout.Popup("受击数字颜色", (int)_damageNumberColor, new[] { "原版蓝色", "黄色", "白色" });
+            int color = EditorGUILayout.Popup("受击数字样式", (int)_damageNumberColor, new[] { "原版蓝色", "黄色", "白色", "按受击方（我方白蓝渐变，敌方金橙渐变）" });
             _damageNumberColor = (BattleDamageNumberColorMode)color;
             _debugBattle = EditorGUILayout.Toggle("显示角色调试标签", _debugBattle);
             if (_session.Preview != null && DrawerButton("镜头回到全景"))

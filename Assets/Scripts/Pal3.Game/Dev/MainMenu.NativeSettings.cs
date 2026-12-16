@@ -213,24 +213,29 @@ namespace Pal3.Game.Dev
 
         private Button SettingsToggleButton(string title, Rect bounds, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
         {
-            string Value() => get() ? "开启" : "关闭";
+            return SettingsCycleButton(title, bounds, () => get() ? "开启" : "关闭", () => set(!get()), enabled, rebuild);
+        }
+
+        private Button SettingsCycleButton(string title, Rect bounds, Func<string> value, Action cycle, bool enabled = true, bool rebuild = false)
+        {
             Button button = null;
-            button = SettingsButton(title + "：" + Value(), bounds, () =>
+            button = SettingsButton(title + "：" + value(), bounds, () =>
             {
-                set(!get());
+                cycle();
                 if (rebuild)
                 {
-                    _settingsFocus = title + "：" + Value();
+                    _settingsFocus = title + "：" + value();
                     ShowNativeSettingsPage();
                 }
                 else
                 {
-                    button.name = title + "：" + Value();
-                    button.GetComponentInChildren<TextMeshProUGUI>().text = Value();
+                    string label = value();
+                    button.name = title + "：" + label;
+                    button.GetComponentInChildren<TextMeshProUGUI>().text = label;
                     button.GetComponent<NativeMenuControl>().Label = button.name;
                 }
             }, enabled: enabled);
-            button.GetComponentInChildren<TextMeshProUGUI>().text = Value();
+            button.GetComponentInChildren<TextMeshProUGUI>().text = value();
             return button;
         }
 
@@ -305,7 +310,9 @@ namespace Pal3.Game.Dev
                     _settingsFocus = "垂直同步";
                     ShowNativeSettingsPage();
                 }, _displaySettings.Capabilities.CanConfigureVSync);
-            _nativeFrameRateButton = SettingsValue("帧率上限", "跟随屏幕或限制最高帧率", _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
+            string frameRateHint = _displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS
+                ? "设置帧率上限，实际帧率由系统调节" : "跟随屏幕或限制最高帧率";
+            _nativeFrameRateButton = SettingsValue("帧率上限", frameRateHint, _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
                 ShowSettingsChoices("帧率上限", _displaySettings.AvailableRates.Select(rate =>
                     (rate < 0 ? "自动（跟随屏幕）" : rate + " 帧", (Action)(() => _gameSettings.TargetFrameRate = rate), string.Empty)).ToArray()));
             _settingsRuntimeLabel = SettingsText("Upscaling runtime", upscaling.Status(), new Rect(236, 538, 512, 16), 11, SettingsValueText);

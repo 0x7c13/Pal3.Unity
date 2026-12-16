@@ -36,6 +36,38 @@ namespace Pal3.ResourceBrowser.Tests
         [OneTimeTearDown]
         public void Cleanup() => _catalog?.Dispose();
 
+#if PAL3A
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SitangTopOriginTextureIsFlippedOnlyOnceInBattleAndPreview(bool toon)
+        {
+            const string folder = @"basedata.cpk\role\b03\";
+            var entry = _catalog.Entries.Single(e => e.Path.Equals(folder + "z1.mv3", StringComparison.OrdinalIgnoreCase));
+            var texture = _catalog.Entries.Single(e => e.Path.Equals(folder + "b03.tga", StringComparison.OrdinalIgnoreCase));
+            Assert.That(_catalog.Read(texture)[17] & 32, Is.EqualTo(32));
+            var model = (Core.DataReader.Mv3.Mv3File)ResourceFormats.Read(entry, _catalog.Read(entry), _catalog.Codepage);
+            using var preview = new ResourceModelPreview(_catalog, toon);
+            preview.Load(entry, model);
+            CheckScale(preview.Root);
+            var target = preview.CreateObject("Battle actor");
+            var body = preview.SetVertexModel(target, entry.Path, model);
+            CheckScale(target);
+            body.SetOpacity(.5f);
+            CheckScale(target);
+            body.SetOpacity(1f);
+            CheckScale(target);
+
+            static void CheckScale(GameObject root)
+            {
+                var passes = root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials)
+                    .Where(m => m.mainTexture != null && m.mainTexture.name.EndsWith("b03.tga", StringComparison.OrdinalIgnoreCase)).ToArray();
+                Assert.That(passes, Is.Not.Empty);
+                foreach (var pass in passes)
+                    Assert.That(pass.mainTextureScale.y, Is.EqualTo(1f), pass.shader.name);
+            }
+        }
+#endif
+
         [Test]
         public void Mv3SamplingBeforeFirstKeyAndBeyondClipHoldsFinitePoses()
         {

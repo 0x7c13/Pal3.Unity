@@ -5,30 +5,24 @@
 
 namespace Pal3.BattleEditor.Tests
 {
-    using System;
-    using System.IO;
-    using System.Linq;
-    using Battle.Presentation;
     using NUnit.Framework;
-    using ResourceBrowser;
     using UnityEngine;
 
-    [Category("LocalGameData")]
     public sealed class BattleNumberFontTests
     {
         [Test]
-        public void OriginalFontSuppliesEveryDamageMissAndGuCostGlyph()
+        public void RemakeAtlasCoversDamageMissAndBothLocalizationsWithoutGameData()
         {
-            string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT") ??
-                Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data", BattleData.Variant));
-            if (!Directory.Exists(root))
-                Assert.Ignore("Local original-game data is not available.");
-            using var resources = ResourceCatalog.OpenBaseData(root, 936);
-            var entry = resources.Find("basedata.cpk\\gbdata\\unicode20.tft");
-            Assert.That(entry, Is.Not.Null);
-            var font = new BattleNumberFont(resources.Read(entry));
-            foreach (char character in "0123456789-MIS蛊")
-                Assert.That(font.GlyphAlpha(character).Any(alpha => alpha != 0), Is.True, "Missing native glyph " + character);
+            var atlas = Resources.Load<Texture2D>(BattleNumberAtlas.Path);
+            Assert.That(atlas, Is.Not.Null);
+            foreach (char c in "0123456789-MIS蛊蠱文钱錢")
+            {
+                Assert.That(BattleGui.GameFont.HasCharacter(c), Is.True, "Missing menu glyph " + c);
+                RectInt cell = BattleNumberAtlas.Glyph(c, 0);
+                Assert.That(cell.x, Is.GreaterThanOrEqualTo(0));
+                Assert.That(cell.xMax, Is.LessThanOrEqualTo(atlas.width));
+                Assert.That(cell.yMax, Is.LessThanOrEqualTo(atlas.height));
+            }
         }
     }
 }

@@ -1170,8 +1170,7 @@ namespace Pal3.Game.Tests
             Call(menu, "ShowNativeGallery");
             yield return null;
             Capture(View(), "Gallery-videos");
-            string video = Directory.EnumerateFiles(Path.Combine(Get<GameResourceProvider>().DataRoot, "movie"), "*.webm", SearchOption.AllDirectories)
-                .Select(Path.GetFileNameWithoutExtension).First();
+            string video = OriginalMovie;
             var progress = Get<Settings.GameSettings>().Progress;
             string progressKey = (string)Field(progress, "_prefix") + (string)Call(progress, "MovieKey", video);
             bool hadProgress = PlayerPrefs.HasKey(progressKey);
@@ -1185,21 +1184,29 @@ namespace Pal3.Game.Tests
                 menu.HideMenu();
                 Pal3.Instance.Execute(new GameStateChangeRequest(GameState.Cutscene));
                 Pal3.Instance.Execute(new PlayVideoCommand(video));
-                var player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
-                yield return Wait(() => player.isPlaying, "story movie starts");
+                var player = CurrentBink(Get<Video.VideoManager>());
+                yield return Wait(() => BinkHasFrame(player), "story movie starts");
                 Assert.That(Get<Settings.GameSettings>().Progress.IsMovieUnlocked(video), Is.True);
-                Get<Video.VideoManager>().GetType().GetMethod("StopVideoInternal", Members).Invoke(Get<Video.VideoManager>(), new object[] { player });
+                yield return NaturalOpeningKey(Key.Escape);
                 Pal3.Instance.Execute(new ResetGameStateCommand());
                 Assert.That(Get<Settings.GameSettings>().Progress.IsMovieUnlocked(video), Is.True, "Resetting game progress must preserve gallery flags");
                 Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
                 yield return Wait(() => menu.IsOpen, "restore title before gallery replay");
                 yield return null;
                 Call(menu, "ShowNativeGallery");
-                Call(menu, "LaunchNativeGalleryVideo", video, 0);
+                yield return null;
+                var touch = CreateTestDevice<Touchscreen>();
+                Button thumbnail = EventSystem.current.currentSelectedGameObject.GetComponent<Button>();
+                Vector2 center = MenuButtonCenter(thumbnail);
+                yield return CancelMenuTap(touch, center);
+                yield return MoveTouchAndReturn(touch, center, 0);
+                Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False, "Default focus and canceled taps cannot arm playback.");
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(thumbnail.gameObject));
+                yield return MoveTouchAndReturn(touch, center, 0);
                 Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.True);
-                player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
-                yield return Wait(() => player.isPlaying, "installed gallery video starts");
-                var keyboard = Keyboard.current;
+                player = CurrentBink(Get<Video.VideoManager>());
+                yield return Wait(() => BinkHasFrame(player), "installed gallery video starts");
+                var keyboard = NaturalOpeningKeyboard();
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -1207,9 +1214,12 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => !(bool)Field(menu, "_nativeGalleryVideoActive"), "skip restores gallery input");
                 Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.UI));
                 Assert.That(menu.IsOpen, Is.True);
-                Call(menu, "LaunchNativeGalleryVideo", video, 0);
-                player = (UnityEngine.Video.VideoPlayer)Field(Get<Video.VideoManager>(), "_videoPlayer");
-                yield return Wait(() => player.isPlaying, "second gallery video starts");
+                yield return null;
+                yield return MoveTouchAndReturn(touch, center, 0);
+                Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False, "Returning from playback resets preview.");
+                EventSystem.current.currentSelectedGameObject.GetComponent<Button>().OnSubmit(new BaseEventData(EventSystem.current));
+                player = CurrentBink(Get<Video.VideoManager>());
+                yield return Wait(() => BinkHasFrame(player), "second gallery video starts");
                 menu.HideMenu();
                 Assert.That((bool)Field(menu, "_nativeGalleryVideoActive"), Is.False);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
@@ -2132,6 +2142,22 @@ namespace Pal3.Game.Tests
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
                 Assert.That(title, Does.StartWith(submitted + "（"));
+
+                var touch = CreateTestDevice<Touchscreen>();
+                movies = View().Selectables.OfType<Button>()
+                    .Where(button => ((RectTransform)button.transform).sizeDelta == cell.size).ToArray();
+                submitted = null;
+                foreach (int index in new[] { 0, 1, 0 })
+                {
+                    yield return MoveTouchAndReturn(touch, MenuButtonCenter(movies[index]), 0);
+                    Assert.That(NativeLabel("MovieInfo"), Does.StartWith(movies[index].name));
+                    Assert.That(movies.Where(movie => movie.transform.Find("FocusFrame").gameObject.activeInHierarchy),
+                        Is.EqualTo(new[] { movies[index] }), "Only the previewed thumbnail keeps the gold frame on touch.");
+                    Assert.That(submitted, Is.Null);
+                }
+                Capture(View(), "Gallery-touch-preview");
+                yield return MoveTouchAndReturn(touch, MenuButtonCenter(movies[0]), 0);
+                Assert.That(submitted, Is.EqualTo(movies[0].name));
             }
             finally
             {
@@ -2209,6 +2235,41 @@ namespace Pal3.Game.Tests
             {
                 menu.HideMenu();
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HeldSkillDragPreviewsEveryCrossedRowThenRestoresSelection()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            var skills = Get<GameResourceProvider>().GetSkillInfos();
+            foreach (int id in skills.Keys.Take(8))
+                progress.Execute(new ActorAddSkillCommand(0, id));
+            menu.ShowMenu();
+            menu.ShowNativeSkills((PlayerActorId)0);
+            yield return null;
+            var rows = View().Selectables.OfType<Button>().Where(b => b.name.StartsWith("SkillRow ")).ToArray();
+            string Name(int index) => skills[int.Parse(rows[index].name["SkillRow ".Length..])].Name;
+            bool Lit(int index) => rows[index].transform.Find("SelectHighlight").GetComponent<Image>().enabled;
+            void Finger(UnityEngine.InputSystem.TouchPhase phase, int index) =>
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = phase, position = MenuButtonCenter(rows[index]) });
+            Finger(UnityEngine.InputSystem.TouchPhase.Began, 2);
+            yield return new WaitForSecondsRealtime(.25f);
+            foreach (int index in new[] { 1, 2, 1 })
+            {
+                Finger(UnityEngine.InputSystem.TouchPhase.Moved, index);
+                yield return null;
+                Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(Name(index)));
+                Assert.That(Lit(index), Is.True);
+                Assert.That(Lit(0), Is.False);
+            }
+            Finger(UnityEngine.InputSystem.TouchPhase.Ended, 1);
+            yield return null;
+            Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(Name(0)));
+            Assert.That(Lit(0), Is.True);
+            Assert.That(Lit(1), Is.False);
         }
 
         [UnityTest, Category("LocalGameData")]

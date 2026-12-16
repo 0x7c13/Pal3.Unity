@@ -601,7 +601,7 @@
             "actions": [
                 {
                     "name": "SkipVideo",
-                    "type": "Button",
+                    "type": "PassThrough",
                     "id": "7ee4f03c-ec5c-4e58-9d90-ee2219985da6",
                     "expectedControlType": "Button",
                     "processors": "",
@@ -624,8 +624,8 @@
                 {
                     "name": "",
                     "id": "b35a5aa3-ac29-4a26-a77b-080723989302",
-                    "path": "<Touchscreen>/Press",
-                    "interactions": "MultiTap",
+                    "path": "<Touchscreen>/touch*/press",
+                    "interactions": "",
                     "processors": "",
                     "groups": "",
                     "action": "SkipVideo",
@@ -636,7 +636,51 @@
                     "name": "",
                     "id": "5ea955e9-ed45-4e99-a2e5-d663e5807fdb",
                     "path": "<Gamepad>/buttonSouth",
-                    "interactions": "MultiTap",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "SkipVideo",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "8da60477-71a9-448c-b019-fd209c1152a1",
+                    "path": "<Keyboard>/space",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "SkipVideo",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "5ab66b02-8738-418d-9404-cac5df3de13c",
+                    "path": "<Gamepad>/buttonEast",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "SkipVideo",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "8058bb40-1fe2-4a37-9aa3-101c39e55392",
+                    "path": "<Gamepad>/buttonWest",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "SkipVideo",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "1a1ba466-9a3d-4367-9e02-f09117d722ea",
+                    "path": "<Gamepad>/buttonNorth",
+                    "interactions": "",
                     "processors": "",
                     "groups": "",
                     "action": "SkipVideo",

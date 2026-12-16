@@ -198,6 +198,7 @@ namespace Pal3.Game
 
             // These are services initialized and registered by the GameResourceInitializer. <see cref="Game"/>
             _gameSettings = Requires.IsNotNull(ServiceLocator.Instance.Get<GameSettings>(), nameof(GameSettings));
+            Time.timeScale = _gameSettings.GameSpeed;
             _gameSettings.OnGameSettingsChanged += OnGameSettingsChanged;
 
             _fileSystem = Requires.IsNotNull(ServiceLocator.Instance.Get<ICpkFileSystem>(), nameof(ICpkFileSystem));
@@ -317,7 +318,8 @@ namespace Pal3.Game
                     _inputActions,
                     videoPlayerCanvas,
                     videoPlayer,
-                    _gameSettings.Progress.MarkMovie)
+                    _gameSettings.Progress.MarkMovie,
+                    menuFont)
             );
 
             ServiceLocator.Instance.Register(_audioManager =
@@ -671,6 +673,8 @@ namespace Pal3.Game
 
         private void OnApplicationPause(bool paused)
         {
+            if (paused)
+                _videoManager?.CancelSkipHold();
             _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
             _gamepadFeedback?.SetPaused(paused);
@@ -680,6 +684,7 @@ namespace Pal3.Game
         {
             if (!focused)
             {
+                _videoManager?.CancelSkipHold();
                 _gameResourceProvider?.CancelUploadObservation();
                 _gamepadFeedback?.Disable();
             }
@@ -727,10 +732,15 @@ namespace Pal3.Game
             _gameResourceProvider.UpdateSceneUploads();
 
             GameState currentState = _gameStateManager.GetCurrentState();
+            if (currentState == GameState.VideoPlaying)
+                _videoManager.UpdateSkip(_inputManager.GetLastActiveInputDevice());
             bool allowFeedback = _gameSettings.GamepadVibration && Application.isFocused &&
                 !_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene or GameState.Combat;
             _gamepadFeedback.Update(allowFeedback, Time.realtimeSinceStartupAsDouble);
-            _saveManager.TickPlayTime(deltaTime, ShouldAdvancePlayTime(currentState));
+            // Save slots count active wall time, even when gameplay runs at double speed.
+            // Retain Unity's long-frame cap so background stalls do not inflate the total.
+            float realDeltaTime = Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
+            _saveManager.TickPlayTime(realDeltaTime, ShouldAdvancePlayTime(currentState));
 #if PAL3
             // Native underwater updates before script commands can enable or
             // disable it, preserving the newly enabled frame's retained UV.
@@ -758,7 +768,7 @@ namespace Pal3.Game
 
             if (currentState == GameState.Combat)
             {
-                _battleManager.Update(deltaTime);
+                _battleManager.Update(deltaTime, realDeltaTime);
             }
             _gamepadFeedback.ProcessBattle(_battleManager.Session);
 
@@ -839,6 +849,8 @@ namespace Pal3.Game
 #endif
             if (_gameTimeProvider.IsPaused)
             {
+                if (_fieldHitBody is not null)
+                    ClearFieldDamage();
                 _wasCameraSuspendedByPause = true;
                 _cursorManager?.Update(_playerGamePlayManager, allowHover: false);
                 return;
@@ -862,14 +874,22 @@ namespace Pal3.Game
                 _cameraManager.LateUpdate(deltaTime);
                 _minimapManager.LateUpdate(deltaTime);
             }
+            UpdateFieldDamage(currentState, deltaTime);
             _cursorManager?.Update(_playerGamePlayManager, allowHover: Application.isFocused);
 #if PAL3A
             _skyboxEffects.Update(deltaTime);
+            if (currentState == GameState.Gameplay && _sceneManager.GetCurrentScene() != null)
+                _taskManager.CapturePendingPictures(mainCamera);
 #endif
         }
 
         private void OnGameSettingsChanged(string settingName)
         {
+            if (settingName == nameof(GameSettings.GameSpeed))
+            {
+                Time.timeScale = _gameSettings.GameSpeed;
+            }
+
             if (settingName == nameof(GameSettings.GamepadVibration) && !_gameSettings.GamepadVibration)
             {
                 _gamepadFeedback?.Disable();
@@ -939,6 +959,7 @@ namespace Pal3.Game
 
         private void OnDisable()
         {
+            ClearFieldDamage();
             Application.lowMemory -= OnLowMemory;
             _gamepadFeedback?.Dispose();
             _gamepadFeedback = null;
@@ -957,7 +978,10 @@ namespace Pal3.Game
                 if (_toonCameraLighting != null)
                     _toonCameraLighting.Detach();
                 if (_gameSettings != null)
+                {
                     _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
+                    Time.timeScale = 1f;
+                }
 
                 var console = DebugLogManager.Instance;
                 if (console != null)

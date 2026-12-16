@@ -1100,6 +1100,7 @@ namespace Pal3.Game.UI.NativeMenus
     {
         private int _revealedFrame = -1;
         internal Action DisabledClick;
+        internal Func<bool> ConfirmTouch;
         internal Func<PointerEventData, Action> RowAction;
 
         public override void OnPointerClick(PointerEventData eventData)
@@ -1109,19 +1110,24 @@ namespace Pal3.Game.UI.NativeMenus
             // Resolve the gesture now. The module reuses eventData, and a
             // double click must follow the same ordering as row selection.
             Action afterClick = RowAction?.Invoke(eventData);
-            if (TryGetComponent(out MenuHighlight item) && item.Group.Presses.DeferClick(this, eventData, afterClick))
+            Func<bool> confirm = ConfirmTouch != null && eventData.IsTouch() ? ConfirmTouch : null;
+            if (TryGetComponent(out MenuHighlight item) && item.Group.Presses.DeferClick(this, eventData, afterClick, confirm))
                 return;
-            ApplyClick(afterClick);
+            ApplyClick(afterClick, confirm);
         }
 
-        internal void ApplyClick(Action afterClick)
+        internal void ApplyClick(Action afterClick, Func<bool> confirm)
         {
             // An earlier click can enable this arrow. Decide once at commit,
             // before the step itself has a chance to disable it again.
             if (!isActiveAndEnabled)
                 return;
             if (IsInteractable())
+            {
+                if (confirm != null && !confirm())
+                    return;
                 onClick.Invoke();
+            }
             else if (!interactable)
                 DisabledClick?.Invoke();
             afterClick?.Invoke();
@@ -1169,6 +1175,11 @@ namespace Pal3.Game.UI.NativeMenus
         }
 
         internal GameObject FocusVisual
+        {
+            get; set;
+        }
+
+        internal Action PreviewTouchRow
         {
             get; set;
         }

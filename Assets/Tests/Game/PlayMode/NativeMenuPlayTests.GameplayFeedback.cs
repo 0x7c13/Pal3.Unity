@@ -469,6 +469,40 @@ namespace Pal3.Game.Tests
         }
 #elif PAL3A
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OuterShushanBridgeDecksMeetTheWalkableBanks()
+        {
+            yield return BootAndEnter();
+            CheckBank("wb", 7, new Vector2Int(100, 156));
+            CheckBank("wn", 25, new Vector2Int(234, 128));
+
+            static void CheckBank(string room, int id, Vector2Int tile)
+            {
+                var scene = SceneStorageLoad("q04", room);
+                var bridge = scene.GetSceneObject(id);
+                Vector3 bank = scene.GetTilemap().GetWorldPosition(tile, 0);
+                var ray = new Ray(bank + Vector3.up * 3f, Vector3.down);
+                float top = float.NegativeInfinity;
+                // Measure the actual POL triangles, independently of the rotation
+                // converter and of the interaction collider's bounding box.
+                foreach (var filter in bridge.GetGameEntity().GetComponentsInChildren<MeshFilter>())
+                {
+                    var surface = filter.gameObject.AddComponent<MeshCollider>();
+                    try
+                    {
+                        surface.sharedMesh = filter.sharedMesh;
+                        if (surface.Raycast(ray, out RaycastHit hit, 6f))
+                            top = Mathf.Max(top, hit.point.y);
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(surface);
+                    }
+                }
+                Assert.That(top, Is.EqualTo(bank.y).Within(0.1f), $"Q04/{room} bridge {id} at {tile}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MechanismLinkedTeapotCanRetryAfterReplacementAndRestoresItsRoute()
         {
             yield return BootAndEnter();

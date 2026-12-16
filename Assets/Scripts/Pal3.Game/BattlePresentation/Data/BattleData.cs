@@ -375,7 +375,6 @@ namespace Pal3.BattleEditor
             DisposeAnimationMetadata();
             _effectLinkers = null;
             _commonDefinitions = null;
-            _numberGlyphs = null;
             _partyModels.Clear();
             _cameraLists = null;
             _effectDefinitions = null;

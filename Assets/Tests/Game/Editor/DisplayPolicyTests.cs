@@ -38,12 +38,43 @@ namespace Pal3.Game.Tests
             Assert.That(FrameRatePolicy.AvailableRates(Mobile(60, 165)), Is.EqualTo(new[] { -1, 30, 60, 165 }));
         }
 
-        [Test]
-        public void IOSOnlyOffersVerifiedCommonTargets()
+        [TestCase(120)]
+        [TestCase(119.88)]
+        public void ProMotionOffersAndSubmitsNinetyAsACap(double maximum)
         {
-            var ios = new DisplayCapabilities(DisplayPlatformKind.IOS, 120, new[] { new DisplayMode(0, 120) });
-            Assert.That(FrameRatePolicy.AvailableRates(ios), Is.EqualTo(new[] { -1, 30, 60, 120 }));
+            var ios = new DisplayCapabilities(DisplayPlatformKind.IOS, maximum, new[] { new DisplayMode(0, maximum, false) });
+            IReadOnlyList<int> rates = FrameRatePolicy.AvailableRates(ios);
+            Assert.That(rates, Is.EqualTo(new[] { -1, 30, 60, 90, 120 }));
+            Assert.That(FrameRatePolicy.NextRate(rates, 60), Is.EqualTo(90));
+            Assert.That(FrameRatePolicy.NextRate(rates, 90), Is.EqualTo(120));
+            FrameRatePlan plan = FrameRatePolicy.Resolve(ios, 90, 1);
+            Assert.That(plan.FrameRate, Is.EqualTo(90));
+            Assert.That(plan.VSyncCount, Is.Zero);
+            Assert.That(plan.Mode.RefreshRate, Is.EqualTo(maximum));
+            Assert.That(plan.PresentationRate, Is.EqualTo(60), "Use conservative pacing for adaptive quality.");
             Assert.That(FrameRatePolicy.Resolve(ios, 40, 1).FrameRate, Is.EqualTo(40), "Explicit legacy targets still adapt.");
+        }
+
+        [Test]
+        public void SavedNinetyCapSurvivesAnIosRefreshLimitAndResume()
+        {
+            var platform = new FakePlatform { Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 60, null) };
+            using var display = new DisplayController(platform);
+            display.Update(0, 90, 1);
+            Assert.That(display.AvailableRates, Is.EqualTo(new[] { -1, 30, 60 }));
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(60));
+            platform.Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 120, null);
+            display.Invalidate();
+            display.Update(.1, 90, 1);
+            Assert.That(display.AvailableRates.Contains(90), Is.True);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(90));
+            Assert.That(display.AdaptedFrameRate, Is.EqualTo(60));
+            display.Update(.2, -1, 1);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(120));
+            platform.Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 60, null);
+            display.Update(2, 90, 1);
+            Assert.That(display.AvailableRates.Contains(90), Is.False);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(60));
         }
 
         [Test]

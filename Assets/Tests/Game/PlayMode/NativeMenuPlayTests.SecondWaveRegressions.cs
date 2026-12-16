@@ -138,6 +138,11 @@ namespace Pal3.Game.Tests
 
                 exactMinimap.VisitedScenes.Add(exactMinimap.CurrentScene);
                 map.Restore(exactMinimap);
+#if PAL3A
+                var baseTexture = (Texture2D)((Engine.Core.Abstraction.ITexture2D[])Field(map, "_miniMapTextures"))[0].NativeObject;
+                Assert.That(baseTexture.GetPixel(0, 0).a, Is.Zero,
+                    "The unexplored map border must remain hidden even if the room was visited.");
+#endif
                 map.Execute(new PlayerActorTilePositionUpdatedNotification(unexploredTile.x, unexploredTile.y, 0, false));
                 var revisited = map.Capture().Layers[0];
                 Assert.That(revisited.IsRevealed(preExploredTile.x, preExploredTile.y), Is.True);

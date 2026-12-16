@@ -57,6 +57,16 @@ namespace Pal3.BattleEditor
                 return false;
             if (AbilityMenuOpen)
                 return !AbilityMenuViewport().Contains(point);
+            if (_presenter.Page == BattleHudPage.Formation)
+            {
+                // Back commits a changed lineup when no actor is selected. A stray
+                // tap must never spend the turn, even if the lineup changed mid-tap.
+                return _viewport.SafeRect.Contains(point) && point.x >= _viewport.SafeRect.center.x &&
+                    _viewport.ToCanvas(point).y < _viewport.CanvasSize.y - 118 &&
+                    !CommandPanelViewport(FormationPanelBounds).Contains(point) &&
+                    HitControl(_viewport.ToCanvas(point), isTouch) == null &&
+                    (_presenter.FormationActor != null || !_battle.HasFormationChanges);
+            }
             if (isTouch && _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection)
                 return control == null;
             bool passive = control == null || control.StartsWith("inspect:", StringComparison.Ordinal);

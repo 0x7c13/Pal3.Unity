@@ -569,6 +569,25 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void TaskPicturesOptIntoNewerSlotProtectionOnlyWhenPresent()
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "q01", Scene = "n04", TaskOrder = new[] { "023" } };
+            store.Write(1, save, IsCurrentVariant);
+            Assert.That(store.Read(1, IsCurrentVariant).Snapshot.Version, Is.EqualTo(2));
+            save.TaskPictures = new()
+            {
+                ["023"] = new byte[] { 1, 2, 3 }
+            };
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.TaskPictureVersion));
+            store.Write(2, save, value => GameSaveSnapshot.SupportsVersion(value.Version));
+            var reread = store.Read(2, value => GameSaveSnapshot.SupportsVersion(value.Version)).Snapshot;
+            Assert.That(reread.Version, Is.EqualTo(GameSaveSnapshot.TaskPictureVersion));
+            Assert.That(reread.TaskPictures["023"], Is.EqualTo(save.TaskPictures["023"]));
+            Assert.That(store.Read(2, IsCurrentVariant).Snapshot, Is.Null);
+        }
+
+        [Test]
         public void OriginalTasksUseDefinitionRowsAndOnlyUpgradeKnownArcImports()
         {
             var definitions = new TaskDefinitionFile(new[]

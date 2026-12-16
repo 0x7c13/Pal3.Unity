@@ -22,6 +22,7 @@ namespace Pal3.Game.UI
     {
         private MenuHighlight _selected;
         private MenuHighlight _hovered;
+        private MenuHighlight _dragPreview;
         private MenuHighlight _visible;
         internal readonly MenuPressArbiter Presses;
         private InputManager _input;
@@ -71,6 +72,15 @@ namespace Pal3.Game.UI
             Refresh();
         }
 
+        // Unlike mouse hover, the preview must not retire the owning touch.
+        internal bool PreviewingDrag => _dragPreview != null;
+
+        internal void PreviewDrag(MenuHighlight item)
+        {
+            _dragPreview = item;
+            Refresh();
+        }
+
         internal void ResumeNavigation()
         {
             Presses.RetirePendingPresses();
@@ -89,6 +99,8 @@ namespace Pal3.Game.UI
         internal void Remove(MenuHighlight item)
         {
             Presses.CancelPress(item);
+            if (item == _dragPreview)
+                PreviewDrag(null);
             Leave(item);
             Deselect(item);
         }
@@ -114,7 +126,7 @@ namespace Pal3.Game.UI
 
         private void Refresh()
         {
-            MenuHighlight next = _hovered != null ? _hovered : _selected;
+            MenuHighlight next = _dragPreview != null ? _dragPreview : _hovered != null ? _hovered : _selected;
             if (_visible == next)
                 return;
             if (_visible != null)

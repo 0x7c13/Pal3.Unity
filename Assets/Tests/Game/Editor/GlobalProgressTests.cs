@@ -20,7 +20,7 @@ namespace Pal3.Game.Tests
         {
             var store = new InMemoryKeyValueStore();
             using var settings = new GameSettings(store);
-            settings.Progress.MarkMovie(@"movie\1A.webm");
+            settings.Progress.MarkMovie(@"movie\1A.bik");
             settings.Progress.MarkMovie("end1");
             settings.ResetSettings();
             using var recreated = new GameSettings(store);

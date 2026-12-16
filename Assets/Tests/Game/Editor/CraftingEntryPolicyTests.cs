@@ -49,11 +49,15 @@ namespace Pal3.Game.Tests
 
             Assert.That(inventory.TryAdd(6201, 22), Is.True);
             Assert.That(inventory.TryAdd(6202, 99), Is.True);
+            Assert.That(crafting.CanCraft(medicine, false), Is.False);
             Assert.That(crafting.TryCraftForEntry(medicine, false, () => throw new System.InvalidOperationException("Unexpected roll"),
-                out _, out _), Is.False);
+                out _, out string reason), Is.False);
+            Assert.That(reason, Does.Contain("上限"));
             Assert.That(inventory.GetQuantity(6201), Is.EqualTo(22));
             Assert.That(crafting.Capture().Compose[0][6202], Is.EqualTo(30));
-            Assert.That(inventory.TryTake(6202, 99), Is.True);
+            Assert.That(inventory.TryTake(6202, 1), Is.True);
+            Assert.That(crafting.CanCraft(medicine, false), Is.True);
+            Assert.That(inventory.TryTake(6202, 98), Is.True);
 
             for (int attempt = 1; attempt <= 11; attempt++)
             {

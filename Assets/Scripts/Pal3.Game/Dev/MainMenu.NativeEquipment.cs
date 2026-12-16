@@ -204,9 +204,10 @@ namespace Pal3.Game.Dev
                     selectedCandidate = candidateId;
                 }
 
+                int? highlightId = view.Highlights.PreviewingDrag ? candidateId : selectedCandidate;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    SetNativeListRowSelected(pair.Value, selectedCandidate.HasValue && pair.Key == selectedCandidate.Value);
+                    SetNativeListRowSelected(pair.Value, pair.Key == highlightId);
                 }
 
                 int? previewCandidateId = previewUnequip ? null : (candidateId ?? selectedCandidate);

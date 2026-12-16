@@ -396,6 +396,119 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionTrapSweepRetainsHitsInACrowdedLayer()
+        {
+            yield return BootAndEnter();
+            var root = new GameObject("Trap sweep test");
+            try
+            {
+                var clock = root.AddComponent<SceneTrapDamageClock>();
+                var origin = new Vector3(0, 1000, 0);
+                BoxCollider target = null;
+                for (int i = 0; i < 25; i++)
+                {
+                    var child = new GameObject();
+                    child.transform.SetParent(root.transform, false);
+                    child.transform.position = origin + Vector3.right * (i + 1);
+                    target = child.AddComponent<BoxCollider>();
+                    target.isTrigger = true;
+                }
+                Physics.SyncTransforms();
+                bool Sweep(float length) => clock.SweepHitsBody(origin, Vector3.one * .1f,
+                    Vector3.right * length, Quaternion.identity, target);
+
+                Assert.That(Sweep(20), Is.False);
+                var buffer = (RaycastHit[])Field(clock, "_sweepHits");
+                Assert.That(buffer.Length, Is.GreaterThanOrEqualTo(20));
+                Assert.That(Sweep(26), Is.True);
+                Assert.That(Sweep(2), Is.False, "Stale results beyond the current count must be ignored.");
+                Assert.That(Field(clock, "_sweepHits"), Is.SameAs(buffer));
+            }
+            finally
+            {
+                Object.Destroy(root);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionTrapShushanRamHurtsPartyAndAnnouncesLongKuiOnce()
+        {
+            yield return BootAndEnter();
+            Get<TeamManager>().AddActor(PlayerActorId.LongKui);
+            var scene = SceneStorageLoad("m11", "2");
+            var rams = scene.GetAllSceneObjects().Values.OfType<ImpulsiveObject>().Where(o => o.IsActivated).ToArray();
+            Assert.That(rams.Length, Is.GreaterThanOrEqualTo(2));
+            Pal3.Instance.Execute(new ActorActivateCommand(2, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
+            var actor = scene.GetActorGameEntity(2);
+            var progress = Get<PlayerProgressManager>();
+            var members = Get<TeamManager>().GetActorsInTeam().Select(id => (int)id).ToArray();
+            var before = members.ToDictionary(id => id, id => progress.GetCurrentAttributes(id)[0]);
+            var controller = (ImpulsiveMechanismSubObjectController)Field(rams[0], "_subObjectController");
+            var clock = controller.Clock;
+            var trigger = (BoxCollider)Field(controller, "_collider");
+            controller.GetType().GetField("_phase", Members).SetValue(controller, 4.5f);
+            Call(controller, "UpdatePose");
+            Assert.That(trigger.enabled, Is.True);
+            var states = Get<GameStateManager>();
+            Assert.That(states.TryGoToState(GameState.UI), Is.True);
+            Call(controller, "OnPlayerActorEntered", null, actor);
+            Assert.That(trigger.enabled, Is.False);
+            Assert.That(clock.Ready, Is.True);
+            Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            Call(controller, "UpdatePose");
+            Assert.That(trigger.enabled, Is.True, "An overlap ignored during a menu must be detected on return.");
+            Assert.That(clock, Is.SameAs(((ImpulsiveMechanismSubObjectController)Field(rams[1], "_subObjectController")).Clock));
+            using var sounds = new OperationFeedbackSoundProbe();
+            Call(rams[0], "OnPlayerActorHit", null, actor);
+            Assert.That(clock.Ready, Is.False);
+            Call(rams[1], "OnPlayerActorHit", null, actor);
+            foreach (int id in members)
+                Assert.That(progress.GetCurrentAttributes(id)[0], Is.EqualTo(SceneDamageTrapController.RemainingHp(
+                    before[id], progress.GetMaximumAttributes(id)[0], 5)));
+            int lost = before[2] - progress.GetCurrentAttributes(2)[0];
+            Assert.That(lost, Is.Positive);
+            Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
+            yield return null;
+            Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
+            Assert.That(sounds.Names().Count(name => name == "wb002"), Is.EqualTo(1));
+            yield return Wait(() => !(bool)Field(rams[0], "_isDuringInteraction"), "wall ram eventually releases control");
+            Assert.That(actor.GetComponent<ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(rams[0].ObjectInfo.Parameters[0], rams[0].ObjectInfo.Parameters[1])));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionTrapLongKuiAnnouncesActualLossOncePerHit()
+        {
+            yield return BootAndEnter();
+            Get<TeamManager>().AddActor(PlayerActorId.LongKui);
+            foreach (var (city, room) in new[] { ("m09", "2"), ("m24", "1"), ("m24", "2") })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var source = scene.GetAllSceneObjects().Values.OfType<DamageTrapObject>().First(item => item.IsActivated);
+                var trap = source.GetGameEntity().GetComponent<SceneDamageTrapController>();
+                Pal3.Instance.Execute(new ActorActivateCommand(2, 1));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(2, source.ObjectInfo.LayerIndex));
+                var actor = scene.GetActorGameEntity(2);
+                var body = actor.GetComponent<CapsuleCollider>();
+                trap.TryStart();
+                var box = (BoxCollider)Field(trap, "_box");
+                actor.Transform.Position = box.transform.TransformPoint(box.center) - actor.Transform.Rotation * body.center;
+                Physics.SyncTransforms();
+                var progress = Get<PlayerProgressManager>();
+                int before = progress.GetCurrentAttributes(2)[0];
+                using var sounds = new OperationFeedbackSoundProbe();
+                Assert.That(Call(trap, "TryHurt", box.transform.position, 5, true), Is.True, city + room);
+                int lost = before - progress.GetCurrentAttributes(2)[0];
+                Assert.That(lost, Is.Positive);
+                Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
+                Assert.That(Call(trap, "TryHurt", box.transform.position, 5, true), Is.False);
+                Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionTrapCollisionDamagesThePartyWithOneSharedCooldown()
         {
             yield return BootAndEnter();
@@ -421,6 +534,29 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.GetCurrentAttributes(id)[0], Is.EqualTo(SceneDamageTrapController.RemainingHp(
                     before[id], progress.GetMaximumAttributes(id)[0], 5)));
             Assert.That((bool)Call(trap, "TryHurt", projectile.transform.position, 5, true), Is.False);
+            var number = (TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText");
+            Assert.That(number.text, Is.EqualTo("-" + (before[0] - progress.GetCurrentAttributes(0)[0])));
+            yield return null;
+            var model = Field(Pal3.Instance, "_fieldHitBody");
+            Assert.That(Field(model, "_fieldHit"), Is.True);
+            yield return Wait(() => !number.gameObject.activeSelf, "field damage fades out");
+            Assert.That(Field(model, "_fieldHit"), Is.False);
+            var leader = scene.GetActorGameEntity(0);
+            Pal3.Instance.ShowFieldDamage(leader, 10);
+            yield return null;
+            Assert.That(Field(model, "_fieldHit"), Is.True);
+            float age = (float)Field(Pal3.Instance, "_fieldDamageAge");
+            Assert.That(age, Is.Positive);
+            var triggerActor = new Engine.Core.Implementation.GameEntity((GameObject)leader.NativeObject);
+            Pal3.Instance.ShowFieldDamage(triggerActor, 0);
+            Assert.That(number.gameObject.activeSelf, Is.True);
+            Assert.That(number.text, Is.EqualTo("-10"));
+            Assert.That(Field(Pal3.Instance, "_fieldDamageAge"), Is.EqualTo(age));
+            Assert.That(Field(Pal3.Instance, "_fieldFlashAge"), Is.EqualTo(0f));
+            Get<Dev.MainMenu>().ShowMenu();
+            yield return null;
+            Assert.That(number.gameObject.activeSelf, Is.False);
+            Assert.That(Field(model, "_fieldHit"), Is.False);
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(20000)]

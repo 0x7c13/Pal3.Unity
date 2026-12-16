@@ -251,7 +251,7 @@ namespace Pal3.ResourceBrowser
                 _vertexBuffers?.Take(renderer, model.Meshes.Length, _materials.UsesToonRendering);
                 renderer.Init(model, _materials, new ModelTextures(this, DirectoryOf(resourcePath)),
                     tagNodePolFile: weapon, tagNodeTextureProvider: weaponPath == null ? null : new ModelTextures(this, DirectoryOf(weaponPath), weaponTexture),
-                    textureFactory: new UnityTextureFactory(), animateTagWater: false);
+                    textureFactory: new UnityTextureFactory(), animateTagWater: false, normalizedTextureOrigin: true);
                 renderer.SampleAnimation(0);
                 if (preserveWeaponPresentation && previous != null)
                     renderer.MoveWeaponPresentationFrom(previous);
@@ -484,7 +484,7 @@ namespace Pal3.ResourceBrowser
                     case Mv3File mv3:
                         var mv3Renderer = go.AddComponent<Mv3ModelRenderer>();
                         _renderers.Add(mv3Renderer);
-                        mv3Renderer.Init(mv3, _materials, textures);
+                        mv3Renderer.Init(mv3, _materials, textures, normalizedTextureOrigin: true);
                         if (!mv3Renderer.IsInitialized)
                         {
                             throw new InvalidOperationException("MV3 model renderer was not initialized after Init.");

@@ -1088,9 +1088,7 @@ namespace Pal3.Game.GameSystems.Minimap
             {
                 position = ToVector(capturedPosition.ToGameBoxPosition());
                 // Preserve the native Y/X/Z order while following a live rotation.
-                Quaternion delta = liveRotation * Quaternion.Inverse(
-                    new GameBoxVector3(info.GameBoxXRotation, info.GameBoxYRotation,
-                        info.GameBoxZRotation).ToUnityQuaternion());
+                Quaternion delta = liveRotation * Quaternion.Inverse(sceneObject.ObjectInfoRotation);
                 Matrix4x4 reflection = Matrix4x4.Scale(new Vector3(-1f, 1f, 1f));
                 rotation = reflection * Matrix4x4.Rotate(delta) * reflection * rotation;
             }

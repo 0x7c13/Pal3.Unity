@@ -179,7 +179,16 @@ namespace Pal3.Game.GamePlay
                 var floor = tilemap.TryGetTile(position, layerIndex, out var tile) ? tile.FloorType : FloorType.Default;
                 if (_playerActorManager.LastKnownLayerIndex is { } previousLayer && previousLayer != layerIndex)
                     _progress.ClearFieldPoisonPosition(_playerActor.Id);
-                if (_progress.UpdateFieldPoisonPosition((PlayerActorId)_playerActor.Id, floor, deltaTime, position.ToGameBoxPosition()))
+                var poison = _progress.UpdateFieldPoisonPosition((PlayerActorId)_playerActor.Id, floor, deltaTime, position.ToGameBoxPosition());
+#if PAL3
+                if (poison.Lost > 0)
+                {
+                    if (poison.FirstHit)
+                        Pal3.Instance.PlayFieldHurtVoice(_playerActor.Id);
+                    Pal3.Instance.ShowFieldDamage(_playerActorGameEntity, poison.Lost);
+                }
+#endif
+                if (poison.Acquired)
                     Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(_playerActor.Id)}中毒"));
             }
 

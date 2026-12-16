@@ -434,6 +434,36 @@ namespace Pal3.Game.Tests
             Assert.That(Get<MainMenu>().IsOpen, Is.False);
         }
 
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SavePointApproachDengyunUpperPointIgnoresLowerTerraceInView()
+        {
+            yield return BootAndEnter();
+            var scene = Get<SceneManager>().LoadScene("m01", "2");
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            var player = scene.GetActorGameEntity(0);
+            player.GetComponent<ActorMovementController>().CancelMovement();
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(95, 31), 0);
+            var point = (SavingPointObject)scene.GetSceneObject(28);
+            player.Transform.Forward = (point.GetGameEntity().Transform.Position - player.Transform.Position).normalized;
+            Assert.That(Get<GameStateManager>().TryGoToState(GameState.Gameplay), Is.True);
+            Physics.SyncTransforms();
+            var gameplay = Get<PlayerGamePlayManager>();
+            Assert.That(gameplay.CanApproachSavingPointOnStraightLine(scene, point, player.Transform.Position, 0), Is.True);
+            object[] selection = { null };
+            Assert.That(Call(gameplay, "TrySelectNativeSpaceSavingPoint", selection), Is.True);
+            Assert.That(selection[0], Is.SameAs(point));
+            Keyboard keyboard = Keyboard.current ?? CreateTestDevice<Keyboard>();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return Wait(() => Get<MainMenu>().IsOpen, "Dengyun upper terrace save point");
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SavePointApproachActualScnOrderCanRejectSpaceDespiteANearbyPoint()
         {

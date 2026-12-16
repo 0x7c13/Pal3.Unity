@@ -44,6 +44,7 @@ namespace Pal3.Game.State
             copy.NativeSceneData = (byte[])NativeSceneData?.Clone();
             copy.NativeStarData = (byte[])NativeStarData?.Clone();
             copy.NativePal3Favor = (int[])NativePal3Favor?.Clone();
+            copy.TaskPictures = TaskPictures == null ? null : new Dictionary<string, byte[]>(TaskPictures);
             copy.TaskOrder = (string[])TaskOrder?.Clone();
             copy.CompletedTaskSlots = (string[])CompletedTaskSlots?.Clone();
             copy.Titles = Titles?.Copy();

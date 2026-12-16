@@ -126,7 +126,7 @@ namespace Pal3.Game.State
             {
                 bool ValidItems(NewGameInheritance data) => data?.IsValid() == true &&
                     data.Items.Keys.All(id => itemIds?.Contains(id) == true);
-                var save = ReadValidated(payload, value => value != null && value.Version == GameSaveSnapshot.CurrentVersion &&
+                var save = ReadValidated(payload, value => value != null && GameSaveSnapshot.SupportsVersion(value.Version) &&
                     value.Game == GameSaveSnapshot.CurrentGame &&
                     (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _);
                 if (save == null)

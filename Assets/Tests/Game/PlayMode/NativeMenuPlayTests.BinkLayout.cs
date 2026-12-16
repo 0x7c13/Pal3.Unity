@@ -6,18 +6,161 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
+    using Input;
     using Core.Command.SceCommands;
     using Command;
     using Command.Extensions;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.Controls;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
     using Video;
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryMovieRequiresThreeSecondsOnOneFingerOrKey()
+        {
+            yield return BootAndEnter();
+            var manager = Get<VideoManager>();
+            Assert.That(manager.AudioPlaybackEnabled, Is.False);
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            var keyboard = _activeFieldInput.AddDevice<Keyboard>();
+            var pad = _activeFieldInput.AddDevice<Gamepad>();
+            var input = Get<InputManager>();
+            input.RecordActiveDevice(touch);
+            var controls = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            var joystick = controls.Joystick.control.device;
+            Assert.That(joystick, Is.InstanceOf<Joystick>());
+#if PAL3
+            const string movie = "Pal3op";
+#elif PAL3A
+            const string movie = "19f2";
+#endif
+            void Finger(UnityEngine.InputSystem.TouchPhase phase, int id = 5) =>
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = new Vector2(id * 40, 200) });
+            var holds = (List<(ButtonControl Button, double Started)>)Field(manager, "_skipHolds");
+            void CompleteHold()
+            {
+                Assert.That(holds.Count, Is.EqualTo(1));
+                holds[0] = (holds[0].Button, Time.realtimeSinceStartupAsDouble - 3.1);
+            }
+            try
+            {
+                manager.Execute(new PlayVideoCommand(movie));
+                yield return null;
+                var hint = (TMPro.TextMeshProUGUI)Field(manager, "_skipHint");
+                var progress = (RectTransform)Field(manager, "_skipProgress");
+                manager.UpdateSkip(joystick);
+                Assert.That(hint.text, Does.Contain("屏幕"), "Movement with the on-screen joystick leads into a movie.");
+                manager.UpdateSkip(keyboard);
+                Assert.That(hint.text, Does.Contain("空格"));
+                for (int tap = 0; tap < 2; tap++)
+                {
+                    Finger(UnityEngine.InputSystem.TouchPhase.Began);
+                    yield return null;
+                    Finger(UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                    Assert.That(Field(manager, "_playback"), Is.Not.Null);
+                    Assert.That(progress.anchorMax.x, Is.Zero);
+                }
+                Finger(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Assert.That(hint.text, Does.Contain("屏幕"));
+                Assert.That(hint.gameObject.activeInHierarchy, Is.True);
+                var corners = new Vector3[4];
+                hint.rectTransform.GetWorldCorners(corners);
+                Assert.That(corners[0].x, Is.GreaterThan(Screen.safeArea.center.x));
+                Assert.That(corners[0].y, Is.GreaterThan(Screen.safeArea.yMin));
+                Assert.That(corners[2].x, Is.LessThan(Screen.safeArea.xMax));
+                Assert.That(corners[2].y, Is.LessThan(Screen.safeArea.center.y));
+                yield return new WaitForSecondsRealtime(1.6f);
+                Assert.That(progress.anchorMax.x, Is.InRange(.45f, .85f));
+                yield return new WaitForSecondsRealtime(1.6f);
+                Assert.That(Field(manager, "_playback"), Is.Null);
+                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Finger(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+
+                manager.Execute(new PlayVideoCommand(movie));
+                yield return null;
+                Finger(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Finger(UnityEngine.InputSystem.TouchPhase.Began, 6);
+                yield return null;
+                Assert.That(holds.Count, Is.EqualTo(2));
+                var secondFinger = holds[1];
+                Finger(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(holds, Has.Count.EqualTo(1));
+                Assert.That(holds[0], Is.EqualTo(secondFinger));
+                CompleteHold();
+                yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Null);
+                Finger(UnityEngine.InputSystem.TouchPhase.Ended, 6);
+                yield return null;
+
+                manager.Execute(new PlayVideoCommand(movie));
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                yield return null;
+                Assert.That(hint.text, Does.Contain("空格"));
+                CompleteHold();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.North));
+                yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Not.Null, "A new button must start its own hold.");
+                Assert.That(progress.anchorMax.x, Is.LessThan(.2f));
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                yield return null;
+                CompleteHold();
+                yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Null);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+
+                // Holding B while A is still pressed must neither inherit A's time
+                // nor lose B's own start when A is released.
+                manager.Execute(new PlayVideoCommand(movie));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return new WaitForSecondsRealtime(.8f);
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South).WithButton(GamepadButton.East));
+                yield return new WaitForSecondsRealtime(.6f);
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.East));
+                yield return null;
+                Assert.That(progress.anchorMax.x, Is.InRange(.16f, .4f));
+                yield return new WaitForSecondsRealtime(2.6f);
+                Assert.That(Field(manager, "_playback"), Is.Null);
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+
+                foreach (var button in new[] { GamepadButton.South, GamepadButton.East, GamepadButton.West, GamepadButton.North })
+                {
+                    manager.Execute(new PlayVideoCommand(movie));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(button));
+                    yield return null;
+                    Assert.That(hint.text, Does.Contain("A/B/X/Y"));
+                    CompleteHold();
+                    yield return null;
+                    Assert.That(Field(manager, "_playback"), Is.Null, button.ToString());
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                }
+            }
+            finally
+            {
+                manager.Execute(new ResetGameStateCommand());
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalBinkFitsTheWholeViewportWithoutNestedLetterboxing()
         {

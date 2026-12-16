@@ -366,6 +366,13 @@ namespace Pal3.Game.GameSystems.Team
 
         public int[] GetMaximumAttributes(int actorId) => MaximumAttributes(actorId, Get(actorId)).ToArray();
 
+        internal (int Current, int Maximum) GetHp(int actorId)
+        {
+            ActorProgress progress = Get(actorId);
+            int maximum = MaximumAttributes(actorId, progress)[0];
+            return (progress.AttributeOverrides[0] ?? maximum, maximum);
+        }
+
         public int[] GetCurrentAttributes(int actorId)
         {
             ActorProgress progress = Get(actorId);

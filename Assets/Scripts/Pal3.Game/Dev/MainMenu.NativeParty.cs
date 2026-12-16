@@ -377,13 +377,21 @@ namespace Pal3.Game.Dev
                 Rect poisonRect = new(613f, top + 85f, 78f, 15f);
 #endif
 
+                // The original PAL3 sidebar labels the orange fill S and the purple fill J.
+#if PAL3
+                const string jingFill = @"ui\GameMainUI\Communal\S_BarProgress.tga";
+                const string shenFill = @"ui\GameMainUI\Communal\J_BarProgress.tga";
+#elif PAL3A
+                const string jingFill = @"ui\GameMainUI\Communal\J_BarProgress.tga";
+                const string shenFill = @"ui\GameMainUI\Communal\S_BarProgress.tga";
+#endif
                 // Draw vital bars BEFORE HeadBk so each bar sockets cleanly behind its circular medallion bezel.
                 DrawNativeVitalBarTrack(view, "Jing " + actorId, cur[0], max[0],
-                    jingBarRect, @"ui\GameMainUI\Communal\J_BarProgress.tga");
+                    jingBarRect, jingFill);
                 DrawNativeVitalBarTrack(view, "Qi " + actorId, cur[1], max[1],
                     qiBarRect, @"ui\GameMainUI\Communal\Q_BarProgress.tga");
                 DrawNativeVitalBarTrack(view, "Shen " + actorId, cur[2], max[2],
-                    shenBarRect, @"ui\GameMainUI\Communal\S_BarProgress.tga");
+                    shenBarRect, shenFill);
 
                 Image headBk = DrawNativePicture(view, @"ui\GameMainUI\Communal\HeadBk.tga", headBkRect);
                 if (headBk != null)
@@ -999,6 +1007,8 @@ namespace Pal3.Game.Dev
             NativeMenuRowHook hook = target.AddComponent<NativeMenuRowHook>();
             hook.Control = target.GetComponent<NativeMenuControl>();
             hook.Control.EndMousePreview = onHoverExit;
+            if (!previewOnTouchPress)
+                hook.Control.PreviewTouchRow = onTouchInspect ?? onHover;
             hook.OnHover = onHover;
             hook.OnFocus = onSelect ?? onHover;
             hook.OnHoverExit = onHoverExit;
