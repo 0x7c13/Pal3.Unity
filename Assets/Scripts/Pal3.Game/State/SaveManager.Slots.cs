@@ -1865,9 +1865,10 @@ namespace Pal3.Game.State
         {
 #if PAL3
             // Old arrival animations hid companions after the entry script.
-            // Keep the restored scene pose for these two story events.
+            // Keep the entry pose only when the scene still assigns the event.
             if (state.Active == false && (scene.IsGuchengAltarCompanion(id) ||
-                state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id)))
+                state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id) ||
+                scene.IsAnxiEventCompanion(id) && state.Script == scene.GetActor(id).GetScriptId()))
                 return;
 #endif
             IGameEntity entity = scene.GetActorGameEntity(id);

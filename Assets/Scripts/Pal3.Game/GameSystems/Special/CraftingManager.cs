@@ -512,6 +512,12 @@ namespace Pal3.Game.GameSystems.Special
                 return false;
             }
 
+            if (medicine && _inventory.GetGrantCapacity(recipe.Product) == 0)
+            {
+                feedback = "该药品持有数量已达上限。";
+                return false;
+            }
+
             // MagicUI::ComboFinal increments the saved float before truncating it for the roll.
             float nextRate = medicine ? Math.Min(1f, _state.MedicineRate(recipe.Actor, recipe.Product) + 0.01f) : 1f;
             int currentChance = (int)(nextRate * 100f);

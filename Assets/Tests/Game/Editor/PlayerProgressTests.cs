@@ -25,6 +25,53 @@ namespace Pal3.Game.Tests
 
     public sealed class PlayerProgressTests
     {
+#if PAL3
+        [TestCase(6225)]
+        [TestCase(6226)]
+        [TestCase(6227)]
+        [TestCase(6228)]
+        [TestCase(6229)]
+        [TestCase(6230)]
+        public void Pal3MedicineGrantsRespectExistingStackAndLegacyExcess(int id)
+        {
+            var notifications = new List<string>();
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [id] = new() { Type = ItemType.Healing, Name = "药" },
+            }, notifications.Add, () => 1, () => true);
+            Assert.That(inventory.TryAdd(id, 101), Is.True);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            inventory.RestoreInventory(0, new Dictionary<int, int> { [id] = 98 });
+            inventory.Execute(new InventoryAddItemCommand(id, 2));
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            inventory.Execute(new InventoryAddItemCommand(id, 1));
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            Assert.That(notifications, Has.Count.EqualTo(1));
+
+            inventory.RestoreInventory(0, new Dictionary<int, int> { [id] = 102 });
+            Assert.That(inventory.TryAdd(id, 1), Is.False);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(102));
+            Assert.That(inventory.TryTake(id, 4), Is.True);
+            Assert.That(inventory.TryAdd(id, 1), Is.True);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+        }
+
+        [Test]
+        public void FullMedicineStackRejectsExchangeBeforeTakingMaterialsOrMoney()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [6201] = new() { Type = ItemType.Healing },
+                [6202] = new() { Type = ItemType.Healing },
+            });
+            inventory.RestoreInventory(20, new Dictionary<int, int> { [6201] = 2, [6202] = 99 });
+            Assert.That(inventory.TryApplyInventoryChanges(new Dictionary<int, long> { [6201] = -2, [6202] = 1 }, -10), Is.False);
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(2));
+            Assert.That(inventory.GetQuantity(6202), Is.EqualTo(99));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(20));
+        }
+
+#endif
         [Test]
         public void NewGameUsesItsAuthoredWeaponAndRestoresExplicitLoadout()
         {

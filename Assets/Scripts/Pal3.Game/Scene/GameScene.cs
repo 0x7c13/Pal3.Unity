@@ -383,6 +383,17 @@ namespace Pal3.Game.Scene
             GetSceneInfo().Is("q12", "q12") && GetActor(actorId) is { IsActive: true } &&
             ServiceLocator.Instance.Get<Script.IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId) == 110600;
 
+        // Q16 entry script 1501 places each companion independently. Their
+        // event scripts distinguish these poses from a normal party arrival.
+        internal bool IsAnxiEventCompanion(int actorId)
+        {
+            if (!GetSceneInfo().Is("q16", "q16") || GetActor(actorId) is not { IsActive: true } actor)
+                return false;
+
+            return ((PlayerActorId)actorId, actor.GetScriptId()) is
+                (PlayerActorId.XueJian, 1267) or (PlayerActorId.LongKui, 1001) or (PlayerActorId.ZiXuan, 1265);
+        }
+
         // Q06 entry script 1501 places Long Kui at the well and assigns
         // dialogue 1253 only while the side quest needs her in the scene.
         internal bool IsLongKuiAtDeyangWell(int actorId) =>

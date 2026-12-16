@@ -63,6 +63,111 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(catalog.InitialHome(enemy.InstanceId).Z, Is.EqualTo(151.262329f).Within(.001f));
         }
 
+#if PAL3
+        [TestCase(509, false)]
+        [TestCase(509, true)]
+        [TestCase(510, false)]
+        public void SingleTargetComboCentersDisplacedEnemyAndReturnsCamera(int comboId, bool interruptCamera)
+        {
+            BattleData data = _session.Data;
+            BattleScenario scenario = Create(false);
+            scenario.Scene = data.SceneMap.CombatSceneMapInfo["M18_1"][Core.Contract.Enums.FloorType.Default].ToUpperInvariant();
+            if (data.SceneMap.CombatSceneElementTypeInfo.TryGetValue(scenario.Scene, out var element))
+                scenario.SceneElement = (int)element;
+            BattleComboDefinition combo = BattleDefinitionCompiler.Build(data, new BattleSetup(scenario)).Combos.Single(c => c.Id == comboId);
+            var requirement = combo.Requirement;
+            scenario.Participants.RemoveAt(0);
+            BattleParticipant enemy = scenario.Participants.Single();
+            enemy.Slot = BattleSlot.Center;
+            enemy.AttributeSource = BattleAttributeSource.ExplicitEffective;
+            enemy.Attributes[0] = enemy.Vitals[0] = 25000;
+            AddComboParty(data, scenario, combo);
+
+            var setup = new BattleSetup(scenario);
+            var definitions = BattleDefinitionCompiler.Build(data, setup);
+            var catalog = new BattleAnimationCatalog(data, setup, definitions);
+            using var preview = new BattlePreview(data, setup);
+            preview.Audio.Muted = preview.Effects.Muted = true;
+            var session = new BattleSession(setup, catalog, definitions: definitions, effects: preview.Effects);
+            preview.BindBattle(session, catalog);
+            session.SetAutomatic(BattleSide.Enemy, false);
+            session.SetAutomatic(BattleSide.Ally, true);
+            session.SetEffectActorPosition(enemy.InstanceId, new BattleMovementPoint(55, 0, 55));
+            var skill = new BattleCommand("P0", BattleAction.Skill, null, requirement.TriggerSkillId);
+            string target = session.GetTargetCandidates(skill).FirstOrDefault()?.Id;
+            var command = new BattleCommand("P0", BattleAction.Skill, target, requirement.TriggerSkillId);
+            Assert.That(session.CanSubmit(command), Is.Null);
+            Assert.That(session.Submit(command), Is.True);
+            session.SetAutomatic(BattleSide.Ally, false);
+            var camera = preview.Camera.Controller;
+            bool worked = false;
+            long version = -1;
+            BattleCameraPose normal = default;
+            for (int step = 0; step < 1500; step++)
+            {
+                session.Step();
+                if (!worked && session.CoAttacks.Any(c => c.ComboId == comboId && c.Worked))
+                {
+                    worked = true;
+                    Assert.That(session.EffectActor(enemy.InstanceId).Position, Is.EqualTo(catalog.CoAttack("P0", combo).EnemyCenter));
+                    Assert.That(session.CoAttackActorVisible(enemy.InstanceId), Is.True);
+                    if (interruptCamera)
+                    {
+                        Assert.That(preview.Camera.StartList(6), Is.True);
+                        version = preview.Camera.ListVersion;
+                    }
+                }
+                if (preview.Camera.ListVersion == 1 && !camera.IsRunning)
+                    normal = camera.Pose;
+                if (worked && !session.HasActiveCoAttack && !camera.IsRunning)
+                    break;
+            }
+            Assert.That(worked, Is.True);
+            Assert.That(session.HasActiveCoAttack, Is.False);
+            Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Running));
+            if (interruptCamera)
+                Assert.That(preview.Camera.ListVersion, Is.EqualTo(version));
+            else
+            {
+                Assert.That(normal.Position, Is.Not.EqualTo(default(BattleMovementPoint)));
+                Assert.That(camera.Pose.Position.X, Is.EqualTo(normal.Position.X).Within(.01f));
+                Assert.That(camera.Pose.Position.Y, Is.EqualTo(normal.Position.Y).Within(.01f));
+                Assert.That(camera.Pose.Position.Z, Is.EqualTo(normal.Position.Z).Within(.01f));
+                Assert.That(camera.Pose.Yaw, Is.EqualTo(normal.Yaw).Within(.001f));
+                Assert.That(camera.Pose.Pitch, Is.EqualTo(normal.Pitch).Within(.001f));
+            }
+            Assert.That(session.GetTargetCandidates(new BattleCommand("P0", BattleAction.Attack, null))
+                .Any(candidate => candidate.Id == enemy.InstanceId), Is.True);
+            session.Abort();
+        }
+
+        private static void AddComboParty(BattleData data, BattleScenario scenario, BattleComboDefinition combo)
+        {
+            var requirement = combo.Requirement;
+            BattleSlot[] slots = { BattleSlot.Center, BattleSlot.Water, BattleSlot.Fire, BattleSlot.Earth };
+            for (int i = 0; i < slots.Length; i++)
+            {
+                int member = requirement.Members[i];
+                BattleParticipant actor = data.CreateParticipant(member, BattleSide.Ally, slots[i]);
+                actor.InstanceId = "P" + i;
+                actor.AttributeSource = BattleAttributeSource.ExplicitEffective;
+                actor.Attributes = new[] { 30000, 100, 999, 80, 30, 30, 10, 0, 0, 0, 0, 0 };
+                actor.Vitals = new[] { 25000, 100, 999 };
+                actor.Level = 60;
+                actor.Skills.Clear();
+                if (i == 0)
+                    actor.Skills.Add(new BattleSkill { Id = requirement.TriggerSkillId, Level = 4, Mastered = true });
+                else
+                    actor.Statuses.Add(new BattleStatus { Id = requirement.AuxiliaryStates[i - 1], Rounds = 9 });
+                var role = ActorConstants.MainActorCombatActorIdMap.First(pair => pair.Value == member).Key;
+                actor.Equipment[0] = data.Database.GameItemInfos.First(pair => pair.Key != 6603 &&
+                    pair.Value.Type == Core.Contract.Enums.ItemType.Weapon && (int)pair.Value.WeaponType == requirement.WeaponTypes[i] &&
+                    pair.Value.ApplicableActors.Contains(role)).Key;
+                scenario.Participants.Add(actor);
+            }
+        }
+#endif
+
         private BattleScenario Create(bool multiple)
         {
             BattleData data = _session.Data;

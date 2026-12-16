@@ -509,6 +509,64 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator AnxiArrivalKeepsEntryScriptCompanions()
+        {
+            yield return BootAndEnter();
+            var team = Get<GameSystems.Team.TeamManager>();
+            team.RestoreFormation(new Dictionary<int, int> { [0] = 2, [1] = 4, [2] = 3, [3] = 0 });
+            var variables = Get<IUserVariableStore<ushort, int>>();
+            variables.Set(32768, 131100);
+            variables.Set(32805, 0);
+            variables.Set(32808, 0);
+            Assert.That(Get<GameSystems.Inventory.InventoryManager>().TryAdd(6304, 1), Is.True);
+            var scene = SceneStorageLoad("q16", "q16");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(1501), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Anxi entry");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 377, 82));
+            AssertPlaced();
+            Pal3.Instance.Execute(new TeamOpenOnSceneChangeCommand());
+            yield return Wait(() => Field(team, "_sceneTransition") == null, "Anxi arrival");
+            AssertPlaced();
+
+            var saves = Get<SaveManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            foreach (int id in new[] { 1, 2, 3 })
+            {
+                snapshot.Actors[id].Active = false;
+                snapshot.Actors[id].X = snapshot.Actors[0].X;
+                snapshot.Actors[id].Z = snapshot.Actors[0].Z;
+            }
+
+            bool restored = false;
+            Call(saves, "RestoreWithRecovery", snapshot, (System.Action)(() => { }),
+                (System.Action)(() => restored = true), (System.Func<GameSaveSnapshot>)null, false);
+            yield return Wait(() => !saves.IsRestoring, "Anxi checkpoint");
+            Assert.That(restored, Is.True);
+            scene = Get<SceneManager>().GetCurrentScene();
+            AssertPlaced();
+
+            variables.Set(32805, 1);
+            variables.Set(32808, 1);
+            variables.Set(32768, 140200);
+            scene = SceneStorageLoad("q16", "q16");
+            Assert.That(scripts.AddScript(1501), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Anxi after the events");
+            foreach (int id in new[] { 1, 2, 3 })
+                Assert.That(scene.IsAnxiEventCompanion(id), Is.False);
+
+            void AssertPlaced()
+            {
+                foreach (var (id, tile) in new[] { (1, new Vector2Int(266, 55)), (2, new Vector2Int(186, 245)), (3, new Vector2Int(28, 114)) })
+                {
+                    var entity = scene.GetActorGameEntity(id);
+                    Assert.That(entity.GetComponent<ActorController>().IsActive, Is.True, $"actor {id}");
+                    Assert.That(entity.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(tile));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GuchengAltarKeepsBothCompanionsWhenCheckpointHidThem()
         {
             yield return BootAndEnter();
