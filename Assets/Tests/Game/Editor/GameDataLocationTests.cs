@@ -511,6 +511,53 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void CombatPreferenceOnlyChangesAfterSuccessfulSave(bool hasPreference, bool failCommit)
+        {
+            var store = new FaultInjectedKeyValueStore();
+            const string key = SettingsBase.TurnBasedCombatPreference;
+            if (hasPreference)
+                store.Set(key, false);
+
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            bool original = settings.IsTurnBasedCombatEnabled;
+            Assert.That(original, Is.EqualTo(!hasPreference));
+            var notifications = new List<string>();
+            settings.OnGameSettingsChanged += notifications.Add;
+
+            if (failCommit)
+                store.FailCommit = () => new IOException("Commit failed");
+            else
+                store.FailSetKey = name => name == key ? new PlayerPrefsException("Set failed") : null;
+
+            Assert.That(settings.TrySaveTurnBasedCombat(original, out _), Is.True);
+            Assert.That(settings.TrySaveTurnBasedCombat(!original, out Exception error), Is.False);
+            Assert.That(error, Is.Not.Null);
+            Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(original));
+            Assert.That(notifications, Is.Empty);
+            Assert.That(store.TryGet(key, out bool restored), Is.EqualTo(hasPreference));
+            if (hasPreference)
+                Assert.That(restored, Is.EqualTo(original));
+
+            store.FailSetKey = null;
+            store.FailCommit = null;
+            settings.SaveSettings();
+            using var afterFailure = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            afterFailure.InitOrLoadSettings();
+            Assert.That(afterFailure.IsTurnBasedCombatEnabled, Is.EqualTo(original));
+
+            Assert.That(settings.TrySaveTurnBasedCombat(!original, out Exception retryError), Is.True);
+            Assert.That(retryError, Is.Null);
+            Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!original));
+            Assert.That(notifications, Is.EqualTo(new[] { nameof(GameSettings.IsTurnBasedCombatEnabled) }));
+            using var afterRetry = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            afterRetry.InitOrLoadSettings();
+            Assert.That(afterRetry.IsTurnBasedCombatEnabled, Is.EqualTo(!original));
+        }
+
         [Test]
         public void PreferenceSetAndCommitFailuresRollBackInMemoryAndRawStoreAndAllowRetry()
         {

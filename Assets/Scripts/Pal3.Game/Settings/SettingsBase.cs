@@ -467,11 +467,16 @@ namespace Pal3.Game.Settings
             {
                 if (_isTurnBasedBattleEnabled != value)
                 {
-                    _isTurnBasedBattleEnabled = value;
                     SettingsStore.Set(TurnBasedCombatPreference, value);
-                    NotifyPropertyChanged();
+                    ApplyTurnBasedCombat(value);
                 }
             }
+        }
+
+        protected void ApplyTurnBasedCombat(bool enabled)
+        {
+            _isTurnBasedBattleEnabled = enabled;
+            NotifyPropertyChanged(nameof(IsTurnBasedCombatEnabled));
         }
 
         #endregion

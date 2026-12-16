@@ -835,6 +835,7 @@ namespace Pal3.Game.State
                 CompletedTaskSlots = _taskManager.GetCompletedTaskSlots(),
 #endif
 #if PAL3
+                RoomBoxPositions = Scene.SceneObjects.PushableObject.CaptureRoomPositions(scene),
                 NativeDivineTreeFlowersOpen = _sceneStateManager.NativeDivineTreeFlowersOpen,
                 TitleMiniGames = ServiceLocator.Instance.Get<Settings.GameSettings>().Progress.StoryMiniGameUnlockMask,
                 Pawnshop = ServiceLocator.Instance.Get<GameSystems.Special.PawnshopManager>().Capture(),
@@ -994,7 +995,7 @@ namespace Pal3.Game.State
 
         private bool ValidateSnapshotState(GameSaveSnapshot save)
         {
-            if (save == null || save.Version != GameSaveSnapshot.CurrentVersion ||
+            if (save == null || !GameSaveSnapshot.SupportsVersion(save.Version) ||
                 save.NativeType17Semantics == false ||
                 save.NativeType17Semantics == true && save.KeepSceneEntryObjectChanges != true ||
                 (save.Battle != null && !save.Battle.IsValid()) ||
@@ -1092,6 +1093,22 @@ namespace Pal3.Game.State
             if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
                 return false;
 
+#if PAL3
+            if (save.Version == GameSaveSnapshot.RoomBoxVersion && save.RoomBoxPositions == null)
+                return false;
+            if (save.RoomBoxPositions != null)
+            {
+                foreach (var (id, position) in save.RoomBoxPositions)
+                {
+                    if (!Finite(position.X) || !Finite(position.Y) || !Finite(position.Z) ||
+                        !Array.Exists(scene.ObjectInfos, info => info.Id == id &&
+                            Scene.SceneObjects.PushableObject.IsRoomBox(info) &&
+                            MathF.Abs(position.Y - info.GameBoxPosition.Y) < .1f &&
+                            map.TryGetTile(position.ToUnityPosition(), info.LayerIndex, out var tile) && tile.IsWalkable()))
+                        return false;
+                }
+            }
+#endif
             return save.World != null && save.Monsters != null;
         }
 
@@ -1710,7 +1727,9 @@ namespace Pal3.Game.State
 #endif
                 foreach ((int actor, SavedSceneActor state) in snapshot.Actors)
                     RestoreActor(scene, actor, state);
-#if PAL3A
+#if PAL3
+                Scene.SceneObjects.PushableObject.RestoreRoomPositions(scene, snapshot.Player, snapshot.RoomBoxPositions);
+#elif PAL3A
                 foreach (var obj in scene.GetAllSceneObjects().Values)
                     if (obj is Scene.SceneObjects.LiftingPlatformObject lift)
                         lift.RestoreLegacyRiderLayer(scene, snapshot.Player);
@@ -1865,8 +1884,11 @@ namespace Pal3.Game.State
                 }
 
                 Vector3 position = entity.Transform.Position;
-                entity.Transform.Position = new Vector3(state.X ?? position.x, state.Y ?? position.y,
-                    state.Z ?? position.z);
+                position = new Vector3(state.X ?? position.x, state.Y ?? position.y, state.Z ?? position.z);
+#if PAL3
+                position = movement.RestoreMonsterPosition(position, checkGate: scene.GetSceneInfo().Is("m24", "1"));
+#endif
+                entity.Transform.Position = position;
             }
 
             // Activating a patrol starts its authored route from the restored position.

@@ -11,5 +11,6 @@ namespace Pal3.Game.Rendering
         Pol,
         Mv3,
         Msh,
+        PolAttachment,
     }
 }

@@ -22,7 +22,7 @@ namespace Pal3.BattleEditor
             "control/ItemList/treasure"
         };
 
-        private static readonly string[] ItemTabLabels = { "恢复", "攻击", "仙宝" };
+        private static readonly string[] ItemTabLabels = { "恢复", "攻击", "状态" };
 
         private static readonly string[] MagicTabSprites =
         {
@@ -61,7 +61,7 @@ namespace Pal3.BattleEditor
             SpriteButton("control/attack", new Rect(63, 381, 46, 46), tooltip: "击 · 普通攻击");
             SpriteButton("control/skill", new Rect(67, 322, 46, 46), tooltip: "技 · 特技");
             SpriteButton("control/magic", new Rect(12, 378, 46, 46), tooltip: "术 · 仙术");
-            SpriteButton("control/item", new Rect(66, 433, 46, 46), tooltip: "物 · 恢复／攻击／仙宝");
+            SpriteButton("control/item", new Rect(66, 433, 46, 46), tooltip: "物 · 恢复／攻击／状态");
             SpriteButton("control/defence", new Rect(121, 378, 46, 46), tooltip: "防 · 防御");
             SpriteButton("control/flee", new Rect(100, 417, 46, 46), tooltip: "逃 · 等待逃跑");
             SpriteButton("control/lineup", new Rect(29, 417, 46, 46), tooltip: "阵 · 拖动角色换位");

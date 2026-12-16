@@ -290,15 +290,20 @@ namespace Pal3.Game.Dev
                 icons.Add(@"ui\GameMainUI\State\state3.tga");
             }
 
+            // Use the strip between the time display and the first portrait.
+            // Keep the vertical page title clear when several effects are active.
+#if PAL3
+            const float size = 24f;
+            const float top = 66f;
+#elif PAL3A
+            const float size = 19f;
+            const float top = 43f;
+#endif
+            const float stride = size + 5f;
+            float left = 772f - size - (icons.Count - 1) * stride;
             for (int i = 0; i < icons.Count; i++)
             {
-                DrawNativePicture(view, icons[i], new Rect(
-#if PAL3
-                    626, 14, 48, 54
-#elif PAL3A
-                    600, 15, 48, 55
-#endif
-                    ), preserveAspect: true);
+                DrawNativePicture(view, icons[i], new Rect(left + i * stride, top, size, size), preserveAspect: true);
             }
         }
 
@@ -343,9 +348,9 @@ namespace Pal3.Game.Dev
                 ActorCombatStateType? poison = _progress.GetRolePoison(actorId);
 
 #if PAL3
-                // Exact original PAL3 C++ (stateui.cpp:382-434,1174-1205; mainpropui.cpp; mainequipui.cpp; magicui.cpp)
-                // and live Win11 800x600 client coordinates with 1:1 intrinsic HeadBk (115x100) and Bar (86x12).
-                float top = i == 0 ? 62f : 60f + i * 122f;
+                // The vertical page title is baked into the frame. Leave it clear
+                // and keep four 100px portraits above the bottom toolbar at y=542.
+                float top = 94f + i * 110f;
                 Rect headBkRect = new(686f, top, 115f, 100f);
                 Rect jingBarRect = new(614f, top + 21f, 86f, 12f);
                 Rect qiBarRect = new(606f, top + 49f, 86f, 12f);

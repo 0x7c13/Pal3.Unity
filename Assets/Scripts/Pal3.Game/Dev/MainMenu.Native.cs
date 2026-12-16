@@ -250,11 +250,11 @@ namespace Pal3.Game.Dev
             _nativeView.ItemThumbnail(itemId, bounds, parent, model, textureOverride, defer);
         }
 
-        private bool NativeModel(string path, Rect bounds, bool rotate = true, bool freezeAtEnd = false)
+        private bool NativeModel(string path, Rect bounds, bool sword = false)
         {
             var host = _nativeView.Rect("Native model " + path, bounds);
             if (NativeMenuModelPreview.TryCreate(_partyResources, _nativeView.Art, path, host,
-                rotate ? 24 : 0, freezeAtEnd))
+                swordViewport: sword ? bounds : null))
                 return true;
             host.gameObject.SetActive(false);
             host.gameObject.Destroy();

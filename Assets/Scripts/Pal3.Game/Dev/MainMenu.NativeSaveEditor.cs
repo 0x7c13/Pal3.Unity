@@ -158,9 +158,45 @@ namespace Pal3.Game.Dev
             }
         }
 
+        private void ShowEditorGlobalSettings()
+        {
+            bool combatEnabled = _gameSettings.IsTurnBasedCombatEnabled;
+            void SaveAndReturn()
+            {
+                if (_gameSettings.TrySaveTurnBasedCombat(combatEnabled, out Exception error))
+                {
+                    ShowEditorSources();
+                    return;
+                }
+
+                NativeConfirm("设置保存失败，战斗开关保持原值。\n" + error.GetBaseException().Message,
+                    "重试保存", ShowEditorSources, SaveAndReturn, "放弃修改", preferConfirm: false);
+            }
+
+            BeginSettingsFrame(SaveAndReturn, false, "全局设置");
+            SettingsText("Scope hint", "适用于所有存档，返回时保存", new Rect(192, 66, 460, 24), 14, SettingsMuted);
+
+            float y = 136;
+            Button first = null;
+            void AddToggle(string title, string hint, Func<bool> get, Action<bool> set)
+            {
+                SettingsText(title + " label", title, new Rect(52, y, 510, 24));
+                SettingsText(title + " hint", hint, new Rect(52, y + 28, 510, 24), 14, SettingsMuted);
+                var button = SettingsToggleButton(title, new Rect(574, y + 4, 174, 42), get, set);
+                first ??= button;
+                SettingsFill(title + " separator", new Rect(52, y + 60, 696, 1), SettingsSeparator);
+                y += 76;
+            }
+
+            AddToggle("开启战斗", "关闭后秒杀接触到的敌人，战斗自动判胜（除必败战斗以外）",
+                () => combatEnabled, value => combatEnabled = value);
+            NativeComplete(first);
+        }
+
         private void DrawEditorSources(int[] slots)
         {
             BeginEditorSources();
+            SettingsButton("全局设置", new Rect(540, 55, 146, 40), ShowEditorGlobalSettings);
             const int pageSize = 5;
             int pages = Math.Max(1, (slots.Length + pageSize - 1) / pageSize);
             _editSourcePage = Math.Clamp(_editSourcePage, 0, pages - 1);

@@ -165,14 +165,15 @@ namespace Pal3.Game.Rendering.Material
             GameBoxBlendFlag blendFlag,
             GameBoxMaterial? sourceMaterial = null)
         {
-            float lightmapScale = rendererType == RendererType.Pol ? PolLightmapScale : DefaultLightmapScale;
+            bool pol = rendererType is RendererType.Pol or RendererType.PolAttachment;
+            float lightmapScale = pol ? PolLightmapScale : DefaultLightmapScale;
             switch (blendFlag)
             {
                 case GameBoxBlendFlag.Opaque:
                     return new[] { CreateMeshMaterial(_opaqueMaterialPool, _opaqueMaterial) };
                 case GameBoxBlendFlag.AlphaBlend:
                 {
-                    float cutoff = rendererType == RendererType.Pol ? PolAlphaCutoff : DefaultAlphaCutoff;
+                    float cutoff = pol ? PolAlphaCutoff : DefaultAlphaCutoff;
                     IMaterial depthWriting = CreateMeshMaterial(_alphaCutoutMaterialPool,
                         _alphaCutoutMaterial);
                     depthWriting.SetFloat(TransparentThresholdPropertyId, cutoff);
@@ -203,7 +204,7 @@ namespace Pal3.Game.Rendering.Material
                 {
                     material.SetFloat(ShaderUtility.GetPropertyIdByName("_SourceDiffuseAlpha"), sourceMaterial?.Diffuse.A ?? 1f);
                     material.SetFloat(ReceiveShadowsPropertyId, 1f);
-                    material.SetFloat(CharacterPropertyId, rendererType is RendererType.Mv3 or RendererType.Msh ? 1f : 0f);
+                    material.SetFloat(CharacterPropertyId, rendererType is RendererType.Mv3 or RendererType.Msh or RendererType.PolAttachment ? 1f : 0f);
                 }
                 return material;
             }

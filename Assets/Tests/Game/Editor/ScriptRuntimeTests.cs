@@ -351,6 +351,53 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if PAL3A
+        [TestCase(1, true, false)]
+        [TestCase(2, false, false)]
+        [TestCase(2, true, true)]
+        [Category("LocalGameData")]
+        public void YuzhouAntiqueDoorRequiresBothTheLacquerBoxAndItsPickupScript(int stage, bool hasBox, bool advances)
+        {
+            string root = Environment.GetEnvironmentVariable("PAL3A_TEST_DATA_ROOT");
+            if (!Directory.Exists(root))
+                Assert.Ignore("Set PAL3A_TEST_DATA_ROOT to read the Yuzhou script.");
+
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            fs.Mount(Path.Combine("scene", "sce.cpk"), 936);
+            using var reader = new SafeBinaryReader(fs.ReadAllBytes(FileConstants.GetSceneSceFileVirtualPath("q09")));
+            var file = new SceFileReader().Read(reader, 936);
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo> { [6649] = new() });
+            if (hasBox)
+                inventory.TryAdd(6649, 1);
+            ServiceLocator.Instance.Register(inventory);
+            try
+            {
+                var scenes = new List<string>();
+                _host = new Host(file.ScriptBlocks[1021]);
+                _host.BeforeDispatch = command =>
+                {
+                    if (command is SceneLoadCommand load)
+                        scenes.Add(load.SceneName);
+                };
+                _host.Variables.Set(0x800F, stage);
+                Assert.That(_host.Manager.TryAddSceneScript(file, file.ScriptBlocks[1021].Description, out uint id), Is.True);
+                Assert.That(id, Is.EqualTo(1021));
+                for (int i = 0; i < 200 && _host.Manager.GetNumberOfRunningScripts() > 0; i++)
+                    _host.Manager.Update(10);
+                Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
+                Assert.That(_host.Variables.Get(0x800F), Is.EqualTo(advances ? 3 : stage));
+                if (advances)
+                    Assert.That(scenes, Is.EqualTo(new[] { "bn02b", "b" }));
+            }
+            finally
+            {
+                ServiceLocator.Instance.Unregister<InventoryManager>();
+            }
+        }
+#endif
+
         [Test]
         public void ConsumeFirstUsesCallerOrderAndWritesTheCurrentScriptsVariable()
         {
@@ -527,6 +574,98 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [Test]
+        public void ForgePreservesLinkedRewardsFromAnExactInventoryRule()
+        {
+            string directory = Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT") ?? Path.GetTempPath();
+            Directory.CreateDirectory(directory);
+            string config = Path.Combine(directory, Guid.NewGuid() + ".json");
+            try
+            {
+                File.WriteAllText(config, @"[{
+                    ""codePage"": 936, ""scriptType"": ""Scene"", ""scriptFile"": ""m24.sce"",
+                    ""scriptId"": 1005, ""description"": ""forge"", ""offset"": 100,
+                    ""reward"": { ""expectedItemId"": 6324, ""linkedChanges"": [6201, 2] }
+                }]");
+                var rules = InventoryScriptPatcher.Load(new PalScriptPatcher(), config, id => id is 6324 or 6201);
+                var grant = new InventoryAddItemCommand(6324, 1);
+                Assert.That(rules.TryPatchCommandInScript(PalScriptType.Scene, 1005, "forge",
+                    100, 936, grant, out var patched, "M24.sce"), Is.True);
+                Assert.That(patched, Is.TypeOf<InventoryGrantRewardCommand>());
+                var reward = (InventoryGrantRewardCommand)patched;
+                var items = new Dictionary<int, GameItemInfo>
+                {
+                    [6324] = new() { Name = "剧情物品" },
+                    [6201] = new() { Name = "附加奖励" }
+                };
+                var messages = new List<string>();
+                using var inventory = new InventoryManager(items, messages.Add);
+                using var progress = new PlayerProgressManager(new Dictionary<int, CombatActorInfo>(), items, null, inventory);
+                progress.Execute(reward);
+                Assert.That(inventory.GetQuantity(6324), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(2));
+                Assert.That(messages, Is.EqualTo(new[] { "得到附加奖励" }));
+
+                Assert.That(rules.TryPatchCommandInScript(PalScriptType.Scene, 1005, "forge",
+                    101, 936, grant, out var fallback, "M24.sce"), Is.True);
+                progress.Execute((InventoryGrantRewardCommand)fallback);
+                Assert.That(inventory.GetQuantity(6324), Is.EqualTo(2));
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(2));
+                Assert.That(messages.Count, Is.EqualTo(1));
+            }
+            finally
+            {
+                File.Delete(config);
+            }
+        }
+
+        [TestCase(1005u, 6324, 6602)]
+        [TestCase(1006u, 6323, 6603)]
+        [Category("LocalGameData")]
+        public void ForgeOnlyAnnouncesTheChosenEquipment(uint scriptId, int plotItem, int equipment)
+        {
+            string root = Environment.GetEnvironmentVariable("PAL3_TEST_DATA_ROOT");
+            if (!Directory.Exists(root))
+                Assert.Ignore("Set PAL3_TEST_DATA_ROOT to read the forge scripts.");
+
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(root, crc, 936);
+            fs.Mount(FileConstants.GetSceneCpkFileRelativePath("M24.cpk"), 936);
+            fs.Mount(FileConstants.BaseDataCpkFileRelativePath, 936);
+            using var database = new SafeBinaryReader(fs.ReadAllBytes(FileConstants.CombatDataFolderVirtualPath + "PAL3_Softstar.gdb"));
+            var gdb = new GdbFileReader().Read(database, 936);
+            using var reader = new SafeBinaryReader(fs.ReadAllBytes(FileConstants.GetSceneSceFileVirtualPath("m24")));
+            var block = new SceFileReader().Read(reader, 936).ScriptBlocks[scriptId];
+            var resolver = new SceCommandTypeResolver();
+            resolver.Init();
+            var parser = new SceCommandParser(resolver);
+            var patcher = new PalScriptPatcher();
+            var messages = new List<string>();
+            using var inventory = new InventoryManager(gdb.GameItemInfos, messages.Add);
+            using var progress = new PlayerProgressManager(gdb.CombatActorInfos, gdb.GameItemInfos, null, inventory, gdb.SkillInfos);
+            _host = new Host(block);
+            using var instructions = new SafeBinaryReader(block.ScriptData);
+            while (instructions.Position < instructions.Length)
+            {
+                long offset = instructions.Position;
+                if (parser.ParseNextCommand(instructions, 936, out _) is not InventoryAddItemCommand grant)
+                    continue;
+
+                Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, scriptId, block.Description,
+                    offset, 936, grant, out _, "m17.sce"), Is.False);
+                if (patcher.TryPatchCommandInScript(PalScriptType.Scene, scriptId, block.Description,
+                        offset, 936, grant, out var patched, "M24.sce"))
+                    _host.Dispatch(patched);
+                else if (!progress.TryHandleScriptReward(grant))
+                    _host.Dispatch(grant);
+            }
+
+            Assert.That(inventory.GetQuantity(plotItem), Is.EqualTo(1));
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(equipment));
+            Assert.That(messages, Is.EqualTo(new[] { "得到" + gdb.GameItemInfos[equipment].Name }));
+        }
+
         [Test, Category("LocalGameData")]
         public void SceneInventoryRuleOnlyAppliesToItsShippedScriptFile()
         {

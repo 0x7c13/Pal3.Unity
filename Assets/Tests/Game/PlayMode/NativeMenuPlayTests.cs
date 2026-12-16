@@ -2511,6 +2511,51 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SwordOverviewKeepsOriginalOrthographicSizeDuringRotation()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+            try
+            {
+                var component = View().Content.GetComponentInChildren<NativeMenuModelPreview>();
+                var preview = (ResourceModelPreview)Field(component, "_preview");
+                var host = (RectTransform)component.transform;
+                var bounds = preview.Root.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
+                float firstOffset = 0f;
+                foreach (float time in new[] { 0f, 3.75f, 7.5f })
+                {
+                    typeof(NativeMenuModelPreview).GetField("_time", Members).SetValue(component, time);
+                    // LateUpdate would advance the angle by an unpredictable frame duration.
+                    Call(component, "Render", (Vector2Int)Field(component, "_lastSize"));
+                    Vector2 Project(Vector3 point) => preview.ProjectReference(point, (int)host.rect.width, (int)host.rect.height) +
+                        new Vector2(host.anchoredPosition.x, -host.anchoredPosition.y);
+                    Assert.That(Project(Vector3.zero).x, Is.EqualTo(392f).Within(.1f));
+                    float offset = Project(Vector3.right).x - Project(Vector3.zero).x;
+                    if (time == 0f)
+                    {
+                        firstOffset = offset;
+                        Assert.That(Mathf.Abs(offset), Is.GreaterThan(30f));
+                    }
+                    else if (time == 3.75f)
+                        Assert.That(Mathf.Abs(offset), Is.LessThan(.1f), "Quarter turn");
+                    else
+                        Assert.That(offset, Is.EqualTo(-firstOffset).Within(.1f), "Half turn");
+                    Assert.That(Project(bounds.max).y, Is.EqualTo(89f).Within(1f));
+                    Assert.That(Project(bounds.min).y, Is.EqualTo(433f).Within(1f));
+                    if (time == 0f && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
+                        Capture(View(), "SwordOverview", overlayOnly: true);
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SwordFlightRemainsVisibleButDisabledInsideAMaze()
         {
             yield return BootAndEnter();

@@ -117,20 +117,26 @@ namespace Pal3.Game.Script.Patcher
         public bool TryPatchCommandInScript(PalScriptType scriptType, uint scriptId, string scriptDescription,
             long positionInScript, int codepage, ICommand command, out ICommand fixedCommand, string scriptFile = null)
         {
-            if (_basePatcher.TryPatchCommandInScript(scriptType, scriptId, scriptDescription, positionInScript,
-                    codepage, command, out fixedCommand, scriptFile))
+            bool patched = _basePatcher.TryPatchCommandInScript(scriptType, scriptId, scriptDescription, positionInScript,
+                codepage, command, out fixedCommand, scriptFile);
+            // A notification-only fix must not discard the site's configured linked rewards.
+            bool silent = fixedCommand is InventoryGrantRewardCommand { SuppressPrimaryNotification: true };
+            if (patched && !silent)
                 return true;
 
             var site = (codepage, scriptType, NormalizeSceneFile(scriptType, scriptFile),
                 scriptId, scriptDescription, positionInScript);
             if (!_rules.TryGetValue(site, out Rule rule))
-                return false;
+                return patched;
 
             if (rule.Reward is { } reward && command is InventoryAddItemCommand grant &&
                 grant.ItemId == reward.ExpectedItemId)
             {
                 fixedCommand = new InventoryGrantRewardCommand(grant.ItemId, grant.Count, reward.ActorId,
-                    reward.Slot, reward.LinkedChanges);
+                    reward.Slot, reward.LinkedChanges)
+                {
+                    SuppressPrimaryNotification = silent
+                };
                 return true;
             }
 
@@ -141,7 +147,7 @@ namespace Pal3.Game.Script.Patcher
                 return true;
             }
 
-            return false;
+            return patched;
         }
 
         private sealed class Rule

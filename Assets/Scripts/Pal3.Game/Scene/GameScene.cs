@@ -986,8 +986,7 @@ namespace Pal3.Game.Scene
             }
 
 #if PAL3
-            if (sceneObject is SpecialSwitchObject special)
-                Tilemap?.SetMonsterBarrier(special, true);
+            Tilemap?.SetMonsterBarrier(sceneObject, true);
             Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
             _activatedSceneObjectAllocations.Add(sceneObject);
@@ -1027,8 +1026,7 @@ namespace Pal3.Game.Scene
             }
 
 #if PAL3
-            if (sceneObject is SpecialSwitchObject special)
-                Tilemap?.SetMonsterBarrier(special, false);
+            Tilemap?.SetMonsterBarrier(sceneObject, false);
             Tilemap?.SetPlayerBarrier(sceneObject, false);
 #endif
             sceneObject.Deactivate();

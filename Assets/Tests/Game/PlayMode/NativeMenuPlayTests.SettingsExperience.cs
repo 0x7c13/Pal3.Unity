@@ -463,6 +463,78 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SkippingBattlesPreservesForcedDefeatOnlyForTheMarkedEncounter()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var coordinator = Get<BattleCoordinator>();
+            var progress = Get<BattleManager>().Progress;
+            bool enabled = settings.IsTurnBasedCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = false;
+                var fight = new CombatEnterBossFightCommand(1, 0, 0, 0, 0, 0);
+                coordinator.Execute(new CombatSetUnbeatableCommand());
+                coordinator.Execute(fight);
+                Assert.That(coordinator.HasActiveBattle, Is.False);
+                Assert.That(progress.ScriptReportsSuccess, Is.False);
+                // PAL3 M10/1005 combines 131 and 83 before starting the fight with Luo Rulie.
+                coordinator.Execute(new CombatSetNoGameOverWhenLoseCommand());
+                coordinator.Execute(new CombatSetUnbeatableCommand());
+                coordinator.Execute(new CombatEnterBossFightCommand(0, 0, 0, 0, 0, 726));
+                Assert.That(progress.ScriptReportsSuccess, Is.False);
+                coordinator.Execute(new CombatSetNoGameOverWhenLoseCommand());
+                coordinator.Execute(fight);
+                Assert.That(progress.ScriptReportsSuccess, Is.True);
+            }
+            finally
+            {
+                settings.IsTurnBasedCombatEnabled = enabled;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GlobalCombatSettingsAllowDiscardAndRetryWhenSavingFails()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var field = typeof(MainMenu).GetField("_gameSettings", Members);
+            object original = field.GetValue(menu);
+            var store = new FaultInjectedPlayModeKeyValueStore();
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            try
+            {
+                menu.ShowMenu();
+                field.SetValue(menu, settings);
+                store.FailCommit = () => new PlayerPrefsException("Commit failed");
+                Call(menu, "ShowEditorGlobalSettings");
+                View().Back();
+                yield return EditorSourcesReady();
+
+                foreach (bool retry in new[] { false, true })
+                {
+                    yield return Activate(ButtonFor("全局设置"), "pad");
+                    yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                    View().Back();
+                    yield return null;
+                    Assert.That(View().Title, Is.EqualTo("重试保存"));
+                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
+                    if (retry)
+                        store.FailCommit = null;
+                    yield return Activate(ButtonFor(retry ? "重试保存" : "放弃修改"), "pad");
+                    yield return EditorSourcesReady();
+                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!retry));
+                }
+            }
+            finally
+            {
+                field.SetValue(menu, original);
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator SettingsExperienceCategoriesDependenciesAndBattleSwitch()
         {
@@ -505,10 +577,26 @@ namespace Pal3.Game.Tests
                 settings.IsAutomaticCombatEnabled = true;
                 settings.IsTurnBasedCombatEnabled = true;
                 Call(menu, "ShowNativeSettings");
+                Assert.That(View().Selectables.Any(control => control.name.StartsWith("开启战斗：")), Is.False);
+                Call(menu, "OpenSaveEditor");
+                yield return EditorSourcesReady();
+                yield return CaptureSettingsNativeFrame(captureSize, "EditorSources");
+                yield return Activate(ButtonFor("全局设置"), "touch");
+                Assert.That(NativeLabel("开启战斗 hint"), Is.EqualTo("关闭后秒杀接触到的敌人，战斗自动判胜（除必败战斗以外）"));
+                Assert.That(View().Title, Is.EqualTo("全局设置"));
+                AssertVisibleControlsFit(View(), "全局设置");
+                yield return CaptureSettingsNativeFrame(captureSize, "EditorSettings");
                 yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                Assert.That(ButtonFor("开启战斗：关闭"), Is.Not.Null);
+                Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
+                View().Back();
+                yield return EditorSourcesReady();
+                Assert.That(Field(menu, "_editDraft"), Is.Null);
+                Call(menu, "ShowNativeSettings");
                 Assert.That(settings.IsTurnBasedCombatEnabled, Is.False);
                 Assert.That(Get<BattleCoordinator>().EncountersEnabled, Is.False);
                 Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "自动战斗：开启").interactable, Is.False);
+                Assert.That(NativeLabel("自动战斗 hint"), Does.Contain("标题画面"));
                 Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
                 yield return Activate(ButtonFor("画面"), "touch");

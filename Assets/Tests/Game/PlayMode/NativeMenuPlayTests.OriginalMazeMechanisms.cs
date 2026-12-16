@@ -52,6 +52,398 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsPenglaiIncensePushLoadsLowerMazeAfterRestore()
+        {
+            yield return BootAndEnter();
+            // Walking onto trigger 6 also loads M06/3, but script 117 lands at (196,196).
+            yield return VerifyScriptedPushAfterRestore("m06", "2", 9, 500, new Vector2Int(176, 171),
+                "m06", "3", 0, new Vector2Int(216, 197));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsDeyangPushLoadsThunderHallAfterRestore()
+        {
+            yield return BootAndEnter();
+            yield return VerifyScriptedPushAfterRestore("q06", "q06", 67, 2019, new Vector2Int(157, 163),
+                "m09", "1", 1, new Vector2Int(18, 222));
+        }
+
+        private static IEnumerator VerifyScriptedPushAfterRestore(string city, string room, int id, int script,
+            Vector2Int approach, string destinationCity, string destinationRoom, int layer, Vector2Int landing)
+        {
+            using var slots = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs(city, room);
+            var scenes = Get<SceneManager>();
+            var players = Get<GamePlay.PlayerActorManager>();
+            bool HasControl() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay &&
+                players.IsPlayerInputEnabled() && players.IsPlayerActorControlEnabled();
+
+            Vector3 CheckSource()
+            {
+                Assert.That(scene.GetSceneInfo().Is(city, room), Is.True);
+                Assert.That(scene.GetActor(0).IsActive, Is.True);
+                var box = scene.GetSceneObject(id);
+                Assert.That(box, Is.TypeOf<PushableObject>());
+                Assert.That(box.IsActivated, Is.True);
+                Assert.That(box.ObjectInfo.ScriptId, Is.EqualTo(script));
+                Assert.That(box.ObjectInfo.Times, Is.EqualTo(255));
+                Assert.That(PushableObject.CanRestorePosition(box.ObjectInfo, scene.GetSceneInfo()), Is.False);
+                return box.GetGameEntity().Transform.Position;
+            }
+
+            void CheckDestination()
+            {
+                var current = scenes.GetCurrentScene();
+                Assert.That(current.GetSceneInfo().Is(destinationCity, destinationRoom), Is.True);
+                Assert.That(current.GetActor(0).IsActive, Is.True);
+                var actor = current.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+                Assert.That(actor.GetCurrentLayerIndex(), Is.EqualTo(layer));
+                Assert.That(actor.GetTilePosition(), Is.EqualTo(landing));
+                Assert.That(HasControl(), Is.True);
+            }
+
+            Vector3 start = CheckSource();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, approach.x, approach.y));
+            Physics.SyncTransforms();
+            Native17Save99();
+            yield return ObjectMovementRestore99();
+            scene = scenes.GetCurrentScene();
+            Assert.That(Vector3.Distance(CheckSource(), start), Is.LessThan(.01f));
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(approach));
+            Assert.That(HasControl(), Is.True);
+
+            // Walk into the object through physics. Only a successful push runs its SCE.
+            var entity = scene.GetSceneObject(id).GetGameEntity();
+            Physics.SyncTransforms();
+            movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+            {
+                [0] = (start, false),
+            }, false);
+            yield return Wait(() => ReferenceEquals(scene, scenes.GetCurrentScene()) &&
+                Vector3.Distance(entity.Transform.Position, start) > .1f, $"push {city}/{room} #{id}");
+            yield return Wait(() => scenes.GetCurrentScene() is { } current &&
+                current.GetSceneInfo().Is(destinationCity, destinationRoom) && HasControl(), $"finish script {script}");
+            CheckDestination();
+            Native17Save99();
+            yield return ObjectMovementRestore99();
+            CheckDestination();
+
+            scene = LoadMazeWithoutCombatNpcs(city, room);
+            Assert.That(Vector3.Distance(CheckSource(), start), Is.LessThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator OriginalMazeMechanismsEveryLinkedBoxReversesAfterSlotReload()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            foreach (var (room, id) in new[] { ("1", 5), ("2", 4), ("3", 4), ("4", 5), ("6", 4) })
+            {
+                var scene = LoadMazeWithoutCombatNpcs("m21", room);
+                var box = scene.GetSceneObject(id);
+                var origin = box.GetGameEntity().Transform.Position;
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                var step = box.GetGameEntity().Transform.Forward * ((size.x + size.z) * .5f);
+                var doors = box.ObjectInfo.Parameters;
+                void CheckPose(int side)
+                {
+                    Assert.That(Vector3.Distance(scene.GetSceneObject(id).GetGameEntity().Transform.Position, origin + step * side),
+                        Is.LessThan(.01f), $"M21/{room} box at {side}");
+                    Assert.That(scene.GetSceneObject(doors[1]).ObjectInfo.SwitchState, Is.EqualTo(side == -1 ? 1 : 0));
+                    Assert.That(scene.GetSceneObject(doors[2]).ObjectInfo.SwitchState, Is.EqualTo(side == 1 ? 1 : 0));
+                }
+
+                CheckPose(0);
+                Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+                foreach (int direction in new[] { 1, -1 })
+                {
+                    foreach (int side in new[] { direction, 0 })
+                    {
+                        box = scene.GetSceneObject(id);
+                        var player = scene.GetActorGameEntity(0);
+                        var delta = step * (side == 0 ? -direction : direction);
+                        player.Transform.Position = box.GetGameEntity().Transform.Position - delta * .8f;
+                        Physics.SyncTransforms();
+                        Call(box, "OnPlayerActorEntered", null, player);
+                        Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                        Assert.That(saves.SaveGameStateToSlot(99), Is.False, "Do not overwrite the last complete pose");
+                        yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"M21/{room} push");
+                        CheckPose(side);
+                        Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+                        yield return ObjectMovementRestore99();
+                        scene = Get<SceneManager>().GetCurrentScene();
+                        CheckPose(side);
+                        if (side != 0)
+                        {
+                            box = scene.GetSceneObject(id);
+                            Assert.That((bool)Call(box, "CanPushTo", box.GetGameEntity().Transform.Forward * side,
+                                step.magnitude), Is.False, "Do not push past an endpoint");
+                        }
+                    }
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator OriginalMazeMechanismsRoomBoxesKeepPlayerClearAcrossTwoSlotLoads()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            // Both piles in each half of the lower Sword Tomb, and both movable
+            // boxes in the short route from the cabin entrance to the rear door.
+            foreach (var (city, room, id, direction) in new[]
+            {
+                ("m02", "3", 11, Vector3.left), ("m02", "3", 10, Vector3.right),
+                ("m24", "5", 17, Vector3.forward), ("m24", "5", 25, Vector3.right),
+                ("m24", "6", 4, Vector3.forward), ("m24", "6", 19, Vector3.forward),
+            })
+            {
+                string label = $"{city}/{room} #{id}";
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var box = scene.GetSceneObject(id);
+                var player = scene.GetActorGameEntity(0);
+                var start = box.GetGameEntity().Transform.Position;
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                float step = (size.x + size.z) * .5f;
+                player.Transform.Position = start - direction * (.8f * step);
+                Physics.SyncTransforms();
+                Assert.That(saves.SaveGameStateToSlot(99), Is.True, label);
+                Call(box, "OnPlayerActorEntered", null, player);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene), label);
+                yield return Wait(() => Vector3.Distance(box.GetGameEntity().Transform.Position, start) > .1f, label);
+                Assert.That(saves.SaveGameStateToSlot(99), Is.False, label);
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, label);
+                var moved = start + direction * step;
+                Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, moved), Is.LessThan(.01f), label);
+                // The player now occupies space that was solid before the push.
+                var position = player.Transform.Position;
+                Assert.That(Vector3.Distance(position, start), Is.LessThan(1f), label);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    Assert.That(saves.SaveGameStateToSlot(99), Is.True, label);
+                    yield return ObjectMovementRestore99();
+                    scene = Get<SceneManager>().GetCurrentScene();
+                    player = scene.GetActorGameEntity(0);
+                    yield return new WaitForFixedUpdate();
+                    yield return new WaitForFixedUpdate();
+                    Assert.That(Vector3.Distance(scene.GetSceneObject(id).GetGameEntity().Transform.Position, moved),
+                        Is.LessThan(.01f), label);
+                    Assert.That(Vector3.Distance(player.Transform.Position, position), Is.LessThan(.15f), label);
+                    Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay), label);
+                    Assert.That(saves.CanSave(), Is.True, label);
+                }
+
+                scene = LoadMazeWithoutCombatNpcs(city, room);
+                Assert.That(Vector3.Distance(scene.GetSceneObject(id).GetGameEntity().Transform.Position, start),
+                    Is.LessThan(.01f), $"Re-entering {label} must reset the puzzle");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsUpperTombBoxesRemainUsableAfterReload()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            foreach (int id in new[] { 11, 12 })
+                Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
+            foreach (var (id, direction) in new[]
+            {
+                (13, Vector3.left), (13, Vector3.left), (29, Vector3.right),
+                (16, Vector3.forward), (15, Vector3.forward),
+            })
+            {
+                var box = scene.GetSceneObject(id);
+                var start = box.GetGameEntity().Transform.Position;
+                var player = scene.GetActorGameEntity(0);
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                float step = (size.x + size.z) * .5f;
+                player.Transform.Position = start - direction * (step * .8f);
+                Physics.SyncTransforms();
+                Call(box, "OnPlayerActorEntered", null, player);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"Push #{id}");
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"Push #{id}");
+                Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                Assert.That(Vector3.Distance(scene.GetSceneObject(id).GetGameEntity().Transform.Position,
+                    start + direction * step), Is.LessThan(.01f), $"Restore #{id}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsOldCheckpointInsideAResetBoxDoesNotPushOnLoad()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            foreach (var (city, room, id) in new[] { ("m02", "3", 4), ("m24", "5", 6), ("m24", "6", 4) })
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var start = scene.GetSceneObject(id).GetGameEntity().Transform.Position;
+                scene.GetActorGameEntity(0).Transform.Position = start;
+                var saves = Get<SaveManager>();
+                var legacy = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                Assert.That(legacy.RoomBoxPositions, Is.Empty);
+                Assert.That(legacy.Version, Is.EqualTo(GameSaveSnapshot.RoomBoxVersion));
+                legacy.Version = 2;
+                Assert.That(legacy.Version, Is.EqualTo(GameSaveSnapshot.RoomBoxVersion));
+                legacy.Version = GameSaveSnapshot.RoomBoxVersion;
+                legacy.RoomBoxPositions = null;
+                Assert.That((bool)Call(saves, "ValidateSnapshot", legacy), Is.False);
+                legacy.Version = 2;
+                var slots = (SaveSlotStore)Field(saves, "_slots");
+                Assert.That(slots.Write(99, legacy, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                yield return new WaitForFixedUpdate();
+                yield return new WaitForFixedUpdate();
+                var player = scene.GetActorGameEntity(0);
+                Assert.That(Vector3.Distance(player.Transform.Position, start), Is.InRange(1.5f, 5f), $"{city}/{room}");
+                Assert.That(player.GetComponent<ActorMovementController>().IsDuringCollision(), Is.False, $"{city}/{room}");
+                Assert.That(scene.GetSceneObject(id).GetGameEntity().Transform.Position, Is.EqualTo(start));
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsLegacyBoxChecksFacingCapsule()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.ZiXuan);
+            const int actor = (int)PlayerActorId.ZiXuan;
+            // Zi Xuan's idle capsule sits about 0.058 units behind her origin.
+            // The last two cases straddle the combined physics contact margin.
+            foreach (var (facing, distance, touches) in new[]
+            {
+                (180f, 1.72f, false), (0f, 1.77f, true),
+                (0f, 1.818f, true), (0f, 1.83f, false),
+            })
+            {
+                var scene = LoadMazeWithoutCombatNpcs("m24", "6");
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(actor));
+                var start = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
+                var player = scene.GetActorGameEntity(actor);
+                var position = start + Vector3.forward * distance;
+                player.Transform.Position = position;
+                player.Transform.Rotation = Quaternion.Euler(0f, facing, 0f);
+                var saves = Get<SaveManager>();
+                var legacy = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                legacy.RoomBoxPositions = null;
+                legacy.Version = 2;
+                var slots = (SaveSlotStore)Field(saves, "_slots");
+                Assert.That(slots.Write(99, legacy, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                player = scene.GetActorGameEntity(actor);
+                yield return new WaitForFixedUpdate();
+                yield return new WaitForFixedUpdate();
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position, Is.EqualTo(start));
+                float drift = Vector3.ProjectOnPlane(player.Transform.Position - position, Vector3.up).magnitude;
+                if (touches)
+                    Assert.That(drift, Is.InRange(.01f, .1f));
+                else
+                    Assert.That(drift, Is.LessThan(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsSaveOnLastStepBeforeBoxContact()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "6");
+            var start = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = start + Vector3.forward * 1.885f;
+            player.Transform.Rotation = Quaternion.Euler(0f, 180f, 0f);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(movement.MoveTowards(start, MovementMode.Walk, false, .125f, Mathf.PI),
+                Is.EqualTo(MovementResult.InProgress));
+            var position = player.Transform.Position;
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            Assert.That(ObjectMovementRead99().RoomBoxPositions, Is.Empty);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position, Is.EqualTo(start));
+            Assert.That(Vector3.Distance(player.Transform.Position, position), Is.LessThan(.15f));
+            Assert.That(Get<SaveManager>().CanSave(), Is.True);
+
+            movement = player.GetComponent<ActorMovementController>();
+            Assert.That(movement.IsDuringCollision(), Is.False);
+            movement.MoveTowards(start, MovementMode.Walk, false, .125f, Mathf.PI);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "Resume push");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "Finish push");
+            Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position.z, Is.LessThan(start.z - 2f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator OriginalMazeMechanismsUnmovedBoxDoesNotDisplaceNearbyPlayer()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "6");
+            var box = scene.GetSceneObject(4);
+            var player = scene.GetActorGameEntity(0);
+            var start = box.GetGameEntity().Transform.Position;
+            var position = start + Vector3.left * 1.78f;
+            player.Transform.Position = position;
+            // At this distance Jing Tian's off-center capsule clears the box
+            // facing -Z, but makes contact facing +Z.
+            player.Transform.Rotation = Quaternion.Euler(0f, 180f, 0f);
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var slot = ObjectMovementRead99();
+            Assert.That(slot.RoomBoxPositions, Is.Empty);
+            Assert.That(slot.Version, Is.GreaterThan(2), "A v2 client must protect the slot from overwrite.");
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var preview = slots.ReadListPreview(99, null);
+            Assert.That(preview.Backup, Is.False);
+            Assert.That(preview.Entry.Version, Is.EqualTo(slot.Version));
+            slot.RoomBoxPositions.Add(4, new GameBoxVector3(float.NaN, 0, 0));
+            Assert.That((bool)Call(saves, "ValidateSnapshot", slot), Is.False);
+            slot.RoomBoxPositions.Clear();
+            slot.RoomBoxPositions.Add(999, position.ToGameBoxPosition());
+            Assert.That((bool)Call(saves, "ValidateSnapshot", slot), Is.False);
+            yield return ObjectMovementRestore99();
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            Assert.That(Vector3.ProjectOnPlane(player.Transform.Position - position, Vector3.up).magnitude, Is.LessThan(.01f));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position, Is.EqualTo(start));
+
+            player.Transform.Rotation = Quaternion.identity;
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            Assert.That(position.x - player.Transform.Position.x, Is.InRange(.02f, .04f));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position, Is.EqualTo(start));
+
+            LoadMazeWithoutCombatNpcs("m24", "3");
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var ordinary = ObjectMovementRead99();
+            Assert.That(ordinary.RoomBoxPositions, Is.Null);
+            Assert.That(ordinary.Version, Is.EqualTo(2));
+            Assert.That(slots.ReadListPreview(99, null).Entry.Version, Is.EqualTo(2));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator OriginalMazeMechanismsApplyNativeReloadRules()
         {
             yield return BootAndEnter();

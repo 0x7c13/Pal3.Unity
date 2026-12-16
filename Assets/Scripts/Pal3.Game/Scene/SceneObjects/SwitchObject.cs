@@ -225,6 +225,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     // Remove collider to allow player to pass through
                     if (ObjectInfo.Parameters[0] == 1 && _meshCollider != null)
                     {
+                        ctx.CurrentScene.GetTilemap().SetMonsterBarrier(this, false);
                         _meshCollider.Destroy();
                         _meshCollider = null;
                     }
@@ -264,6 +265,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         }
                         if (_meshCollider != null)
                         {
+                            ctx.CurrentScene.GetTilemap().SetMonsterBarrier(this, false);
                             _meshCollider.Destroy();
                             _meshCollider = null;
                         }

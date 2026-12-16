@@ -97,7 +97,7 @@ namespace Pal3.Game.Tests
             Assert.That(SaveSlotStore.ReadImportedSnapshot(bytes, IsCurrentVariant), Is.Null);
             foreach (string payload in new[]
             {
-                "{\"Version\":" + (GameSaveSnapshot.CurrentVersion + 1) + "}",
+                "{\"Version\":" + (GameSaveSnapshot.LatestSupportedVersion + 1) + "}",
                 "{\"Version\":" + GameSaveSnapshot.CurrentVersion + ",\"Game\":\"FOREIGN\"}",
             })
             {
@@ -478,7 +478,7 @@ namespace Pal3.Game.Tests
             string primary = store.GetSlotPath(1);
             string existing = File.ReadAllText(primary);
             string unknownData = new string('[', depth) + "true" + new string(']', depth);
-            string payload = $"{{\"AddedInNewerVersion\":{unknownData},\"Version\":{GameSaveSnapshot.CurrentVersion + 1}}}";
+            string payload = $"{{\"AddedInNewerVersion\":{unknownData},\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}";
             using var sha256 = SHA256.Create();
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(payload))).Replace("-", string.Empty);
             string future = $"PAL3SAVE {digest}\n{payload}";

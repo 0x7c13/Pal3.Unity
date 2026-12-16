@@ -1527,7 +1527,7 @@ namespace Pal3.Game.Dev
                     $"编号：{entry.Id}\n" +
                     $"资源：music.cpk\\music\\{entry.Id}.mp3\n" +
                     $"类型：{(entry.IsCombatTrack ? "战斗配乐" : "场景 / 剧情配乐")}" +
-                    (blocked ? "\n\n提示：当前设置关闭了回合制战斗，AudioManager 会过滤战斗配乐。" : string.Empty);
+                    (blocked ? "\n\n提示：当前关闭了回合制战斗，请在「逆天改命」的全局设置中开启战斗后再试听。" : string.Empty);
 
                 if (!string.IsNullOrEmpty(_nativeGalleryPlayingTrack))
                 {
@@ -2303,7 +2303,7 @@ namespace Pal3.Game.Dev
                     "· 合理搭配五灵仙术与站位，可在战斗中获得显著优势。\n\n" +
                     "【界面与显示适配】\n" +
                     "· 原生菜单保留原版 800×600（4:3）构图，在宽屏、竖屏及异形安全区内等比居中缩放，不拉伸变形。\n" +
-                    "· 可在系统设置中调节音乐/音效音量、视角速度、调试信息、回合制战斗、自动战斗与画面效果。",
+                    "· 可在系统设置中调节音乐/音效音量、视角速度、调试信息、自动战斗与画面效果。",
             };
         }
 

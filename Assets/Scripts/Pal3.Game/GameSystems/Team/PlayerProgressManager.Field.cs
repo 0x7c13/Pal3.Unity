@@ -188,6 +188,9 @@ namespace Pal3.Game.GameSystems.Team
 
         internal bool HasFieldEffect(FieldEffects effect) => (GetActiveFieldEffects(Get(0)) & effect) != 0;
 
+        internal uint GetContactEncounterCount(uint authoredCount) =>
+            HasFieldEffect(FieldEffects.LureMoreMonsters) ? 6u : Math.Clamp(authoredCount, 1u, 6u);
+
         internal bool HasFieldExperienceBoost => HasFieldEffect(FieldEffects.ExperienceBoost);
 
         internal bool TryGetActiveFieldEffects(out FieldEffects effects, out float remainingSeconds)

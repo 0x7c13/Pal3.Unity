@@ -169,7 +169,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
                 ScriptState.BeginBattle(Array.IndexOf(context.EnemyIds, 722u) >= 0);
 #endif
-                _battleManager.Progress.SkipEncounter();
+                _battleManager.Progress.SkipEncounter(context.IsUnbeatable);
                 DeactivateEncounter(context);
                 return;
             }

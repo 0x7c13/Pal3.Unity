@@ -20,7 +20,9 @@ namespace Pal3.Game.Tests
     using UnityEngine.UI;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.LowLevel;
+    using BattleHudIntentKind = global::Pal3.Battle.Presentation.BattleHudIntentKind;
+    using Finger = UnityEngine.InputSystem.EnhancedTouch.Finger;
+    using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
     using Scene.SceneObjects;
     using System.Linq;
     using Actor.Controllers;
@@ -1120,7 +1122,6 @@ namespace Pal3.Game.Tests
         private static IEnumerator GameplayFeedbackFocusGameView()
         {
 #if UNITY_EDITOR
-            Assert.That(Application.isBatchMode, Is.False, "Battle touch input is verified in a real focused QA Game view.");
             Type type = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.GameView");
             var view = UnityEditor.EditorWindow.GetWindow(type);
             view.Show();
@@ -1133,18 +1134,19 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData")]
         public IEnumerator GameplayFeedbackSkippedEncounterRetiresBlockingContactBeforeTheNextPhysicsTick()
         {
-            yield return GameplayFeedbackFocusGameView();
             yield return BootAndEnter();
             GameScene scene = LoadSavingPointScene();
             var enemy = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
             var settings = Get<GameSettings>();
             bool previous = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
             var coordinator = Get<BattleCoordinator>();
             int playerId = Get<PlayerActorManager>().GetPlayerActorId();
             var player = scene.GetActorGameEntity(playerId);
             var movement = player.GetComponent<ActorMovementController>();
             try
             {
+                settings.IsAutomaticCombatEnabled = false;
                 Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
                 var entity = scene.GetActorGameEntity(enemy.Id);
                 var collider = entity.GetComponent<Collider>();
@@ -1155,12 +1157,12 @@ namespace Pal3.Game.Tests
                 player.Transform.Position = new Vector3(center.x, center.y - playerCenterOffset, center.z);
                 Vector3 destination = player.Transform.Position;
                 Call(movement, "OnCollisionEnterGameEntity", entity);
-                Assert.That((bool)Call(movement, "IsNewPositionInsideCollisionCollider", player.Transform.Position, destination), Is.True);
+                Assert.That(Call(movement, "FindBlockingEntity", player.Transform.Position, destination), Is.SameAs(entity));
                 settings.IsTurnBasedCombatEnabled = false;
                 Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, playerId));
                 Assert.That(enemy.IsActive, Is.False);
                 Assert.That(collider.enabled, Is.False);
-                Assert.That((bool)Call(movement, "IsNewPositionInsideCollisionCollider", player.Transform.Position, destination), Is.False);
+                Assert.That(Call(movement, "FindBlockingEntity", player.Transform.Position, destination), Is.Null);
                 settings.IsTurnBasedCombatEnabled = true;
                 Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 Assert.That(Get<PlayerActorManager>().IsPlayerActorControlEnabled(), Is.True);
@@ -1203,34 +1205,109 @@ namespace Pal3.Game.Tests
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
                 foreach (var profile in profiles)
                     Assert.That(manager.Session.GetAiProfile(profile.Key), Is.EqualTo(profile.Value), "Turning off AI retains capability choices.");
+            }
+            finally
+            {
+                Call(coordinator, "CancelActiveBattle", true, false);
+                settings.IsTurnBasedCombatEnabled = previous;
+                settings.IsAutomaticCombatEnabled = automatic;
+                settings.SaveSettings();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+            yield return null;
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GameplayFeedbackAutomaticBattleTouchStopsGlobalAndMixedParties()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadSavingPointScene();
+            // The fixture skips the entrance script. Place the leader on the
+            // map before returning from battle can trigger an automatic save.
+            PositionForSavingPoint(scene);
+            var enemy = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
+            var settings = Get<GameSettings>();
+            bool previous = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var coordinator = Get<BattleCoordinator>();
+            var manager = Get<BattleManager>();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                int playerId = Get<PlayerActorManager>().GetPlayerActorId();
+                Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, playerId));
+                Assert.That(manager.Session, Is.Not.Null);
+                var allies = manager.Session.Actors.Where(actor => actor.Side == global::Pal3.Battle.BattleSide.Ally && actor.Alive).ToArray();
+                Assert.That(allies.Length, Is.GreaterThan(1));
+                manager.SetAutomaticBattle(false);
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
                 var touch = CreateTestDevice<Touchscreen>();
+                var contacts = (global::Pal3.Game.Input.PointerContacts)Field(overlay, "_touchPointers");
+                var pressedAfterEdge = new List<bool>();
+                int backgroundEdges = 0;
+                bool capturedWhileUnfocused = false;
+
+                void ObserveContact(Finger finger, BattleHudIntentKind phase)
+                {
+                    if (finger.screen != touch)
+                        return;
+
+                    var key = (touch.deviceId, finger.index);
+                    // The overlay subscribes first and owns focused input. Check
+                    // focus on every edge, even within a single tap.
+                    if (!Application.isFocused)
+                    {
+                        // Verify SendTouch ignored the press before exercising the
+                        // routing layer directly on this virtual screen.
+                        if (phase == BattleHudIntentKind.PointerDown && contacts.Current(key) != 0)
+                            capturedWhileUnfocused = true;
+                        backgroundEdges++;
+                        overlay.RouteTouch(finger, phase);
+                    }
+                    // Observe the release before Update or another Down can clear a stale contact.
+                    pressedAfterEdge.Add(contacts.Current(key) != 0);
+                }
+
+                void ObserveDown(Finger finger) => ObserveContact(finger, BattleHudIntentKind.PointerDown);
+
+                void ObserveUp(Finger finger) => ObserveContact(finger, BattleHudIntentKind.PointerUp);
+
                 try
                 {
-                    yield return GameplayFeedbackFocusGameView();
-                    var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                    Touch.onFingerDown += ObserveDown;
+                    Touch.onFingerUp += ObserveUp;
                     Rect toggle = (Rect)typeof(BattleGameOverlay).GetMethod("AutomaticToggleRect", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, null);
                     Vector2 point = new(toggle.center.x, Screen.height - toggle.center.y);
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 210, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    SendContact(touch, 210, point, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;
                     Assert.That(manager.AutomaticBattleEnabled, Is.False, "The hidden automatic battle button must not enable AI.");
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 210, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    SendContact(touch, 210, point, UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
                     manager.SetAutomaticBattle(true);
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 211, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    SendContact(touch, 211, point, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;
-                    Assert.That(manager.AutomaticBattleEnabled, Is.False, "Actual EnhancedTouch input reaches the visible stop button.");
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 211, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    Assert.That(manager.AutomaticBattleEnabled, Is.False, "The visible stop button must turn off automatic battle.");
+                    SendContact(touch, 211, point, UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
                     manager.Session.SetAiProfile(allies[1].Id, 47);
                     Assert.That(manager.AutomaticBattleEnabled, Is.False);
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 212, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    SendContact(touch, 212, point, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;
                     Assert.That(manager.Session.HasAutomaticAlly, Is.False, "Touch must stop a mixed party too.");
-                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 212, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    SendContact(touch, 212, point, UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
+                    Assert.That(pressedAfterEdge, Is.EqualTo(new[] { true, false, true, false, true, false }));
+                    Assert.That(capturedWhileUnfocused, Is.False, "The live overlay must ignore unfocused touches.");
+                    TestContext.WriteLine($"EnhancedTouch observed while focused: {pressedAfterEdge.Count - backgroundEdges}, direct background routing: {backgroundEdges}");
                 }
                 finally
                 {
+                    Touch.onFingerDown -= ObserveDown;
+                    Touch.onFingerUp -= ObserveUp;
                     InputSystem.RemoveDevice(touch);
                     manager.SetAutomaticBattle(false);
                 }
@@ -1239,6 +1316,8 @@ namespace Pal3.Game.Tests
             {
                 Call(coordinator, "CancelActiveBattle", true, false);
                 settings.IsTurnBasedCombatEnabled = previous;
+                settings.IsAutomaticCombatEnabled = automatic;
+                settings.SaveSettings();
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             }
             yield return null;

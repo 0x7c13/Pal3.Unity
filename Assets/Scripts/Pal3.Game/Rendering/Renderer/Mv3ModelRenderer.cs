@@ -258,7 +258,8 @@ namespace Pal3.Game.Rendering.Renderer
                             isStaticObject: false,
                             tagNodeTintColor,
                             textureFactory: textureFactory,
-                            animateWater: animateTagWater);
+                            animateWater: animateTagWater,
+                            characterAttachment: true);
 
                         _tagNodes[i].Transform.SetLocalPositionAndRotation(
                             mv3File.TagNodes[i].TagFrames[0].GameBoxPosition

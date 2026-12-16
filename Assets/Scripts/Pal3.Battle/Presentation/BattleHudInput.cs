@@ -90,7 +90,7 @@ namespace Pal3.Battle.Presentation
     public sealed partial class BattleHudPresenter
     {
         private static readonly string[] MagicCategoryLabels = { "水", "火", "雷", "风", "土", "双系" };
-        private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "仙宝" };
+        private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "状态" };
         private static readonly string[] CategoryControlIds = { "category:0", "category:1", "category:2", "category:3", "category:4", "category:5" };
         private static readonly string[] AiFlagLabels = { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" };
         private static readonly string[] AiFlagControlIds = { "flag:0", "flag:1", "flag:2", "flag:3", "flag:4", "flag:5" };

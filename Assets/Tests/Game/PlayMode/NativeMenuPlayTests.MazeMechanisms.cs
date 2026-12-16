@@ -37,6 +37,574 @@ namespace Pal3.Game.Tests
             return scene;
         }
 
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombTapStopsAtInterveningBox()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var obstacle = scene.GetSceneObject(29).GetGameEntity();
+            var start = obstacle.Transform.Position;
+            var target = scene.GetSceneObject(16).GetGameEntity().Transform.Position;
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(120, 164), 0);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+            {
+                [0] = (target, false),
+            }, false);
+            float limit = Time.realtimeSinceStartup + 4f;
+            while (movement.IsMovementInProgress() && Time.realtimeSinceStartup < limit)
+                yield return null;
+            Assert.That(movement.IsMovementInProgress(), Is.False, $"Blocked by 29 at {player.Transform.Position} moving toward {target} with collision={movement.IsDuringCollision()}");
+            Assert.That(obstacle.Transform.Position, Is.EqualTo(start));
+            Assert.That(Vector3.Distance(player.Transform.Position, start), Is.LessThan(2.6f));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            var away = player.Transform.Position + Vector3.back;
+            Assert.That(movement.MoveTowards(away, MovementMode.Walk, false, .125f, 1f), Is.Not.EqualTo(MovementResult.Blocked));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackShortTapStepsStopAtOffsetBoxContact()
+        {
+            yield return BootAndEnter();
+            foreach (var leader in new[] { PlayerActorId.XueJian, PlayerActorId.ChangQing })
+            {
+                Get<GameSystems.Team.TeamManager>().AddActor(leader);
+                var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand((int)leader));
+                var player = scene.GetActorGameEntity((int)leader);
+                var movement = player.GetComponent<ActorMovementController>();
+                var box = scene.GetSceneObject(29).GetGameEntity();
+                var start = box.Transform.Position;
+                player.Transform.Rotation = Quaternion.identity;
+                player.Transform.Position = start + Vector3.back * 1.85f;
+                movement.SetupPath(new[] { start }, MovementMode.Walk, Engine.Navigation.EndOfPathActionType.Idle, false);
+                var capsule = player.GetComponent<ActorActionController>().GetCollider();
+                var obstacle = box.GetComponent<BoxCollider>();
+                var center = capsule.transform.TransformVector(capsule.center);
+                // The walking capsule reaches the box before the next short step
+                // can bring a probe based on the character origin to its face.
+                float distance = obstacle.size.z * .5f + capsule.radius + center.z + .005f;
+                player.Transform.Position = start + Vector3.back * distance;
+                Physics.SyncTransforms();
+                Call(movement, "OnCollisionEnterGameEntity", box);
+                var contact = player.Transform.Position;
+                Call(movement, "OnUpdateGameEntity", 1f / 240f);
+                Assert.That(movement.IsMovementInProgress(), Is.False, leader.ToString());
+                Assert.That(player.Transform.Position, Is.EqualTo(contact));
+                Assert.That(box.Transform.Position, Is.EqualTo(start));
+
+                // Even with the capsule pressed against the face, a nearly
+                // parallel tap must still let the player slide out.
+                player.Transform.Position = contact + Vector3.forward * .006f;
+                var along = player.Transform.Position + Vector3.right + Vector3.forward * .05f;
+                movement.SetupPath(new[] { along }, MovementMode.Walk, Engine.Navigation.EndOfPathActionType.Idle, false);
+                Physics.SyncTransforms();
+                Call(movement, "OnUpdateGameEntity", 1f / 240f);
+                Assert.That(player.Transform.Position.x, Is.GreaterThan(contact.x));
+                Assert.That(movement.IsMovementInProgress(), Is.True);
+
+                movement.SetupPath(new[] { contact + Vector3.back }, MovementMode.Walk, Engine.Navigation.EndOfPathActionType.Idle, false);
+                Call(movement, "OnUpdateGameEntity", 1f / 240f);
+                Assert.That(player.Transform.Position.z, Is.LessThan(contact.z));
+                Call(movement, "OnCollisionExitGameEntity", box);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackBoxContactEndsATapEvenWhenAnotherColliderArrivesFirst()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var box = scene.GetSceneObject(29).GetGameEntity();
+            var start = box.Transform.Position;
+            float radius = player.GetComponent<ActorActionController>().GetCollider().radius;
+            player.Transform.Position = start + Vector3.back * (1.25f + radius);
+            var blocker = Engine.Core.Implementation.GameEntityFactory.Create("QA adjacent obstacle",
+                Get<SceneManager>().GetSceneRootGameEntity(), worldPositionStays: false);
+            try
+            {
+                // Two contacts at the seam can be delivered in either order.
+                var wall = blocker.AddComponent<BoxCollider>();
+                wall.size = new Vector3(.5f, 3f, .5f);
+                blocker.Transform.Position = start + Vector3.up + Vector3.back;
+                Physics.SyncTransforms();
+                movement.SetupPath(new[] { start }, MovementMode.Walk, Engine.Navigation.EndOfPathActionType.Idle, false);
+                Call(movement, "OnCollisionEnterGameEntity", blocker);
+                var origin = player.Transform.Position;
+                Call(movement, "OnUpdateGameEntity", .05f);
+                Assert.That(player.Transform.Position, Is.EqualTo(origin));
+                Assert.That(movement.IsMovementInProgress(), Is.True, "Ordinary contact can clear on the next frame.");
+
+                Call(movement, "OnCollisionEnterGameEntity", box);
+                Call(movement, "OnUpdateGameEntity", .05f);
+                Assert.That(movement.IsMovementInProgress(), Is.False, "The box also blocks this step.");
+                Assert.That(box.Transform.Position, Is.EqualTo(start));
+                Assert.That(movement.MoveTowards(origin + Vector3.back, MovementMode.Walk, false, .125f, 1f),
+                    Is.Not.EqualTo(MovementResult.Blocked));
+            }
+            finally
+            {
+                Call(movement, "OnCollisionExitGameEntity", blocker);
+                Call(movement, "OnCollisionExitGameEntity", box);
+                blocker.Destroy();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSummitPatrolRestoresAnAirborneCheckpointOnTheGround()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeMechanismScene("m11", "2");
+            var actor = scene.GetActorGameEntity(29);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var points = ((Engine.Navigation.Path)Field(movement, "_currentPath")).GetAllWayPoints();
+            Vector3 position = Vector3.Lerp(points[0], points[1], .5f);
+            Assert.That(scene.GetTilemap().TryGetTile(position, 0, out var floor) && floor.IsWalkable(), Is.True);
+            position.y = floor.GameBoxYPosition.ToUnityYPosition() + .5f;
+            Assert.That(movement.RestoreMonsterPosition(position, checkGate: false), Is.EqualTo(position));
+            position.y = floor.GameBoxYPosition.ToUnityYPosition() + 25.6f;
+            actor.Transform.Position = position;
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            Assert.That(ObjectMovementRead99().Actors[29].Y, Is.EqualTo(position.y).Within(.01f));
+
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            Vector3 restored = scene.GetActorGameEntity(29).Transform.Position;
+            Assert.That(scene.GetTilemap().TryGetTile(restored, 0, out var ground) && ground.IsWalkable(), Is.True);
+            Assert.That(restored.y, Is.EqualTo(ground.GameBoxYPosition.ToUnityYPosition()).Within(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackLegacyPatrolRestoresLowAndHighWaypoints()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            foreach (var (city, room, id) in new[] { ("m11", "2", 22), ("m08", "1a", 11) })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var info = scene.GetActor(id).Info;
+                Assert.That(info.InitBehaviour, Is.EqualTo(ActorBehaviourType.PathFollow));
+                Vector3 old = info.Path.GameBoxWaypoints[1].ToUnityPosition();
+                Assert.That(scene.GetTilemap().TryGetTile(old, 0, out var floor) && floor.IsWalkable(), Is.True);
+                Assert.That(Mathf.Abs(old.y - floor.GameBoxYPosition.ToUnityYPosition()), Is.GreaterThan(scene.MaxWalkingStep));
+                scene.GetActorGameEntity(id).Transform.Position = old;
+                Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                Assert.That(ObjectMovementRead99().Actors[id].Y, Is.EqualTo(old.y).Within(.01f));
+
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                Vector3 restored = scene.GetActorGameEntity(id).Transform.Position;
+                Assert.That(scene.GetTilemap().TryGetTile(restored, 0, out var ground) && ground.IsWalkable(), Is.True);
+                Assert.That(restored.y, Is.EqualTo(ground.GameBoxYPosition.ToUnityYPosition()).Within(.01f), city);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackTowerPatrolTurnsOnTheWalkableSideAfterReload()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = SceneStorageLoad("m17", "5");
+            var actor = scene.GetActorGameEntity(11);
+            var old = scene.GetActor(11).Info.Path.GameBoxWaypoints[1].ToUnityPosition();
+            Assert.That(scene.GetTilemap().TryGetTile(old, 0, out var edge) && !edge.IsWalkable(), Is.True);
+            var bank = new Vector2Int(112, 10);
+            // On the way to the low endpoint, older builds could already
+            // be inside the wall while retaining the height of the walkway.
+            foreach (float height in new[] { old.y, scene.GetTilemap().GetWorldPosition(bank, 0).y })
+            {
+                actor.Transform.Position = new Vector3(old.x, height, old.z);
+                Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                Assert.That(ObjectMovementRead99().Actors[11].Y, Is.EqualTo(height).Within(.01f));
+
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                actor = scene.GetActorGameEntity(11);
+                var restored = scene.GetTilemap();
+                // The patrol may already have advanced along the walkway by the first frame.
+                Assert.That(restored.GetTilePosition(actor.Transform.Position, 0).y, Is.EqualTo(bank.y), $"Saved height {height}");
+                Assert.That(restored.TryGetTile(actor.Transform.Position, 0, out var floor) && floor.IsWalkable(), Is.True);
+                Assert.That(actor.Transform.Position.y, Is.EqualTo(floor.GameBoxYPosition.ToUnityYPosition()).Within(.01f));
+            }
+
+            var movement = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            var path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+            var points = path.GetAllWayPoints();
+            var end = points[1];
+            Assert.That(map.GetTilePosition(end, 0), Is.EqualTo(bank));
+            Assert.That(end.y, Is.EqualTo(points[0].y).Within(.01f));
+            actor.Transform.Position = end;
+            movement.SetupPath(new[] { end, points[0] }, MovementMode.Walk, Engine.Navigation.EndOfPathActionType.WaitAndReverse, true);
+            Call(movement, "OnUpdateGameEntity", .1f);
+            Assert.That(actor.Transform.Position.x, Is.LessThan(end.x));
+            Assert.That(actor.Transform.Position.y, Is.EqualTo(end.y).Within(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombRestoresMonsterOutsideFixedPanel()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = SceneStorageLoad("m24", "1");
+            var map = scene.GetTilemap();
+            var tile = new Vector2Int(29, 162);
+            Assert.That(map.IsMonsterBarrier(tile, 0), Is.True);
+            scene.GetActorGameEntity(15).Transform.Position = map.GetWorldPosition(tile, 0);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            var actor = scene.GetActorGameEntity(15);
+            var movement = actor.GetComponent<ActorMovementController>();
+            Assert.That(scene.GetTilemap().IsMonsterTileWalkable(movement.GetTilePosition(), 0), Is.True);
+            var start = actor.Transform.Position;
+            Call(movement, "OnUpdateGameEntity", .1f);
+            Assert.That(Vector3.Distance(start, actor.Transform.Position), Is.GreaterThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombLegacyBoxesCanLeaveOtherLedges()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            // The same box retains its last position across loads. Measure both
+            // legacy offsets from the original lane, before saving either layout.
+            var starts = new[] { 13, 29 }.ToDictionary(id => id, id => scene.GetSceneObject(id).GetGameEntity().Transform.Position);
+            var isolatedSquare = Vector3.right * 19 + Vector3.forward;
+            foreach (var (id, offset, turns) in new[]
+            {
+                (13, isolatedSquare, new[] { Vector3.left, Vector3.left, Vector3.left }),
+                (13, Vector3.right * 16 + Vector3.back * 4, new[] { Vector3.right, Vector3.forward, Vector3.right }),
+                // Box 13 at its original position obstructs the last step of box 29's return.
+                (29, Vector3.left * 5, new[] { Vector3.back, Vector3.back }),
+            })
+            {
+                var box = scene.GetSceneObject(id);
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                float step = (size.x + size.z) * .5f;
+                var position = starts[id] + offset * step;
+                box.GetGameEntity().Transform.Position = position;
+                box.SaveCurrentPosition(updateAnchor: true);
+                Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                box = scene.GetSceneObject(id);
+                var player = scene.GetActorGameEntity(0);
+                Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, position), Is.LessThan(.01f));
+                if (offset == isolatedSquare)
+                {
+                    Physics.SyncTransforms();
+                    Assert.That((bool)Call(box, "CanPushTo", Vector3.back, step), Is.False,
+                        "The nearest supported square has no exit.");
+                }
+                foreach (var direction in turns)
+                {
+                    player.Transform.Position = position - direction * (step * .8f);
+                    Physics.SyncTransforms();
+                    Assert.That((bool)Call(box, "CanPushTo", -direction, step), Is.False, $"Away from safety, box {id} at {position}");
+                    Assert.That((bool)Call(box, "CanPushTo", direction, step), Is.True, $"Toward safety, box {id} at {position}");
+                    Call(box, "OnPlayerActorEntered", null, player);
+                    yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "leave ledge");
+                    position += direction * step;
+                    Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, position), Is.LessThan(.01f));
+                }
+
+                Assert.That((bool)Call(box, "CanPushTo", -turns[^1], step), Is.False, $"Back onto ledge, box {id}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombLegacyBoxCanBypassABlockedExit()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            // Box 29 either blocks the short exit immediately or leaves only
+            // two connected squares where box 13 would be trapped.
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var starts = new[] { 13, 29 }.ToDictionary(id => id, id => scene.GetSceneObject(id).GetGameEntity().Transform.Position);
+            var size = scene.GetSceneObject(13).GetPolyModelRenderer().GetMeshBounds().size;
+            float step = (size.x + size.z) * .5f;
+            Vector3 Place(int id, Vector3 offset)
+            {
+                var box = scene.GetSceneObject(id);
+                var transform = box.GetGameEntity().Transform;
+                transform.Position = starts[id] + offset * step;
+                box.SaveCurrentPosition(updateAnchor: true);
+                return transform.Position;
+            }
+
+            foreach (var (offset, startX) in new[]
+            {
+                (Vector3.right * 14 + Vector3.back * 6, 17),
+                (Vector3.right * 13 + Vector3.back * 4, 17),
+                // A save may already be on the two-square landing.
+                (Vector3.right * 13 + Vector3.back * 4, 18),
+            })
+            {
+                var position = Place(13, Vector3.right * startX + Vector3.back * 3);
+                var obstacle = Place(29, offset);
+                for (int x = startX; x > 15; x--)
+                {
+                    Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                    yield return ObjectMovementRestore99();
+                    scene = Get<SceneManager>().GetCurrentScene();
+                    var box = scene.GetSceneObject(13);
+                    var player = scene.GetActorGameEntity(0);
+                    Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, position), Is.LessThan(.01f));
+                    player.Transform.Position = position + Vector3.right * (step * .8f);
+                    Physics.SyncTransforms();
+                    Assert.That((bool)Call(box, "CanPushTo", Vector3.right, step), Is.False);
+                    Assert.That((bool)Call(box, "CanPushTo", Vector3.left, step), Is.True,
+                        $"A longer way off the ledge must remain available at {position}.");
+                    Call(box, "OnPlayerActorEntered", null, player);
+                    yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "bypass blocked exit");
+                    position += Vector3.left * step;
+                    Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, position), Is.LessThan(.01f));
+                    Assert.That(Vector3.Distance(scene.GetSceneObject(29).GetGameEntity().Transform.Position, obstacle), Is.LessThan(.01f));
+                }
+                Assert.That((bool)Call(scene.GetSceneObject(13), "CanPushTo", Vector3.right, step), Is.False);
+            }
+
+            // The landing with two squares is still useful when it is the only
+            // option. The other box can then be moved to reopen the lane.
+            Place(13, Vector3.right + Vector3.forward);
+            Place(29, Vector3.left * 5 + Vector3.back * 2);
+            Physics.SyncTransforms();
+            Assert.That((bool)Call(scene.GetSceneObject(29), "CanPushTo", Vector3.back, step), Is.False,
+                "Do not leave solid ground if reaching the next landing would require changing sides.");
+
+            Place(29, Vector3.left * 5);
+            Physics.SyncTransforms();
+            Assert.That((bool)Call(scene.GetSceneObject(29), "CanPushTo", Vector3.back, step), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombLegacyBoxCanStillSlideAlongAnIsolatedEdge()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var box = scene.GetSceneObject(15);
+            var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+            float step = (size.x + size.z) * .5f;
+            var position = box.GetGameEntity().Transform.Position + (Vector3.back * 7 + Vector3.left * 4) * step;
+            box.GetGameEntity().Transform.Position = position;
+            box.SaveCurrentPosition(updateAnchor: true);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            box = scene.GetSceneObject(15);
+            var player = scene.GetActorGameEntity(0);
+            foreach (var direction in new[] { Vector3.back, Vector3.forward })
+            {
+                player.Transform.Position = position - direction * (step * .8f);
+                Physics.SyncTransforms();
+                if (direction == Vector3.back)
+                    Assert.That((bool)Call(box, "CanPushTo", Vector3.forward, step), Is.False,
+                        "A move into a dead end must not be allowed.");
+                Assert.That((bool)Call(box, "CanPushTo", direction, step), Is.True, $"Along edge at {position}");
+                Call(box, "OnPlayerActorEntered", null, player);
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "slide along edge");
+                position += direction * step;
+                Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, position), Is.LessThan(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombLegacyBoxCanReturnFromTheLedge()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var box = scene.GetSceneObject(13);
+            var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+            float step = (size.x + size.z) * .5f;
+            var home = box.GetGameEntity().Transform.Position;
+            box.GetGameEntity().Transform.Position = home + Vector3.back * (7 * step);
+            box.SaveCurrentPosition(updateAnchor: true);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            box = scene.GetSceneObject(13);
+            var player = scene.GetActorGameEntity(0);
+            for (int remaining = 7; remaining > 0; remaining--)
+            {
+                if (remaining == 2)
+                {
+                    // Progress back from a legacy position must survive another save.
+                    Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                    yield return ObjectMovementRestore99();
+                    scene = Get<SceneManager>().GetCurrentScene();
+                    box = scene.GetSceneObject(13);
+                    player = scene.GetActorGameEntity(0);
+                }
+
+                var current = box.GetGameEntity().Transform.Position;
+                Assert.That(Vector3.Distance(current, home + Vector3.back * (remaining * step)), Is.LessThan(.01f));
+                player.Transform.Position = current + Vector3.back * (step * .8f);
+                Physics.SyncTransforms();
+                Assert.That((bool)Call(box, "CanPushTo", Vector3.back, step), Is.False);
+                Assert.That((bool)Call(box, "CanPushTo", Vector3.forward, step), Is.True, $"Steps left {remaining}");
+                Call(box, "OnPlayerActorEntered", null, player);
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "return from ledge");
+            }
+
+            Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, home), Is.LessThan(.01f));
+            Assert.That((bool)Call(box, "CanPushTo", Vector3.back, step), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSummitPatrolStartsOnTheGround()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m11", "2");
+            var map = scene.GetTilemap();
+            foreach (int id in new[] { 18, 19, 29 })
+            {
+                var actor = scene.GetActorGameEntity(id);
+                var movement = actor.GetComponent<ActorMovementController>();
+                var path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                var points = path.GetAllWayPoints();
+                Assert.That(points.Length, Is.GreaterThan(1), $"Patrol {id}");
+                foreach (var point in points)
+                {
+                    Assert.That(map.TryGetTile(point, 0, out var floor) && floor.IsWalkable(), Is.True);
+                    Assert.That(point.y, Is.EqualTo(floor.GameBoxYPosition.ToUnityYPosition()).Within(.01f));
+                }
+
+                Vector3 start = actor.Transform.Position;
+                Call(movement, "OnUpdateGameEntity", .1f);
+                Assert.That(Vector3.ProjectOnPlane(actor.Transform.Position - start, Vector3.up).magnitude,
+                    Is.GreaterThan(.01f), $"Move along the path instead of rising in place, actor {id}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombMonstersRespectClosedGatesAndFixedPanels()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "1");
+            var map = scene.GetTilemap();
+            Vector3 Cell(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+            bool Crosses(int y) => map.HasDirectMonsterRoute(0, Cell(16, y), Cell(43, y), barriersOnly: true);
+
+            Assert.That(Crosses(95), Is.False);
+            Assert.That(Crosses(162), Is.False);
+            Assert.That(Crosses(229), Is.False);
+            Assert.That(map.HasDirectMonsterRoute(0, Cell(64, 95), Cell(92, 95), barriersOnly: true), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(12));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "open one gate");
+            Assert.That(Crosses(95), Is.True);
+            Assert.That(Crosses(162), Is.False);
+            Assert.That(Crosses(229), Is.False);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            map = scene.GetTilemap();
+            Assert.That(Crosses(95), Is.True);
+            Assert.That(Crosses(162), Is.False);
+            scene.DeactivateSceneObject(15);
+            Assert.That(Crosses(162), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackSwordTombBoxRefusesTheLedgeAndEndsBlockedTap()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var box = scene.GetSceneObject(13);
+            var entity = box.GetGameEntity();
+            var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+            float step = (size.x + size.z) * .5f;
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = entity.Transform.Position;
+
+            // A sideways push would leave a corner over empty space,
+            // although the centre still has a valid NAV tile.
+            Assert.That(scene.GetTilemap().TryGetTile(start + Vector3.back * step, 0, out var tile) &&
+                tile.IsWalkable(), Is.True);
+            Assert.That((bool)Call(box, "CanPushTo", Vector3.back, step), Is.False);
+
+            for (int i = 0; i < 2; i++)
+            {
+                player.Transform.Position = entity.Transform.Position + Vector3.right * (step * .8f);
+                Physics.SyncTransforms();
+                Call(box, "OnPlayerActorEntered", null, player);
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "push to edge");
+                Assert.That(Vector3.Distance(entity.Transform.Position, start + Vector3.left * (step * (i + 1))),
+                    Is.LessThan(.01f));
+            }
+
+            var edge = entity.Transform.Position;
+            player.Transform.Position = edge + Vector3.right * (step * .8f);
+            Physics.SyncTransforms();
+            Call(box, "OnPlayerActorEntered", null, player);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+            {
+                [0] = (edge, false),
+            }, false);
+            yield return Wait(() => !movement.IsMovementInProgress(), "refused push must end the tap");
+            Assert.That(entity.Transform.Position, Is.EqualTo(edge));
+            var away = player.Transform.Position + Vector3.right;
+            Assert.That(movement.MoveTowards(away, MovementMode.Walk, false, .125f, 1f), Is.Not.EqualTo(MovementResult.Blocked));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeFeedbackShushanCarrierLandsOnWalkableGroundAndReleasesOldPositions()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var carrier = scene.GetSceneObject(19);
+            player.Transform.Position = carrier.GetGameEntity().Transform.Position;
+            Physics.SyncTransforms();
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "board Shushan carrier");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "leave Shushan carrier");
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(137, 65)));
+            Assert.That(map.TryGetTile(player.Transform.Position, 0, out var floor) && floor.DistanceToNearestObstacle >= 2,
+                Is.True);
+            var old = map.GetWorldPosition(new Vector2Int(139, 62), 0);
+            player.Transform.Position = old;
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            map = scene.GetTilemap();
+            player = scene.GetActorGameEntity(0);
+            movement = player.GetComponent<ActorMovementController>();
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+            {
+                [0] = (map.GetWorldPosition(new Vector2Int(137, 65), 0), false),
+            }, false);
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(138, 62)));
+            yield return Wait(() => !movement.IsMovementInProgress(), "walk away from old carrier landing");
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(137, 65)));
+            player.Transform.Position = old + Vector3.up;
+            movement.RecoverPlayerAtNavEdge();
+            Assert.That(player.Transform.Position, Is.EqualTo(old + Vector3.up));
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionSwitchBasesLeaveAnExitAlongTheWall()
         {

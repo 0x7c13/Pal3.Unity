@@ -622,9 +622,8 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Sword skill name", model.SkillName,
                 new Rect(336, 16, 130, 28), 18, skillColors[clampedElem]).alignment = TextAlignmentOptions.Right;
 
-            Rect swordModelRect = new(310, 62, 172, 418);
-            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect,
-                rotate: true, freezeAtEnd: false))
+            Rect swordModelRect = new(306, 52, 172, 418);
+            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect, sword: true))
             {
                 NativeItemIcon(6603, new Rect(338, 210, 116, 116));
             }
