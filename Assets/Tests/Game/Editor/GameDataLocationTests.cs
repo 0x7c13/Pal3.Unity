@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
+    using System.IO.Compression;
     using System.Linq;
     using System.Text;
     using System.Threading;
@@ -458,6 +459,173 @@ namespace Pal3.Game.Tests
                 Assert.That(wrongError, Is.Not.Null);
                 Assert.That(GameDataLocationManager.FormatValidationError(otherRoot, wrongError), Does.Contain("原始游戏数据根目录"));
             }
+        }
+
+        [TestCase("")]
+        [TestCase("原版/PAL3/")]
+        public void StartupArchiveUsesOneValidatedRootAndKeepsTheUsersFiles(string prefix)
+        {
+            using var fixture = new SyntheticResourceFixture();
+            string path = Path.Combine(fixture.Root, "Game.ZIP");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                zip.CreateEntry("__MACOSX/basedata/basedata.cpk");
+                zip.CreateEntry(prefix + "basedata/basedata.cpk");
+                zip.CreateEntry(prefix + "scene/m08.cpk");
+                zip.CreateEntryFromFile(Path.Combine(fixture.SourceNew, "proof.cpk"), prefix + "proof.cpk");
+            }
+
+            var result = GameDataLocationManager.ImportFromStagedSelection(path, fixture.PersistentRoot,
+                Array.Empty<string>(), fixture.Validate, CancellationToken.None);
+            Assert.That(File.Exists(path), Is.True);
+            Assert.That(File.Exists(Path.Combine(result.InstalledPath, "scene", "m08.cpk")), Is.True);
+            Assert.That(Directory.Exists(Path.Combine(result.InstalledPath, "__MACOSX")), Is.False);
+            Assert.That(SyntheticResourceFixture.ReadPayload(result.FileSystem), Is.EqualTo("NEW"));
+        }
+
+        [Test]
+        public void ArchiveRejectsSameLengthCorruptionBeforeMounting()
+        {
+            using var fixture = new SyntheticResourceFixture();
+            string path = Path.Combine(fixture.Root, "bad.zip");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                zip.CreateEntry("basedata/basedata.cpk");
+                zip.CreateEntryFromFile(Path.Combine(fixture.SourceNew, "proof.cpk"), "proof.cpk");
+                using var file = zip.CreateEntry("snd/test.wav", System.IO.Compression.CompressionLevel.NoCompression).Open();
+                file.WriteByte(42);
+            }
+
+            // Corrupt the last central directory CRC without changing sizes or file contents.
+            byte[] bytes = File.ReadAllBytes(path);
+            int record = Encoding.ASCII.GetString(bytes).LastIndexOf("PK\x03\x04", StringComparison.Ordinal);
+            Assert.That(record, Is.Positive);
+            int central = Encoding.ASCII.GetString(bytes).LastIndexOf("PK\x01\x02", StringComparison.Ordinal);
+            Assert.That(central, Is.GreaterThan(record));
+            bytes[central + 16] ^= 1;
+            File.WriteAllBytes(path, bytes);
+            Assert.Throws<InvalidDataException>(() => GameDataLocationManager.ImportFromStagedSelection(
+                path, fixture.PersistentRoot, Array.Empty<string>(), fixture.Validate, CancellationToken.None));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void StartupImportCanRetryAfterPersistenceFailure(bool failCommit)
+        {
+            using var fixture = new SyntheticResourceFixture();
+            var store = new FaultInjectedKeyValueStore();
+            using var settings = new GameSettings(store, fixture.Root, fixture.PersistentRoot, RuntimePlatform.IPhonePlayer);
+            settings.InitOrLoadSettings();
+            settings.RecordLoadedGameDataFolderPath(fixture.SourceOld, true);
+            settings.SaveSettings();
+            if (failCommit)
+                store.FailCommit = () => new IOException("Commit failed");
+            else
+                store.FailSetKey = key => key == nameof(GameSettings.GameDataFolderPath) ? new IOException("Write failed") : null;
+
+            Assert.That(settings.TrySaveStartupImport(fixture.SourceNew, out _), Is.False);
+            Assert.That(settings.AreSameDirectoryPath(settings.GameDataFolderPath, fixture.SourceOld), Is.True);
+            Assert.That(settings.AreSameDirectoryPath(settings.EffectiveGameDataFolderPath, fixture.SourceOld), Is.True);
+            store.FailCommit = null;
+            store.FailSetKey = null;
+            Assert.That(settings.TrySaveStartupImport(fixture.SourceNew, out _), Is.True);
+            Assert.That(settings.AreSameDirectoryPath(settings.GameDataFolderPath, fixture.SourceNew), Is.True);
+        }
+
+        [Test]
+        public void RetiringStartupAfterImportOnlyRemovesTheUnclaimedCopy()
+        {
+            using var fixture = new SyntheticResourceFixture();
+            var active = GameDataLocationManager.ImportFromStagedSelection(fixture.SourceOld, fixture.PersistentRoot,
+                Array.Empty<string>(), fixture.Validate, CancellationToken.None);
+            string[] protectedPaths = { active.InstalledPath };
+            var owner = new UI.StartupGameDataPicker();
+            using var cancellation = new CancellationTokenSource();
+            using var registration = cancellation.Token.Register(() => GameDataLocationManager.ScheduleAbandonedManagedSlotCleanup(
+                owner.ImportTask, fixture.PersistentRoot, protectedPaths));
+            var request = new FakeRequest
+            {
+                Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { fixture.SourceNew }),
+            };
+            var picker = owner.Pick(_ => request, (source, token) =>
+                GameDataLocationManager.ImportFromStagedSelection(source, fixture.PersistentRoot,
+                    protectedPaths, fixture.Validate, token).InstalledPath, _ => { }, () => false, cancellation.Token);
+            Assert.That(picker.MoveNext(), Is.True);
+            picker.MoveNext();
+            Assert.That(owner.ImportTask.Wait(5000), Is.True);
+            string installed = owner.ImportTask.Result.InstalledPath;
+            Assert.That(Directory.Exists(installed), Is.True);
+            cancellation.Cancel();
+            Assert.That(picker.MoveNext(), Is.False);
+            Assert.That(SpinWait.SpinUntil(() => !File.Exists(GameSettings.TrimDirectorySeparators(installed) + GameDataLocationManager.SlotOwnershipSiblingSuffix), 5000), Is.True);
+            Assert.That(Directory.Exists(installed), Is.False);
+            Assert.That(Directory.Exists(active.InstalledPath), Is.True);
+        }
+
+        [TestCase("../outside.txt")]
+        [TestCase("scene\\..\\bad.txt")]
+        [TestCase("/absolute.txt")]
+        [TestCase("scene/Q01.CPK")]
+        [TestCase("other/basedata/basedata.cpk")]
+        public void InvalidArchiveCannotReplaceExistingData(string invalidEntry)
+        {
+            using var fixture = new SyntheticResourceFixture();
+            var original = GameDataLocationManager.ImportFromStagedSelection(fixture.SourceOld, fixture.PersistentRoot,
+                Array.Empty<string>(), fixture.Validate, CancellationToken.None);
+            string path = Path.Combine(fixture.Root, "data.zip");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                zip.CreateEntry("basedata/basedata.cpk");
+                zip.CreateEntry("scene/q01.cpk");
+                zip.CreateEntry(invalidEntry);
+                zip.CreateEntryFromFile(Path.Combine(fixture.SourceNew, "proof.cpk"), "proof.cpk");
+            }
+
+            Assert.Throws<InvalidDataException>(() => GameDataLocationManager.ImportFromStagedSelection(
+                path, fixture.PersistentRoot, new[] { original.InstalledPath }, fixture.Validate, CancellationToken.None));
+            Assert.That(SyntheticResourceFixture.ReadPayload(fixture.Validate(original.InstalledPath)), Is.EqualTo("OLD"));
+            Assert.That(Directory.GetFiles(fixture.PersistentRoot, "outside.txt", SearchOption.AllDirectories), Is.Empty);
+        }
+
+        [TestCase("Cancelled")]
+        [TestCase("Failed")]
+        [TestCase("Selected")]
+        public void StartupPickerReleasesFailedRequestsAndWaitsForNewInput(string result)
+        {
+            var status = Enum.Parse<OriginalDocumentStatus>(result);
+            var request = new FakeRequest();
+            bool retry = false;
+            string message = null;
+            var picker = new UI.StartupGameDataPicker().Pick(_ => request, (_, _) => throw new InvalidDataException(),
+                text => message = text, () => retry, CancellationToken.None);
+            Assert.That(picker.MoveNext(), Is.True);
+            Assert.That(message, Does.Contain("ZIP"));
+            Assert.That(picker.MoveNext(), Is.True);
+            request.Result = new OriginalDocumentSelection(status, new[] { "bad.zip" });
+            Assert.That(SpinWait.SpinUntil(() => picker.MoveNext() && request.Disposals == 1, 5000), Is.True);
+            Assert.That(message, Does.Contain("轻触"));
+            Assert.That(picker.MoveNext(), Is.True);
+            retry = true;
+            Assert.That(picker.MoveNext(), Is.False);
+            Assert.That(request.Disposals, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void StartupPickerAutomaticallyOpensAndReturnsAfterSuccessfulImport()
+        {
+            var request = new FakeRequest
+            {
+                Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { "data.zip" }),
+            };
+            string imported = null;
+            var picker = new UI.StartupGameDataPicker().Pick(kind =>
+            {
+                Assert.That(kind, Is.EqualTo(OriginalDocumentKind.GameDataFolder));
+                return request;
+            }, (path, _) => imported = path, _ => { }, () => false, CancellationToken.None);
+            Assert.That(SpinWait.SpinUntil(() => !picker.MoveNext(), 5000), Is.True);
+            Assert.That(imported, Is.EqualTo("data.zip"));
+            Assert.That(request.Disposals, Is.EqualTo(1));
         }
 
         [Test]

@@ -126,7 +126,7 @@ namespace Pal3.Game.UI
             hint.fontSizeMax = Mathf.Min(width / 25f, height / 31f);
         }
 
-        private static bool Pressed()
+        internal static bool Pressed()
         {
             if (Keyboard.current?.spaceKey.wasPressedThisFrame == true ||
                 Touchscreen.current?.primaryTouch.press.wasPressedThisFrame == true ||

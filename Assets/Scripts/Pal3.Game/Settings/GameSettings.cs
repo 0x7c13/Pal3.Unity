@@ -558,6 +558,33 @@ namespace Pal3.Game.Settings
             }
         }
 
+        internal bool TrySaveStartupImport(string path, out Exception error)
+        {
+            string previousSaved = GameDataFolderPath;
+            string previousEffective = EffectiveGameDataFolderPath;
+            bool captured = false;
+            bool hadValue = false;
+            string raw = null;
+            try
+            {
+                hadValue = SettingsStore.TryGet(nameof(GameDataFolderPath), out raw);
+                captured = true;
+                RecordLoadedGameDataFolderPath(path, fromExplicitUserSelection: true);
+                SaveSettings();
+                error = null;
+                return true;
+            }
+            catch (Exception exception)
+            {
+                if (captured)
+                    TryRestoreRawStoreKey(nameof(GameDataFolderPath), hadValue, raw);
+                EffectiveGameDataFolderPath = previousEffective;
+                RestoreGameDataFolderPathFields(PreferredGameDataFolderPath, previousSaved);
+                error = exception;
+                return false;
+            }
+        }
+
         internal void RecordLoadedGameDataFolderPath(string loadedPath, bool fromExplicitUserSelection = false)
         {
             string normalized = NormalizeDirectoryPath(loadedPath);

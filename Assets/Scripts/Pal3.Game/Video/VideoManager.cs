@@ -267,8 +267,6 @@ namespace Pal3.Game.Video
             // Retire ownership before Stop/state notifications can re-enter.
             _playback = null;
             CancelSkipHold();
-            if (_skipHint != null)
-                _skipHint.gameObject.SetActive(false);
             if (_videoPlayerUI != null)
                 _videoPlayerUI.enabled = false;
             if (playback.Image != null)

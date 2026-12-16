@@ -6,7 +6,6 @@
 namespace Pal3.Game.Video
 {
     using System.Collections.Generic;
-    using Input;
     using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -36,7 +35,7 @@ namespace Pal3.Game.Video
                     // Release can arrive after the threshold but before the next Update.
                     double elapsed = context.time - _skipHolds[i].Started;
                     _skipHolds.RemoveAt(i);
-                    if (elapsed >= SkipHoldSeconds && button.device.added && button.device.enabled &&
+                    if (ReachedSkipThreshold(elapsed) && button.device.added && button.device.enabled &&
                         (button.parent is not TouchControl touch || touch.phase.ReadValue() == UnityEngine.InputSystem.TouchPhase.Ended))
                         Finish(_playback, restoreState: true);
                     break;
@@ -62,14 +61,20 @@ namespace Pal3.Game.Video
             _skipHolds.Add((button, context.time));
         }
 
+        // Input events cross two clock origins. Round off sub-microsecond drift at release.
+        internal static bool ReachedSkipThreshold(double elapsed) => System.Math.Round(elapsed, 6) >= SkipHoldSeconds;
+
         internal void CancelSkipHold()
         {
             _skipHolds.Clear();
-            if (_skipProgress != null)
+            if (_skipHint != null && _skipHint.gameObject.activeSelf)
+            {
                 _skipProgress.anchorMax = Vector2.zero;
+                _skipHint.gameObject.SetActive(false);
+            }
         }
 
-        internal void UpdateSkip(InputDevice device)
+        internal void UpdateSkip()
         {
             if (!Owns(_playback) || !_playback.Started)
                 return;
@@ -82,21 +87,24 @@ namespace Pal3.Game.Video
                     _skipHolds.RemoveAt(i);
             }
 
-            double elapsed = _skipHolds.Count == 0 ? 0 : Time.realtimeSinceStartupAsDouble - _skipHolds[0].Started;
-            if (elapsed >= SkipHoldSeconds)
+            if (_skipHolds.Count == 0)
+            {
+                CancelSkipHold();
+                return;
+            }
+
+            double elapsed = Time.realtimeSinceStartupAsDouble - _skipHolds[0].Started;
+            if (ReachedSkipThreshold(elapsed))
             {
                 Finish(_playback, restoreState: true);
                 return;
             }
             if (_skipHint == null)
                 return;
-            if (_skipHolds.Count != 0)
-                device = _skipHolds[0].Button.device;
-            string label = device switch
+            string label = _skipHolds[0].Button.device switch
             {
                 Gamepad => "长按 A/B/X/Y 任一键 3 秒跳过",
-                _ when InputManager.IsTouchDevice(device) || device == null && Application.isMobilePlatform =>
-                    "长按屏幕 3 秒跳过",
+                Touchscreen => "长按屏幕 3 秒跳过",
                 _ => "长按空格 3 秒跳过"
             };
             Rect safe = Screen.safeArea;
@@ -108,7 +116,7 @@ namespace Pal3.Game.Video
                 _skipSafeArea = safe;
                 _skipScreenSize = size;
                 float scale = Mathf.Max(.6f, Mathf.Min(size.x / 800f, size.y / 600f));
-                float fontSize = 16f * scale;
+                float fontSize = 18f * scale;
                 _skipHint.fontSize = fontSize;
                 var rect = _skipHint.rectTransform;
                 rect.sizeDelta = new Vector2(Mathf.Min(safe.width - 24 * scale, _skipHint.preferredWidth + 8 * scale), 30 * scale);
@@ -132,9 +140,12 @@ namespace Pal3.Game.Video
             _skipHint.font = font;
             _skipHint.alignment = TextAlignmentOptions.MidlineRight;
             _skipHint.raycastTarget = false;
-            _skipHint.color = new Color32(255, 243, 209, 235);
-            _skipHint.outlineColor = new Color32(27, 19, 12, 230);
-            _skipHint.outlineWidth = .2f;
+            _skipHint.color = Color.white;
+            _skipHint.faceColor = Color.white;
+            _skipHint.outlineColor = Color.black;
+            _skipHint.outlineWidth = .12f;
+            // Expand outwards so the outline does not swallow thin strokes at small sizes.
+            _skipHint.fontMaterial.SetFloat(ShaderUtilities.ID_FaceDilate, .22f);
 
             var bar = new GameObject("Hold progress", typeof(RectTransform), typeof(Image));
             bar.layer = hint.layer;

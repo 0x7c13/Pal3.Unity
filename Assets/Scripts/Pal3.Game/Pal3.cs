@@ -733,7 +733,7 @@ namespace Pal3.Game
 
             GameState currentState = _gameStateManager.GetCurrentState();
             if (currentState == GameState.VideoPlaying)
-                _videoManager.UpdateSkip(_inputManager.GetLastActiveInputDevice());
+                _videoManager.UpdateSkip();
             bool allowFeedback = _gameSettings.GamepadVibration && Application.isFocused &&
                 !_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene or GameState.Combat;
             _gamepadFeedback.Update(allowFeedback, Time.realtimeSinceStartupAsDouble);

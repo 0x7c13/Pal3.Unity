@@ -12,12 +12,14 @@ namespace Pal3.Game.Data
     using System.Runtime.InteropServices;
     using System.Text;
     using System.Threading;
+    using System.Threading.Tasks;
     using Constants;
     using Core.Contract.Constants;
     using Core.DataReader.Cpk;
     using Core.FileSystem;
     using Engine.Logging;
     using Settings;
+    using State;
 
     /// <summary>
     /// Coordinates validation, versioned controlled copying, recovery, pruning,
@@ -223,14 +225,39 @@ namespace Pal3.Game.Data
             }
         }
 
-        internal static ManagedImportResult ImportFromStagedFolder(
+        private static bool ShouldAllowAtomicMoveFromNativeStaging(string stagedPath)
+        {
+            if (string.IsNullOrWhiteSpace(stagedPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                string stagingRoot = GameSettings.TrimDirectorySeparators(
+                    Path.GetFullPath(Path.Combine(Path.GetTempPath(), "PAL3OriginalDocuments")));
+                string fullStaged = GameSettings.TrimDirectorySeparators(Path.GetFullPath(stagedPath));
+                return fullStaged.StartsWith(stagingRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal static ManagedImportResult ImportFromStagedSelection(
             string stagedSourcePath,
-            bool allowAtomicMove,
             string persistentDataPath,
             IEnumerable<string> protectedPaths,
             Func<string, ICpkFileSystem> validator,
             CancellationToken cancellationToken)
         {
+            if (File.Exists(stagedSourcePath) && Path.GetExtension(stagedSourcePath).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return ImportManagedCopy(persistentDataPath, protectedPaths,
+                    (stage, token) => GameDataArchive.Extract(stagedSourcePath, stage, token), validator, cancellationToken);
+            }
+
             if (string.IsNullOrWhiteSpace(stagedSourcePath) || !Directory.Exists(stagedSourcePath))
             {
                 throw new DirectoryNotFoundException("所选游戏数据临时目录不可用。");
@@ -243,7 +270,7 @@ namespace Pal3.Game.Data
                 (stagePath, token) =>
                 {
                     token.ThrowIfCancellationRequested();
-                    if (allowAtomicMove && TryMoveStagedDirectory(normalizedSource, stagePath))
+                    if (ShouldAllowAtomicMoveFromNativeStaging(normalizedSource) && TryMoveStagedDirectory(normalizedSource, stagePath))
                     {
                         return;
                     }
@@ -360,6 +387,29 @@ namespace Pal3.Game.Data
 
                 DeleteOwnedManagedSlotArtifacts(slotPath);
             }
+        }
+
+        internal static void ScheduleAbandonedManagedSlotCleanup(
+            Task<GameDataFolderImportOutcome> importTask,
+            string persistentRoot,
+            string[] protectedPaths)
+        {
+            if (importTask == null)
+            {
+                return;
+            }
+
+            _ = importTask.ContinueWith(completed =>
+            {
+                if (completed.Status == TaskStatus.RanToCompletion &&
+                    !string.IsNullOrEmpty(completed.Result?.InstalledPath))
+                {
+                    DeleteAbandonedManagedSlot(
+                        persistentRoot,
+                        completed.Result.InstalledPath,
+                        protectedPaths);
+                }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
         internal static void DeleteAbandonedManagedSlot(

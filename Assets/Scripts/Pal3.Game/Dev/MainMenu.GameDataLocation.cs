@@ -207,7 +207,7 @@ namespace Pal3.Game.Dev
 
             if (page != null)
             {
-                page.SetBusy(true, "正在等待选择并读取游戏数据目录……");
+                page.SetBusy(true, "请选择游戏数据文件夹或 ZIP 压缩包，读取期间请稍候……");
             }
             else if (cancelGroup != null)
             {
@@ -236,16 +236,14 @@ namespace Pal3.Game.Dev
                 if (request == null)
                 {
                     release(false);
-                    Pal3.Instance.Execute(new UIDisplayNoteCommand("无法打开系统文件夹选择器，可改从游戏目录选择。"));
+                    Pal3.Instance.Execute(new UIDisplayNoteCommand("无法打开系统文件选择器，可改从游戏目录选择。"));
                     yield break;
                 }
 
                 session = new GameDataFolderSession(request, (stagedPath, token) =>
                 {
-                    bool allowAtomicMove = ShouldAllowAtomicMoveFromNativeStaging(stagedPath);
-                    GameDataLocationManager.ManagedImportResult imported = GameDataLocationManager.ImportFromStagedFolder(
+                    GameDataLocationManager.ManagedImportResult imported = GameDataLocationManager.ImportFromStagedSelection(
                         stagedPath,
-                        allowAtomicMove,
                         persistentRoot,
                         protectedPaths,
                         validator,
@@ -313,7 +311,7 @@ namespace Pal3.Game.Dev
 
                 if (!OwnsOperation())
                 {
-                    ScheduleAbandonedManagedSlotCleanup(importTask, persistentRoot, protectedPaths);
+                    GameDataLocationManager.ScheduleAbandonedManagedSlotCleanup(importTask, persistentRoot, protectedPaths);
                     yield break;
                 }
 
@@ -747,49 +745,6 @@ namespace Pal3.Game.Dev
 
             return null;
 #endif
-        }
-
-        private static bool ShouldAllowAtomicMoveFromNativeStaging(string stagedPath)
-        {
-            if (string.IsNullOrWhiteSpace(stagedPath))
-            {
-                return false;
-            }
-
-            try
-            {
-                string stagingRoot = GameSettings.TrimDirectorySeparators(
-                    Path.GetFullPath(Path.Combine(Path.GetTempPath(), "PAL3OriginalDocuments")));
-                string fullStaged = GameSettings.TrimDirectorySeparators(Path.GetFullPath(stagedPath));
-                return fullStaged.StartsWith(stagingRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        private static void ScheduleAbandonedManagedSlotCleanup(
-            Task<GameDataFolderImportOutcome> importTask,
-            string persistentRoot,
-            string[] protectedPaths)
-        {
-            if (importTask == null)
-            {
-                return;
-            }
-
-            _ = importTask.ContinueWith(completed =>
-            {
-                if (completed.Status == TaskStatus.RanToCompletion &&
-                    !string.IsNullOrEmpty(completed.Result?.InstalledPath))
-                {
-                    GameDataLocationManager.DeleteAbandonedManagedSlot(
-                        persistentRoot,
-                        completed.Result.InstalledPath,
-                        protectedPaths);
-                }
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
         private static void ScheduleAbandonedManagedSlotCleanup(

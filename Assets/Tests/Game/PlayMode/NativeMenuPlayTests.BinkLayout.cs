@@ -34,9 +34,6 @@ namespace Pal3.Game.Tests
             var pad = _activeFieldInput.AddDevice<Gamepad>();
             var input = Get<InputManager>();
             input.RecordActiveDevice(touch);
-            var controls = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
-            var joystick = controls.Joystick.control.device;
-            Assert.That(joystick, Is.InstanceOf<Joystick>());
 #if PAL3
             const string movie = "Pal3op";
 #elif PAL3A
@@ -56,10 +53,14 @@ namespace Pal3.Game.Tests
                 yield return null;
                 var hint = (TMPro.TextMeshProUGUI)Field(manager, "_skipHint");
                 var progress = (RectTransform)Field(manager, "_skipProgress");
-                manager.UpdateSkip(joystick);
-                Assert.That(hint.text, Does.Contain("屏幕"), "Movement with the on-screen joystick leads into a movie.");
-                manager.UpdateSkip(keyboard);
-                Assert.That(hint.text, Does.Contain("空格"));
+                Assert.That(hint.gameObject.activeSelf, Is.False);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftArrow));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.LeftShoulder));
+                yield return null;
+                Assert.That(hint.gameObject.activeSelf, Is.False);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
                 for (int tap = 0; tap < 2; tap++)
                 {
                     Finger(UnityEngine.InputSystem.TouchPhase.Began);
@@ -68,11 +69,16 @@ namespace Pal3.Game.Tests
                     yield return null;
                     Assert.That(Field(manager, "_playback"), Is.Not.Null);
                     Assert.That(progress.anchorMax.x, Is.Zero);
+                    Assert.That(hint.gameObject.activeSelf, Is.False);
                 }
                 Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
                 Assert.That(hint.text, Does.Contain("屏幕"));
                 Assert.That(hint.gameObject.activeInHierarchy, Is.True);
+                Assert.That(hint.color, Is.EqualTo(Color.white));
+                Assert.That(hint.faceColor, Is.EqualTo((Color32)Color.white));
+                Assert.That(hint.outlineColor, Is.EqualTo((Color32)Color.black));
+                Assert.That(hint.outlineWidth, Is.Positive);
                 var corners = new Vector3[4];
                 hint.rectTransform.GetWorldCorners(corners);
                 Assert.That(corners[0].x, Is.GreaterThan(Screen.safeArea.center.x));
@@ -104,6 +110,7 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Not.Null, "Canceled touches must never skip.");
                 Assert.That(progress.anchorMax.x, Is.Zero);
+                Assert.That(hint.gameObject.activeSelf, Is.False);
                 Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
                 SetHoldAge(3.1);
@@ -114,6 +121,8 @@ namespace Pal3.Game.Tests
                 manager.Execute(new PlayVideoCommand(movie));
                 yield return null;
                 // A delayed input update may deliver both events together.
+                Assert.That(VideoManager.ReachedSkipThreshold(3 - 1e-10), Is.True);
+                Assert.That(VideoManager.ReachedSkipThreshold(2.999), Is.False);
                 double end = Time.realtimeSinceStartupAsDouble;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space), end - 3);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(), end);
