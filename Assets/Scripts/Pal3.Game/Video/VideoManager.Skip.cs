@@ -33,7 +33,12 @@ namespace Pal3.Game.Video
                 {
                     if (_skipHolds[i].Button != button)
                         continue;
+                    // Release can arrive after the threshold but before the next Update.
+                    double elapsed = context.time - _skipHolds[i].Started;
                     _skipHolds.RemoveAt(i);
+                    if (elapsed >= SkipHoldSeconds && button.device.added && button.device.enabled &&
+                        (button.parent is not TouchControl touch || touch.phase.ReadValue() == UnityEngine.InputSystem.TouchPhase.Ended))
+                        Finish(_playback, restoreState: true);
                     break;
                 }
                 return;
@@ -54,7 +59,7 @@ namespace Pal3.Game.Video
                 if (hold.Button == button)
                     return;
             }
-            _skipHolds.Add((button, Time.realtimeSinceStartupAsDouble));
+            _skipHolds.Add((button, context.time));
         }
 
         internal void CancelSkipHold()

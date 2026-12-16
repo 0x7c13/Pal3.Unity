@@ -157,6 +157,40 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void LastHitKeepsItsOffsetUntilExpiryAndAnIndependentHitIsCentered()
+        {
+            var projection = new BattleNumberProjection();
+            var events = new List<BattleEvent> { Number() };
+            projection.Synchronize(events, 0);
+            Assert.That(projection.Sample().Single().Scatter, Is.EqualTo((0f, 0f)));
+
+            events.Add(Number(tick: 50, start: 1));
+            projection.Synchronize(events, 50);
+            var offset = projection.Sample().Last().Scatter;
+            Assert.That(offset, Is.Not.EqualTo((0f, 0f)));
+            projection.Synchronize(events, 101);
+            Assert.That(projection.Sample().Single().Scatter, Is.EqualTo(offset));
+            projection.Clear();
+            projection.Synchronize(events, 101);
+            Assert.That(projection.Sample().Single().Scatter, Is.EqualTo(offset));
+
+            events.Add(Number(tick: 160, start: 3.2f));
+            projection.Synchronize(events, 160);
+            Assert.That(projection.Sample().Single().Scatter, Is.EqualTo((0f, 0f)));
+        }
+
+        [Test]
+        public void FullyTransparentFinalFrameDoesNotTurnANewHitIntoACombo()
+        {
+            var projection = new BattleNumberProjection();
+            projection.Synchronize(new[] { Number(), Number(tick: 100, start: 2) }, 100);
+            var frames = projection.Sample();
+            Assert.That(frames, Has.Count.EqualTo(2));
+            Assert.That(frames[0].Alpha, Is.Zero);
+            Assert.That(frames[1].Scatter, Is.EqualTo((0f, 0f)));
+        }
+
+        [Test]
         public void ExpiredMissesCannotChangeScatterWhenReplayingInOneBatch()
         {
             var events = new List<BattleEvent> { Number() };

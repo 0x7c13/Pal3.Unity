@@ -37,7 +37,8 @@ namespace Pal3.BattleEditor
             internal Vector2 Anchor;
             internal Rect Bounds;
             internal int Count;
-            internal bool Combo;
+            internal bool Damage;
+            internal bool Scattered;
         }
 
         private static float DamageSize(bool enemy, float pop) =>
@@ -89,7 +90,7 @@ namespace Pal3.BattleEditor
                     for (int j = 0; j < _numberGroups.Count; j++)
                     {
                         NumberGroup previous = _numberGroups[j];
-                        if (previous.Combo && previous.Target == frame.Target &&
+                        if (previous.Damage && previous.Target == frame.Target &&
                             (previous.Anchor - point).sqrMagnitude < 80 * 80 * scale * scale)
                         {
                             index = j;
@@ -98,7 +99,7 @@ namespace Pal3.BattleEditor
                     }
                 }
                 if (index == _numberGroups.Count)
-                    _numberGroups.Add(new NumberGroup { Target = frame.Target, Anchor = point, Bounds = bounds, Combo = damage });
+                    _numberGroups.Add(new NumberGroup { Target = frame.Target, Anchor = point, Bounds = bounds, Damage = damage });
                 NumberGroup group = _numberGroups[index];
                 _numberLabels.Add(new NumberLabel
                 {
@@ -112,6 +113,7 @@ namespace Pal3.BattleEditor
                     Width = bounds.width
                 });
                 group.Count++;
+                group.Scattered |= damage && frame.Scatter != default;
                 if (bounds.width > group.Bounds.width)
                 {
                     float center = group.Bounds.center.x;
@@ -126,16 +128,16 @@ namespace Pal3.BattleEditor
             for (int i = 0; i < _numberGroups.Count; i++)
             {
                 NumberGroup group = _numberGroups[i];
-                group.Bounds = PlaceNumber(ComboBounds(group.Bounds, group.Count), group.Anchor, safe, scale, _numberGroups, i);
+                group.Bounds = PlaceNumber(ComboBounds(group.Bounds, group.Scattered), group.Anchor, safe, scale, _numberGroups, i);
                 _numberGroups[i] = group;
             }
         }
 
         // A combo shares one rising anchor. Each hit keeps its own random offset
         // regardless of draw order, including the hit painted on top.
-        internal static Rect ComboBounds(Rect front, int count)
+        internal static Rect ComboBounds(Rect front, bool scattered)
         {
-            if (count < 2)
+            if (!scattered)
                 return front;
             Vector2 center = front.center;
             front.size += ComboRadius(front.height) * 2;
@@ -147,9 +149,9 @@ namespace Pal3.BattleEditor
 
         private static Vector2 ComboRadius(float height) => new(.95f * height, VerticalScatter * height);
 
-        internal static Vector2 ComboCenter(Rect bounds, int count, (float X, float Y) scatter)
+        internal static Vector2 ComboCenter(Rect bounds, (float X, float Y) scatter)
         {
-            if (count < 2)
+            if (scatter == default)
                 return bounds.center;
             Vector2 radius = ComboRadius(bounds.height / (1 + 2 * VerticalScatter));
             return bounds.center + new Vector2(radius.x * scatter.X, radius.y * scatter.Y);
@@ -210,7 +212,7 @@ namespace Pal3.BattleEditor
                 NumberLabel label = _numberLabels[i];
                 BattleNumberFrame frame = label.Frame;
                 NumberGroup group = _numberGroups[label.Group];
-                Vector2 center = ComboCenter(group.Bounds, group.Count, frame.Scatter);
+                Vector2 center = ComboCenter(group.Bounds, group.Scattered ? frame.Scatter : default);
                 ReadOnlySpan<char> text = buffer.Slice(0, frame.WriteText(buffer));
                 int row = 0;
                 float height;

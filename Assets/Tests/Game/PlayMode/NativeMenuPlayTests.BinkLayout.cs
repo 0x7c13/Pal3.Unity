@@ -45,10 +45,10 @@ namespace Pal3.Game.Tests
             void Finger(UnityEngine.InputSystem.TouchPhase phase, int id = 5) =>
                 InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = new Vector2(id * 40, 200) });
             var holds = (List<(ButtonControl Button, double Started)>)Field(manager, "_skipHolds");
-            void CompleteHold()
+            void SetHoldAge(double seconds)
             {
                 Assert.That(holds.Count, Is.EqualTo(1));
-                holds[0] = (holds[0].Button, Time.realtimeSinceStartupAsDouble - 3.1);
+                holds[0] = (holds[0].Button, Time.realtimeSinceStartupAsDouble - seconds);
             }
             try
             {
@@ -99,18 +99,33 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(holds, Has.Count.EqualTo(1));
                 Assert.That(holds[0], Is.EqualTo(secondFinger));
-                CompleteHold();
+                SetHoldAge(3.1);
+                Finger(UnityEngine.InputSystem.TouchPhase.Canceled, 6);
                 yield return null;
-                Assert.That(Field(manager, "_playback"), Is.Null);
-                Finger(UnityEngine.InputSystem.TouchPhase.Ended, 6);
+                Assert.That(Field(manager, "_playback"), Is.Not.Null, "Canceled touches must never skip.");
+                Assert.That(progress.anchorMax.x, Is.Zero);
+                Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
+                SetHoldAge(3.1);
+                Finger(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Null, "Released between the threshold and the next frame.");
+
+                manager.Execute(new PlayVideoCommand(movie));
+                yield return null;
+                // A delayed input update may deliver both events together.
+                double end = Time.realtimeSinceStartupAsDouble;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space), end - 3);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(), end);
+                yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Null, "Use the event timestamps even within one input update.");
 
                 manager.Execute(new PlayVideoCommand(movie));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
                 yield return null;
                 Assert.That(hint.text, Does.Contain("空格"));
-                CompleteHold();
+                SetHoldAge(2.5);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.North));
                 yield return null;
@@ -119,11 +134,10 @@ namespace Pal3.Game.Tests
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
                 yield return null;
-                CompleteHold();
-                yield return null;
-                Assert.That(Field(manager, "_playback"), Is.Null);
+                SetHoldAge(3.1);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
+                Assert.That(Field(manager, "_playback"), Is.Null);
 
                 // Holding B while A is still pressed must neither inherit A's time
                 // nor lose B's own start when A is released.
@@ -148,7 +162,9 @@ namespace Pal3.Game.Tests
                     InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(button));
                     yield return null;
                     Assert.That(hint.text, Does.Contain("A/B/X/Y"));
-                    CompleteHold();
+                    SetHoldAge(3.1);
+                    if (button == GamepadButton.North)
+                        InputSystem.QueueStateEvent(pad, new GamepadState());
                     yield return null;
                     Assert.That(Field(manager, "_playback"), Is.Null, button.ToString());
                     InputSystem.QueueStateEvent(pad, new GamepadState());

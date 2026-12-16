@@ -120,6 +120,7 @@ namespace Pal3.Battle.Presentation
             public BattleEvent Event;
             public int Stack;
             public (float X, float Y) Scatter;
+            public bool InCombo;
         }
 
         private struct Stack
@@ -173,7 +174,7 @@ namespace Pal3.Battle.Presentation
                     continue;
                 var number = new Number { Event = entry, Stack = stack };
                 if (IsDamage(entry))
-                    number.Scatter = ChooseScatter(entry);
+                    number.Scatter = ChooseScatter(entry, out number.InCombo);
                 _numbers.Add(number);
             }
             AdvanceTo(simulationTick);
@@ -212,16 +213,32 @@ namespace Pal3.Battle.Presentation
 
         // Pick a stable offset at activation, without consuming any gameplay randomness.
         // Prefer some separation from recent hits while allowing the glyphs to overlap.
-        private (float X, float Y) ChooseScatter(BattleEvent entry)
+        private (float X, float Y) ChooseScatter(BattleEvent entry, out bool inCombo)
         {
             uint seed = unchecked(entry.RandomState ^ (uint)(_eventCursor + 1) * 0x9e3779b9u);
             const int window = 12;
             Span<(float X, float Y)> nearby = stackalloc (float, float)[window];
             int count = 0;
-            for (int i = _numbers.Count - 1; i >= 0 && i >= _numbers.Count - window; i--)
+            float now = BattleStageScheduler.TimeAt(_tick);
+            int firstNearby = _numbers.Count - window;
+            // Once grouped, keep the offset even when the other hits fade first.
+            inCombo = false;
+            if (AlphaAt(entry, now, out _, out _) == 0)
+                return default;
+            for (int i = _numbers.Count - 1; i >= 0; i--)
             {
+                if (inCombo && i < firstNearby)
+                    break;
                 Number other = _numbers[i];
-                if (other.Event.Target == entry.Target && IsDamage(other.Event))
+                if (other.Event.Target != entry.Target || !IsDamage(other.Event) || AlphaAt(other.Event, now, out _, out _) == 0)
+                    continue;
+                inCombo = true;
+                if (!other.InCombo)
+                {
+                    other.InCombo = true;
+                    _numbers[i] = other;
+                }
+                if (i >= firstNearby)
                     nearby[count++] = other.Scatter;
             }
 
@@ -264,9 +281,7 @@ namespace Pal3.Battle.Presentation
             foreach (Number number in _numbers)
             {
                 BattleEvent entry = number.Event;
-                double elapsed = Math.Max(0, (double)now - entry.NumberStartedTime);
-                double ratio = entry.DurationSeconds > 0 ? Math.Min(1, elapsed / entry.DurationSeconds) : 1;
-                byte alpha = (byte)Math.Clamp(Round((float)((1 - ratio) * 255)), 0, 255);
+                byte alpha = AlphaAt(entry, now, out double elapsed, out double ratio);
                 int rise = Round((float)(entry.NumberIsMiss ? ratio * 32 : elapsed * 30));
                 bool cost = entry.Resource is 10 or 16;
                 uint color = entry.NumberIsMiss || cost ? 0x32ffffu : entry.Resource switch
@@ -276,8 +291,15 @@ namespace Pal3.Battle.Presentation
                     _ => entry.NumberIsRecovery ? 0x00ff00u : 0x3232ffu
                 };
                 result.Add(new BattleNumberFrame(entry,
-                    entry.NumberOffset - (cost ? 32 : 16), number.Stack, rise, color, alpha, (float)elapsed, _guPrefix, _moneyUnit, number.Scatter));
+                    entry.NumberOffset - (cost ? 32 : 16), number.Stack, rise, color, alpha, (float)elapsed, _guPrefix, _moneyUnit, number.InCombo ? number.Scatter : default));
             }
+        }
+
+        private static byte AlphaAt(BattleEvent entry, float now, out double elapsed, out double ratio)
+        {
+            elapsed = Math.Max(0, (double)now - entry.NumberStartedTime);
+            ratio = entry.DurationSeconds > 0 ? Math.Min(1, elapsed / entry.DurationSeconds) : 1;
+            return (byte)Math.Clamp(Round((float)((1 - ratio) * 255)), 0, 255);
         }
 
         private static int Round(float value) => (int)Math.Round(value, MidpointRounding.ToEven);

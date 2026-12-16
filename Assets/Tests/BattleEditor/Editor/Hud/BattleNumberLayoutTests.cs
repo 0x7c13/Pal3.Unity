@@ -42,18 +42,17 @@ namespace Pal3.BattleEditor.Tests
         public void ComboOverlapsInAllDirectionsWithinOneFixedArea()
         {
             var front = new Rect(120, 280, 54, 25);
-            Rect group = BattlePreview.ComboBounds(front, 7);
+            Rect group = BattlePreview.ComboBounds(front, true);
             Assert.That(group.height, Is.LessThan(front.height * 3));
             Assert.That(group.width, Is.LessThan(front.width * 2));
-            Assert.That(BattlePreview.ComboBounds(front, 2), Is.EqualTo(group));
-            Assert.That(BattlePreview.ComboBounds(front, 30), Is.EqualTo(group));
-            Assert.That(BattlePreview.ComboCenter(front, 1, (1, 1)), Is.EqualTo(front.center));
+            Assert.That(BattlePreview.ComboBounds(front, false), Is.EqualTo(front));
+            Assert.That(BattlePreview.ComboCenter(front, default), Is.EqualTo(front.center));
             foreach (int x in new[] { -1, 1 })
             {
                 foreach (int y in new[] { -1, 1 })
                 {
                     Rect hit = front;
-                    hit.center = BattlePreview.ComboCenter(group, 7, (x, y));
+                    hit.center = BattlePreview.ComboCenter(group, (x, y));
                     Assert.That((hit.center.x - front.center.x) * x, Is.Positive);
                     Assert.That((hit.center.y - front.center.y) * y, Is.Positive);
                     Assert.That(hit.Overlaps(front), Is.True);
