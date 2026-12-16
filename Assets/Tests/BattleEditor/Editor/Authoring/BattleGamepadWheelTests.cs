@@ -166,6 +166,30 @@ namespace Pal3.BattleEditor.Tests
                 }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SplitDpadReleaseKeepsTheDiagonalCommand(bool flushBeforeRelease)
+        {
+            foreach (string variant in new[] { "PAL3", "PAL3A" })
+            {
+                var route = new InputRoute(variant);
+                route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1, dpadY: -1));
+                if (flushBeforeRelease)
+                    route.Flush();
+                route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1));
+                route.Sample(default);
+                route.Flush();
+                Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("flee"));
+                Assert.That(route.Events.Last().PointingDirection, Is.EqualTo(BattleHudDirection.Neutral));
+
+                // Holding the single direction through an update is an intentional turn.
+                route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1, dpadY: -1));
+                route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1));
+                route.Flush();
+                Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("defend"));
+            }
+        }
+
         [Test]
         public void ReleaseAndConfirmInOneUpdateKeepTheSelectedCommand()
         {

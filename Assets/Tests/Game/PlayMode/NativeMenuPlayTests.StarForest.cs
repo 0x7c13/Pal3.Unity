@@ -60,7 +60,7 @@ namespace Pal3.Game.Tests
             SpecialGameplayState previous = crafting.Capture();
             float previousScale = Time.timeScale;
             Mouse previousMouse = Mouse.current;
-            Mouse mouse = InputSystem.AddDevice<Mouse>();
+            Mouse mouse = CreateTestDevice<Mouse>();
             Camera[] cameras = Camera.allCameras;
             int[] masks = cameras.Select(camera => camera.cullingMask).ToArray();
             try
@@ -176,7 +176,7 @@ namespace Pal3.Game.Tests
             SpecialGameplayState previous = crafting.Capture();
             float previousScale = Time.timeScale;
             Mouse previousMouse = Mouse.current;
-            Mouse mouse = InputSystem.AddDevice<Mouse>();
+            Mouse mouse = CreateTestDevice<Mouse>();
             var inventory = Get<InventoryManager>();
             int previousMoney = inventory.GetTotalMoney();
             try

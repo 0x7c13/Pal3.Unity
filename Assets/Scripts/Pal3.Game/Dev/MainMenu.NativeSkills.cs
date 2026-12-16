@@ -484,6 +484,11 @@ namespace Pal3.Game.Dev
                         new Rect(0f, 0f, rowWidth, rowHeight), NativeRowHighlight, row.transform);
                     highlight.enabled = activeSkillId == entry.Id;
                     rowHighlights[entry.Id] = highlight;
+                    // The rim and detail belong to the last completed selection.
+                    // A ScrollRect drag also selects its starting button on press.
+                    row.transition = Selectable.Transition.None;
+                    row.GetComponent<NativeMenuControl>().CommittedSelection = () => activeSkillId.HasValue
+                        ? rowHighlights[activeSkillId.Value].GetComponentInParent<Button>() : castButton;
 
                     string displayName = isFieldUsable ? $"{entry.Name} [场外]" : entry.Name;
                     TextMeshProUGUI nameTxt = view.Text("Name", displayName,

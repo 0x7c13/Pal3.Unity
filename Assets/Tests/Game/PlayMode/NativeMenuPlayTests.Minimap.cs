@@ -291,6 +291,107 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MouseResetDoesNotToggleMinimap() => ResetMinimapPress(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MouseResetBeforePointerDispatchDoesNotToggleMinimap() => ResetMinimapPress(true);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapProbeCannotKeepAPressWhileHidden() => ResetMinimapPress(false, hide: true);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldJoystickFollowsFirstFrameCrossingOntoCompass()
+        {
+            yield return BootAndEnter();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            var map = Get<MinimapManager>();
+#if PAL3
+            Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            Get<SceneManager>().LoadScene("m12", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            var native = (NativeMinimapView)Field(map, "_view");
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            yield return null;
+            Assert.That(native.Probe.IsInteractable(), Is.True);
+            bool expanded = native.Expanded;
+            Vector2 point = MenuButtonCenter(native.Probe);
+            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            Assert.That(UI.PointerEventExtensions.HitAt(point), Is.SameAs(native.Probe.gameObject));
+            var start = new Vector2(Screen.width * .25f, Screen.height * .4f);
+            Assert.That(UI.PointerEventExtensions.HitAt(start), Is.SameAs(view.Joystick.gameObject));
+            SendContact(touch, 1, start, UnityEngine.InputSystem.TouchPhase.Began);
+            SendContact(touch, 1, point, UnityEngine.InputSystem.TouchPhase.Moved);
+            yield return null;
+            Assert.That(view.Joystick.HasCapture, Is.True);
+            SendContact(touch, 1, start + Vector2.right * 36, UnityEngine.InputSystem.TouchPhase.Moved);
+            yield return null;
+            Assert.That(((InputControl<Vector2>)view.Joystick.control).ReadValue().x, Is.Positive);
+            SendContact(touch, 1, point, UnityEngine.InputSystem.TouchPhase.Ended);
+            yield return null;
+            Assert.That(view.Joystick.HasCapture, Is.False);
+            Assert.That(native.Expanded, Is.EqualTo(expanded));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapProbeDropsPressAcrossDebug() => ResetMinimapPress(false, debug: true);
+
+        private IEnumerator ResetMinimapPress(bool sameFrame, bool hide = false, bool debug = false)
+        {
+            yield return BootAndEnter();
+            var mouse = _activeFieldInput.AddDevice<Mouse>();
+            var map = Get<MinimapManager>();
+#if PAL3
+            Get<SceneManager>().LoadScene("m09", "1");
+#elif PAL3A
+            Get<SceneManager>().LoadScene("m12", "1");
+#endif
+            Call(Get<ScriptManager>(), "ClearScripts");
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            var native = (NativeMinimapView)Field(map, "_view");
+            map.LateUpdate(NativeMinimapView.OpeningDuration);
+            yield return null;
+            Assert.That(native.Probe.IsInteractable(), Is.True);
+            bool expanded = native.Expanded;
+            Vector2 point = MenuButtonCenter(native.Probe);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
+            if (sameFrame)
+                InputSystem.Update();
+            else
+                yield return null;
+            Assert.That(mouse.leftButton.isPressed, Is.True);
+            if (debug)
+            {
+                yield return CrossDebugOverlay();
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            }
+            else if (hide)
+            {
+                Get<GameStateManager>().TryGoToState(GameState.UI);
+                yield return null;
+                Assert.That(native.Probe.IsInteractable(), Is.False);
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                yield return null;
+                Assert.That(native.Probe.IsInteractable(), Is.True);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            }
+            else
+            {
+                InputSystem.ResetDevice(mouse);
+            }
+            yield return null;
+            Assert.That(native.Expanded, Is.EqualTo(expanded));
+            yield return Activate(native.Probe, "mouse");
+            Assert.That(native.Expanded, Is.Not.EqualTo(expanded));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionNativeMinimapUsesOriginalArtMotionHeadingsAndInput()
         {
             yield return BootAndEnter();
@@ -421,10 +522,10 @@ namespace Pal3.Game.Tests
                     restore();
                 }
             }
-            var mouse = InputSystem.AddDevice<Mouse>();
-            var touch = InputSystem.AddDevice<Touchscreen>();
-            var keyboard = InputSystem.AddDevice<Keyboard>();
-            var pad = InputSystem.AddDevice<Gamepad>();
+            var mouse = CreateTestDevice<Mouse>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var keyboard = CreateTestDevice<Keyboard>();
+            var pad = CreateTestDevice<Gamepad>();
             int clicks = 0;
             UnityEngine.Events.UnityAction recordClick = () => clicks++;
             native.Probe.onClick.AddListener(recordClick);

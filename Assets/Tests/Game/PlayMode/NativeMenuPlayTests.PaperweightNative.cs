@@ -60,7 +60,6 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData")]
         public IEnumerator PaperweightNativeDeskPointerSelectorDispatchesTheActualApproachAndSelection()
         {
-            using var devices = new PaperweightDevices();
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
             yield return BootAndEnter();
@@ -143,7 +142,6 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData"), Timeout(900000)]
         public IEnumerator PaperweightNativeM19OrdinaryInventoryPlacesThreeItemsAndRestoresTheExit()
         {
-            using var devices = new PaperweightDevices();
             using var errors = new WaterSlotsErrors();
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -212,7 +210,6 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator PaperweightNativeSpecialEligibilityAndCancelKeepOrdinaryInventorySemantics()
         {
-            using var devices = new PaperweightDevices();
             using var errors = new WaterSlotsErrors();
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -305,7 +302,6 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData"), Timeout(600000)]
         public IEnumerator PaperweightNativeRetiredSelectionCannotCompleteAgainstAReplacement()
         {
-            using var devices = new PaperweightDevices();
             using var errors = new WaterSlotsErrors();
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -569,35 +565,6 @@ namespace Pal3.Game.Tests
                 duplicate.Deactivate();
                 // It remains scene-owned: the following fixture Reset (or the
                 // outer cleanup after an assertion failure) disposes that row.
-            }
-        }
-
-        private sealed class PaperweightDevices : IDisposable
-        {
-            private readonly HashSet<InputDevice> _before = InputSystem.devices.ToHashSet();
-            private readonly InputDevice _previous;
-
-            internal PaperweightDevices()
-            {
-                var owner = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
-                    .OfType<InputManager>().FirstOrDefault();
-                _previous = owner?.GetLastActiveInputDevice() ?? (InputDevice)Keyboard.current ?? Mouse.current;
-            }
-
-            public void Dispose()
-            {
-                // Includes devices created by Boot/the shared input helpers;
-                // leave every pre-existing native or virtual device intact.
-                foreach (var device in InputSystem.devices.Where(device => !_before.Contains(device) && !device.native).ToArray())
-                    if (device.added)
-                        InputSystem.RemoveDevice(device);
-                var owner = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
-                    .OfType<InputManager>().FirstOrDefault();
-                if (owner == null)
-                    return;
-                typeof(InputManager).GetField("_lastActiveInputDevice", Members).SetValue(owner, _previous is { added: true } ? _previous : null);
-                if (_previous is { added: true })
-                    Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(_previous));
             }
         }
 
@@ -1660,7 +1627,7 @@ namespace Pal3.Game.Tests
             manager.OnBattleFinished += Finished;
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             try
             {
                 yield return Wait(() => manager.Session != null, "The actual route collision must create its formal BattleSession.");
@@ -2153,7 +2120,7 @@ namespace Pal3.Game.Tests
             float deadzoneMax = InputSystem.settings.defaultDeadzoneMax;
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
 
             int turnFrames = 0;
             Vector2 lastStick = Vector2.zero;

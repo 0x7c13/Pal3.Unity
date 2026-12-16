@@ -31,7 +31,6 @@ namespace Pal3.Game.Tests
 
             MainMenu menu = Get<MainMenu>();
             GameSettings settings = Get<GameSettings>();
-            int[] previousDevices = InputSystem.devices.Select(device => device.deviceId).ToArray();
 
             try
             {
@@ -80,7 +79,7 @@ namespace Pal3.Game.Tests
                 Touchscreen touch = Touchscreen.current;
                 if (touch == null || touch.native)
                 {
-                    touch = InputSystem.AddDevice<Touchscreen>();
+                    touch = CreateTestDevice<Touchscreen>();
                     yield return null;
                 }
 
@@ -128,7 +127,7 @@ namespace Pal3.Game.Tests
                 Gamepad pad = Gamepad.current;
                 if (pad == null || pad.native)
                 {
-                    pad = InputSystem.AddDevice<Gamepad>();
+                    pad = CreateTestDevice<Gamepad>();
                     yield return null;
                 }
 
@@ -335,14 +334,6 @@ namespace Pal3.Game.Tests
                 settings.SaveSettings();
                 menu.HideMenu();
 
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                {
-                    if (!device.native && !previousDevices.Contains(device.deviceId))
-                    {
-                        InputSystem.RemoveDevice(device);
-                    }
-                }
-
                 AssertQaAudioMuted();
             }
         }
@@ -458,7 +449,7 @@ namespace Pal3.Game.Tests
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
             {
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
                 yield return null;
             }
 

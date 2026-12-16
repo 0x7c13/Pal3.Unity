@@ -677,7 +677,7 @@ namespace Pal3.Game.Tests
         private sealed class GhostAiMouseScope : IDisposable
         {
             private readonly Mouse _previous = Mouse.current;
-            private readonly Mouse _owned = InputSystem.AddDevice<Mouse>();
+            private readonly Mouse _owned = CreateTestDevice<Mouse>();
 
             internal void Queue(Vector2 point) => InputSystem.QueueStateEvent(_owned, new MouseState { position = point });
 

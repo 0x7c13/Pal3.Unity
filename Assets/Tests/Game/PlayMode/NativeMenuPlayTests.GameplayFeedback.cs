@@ -1203,7 +1203,7 @@ namespace Pal3.Game.Tests
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
                 foreach (var profile in profiles)
                     Assert.That(manager.Session.GetAiProfile(profile.Key), Is.EqualTo(profile.Value), "Turning off AI retains capability choices.");
-                var touch = InputSystem.AddDevice<Touchscreen>();
+                var touch = CreateTestDevice<Touchscreen>();
                 try
                 {
                     yield return GameplayFeedbackFocusGameView();

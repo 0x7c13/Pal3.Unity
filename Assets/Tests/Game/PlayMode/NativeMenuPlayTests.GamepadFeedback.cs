@@ -28,8 +28,8 @@ namespace Pal3.Game.Tests
             var input = Get<InputManager>();
             var feedback = (GamepadFeedback)Field(Pal3.Instance, "_gamepadFeedback");
             InputSystem.RegisterLayout<RecordingGamepad>();
-            var active = InputSystem.AddDevice<RecordingGamepad>();
-            var idle = InputSystem.AddDevice<RecordingGamepad>();
+            var active = CreateTestDevice<RecordingGamepad>();
+            var idle = CreateTestDevice<RecordingGamepad>();
             try
             {
                 InputSystem.Update();
@@ -92,7 +92,7 @@ namespace Pal3.Game.Tests
             RecordingGamepad pad = null;
             try
             {
-                pad = InputSystem.AddDevice<RecordingGamepad>();
+                pad = CreateTestDevice<RecordingGamepad>();
                 settings.GamepadVibration = true;
                 Get<InputManager>().RecordActiveDevice(pad);
                 feedback.Update(true, 1);

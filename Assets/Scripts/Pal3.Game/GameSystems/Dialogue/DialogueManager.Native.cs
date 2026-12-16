@@ -17,6 +17,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using State;
     using TMPro;
     using UI;
+    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.UI;
@@ -26,6 +27,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     {
         private sealed class HeadDialogue
         {
+            internal MenuTapButton Button;
             internal RectTransform Rect;
             internal PalScriptRunner Owner;
             internal WaitUntilCanceled Waiter;
@@ -255,7 +257,12 @@ namespace Pal3.Game.GameSystems.Dialogue
                 content.anchorMin = Vector2.up;
                 content.anchorMax = Vector2.one;
                 content.pivot = Vector2.up;
-                _choiceScroll = root.gameObject.AddComponent<ScrollRect>();
+                var scroll = root.gameObject.AddComponent<NativeMenuScrollRect>();
+                scroll.Highlights = _dialogueSkin.Choices;
+                root.gameObject.AddComponent<MenuPressMonitor>().Group = scroll.Highlights;
+                scroll.CanAcceptInput = () => _dialogueSelectionButtonsCanvas.enabled &&
+                    !_gameStateManager.IsDebugging && _gameStateManager.GetCurrentState() == GameState.UI;
+                _choiceScroll = scroll;
                 _choiceScroll.viewport = viewport;
                 _choiceScroll.content = content;
                 _choiceScroll.horizontal = false;
@@ -291,7 +298,14 @@ namespace Pal3.Game.GameSystems.Dialogue
                 {
                     _dialogueSkin.Apply(button);
                     focus = button.gameObject.AddComponent<DialogueChoiceFocus>();
-                    focus.Selected = () => ScrollChoiceIntoView((RectTransform)item.transform);
+                    var row = (RectTransform)item.transform;
+                    focus.Selected = () =>
+                    {
+                        // Restoring navigation can reveal the first row before Submit in the same frame.
+                        if (!NativeMenuView.IsPartiallyVisibleInScroll(_choiceScroll, row))
+                            focus.RevealedFrame = Time.frameCount;
+                        ScrollChoiceIntoView(row);
+                    };
                 }
                 float rowHeight = Mathf.Max(narrow ? 56 : 68,
                     label.GetPreferredValues(label.text, Mathf.Max(40, width - 68), float.PositiveInfinity).y + 24);
@@ -382,7 +396,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 scaler.referenceResolution = new Vector2(800, 600);
                 scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             }
-            var rect = new GameObject($"Head dialogue {command.Slot}", typeof(RectTransform), typeof(Image), typeof(Button))
+            var rect = new GameObject($"Head dialogue {command.Slot}", typeof(RectTransform), typeof(Image), typeof(MenuTapButton))
                 .GetComponent<RectTransform>();
             rect.SetParent(_headCanvas.transform, false);
             rect.sizeDelta = new Vector2(180, 50);
@@ -399,14 +413,18 @@ namespace Pal3.Game.GameSystems.Dialogue
             text.raycastTarget = false;
             text.text = DialogueTextProcessor.GetDisplayText(command.Text, INFORMATION_TEXT_COLOR_HEX);
             var waiter = new WaitUntilCanceled();
+            var button = rect.GetComponent<MenuTapButton>();
             var head = new HeadDialogue
             {
+                Button = button,
                 Rect = rect,
                 Owner = _scriptManager.ExecutingScript,
                 Waiter = waiter,
             };
             _heads[command.Slot] = head;
-            Button button = rect.GetComponent<Button>();
+            // Continue already advances one bubble. A canceled touch must
+            // not leave a second one selected for the same gamepad Submit.
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.onClick.AddListener(() =>
             {
                 if (!CanCloseHeadDialogueFromUi(command.Slot, head, button))
@@ -486,6 +504,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     internal sealed class DialogueChoiceFocus : MonoBehaviour, ISelectHandler
     {
         internal Action Selected;
+        internal int RevealedFrame = -1;
 
         public void OnSelect(BaseEventData eventData)
         {

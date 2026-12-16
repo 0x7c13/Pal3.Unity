@@ -32,7 +32,7 @@ namespace Pal3.Game.Tests
             road.InteractionCount = unchecked(road.InteractionCount + 1);
             map.SyncPendingChanges();
             map.AssertSynchronized();
-            Call(Get<SceneManager>(), "DisposeCurrentScene");
+            Call(Get<SceneManager>(), "DisposeCurrentScene", (object)null);
             Assert.That(NativeMapTransformSourceCount(), Is.Zero,
                 "Scene retirement must detach all shared transform and ancestor observations immediately.");
             Assert.That(map.SyncPendingChanges(), Is.False, "A retired map must not poll the disposed scene.");

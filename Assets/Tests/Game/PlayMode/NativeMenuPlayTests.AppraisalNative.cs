@@ -21,7 +21,6 @@ namespace Pal3.Game.Tests
     using Engine.Core.Abstraction;
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
-    using Input;
     using MiniGames;
     using NUnit.Framework;
     using ResourceBrowser;
@@ -127,28 +126,13 @@ namespace Pal3.Game.Tests
 
         private sealed class AppraisalNativeDevices : IDisposable
         {
-            internal readonly Mouse Mouse;
-            internal readonly Touchscreen Touch;
-            internal readonly Gamepad Pad;
-            private readonly InputDevice _previous;
+            private readonly FieldInputScope _input = FieldInputScope.Begin();
 
-            internal AppraisalNativeDevices()
-            {
-                _previous = Get<InputManager>().GetLastActiveInputDevice();
-                Mouse = InputSystem.AddDevice<Mouse>();
-                Touch = InputSystem.AddDevice<Touchscreen>();
-                Pad = InputSystem.AddDevice<Gamepad>();
-            }
+            internal readonly Mouse Mouse = CreateTestDevice<Mouse>();
+            internal readonly Touchscreen Touch = CreateTestDevice<Touchscreen>();
+            internal readonly Gamepad Pad = CreateTestDevice<Gamepad>();
 
-            public void Dispose()
-            {
-                foreach (InputDevice device in new InputDevice[] { Mouse, Touch, Pad })
-                    if (device.added)
-                        InputSystem.RemoveDevice(device);
-                typeof(InputManager).GetField("_lastActiveInputDevice", Members).SetValue(Get<InputManager>(), _previous);
-                if (_previous is { added: true })
-                    Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(_previous));
-            }
+            public void Dispose() => _input.Dispose();
         }
 
         private sealed class AppraisalNativeScriptOwner : IDisposable

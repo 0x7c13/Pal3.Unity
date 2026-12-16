@@ -17,7 +17,6 @@ namespace Pal3.Game.Tests
     using Data;
     using Engine.Core.Abstraction;
     using GameSystems.WorldMap;
-    using Input;
     using Newtonsoft.Json;
     using NUnit.Framework;
     using Scene;
@@ -185,6 +184,66 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapDialogTouchDragAndMouseToGamepadKeepOneAnswer()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var files = new SceneStorageSlotScope();
+            using var fixture = new WorldMapNativeFixture();
+            using var world = new LegacyCheckpointWorldScope();
+            fixture.Open(2);
+            WorldMapView view = fixture.View;
+            WorldMapNativeCheckLibrary();
+            yield return WorldMapNativeReady();
+            Call(fixture.Map, "SelectRegion", fixture.Current);
+            Assert.That(view.HasDialog, Is.True);
+
+            Button yes = WorldMapNativeButton(view, "确定"), no = WorldMapNativeButton(view, "取消");
+            int yesClicks = 0, noClicks = 0;
+            yes.onClick.AddListener(() => yesClicks++);
+            no.onClick.AddListener(() => noClicks++);
+            yield return WorldMapNativeReady();
+            Vector2 point = WorldMapNativeFindPoint(no);
+            Vector2 blank = WorldMapNativePoint((RectTransform)Field(view, "_viewport"), new Vector2(600, 520));
+            Image yesImage = (Image)yes.targetGraphic;
+            Image noImage = (Image)no.targetGraphic;
+            Assert.That(yesImage.overrideSprite, Is.SameAs(yes.spriteState.selectedSprite));
+            InputSystem.QueueStateEvent(fixture.Touch, new TouchState { touchId = 42, phase = UnityEngine.InputSystem.TouchPhase.Began, position = blank });
+            yield return WorldMapNativeReady();
+            InputSystem.QueueStateEvent(fixture.Touch, new TouchState { touchId = 42, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = point });
+            yield return WorldMapNativeReady();
+            Assert.That(noImage.overrideSprite, Is.SameAs(noImage.sprite), "A drag from outside must not hover Cancel.");
+            InputSystem.QueueStateEvent(fixture.Touch, new TouchState { touchId = 42, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+            yield return WorldMapNativeReady();
+            Assert.That(yesClicks + noClicks, Is.Zero);
+            InputSystem.QueueStateEvent(fixture.Mouse, new MouseState { position = point });
+            yield return WorldMapNativeReady();
+            Assert.That(noImage.overrideSprite, Is.SameAs(no.spriteState.highlightedSprite));
+            Assert.That(yesImage.overrideSprite, Is.SameAs(yesImage.sprite));
+
+            // Cross the parked mouse with a second touch. The mouse preview
+            // must retire even though there is no matching mouse exit.
+            yield return DragMenuRow(fixture.Touch, blank, point);
+            Assert.That(yesImage.overrideSprite, Is.SameAs(yes.spriteState.selectedSprite));
+            Assert.That(noImage.overrideSprite, Is.SameAs(noImage.sprite));
+            InputSystem.QueueStateEvent(fixture.Mouse, new MouseState { position = point + Vector2.right });
+            yield return WorldMapNativeReady();
+            Assert.That(noImage.overrideSprite, Is.SameAs(no.spriteState.highlightedSprite));
+            Assert.That(yesImage.overrideSprite, Is.SameAs(yesImage.sprite));
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState().WithButton(GamepadButton.South));
+            yield return null;
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState());
+            yield return null;
+            Assert.That(noClicks, Is.EqualTo(1));
+            Assert.That(yesClicks, Is.Zero);
+            Assert.That(view.HasDialog || view.IsFlying, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator WorldMapNativeSingleModalContainsRealKeyboardAndPadNavigationBeforeSubmitAndCancel()
         {
 #if PAL3A
@@ -344,6 +403,140 @@ namespace Pal3.Game.Tests
                 }
             }
             AssertQaAudioMuted();
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapSubmitAfterPanningRevealsTheHiddenRegionFirst()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            yield return WorldMapNativeReady();
+            var region = ((Dictionary<int, Button>)Field(fixture.View, "_buttons"))[fixture.Current];
+            region.Select();
+            Rect target = WorldMapDefinition.Regions[fixture.Current].Bounds;
+            fixture.View.Pan(new Vector2(0, 1000));
+            bool Visible() => new Rect((Vector2)Field(fixture.View, "_offset"), WorldMapDefinition.ViewSize).Overlaps(target);
+            Assert.That(Visible(), Is.False);
+            for (int i = 0; i < 2; i++)
+            {
+                InputSystem.QueueStateEvent(fixture.Pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(fixture.Pad, new GamepadState());
+                yield return null;
+                Assert.That(fixture.View.HasDialog, Is.EqualTo(i == 1));
+                Assert.That(Visible(), Is.True);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DismissingTravelConfirmationCannotTransferItsDragToTheMap()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            var view = fixture.View;
+            yield return WorldMapNativeReady();
+            view.ShowDialog("测试");
+            yield return WorldMapNativeReady();
+            Vector2 blank = WorldMapNativePoint((RectTransform)Field(view, "_viewport"), new Vector2(600, 520));
+            void Send(UnityEngine.InputSystem.TouchPhase phase, Vector2 position) =>
+                InputSystem.QueueStateEvent(fixture.Touch, new TouchState { touchId = 23, phase = phase, position = position });
+            Send(UnityEngine.InputSystem.TouchPhase.Began, blank);
+            yield return null;
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, blank + Vector2.up * 24);
+            yield return null;
+            Assert.That(view.DismissDialog(), Is.True);
+            yield return WorldMapNativeReady();
+            Vector2 offset = (Vector2)Field(view, "_offset");
+            Vector2 end = blank + Vector2.right * (offset.x > 300 ? 60 : -60);
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, end);
+            yield return null;
+            Send(UnityEngine.InputSystem.TouchPhase.Ended, end);
+            yield return null;
+            Assert.That((Vector2)Field(view, "_offset"), Is.EqualTo(offset));
+            Assert.That(view.HasDialog, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DisablingWorldMapDuringAPanReleasesItsPointer()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            yield return WorldMapNativeReady();
+            var surface = ((RectTransform)Field(fixture.View, "_viewport")).GetComponent<WorldMapPanSurface>();
+            var data = new PointerEventData(EventSystem.current) { pointerId = 23 };
+            surface.OnInitializePotentialDrag(data);
+            surface.OnBeginDrag(data);
+            Assert.That(surface.Highlights.Presses.IsPressed(surface), Is.True);
+            surface.enabled = false;
+            Assert.That(surface.Highlights.Presses.IsPressed(surface), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReturningToARegionAfterAMapDragIsNotATap()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            fixture.View.FocusRegion(fixture.Current, reveal: true);
+            yield return WorldMapNativeReady();
+            var region = ((Dictionary<int, Button>)Field(fixture.View, "_buttons"))[fixture.Current];
+            int clicks = 0;
+            region.onClick.AddListener(() => clicks++);
+            Vector2 start = WorldMapNativeFindPoint(region);
+            Vector2 offset = (Vector2)Field(fixture.View, "_offset");
+            Vector2 delta = Vector2.right * (offset.x > 300 ? 60 : -60);
+            void Send(UnityEngine.InputSystem.TouchPhase phase, Vector2 position) =>
+                InputSystem.QueueStateEvent(fixture.Touch, new TouchState { touchId = 23, phase = phase, position = position });
+            Send(UnityEngine.InputSystem.TouchPhase.Began, start);
+            yield return null;
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, start + delta);
+            yield return null;
+#if PAL3
+            Assert.That((Vector2)Field(fixture.View, "_offset"), Is.Not.EqualTo(offset));
+#endif
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, start);
+            yield return null;
+            Assert.That(WorldMapNativeHit(start), Is.SameAs(region));
+            Send(UnityEngine.InputSystem.TouchPhase.Ended, start);
+            yield return null;
+            yield return null;
+            Assert.That(clicks, Is.Zero);
+            Assert.That(fixture.View.HasDialog, Is.False);
+            yield return WorldMapNativeClick(fixture, region, touch: true);
+            Assert.That(clicks, Is.EqualTo(1));
+            Assert.That(fixture.View.HasDialog, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapGamepadConfirmsHoveredCloseInsteadOfThePreviousRegion()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            var buttons = (Dictionary<int, Button>)Field(fixture.View, "_buttons");
+            Button region = buttons[fixture.Current];
+            Button exit = (Button)Field(fixture.View, "_exit");
+            yield return WorldMapNativeReady();
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState().WithButton(GamepadButton.DpadUp));
+            yield return null;
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState());
+            yield return null;
+            region.Select();
+            yield return WorldMapNativeReady();
+            InputSystem.QueueStateEvent(fixture.Mouse, new MouseState { position = MenuButtonCenter(exit) });
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert.That(exit.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(exit.colors.highlightedColor));
+            Assert.That(exit.colors.highlightedColor, Is.Not.EqualTo(exit.colors.normalColor));
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState().WithButton(GamepadButton.South));
+            yield return null;
+            InputSystem.QueueStateEvent(fixture.Pad, new GamepadState());
+            yield return null;
+            Assert.That(fixture.Map.IsVisible(), Is.False);
         }
 
         private static IEnumerator WorldMapNativeReady()
@@ -722,7 +915,7 @@ namespace Pal3.Game.Tests
             private readonly int[] _newRegions;
             private readonly ScriptManager _scripts = Get<ScriptManager>();
             private readonly Func<bool> _suspend;
-            private readonly InputDevice _priorInput;
+            private readonly FieldInputScope _input;
 #if PAL3
             private readonly bool _sword;
 #endif
@@ -736,7 +929,6 @@ namespace Pal3.Game.Tests
                 _regions = new Dictionary<int, int>(Map.GetRegionEnablementInfo());
                 _newRegions = ((HashSet<int>)Field(Map, "_newRegions")).ToArray();
                 _suspend = _scripts.SuspendUpdates;
-                _priorInput = Get<InputManager>().GetLastActiveInputDevice();
 #if PAL3
                 _sword = Get<GameSystems.Special.CraftingManager>().SwordSkillEnabled;
 #endif
@@ -748,10 +940,11 @@ namespace Pal3.Game.Tests
 #endif
                 try
                 {
-                    Mouse = InputSystem.AddDevice<Mouse>();
-                    Keyboard = InputSystem.AddDevice<Keyboard>();
-                    Pad = InputSystem.AddDevice<Gamepad>();
-                    Touch = InputSystem.AddDevice<Touchscreen>();
+                    _input = FieldInputScope.Begin();
+                    Mouse = CreateTestDevice<Mouse>();
+                    Keyboard = CreateTestDevice<Keyboard>();
+                    Pad = CreateTestDevice<Gamepad>();
+                    Touch = CreateTestDevice<Touchscreen>();
                     _scripts.SuspendUpdates = () => true; // queue oracle only; never execute/replace the original travel SCE
 #if PAL3
                     Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
@@ -792,12 +985,7 @@ namespace Pal3.Game.Tests
                 finally
                 {
                     _scripts.SuspendUpdates = _suspend;
-                    foreach (InputDevice device in new InputDevice[] { Mouse, Keyboard, Pad, Touch })
-                        if (device != null && device.added)
-                            InputSystem.RemoveDevice(device);
-                    typeof(InputManager).GetField("_lastActiveInputDevice", Members).SetValue(Get<InputManager>(), _priorInput);
-                    if (_priorInput is { added: true })
-                        Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(_priorInput));
+                    _input.Dispose();
                 }
             }
         }

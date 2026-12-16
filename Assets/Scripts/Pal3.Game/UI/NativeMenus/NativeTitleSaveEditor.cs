@@ -12,7 +12,8 @@ namespace Pal3.Game.UI.NativeMenus
     using UnityEngine.UI;
 
     // Owned by the title logo, never registered as a keyboard or gamepad navigation target.
-    internal sealed class NativeTitleSaveEditor : MonoBehaviour, IPointerClickHandler
+    internal sealed class NativeTitleSaveEditor : MonoBehaviour, IMenuPressSurface, IPointerDownHandler, IPointerUpHandler,
+        IPointerClickHandler, IPointerMoveHandler
     {
         private const int RequiredTaps = 13;
         private const double TapTimeout = 3;
@@ -43,11 +44,34 @@ namespace Pal3.Game.UI.NativeMenus
 
         private bool CanUnlock => _focused && !_paused && _open != null && _view.IsParentInteractive();
 
+        bool IMenuPressSurface.CanTakePress(MenuHighlightGroup group) =>
+            isActiveAndEnabled && CanUnlock && _view.Highlights == group;
+
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && CanUnlock && eventData.StartedOn(gameObject))
+                _view.Highlights.Presses.BeginPress(this, eventData, null);
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && !_view.Highlights.Presses.EndPress(this, eventData))
+                eventData.pointerClick = null;
+        }
+
+        public void OnPointerMove(PointerEventData eventData) => eventData.CancelDraggedTap(gameObject);
+
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (eventData.button != PointerEventData.InputButton.Left || !CanUnlock)
-                return;
+            if (eventData.button == PointerEventData.InputButton.Left && CanUnlock && !eventData.IsCanceledPress(_view.Highlights) &&
+                !_view.Highlights.Presses.DeferClick(this, eventData))
+                ApplyTap(_view.Highlights);
+        }
 
+        internal void ApplyTap(MenuHighlightGroup group)
+        {
+            if (!CanUnlock || _view.Highlights != group)
+                return;
             double now = Time.unscaledTimeAsDouble;
             if (now - _lastTap > TapTimeout)
                 _taps = 0;
@@ -105,6 +129,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void ResetGesture()
         {
+            _view?.Highlights?.Presses.CancelPress(this);
             _taps = 0;
             _holding = null;
             if (_glint != null)

@@ -8,6 +8,7 @@ namespace Pal3.Game.GameSystems.Minimap
     using System;
     using System.Collections.Generic;
     using Data;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.UI;
@@ -118,7 +119,8 @@ namespace Pal3.Game.GameSystems.Minimap
                 _compass.rectTransform.pivot = CompassArtworkCenter / compassBounds.size;
                 _compass.rectTransform.anchoredPosition = compassCenter;
                 probeImage.raycastTarget = true;
-                Probe = probeImage.gameObject.AddComponent<Button>();
+                Probe = probeImage.gameObject.AddComponent<MenuTapButton>();
+                Probe.gameObject.AddComponent<FieldJoystickRelay>();
                 Probe.targetGraphic = probeImage;
                 Probe.transition = Selectable.Transition.SpriteSwap;
                 Probe.spriteState = new SpriteState

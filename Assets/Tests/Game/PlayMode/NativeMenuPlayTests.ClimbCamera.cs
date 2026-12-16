@@ -48,6 +48,7 @@ namespace Pal3.Game.Tests
 
         private sealed class ClimbCameraInputDevices : IDisposable
         {
+            private readonly FieldInputScope _input = FieldInputScope.Begin();
             internal readonly Keyboard Keyboard;
             internal readonly Gamepad Gamepad;
             internal readonly Mouse Mouse;
@@ -55,10 +56,10 @@ namespace Pal3.Game.Tests
 
             internal ClimbCameraInputDevices()
             {
-                Keyboard = InputSystem.AddDevice<Keyboard>();
-                Gamepad = InputSystem.AddDevice<Gamepad>();
-                Mouse = InputSystem.AddDevice<Mouse>();
-                Touch = InputSystem.AddDevice<Touchscreen>();
+                Keyboard = CreateTestDevice<Keyboard>();
+                Gamepad = CreateTestDevice<Gamepad>();
+                Mouse = CreateTestDevice<Mouse>();
+                Touch = CreateTestDevice<Touchscreen>();
             }
 
             internal void ResetAll()
@@ -84,10 +85,7 @@ namespace Pal3.Game.Tests
             {
                 ResetAll();
                 InputSystem.Update();
-                InputSystem.RemoveDevice(Keyboard);
-                InputSystem.RemoveDevice(Gamepad);
-                InputSystem.RemoveDevice(Mouse);
-                InputSystem.RemoveDevice(Touch);
+                _input.Dispose();
                 InputSystem.Update();
             }
         }

@@ -329,7 +329,7 @@ namespace Pal3.BattleEditor.Tests
                 Vector2 point = viewport.ToViewport(attack.center);
                 Assert.That(point.x, Is.EqualTo(left + 86 * scale * viewport.Scale).Within(.001));
                 Assert.That(point.y, Is.EqualTo(viewport.SafeRect.yMax - (118 + 78 * scale) * viewport.Scale).Within(.001));
-                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 83, point), Is.True);
+                Assert.That(canvas.View.SendMouseHover(point, simulateTouch: touch), Is.True);
                 Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo("attack"));
             }
         }

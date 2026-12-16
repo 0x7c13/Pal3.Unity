@@ -153,6 +153,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NativeMenuSliderBlocksDebugAndNonInteractiveInputWithVisualRollbackAndRecovery()
         {
             yield return BootAndEnter();
+            CreateTestDevice<Mouse>();
             MainMenu menu = Get<MainMenu>();
             GameSettings settings = Get<GameSettings>();
             GameStateManager states = Get<GameStateManager>();
@@ -166,6 +167,7 @@ namespace Pal3.Game.Tests
                 Call(menu, "ShowNativeSettings");
                 yield return null;
 
+                yield return Activate(ButtonFor("操作"), "mouse");
                 Slider speed = View().Selectables.OfType<Slider>().Single(slider => slider.name == "视角转动速度");
                 float initialSpeed = speed.value;
                 float initialHandleX = speed.handleRect.anchorMin.x;
@@ -250,6 +252,78 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceDropsPressAcrossDebug() => HoldDialogueThroughDebug(head: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FloatingHeadDialogueDropsPressAcrossDebug() => HoldDialogueThroughDebug(head: true);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FloatingHeadDialogueDropsUndispatchedPressOnDebugExit() =>
+            HoldDialogueThroughDebug(head: true, beforeDispatch: true);
+
+        private IEnumerator HoldDialogueThroughDebug(bool head, bool beforeDispatch = false)
+        {
+            yield return BootAndEnter();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            var dialogue = Get<DialogueManager>();
+            var states = Get<GameStateManager>();
+            using WaiterCapture capture = new();
+            try
+            {
+                if (head)
+                    Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "头顶对白"));
+                else
+                    Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "第一项", "第二项" }));
+                yield return null;
+                yield return null;
+                var waiter = capture.LastWaiter;
+                Button button = head
+                    ? ((GameObject)Field(dialogue, "_headCanvas")).GetComponentInChildren<Button>()
+                    : ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).Last().GetComponentInChildren<Button>();
+                var point = MenuButtonCenter(button);
+                Assert.That(UI.PointerEventExtensions.HitAt(point).GetComponentInParent<Button>(), Is.SameAs(button));
+                if (beforeDispatch)
+                {
+                    states.EnterDebugState();
+                    yield return null;
+                    // Leave debug after the first Down is recorded but before
+                    // the event system dispatches it to this new bubble.
+                    InputSystem.onAfterUpdate += states.LeaveDebugState;
+                    try
+                    {
+                        SendContact(touch, 7, point, UnityEngine.InputSystem.TouchPhase.Began);
+                        yield return null;
+                    }
+                    finally
+                    {
+                        InputSystem.onAfterUpdate -= states.LeaveDebugState;
+                    }
+                    Assert.That(states.IsDebugging, Is.False);
+                }
+                else
+                {
+                    SendContact(touch, 7, point, UnityEngine.InputSystem.TouchPhase.Began);
+                    yield return null;
+                    states.EnterDebugState();
+                    yield return null;
+                    states.LeaveDebugState();
+                    yield return null;
+                }
+                SendContact(touch, 7, point, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(waiter.ShouldWait(), Is.True, "Releasing a pre-debug press must not answer the dialogue.");
+                yield return Activate(button, "touch");
+                Assert.That(waiter.ShouldWait(), Is.False);
+            }
+            finally
+            {
+                states.LeaveDebugState();
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator DialogueSelectionButtonsBlockDuringDebugAndResumeBranchWaiterAfterRecovery()
         {
             yield return BootAndEnter();
@@ -314,9 +388,46 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledHeadTouchDoesNotAlsoSubmitOnGamepadContinue()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<DialogueManager>();
+            using WaiterCapture capture = new();
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "第一个气泡"));
+                yield return null;
+                IScriptRunnerWaiter first = capture.LastWaiter;
+                var canvas = (GameObject)Field(dialogue, "_headCanvas");
+                Button button = canvas.GetComponentInChildren<Button>();
+                yield return CancelMenuTap(touch, MenuButtonCenter(button));
+                Assert.That(first.ShouldWait(), Is.True);
+                Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(1, "第二个气泡"));
+                yield return null;
+                IScriptRunnerWaiter second = capture.LastWaiter;
+                Assert.That(second.ShouldWait(), Is.True);
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(second.ShouldWait(), Is.False);
+                Assert.That(first.ShouldWait(), Is.True);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.SameAs(button.gameObject));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator FloatingHeadDialogueButtonBlocksDuringDebugAndNonOwnerStateThenClosesAndReleasesWaiter()
         {
             yield return BootAndEnter();
+            CreateTestDevice<Mouse>();
             DialogueManager dialogue = Get<DialogueManager>();
             GameStateManager states = Get<GameStateManager>();
             using WaiterCapture capture = new();
@@ -336,6 +447,9 @@ namespace Pal3.Game.Tests
                 Button firstButton = headCanvas.GetComponentInChildren<Button>(includeInactive: true);
                 Assert.That(firstButton != null && firstButton.gameObject.activeInHierarchy, Is.True);
                 IDictionary heads = (IDictionary)Field(dialogue, "_heads");
+                var touch = CreateTestDevice<Touchscreen>();
+                yield return CancelMenuTap(touch, MenuButtonCenter(firstButton));
+                Assert.That(firstWaiter.ShouldWait(), Is.True);
                 Assert.That(heads.Contains(0), Is.True);
 
                 states.EnterDebugState();
@@ -399,7 +513,7 @@ namespace Pal3.Game.Tests
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
             {
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             }
 
             Canvas.ForceUpdateCanvases();

@@ -23,6 +23,8 @@ namespace Pal3.Game.Tests
             private readonly GameObject _root;
             private readonly GameObject _eventRoot;
 
+            internal CanvasGroup Parent => _root.GetComponent<CanvasGroup>();
+
             internal NativeMenuView View
             {
                 get;
@@ -39,11 +41,6 @@ namespace Pal3.Game.Tests
             }
 
             internal NativeMenuAutoScroll AutoScroll
-            {
-                get;
-            }
-
-            internal NativeMenuScrollInteractionRelay Relay
             {
                 get;
             }
@@ -65,7 +62,6 @@ namespace Pal3.Game.Tests
                 AutoScroll = Scroll.gameObject.AddComponent<NativeMenuAutoScroll>();
                 AutoScroll.Configure(Scroll, speed, pauseSeconds);
                 View.Complete();
-                Relay = Scroll.verticalScrollbar.GetComponent<NativeMenuScrollInteractionRelay>();
             }
 
             public void Dispose()
@@ -113,6 +109,65 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ABlankPressWithAnAncestorClickHandlerRetiresThePreviousArrow()
+        {
+            using var harness = new AutoScrollHarness();
+            var arrow = harness.Scroll.GetComponentsInChildren<Button>().Single(b => b.name == "ScrollDown");
+            var first = new PointerEventData(harness.Events) { pointerId = 1, pointerClick = arrow.gameObject };
+            arrow.OnPointerDown(first);
+            Assert.That(harness.View.Highlights.Presses.OwnsPress(arrow, first), Is.True);
+
+            // The input module falls back to the ancestor click handler on an empty viewport.
+            GameObject viewport = harness.Scroll.viewport.gameObject;
+            var second = new PointerEventData(harness.Events)
+            {
+                pointerId = 2,
+                pointerPress = ExecuteEvents.GetEventHandler<IPointerClickHandler>(viewport),
+            };
+            Assert.That(second.pointerPress, Is.Not.Null);
+            harness.Scroll.OnInitializePotentialDrag(second);
+            arrow.OnPointerUp(first);
+            Assert.That(first.pointerClick, Is.Null);
+        }
+
+        [Test]
+        public void PendingBlankDragCannotCancelANewerArrowPress()
+        {
+            using var harness = new AutoScrollHarness();
+            var first = new PointerEventData(harness.Events) { pointerId = 1 };
+            var second = new PointerEventData(harness.Events) { pointerId = 2 };
+            var arrow = harness.Scroll.GetComponentsInChildren<Button>().Single(b => b.name == "ScrollDown");
+            harness.Scroll.OnInitializePotentialDrag(first);
+            arrow.OnPointerDown(second);
+            harness.Scroll.OnBeginDrag(first);
+            harness.Scroll.OnEndDrag(first);
+            Assert.That(harness.View.Highlights.Presses.OwnsPress(arrow, second), Is.True);
+            arrow.OnPointerUp(second);
+        }
+
+        [Test]
+        public void DisabledParentRejectsWheelAndCannotStartADragThatSurvivesReactivation()
+        {
+            using var harness = new AutoScrollHarness();
+            var scroll = harness.Scroll;
+            var pointer = new PointerEventData(harness.Events)
+            {
+                pointerId = 1,
+                pointerDrag = scroll.gameObject,
+                scrollDelta = Vector2.down,
+            };
+            harness.Parent.interactable = false;
+            float before = scroll.content.anchoredPosition.y;
+            scroll.OnScroll(pointer);
+            scroll.OnInitializePotentialDrag(pointer);
+            Assert.That(scroll.content.anchoredPosition.y, Is.EqualTo(before));
+            Assert.That(pointer.pointerDrag, Is.Null);
+            harness.Parent.interactable = true;
+            scroll.OnScroll(pointer);
+            Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(before));
+        }
+
+        [Test]
         public void ManualDragInertiaWheelScrollbarArrowsAndExternalMovePauseWithoutFightingThenResume()
         {
             using var harness = new AutoScrollHarness(contentHeight: 900f, speed: 22.68f, pauseSeconds: 1.5f);
@@ -125,13 +180,14 @@ namespace Pal3.Game.Tests
                 button = PointerEventData.InputButton.Left,
             };
 
-            harness.AutoScroll.OnBeginDrag(pointer);
+            harness.Scroll.OnInitializePotentialDrag(pointer);
+            harness.Scroll.OnBeginDrag(pointer);
             harness.Scroll.content.anchoredPosition = new Vector2(0f, 60f);
             harness.AutoScroll.Advance(5f);
             Assert.That(harness.AutoScroll.IsDragging, Is.True);
             Assert.That(harness.Scroll.content.anchoredPosition.y, Is.EqualTo(60f).Within(0.1f));
 
-            harness.AutoScroll.OnEndDrag(pointer);
+            harness.Scroll.OnEndDrag(pointer);
             Assert.That(harness.AutoScroll.IsDragging, Is.False);
             Assert.That(harness.AutoScroll.IsPausedByManualInput, Is.True);
 
@@ -151,14 +207,17 @@ namespace Pal3.Game.Tests
             Assert.That(harness.AutoScroll.IsPausedByManualInput, Is.False);
             Assert.That(harness.Scroll.content.anchoredPosition.y, Is.EqualTo(40f + 0.5f * 22.68f).Within(0.2f));
 
-            Assert.That(harness.Relay, Is.Not.Null);
+            var bar = harness.Scroll.verticalScrollbar;
+            Assert.That(bar, Is.Not.Null);
+            pointer.position = RectTransformUtility.WorldToScreenPoint(null, bar.handleRect.TransformPoint(bar.handleRect.rect.center));
+            pointer.pointerPressRaycast = new RaycastResult { screenPosition = pointer.position };
             float beforeScrollbarHold = harness.Scroll.content.anchoredPosition.y;
-            harness.Relay.OnPointerDown(pointer);
+            bar.OnPointerDown(pointer);
             harness.AutoScroll.Advance(5f);
             Assert.That(harness.AutoScroll.IsDragging, Is.True);
             Assert.That(harness.Scroll.content.anchoredPosition.y, Is.EqualTo(beforeScrollbarHold).Within(0.1f));
 
-            harness.Relay.OnPointerUp(pointer);
+            bar.OnPointerUp(pointer);
             harness.AutoScroll.Advance(0.5f);
             Assert.That(harness.Scroll.content.anchoredPosition.y, Is.EqualTo(beforeScrollbarHold).Within(0.1f));
 
@@ -179,18 +238,18 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void HideAndClearDestroyAutoScrollAndRelayWithoutLingeringReferences()
+        public void HideAndClearDestroyAutoScrollAndScrollbarWithoutLingeringReferences()
         {
             using var harness = new AutoScrollHarness();
             NativeMenuAutoScroll autoScroll = harness.AutoScroll;
-            NativeMenuScrollInteractionRelay relay = harness.Relay;
+            var scrollbar = harness.Scroll.verticalScrollbar;
             Assert.That(autoScroll, Is.Not.Null);
-            Assert.That(relay, Is.Not.Null);
+            Assert.That(scrollbar, Is.Not.Null);
 
             harness.View.Hide();
 
             Assert.That(autoScroll == null, Is.True);
-            Assert.That(relay == null, Is.True);
+            Assert.That(scrollbar == null, Is.True);
         }
     }
 }

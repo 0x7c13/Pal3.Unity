@@ -49,7 +49,7 @@ namespace Pal3.Game.Tests
                 Assert.That(right.navigation.selectOnLeft, Is.SameAs(left));
             }
 
-            var pad = InputSystem.AddDevice<Gamepad>();
+            var pad = CreateTestDevice<Gamepad>();
             try
             {
                 InputSystem.QueueStateEvent(pad, new GamepadState());
@@ -347,8 +347,8 @@ namespace Pal3.Game.Tests
                         $"Equip button must stay disabled after {input} selection of unwearable row.");
                 }
 
-                Mouse mouse = Mouse.current ?? InputSystem.AddDevice<Mouse>();
-                Touchscreen touch = Touchscreen.current ?? InputSystem.AddDevice<Touchscreen>();
+                Mouse mouse = Mouse.current ?? CreateTestDevice<Mouse>();
+                Touchscreen touch = Touchscreen.current ?? CreateTestDevice<Touchscreen>();
                 Button blockedRow = NamedRow("EquipRow " + unwearableShoesId);
 
                 ExecuteEvents.Execute(blockedRow.gameObject, new ExtendedPointerEventData(EventSystem.current)

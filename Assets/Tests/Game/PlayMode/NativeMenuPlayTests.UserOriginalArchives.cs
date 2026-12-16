@@ -38,6 +38,9 @@ namespace Pal3.Game.Tests
 #endif
                 .ToArray();
             Assert.That(paths, Is.Not.Empty);
+            // Earlier import tests may have published some of the same archives.
+            // Exercise publication, not the duplicate-import shortcut, and restore prior slots.
+            using var importFiles = new OriginalDocumentsFixture();
             var saves = Get<SaveManager>();
             var inventory = Get<InventoryManager>();
             var store = (SaveSlotStore)Field(saves, "_slots");

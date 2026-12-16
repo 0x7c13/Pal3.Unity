@@ -88,8 +88,8 @@ namespace Pal3.Game.Tests
             var previousDevice = input.GetLastActiveInputDevice();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
             bool previousAuto = settings.IsAutomaticCombatEnabled;
-            var screen = InputSystem.AddDevice<Touchscreen>();
-            var pad = InputSystem.AddDevice<Gamepad>();
+            var screen = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
@@ -205,12 +205,12 @@ namespace Pal3.Game.Tests
 
                 var inputManager = Get<InputManager>();
                 // When a controller disconnects, UI/Point can replay the other mouse's last position.
-                idleMouse = InputSystem.AddDevice<Mouse>();
+                idleMouse = CreateTestDevice<Mouse>();
                 InputSystem.QueueStateEvent(idleMouse, new MouseState { position = new Vector2(230, 140) });
                 InputSystem.Update();
                 inputManager.RecordActiveDevice(devices.Gamepad);
                 var feedback = (GamepadFeedback)Field(Pal3.Instance, "_gamepadFeedback");
-                var other = InputSystem.AddDevice<Gamepad>();
+                var other = CreateTestDevice<Gamepad>();
                 try
                 {
                     // The UI module still receives Navigate and Point while the battle HUD ignores these movements.

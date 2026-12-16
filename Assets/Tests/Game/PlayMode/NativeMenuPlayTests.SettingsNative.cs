@@ -44,7 +44,6 @@ namespace Pal3.Game.Tests
             var previousResolution = settings.ResolutionScale;
             var previousUpscaling = settings.Upscaling;
             var previousUpscalingQuality = settings.UpscalingQuality;
-            int[] previousDevices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             try
             {
                 foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1280, 720), new Vector2Int(1680, 720) })
@@ -206,9 +205,6 @@ namespace Pal3.Game.Tests
                 settings.Upscaling = previousUpscaling;
                 settings.UpscalingQuality = previousUpscalingQuality;
                 menu.HideMenu();
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                    if (!device.native && !previousDevices.Contains(device.deviceId))
-                        InputSystem.RemoveDevice(device);
             }
         }
 
@@ -342,7 +338,7 @@ namespace Pal3.Game.Tests
             GameSettings settings = Get<GameSettings>();
             float previous = settings.CameraRotationSpeed;
             var keyboard = Keyboard.current;
-            var pad = InputSystem.AddDevice<Gamepad>();
+            var pad = CreateTestDevice<Gamepad>();
             try
             {
                 foreach (bool gamepad in new[] { false, true })

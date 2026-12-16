@@ -52,6 +52,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             _events = events;
             _data = new MiniGameData(resources.DataRoot, resources.Codepage);
             Runtime = new MiniGameRuntimeHost(_data, font, events, context);
+            Runtime.IsInputBlocked = () => _states.IsDebugging;
             Runtime.CanOpen = () => states.GetCurrentState() is GameState.Gameplay or GameState.Cutscene;
             Runtime.CaptureOpenFailure = screen =>
             {

@@ -353,7 +353,7 @@ namespace Pal3.Game.Tests
             if (pad is { native: false, added: true, enabled: true })
                 return pad;
             return InputSystem.devices.OfType<Gamepad>().FirstOrDefault(device => !device.native && device.added && device.enabled)
-                ?? InputSystem.AddDevice<Gamepad>();
+                ?? CreateTestDevice<Gamepad>();
         }
 
         private static Vector2 Pal3ANaturalComputeStick(Vector3 worldDirection, MovementMode mode, float walkTarget)
@@ -993,7 +993,7 @@ namespace Pal3.Game.Tests
             bool readyCaptured = false;
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             yield return Pal3ANaturalFocusGameView();
             InputSystem.QueueStateEvent(pad, new GamepadState());
             yield return null;

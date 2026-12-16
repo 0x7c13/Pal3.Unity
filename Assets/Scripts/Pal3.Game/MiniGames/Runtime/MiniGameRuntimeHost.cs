@@ -20,6 +20,7 @@ namespace Pal3.Game.MiniGames
         internal readonly bool Manual;
         internal MiniGameRandom Random;
         internal Func<bool> CanOpen;
+        internal Func<bool> IsInputBlocked;
         internal Action<MiniGameScreen> Opened;
         internal Func<MiniGameScreen, Action> CaptureOpenFailure;
         internal Action<MiniGameScreen, bool, uint> Closed;

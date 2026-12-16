@@ -9,6 +9,7 @@ namespace Pal3.Game.MiniGames
     using System.Collections.Generic;
     using Engine.Core.Abstraction;
     using Data;
+    using UI;
     using UI.NativeMenus;
     using TMPro;
     using UnityEngine;
@@ -37,6 +38,7 @@ namespace Pal3.Game.MiniGames
 
         private bool _closed;
         private object _nativeLayoutOwner;
+        private readonly MenuHighlightGroup _directions = new();
         private Vector2 _heldDirection;
         internal readonly RectTransform Root;
         internal readonly RectTransform Board;
@@ -58,7 +60,10 @@ namespace Pal3.Game.MiniGames
 
         internal bool IsOpen => !_closed;
         internal bool IsManual => _host.Manual;
-        internal bool IsInputBlocked => !_host.Manual && MiniGameInput.IsRuntimeDebugging;
+        internal bool IsInputBlocked => _host.IsInputBlocked?.Invoke() == true;
+
+        internal MiniGameInput SampleDevices() => IsInputBlocked ? default : MiniGameInput.Devices();
+
         internal bool CanAcceptInput => IsOpen && IsReady && !IsInputBlocked;
         internal int InputFrame => _host.Manual ? _manualFrames : Time.frameCount;
         internal bool IsReady => _host.Manual ? _manualFrames > 1 : Time.frameCount > _openedFrame + 1;
@@ -121,7 +126,7 @@ namespace Pal3.Game.MiniGames
             {
                 if (!_host.Manual)
                 {
-                    Advance(delta, MiniGameInput.Devices());
+                    Advance(delta, SampleDevices());
                 }
             };
             driver.ResumeStep = () =>
@@ -376,7 +381,8 @@ namespace Pal3.Game.MiniGames
         {
             Button button = Button(text, position, () => { }, width);
             var hold = button.gameObject.AddComponent<MiniGamePointer>();
-            hold.IsInputBlocked = () => IsInputBlocked;
+            hold.Directions = _directions;
+            hold.IsInputBlocked = () => !CanAcceptInput || !button.IsInteractable();
             hold.Pressed = _ =>
             {
                 if (CanAcceptInput && button.isActiveAndEnabled && button.IsInteractable())
@@ -601,47 +607,38 @@ namespace Pal3.Game.MiniGames
 
     // Information panels consume a press edge. Suppress that same pointer's
     // later Button.onClick release, even if the press opened a Yes/No panel.
-    internal sealed class MiniGameButton : Button
+    internal sealed class MiniGameButton : MenuTapButton
     {
         internal Func<bool> IsInputBlocked;
         internal Func<bool> PressOnPointerDown;
         internal Func<bool> IgnorePointerPress;
         private readonly HashSet<int> _consumedPresses = new();
 
-        public override void OnPointerDown(PointerEventData data)
-        {
-            if (IsInputBlocked?.Invoke() == true)
-            {
-                HandlePointerPress(data);
-                return;
-            }
+        public override void OnPointerDown(PointerEventData data) => HandlePointerPress(data, select: true);
 
-            base.OnPointerDown(data);
-            HandlePointerPress(data);
-        }
-
-        internal void HandlePointerPress(PointerEventData data)
+        // The mini-game editor dispatches presses without selecting a
+        // control in the global EventSystem.
+        internal void HandlePointerPress(PointerEventData data, bool select = false)
         {
             if (data.button != PointerEventData.InputButton.Left)
                 return;
-            _consumedPresses.Remove(data.pointerId);
             if (IsInputBlocked?.Invoke() == true)
             {
                 _consumedPresses.Add(data.pointerId);
                 return;
             }
 
-            bool consume = IsActive() && IsInteractable() && PressOnPointerDown?.Invoke() == true;
-            if (IgnorePointerPress?.Invoke() == true)
-            {
-                _consumedPresses.Add(data.pointerId);
+            // A rejected replay must neither repeat a Down action nor
+            // swallow a valid click still waiting for its own release.
+            if (select ? !TryPointerDown(data) : !data.StartedOn(gameObject, requireTouchDown: true))
                 return;
-            }
-            if (consume)
-            {
+            _consumedPresses.Remove(data.pointerId);
+            bool consume = IsActive() && IsInteractable() && PressOnPointerDown?.Invoke() == true;
+            bool ignore = IgnorePointerPress?.Invoke() == true;
+            if (consume || ignore)
                 _consumedPresses.Add(data.pointerId);
+            if (consume && !ignore)
                 onClick.Invoke();
-            }
         }
 
         public override void OnPointerClick(PointerEventData data)
@@ -669,6 +666,7 @@ namespace Pal3.Game.MiniGames
 #endif
     {
         internal Func<bool> IsInputBlocked;
+        internal MenuHighlightGroup Directions;
         internal Action<Vector2> Pressed;
         internal Action Released;
 #if PAL3
@@ -691,32 +689,54 @@ namespace Pal3.Game.MiniGames
         {
             if (data.button != PointerEventData.InputButton.Left || IsInputBlocked?.Invoke() == true)
                 return;
+            if (Directions != null && (!data.StartedOn(gameObject) || !Directions.Presses.BeginPress(this, data, Released)))
+                return;
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform, data.position, data.pressEventCamera, out Vector2 point);
             Pressed?.Invoke(point);
         }
 
-        public void OnPointerUp(PointerEventData data) => Released?.Invoke();
+        public void OnPointerUp(PointerEventData data)
+        {
+            if (data.button == PointerEventData.InputButton.Left)
+                Release(data);
+        }
+
+        private void Release(PointerEventData data = null)
+        {
+            if (Directions != null)
+            {
+                if (!Directions.Presses.IsPressed(this) || data != null && !Directions.Presses.OwnsPress(this, data))
+                    return;
+                if (isActiveAndEnabled)
+                {
+                    Directions.Presses.CancelPress(this);
+                    return;
+                }
+                Directions.Presses.CancelPress(this);
+            }
+            Released?.Invoke();
+        }
 
         public void OnPointerExit(PointerEventData data)
         {
-            Released?.Invoke();
+            Release(data);
 #if PAL3
             Left?.Invoke();
 #endif
         }
 
-        private void OnDisable() => Released?.Invoke();
+        private void OnDisable() => Release();
 
         private void OnApplicationFocus(bool focused)
         {
             if (!focused)
-                Released?.Invoke();
+                Release();
         }
 
         private void OnApplicationPause(bool paused)
         {
             if (paused)
-                Released?.Invoke();
+                Release();
         }
     }
 }

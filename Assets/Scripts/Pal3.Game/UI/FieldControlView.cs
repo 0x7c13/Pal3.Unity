@@ -112,7 +112,7 @@ namespace Pal3.Game.UI
             get;
         }
 
-        internal bool TouchVisible => _touchCanvas.enabled;
+        internal bool TouchVisible => _touchRaycaster.enabled;
 
         internal RectTransform FieldEffectsRoot => _fieldEffectsRoot;
 
@@ -121,7 +121,7 @@ namespace Pal3.Game.UI
         internal bool FieldEffectsVisible =>
             _roleCanvas.enabled && _fieldEffectsRoot.gameObject.activeSelf && _fieldEffectsGroup.alpha > 0f;
 
-        internal FieldControlView(GameResourceProvider resources, Canvas touchCanvas, TMP_FontAsset font = null)
+        internal FieldControlView(GameResourceProvider resources, Canvas touchCanvas, bool supportsTouch, TMP_FontAsset font = null)
         {
             _art = new NativeMenuArt(resources);
             _touchCanvas = touchCanvas;
@@ -145,6 +145,10 @@ namespace Pal3.Game.UI
             handle.preserveAspect = true;
             Joystick = zone.gameObject.AddComponent<FloatingJoystick>();
             Joystick.Initialize(surface.rectTransform, handle.rectTransform, glow.rectTransform, trail.rectTransform);
+            // Register once before the first touch. Rebuilding bindings on press
+            // can make the next drag position become the original down position.
+            Joystick.enabled = supportsTouch;
+            zone.gameObject.SetActive(true);
             Image interaction = CreateImage("Field interaction area", _touchCanvas.transform, null, Vector2.zero);
             interaction.rectTransform.anchorMin = new Vector2(.5f, 0);
             interaction.rectTransform.anchorMax = Vector2.one;
@@ -152,6 +156,7 @@ namespace Pal3.Game.UI
             interaction.color = Color.clear;
             interaction.raycastTarget = true;
             InteractionArea = interaction.gameObject.AddComponent<FieldTouchInteractionArea>();
+            interaction.gameObject.AddComponent<FieldJoystickRelay>();
             var role = new GameObject("Scene role HUD", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             role.transform.SetParent(_touchCanvas.transform.parent, false);
             role.layer = _touchCanvas.gameObject.layer;
@@ -165,6 +170,7 @@ namespace Pal3.Game.UI
                 background != null ? background.rect.size : new Vector2(76, 90));
             _roleBackground.raycastTarget = true;
             MenuButton = _roleBackground.gameObject.AddComponent<FieldPortraitButton>();
+            MenuButton.gameObject.AddComponent<FieldJoystickRelay>();
             MenuButton.navigation = new Navigation { mode = Navigation.Mode.None };
             Image face = CreateImage("Current role", _roleBackground.transform, null, new Vector2(64, 64));
             face.rectTransform.anchorMin = face.rectTransform.anchorMax = Vector2.up;
@@ -424,14 +430,11 @@ namespace Pal3.Game.UI
             MenuButton.interactable = scene;
             if (!scene)
                 MenuButton.CancelHold();
-            _touchCanvas.enabled = touch;
+            // Keep both transparent graphics registered. Reactivating a graphic on
+            // touch down leaves its depth at -1 until the next canvas rebuild.
             _touchRaycaster.enabled = touch;
-            // Keep the on-screen device registered after its first use. Removing it on a
-            // profile change rebuilds UI pointer bindings, which can switch the profile again.
-            if (touch && !_movementArea.gameObject.activeSelf)
-                _movementArea.gameObject.SetActive(true);
             Joystick.SetInputEnabled(touch);
-            InteractionArea.gameObject.SetActive(touch);
+            InteractionArea.enabled = touch;
         }
 
         internal void UpdateLayout() => UpdateLayout(Screen.safeArea);

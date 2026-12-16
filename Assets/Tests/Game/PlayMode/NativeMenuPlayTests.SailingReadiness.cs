@@ -92,7 +92,7 @@ namespace Pal3.Game.Tests
             Keyboard keyboard = Keyboard.current;
             bool addedKeyboard = keyboard == null || keyboard.native;
             if (addedKeyboard)
-                keyboard = InputSystem.AddDevice<Keyboard>();
+                keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 sailing.Execute(new MiniGameStartSailingCommand(0, 0));

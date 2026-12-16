@@ -206,7 +206,7 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("旧的回忆"), "pad");
             yield return Activate(ButtonFor("设置"), "pad");
             Assert.That(View().Title, Is.EqualTo("游戏设置"));
-            yield return Activate(ButtonFor("返回"), "pad");
+            yield return Activate(ButtonFor("关闭设置"), "pad");
             Assert.That(View().Title, Is.EqualTo("读取进度"));
         }
 

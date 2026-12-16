@@ -75,7 +75,7 @@ namespace Pal3.Game.Tests
 #endif
             string folder = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Temp", "UnlockImport-" + Guid.NewGuid().ToString("N")));
             Directory.CreateDirectory(folder);
-            var mouse = InputSystem.AddDevice<Mouse>();
+            var mouse = CreateTestDevice<Mouse>();
             try
             {
                 Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());

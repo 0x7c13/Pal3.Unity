@@ -202,7 +202,7 @@ namespace Pal3.Game.Tests
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
             {
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
                 yield return null;
             }
 

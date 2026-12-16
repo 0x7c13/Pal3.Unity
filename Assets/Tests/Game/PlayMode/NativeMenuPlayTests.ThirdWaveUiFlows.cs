@@ -6,23 +6,23 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
 #if PAL3
     using System;
-    using System.Collections.Generic;
     using Actor.Controllers;
     using Command;
     using Command.Extensions;
-    using Core.Command.SceCommands;
 #endif
+    using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
     using Dev;
 #if PAL3
     using GamePlay;
-    using GameSystems.Dialogue;
 #endif
     using GameSystems.Battle;
+    using GameSystems.Dialogue;
     using GameSystems.Inventory;
 #if PAL3
     using GameSystems.MiniGames;
@@ -71,7 +71,7 @@ namespace Pal3.Game.Tests
             Touchscreen touchscreen = Touchscreen.current;
             if (touchscreen == null || touchscreen.native)
             {
-                touchscreen = InputSystem.AddDevice<Touchscreen>();
+                touchscreen = CreateTestDevice<Touchscreen>();
                 yield return null;
             }
 
@@ -97,7 +97,7 @@ namespace Pal3.Game.Tests
                 Assert.That(wolfScreen, Is.Not.Null);
                 Assert.That(view.TouchVisible, Is.True, "Field touch controls must stay visible during Wolf replay.");
                 Assert.That((bool)Field(view.Joystick, "_inputEnabled"), Is.True);
-                Assert.That(view.InteractionArea.gameObject.activeSelf, Is.True);
+                Assert.That(view.InteractionArea.isActiveAndEnabled, Is.True);
                 Assert.That(wolfScreen.Canvas.sortingOrder, Is.GreaterThan(touchCanvas.sortingOrder),
                     "Wolf replay overlay must sort above TouchControlCanvas so its return button is not occluded.");
 
@@ -180,6 +180,8 @@ namespace Pal3.Game.Tests
                     Is.True,
                     "Return-to-title button must be the topmost raycast target instead of FieldTouchInteractionArea.");
 
+                yield return CancelMenuTap(touchscreen, returnPoint);
+                Assert.That(menu.TitleReplays.Active, Is.Not.Null);
                 InputSystem.QueueStateEvent(
                     touchscreen,
                     new TouchState
@@ -239,6 +241,72 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueTouchCrossingAnotherChoiceDoesNotAddASecondRim()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<DialogueManager>();
+            var input = Get<global::Pal3.Game.Input.InputManager>();
+            input.RecordActiveDevice(null);
+            EventSystem.current.SetSelectedGameObject(null);
+            Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "第一项", "第二项" }));
+            var buttons = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons"))
+                .Select(item => item.GetComponentInChildren<Button>()).ToArray();
+            Image first = buttons[0].transform.Find("Selected rim").GetComponent<Image>();
+            Image second = buttons[1].transform.Find("Selected rim").GetComponent<Image>();
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+            _activeFieldInput.AddDevice<Gamepad>();
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(buttons[0].gameObject));
+            Assert.That(first.enabled, Is.True);
+            var touch = new ExtendedPointerEventData(EventSystem.current)
+            {
+                device = CreateTestDevice<Touchscreen>(),
+                pointerId = 1,
+            };
+            ExecuteEvents.Execute(buttons[1].gameObject, touch, ExecuteEvents.pointerEnterHandler);
+            Assert.That(second.enabled, Is.False);
+            Assert.That(buttons[1].colors.highlightedColor, Is.EqualTo(buttons[1].colors.normalColor));
+            Assert.That(first.enabled, Is.True);
+            ExecuteEvents.Execute(buttons[1].gameObject, touch, ExecuteEvents.pointerExitHandler);
+            EventSystem.current.SetSelectedGameObject(null);
+            var mouse = new ExtendedPointerEventData(EventSystem.current)
+            {
+                pointerType = UIPointerType.MouseOrPen,
+                device = CreateTestDevice<Mouse>(),
+                pointerId = 12,
+            };
+            input.RecordActiveDevice(mouse.device);
+            ExecuteEvents.Execute(buttons[1].gameObject, mouse, ExecuteEvents.pointerEnterHandler);
+            Assert.That(second.enabled, Is.True);
+            input.RecordActiveDevice(touch.device);
+            ExecuteEvents.Execute(buttons[0].gameObject, touch, ExecuteEvents.pointerDownHandler);
+            Assert.That(first.enabled, Is.True);
+            Assert.That(second.enabled, Is.False, "Touch must retire the parked mouse even without MouseExit.");
+            ExecuteEvents.Execute(buttons[0].gameObject, touch, ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.Execute(buttons[1].gameObject, mouse, ExecuteEvents.pointerEnterHandler);
+            Assert.That(second.enabled, Is.False, "A stationary pointer must not steal selection when the list moves.");
+            input.RecordActiveDevice(mouse.device);
+            mouse.delta = Vector2.one;
+            ExecuteEvents.Execute(buttons[1].gameObject, mouse, ExecuteEvents.pointerMoveHandler);
+            Assert.That(second.enabled, Is.True);
+            Assert.That(first.enabled, Is.False);
+            _activeFieldInput.AddDevice<Keyboard>();
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(buttons[1].gameObject));
+            Assert.That(first.enabled, Is.False);
+            Assert.That(second.enabled, Is.True);
+            ExecuteEvents.Execute(buttons[1].gameObject, mouse, ExecuteEvents.pointerExitHandler);
+            ExecuteEvents.Execute(buttons[0].gameObject, mouse, ExecuteEvents.pointerEnterHandler);
+            ExecuteEvents.Execute(buttons[0].gameObject, mouse, ExecuteEvents.pointerMoveHandler);
+            Assert.That(first.enabled, Is.False, "Older queued motion must not reclaim the keyboard selection.");
+            Assert.That(second.enabled, Is.True);
+
+            // Let the newly enabled choice canvas and touch bindings reach the UI module.
+            yield return null;
+            yield return null;
+            yield return Activate(buttons[1], "touch");
+            Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeMenuRowHookDoubleClickRespectsDebugCanvasGroupAndSelectableWhilePreservingHoverCleanup()
         {
             yield return BootAndEnter();
@@ -268,7 +336,7 @@ namespace Pal3.Game.Tests
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
             {
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
                 yield return null;
             }
 
@@ -298,10 +366,24 @@ namespace Pal3.Game.Tests
                     clickCount = 2,
                 };
 
+                var touch = new ExtendedPointerEventData(EventSystem.current)
+                {
+                    pointerType = UIPointerType.Touch,
+                    pointerId = 1
+                };
+                ExecuteEvents.Execute(rowB.gameObject, touch, ExecuteEvents.pointerEnterHandler);
+                Assert.That(detailName.text, Is.EqualTo(weaponAName), "Dragging across a row must not preview it.");
+                ExecuteEvents.Execute(rowB.gameObject, touch, ExecuteEvents.pointerExitHandler);
+
                 // Hover updates preview; entering debug console must block double-click while keeping hover-exit cleanup.
                 ExecuteEvents.Execute(rowB.gameObject, pointer, ExecuteEvents.pointerEnterHandler);
                 Assert.That(detailName.text, Is.EqualTo(weaponBName));
 
+                Button equip = EquipmentActionButton("装备");
+                ExecuteEvents.Execute(equip.gameObject, touch, ExecuteEvents.pointerDownHandler);
+                Assert.That(detailName.text, Is.EqualTo(weaponAName), "Press must preview the actual equip candidate.");
+                ExecuteEvents.Execute(equip.gameObject, touch, ExecuteEvents.pointerUpHandler);
+                ExecuteEvents.Execute(rowB.gameObject, pointer, ExecuteEvents.pointerEnterHandler);
                 states.EnterDebugState();
                 ExecuteEvents.Execute(rowB.gameObject, doubleClick, ExecuteEvents.pointerClickHandler);
                 Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(originalWeapon),

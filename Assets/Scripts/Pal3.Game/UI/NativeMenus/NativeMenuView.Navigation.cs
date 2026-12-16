@@ -211,12 +211,12 @@ namespace Pal3.Game.UI.NativeMenus
                 ? extended.device is Mouse : eventData.pointerId < 0;
             // The input module can deliver a queued pointer move after a newer
             // keyboard/gamepad action has already restored and moved selection.
-            InputDevice activeDevice = _lastInputDevice ?? TryGetInputManager()?.GetLastActiveInputDevice();
-            if (activeDevice != null && activeDevice is not Mouse)
+            if (!AcceptsMouseHover)
                 return;
             if (!mouse || eventData.delta.sqrMagnitude <= 0f || !IsParentInteractive() || _events == null || control?.Selectable == null ||
                 !IsSelectableEligible(control.Selectable))
                 return;
+            Highlights.Presses.TakeMouseHover(control.Selectable);
             _lastValidSelection = control.Selectable;
             if (control.FocusVisual != null)
                 control.FocusVisual.SetActive(false);
@@ -232,6 +232,8 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 return;
             }
+            if (eventData is AxisEventData)
+                Highlights.Presses.CancelDispatchedPresses();
 
             if (IsSelectableEligible(control.Selectable))
             {
@@ -246,7 +248,10 @@ namespace Pal3.Game.UI.NativeMenus
 
             if (control.ScrollContainer != null)
             {
-                RevealInScroll(control.ScrollContainer, (RectTransform)control.transform);
+                if (control.Selectable is NativeMenuButton button)
+                    button.RevealForNavigation(control.ScrollContainer);
+                else
+                    RevealInScroll(control.ScrollContainer, (RectTransform)control.transform);
             }
         }
 

@@ -523,10 +523,7 @@ namespace Pal3.Game.Tests
                     .GetAllRegisteredServices().OfType<MainMenu>().FirstOrDefault()?.IsOpen == true,
                     "restarted Game scene initialized from preferred override");
 
-                foreach (var video in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Video.VideoPlayer>())
-                {
-                    video.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
-                }
+                MuteQaVideoPlayback();
 
                 GameSettings reloadedSettings = Get<GameSettings>();
                 reloadedSettings.MusicVolume = 0f;

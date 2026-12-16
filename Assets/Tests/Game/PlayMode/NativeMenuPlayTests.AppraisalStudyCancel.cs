@@ -200,7 +200,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             using var scope = new Pal3MiniGameSoundScope();
             using var devices = new AppraisalNativeDevices();
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            Keyboard keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 var variables = Get<IUserVariableStore<ushort, int>>();

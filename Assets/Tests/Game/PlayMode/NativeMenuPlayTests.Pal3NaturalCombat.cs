@@ -250,7 +250,7 @@ namespace Pal3.Game.Tests
             if (pad is { native: false, added: true, enabled: true })
                 return pad;
             return InputSystem.devices.OfType<Gamepad>().FirstOrDefault(device => !device.native && device.added && device.enabled)
-                ?? InputSystem.AddDevice<Gamepad>();
+                ?? CreateTestDevice<Gamepad>();
         }
 
         private static Vector2 NaturalRouteComputeStick(Vector3 worldDirection, MovementMode mode, float walkTarget)
@@ -745,7 +745,7 @@ namespace Pal3.Game.Tests
         {
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
             yield return null;
             InputSystem.QueueStateEvent(mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
@@ -908,7 +908,7 @@ namespace Pal3.Game.Tests
             bool captured = false;
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             yield return NaturalRouteFocusGameView();
             InputSystem.QueueStateEvent(pad, new GamepadState());
             yield return null;

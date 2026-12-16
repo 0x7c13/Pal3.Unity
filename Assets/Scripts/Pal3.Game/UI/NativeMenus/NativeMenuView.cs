@@ -67,6 +67,19 @@ namespace Pal3.Game.UI.NativeMenus
         private Selectable _preferred;
         private Selectable _lastValidSelection;
         private InputDevice _lastInputDevice;
+
+        internal bool AcceptsMouseHover => (_lastInputDevice ?? TryGetInputManager()?.GetLastActiveInputDevice()) is null or Mouse;
+
+        internal MenuHighlightGroup Highlights
+        {
+            get; private set;
+        } = new(followMouseOnLayout: true);
+
+        internal NativeMenuControl MousePreview
+        {
+            get; set;
+        }
+
         private bool _leftTriggerHeld;
         private bool _rightTriggerHeld;
         private bool _registeredCommandExecutor;
@@ -255,6 +268,9 @@ namespace Pal3.Game.UI.NativeMenus
             DeferInitialSelection = false;
             _preferred = null;
             _lastValidSelection = null;
+            Highlights?.Presses.CancelPress();
+            Highlights = new MenuHighlightGroup(followMouseOnLayout: true);
+            MousePreview = null;
 
             for (int i = 0; i < _selectables.Count; i++)
             {
@@ -362,30 +378,55 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             }
 
+            bool fromPointer = _lastInputDevice is Pointer;
             _lastInputDevice = command.Device;
             if (!IsParentInteractive() || _events == null)
             {
                 return;
             }
 
+            NativeMenuControl preview = MousePreview;
+            if (command.Device is not Mouse && preview != null)
+            {
+                MousePreview = null;
+                preview.EndMousePreview?.Invoke();
+            }
+
             if (command.Device is Keyboard or Gamepad)
             {
+                // A scroll or page change can light a different button under a
+                // stationary mouse without updating the last navigation target.
+                if (preview == null)
+                    Highlights.ResumeNavigation();
+                else
+                    Highlights.Presses.RetirePendingPresses();
                 GameObject current = _events.currentSelectedGameObject;
-                if (!IsValidOwnedSelection(current))
+                Selectable target = IsValidOwnedSelection(current) ? current.GetComponent<Selectable>() : FindRestoreSelection();
+                // A live hover wins over an earlier cancelled press. Otherwise
+                // restore the committed row before a same-frame Submit.
+                if (preview != null && IsSelectableEligible(preview.Selectable))
                 {
-                    Selectable restore = FindRestoreSelection();
-                    if (restore != null)
-                    {
-                        _events.SetSelectedGameObject(restore.gameObject);
-                    }
+                    target = preview.Selectable;
+                    // PointerDown may already have selected it without OnFocus.
+                    if (current == target.gameObject)
+                        _events.SetSelectedGameObject(null);
                 }
-                else if (current.TryGetComponent(out NativeMenuControl control) && control.FocusVisual != null)
+                else if (fromPointer && target != null && target.TryGetComponent(out NativeMenuControl row))
                 {
+                    Selectable committed = row.CommittedSelection?.Invoke();
+                    if (IsSelectableEligible(committed))
+                        target = committed;
+                }
+
+                if (target != null && target.gameObject != _events.currentSelectedGameObject)
+                    _events.SetSelectedGameObject(target.gameObject);
+                else if (target != null && target.TryGetComponent(out NativeMenuControl control) && control.FocusVisual != null)
                     control.FocusVisual.SetActive(true);
-                }
             }
             else if (command.Device is Pointer)
             {
+                if (command.Device is Touchscreen)
+                    Highlights.Hover(null);
                 GameObject current = _events.currentSelectedGameObject;
                 if (current != null &&
                     _root != null &&
@@ -601,7 +642,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private bool CanAcceptUiInput()
         {
-            GameStateManager state = TryGetGameStateManager();
+            GameStateManager state = ServiceLocator.GetExisting<GameStateManager>();
             return (state == null || (!state.IsDebugging && state.GetCurrentState() == GameState.UI)) &&
                 !_disposed &&
                 IsVisible &&
@@ -613,6 +654,13 @@ namespace Pal3.Game.UI.NativeMenus
         internal bool IsParentInteractive()
         {
             return CanAcceptUiInput() && _parent.interactable;
+        }
+
+        internal void CancelBlockedPress()
+        {
+            // An overlay may deliberately ignore the disabled parent CanvasGroup.
+            if (Highlights != null && !IsParentInteractive() && !CanActivateControl(Highlights.Presses.PressedControl))
+                Highlights.Presses.CancelPress();
         }
 
         private bool CanActivateControl(Selectable control)
@@ -735,31 +783,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
-        private static InputManager TryGetInputManager()
-        {
-            foreach (object service in ServiceLocator.Instance.GetAllRegisteredServices())
-            {
-                if (service is InputManager manager)
-                {
-                    return manager;
-                }
-            }
-
-            return null;
-        }
-
-        private static GameStateManager TryGetGameStateManager()
-        {
-            foreach (object service in ServiceLocator.Instance.GetAllRegisteredServices())
-            {
-                if (service is GameStateManager manager)
-                {
-                    return manager;
-                }
-            }
-
-            return null;
-        }
+        private static InputManager TryGetInputManager() => ServiceLocator.GetExisting<InputManager>();
 
         private static void DestroyObject(Object target)
         {

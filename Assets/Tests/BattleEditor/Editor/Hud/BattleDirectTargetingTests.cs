@@ -8,6 +8,7 @@ namespace Pal3.BattleEditor.Tests
     using System;
     using System.IO;
     using System.Linq;
+    using System.Reflection;
     using Battle;
     using Battle.Presentation;
     using NUnit.Framework;
@@ -271,6 +272,11 @@ namespace Pal3.BattleEditor.Tests
             _canvas.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = drawer });
             _canvas.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = drawer });
             Assert.That(_canvas.DrawerClicks, Is.EqualTo(1));
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(_canvas.Hud.Presenter.SetFocus("target:" + other), Is.True);
+            _canvas.Pointer = target;
+            _canvas.SendEvent(new Event { type = EventType.MouseMove, mousePosition = target });
+            Assert.That(_canvas.Hud.Presenter.Target, Is.EqualTo(_enemy));
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 6, target);
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerCancel, 6, target);
             Assert.That(Commands, Is.Zero, "An incomplete or cancelled touch cannot cast.");
@@ -337,6 +343,165 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(command.Target, Is.EqualTo(spellRange == BattleTargetRange.OpponentAll ? null : selected));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConfirmWhileTouchIsHeldUsesTheVisibleTargetOnce(bool gamepad)
+        {
+            _canvas.Touch = true;
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            Assert.That(hud.Presenter.SetFocus("target:" + _editor.CapturedScenario.Participants[2].InstanceId), Is.True);
+            Vector2 point = TargetPoint();
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 5, point, true);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
+            if (gamepad)
+                hud.DispatchGamepadNavigation(_editor.Battle, new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm), null);
+            else
+                _canvas.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Return });
+            Assert.That(Commands, Is.EqualTo(1));
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 5, point, true);
+            Assert.That(_editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(_enemy));
+        }
+
+        [TestCase("cancel")]
+        [TestCase("drag")]
+        [TestCase("hurt")]
+        public void CanceledTargetPreviewCannotRedirectTheNextBlankTap(string interruption)
+        {
+            _canvas.Touch = true;
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            string previous = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(hud.Presenter.SetFocus("target:" + previous), Is.True);
+            Vector2 point = TargetPoint();
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 5, point, true);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
+            if (interruption == "cancel")
+                hud.SendPointer(BattleHudIntentKind.PointerCancel, 5, point, true);
+            else if (interruption == "hurt")
+            {
+                BattleSession battle = _editor.Battle;
+                string controller = battle.WaitingActor;
+                object actors = typeof(BattleSession).GetField("_byId", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(battle);
+                object actor = actors.GetType().GetProperty("Item").GetValue(actors, new object[] { controller });
+                FieldInfo hurt = actor.GetType().GetField("HurtUntil");
+                object previousHurt = hurt.GetValue(actor);
+                try
+                {
+                    hurt.SetValue(actor, checked((int)battle.SimulationTick + 10));
+                    Assert.That(battle.PendingInputActor, Is.EqualTo(controller));
+                    Assert.That(battle.WaitingActor, Is.Not.EqualTo(controller));
+                    hud.BindBattle(battle, _editor.Data, _editor.Preview, () => _editor.SyncBattle(), null);
+                    Assert.That(hud.Presenter.CapturedPointerId, Is.Null);
+                }
+                finally
+                {
+                    hurt.SetValue(actor, previousHurt);
+                }
+                hud.SendPointer(BattleHudIntentKind.PointerUp, 5, point, true);
+            }
+            else
+            {
+                hud.SendPointer(BattleHudIntentKind.PointerMove, 5, point + Vector2.right * 40, true);
+                hud.SendPointer(BattleHudIntentKind.PointerUp, 5, point, true);
+            }
+            Assert.That(Commands, Is.Zero);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(previous));
+            Vector2 left = EmptyPoint(true);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 6, left, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 6, left, true);
+            Assert.That(_editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(previous));
+        }
+
+        [Test]
+        public void UnclaimedCommandTouchCannotChangeTheNextTarget()
+        {
+            _canvas.Touch = true;
+            var hud = _canvas.Hud;
+            hud.Presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Back));
+            _canvas.Paint();
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(hud.SendPointer(BattleHudIntentKind.PointerDown, 11, EmptyPoint(false), true), Is.False);
+            Assert.That(hud.Presenter.ChooseAction(BattleAction.Attack), Is.True);
+            _canvas.Paint();
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(hud.Presenter.SetFocus("target:" + other), Is.True);
+            Vector2 target = TargetPoint();
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 11, target, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 11, target, true);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            Assert.That(Commands, Is.Zero);
+            Vector2 left = EmptyPoint(true);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 11, left, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 11, left, true);
+            Assert.That(_editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(other));
+        }
+
+        [Test]
+        public void FingerHeldBeforeFocusReturnsCannotTakeOverTargetSelection()
+        {
+            _canvas.Touch = true;
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            hud.SetInputFocus(false);
+            hud.SetInputFocus(true);
+            hud.TakeNavigationInput();
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(hud.Presenter.SetFocus("target:" + other), Is.True);
+            int takeovers = 0;
+            hud.PointerTookControl += () => takeovers++;
+            Vector2 target = TargetPoint();
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 12, target, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 12, target, true);
+            Assert.That(takeovers, Is.Zero);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            Assert.That(Commands, Is.Zero);
+        }
+
+        [Test]
+        public void EditorMouseHoverRecoversAfterReleasingInAnotherWindow()
+        {
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            Vector2 target = TargetPoint();
+            Assert.That(hud.SendPointer(BattleHudIntentKind.PointerDown, 0, target), Is.True);
+            hud.SetInputFocus(false);
+            hud.SetInputFocus(true);
+            _canvas.Paint();
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(hud.Presenter.SetFocus("target:" + other), Is.True);
+            _canvas.Pointer = target;
+            _canvas.SendEvent(new Event { type = EventType.MouseDrag, mousePosition = target });
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            _canvas.SendEvent(new Event { type = EventType.MouseMove, mousePosition = target });
+            Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
+            Assert.That(Commands, Is.Zero);
+        }
+
+        [Test]
+        public void TouchEnteringFromOutsideTheViewportCannotChangeTheTarget()
+        {
+            _canvas.Touch = true;
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            Assert.That(hud.Presenter.SetFocus("target:" + other), Is.True);
+            hud.TakeNavigationInput();
+            int takeovers = 0;
+            hud.PointerTookControl += () => takeovers++;
+            Vector2 target = TargetPoint();
+            Vector2 outside = new(_canvas.Area.xMax + 1, target.y);
+            Assert.That(hud.SendPointer(BattleHudIntentKind.PointerDown, 11, outside, true), Is.False);
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 11, target, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 11, target, true);
+            Assert.That(takeovers, Is.Zero);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 11, target, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 11, target, true);
+            Assert.That(Commands, Is.EqualTo(1));
+        }
+
         [Test]
         public void BlankTouchPreservesBackCancelDragAndMouseBehavior()
         {
@@ -351,6 +516,13 @@ namespace Pal3.BattleEditor.Tests
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 24, left);
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerMove, 24, right);
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 24, right);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 25, right);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerCancel, 25, right);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 25, right);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerMove, 25, left);
+            _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 25, right);
             Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerDown, 25, right);
             _canvas.Hud.SendPointer(BattleHudIntentKind.PointerUp, 25, right);

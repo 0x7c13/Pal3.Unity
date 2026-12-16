@@ -7,6 +7,7 @@ namespace Pal3.Game.UI.NativeMenus
 {
     using System;
     using System.Collections.Generic;
+    using Input;
     using State;
     using TMPro;
     using UnityEngine;
@@ -273,7 +274,7 @@ namespace Pal3.Game.UI.NativeMenus
                 hit.Sprite = normal;
             }
 
-            Button button = rect.gameObject.AddComponent<Button>();
+            Button button = rect.gameObject.AddComponent<NativeMenuButton>();
             button.targetGraphic = image;
             button.interactable = enabled;
 
@@ -348,7 +349,7 @@ namespace Pal3.Game.UI.NativeMenus
             background.color = frame != null ? Color.white : FallbackControlColor;
             background.raycastTarget = true;
 
-            Button button = rect.gameObject.AddComponent<Button>();
+            Button button = rect.gameObject.AddComponent<NativeMenuButton>();
             button.targetGraphic = background;
             button.interactable = enabled;
             ConfigureTintTransition(button, frame != null);
@@ -447,6 +448,8 @@ namespace Pal3.Game.UI.NativeMenus
             RectTransform contentRect = Rect("Content", new Rect(0f, 0f, viewportWidth, resolvedContentHeight), viewportRect);
 
             var scrollRect = rootRect.gameObject.AddComponent<NativeMenuScrollRect>();
+            scrollRect.Highlights = Highlights;
+            scrollRect.CanAcceptInput = () => scrollRect.Highlights == Highlights && IsParentInteractive();
             scrollRect.viewport = viewportRect;
             scrollRect.content = contentRect;
             scrollRect.horizontal = false;
@@ -606,6 +609,8 @@ namespace Pal3.Game.UI.NativeMenus
             slider.fillRect = fillRect;
             slider.handleRect = handleRect;
             slider.targetGraphic = handleImage;
+            slider.Highlights = Highlights;
+            Highlights.Presses.RegisterSlider();
             slider.CanAcceptInput = () => CanActivateControl(slider);
             slider.Preview = preview;
 
@@ -626,6 +631,7 @@ namespace Pal3.Game.UI.NativeMenus
                     if (slider != null)
                     {
                         slider.RollbackToAcceptedValue();
+                        preview?.Invoke(slider.AcceptedValue);
                     }
 
                     return;
@@ -713,7 +719,9 @@ namespace Pal3.Game.UI.NativeMenus
             handleImage.color = handleNormal != null ? Color.white : FallbackFillColor;
             handleImage.raycastTarget = true;
 
-            Scrollbar scrollbar = trackRect.gameObject.AddComponent<Scrollbar>();
+            var scrollbar = trackRect.gameObject.AddComponent<NativeMenuScrollbar>();
+            scrollbar.Highlights = Highlights;
+            scrollbar.CanAcceptInput = () => CanActivateControl(scrollbar);
             scrollbar.handleRect = handleRect;
             scrollbar.targetGraphic = handleImage;
             scrollbar.direction = Scrollbar.Direction.BottomToTop;
@@ -757,7 +765,8 @@ namespace Pal3.Game.UI.NativeMenus
             image.color = normal != null ? Color.white : FallbackControlColor;
             image.raycastTarget = true;
 
-            Button button = rect.gameObject.AddComponent<Button>();
+            var button = rect.gameObject.AddComponent<MenuTapButton>();
+            button.Highlights = Highlights;
             button.targetGraphic = image;
             button.navigation = new Navigation
             {
@@ -819,6 +828,8 @@ namespace Pal3.Game.UI.NativeMenus
             control.View = this;
             control.Selectable = selectable;
             control.ScrollContainer = FindOwningScrollRect(selectable.transform);
+            if (selectable is NativeMenuButton button)
+                MenuHighlight.Attach(button, Highlights);
             // Irregular native buttons already supply their own selected glow.
             if (selectable.transition != Selectable.Transition.SpriteSwap ||
                 !selectable.TryGetComponent<NativeMenuHitTest>(out _))
@@ -1018,27 +1029,125 @@ namespace Pal3.Game.UI.NativeMenus
         }
     }
 
-    // Unity skips Button.onClick for non-interactable buttons. Keep those controls
-    // out of navigation and only report an actual pointer click.
-    internal sealed class NativeDisabledButtonClick : MonoBehaviour, IPointerUpHandler, IPointerClickHandler
+    internal sealed class NativeMenuScrollbar : Scrollbar
     {
-        internal Action Clicked;
-        private bool _disabledOnRelease;
+        internal MenuHighlightGroup Highlights;
+        internal Func<bool> CanAcceptInput;
 
-        public void OnPointerUp(PointerEventData eventData)
+        private void LateUpdate()
         {
-            // Button.onClick can disable the arrow before our click handler runs.
-            // Snapshot its state on release to avoid playing both sounds for one step.
-            _disabledOnRelease = TryGetComponent(out Button button) && !button.interactable;
+            // A track press repeats at the end of the frame until pointer up.
+            if (Highlights.Presses.IsPressed(this) && !CanAcceptInput())
+                Highlights.Presses.CancelPress(this);
         }
 
-        public void OnPointerClick(PointerEventData eventData)
+        public override void OnPointerDown(PointerEventData eventData)
         {
-            if (_disabledOnRelease && eventData.button == PointerEventData.InputButton.Left && isActiveAndEnabled &&
-                TryGetComponent(out Button button) && button.enabled && !button.interactable)
+            // Scrollbar starts a repeat coroutine on Down. A second finger
+            // must not start another one or replace the active drag offset.
+            if (eventData.button != PointerEventData.InputButton.Left || !CanAcceptInput())
+                return;
+            if (Highlights.Presses.BeginPress(this, eventData, CancelPress))
+                base.OnPointerDown(eventData);
+        }
+
+        public override void OnBeginDrag(PointerEventData eventData)
+        {
+            if (Highlights.Presses.CanDrag(this, eventData) && CanAcceptInput())
+                base.OnBeginDrag(eventData);
+        }
+
+        public override void OnMove(AxisEventData eventData)
+        {
+            if (!CanAcceptInput())
+                return;
+            Highlights.Presses.CancelDispatchedPresses();
+            base.OnMove(eventData);
+            GetComponentInParent<NativeMenuAutoScroll>()?.NotifyManualInteraction();
+        }
+
+        public override void OnDrag(PointerEventData eventData)
+        {
+            if (Highlights.Presses.CanDrag(this, eventData) && CanAcceptInput())
+                base.OnDrag(eventData);
+        }
+
+        public override void OnPointerUp(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && Highlights.Presses.EndPress(this, eventData))
+                StopTrackPress(eventData);
+        }
+
+        protected override void OnDisable()
+        {
+            Highlights?.Presses.CancelPress(this);
+            base.OnDisable();
+        }
+
+        private void CancelPress() => StopTrackPress(new PointerEventData(EventSystem.current));
+
+        private void StopTrackPress(PointerEventData data)
+        {
+            base.OnPointerUp(data);
+            // Scrollbar's only coroutine, ClickRepeat, reads a shared flag at
+            // frame end. A new Down in this frame would revive the old repeat.
+            StopAllCoroutines();
+            GetComponentInParent<NativeMenuAutoScroll>()?.NotifyManualInteraction();
+        }
+    }
+
+    internal sealed class NativeMenuButton : MenuHighlightButton
+    {
+        private int _revealedFrame = -1;
+        internal Action DisabledClick;
+        internal Func<PointerEventData, Action> RowAction;
+
+        public override void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button != PointerEventData.InputButton.Left)
+                return;
+            // Resolve the gesture now. The module reuses eventData, and a
+            // double click must follow the same ordering as row selection.
+            Action afterClick = RowAction?.Invoke(eventData);
+            if (TryGetComponent(out MenuHighlight item) && item.Group.Presses.DeferClick(this, eventData, afterClick))
+                return;
+            ApplyClick(afterClick);
+        }
+
+        internal void ApplyClick(Action afterClick)
+        {
+            // An earlier click can enable this arrow. Decide once at commit,
+            // before the step itself has a chance to disable it again.
+            if (!isActiveAndEnabled)
+                return;
+            if (IsInteractable())
+                onClick.Invoke();
+            else if (!interactable)
+                DisabledClick?.Invoke();
+            afterClick?.Invoke();
+        }
+
+        internal void RevealForNavigation(ScrollRect scroll)
+        {
+            var target = (RectTransform)transform;
+            if (!NativeMenuView.IsPartiallyVisibleInScroll(scroll, target))
+                _revealedFrame = Time.frameCount;
+            NativeMenuView.RevealInScroll(scroll, target);
+        }
+
+        public override void OnSubmit(BaseEventData eventData)
+        {
+            // A drag can leave focus offscreen. A scroll arrow can instead
+            // clear focus, so restoring it reveals the row just before Submit.
+            if (IsActive() && IsInteractable() && TryGetComponent(out NativeMenuControl control) &&
+                control.ScrollContainer != null && (_revealedFrame == Time.frameCount ||
+                    !NativeMenuView.IsPartiallyVisibleInScroll(control.ScrollContainer, (RectTransform)transform)))
             {
-                Clicked?.Invoke();
+                RevealForNavigation(control.ScrollContainer);
+                eventData.Use();
+                return;
             }
+            base.OnSubmit(eventData);
         }
     }
 
@@ -1064,6 +1173,17 @@ namespace Pal3.Game.UI.NativeMenus
             get; set;
         }
 
+        internal Action EndMousePreview
+        {
+            get; set;
+        }
+
+        // PointerDown can select a row before a drag cancels its click.
+        internal Func<Selectable> CommittedSelection
+        {
+            get; set;
+        }
+
         internal ScrollRect ScrollContainer
         {
             get; set;
@@ -1081,10 +1201,16 @@ namespace Pal3.Game.UI.NativeMenus
 
         public void OnPointerEnter(PointerEventData eventData) => View?.HandleMouseHover(this, eventData);
 
-        public void OnPointerMove(PointerEventData eventData) => View?.HandleMouseHover(this, eventData);
+        public void OnPointerMove(PointerEventData eventData)
+        {
+            if (eventData.MovedOver(transform))
+                View?.HandleMouseHover(this, eventData);
+        }
 
         public void OnDeselect(BaseEventData eventData)
         {
+            if (eventData is PointerEventData pointer)
+                View?.Highlights.Presses.PreserveNavigation(Selectable, pointer);
             if (FocusVisual != null)
             {
                 FocusVisual.SetActive(false);
@@ -1092,7 +1218,8 @@ namespace Pal3.Game.UI.NativeMenus
         }
     }
 
-    internal sealed class NativeMenuViewDriver : MonoBehaviour, IPointerClickHandler
+    internal sealed class NativeMenuViewDriver : MonoBehaviour, IPointerDownHandler, IPointerUpHandler,
+        IPointerClickHandler, IPointerMoveHandler
     {
         internal NativeMenuView View
         {
@@ -1101,26 +1228,61 @@ namespace Pal3.Game.UI.NativeMenus
 
         private bool _backdropArmed;
 
+        internal bool AcceptsBackdrop(MenuHighlightGroup group) =>
+            _backdropArmed && View is { DismissOnBackdrop: true } && View.Highlights == group && View.IsParentInteractive();
+
         private void OnDisable()
         {
             _backdropArmed = false;
+            View?.Highlights?.Presses.CancelPress();
         }
 
         private void LateUpdate()
         {
+            View?.Highlights?.Presses.FlushInputs();
+            View?.CancelBlockedPress();
+            View?.Highlights?.Presses.CheckForMissedPress();
             // Switching action maps can replay a held touch as a press on the newly opened menu.
             // Wait until the UI module has processed the release before accepting a backdrop tap.
             if (View is not { DismissOnBackdrop: true })
                 _backdropArmed = false;
-            else if (Touchscreen.current?.primaryTouch.press.isPressed != true && Mouse.current?.leftButton.isPressed != true)
+            else if (!_backdropArmed && !AnyPointerPressed())
                 _backdropArmed = true;
         }
 
-        public void OnPointerClick(PointerEventData eventData)
+        private static bool AnyPointerPressed()
+        {
+            // The pointer that opened the page may no longer be current.
+            foreach (var device in InputSystem.devices)
+            {
+                if (device is Pointer pointer && pointer.enabled && pointer.press.isPressed)
+                    return true;
+            }
+            return false;
+        }
+
+        public void OnPointerDown(PointerEventData eventData)
         {
             if (_backdropArmed && eventData.button == PointerEventData.InputButton.Left &&
-                eventData.pointerPressRaycast.gameObject == gameObject && eventData.pointerCurrentRaycast.gameObject == gameObject &&
+                eventData.pointerPressRaycast.gameObject == gameObject && eventData.StartedOn(gameObject) &&
                 View is { DismissOnBackdrop: true } && View.IsParentInteractive())
+                View.Highlights.Presses.BeginPress(this, eventData, null);
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && eventData.pointerPressRaycast.gameObject == gameObject &&
+                View?.Highlights?.Presses.EndPress(this, eventData) != true)
+                eventData.pointerClick = null;
+        }
+
+        public void OnPointerMove(PointerEventData eventData) => eventData.CancelDraggedTap(gameObject);
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (_backdropArmed && eventData.button == PointerEventData.InputButton.Left && !eventData.IsCanceledPress(View?.Highlights) &&
+                eventData.pointerPressRaycast.gameObject == gameObject && eventData.pointerCurrentRaycast.gameObject == gameObject &&
+                View is { DismissOnBackdrop: true } && View.IsParentInteractive() && !View.Highlights.Presses.DeferClick(this, eventData))
                 View.Back?.Invoke();
         }
 
@@ -1137,14 +1299,17 @@ namespace Pal3.Game.UI.NativeMenus
 
     internal sealed class NativeMenuSlider : Slider
     {
-        private int? _previewPointer;
+        internal MenuHighlightGroup Highlights;
+        private bool _previewing;
+
+        internal bool AcceptsInput => isActiveAndEnabled && IsInteractable() && CanAcceptInput?.Invoke() != false;
 
         internal Action<float> Preview
         {
             get; set;
         }
 
-        internal bool IsPreviewing => _previewPointer.HasValue;
+        internal bool IsPreviewing => _previewing;
 
         internal Func<bool> CanAcceptInput
         {
@@ -1166,37 +1331,109 @@ namespace Pal3.Game.UI.NativeMenus
 
         public override void OnPointerDown(PointerEventData eventData)
         {
-            if (CanAcceptInput != null && !CanAcceptInput())
+            if (eventData.button == PointerEventData.InputButton.Left && AcceptsInput)
+                Highlights.Presses.BeginSlider(this, eventData);
+        }
+
+        internal void StartSlider(PointerEventData data, bool preserveSelection = false)
+        {
+            _previewing = Preview != null;
+            if (!preserveSelection)
             {
+                base.OnPointerDown(data);
                 return;
             }
 
-            if (Preview != null && eventData.button == PointerEventData.InputButton.Left)
+            // Replaying a value must not select this slider over a later
+            // pointer press or mouse hover that uGUI already dispatched.
+            var previousNavigation = navigation;
+            try
             {
-                if (IsPreviewing)
-                    return;
-                _previewPointer = eventData.pointerId;
+                navigation = new Navigation { mode = Navigation.Mode.None };
+                base.OnPointerDown(data);
             }
+            finally
+            {
+                if (this != null && navigation.mode == Navigation.Mode.None)
+                    navigation = previousNavigation;
+            }
+        }
 
-            base.OnPointerDown(eventData);
+        internal void Replay(PointerFrame frame, PointerDrag drag)
+        {
+            if (this == null || !AcceptsInput || drag.Canceled || !drag.Released && Preview != null)
+                return;
+            var press = SliderPress(frame, -1);
+            StartSlider(press, preserveSelection: true);
+            ApplyMove(drag.Position);
+            FinishSlider(press, canceled: !drag.Released);
+        }
+
+        internal void ApplyMove(Vector2? position)
+        {
+            if (position is Vector2 point)
+                base.OnDrag(new PointerEventData(EventSystem.current) { position = point });
+        }
+
+        // Snapshot both positions. Slider uses the raycast position to decide
+        // whether to grab the handle or jump to the track position.
+        internal static PointerEventData SliderPress(PointerFrame frame, int pointerId)
+        {
+            Vector2 origin = frame.Changes[frame.Down].Position;
+            return new PointerEventData(EventSystem.current)
+            {
+                pointerId = pointerId,
+                position = origin,
+                pointerPressRaycast = new RaycastResult { screenPosition = origin },
+            };
         }
 
         public override void OnPointerUp(PointerEventData eventData)
         {
-            base.OnPointerUp(eventData);
-            if (eventData.button != PointerEventData.InputButton.Left || _previewPointer != eventData.pointerId)
-                return;
+            if (eventData.button == PointerEventData.InputButton.Left)
+                Highlights.Presses.EndSlider(this, eventData);
+        }
 
-            _previewPointer = null;
-            if (value != AcceptedValue)
-                onValueChanged.Invoke(value);
+        internal void FinishSlider(PointerEventData data, bool canceled)
+        {
+            base.OnPointerUp(data);
+            if (canceled)
+                CancelPreview();
+            else
+                CommitPreview();
+        }
+
+        private void CommitPreview()
+        {
+            if (_previewing)
+            {
+                _previewing = false;
+                if (value != AcceptedValue)
+                    onValueChanged.Invoke(value);
+            }
+        }
+
+        internal void CancelPress()
+        {
+            base.OnPointerUp(new PointerEventData(EventSystem.current));
+            CancelPreview();
+        }
+
+        private void CancelPreview()
+        {
+            if (!_previewing)
+                return;
+            _previewing = false;
+            RollbackToAcceptedValue();
+            Preview?.Invoke(AcceptedValue);
         }
 
         protected override void OnDisable()
         {
-            if (IsPreviewing)
+            Highlights?.Presses.CancelPress(this);
+            if (_previewing)
             {
-                _previewPointer = null;
+                _previewing = false;
                 RollbackToAcceptedValue();
             }
 
@@ -1205,24 +1442,15 @@ namespace Pal3.Game.UI.NativeMenus
 
         public override void OnDrag(PointerEventData eventData)
         {
-            if (Preview != null && _previewPointer != eventData.pointerId)
-                return;
-
-            if (CanAcceptInput != null && !CanAcceptInput())
-            {
-                return;
-            }
-
-            base.OnDrag(eventData);
+            if (AcceptsInput && Highlights.Presses.CanDrag(this, eventData))
+                base.OnDrag(eventData);
         }
 
         public override void OnMove(AxisEventData eventData)
         {
-            if (CanAcceptInput != null && !CanAcceptInput())
-            {
+            if (!AcceptsInput)
                 return;
-            }
-
+            Highlights.Presses.CancelDispatchedPresses();
             base.OnMove(eventData);
         }
 

@@ -426,8 +426,8 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return null;
-            var first = InputSystem.AddDevice<Gamepad>();
-            var second = InputSystem.AddDevice<Gamepad>();
+            var first = CreateTestDevice<Gamepad>();
+            var second = CreateTestDevice<Gamepad>();
             var left = new GamepadState().WithButton(GamepadButton.LeftShoulder);
             var right = new GamepadState().WithButton(GamepadButton.RightShoulder);
             var both = new GamepadState().WithButton(GamepadButton.LeftShoulder).WithButton(GamepadButton.RightShoulder);

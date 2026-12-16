@@ -89,8 +89,7 @@ namespace Pal3.Game.UI
                     Apply(FieldCursor.Normal);
                 Cursor.visible = false;
             }
-            else if (command.Device == Mouse.current ||
-                     command.Device == Pointer.current)
+            else if (command.Device is Pointer)
             {
                 Cursor.visible = true;
             }
