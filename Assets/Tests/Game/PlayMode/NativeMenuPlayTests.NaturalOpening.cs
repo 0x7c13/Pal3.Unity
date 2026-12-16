@@ -190,7 +190,7 @@ namespace Pal3.Game.Tests
             var existing = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                 .OfType<MainMenu>().FirstOrDefault();
             if (existing == null)
-                UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+                yield return LoadGameThroughNotices();
             else
                 Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return null;

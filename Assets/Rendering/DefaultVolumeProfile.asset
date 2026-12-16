@@ -750,10 +750,10 @@ MonoBehaviour:
     m_Value: 3
   m_Intensity:
     m_OverrideState: 1
-    m_Value: 1.95
+    m_Value: 1.65
   m_Radius:
     m_OverrideState: 1
-    m_Value: 0.82
+    m_Value: 1.18
   m_DirectLightingStrength:
     m_OverrideState: 1
     m_Value: 0
@@ -774,7 +774,7 @@ MonoBehaviour:
     m_Value: 2
   m_Method:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: 1
   m_DepthSource:
     m_OverrideState: 1
     m_Value: 1
@@ -783,7 +783,7 @@ MonoBehaviour:
     m_Value: 2
   m_MinimumRadiusInPixels:
     m_OverrideState: 1
-    m_Value: 40
+    m_Value: 36
   m_UseComputeShader:
     m_OverrideState: 1
     m_Value: 0

@@ -24,6 +24,7 @@ namespace Pal3.Game.Tests
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
+    using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
@@ -485,12 +486,17 @@ namespace Pal3.Game.Tests
                 Path.GetTempPath(),
                 "Pal3BrokenLegacyRoot_" + Guid.NewGuid().ToString("N"));
 
+            var previousBackground = InputSystem.settings.backgroundBehavior;
+            var previousEditorInput = InputSystem.settings.editorInputBehaviorInPlayMode;
             try
             {
                 LogAssert.ignoreFailingMessages = true;
                 AudioListener.pause = true;
                 AudioListener.volume = 0f;
                 Application.runInBackground = true;
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+                NaturalOpeningKeyboard();
 
                 // Persist PreferredGameDataFolderPath ahead of a broken legacy GameDataFolderPath,
                 // then reload the Game scene to exercise real GameResourceInitializer startup.
@@ -517,7 +523,7 @@ namespace Pal3.Game.Tests
                     yield return null;
                 }
 
-                UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+                yield return LoadGameThroughNotices();
                 yield return null;
                 yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?
                     .GetAllRegisteredServices().OfType<MainMenu>().FirstOrDefault()?.IsOpen == true,
@@ -536,6 +542,8 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                InputSystem.settings.backgroundBehavior = previousBackground;
+                InputSystem.settings.editorInputBehaviorInPlayMode = previousEditorInput;
                 if (string.IsNullOrEmpty(previousPreferred))
                 {
                     PlayerPrefs.DeleteKey(SettingsBase.PreferredGameDataFolderPathKey);

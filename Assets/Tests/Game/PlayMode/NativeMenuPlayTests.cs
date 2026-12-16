@@ -3023,6 +3023,21 @@ namespace Pal3.Game.Tests
             Get<Video.VideoManager>().AudioPlaybackEnabled = UsesMutedMusicBindingProfile();
         }
 
+        private static IEnumerator LoadGameThroughNotices()
+        {
+            UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+            yield return null;
+            yield return Wait(() => GameObject.Find("Startup Notice/Notice Text") != null, "startup notice");
+            var notice = GameObject.Find("Startup Notice/Notice Text").GetComponent<TextMeshProUGUI>();
+            notice.ForceMeshUpdate();
+            Assert.That(notice.GetParsedText(), Does.Contain("用户须知").And.Contain("252315306")
+                .And.EndWith("https://github.com/0x7c13/Pal3.Unity"));
+            yield return NaturalOpeningKey(Key.Space);
+            Assert.That(notice.text, Does.StartWith("抵制不良游戏").And.EndWith("享受健康生活。"));
+            yield return NaturalOpeningKey(Key.Space);
+            Assert.That(notice == null || !notice.isActiveAndEnabled, Is.True);
+        }
+
         private static IEnumerator BootAndEnter()
         {
             Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"), "Run only in the isolated QA project");
@@ -3040,7 +3055,7 @@ namespace Pal3.Game.Tests
             PlayerPrefs.SetString("GameDataFolderPath", Environment.GetEnvironmentVariable(Constants.GameConstants.AppName + "_TEST_DATA_ROOT"));
             if (UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault() == null)
             {
-                UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+                yield return LoadGameThroughNotices();
                 yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                     .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "title setup");
             }
