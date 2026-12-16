@@ -44,6 +44,8 @@ Shader "Pal3/Water"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            #include "Pal3PlaneFog.hlsl"
+
             float _Pal3FogReduction;
 
             struct appdata_t
@@ -59,6 +61,7 @@ Shader "Pal3/Water"
                 float4 vertex : SV_POSITION;
                 float2 texcoord0 : TEXCOORD0;
                 float2 texcoord1 : TEXCOORD1;
+                float3 positionWS : TEXCOORD6;
                 float fogFactor : TEXCOORD7;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -82,6 +85,7 @@ Shader "Pal3/Water"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.vertex = TransformObjectToHClip(v.vertex.xyz);
+                o.positionWS = TransformObjectToWorld(v.vertex.xyz);
                 o.texcoord0 = TRANSFORM_TEX(v.texcoord0, _MainTex);
                 o.texcoord1 = TRANSFORM_TEX(v.texcoord1, _ShadowTex);
                 o.fogFactor = ComputeFogFactor(o.vertex.z);
@@ -98,6 +102,7 @@ Shader "Pal3/Water"
                 mixedColor.rgb *= _LightmapScale;
                 mixedColor.a = _Alpha;
                 mixedColor.rgb = lerp(MixFog(mixedColor.rgb, i.fogFactor), mixedColor.rgb, _Pal3FogReduction);
+                mixedColor.rgb = ApplyPal3PlaneFog(mixedColor.rgb, i.positionWS);
                 return mixedColor;
             }
             ENDHLSL

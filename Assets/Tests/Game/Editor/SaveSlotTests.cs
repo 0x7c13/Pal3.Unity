@@ -515,9 +515,44 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [Test]
+        public void OriginalPlaneFogOnlyOmitsExactDefaults()
+        {
+            var data = new byte[0x34];
+            data[0] = 2;
+            BitConverter.GetBytes(100f).CopyTo(data, 0x1C);
+            BitConverter.GetBytes(1f).CopyTo(data, 0x28);
+            var horizontal = OriginalSaveImporter.ReadFog(data);
+            Assert.That(horizontal.PlaneNormal, Is.Null);
+            Assert.That(horizontal.End, Is.Zero);
+
+            BitConverter.GetBytes(0f).CopyTo(data, 0x28);
+            BitConverter.GetBytes(0.000001f).CopyTo(data, 0x24);
+            var small = OriginalSaveImporter.ReadFog(data);
+            Assert.That(small.PlaneNormal.Value.X, Is.EqualTo(0.000001f));
+            Assert.That(small.PlaneNormal.Value.Y, Is.Zero);
+        }
+
+        [TestCase(0)]
+        [TestCase(2)]
+        public void OriginalFogPreservesKnownFalloffWhileDistanceFogIsInactive(int mode)
+        {
+            var data = new byte[0x34];
+            data[0] = (byte)mode;
+            foreach (int falloff in new[] { 1, 2 })
+            {
+                BitConverter.GetBytes(falloff).CopyTo(data, 0x14);
+                Assert.That(OriginalSaveImporter.ReadFog(data).NativeFalloff, Is.EqualTo(falloff));
+            }
+            // Unrecognized bytes in an inactive field must not force another import.
+            BitConverter.GetBytes(-1).CopyTo(data, 0x14);
+            Assert.That(OriginalSaveImporter.ReadFog(data).NativeFalloff, Is.Zero);
+        }
+
+        [Test]
         public void OriginalFogValidatesOnlyParametersUsedByItsMode()
         {
             var data = new byte[0x34];
+            BitConverter.GetBytes(float.NaN).CopyTo(data, 0x24);
             BitConverter.GetBytes(float.NaN).CopyTo(data, 0x30);
             Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.True);
             data[0] = 1;
@@ -527,6 +562,8 @@ namespace Pal3.Game.Tests
             data[0] = 2;
             Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.False);
             BitConverter.GetBytes(10f).CopyTo(data, 0x30);
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.False);
+            BitConverter.GetBytes(0f).CopyTo(data, 0x24);
             BitConverter.GetBytes(float.NaN).CopyTo(data, 0x18);
             Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.True);
         }

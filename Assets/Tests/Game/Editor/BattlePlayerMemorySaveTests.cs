@@ -19,6 +19,37 @@ namespace Pal3.Game.Tests
 
     public sealed class BattlePlayerMemorySaveTests
     {
+#if PAL3A
+        [Test]
+        public void PlayerHeaderPreservesPal3FavorSeparatelyFromPal3AFavor()
+        {
+            var data = new byte[0x38];
+            var save = new GameSaveSnapshot();
+            int[] values = { int.MinValue, -2, 0, 20, 45, int.MaxValue };
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), 82);
+            for (int i = 0; i < values.Length; i++)
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8 + i * 4), values[i]);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x20), 33);
+            OriginalSaveImporter.ReadPal3APlayerHeader(data, save);
+            Assert.That(save.NativePal3Favor, Is.EqualTo(values));
+            Assert.That(save.NativeSwordAttackBonus, Is.EqualTo(82));
+            var draft = save.CopyForEdit();
+            draft.NativePal3Favor[0] = 1;
+            Assert.That(save.NativePal3Favor, Is.EqualTo(values));
+
+            // Keep the normal v2 representation when the PAL3 block is empty,
+            // even if PAL3A's following favor table has a nonzero first row.
+            Array.Clear(data, 8, 24);
+            foreach (int attack in new[] { int.MinValue, 0, 35 })
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), attack);
+                OriginalSaveImporter.ReadPal3APlayerHeader(data, save);
+                Assert.That(save.NativeSwordAttackBonus, Is.Null);
+                Assert.That(save.NativePal3Favor, Is.Null);
+            }
+        }
+#endif
+
         [Test]
         public void GlobalAutomaticProfileGuaranteesAttackWithoutGrantingExtraResources()
         {

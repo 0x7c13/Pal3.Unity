@@ -41,6 +41,8 @@ namespace Pal3.Game.State
         private float[] _savedAudioLevels;
 #if PAL3A
         private byte[] _nativeStarData;
+        private int[] _nativePal3Favor;
+        private int? _nativeSwordAttackBonus;
         private int? _nativeProtectionTarget;
 #endif
         private int _loadGeneration;
@@ -824,6 +826,8 @@ namespace Pal3.Game.State
                 Fog = scene.CaptureFog(),
                 NativeSceneData = _sceneStateManager.EarthOrb.Capture(),
                 NativeStarData = (byte[])_nativeStarData?.Clone(),
+                NativePal3Favor = (int[])_nativePal3Favor?.Clone(),
+                NativeSwordAttackBonus = _nativeSwordAttackBonus,
                 NativeProtectionTarget = _nativeProtectionTarget,
                 NativeTaskSeek = _taskManager.NativeTaskSeek,
                 SelectedTaskId = _taskManager.SelectedTaskId,
@@ -1001,6 +1005,8 @@ namespace Pal3.Game.State
                 (save.NativeSceneData != null && save.NativeSceneData.Length != NativeEarthOrbState.FullSize &&
                     save.NativeSceneData.Length != NativeEarthOrbState.ShortSize) ||
                 (save.NativeStarData != null && save.NativeStarData.Length != OriginalSaveImporter.StarDataSize) ||
+                (save.NativePal3Favor != null && save.NativePal3Favor.Length != GameSystems.Favor.FavorManager.SlotCount) ||
+                save.NativeSwordAttackBonus is < OriginalSaveImporter.DefaultSwordAttackBonus ||
                 (save.Fog != null && !save.Fog.IsValid()) ||
                 (save.GhostHunt != null && !save.GhostHunt.IsValid()) ||
                 (save.Titles != null && !save.Titles.IsValid()) ||
@@ -1467,6 +1473,9 @@ namespace Pal3.Game.State
                 // Publish once before scene creation/postArchive. General
                 // progression is also reapplied after entry initialization.
                 _sceneStateManager.NativeThreePhase.RestoreCycle(snapshot.NativeThreePhaseCycle);
+                // Entry can redirect to another room and skip RestorePresentation.
+                // Publish only the shared enum here. The fog itself is room-local.
+                _sceneStateManager.NativeFogFalloff = snapshot.Fog?.NativeFalloff ?? 0;
                 // Full loads install misc368 once, before Create/OnLoad. Entry
                 // actions may advance it; progress reapplication must not rewind it.
                 _sceneStateManager.NativeWater53.Restore(snapshot.NativeWater53Count);
@@ -1558,6 +1567,8 @@ namespace Pal3.Game.State
             _savedAudioLevels = (float[])snapshot.AudioLevels?.Clone();
 #if PAL3A
             _nativeStarData = (byte[])snapshot.NativeStarData?.Clone();
+            _nativePal3Favor = (int[])snapshot.NativePal3Favor?.Clone();
+            _nativeSwordAttackBonus = snapshot.NativeSwordAttackBonus;
             _nativeProtectionTarget = snapshot.NativeProtectionTarget;
 #endif
             _playerProgress.RestoreProgress(snapshot.Progress);
@@ -1913,6 +1924,8 @@ namespace Pal3.Game.State
             ServiceLocator.GetExisting<Settings.GameSettings>()?.Progress.RestoreStoryMiniGames(null);
 #elif PAL3A
             _nativeStarData = null;
+            _nativePal3Favor = null;
+            _nativeSwordAttackBonus = null;
             _nativeProtectionTarget = null;
 #endif
         }

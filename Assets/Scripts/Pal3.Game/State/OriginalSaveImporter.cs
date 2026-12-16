@@ -53,6 +53,8 @@ namespace Pal3.Game.State
         internal const int TaskIndexFixRevision = 2;
         internal const int ShakeImportRevision = 9;
         internal const int ProtectionImportRevision = 10;
+        internal const int PlayerAndFogImportRevision = 12;
+        internal const int DefaultSwordAttackBonus = 35;
 #endif
         // Only reimport ARC files whose earlier snapshot merged independent
         // role/locale poisons or lost a rare chest's separate visibility.
@@ -130,6 +132,12 @@ namespace Pal3.Game.State
 #endif
             if (save.Progress.TryGetValue(save.Player, out var leader) && leader.NativeRolePoison.HasValue)
                 save.OriginalImportRevision = IndependentStateImportRevision;
+#if PAL3A
+            // Reimport only if the earlier conversion discarded native state.
+            if (save.NativePal3Favor != null || save.NativeSwordAttackBonus.HasValue ||
+                save.Fog.NativeFalloff != 0 || (save.Fog.Mode == 2 && (save.Fog.PlaneNormal.HasValue || save.Fog.End != 0f)))
+                save.OriginalImportRevision = PlayerAndFogImportRevision;
+#endif
             ReadScenes(scenes.Span, resources, save);
             return save;
         }
@@ -458,9 +466,35 @@ namespace Pal3.Game.State
                 ReadOnlySpan<byte> variable = data.Slice(4 + i * GlobalSize, GlobalSize);
                 if (variable[0] != 1 || BinaryPrimitives.ReadUInt16LittleEndian(variable[2..]) != 4)
                     throw new InvalidDataException("Unsupported original global variable type.");
+                // +8..+23 is scGlobalUserVar.name[16]. Scripts address these
+                // fixed definitions by index. Only the integer changes per save.
                 save.Variables.Add((ushort)(ScriptConstants.GlobalVariableFlag | i), Int32(variable, 4));
             }
         }
+
+#if PAL3A
+        internal static void ReadPal3APlayerHeader(ReadOnlySpan<byte> data, GameSaveSnapshot save)
+        {
+            // PlayerMgr loads +4 with a floor of 35 (0x40DC97). PAL3A does not
+            // have PAL3's later misc copy. Preserve non-default values on resave.
+            int attack = Int32(data, 4);
+            save.NativeSwordAttackBonus = attack > DefaultSwordAttackBonus ? attack : null;
+
+            // 0x51E302 reads PAL3 favor from the earlier game's ARC. 0x45C716
+            // copies it to 0xC0EE64, immediately before PAL3A's own 0xC0EE7C.
+            // The two blocks are saved separately at 0x40DB0D and 0x40DB1B.
+            int[] favor = null;
+            for (int actor = 0; actor < FavorManager.SlotCount; actor++)
+            {
+                int value = Int32(data, 8 + actor * sizeof(int));
+                if (value == 0)
+                    continue;
+                favor ??= new int[FavorManager.SlotCount];
+                favor[actor] = value;
+            }
+            save.NativePal3Favor = favor;
+        }
+#endif
 
         private static void ReadPlayers(ReadOnlySpan<byte> data, GameResourceProvider resources,
             PlayerProgressManager progress, Tilemap map, int layers, GameSaveSnapshot save)
@@ -597,6 +631,7 @@ namespace Pal3.Game.State
             save.Battle.MagicSword.Energy = Math.Clamp(Float32(sword, 0x404), 0, 200);
 #elif PAL3A
             save.PetMode = Int32(data, 0);
+            ReadPal3APlayerHeader(data, save);
             // PAL3A Lineup reads/writes the first role's +0x3FC (0x480519,
             // 0x48057A). PAL3 uses this offset for the magic sword instead.
             save.NativeProtectionTarget = Int32(data, ActorsOffset + 0x3FC);
@@ -733,19 +768,45 @@ namespace Pal3.Game.State
         {
             // 162 stores BGR, 139 stores RGB. Convert the normalized floats back to command units.
             int mode = Int32(data, 0);
+            // Commands 139 and 162 leave gbFogParam.mode untouched, even
+            // when 162 disables fog. Keep the defined non-linear modes while
+            // inactive without treating unknown inactive values as an import upgrade.
+            int falloff = Int32(data, 0x14);
+            if (mode != 1 && falloff is not (1 or 2))
+                falloff = 0;
             if (mode == 0)
-                return new SavedSceneFog();
+                return new SavedSceneFog { NativeFalloff = falloff };
             if (mode is not (1 or 2))
                 throw new InvalidDataException("Unsupported original scene fog mode.");
+            // PAL3A copies all 13 DWORDs of gbFogParam. The plane is stale
+            // in distance mode. Command 139 writes (0, 1, 0, height) and end=100,
+            // but gbengine.dll at 0x1001577F uses the saved coefficients and end.
+            float end = Float32(data, 0x1C);
+            GameBoxVector3? normal = null;
+            if (mode == 2)
+            {
+                // Older slots already render a horizontal plane over 100 units.
+                // Keep their representation so reimporting a default ARC is a
+                // duplicate. Vector equality uses a tolerance, which would also
+                // discard a small but nonzero component of a tilted plane.
+                var plane = Position(data, 0x24);
+                if (plane is not { X: 0f, Y: 0f or 1f, Z: 0f })
+                    normal = plane;
+                if (!float.IsFinite(end) || end <= 0f || end == ScenePlaneFog.DefaultEnd)
+                    end = 0f;
+            }
+
             return new SavedSceneFog
             {
                 Mode = mode,
+                NativeFalloff = falloff,
+                PlaneNormal = normal,
                 Red = SavedSceneFog.Channel(Float32(data, mode == 2 ? 4 : 12) * 255f),
                 Green = SavedSceneFog.Channel(Float32(data, 8) * 255f),
                 Blue = SavedSceneFog.Channel(Float32(data, mode == 2 ? 12 : 4) * 255f),
                 Alpha = mode == 1 ? SavedSceneFog.Channel(Float32(data, 16) * 255f) : 255f,
                 Start = mode == 1 ? Float32(data, 0x18) : 0f,
-                End = mode == 1 ? Float32(data, 0x1C) : 0f,
+                End = end,
                 Intensity = mode == 1 ? Float32(data, 0x20) : 0f,
                 Height = mode == 2 ? Float32(data, 0x30) : 0f,
             };

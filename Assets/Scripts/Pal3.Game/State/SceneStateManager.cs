@@ -460,6 +460,13 @@ namespace Pal3.Game.State
 
         internal NativeSceneCounterState NativeWater53 { get; } = new();
 
+        // PAL3A SFLB_OnSceneChange clears the fog type but leaves gbFogParam.mode
+        // intact, including when ghost hunting reloads the current room.
+        internal int NativeFogFalloff
+        {
+            get; set;
+        }
+
 #endif
 
         internal NativeArchiveQueryLedger NativeArchiveQueries { get; } = new();
@@ -1082,6 +1089,7 @@ namespace Pal3.Game.State
             Compatibility = NativeWater53.Value.HasValue ? LegacySaveCompatibility.None :
                 Compatibility & LegacySaveCompatibility.WaterCheckpoint;
             NativeThreePhase.ResetStoryPolicy();
+            NativeFogFalloff = 0;
             EarthOrb.Restore(null);
 #endif
             NativeArchiveQueries.Reset();

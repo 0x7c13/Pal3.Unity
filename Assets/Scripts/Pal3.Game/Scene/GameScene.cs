@@ -956,6 +956,9 @@ namespace Pal3.Game.Scene
             {
                 exit.IncludeIndoorThreshold(Tilemap);
             }
+#elif PAL3A
+            // Objects can appear or rebuild their model after command 139.
+            ScenePlaneFog.ApplyToModel(sceneObjectGameEntity);
 #endif
 
             // A visibility toggle does not reapply a subclass's initial state
@@ -1107,9 +1110,7 @@ namespace Pal3.Game.Scene
 
         public void Execute(SceneEnablePlaneFogCommand command)
         {
-            RenderSettings.fog = false;
 #if PAL3A
-            Shader.SetGlobalFloat(FogReductionId, 0f);
             _fog = new SavedSceneFog
             {
                 Mode = 2,
@@ -1121,9 +1122,25 @@ namespace Pal3.Game.Scene
             };
             command = new SceneEnablePlaneFogCommand(command.Height, (int)_fog.Red, (int)_fog.Green, (int)_fog.Blue);
 #endif
-            ScenePlaneFog.Set(command);
+            ApplyPlaneFog(command);
+        }
+
+        private void ApplyPlaneFog(SceneEnablePlaneFogCommand command, GameBoxVector3? normal = null, float end = 0f)
+        {
+            RenderSettings.fog = false;
+#if PAL3A
+            Shader.SetGlobalFloat(FogReductionId, 0f);
+#endif
+            ScenePlaneFog.Set(command, normal, end);
             foreach (var actor in GetAllActorGameEntities().Values)
-                ScenePlaneFog.ApplyActor(actor);
+                ScenePlaneFog.ApplyToModel(actor);
+#if PAL3A
+            // PAL3 clears fog after the character pass. PAL3A sets it again
+            // before rendering the room and its objects (0x407ABC..0x407B94).
+            ScenePlaneFog.ApplyToModel(_mesh);
+            foreach (var item in _activatedSceneObjectAllocations)
+                ScenePlaneFog.ApplyToModel(item.GetGameEntity());
+#endif
         }
 
         public void Execute(SceneRefreshAntiqueDisplayCommand command)
@@ -1656,34 +1673,45 @@ namespace Pal3.Game.Scene
 
         private SavedSceneFog _fog = new();
 
-        internal SavedSceneFog CaptureFog() => _fog.Copy();
+        internal SavedSceneFog CaptureFog()
+        {
+            var fog = _fog.Copy();
+            fog.NativeFalloff = _sceneStateManager.NativeFogFalloff;
+            return fog;
+        }
 
         internal void RestoreFog(SavedSceneFog fog)
         {
             if (fog == null)
                 return;
+            _sceneStateManager.NativeFogFalloff = fog.NativeFalloff;
             switch (fog.Mode)
             {
                 case 0:
-                    ScenePlaneFog.Clear();
-                    RenderSettings.fog = false;
-                    Shader.SetGlobalFloat(FogReductionId, 0f);
+                    DisableFog();
                     break;
                 case 1:
-                    Execute(new SceneEnableFogCommand(fog.Start, fog.End, fog.Intensity,
-                        fog.Blue, fog.Green, fog.Red, fog.Alpha));
+                    ApplyDistanceFog(fog.Copy());
                     break;
                 case 2:
-                    Execute(new SceneEnablePlaneFogCommand(fog.Height, Mathf.RoundToInt(fog.Red),
-                        Mathf.RoundToInt(fog.Green), Mathf.RoundToInt(fog.Blue)));
+                    ApplyPlaneFog(new SceneEnablePlaneFogCommand(fog.Height, Mathf.RoundToInt(fog.Red),
+                        Mathf.RoundToInt(fog.Green), Mathf.RoundToInt(fog.Blue)), fog.PlaneNormal, fog.End);
+                    _fog = fog.Copy();
                     break;
             }
-            _fog = fog.Copy();
+        }
+
+        private void DisableFog()
+        {
+            _fog = new SavedSceneFog();
+            ScenePlaneFog.Clear();
+            RenderSettings.fog = false;
+            Shader.SetGlobalFloat(FogReductionId, 0f);
         }
 
         public void Execute(SceneEnableFogCommand command)
         {
-            _fog = new SavedSceneFog
+            ApplyDistanceFog(new SavedSceneFog
             {
                 Mode = 1,
                 Red = SavedSceneFog.Channel(command.Red),
@@ -1693,22 +1721,33 @@ namespace Pal3.Game.Scene
                 Start = command.StartDistance,
                 End = command.EndDistance,
                 Intensity = command.Intensity,
-            };
-            ScenePlaneFog.Clear();
-            float intensity = Mathf.Clamp01(command.Intensity);
-            Shader.SetGlobalFloat(FogReductionId, 1f - intensity);
-            RenderSettings.fog = intensity > 0f;
-            if (!RenderSettings.fog)
-                return;
+            });
+        }
 
+        private void ApplyDistanceFog(SavedSceneFog fog)
+        {
+            // PAL3A command 162 clamps the stored density and clears the type
+            // at zero (0x440AC3..0x440AF2). M16 passes 1.1. Older remake slots
+            // can still contain the raw argument, so restore follows this path too.
+            if (!(fog.Intensity > 0f))
+            {
+                DisableFog();
+                return;
+            }
+
+            fog.Intensity = Mathf.Min(1f, fog.Intensity);
+            _fog = fog;
+            ScenePlaneFog.Clear();
+            Shader.SetGlobalFloat(FogReductionId, 1f - fog.Intensity);
+            RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(
-                _fog.Red / 255f,
-                _fog.Green / 255f,
-                _fog.Blue / 255f,
-                _fog.Alpha / 255f).ToUnityColor();
-            RenderSettings.fogStartDistance = command.StartDistance.ToUnityDistance();
-            RenderSettings.fogEndDistance = command.EndDistance.ToUnityDistance();
+                fog.Red / 255f,
+                fog.Green / 255f,
+                fog.Blue / 255f,
+                fog.Alpha / 255f).ToUnityColor();
+            RenderSettings.fogStartDistance = fog.Start.ToUnityDistance();
+            RenderSettings.fogEndDistance = fog.End.ToUnityDistance();
         }
 
         public void Execute(FengYaSongCommand command)

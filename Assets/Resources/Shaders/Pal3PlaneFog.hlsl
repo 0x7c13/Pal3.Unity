@@ -8,13 +8,13 @@
 
 float4 _Pal3PlaneFog;
 float4 _Pal3PlaneFogColor;
-float _Pal3PlaneFogActor;
+float _Pal3PlaneFogReceiver;
 
 half3 ApplyPal3PlaneFog(half3 color, float3 positionWS)
 {
-    // Native gbStaticMesh normalizes (0, 1, 0, height) by the fixed 100 GB end distance.
-    float amount = saturate((positionWS.y + _Pal3PlaneFog.x) * _Pal3PlaneFog.y);
-    return lerp(color, _Pal3PlaneFogColor.rgb, amount * _Pal3PlaneFog.z * _Pal3PlaneFogActor);
+    // ScenePlaneFog supplies the complete plane divided by the native end distance.
+    float amount = saturate(dot(float4(positionWS, 1.0), _Pal3PlaneFog));
+    return lerp(color, _Pal3PlaneFogColor.rgb, amount * _Pal3PlaneFogReceiver);
 }
 
 #endif

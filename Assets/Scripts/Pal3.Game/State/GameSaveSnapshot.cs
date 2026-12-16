@@ -94,6 +94,11 @@ namespace Pal3.Game.State
         // PAL3A's lineup panel writes -1 when cleared. Preserve the distinct
         // zero found in original archives and leave older v2 saves unspecified.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeProtectionTarget;
+        // PAL3A carries a separate copy of the PAL3 party's six absolute favor
+        // values. They are not offsets and never participate in PAL3A favor queries.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] NativePal3Favor;
+        // Legacy weapon WU in the PAL3A player header. Omit the native default.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeSwordAttackBonus;
         // Separate 20-byte block after the pet pose in the players section.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] NativeStarData;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeTaskSeek;
@@ -278,6 +283,10 @@ namespace Pal3.Game.State
         public int Mode;
         public float Red, Green, Blue, Alpha;
         public float Start, End, Intensity, Height;
+        // gbFogParam.mode is separate from the fog type above. The original
+        // distance shader consumes start/end/density and leaves this enum alone.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int NativeFalloff;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Core.Primitives.GameBoxVector3? PlaneNormal;
 
         // Native color channels can round slightly outside the byte range.
         internal static float Channel(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 255f) : value;
@@ -287,7 +296,8 @@ namespace Pal3.Game.State
         internal bool IsValid() => Mode is >= 0 and <= 2 &&
             Red is >= 0f and <= 255f && Green is >= 0f and <= 255f && Blue is >= 0f and <= 255f &&
             Alpha is >= 0f and <= 255f &&
-            float.IsFinite(Start) && float.IsFinite(End) && float.IsFinite(Intensity) && float.IsFinite(Height);
+            float.IsFinite(Start) && float.IsFinite(End) && float.IsFinite(Intensity) && float.IsFinite(Height) &&
+            (PlaneNormal is not { } n || (float.IsFinite(n.X) && float.IsFinite(n.Y) && float.IsFinite(n.Z)));
     }
 
     [Preserve]
