@@ -34,6 +34,7 @@ namespace Pal3.Game.UI.NativeMenus
         private bool _freezeAtEnd;
         private bool _book;
         private bool _nativeTitle;
+        private Rect? _swordViewport;
 
         internal static bool TryCreate(
             GameResourceProvider resources,
@@ -44,7 +45,8 @@ namespace Pal3.Game.UI.NativeMenus
             bool freezeAtEnd = false,
             string textureOverride = null,
             bool book = false,
-            bool nativeTitle = false)
+            bool nativeTitle = false,
+            Rect? swordViewport = null)
         {
             if (resources == null || art == null || string.IsNullOrWhiteSpace(path) || host == null)
             {
@@ -72,6 +74,7 @@ namespace Pal3.Game.UI.NativeMenus
                 component._freezeAtEnd = freezeAtEnd || book || nativeTitle;
                 component._book = book;
                 component._nativeTitle = nativeTitle;
+                component._swordViewport = swordViewport;
                 component._baseYaw = DefaultPreviewYaw;
                 component._pitch = DefaultPreviewPitch;
 
@@ -98,7 +101,7 @@ namespace Pal3.Game.UI.NativeMenus
                 {
                     component._preview.FrameOrthographicFront(JusticeBookTiltXDegrees, JusticeBookFitMargin);
                 }
-                else
+                else if (!swordViewport.HasValue)
                 {
                     float aspect = targetSize.x / (float)Mathf.Max(1, targetSize.y);
                     component._preview.FramePerspective(component._baseYaw, component._pitch, aspect);
@@ -175,7 +178,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             _time += Time.unscaledDeltaTime;
-            if (hasRotation)
+            if (hasRotation && !_swordViewport.HasValue)
             {
                 _preview.SetOrbit(_baseYaw + _time * _rotationSpeed, _pitch);
             }
@@ -259,8 +262,24 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
+        private void ConfigureSwordProjection(Rect viewport)
+        {
+            // SwordUI sets orthosize 100 and origin (392, 400). UI3DCtrl scales
+            // both origin components by the half-width before the 4:3 projection.
+            const float halfWidth = 100f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            const float unitsPerPixel = 2 * halfWidth / NativeMenuView.LogicalWidth;
+            const float originY = NativeMenuView.LogicalHeight / 2 +
+                (400 - NativeMenuView.LogicalHeight / 2) * NativeMenuView.LogicalWidth / NativeMenuView.LogicalHeight;
+            var center = new Vector3(0, (originY - viewport.center.y) * unitsPerPixel, 0);
+            Vector3 offset = Quaternion.Euler(0, _time * _rotationSpeed, 0) * new Vector3(0, 0, 80);
+            _preview.SetFixedOrthographicCamera(center + offset, center, Vector3.up,
+                viewport.height * unitsPerPixel / 2, viewport.width / viewport.height, 2.5f, 300f);
+        }
+
         private void Render(Vector2Int size)
         {
+            if (_swordViewport is { } viewport)
+                ConfigureSwordProjection(viewport);
             _lastSize = size;
             _image.texture = _preview.RenderIsolated(size.x, size.y);
         }

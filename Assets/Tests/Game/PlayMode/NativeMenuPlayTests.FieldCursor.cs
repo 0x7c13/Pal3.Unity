@@ -32,7 +32,7 @@ namespace Pal3.Game.Tests
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
             var cursor = Get<CursorManager>();
             var gameplay = Get<PlayerGamePlayManager>();
-            Mouse mouse = InputSystem.AddDevice<Mouse>();
+            Mouse mouse = CreateTestDevice<Mouse>();
             var actor = world.Scene.GetActor(world.NpcId);
             // Batch mode has no focused window. Supply the window state while retaining
             // the production mouse, UI raycast, world selection and cursor application.
@@ -54,7 +54,7 @@ namespace Pal3.Game.Tests
                     $"focus={Application.isFocused} visible={Cursor.visible} mouse={Mouse.current?.position.ReadValue()} point={point}");
                 Assert.That(Sample(allowHover: false), Is.EqualTo(FieldCursor.Normal));
                 Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
-                var pad = InputSystem.AddDevice<Gamepad>();
+                var pad = CreateTestDevice<Gamepad>();
                 try
                 {
                     cursor.Execute(new ActiveInputDeviceChangedNotification(pad));
@@ -115,7 +115,7 @@ namespace Pal3.Game.Tests
             actor.SetNoTurn(0);
             Vector3 start = world.Npc.Transform.Position;
             Vector3 direction = Vector3.Cross(Vector3.up, start - world.Player.Transform.Position).normalized;
-            var mouse = InputSystem.AddDevice<Mouse>();
+            var mouse = CreateTestDevice<Mouse>();
             try
             {
                 yield return null;
@@ -170,7 +170,7 @@ namespace Pal3.Game.Tests
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
             var gameplay = Get<PlayerGamePlayManager>();
             var input = Get<PlayerInputActions>().Gameplay;
-            var mouse = InputSystem.AddDevice<Mouse>();
+            var mouse = CreateTestDevice<Mouse>();
             int doubles = 0;
             int presses = 0;
             object pending = null;
@@ -221,8 +221,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             yield return NpcPointerLoadScene();
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
-            var mouse = InputSystem.AddDevice<Mouse>();
-            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = CreateTestDevice<Mouse>();
+            var keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 Vector3 destination = NpcPointerOwnershipGround(world);
@@ -263,7 +263,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             yield return NpcPointerLoadScene();
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
-            var mouse = InputSystem.AddDevice<Mouse>();
+            var mouse = CreateTestDevice<Mouse>();
             try
             {
                 Vector3 destination = NpcPointerOwnershipGround(world);
@@ -307,8 +307,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             yield return NpcPointerLoadScene();
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
-            var mouse = InputSystem.AddDevice<Mouse>();
-            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = CreateTestDevice<Mouse>();
+            var keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 Vector3 destination = NpcPointerOwnershipGround(world);
@@ -341,8 +341,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             yield return NpcPointerLoadScene();
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
-            var mouse = InputSystem.AddDevice<Mouse>();
-            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = CreateTestDevice<Mouse>();
+            var keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
@@ -377,8 +377,8 @@ namespace Pal3.Game.Tests
             yield return NpcPointerLoadScene();
             using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
             var gameplay = Get<PlayerGamePlayManager>();
-            var mouse = InputSystem.AddDevice<Mouse>();
-            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = CreateTestDevice<Mouse>();
+            var keyboard = CreateTestDevice<Keyboard>();
             try
             {
                 yield return null;
@@ -511,7 +511,7 @@ namespace Pal3.Game.Tests
             Assert.That(movement.GetTilePosition(), Is.EqualTo(start));
             if (doubleClick)
             {
-                var mouse = InputSystem.AddDevice<Mouse>();
+                var mouse = CreateTestDevice<Mouse>();
                 try
                 {
                     Vector2? secondPress = null;

@@ -468,9 +468,13 @@ namespace Pal3.MiniGameEditor.Tests
                 Assert.That(model, Is.Not.Null);
                 Assert.That(model.name.ToUpperInvariant(), Does.Contain("DJ01"));
                 Assert.That(model.GetComponentsInChildren<MeshFilter>(true).Any(mesh => mesh.sharedMesh != null), Is.True);
+                Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+                Assert.That(renderers, Is.Not.Empty);
+                int[] layers = renderers.Select(renderer => renderer.gameObject.layer).ToArray();
                 session.Advance(0f, default);
-                Assert.That(model.GetComponentsInChildren<Renderer>(true).All(renderer => renderer.gameObject.layer == 31), Is.True);
-                Assert.That(model.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(0));
+                // Layer 31 is temporary. Between draws the preview restores layers and hides the model.
+                Assert.That(renderers.Select(renderer => renderer.gameObject.layer), Is.EqualTo(layers));
+                Assert.That(renderers.All(renderer => renderer.forceRenderingOff), Is.True);
                 typeof(GhostHuntRound).GetMethod("Begin", members).Invoke(round, new object[] { 1 });
                 Assert.That(model == null, Is.True, "Begin releases the real stage-owned POL model outside Play Mode.");
                 Assert.That(bait.Count, Is.Zero);

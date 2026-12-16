@@ -6,27 +6,38 @@
 namespace Pal3.Game.UI
 {
     using System;
+    using Input;
     using UnityEngine;
     using UnityEngine.EventSystems;
 
     // This transparent region observes taps; camera rotation still reads the original touch actions.
     internal sealed class FieldTouchInteractionArea : MonoBehaviour, IPointerDownHandler, IPointerUpHandler,
-        IBeginDragHandler, IDragHandler
+        IBeginDragHandler
     {
-        private int? _pointer;
+        private readonly PointerCapture _capture = new();
+        private readonly ExclusivePressOrder _order = new();
         private Vector2 _origin;
         private float _dragThresholdSquared;
         private bool _dragged;
 
         internal event Action Clicked;
 
+        internal bool HasCapture => _capture.Owner.HasValue;
+
         public void OnPointerDown(PointerEventData eventData)
         {
-            if (!isActiveAndEnabled || _pointer.HasValue || eventData.button != PointerEventData.InputButton.Left ||
-                eventData.position.x < Screen.width * .5f)
+            if (!isActiveAndEnabled || eventData.button != PointerEventData.InputButton.Left)
                 return;
-            _pointer = eventData.pointerId;
-            _origin = eventData.position;
+            Vector2 origin = eventData.PressOrigin();
+            if (origin.x < Screen.width * .5f || !eventData.StartedOn(gameObject))
+                return;
+            var frame = eventData.Gesture();
+            if (!_order.TryCapture(frame, new PointerTarget(gameObject), HasCapture, eventData.pointerId))
+                return;
+            if (_capture.Owner is { } previous && !_dragged)
+                _order.RememberTap(Time.frameCount, previous, _origin);
+            _capture.Begin(eventData, frame, Cancel);
+            _origin = origin;
             float threshold = EventSystem.current != null ? EventSystem.current.pixelDragThreshold : 10;
             _dragThresholdSquared = threshold * threshold;
             _dragged = false;
@@ -34,31 +45,42 @@ namespace Pal3.Game.UI
 
         public void OnBeginDrag(PointerEventData eventData)
         {
-            if (eventData.button == PointerEventData.InputButton.Left && _pointer == eventData.pointerId)
+            if (eventData.button == PointerEventData.InputButton.Left && _capture.Owns(eventData))
                 _dragged = true;
-        }
-
-        public void OnDrag(PointerEventData eventData)
-        {
-            // Required for uGUI to identify this object as the drag recipient and invoke OnBeginDrag.
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
-            if (eventData.button != PointerEventData.InputButton.Left || _pointer != eventData.pointerId)
+            if (eventData.button != PointerEventData.InputButton.Left)
                 return;
-            bool clicked = isActiveAndEnabled && !_dragged && eventData.eligibleForClick &&
+            if (!_order.TakeTap(Time.frameCount, eventData.PressId(), out var origin))
+            {
+                if (!_capture.Owns(eventData))
+                    return;
+                origin = _origin;
+                bool dragged = _dragged;
+                _order.Released(eventData.Gesture());
+                Release();
+                if (dragged)
+                    return;
+            }
+
+            if (isActiveAndEnabled && eventData.eligibleForClick && !eventData.IsCanceledPress() &&
                 eventData.position.x >= Screen.width * .5f &&
-                (eventData.position - _origin).sqrMagnitude <= _dragThresholdSquared &&
-                eventData.pointerCurrentRaycast.gameObject == gameObject;
-            Cancel();
-            if (clicked)
+                (eventData.position - origin).sqrMagnitude <= _dragThresholdSquared &&
+                eventData.pointerCurrentRaycast.gameObject == gameObject)
                 Clicked?.Invoke();
         }
 
         internal void Cancel()
         {
-            _pointer = null;
+            _order.CancelTaps();
+            Release();
+        }
+
+        private void Release()
+        {
+            _capture.End();
             _dragged = false;
         }
 

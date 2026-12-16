@@ -26,7 +26,6 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
-            int[] devices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             Action restoreSize = SetRenderSize(new Vector2Int(800, 600));
             try
             {
@@ -259,7 +258,7 @@ namespace Pal3.Game.Tests
 
                 // Exercise a fresh controlled pad in both variants. The UI module must bind a newly
                 // added device before its first navigation edge, just as Activate("pad") requires.
-                Gamepad pad = InputSystem.AddDevice<Gamepad>();
+                Gamepad pad = CreateTestDevice<Gamepad>();
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
                 var uiInput = (UnityEngine.InputSystem.UI.InputSystemUIInputModule)EventSystem.current.currentInputModule;
@@ -309,9 +308,6 @@ namespace Pal3.Game.Tests
             {
                 menu.HideMenu();
                 restoreSize();
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                    if (!device.native && !devices.Contains(device.deviceId))
-                        InputSystem.RemoveDevice(device);
             }
         }
     }

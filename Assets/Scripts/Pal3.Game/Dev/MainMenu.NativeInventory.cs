@@ -335,6 +335,8 @@ namespace Pal3.Game.Dev
                         },
                         out Image highlight);
                     rowHighlights[itemId] = highlight;
+                    row.GetComponent<NativeMenuControl>().CommittedSelection = () => activeItemId.HasValue
+                        ? rowHighlights[activeItemId.Value].GetComponentInParent<Button>() : useButton;
 
                     AttachNativeRowHook(row.gameObject,
                         () => UpdateInventoryDetail(itemId, lockSelection: false),

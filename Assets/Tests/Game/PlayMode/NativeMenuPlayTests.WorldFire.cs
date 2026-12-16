@@ -554,8 +554,13 @@ namespace Pal3.Game.Tests
                 var reader = new Texture2D(size.x, size.y, TextureFormat.RGBA32, false, true);
                 RenderTexture previous = RenderTexture.active;
                 RenderTexture previousTarget = Camera.targetTexture;
+                var pipeline = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
+                float previousScale = pipeline.renderScale;
                 try
                 {
+                    // The reference samples one source position per output pixel. A second
+                    // filtering pass from gameplay upscaling would change that footprint.
+                    pipeline.renderScale = 1f;
                     target.Create();
                     Camera.targetTexture = target;
                     Camera.aspect = (float)size.x / size.y;
@@ -608,6 +613,7 @@ namespace Pal3.Game.Tests
                 }
                 finally
                 {
+                    pipeline.renderScale = previousScale;
                     RenderTexture.active = previous;
                     Camera.targetTexture = previousTarget;
                     // Keep the explicitly rendered aspect for the caller's

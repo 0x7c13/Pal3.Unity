@@ -410,15 +410,11 @@ namespace Pal3.BattleEditor
                 inputEvent.Use();
             bool canReadKey = BattleHudView.CanReadBattleKey(inputEvent);
             bool clickedCanvas = inputEvent.type == EventType.MouseDown && rect.Contains(inputEvent.mousePosition);
-            if (!DraftPending && _session.ResultPresentation is { Completed: false } resultInput && (canReadKey || clickedCanvas))
+            if (!DraftPending && _session.ResultPresentation is { Completed: false } && (canReadKey || clickedCanvas))
             {
                 if (clickedCanvas)
-                {
                     BattleHudView.TakeGuiKeyboardFocus();
-                    if (inputEvent.button == 1 && resultInput.StatisticsVisible)
-                        resultInput.CloseStatistics();
-                }
-                _session.SkipResultStep();
+                _session.HandleResultInput(cancel: clickedCanvas && inputEvent.button == 1);
                 inputEvent.Use();
             }
             else if (!DraftPending && battle != null && (canReadKey || coAttackBlocksHud && clickedCanvas))
@@ -474,9 +470,11 @@ namespace Pal3.BattleEditor
             if (battle == null || _debugBattle && !battle.IsModalPresentation)
                 preview.DrawLabels(rect, _selected);
             if (_session.Battle != null)
-                preview.DrawBattleOverlay(_session.Battle, rect, _hudSafeInsets, BattleHudView.ElementWheelVisible(_session.Battle, _hud.Presenter), _hud.NavigationFocusedControl);
-            if (_session.Battle != null)
+            {
+                bool wheelVisible = BattleHudView.ElementWheelVisible(_session.Battle, _hud.Presenter);
+                preview.DrawBattleOverlay(_session.Battle, rect, _hudSafeInsets, wheelVisible, wheelVisible ? _hud.NavigationFocusedControl : null);
                 preview.DrawBattleNumbers(_session.Battle, rect, _hudSafeInsets);
+            }
             if (_session.Battle != null && Event.current.type == EventType.Repaint)
                 DrawHud();
             if (_session.Battle != null)

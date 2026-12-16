@@ -186,6 +186,9 @@ namespace Pal3.Game.Actor.Controllers
                 for (int i = 0; i < _actor.Info.Path.NumberOfWaypoints; i++)
                 {
                     waypoints[i] = _actor.Info.Path.GameBoxWaypoints[i].ToUnityPosition();
+#if PAL3
+                    waypoints[i] = _movementController.GroundPatrolPoint(waypoints[i]);
+#endif
                 }
                 _movementController.SetupPath(waypoints, 0, EndOfPathActionType.WaitAndReverse, ignoreObstacle: true);
             }

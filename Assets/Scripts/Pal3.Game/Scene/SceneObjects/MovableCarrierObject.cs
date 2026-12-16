@@ -224,6 +224,12 @@ namespace Pal3.Game.Scene.SceneObjects
                 bool ignoreObstacle = !SceneInfo.Is("m17", "7");
 #elif PAL3A
                 bool ignoreObstacle = !SceneInfo.Is("m11", "4");
+                if (SceneInfo.Is("m10", "2") && ObjectInfo.Id == 19 && isNearFirstWaypoint)
+                {
+                    // The rotated deck's world AABB overshoots this bend into
+                    // the cliff at (139,62). Land on the path beside switch 12.
+                    actorFinalPosition = ctx.CurrentScene.GetTilemap().GetWorldPosition(new UnityEngine.Vector2Int(137, 65), 0);
+                }
 #else
                 bool ignoreObstacle = true;
 #endif

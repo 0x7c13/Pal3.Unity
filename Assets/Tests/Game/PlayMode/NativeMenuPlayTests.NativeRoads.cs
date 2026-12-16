@@ -90,7 +90,7 @@ namespace Pal3.Game.Tests
             ScnFile scn = resources.GetGameResourceFile<ScnFile>(FileConstants.GetScnFileVirtualPath("m21", "1"));
             Assert.That(Get<ScriptManager>().GetNumberOfRunningScripts(), Is.Zero,
                 "The resource host cannot inherit an unrelated live script.");
-            Call(manager, "DisposeCurrentScene");
+            Call(manager, "DisposeCurrentScene", (object)null);
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scn.SceneInfo));
             var root = Engine.Core.Implementation.GameEntityFactory.Create("Controlled_M21_Road_Resource_Host");
             var scene = root.AddComponent<GameScene>();

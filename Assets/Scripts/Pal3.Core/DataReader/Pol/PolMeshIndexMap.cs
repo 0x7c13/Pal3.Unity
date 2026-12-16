@@ -14,11 +14,26 @@ namespace Pal3.Core.DataReader.Pol
         public int[] SourceIndices { get; }
         public int[] Triangles { get; }
 
-        public PolMeshIndexMap(int vertexCount, int[] triangles)
+        public PolMeshIndexMap(int vertexCount, int[] triangles, bool splitFaces = false)
         {
             if (vertexCount < 0) throw new ArgumentOutOfRangeException(nameof(vertexCount));
             if (triangles == null || triangles.Length % 3 != 0)
                 throw new ArgumentException("POL indices must contain complete triangles", nameof(triangles));
+            // Flat normals need independent corners even for coincident front and back faces.
+            if (splitFaces)
+            {
+                SourceIndices = new int[triangles.Length];
+                Triangles = new int[triangles.Length];
+                for (int i = 0; i < triangles.Length; i++)
+                {
+                    int index = triangles[i];
+                    if ((uint)index >= (uint)vertexCount)
+                        throw new ArgumentOutOfRangeException(nameof(triangles), "POL vertex index is out of range");
+                    SourceIndices[i] = index;
+                    Triangles[i] = i;
+                }
+                return;
+            }
             // Small POL groups dominate level meshes. Use one-based slots so zero
             // denotes an unseen vertex. Keep sparse, large inputs off the stack.
             if (vertexCount <= 512)

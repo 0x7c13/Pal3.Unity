@@ -90,7 +90,7 @@ namespace Pal3.Battle.Presentation
     public sealed partial class BattleHudPresenter
     {
         private static readonly string[] MagicCategoryLabels = { "水", "火", "雷", "风", "土", "双系" };
-        private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "仙宝" };
+        private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "状态" };
         private static readonly string[] CategoryControlIds = { "category:0", "category:1", "category:2", "category:3", "category:4", "category:5" };
         private static readonly string[] AiFlagLabels = { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" };
         private static readonly string[] AiFlagControlIds = { "flag:0", "flag:1", "flag:2", "flag:3", "flag:4", "flag:5" };
@@ -351,7 +351,22 @@ namespace Pal3.Battle.Presentation
             return Array.Empty<BattleHudFocus>();
         }
 
-        public bool SetFocus(string id)
+        public bool FocusPointerHover(string id)
+        {
+            if (id != "repeat" && SetFocus(id))
+                return true;
+            // Blank space and disabled rows both end a tab preview. Do not
+            // lose an inspectable disabled row by changing the ability preview.
+            if (_focusId?.StartsWith("category:", StringComparison.Ordinal) != true ||
+                Category < 0 || Category >= CategoryControlIds.Length || _focusId == CategoryControlIds[Category])
+                return false;
+            _focusId = CategoryControlIds[Category];
+            return true;
+        }
+
+        public bool SetFocus(string id) => SetFocus(id, fromPointer: false);
+
+        private bool SetFocus(string id, bool fromPointer)
         {
             if (id == null)
                 return false;
@@ -367,6 +382,10 @@ namespace Pal3.Battle.Presentation
             }
             if (!found)
                 return false;
+            // The portrait is a shortcut on release, never a latent repeat
+            // command after a cancelled tap or a drag across the portrait.
+            if (fromPointer && id == "repeat")
+                return true;
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
                 HoverTarget(id[7..]);
@@ -403,7 +422,7 @@ namespace Pal3.Battle.Presentation
             }
             if (input.Kind == BattleHudIntentKind.PointerDown)
             {
-                if (_pointerId.HasValue || !SetFocus(input.ControlId))
+                if (_pointerId.HasValue || !SetFocus(input.ControlId, fromPointer: true))
                     return false;
                 _pointerId = input.PointerId;
                 _pressedControl = input.ControlId;
@@ -418,7 +437,7 @@ namespace Pal3.Battle.Presentation
                 if (_pointerId != input.PointerId)
                     return false;
                 if (input.ControlId != null)
-                    SetFocus(input.ControlId);
+                    SetFocus(input.ControlId, fromPointer: true);
                 if (input.Kind == BattleHudIntentKind.PointerMove)
                     return true;
                 string pressed = _pressedControl;
@@ -434,6 +453,7 @@ namespace Pal3.Battle.Presentation
             // Resolve navigation without the temporary actor selection made by a formation drag.
             // A rejected button must leave the pending release bound to its original target.
             var gesture = (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId);
+            input = CaptureCategoryOrigin(input);
             CancelPointer();
             bool accepted = HandleNavigation(input);
             if (!accepted && ActivatedControl == null)
@@ -443,18 +463,31 @@ namespace Pal3.Battle.Presentation
             return accepted;
         }
 
+        // Keyboard and gamepad cancel the press at different stages. Preserve
+        // the focused tab for relative navigation only, never for a direct confirm.
+        public BattleHudIntent CaptureCategoryOrigin(BattleHudIntent input)
+        {
+            if (_pointerId.HasValue && Page is BattleHudPage.Magic or BattleHudPage.Items &&
+                _focusId?.StartsWith("category:", StringComparison.Ordinal) == true &&
+                (input.ControlId == null || input.ControlId.StartsWith("ability:", StringComparison.Ordinal)) &&
+                (input.Kind is BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious ||
+                    input.Kind == BattleHudIntentKind.Navigate && input.Direction is BattleHudDirection.Left or BattleHudDirection.Right))
+                return new BattleHudIntent(input.Kind, _focusId, direction: input.Direction);
+            return input;
+        }
+
         private bool HandleNavigation(BattleHudIntent input)
         {
             switch (input.Kind)
             {
                 case BattleHudIntentKind.Navigate:
-                    return Navigate(input.Direction);
+                    return Navigate(input.Direction, input.ControlId);
                 case BattleHudIntentKind.Confirm:
                     return ExecuteFocus(input.ControlId ?? FocusedId);
                 case BattleHudIntentKind.CyclePrevious:
-                    return CycleSection(-1);
+                    return CycleSection(-1, input.ControlId);
                 case BattleHudIntentKind.CycleNext:
-                    return CycleSection(1);
+                    return CycleSection(1, input.ControlId);
                 case BattleHudIntentKind.SelectSword:
                     return Page == BattleHudPage.Commands && SetFocus("sword");
                 case BattleHudIntentKind.Primary:
@@ -521,12 +554,16 @@ namespace Pal3.Battle.Presentation
             return true;
         }
 
-        private bool CycleSection(int step)
+        private bool CycleSection(int step, string navigationOrigin = null)
         {
             if (Page is BattleHudPage.Magic or BattleHudPage.Items)
             {
                 int count = Page == BattleHudPage.Magic ? 6 : 3;
-                int next = (Category + count + step) % count;
+                // Relative navigation starts at the focused tab, even before it is opened.
+                int origin = Array.IndexOf(CategoryControlIds, navigationOrigin ?? _focusId);
+                if (origin < 0 || origin >= count || !CategoryEnabled(origin))
+                    origin = Category;
+                int next = (origin + count + step) % count;
                 if (!CategoryEnabled(next))
                     next = (next + count + step) % count;
                 SetCategory(next);
@@ -546,32 +583,34 @@ namespace Pal3.Battle.Presentation
                 return true;
             }
             IReadOnlyList<BattleHudFocus> allItems = FocusItems();
-            _navBuffer.Clear();
-            for (int i = 0; i < allItems.Count; i++)
-                if (allItems[i].Enabled)
-                    _navBuffer.Add(allItems[i]);
-            if (_navBuffer.Count == 0)
-                return false;
-            string current = FocusedId;
+            // A preview may itself be disabled. Count from its physical row,
+            // then skip unavailable destinations in the requested direction.
+            string current = Page == BattleHudPage.Skills && navigationOrigin != null ? navigationOrigin : FocusedId;
             int at = 0;
-            for (int i = 0; i < _navBuffer.Count; i++)
+            for (int i = 0; i < allItems.Count; i++)
             {
-                if (string.Equals(_navBuffer[i].Id, current, StringComparison.Ordinal))
+                if (string.Equals(allItems[i].Id, current, StringComparison.Ordinal))
                 {
                     at = i;
                     break;
                 }
             }
-            return FocusNavigation(_navBuffer[(at + step + _navBuffer.Count) % _navBuffer.Count].Id);
+            for (int i = 0; i < allItems.Count; i++)
+            {
+                at = (at + step + allItems.Count) % allItems.Count;
+                if (allItems[at].Enabled)
+                    return FocusNavigation(allItems[at].Id);
+            }
+            return false;
         }
 
-        private bool Navigate(BattleHudDirection direction)
+        private bool Navigate(BattleHudDirection direction, string navigationOrigin)
         {
             if (direction == BattleHudDirection.Neutral)
                 return Page == BattleHudPage.Commands && FocusNavigation("attack");
             var (dx, dy) = DirectionVector(direction);
             if (Page is BattleHudPage.Magic or BattleHudPage.Items && dy == 0)
-                return CycleSection(dx);
+                return CycleSection(dx, navigationOrigin);
             IReadOnlyList<BattleHudFocus> allItems = FocusItems();
             if (Page == BattleHudPage.Commands)
             {
@@ -600,7 +639,7 @@ namespace Pal3.Battle.Presentation
             }
             if (_navBuffer.Count == 0)
                 return false;
-            string current = FocusedId;
+            string current = allowDisabled && navigationOrigin != null ? navigationOrigin : FocusedId;
             int index = -1;
             for (int i = 0; i < _navBuffer.Count; i++)
             {
@@ -739,6 +778,12 @@ namespace Pal3.Battle.Presentation
                 FormationActor = null;
                 _focusId = null;
             }
+            // A tab changes the active category only on a matching release.
+            // Never leave a cancelled press or drag focused on a different tab.
+            if (_pointerId.HasValue && _focusId != null && Category >= 0 && Category < CategoryControlIds.Length &&
+                (_focusId.StartsWith("category:", StringComparison.Ordinal) ||
+                    _pressedControl?.StartsWith("category:", StringComparison.Ordinal) == true))
+                _focusId = CategoryControlIds[Category];
             _pointerId = null;
             _pressedControl = null;
             _pressedTargetGeneration = null;

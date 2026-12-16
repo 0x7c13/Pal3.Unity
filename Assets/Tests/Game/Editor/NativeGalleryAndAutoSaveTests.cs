@@ -150,7 +150,7 @@ namespace Pal3.Game.Tests
             string autoPath = store.GetSlotPath(SaveManager.AutoSaveSlotIndex);
             Directory.CreateDirectory(Path.GetDirectoryName(autoPath));
 
-            string futureFile = BuildChecksummedSaveFile($"{{\"Version\":{GameSaveSnapshot.CurrentVersion + 1}}}");
+            string futureFile = BuildChecksummedSaveFile($"{{\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}");
             File.WriteAllText(autoPath, futureFile);
 
             var snapshot = new GameSaveSnapshot

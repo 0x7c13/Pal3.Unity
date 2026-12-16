@@ -39,7 +39,7 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             int group = (int)Field(menu, "_nativeSaveGroup");
             int selected = (int)Field(menu, "_nativeSelectedSaveSlot");
-            var pad = InputSystem.AddDevice<Gamepad>();
+            var pad = CreateTestDevice<Gamepad>();
             try
             {
                 // Use the existing hidden view. Opening a party menu changes Gameplay to UI.
@@ -1618,7 +1618,7 @@ namespace Pal3.Game.Tests
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
             {
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             }
 
             InputSystem.QueueStateEvent(mouse, new MouseState { position = screenPoint + new Vector2(1f, 0f) });

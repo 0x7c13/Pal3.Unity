@@ -90,6 +90,7 @@ namespace Pal3.Game.PlayMode.Tests
         private readonly List<IDisposable> _disposables = new();
         private readonly List<string> _errorLogs = new();
         private WaiterRequestSpy _waiterSpy;
+        private ServiceLocator _ownedLocator;
         private bool _registeredGdbReader;
         private bool _registeredMv3ConfigReader;
         private bool _subscribedLogMessageReceived;
@@ -127,6 +128,13 @@ namespace Pal3.Game.PlayMode.Tests
             _savedPauseRequested = GameTimeProvider.Instance.PauseRequested;
             _hasSavedPauseRequested = true;
             GameTimeProvider.Instance.PauseRequested = null;
+
+            // A test-created locator survives scene changes and would discard the next game's
+            // resource initializer, which shares its GameObject with the scene locator.
+            if (UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include) == null)
+            {
+                _ownedLocator = ServiceLocator.Instance;
+            }
 
             if (!ServiceLocator.Instance.GetAllRegisteredServices().OfType<IFileReader<GdbFile>>().Any())
             {
@@ -220,6 +228,13 @@ namespace Pal3.Game.PlayMode.Tests
             {
                 _registeredGdbReader = false;
                 RunCleanupStep(cleanupExceptions, () => ServiceLocator.Instance.Unregister<IFileReader<GdbFile>>());
+            }
+
+            if (_ownedLocator != null)
+            {
+                ServiceLocator owned = _ownedLocator;
+                _ownedLocator = null;
+                RunCleanupStep(cleanupExceptions, () => UnityEngine.Object.DestroyImmediate(owned.gameObject));
             }
 
             if (_hasSavedPauseRequested)

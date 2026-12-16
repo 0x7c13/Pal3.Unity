@@ -77,16 +77,18 @@ namespace Pal3.Game.Tests
             var positioned = PositionForSavingPoint(scene, 3f, 4f);
             point = positioned.Point;
             var player = positioned.Player;
-            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, point.ObjectInfo.LayerIndex));
+            var movement = player.GetComponent<ActorMovementController>();
+            int layer = movement.GetCurrentLayerIndex();
             Assert.That(point.IsDirectlyInteractable(0f), Is.True);
-            byte layer = point.ObjectInfo.LayerIndex;
-            var updatedInfo = point.ObjectInfo;
-            updatedInfo.LayerIndex = (byte)(layer + 1);
-            point.ObjectInfo = updatedInfo;
-            Assert.That(point.IsDirectlyInteractable(0f), Is.False, "Other floors must not steal the facing interaction.");
-            var updatedInfo2 = point.ObjectInfo;
-            updatedInfo2.LayerIndex = layer;
-            point.ObjectInfo = updatedInfo2;
+            try
+            {
+                movement.SetNavLayer(layer == 0 ? 1 : 0);
+                Assert.That(point.IsDirectlyInteractable(0f), Is.False, "Other floors must not steal the facing interaction.");
+            }
+            finally
+            {
+                movement.SetNavLayer(layer);
+            }
             var routine = point.InteractAsync(new InteractionContext
             {
                 StartedByPlayer = true,
@@ -275,7 +277,7 @@ namespace Pal3.Game.Tests
             int luck = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Luck];
             // Each scenario owns its synthetic device; other cases may have left
             // a reused touch ID in the UI module's pointer state.
-            var touch = InputSystem.AddDevice<Touchscreen>();
+            var touch = CreateTestDevice<Touchscreen>();
             try
             {
                 yield return null;
@@ -315,7 +317,7 @@ namespace Pal3.Game.Tests
             inventory.RestoreInventory(0, new());
             crafting.OpenWishPool();
             yield return null;
-            var touch = InputSystem.AddDevice<Touchscreen>();
+            var touch = CreateTestDevice<Touchscreen>();
             try
             {
                 yield return null;

@@ -42,13 +42,11 @@ namespace Pal3.BattleEditor
                 }
                 return;
             }
-            if (_session.ResultPresentation is { Completed: false } result)
+            if (_session.ResultPresentation is { Completed: false })
             {
                 if (input.Kind is BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Cancel)
                 {
-                    if (input.Kind == BattleEditorGamepadIntentKind.Cancel && result.StatisticsVisible)
-                        result.CloseStatistics();
-                    _session.SkipResultStep();
+                    _session.HandleResultInput(cancel: input.Kind == BattleEditorGamepadIntentKind.Cancel);
                     _gamepadInput?.ResetNavigation();
                     Repaint();
                 }

@@ -13,6 +13,7 @@ namespace Pal3.Game.Dev
     using Constants;
     using Core.Contract.Enums;
     using TMPro;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.UI;

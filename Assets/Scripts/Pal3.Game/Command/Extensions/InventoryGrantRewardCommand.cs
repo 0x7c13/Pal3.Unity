@@ -40,6 +40,11 @@ namespace Pal3.Game.Command.Extensions
             get;
         }
 
+        internal bool SuppressPrimaryNotification
+        {
+            get; set;
+        }
+
         // Alternating item IDs and signed changes to the number of copies in the bag.
         public int[] LinkedChanges
         {

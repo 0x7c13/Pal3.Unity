@@ -98,7 +98,8 @@ namespace Pal3.Game.Rendering.Renderer
             ITextureFactory textureFactory = null,
             bool animateWater = true,
             PolModelMode modelMode = PolModelMode.Game,
-            Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null)
+            Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null,
+            bool characterAttachment = false)
         {
             Dispose();
             _textureFactory = textureFactory ?? ServiceLocator.Instance.Get<ITextureFactory>();
@@ -113,9 +114,10 @@ namespace Pal3.Game.Rendering.Renderer
             var batches = new Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch>();
             var textures = new List<(string name, ITexture2D texture)>(2);
             var immediate = new PolMeshBatch();
+            RendererType rendererType = characterAttachment ? RendererType.PolAttachment : RendererType.Pol;
             for (int i = 0; i < polFile.Meshes.Length; i++)
             {
-                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate);
+                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate, rendererType);
             }
             foreach (var entry in batches)
                 RenderGeometry("POL " + entry.Key.cell, entry.Value, entry.Key.materials, appearance: entry.Key.appearance);
@@ -257,7 +259,7 @@ namespace Pal3.Game.Rendering.Renderer
         private void RenderMeshInternal(PolGeometryNode meshNode, PolMesh mesh,
             Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch> batches,
             int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance,
-            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate)
+            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate, RendererType rendererType)
         {
             ReadOnlySpan<GameBoxVector3> positions = mesh.VertexInfo.GameBoxPositions;
             GameBoxVector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals : null;
@@ -321,7 +323,7 @@ namespace Pal3.Game.Rendering.Renderer
                     var key = (mainTexture.name, bakedLightmap.name, blendFlag, NativeMaterialId(mesh.Textures[i].Material, colors != null, appearance?.UnlitBackground == true));
                     if (!_meshMaterials.TryGetValue(key, out materials))
                     {
-                        materials = new RenderModelOpacity(_materialManager, RendererType.Pol, mainTexture, bakedLightmap, _tintColor, blendFlag,
+                        materials = new RenderModelOpacity(_materialManager, rendererType, mainTexture, bakedLightmap, _tintColor, blendFlag,
                             sourceMaterial: mesh.Textures[i].Material,
                             allowOpaqueAlphaOptimization: _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
                                 _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
@@ -330,7 +332,12 @@ namespace Pal3.Game.Rendering.Renderer
                     }
                 }
 
-                var map = new PolMeshIndexMap(positions.Length, mesh.Textures[i].GameBoxTriangles);
+                // Most hand-held POLs carry baked diffuse colors but no normals. The
+                // reader's constant up vector rotates with the hand and can darken
+                // the entire model. Split shared thin faces before reconstructing.
+                bool flatNormals = rendererType == RendererType.PolAttachment && _materialManager.UsesToonRendering &&
+                    (mesh.VertexFvfFlag & GameBoxVertexType.Normal) == 0;
+                var map = new PolMeshIndexMap(positions.Length, mesh.Textures[i].GameBoxTriangles, splitFaces: flatNormals);
                 if (map.SourceIndices.Length == 0)
                     continue;
                 bool sharedLighting = _materialManager.NativeLighting == null || bakedLightmap.texture != null || colors != null;
@@ -371,7 +378,7 @@ namespace Pal3.Game.Rendering.Renderer
                 });
 #endif
                 geometry.Add(map, positions, normals, mesh.VertexInfo.Uvs[mainTextureIndex],
-                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors, geometricNormals: appearance?.GeometricNormals == true);
+                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors, geometricNormals: flatNormals || appearance?.GeometricNormals == true);
                 if (!batchable)
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance);

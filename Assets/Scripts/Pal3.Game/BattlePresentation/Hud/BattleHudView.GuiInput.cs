@@ -45,6 +45,11 @@ namespace Pal3.BattleEditor
             if (_presenter.CapturedPointerId > 0 || _touchCandidatePointer > 0 ||
                 _touchWorldPointer > 0 || _outsidePointer > 0)
                 CancelInput();
+
+            // The overlay discarded its touch IDs. No later Up can retire
+            // them here. Pointer zero belongs to the independent GUI mouse.
+            if (_retiredPointers.Count > 0)
+                _retiredPointers.RemoveWhere(static id => id > 0);
         }
 
         private void PrepareGuiInput()
@@ -172,6 +177,7 @@ namespace Pal3.BattleEditor
         {
             if (_inputEnabled && !ForeignGuiPointer && CanReadBattleKey(input) && KeyboardIntent(input.keyCode) is { } keyIntent)
             {
+                keyIntent = _presenter.CaptureCategoryOrigin(keyIntent);
                 TakeNavigationInput();
                 Dispatch(keyIntent);
                 input.Use();
@@ -184,7 +190,11 @@ namespace Pal3.BattleEditor
                 {
                     BattleHudIntentKind phase = type == EventType.MouseDown ? BattleHudIntentKind.PointerDown :
                         type == EventType.MouseUp ? BattleHudIntentKind.PointerUp : BattleHudIntentKind.PointerMove;
-                    if (SendPointer(phase, 0, input.mousePosition, _simulateTouchWithMouse && _interaction.Touch))
+                    bool simulateTouch = _simulateTouchWithMouse && _interaction.Touch;
+                    bool handled = type == EventType.MouseMove && !captured
+                        ? SendMouseHover(input.mousePosition, simulateTouch)
+                        : SendPointer(phase, 0, input.mousePosition, simulateTouch);
+                    if (handled)
                     {
                         if (type == EventType.MouseDown)
                         {
@@ -207,6 +217,7 @@ namespace Pal3.BattleEditor
                 input.type == EventType.MouseDown && input.button == 1 && _viewport.SafeRect.Contains(input.mousePosition) &&
                 Dispatch(new BattleHudIntent(BattleHudIntentKind.Back)))
             {
+                TakePointerInput(input.mousePosition, isTouch: false);
                 TakeGuiKeyboardFocus();
                 input.Use();
             }

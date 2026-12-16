@@ -9,11 +9,7 @@ namespace Pal3.Game.UI.NativeMenus
     using UnityEngine.EventSystems;
     using UnityEngine.UI;
 
-    internal sealed class NativeMenuAutoScroll : MonoBehaviour,
-        IBeginDragHandler,
-        IDragHandler,
-        IEndDragHandler,
-        IScrollHandler
+    internal sealed class NativeMenuAutoScroll : MonoBehaviour, IScrollHandler
     {
         private const float MaxFrameDelta = 0.1f;
         private const float EndEpsilon = 0.5f;
@@ -21,13 +17,10 @@ namespace Pal3.Game.UI.NativeMenus
         private const float VelocityEpsilon = 1f;
 
         private ScrollRect _scroll;
-        private NativeMenuScrollInteractionRelay _scrollbarRelay;
         private float _speed;
         private float _manualPauseDuration;
         private float _pauseRemaining;
         private float _lastObservedScrollY;
-        private bool _isDragging;
-        private bool _isScrollbarInteracting;
         private bool _syncScrollYPending;
         private bool _hasReachedEnd;
 
@@ -37,7 +30,11 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal float PauseRemaining => _pauseRemaining;
 
-        internal bool IsDragging => _isDragging || _isScrollbarInteracting;
+        // Only accepted presses pause the credits. Removing a device can
+        // cancel capture without sending EndDrag or PointerUp to observers.
+        internal bool IsDragging => _scroll is NativeMenuScrollRect list && list != null &&
+            (list.Highlights.Presses.HasActivePress(list) ||
+                list.verticalScrollbar != null && list.Highlights.Presses.HasActivePress(list.verticalScrollbar));
 
         internal bool IsPausedByManualInput => IsDragging || _pauseRemaining > 0f;
 
@@ -47,14 +44,10 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal void Configure(ScrollRect scroll, float speed, float manualPauseSeconds = 1.5f)
         {
-            DetachScrollbarRelay();
-
             _scroll = scroll;
             _speed = Mathf.Max(0f, speed);
             _manualPauseDuration = Mathf.Max(0f, manualPauseSeconds);
             _pauseRemaining = 0f;
-            _isDragging = false;
-            _isScrollbarInteracting = false;
             _syncScrollYPending = false;
             _lastObservedScrollY = 0f;
             _hasReachedEnd = true;
@@ -77,8 +70,6 @@ namespace Pal3.Game.UI.NativeMenus
             _scroll.verticalNormalizedPosition = 1f;
             _lastObservedScrollY = _scroll.content != null ? _scroll.content.anchoredPosition.y : 0f;
             _hasReachedEnd = maxScroll <= EndEpsilon;
-
-            AttachScrollbarRelay();
         }
 
         internal void NotifyManualInteraction()
@@ -95,11 +86,6 @@ namespace Pal3.Game.UI.NativeMenus
             float maxScroll = GetMaxScroll();
             _lastObservedScrollY = currentY;
             _hasReachedEnd = maxScroll <= EndEpsilon || currentY >= maxScroll - EndEpsilon;
-        }
-
-        internal void SetScrollbarInteracting(bool interacting)
-        {
-            _isScrollbarInteracting = interacting;
         }
 
         internal void Advance(float unscaledDeltaTime)
@@ -126,7 +112,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             bool hasInertia = Mathf.Abs(_scroll.velocity.y) > VelocityEpsilon;
-            if (_isDragging || _isScrollbarInteracting || hasInertia)
+            if (IsDragging || hasInertia)
             {
                 _pauseRemaining = _manualPauseDuration;
                 _lastObservedScrollY = currentY;
@@ -182,24 +168,6 @@ namespace Pal3.Game.UI.NativeMenus
             _hasReachedEnd = nextY >= maxScroll - EndEpsilon;
         }
 
-        public void OnBeginDrag(PointerEventData eventData)
-        {
-            _isDragging = true;
-            NotifyManualInteraction();
-        }
-
-        public void OnDrag(PointerEventData eventData)
-        {
-            _isDragging = true;
-            NotifyManualInteraction();
-        }
-
-        public void OnEndDrag(PointerEventData eventData)
-        {
-            _isDragging = false;
-            NotifyManualInteraction();
-        }
-
         public void OnScroll(PointerEventData eventData)
         {
             NotifyManualInteraction();
@@ -214,18 +182,6 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             Advance(Mathf.Min(delta, MaxFrameDelta));
-        }
-
-        private void OnDisable()
-        {
-            _isDragging = false;
-            _isScrollbarInteracting = false;
-        }
-
-        private void OnDestroy()
-        {
-            DetachScrollbarRelay();
-            _scroll = null;
         }
 
         private float GetMaxScroll()
@@ -255,97 +211,6 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             _lastObservedScrollY = _scroll.content.anchoredPosition.y;
-        }
-
-        private void AttachScrollbarRelay()
-        {
-            if (_scroll == null || _scroll.verticalScrollbar == null)
-            {
-                return;
-            }
-
-            GameObject scrollbarObject = _scroll.verticalScrollbar.gameObject;
-            if (!scrollbarObject.TryGetComponent(out _scrollbarRelay))
-            {
-                _scrollbarRelay = scrollbarObject.AddComponent<NativeMenuScrollInteractionRelay>();
-            }
-
-            _scrollbarRelay.Owner = this;
-        }
-
-        private void DetachScrollbarRelay()
-        {
-            if (_scrollbarRelay == null)
-            {
-                return;
-            }
-
-            if (_scrollbarRelay.Owner == this)
-            {
-                _scrollbarRelay.Owner = null;
-            }
-
-            _scrollbarRelay = null;
-        }
-    }
-
-    internal sealed class NativeMenuScrollInteractionRelay : MonoBehaviour,
-        IPointerDownHandler,
-        IPointerUpHandler,
-        IBeginDragHandler,
-        IDragHandler,
-        IEndDragHandler,
-        IMoveHandler
-    {
-        internal NativeMenuAutoScroll Owner
-        {
-            get; set;
-        }
-
-        public void OnPointerDown(PointerEventData eventData)
-        {
-            Owner?.SetScrollbarInteracting(true);
-            Owner?.NotifyManualInteraction();
-        }
-
-        public void OnPointerUp(PointerEventData eventData)
-        {
-            Owner?.SetScrollbarInteracting(false);
-            Owner?.NotifyManualInteraction();
-        }
-
-        public void OnBeginDrag(PointerEventData eventData)
-        {
-            Owner?.SetScrollbarInteracting(true);
-            Owner?.NotifyManualInteraction();
-        }
-
-        public void OnDrag(PointerEventData eventData)
-        {
-            Owner?.SetScrollbarInteracting(true);
-            Owner?.NotifyManualInteraction();
-        }
-
-        public void OnEndDrag(PointerEventData eventData)
-        {
-            Owner?.SetScrollbarInteracting(false);
-            Owner?.NotifyManualInteraction();
-        }
-
-        public void OnMove(AxisEventData eventData)
-        {
-            Owner?.NotifyManualInteraction();
-        }
-
-        private void OnDisable()
-        {
-            Owner?.SetScrollbarInteracting(false);
-        }
-
-        private void OnDestroy()
-        {
-            Owner?.SetScrollbarInteracting(false);
-            Owner = null;
         }
     }
 }

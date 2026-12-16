@@ -464,7 +464,7 @@ namespace Pal3.Game.Tests
             Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), Is.False);
             // Keep every real SCN object/NPC in place. A later eligible authored
             // object makes native lastD exceed the range despite this near point.
-            Keyboard keyboard = Keyboard.current ?? InputSystem.AddDevice<Keyboard>();
+            Keyboard keyboard = Keyboard.current ?? CreateTestDevice<Keyboard>();
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
             yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());

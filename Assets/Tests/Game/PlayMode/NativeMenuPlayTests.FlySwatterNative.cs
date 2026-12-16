@@ -92,17 +92,6 @@ namespace Pal3.Game.Tests
             yield return null;
         }
 
-        private sealed class FlyNativeKeyboard : IDisposable
-        {
-            internal readonly Keyboard Device = InputSystem.AddDevice<Keyboard>();
-
-            public void Dispose()
-            {
-                if (Device.added)
-                    InputSystem.RemoveDevice(Device);
-            }
-        }
-
         private static int FlyNativeReward()
         {
             var source = new System.Random(1);
@@ -226,7 +215,7 @@ namespace Pal3.Game.Tests
             using var world = new EncampM06WorldScope();
             using var scope = new EncampNativeScope();
             using var devices = new AppraisalNativeDevices();
-            using var keys = new FlyNativeKeyboard();
+            var keys = CreateTestDevice<Keyboard>();
             MiniGameScreen screen = FlyNativeOpen();
             yield return FlyNativeReady(screen);
             // Actual sampled virtual gamepad + keyboard, not direct state movement.
@@ -242,7 +231,7 @@ namespace Pal3.Game.Tests
             Assert.That(scope.Events.Count(item => item == "sound:wa040"), Is.EqualTo(1));
             InputSystem.QueueStateEvent(devices.Pad, new GamepadState());
             yield return null;
-            Keyboard keyboard = keys.Device;
+            Keyboard keyboard = keys;
             Assert.That(Keyboard.current, Is.SameAs(keyboard));
             Assert.That(keyboard.native, Is.False);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftArrow));
@@ -458,7 +447,7 @@ namespace Pal3.Game.Tests
             using var scope = new EncampNativeScope();
             using var capture = new FlyFullCaptureObserver();
             using var devices = new AppraisalNativeDevices();
-            using var keys = new FlyNativeKeyboard();
+            var keys = CreateTestDevice<Keyboard>();
             var host = Get<MiniGameHost>();
             host.Runtime.Context.Options.UseFixedSeed = true;
             host.Runtime.Context.Options.Seed = 1;
@@ -537,7 +526,7 @@ namespace Pal3.Game.Tests
                     selected = true;
                 }
                 else if (((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f)
-                    yield return Fly681AdvanceDialogue(keys.Device);
+                    yield return Fly681AdvanceDialogue(keys);
                 else
                     yield return null;
             }
@@ -584,7 +573,7 @@ namespace Pal3.Game.Tests
             {
                 Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline));
                 if (((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f)
-                    yield return Fly681AdvanceDialogue(keys.Device);
+                    yield return Fly681AdvanceDialogue(keys);
                 else
                     yield return null;
             }

@@ -1025,7 +1025,8 @@ namespace Pal3.BattleEditor.Tests
         }
 
         private static (BattleSession Session, CountingItemCatalog Catalog, ToggleModalEffects Effects) RichItemSession(
-            string variant, int recoveryItemCount, int stackCount = 99, bool bothAlliesReady = false)
+            string variant, int recoveryItemCount, int stackCount = 99, bool bothAlliesReady = false,
+            BattleAbilityData[] additionalItems = null)
         {
             var scenario = new BattleScenario
             {
@@ -1096,8 +1097,15 @@ namespace Pal3.BattleEditor.Tests
                 IsItem = true,
                 ItemType = 1,
                 BattleUsable = false,
-                Range = BattleTargetRange.OwnSingle
+                Range = BattleTargetRange.OwnSingle,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 50) }
             }));
+
+            foreach (BattleAbilityData item in additionalItems ?? Array.Empty<BattleAbilityData>())
+            {
+                scenario.Items.Add(new BattleItem { Id = item.Id, Count = 1 });
+                items.Add(new BattleAbilityDefinition(item));
+            }
 
             // Attack item (category 1) for category switch and enemy target loss checks.
             scenario.Items.Add(new BattleItem { Id = 6901, Count = 3 });
@@ -1175,6 +1183,48 @@ namespace Pal3.BattleEditor.Tests
             session.SetAutomatic(BattleSide.Enemy, false);
             session.Step();
             return (session, catalog, effects);
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ItemTabsUseRecoveryAndStatusEffectsWithinTheSameInventoryType(string variant)
+        {
+            static BattleAbilityData Item(int id, int type, BattleState state, bool remove, bool heals = false)
+            {
+                return new BattleAbilityData
+                {
+                    Id = id,
+                    Name = id.ToString(),
+                    IsItem = true,
+                    ItemType = type,
+                    Range = type == 2 ? BattleTargetRange.OpponentSingle : BattleTargetRange.OwnSingle,
+                    States = new[] { new BattleStatusEffect(state, remove) },
+                    Attributes = heals
+                        ? new[] { new BattleAttributeEffect(0, BattleValueMode.RecoverToMax, 0) }
+                        : Array.Empty<BattleAttributeEffect>()
+                };
+            }
+
+            var (session, _, _) = RichItemSession(variant, recoveryItemCount: 0, additionalItems: new[]
+            {
+                Item(6201, 1, BattleState.Dying, remove: true, heals: true),
+                Item(6211, 1, BattleState.Death, remove: true),
+                Item(6231, 1, BattleState.SpeedIncrease, remove: false),
+                Item(6214, 1, BattleState.Paralysis, remove: true),
+                Item(6103, 2, BattleState.PoisonEarth, remove: false),
+                Item(6402, 3, BattleState.EvilResist, remove: false),
+                Item(6803, 1, BattleState.PoisonResist, remove: false, heals: true)
+            });
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Items);
+            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6801, 6802, 6201, 6211, 6803 }));
+            presenter.SetCategory(1);
+            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6103, 6901 }));
+            presenter.SetCategory(2);
+            Assert.That(presenter.FocusItems().Single(row => row.Id == "category:2").Label, Is.EqualTo("状态"));
+            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6231, 6214, 6803 }));
+            Assert.That(presenter.ChooseAbility(6231), Is.True);
         }
 
         [TestCase("PAL3")]

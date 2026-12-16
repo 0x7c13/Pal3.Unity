@@ -581,7 +581,7 @@ namespace Pal3.Game.Tests
         private sealed class GhostAiFrameContinueMouse : IDisposable
         {
             private readonly Mouse _previous = Mouse.current;
-            private readonly Mouse _owned = InputSystem.AddDevice<Mouse>();
+            private readonly Mouse _owned = CreateTestDevice<Mouse>();
 
             internal IEnumerator ContinueDialogue()
             {
@@ -698,7 +698,7 @@ namespace Pal3.Game.Tests
         private sealed class GhostAiFrameOrbitKeyboard : IDisposable
         {
             private readonly Keyboard _previous = Keyboard.current;
-            internal readonly Keyboard Device = InputSystem.AddDevice<Keyboard>();
+            internal readonly Keyboard Device = CreateTestDevice<Keyboard>();
 
             internal void Hold(Key key) => InputSystem.QueueStateEvent(Device, new KeyboardState(key));
 

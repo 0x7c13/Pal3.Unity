@@ -5,8 +5,6 @@
 
 namespace Pal3.Game.MiniGames
 {
-    using Engine.Services;
-    using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.Controls;
@@ -19,9 +17,6 @@ namespace Pal3.Game.MiniGames
         internal bool DeviceSample, PointerFromTouch;
         internal bool Primary, Cancel, Alternate, Previous, Next, Buy, Rotate, Delete, Toggle;
         internal bool LeftHeld, RightHeld, Secondary, SecondaryHeld, AnyPressed, PointerPressed;
-
-        internal static bool IsRuntimeDebugging =>
-            ServiceLocator.GetExisting<GameStateManager>()?.IsDebugging == true;
 
         private static bool AnyButtonPressed(InputDevice device)
         {
@@ -41,11 +36,6 @@ namespace Pal3.Game.MiniGames
 
         internal static MiniGameInput Devices()
         {
-            if (IsRuntimeDebugging)
-            {
-                return default;
-            }
-
             Keyboard keyboard = Keyboard.current;
             Gamepad pad = Gamepad.current;
             bool secondary = Mouse.current?.rightButton.wasPressedThisFrame == true;

@@ -24,12 +24,43 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CreditsResumeAfterDeviceRemoval()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return Wait(() => menu.IsOpen && View().Title == "标题", "title menu ready");
+            Call(menu, "ShowNativeCredits");
+            yield return null;
+            var scroll = View().Scrolls.Single(candidate => candidate.name == "Credits");
+            var autoScroll = scroll.GetComponent<NativeMenuAutoScroll>();
+            foreach (bool thumb in new[] { false, true })
+            {
+                var touch = CreateTestDevice<Touchscreen>();
+                Vector2 start = ScreenCenter(thumb ? scroll.verticalScrollbar.handleRect : scroll.viewport);
+                SendContact(touch, 1, start, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                if (!thumb)
+                {
+                    SendContact(touch, 1, start + Vector2.up * 40, UnityEngine.InputSystem.TouchPhase.Moved);
+                    yield return null;
+                }
+                Assert.That(autoScroll.IsDragging, Is.True);
+                InputSystem.RemoveDevice(touch);
+                yield return null;
+                Assert.That(autoScroll.IsDragging, Is.False);
+                float before = scroll.content.anchoredPosition.y;
+                autoScroll.Advance(3f);
+                Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(before));
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator CreditsAutoScrollsWithUnscaledTimeSupportsManualControlClampsAtEndAndCleansUp()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
-            int[] existingDevices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             float previousTimeScale = Time.timeScale;
             Action restoreSize = SetRenderSize(new Vector2Int(800, 600));
             Keyboard keyboard = Keyboard.current;
@@ -40,12 +71,12 @@ namespace Pal3.Game.Tests
                 yield return WaitForRenderSize(new Vector2Int(800, 600));
                 if (keyboard == null || keyboard.native)
                 {
-                    keyboard = InputSystem.AddDevice<Keyboard>();
+                    keyboard = CreateTestDevice<Keyboard>();
                 }
 
                 if (pad == null || pad.native)
                 {
-                    pad = InputSystem.AddDevice<Gamepad>();
+                    pad = CreateTestDevice<Gamepad>();
                 }
 
                 Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
@@ -55,6 +86,7 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Title, Is.EqualTo("制作群"));
 
                 ScrollRect scroll = View().Scrolls.Single(candidate => candidate.name == "Credits");
+                var scrollbar = scroll.verticalScrollbar;
                 NativeMenuAutoScroll autoScroll = scroll.GetComponent<NativeMenuAutoScroll>();
                 Assert.That(autoScroll, Is.Not.Null);
                 Assert.That(autoScroll.Speed, Is.EqualTo(MainMenu.NativeCreditsScrollSpeed).Within(0.01f));
@@ -123,6 +155,7 @@ namespace Pal3.Game.Tests
                     button = PointerEventData.InputButton.Left,
                     position = dragStart,
                 };
+                ExecuteEvents.Execute(scroll.gameObject, dragEvent, ExecuteEvents.initializePotentialDrag);
                 ExecuteEvents.Execute(scroll.gameObject, dragEvent, ExecuteEvents.beginDragHandler);
                 dragEvent.position = dragStart + new Vector2(0f, 80f);
                 dragEvent.delta = new Vector2(0f, 80f);
@@ -213,9 +246,8 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Title, Is.EqualTo("标题"));
                 Assert.That(autoScroll == null, Is.True);
                 Assert.That(scroll == null, Is.True);
+                Assert.That(scrollbar == null, Is.True);
                 Assert.That(Object.FindObjectsByType<NativeMenuAutoScroll>(
-                    FindObjectsInactive.Include), Is.Empty);
-                Assert.That(Object.FindObjectsByType<NativeMenuScrollInteractionRelay>(
                     FindObjectsInactive.Include), Is.Empty);
 
                 yield return Activate(ButtonFor("制作群"), "pad");
@@ -246,8 +278,6 @@ namespace Pal3.Game.Tests
                 Assert.That(reopenedAutoScroll == null, Is.True);
                 Assert.That(Object.FindObjectsByType<NativeMenuAutoScroll>(
                     FindObjectsInactive.Include), Is.Empty);
-                Assert.That(Object.FindObjectsByType<NativeMenuScrollInteractionRelay>(
-                    FindObjectsInactive.Include), Is.Empty);
             }
             finally
             {
@@ -264,13 +294,6 @@ namespace Pal3.Game.Tests
 
                 menu.HideMenu();
                 restoreSize();
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                {
-                    if (!device.native && !existingDevices.Contains(device.deviceId))
-                    {
-                        InputSystem.RemoveDevice(device);
-                    }
-                }
             }
         }
     }

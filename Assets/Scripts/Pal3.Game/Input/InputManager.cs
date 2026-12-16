@@ -16,7 +16,10 @@ namespace Pal3.Game.Input
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.Controls;
     using UnityEngine.InputSystem.UI;
+    using InputState = UnityEngine.InputSystem.LowLevel.InputState;
+    using TouchPhase = UnityEngine.InputSystem.TouchPhase;
 
     public sealed class InputManager : IDisposable
     {
@@ -52,6 +55,10 @@ namespace Pal3.Game.Input
         private readonly PlayerInputActions _playerInputActions;
         private readonly InputActionMap _climbCameraActionMap;
         private readonly CameraOrbitInputActions _climbCameraOrbitActions;
+        internal readonly PointerTimeline Pointers = new();
+        private readonly HashSet<(int Device, int Touch)> _draggedTouches = new();
+        private readonly Dictionary<int, (uint Update, Vector2 Position)> _mousePositions = new();
+        private InputSettings _unmergedSettings;
         private InputDevice _lastActiveInputDevice;
         private GameState _activeActionMapState = GameState.UI;
         private bool _isPlayerInputDisabled;
@@ -79,7 +86,7 @@ namespace Pal3.Game.Input
 
             // Disable unsupported devices
             DisableUnsupportedDevices();
-            
+
             InputSystem.onActionChange += OnInputActionChange;
             InputSystem.onDeviceChange += OnDeviceChange;
         }
@@ -94,6 +101,7 @@ namespace Pal3.Game.Input
             _isPlayerInputDisabled = true;
             InputSystem.onActionChange -= OnInputActionChange;
             InputSystem.onDeviceChange -= OnDeviceChange;
+            RefreshPointerSampling();
             RestoreUiRightStick();
             if (_climbCameraActionMap.enabled)
                 _climbCameraActionMap.Disable();
@@ -210,10 +218,91 @@ namespace Pal3.Game.Input
             return _lastActiveInputDevice;
         }
 
+        internal bool HasDraggedTouch((int Device, int Touch) contact) => _draggedTouches.Contains(contact);
+
+        private void RecordTouch(TouchControl touch, TouchPhase phase)
+        {
+            var key = (touch.device.deviceId, touch.touchId.ReadValue());
+            Vector2 start = touch.startPosition.ReadValue();
+            Vector2 position = touch.position.ReadValue();
+            if (phase == TouchPhase.Began)
+                _draggedTouches.Remove(key);
+
+            // uGUI may see only the last position, even after a trip outside
+            // the button and back. Retain the excursion until this contact ends.
+            float threshold = EventSystem.current != null ? EventSystem.current.pixelDragThreshold : 10;
+            if (position != start && (position - start).sqrMagnitude >= threshold * threshold)
+                _draggedTouches.Add(key);
+
+            var edge = phase switch
+            {
+                TouchPhase.Began => PointerPhase.Began,
+                TouchPhase.Moved => PointerPhase.Moved,
+                TouchPhase.Ended => PointerPhase.Ended,
+                _ => PointerPhase.Canceled
+            };
+            Pointers.Record(Time.frameCount, key, edge, position, _draggedTouches.Contains(key));
+            if (phase is TouchPhase.Ended or TouchPhase.Canceled)
+                _draggedTouches.Remove(key);
+        }
+
+        // A binding replay reports the same position. A real excursion can
+        // return to the previous frame's position within one input update.
+        private bool MouseMoved(Mouse mouse)
+        {
+            if (!mouse.wasUpdatedThisFrame)
+                return false;
+            var position = mouse.position.ReadValue();
+            uint update = InputState.updateCount;
+            var previous = _mousePositions.TryGetValue(mouse.deviceId, out var last) && last.Update == update
+                ? last.Position : mouse.position.ReadValueFromPreviousFrame();
+            _mousePositions[mouse.deviceId] = (update, position);
+            return position != previous;
+        }
+
         private void OnInputActionChange(object action, InputActionChange change)
         {
             if (_isDisposed || change != InputActionChange.ActionPerformed || action is not InputAction { activeControl: { } control })
                 return;
+
+            // Record edges before uGUI groups them by pointer. A retired finger
+            // releasing after a mouse move must not switch the input device back.
+            if (control.parent is TouchControl touch && touch.device is Touchscreen screen)
+            {
+                TouchPhase phase = touch.phase.ReadValue();
+                if (touch != screen.primaryTouch &&
+                    (control == touch.press && phase is TouchPhase.Began or TouchPhase.Ended or TouchPhase.Canceled ||
+                        control == touch.position && phase == TouchPhase.Moved))
+                    RecordTouch(touch, phase);
+
+                if (phase is TouchPhase.Ended or TouchPhase.Canceled or TouchPhase.None)
+                    return;
+            }
+            else if (control.device is Pointer penOrMouse && penOrMouse is not Touchscreen)
+            {
+                bool primary = control == penOrMouse.press || penOrMouse is Mouse m && control == m.leftButton ||
+                    penOrMouse is Pen pen && control == pen.tip;
+                if (primary || control == penOrMouse.position && penOrMouse.press.isPressed)
+                {
+                    PointerPhase phase = !primary ? PointerPhase.Moved :
+                        penOrMouse.press.isPressed ? PointerPhase.Began : PointerPhase.Ended;
+                    // A newly enabled action can report a button held since
+                    // an earlier frame. Only a real edge starts a new contact.
+                    if (phase != PointerPhase.Began || control is ButtonControl { wasPressedThisFrame: true })
+                        Pointers.Record(Time.frameCount, (penOrMouse.deviceId, 0), phase, penOrMouse.position.ReadValue());
+                    if (phase == PointerPhase.Ended)
+                        return;
+                }
+            }
+
+            if (control.device is Mouse pointer && control == pointer.position && !MouseMoved(pointer))
+                return;
+
+            // A real mouse move can retire a held touch even without a button.
+            // Record it only after filtering binding replays and stationary updates.
+            if (control.device is Mouse hover && control == hover.position && !hover.leftButton.isPressed &&
+                _activeActionMapState == GameState.UI)
+                Pointers.Record(Time.frameCount, (hover.deviceId, 0), PointerPhase.Hover, hover.position.ReadValue());
 
             // The battle HUD records accepted inputs itself. Hover reveals the pointer without taking rumble away.
             if (_activeActionMapState == GameState.Combat)
@@ -249,13 +338,55 @@ namespace Pal3.Game.Input
             Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(device));
         }
 
+        internal static bool InterruptsPress(InputDeviceChange change) =>
+            change is InputDeviceChange.Disconnected or InputDeviceChange.Removed or
+                InputDeviceChange.Disabled or InputDeviceChange.SoftReset or InputDeviceChange.HardReset;
+
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
-            if (device is Gamepad && device == _lastActiveInputDevice &&
-                change is InputDeviceChange.Disconnected or InputDeviceChange.Removed or
-                    InputDeviceChange.Disabled or InputDeviceChange.SoftReset or InputDeviceChange.HardReset)
+            // The timeline covers resets before uGUI dispatch. An existing
+            // capture is also released immediately by its device listener.
+            if (device is Pointer pointer && InterruptsPress(change))
+            {
+                bool reset = change is InputDeviceChange.SoftReset or InputDeviceChange.HardReset;
+                Pointers.Interrupt(Time.frameCount, device.deviceId,
+                    resetWhilePressed: reset && device is not Touchscreen && pointer.press.isPressed);
+                if (device is Mouse)
+                    _mousePositions.Remove(device.deviceId);
+                if (device is Touchscreen)
+                    _draggedTouches.RemoveWhere(key => key.Device == device.deviceId);
+            }
+            if (device is Touchscreen && change is InputDeviceChange.Added or InputDeviceChange.Removed or
+                InputDeviceChange.Enabled or InputDeviceChange.Disabled)
+                RefreshPointerSampling();
+
+            if (device == _lastActiveInputDevice &&
+                (device is Gamepad && InterruptsPress(change) ||
+                    device is Pointer && change is InputDeviceChange.Removed or InputDeviceChange.Disconnected or InputDeviceChange.Disabled))
             {
                 RecordActiveDevice(null);
+            }
+        }
+
+        // FastMouse can merge Down with movement. Touchscreen can merge
+        // a swipe out and back into a stationary touch before either uGUI or
+        // EnhancedTouch observes it. Restore the original setting when idle.
+        private void RefreshPointerSampling()
+        {
+            bool needsPath = _activeActionMapState is GameState.Gameplay or GameState.Combat or GameState.Cutscene;
+            if (!_isDisposed && (_activeActionMapState == GameState.UI ||
+                needsPath && InputSystem.devices.Any(device => device is Touchscreen && device.enabled)))
+            {
+                if (!InputSystem.settings.disableRedundantEventsMerging)
+                {
+                    _unmergedSettings = InputSystem.settings;
+                    _unmergedSettings.disableRedundantEventsMerging = true;
+                }
+            }
+            else if (_unmergedSettings != null)
+            {
+                _unmergedSettings.disableRedundantEventsMerging = false;
+                _unmergedSettings = null;
             }
         }
 
@@ -269,16 +400,17 @@ namespace Pal3.Game.Input
             _playerInputActions.Disable();
 
             _activeActionMapState = state;
+            RefreshPointerSampling();
             _isPlayerInputDisabled = false;
 
             InputActionMap inputActionMap = state switch
             {
-                GameState.UI           => _playerInputActions.UI.Get(),
-                GameState.Gameplay     => _playerInputActions.Gameplay.Get(),
-                GameState.Cutscene     => _playerInputActions.Cutscene.Get(),
+                GameState.UI => _playerInputActions.UI.Get(),
+                GameState.Gameplay => _playerInputActions.Gameplay.Get(),
+                GameState.Cutscene => _playerInputActions.Cutscene.Get(),
                 GameState.VideoPlaying => _playerInputActions.VideoPlaying.Get(),
-                GameState.Combat       => _playerInputActions.Combat.Get(),
-                GameState.Debug        => _playerInputActions.Debug.Get(),
+                GameState.Combat => _playerInputActions.Combat.Get(),
+                GameState.Debug => _playerInputActions.Debug.Get(),
                 _ => null
             };
 
@@ -290,7 +422,7 @@ namespace Pal3.Game.Input
         {
             // Disable all devices that are not supported
             // Especially for controllers that are used for flight simulation and racing games
-            foreach (InputDevice device in 
+            foreach (InputDevice device in
                      InputSystem.devices.Where(device => device.name.StartsWith("Thrustmaster") ||
                                                          device.name.StartsWith("Thustmaster") ||
                                                          device.name.StartsWith("Winwing")))

@@ -12,7 +12,9 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
+    using Engine.Services;
     using GamePlay;
+    using Input;
     using NUnit.Framework;
     using Scene;
     using Scene.SceneObjects;
@@ -26,16 +28,192 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        // PlayMode runs one case at a time. Static input helpers, including boot,
+        // share its scope even before the game has registered an InputManager.
+        private static FieldInputScope _activeFieldInput;
+
+        [SetUp]
+        public void BeginFieldInput()
+        {
+            FieldInputScope.Begin();
+        }
+
+        // Unity can abandon nested iterators without running their finally blocks.
+        [TearDown]
+        public void DisposeActiveFieldInput()
+        {
+            DisposeFieldInputUntil(null);
+        }
+
+        private static void DisposeFieldInputUntil(FieldInputScope parent)
+        {
+            while (_activeFieldInput != parent)
+                _activeFieldInput.Dispose();
+        }
+
+        private static T CreateTestDevice<T>() where T : InputDevice =>
+            _activeFieldInput.AddDevice<T>(makeActive: false);
+
+        private sealed class FieldInputScope : System.IDisposable
+        {
+            private readonly FieldInputScope _parent = _activeFieldInput;
+            private readonly InputDevice _previousDevice = ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice();
+            private readonly Gamepad _previousGamepad = Gamepad.current;
+            private readonly Touchscreen _previousTouchscreen = Touchscreen.current;
+            private readonly Keyboard _previousKeyboard = Keyboard.current;
+            private readonly Mouse _previousMouse = Mouse.current;
+            private readonly Pointer _previousPointer = Pointer.current;
+            private readonly bool _previousCursorVisible = Cursor.visible;
+            private readonly List<InputDevice> _temporaryDevices = new();
+
+            private FieldInputScope()
+            {
+            }
+
+            internal static FieldInputScope Begin() => _activeFieldInput = new FieldInputScope();
+
+            internal T Own<T>(T device) where T : InputDevice
+            {
+                _temporaryDevices.Add(device);
+                return device;
+            }
+
+            internal T AddDevice<T>(bool makeActive = true) where T : InputDevice
+            {
+                var device = Own(InputSystem.AddDevice<T>());
+                if (makeActive)
+                    Get<InputManager>().RecordActiveDevice(device);
+                return device;
+            }
+
+            public void Dispose()
+            {
+                if (_activeFieldInput != this)
+                    return;
+
+                _activeFieldInput = _parent;
+                foreach (var device in _temporaryDevices)
+                {
+                    if (device.added)
+                        InputSystem.RemoveDevice(device);
+                }
+
+                ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(_previousDevice is { added: true } ? _previousDevice : null);
+                // Removal can select a different device of the same type. Restore
+                // the pointer last since Touchscreen.MakeCurrent also changes it.
+                if (_previousKeyboard is { added: true } && Keyboard.current != _previousKeyboard)
+                    _previousKeyboard.MakeCurrent();
+                if (_previousGamepad is { added: true } && Gamepad.current != _previousGamepad)
+                    _previousGamepad.MakeCurrent();
+                if (_previousTouchscreen is { added: true } && Touchscreen.current != _previousTouchscreen)
+                    _previousTouchscreen.MakeCurrent();
+                if (_previousMouse is { added: true } && Mouse.current != _previousMouse)
+                    _previousMouse.MakeCurrent();
+                if (_previousPointer is { added: true } && Pointer.current != _previousPointer)
+                    _previousPointer.MakeCurrent();
+                Cursor.visible = _previousCursorVisible;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldInputRestoresMousePointerAndCursor()
+        {
+            yield return BootAndEnter();
+            var input = Get<InputManager>();
+            var mouse = CreateTestDevice<Mouse>();
+            var keyboard = NaturalOpeningKeyboard();
+            input.RecordActiveDevice(keyboard);
+            Cursor.visible = true;
+            var before = InputSystem.devices.ToArray();
+            var parent = _activeFieldInput;
+            using (FieldInputScope.Begin())
+            {
+                var pointer = CreateTestDevice<Mouse>();
+                var pad = CreateTestDevice<Gamepad>();
+                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(keyboard));
+                input.RecordActiveDevice(pointer);
+                input.RecordActiveDevice(pad);
+                Assert.That(Cursor.visible, Is.False);
+            }
+            Assert.That(Pointer.current, Is.SameAs(mouse));
+            Assert.That(Cursor.visible, Is.True);
+
+            // Simulate an aborted iterator with two unclosed device scopes.
+            FieldInputScope.Begin();
+            CreateTestDevice<Keyboard>();
+            FieldInputScope.Begin();
+            var touch = CreateTestDevice<Touchscreen>();
+            input.RecordActiveDevice(touch);
+            Assert.That(Pointer.current, Is.SameAs(touch));
+            DisposeFieldInputUntil(parent);
+            Assert.That(InputSystem.devices.ToArray(), Is.EquivalentTo(before));
+            Assert.That(_activeFieldInput, Is.SameAs(parent));
+            Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(keyboard));
+            Assert.That(Mouse.current, Is.SameAs(mouse));
+            Assert.That(Pointer.current, Is.SameAs(mouse));
+            Assert.That(Cursor.visible, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelingPortraitHoldReleasesItsPressedVisual()
+        {
+            yield return BootAndEnter();
+            _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            var portrait = ((UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view")).MenuButton;
+            portrait.OnPointerDown(new PointerEventData(EventSystem.current) { pointerId = 41 });
+            Assert.That(Call(portrait, "IsPressed"), Is.True);
+            portrait.CancelHold();
+            Assert.That(Call(portrait, "IsPressed"), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RemovingTouchscreenReleasesFieldPointersWithoutActivatingThem()
+        {
+            yield return BootAndEnter();
+            var screen = _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            var joystick = view.Joystick;
+            var interaction = view.InteractionArea;
+            Assert.That(view.TouchVisible, Is.True);
+            void Press(Touchscreen device, int id, float x) =>
+                InputSystem.QueueStateEvent(device, new UnityEngine.InputSystem.LowLevel.TouchState
+                {
+                    touchId = id,
+                    phase = UnityEngine.InputSystem.TouchPhase.Began,
+                    position = new Vector2(Screen.width * x, Screen.height * .4f),
+                });
+            Press(screen, 41, .25f);
+            Press(screen, 42, .75f);
+            yield return null;
+            Assert.That(joystick.HasCapture, Is.True);
+            Assert.That(interaction.HasCapture, Is.True);
+            InputSystem.RemoveDevice(screen);
+            yield return null;
+            Assert.That(Get<InputManager>().GetLastActiveInputDevice(), Is.Not.SameAs(screen));
+            Assert.That(joystick.HasCapture, Is.False);
+            Assert.That(interaction.HasCapture, Is.False);
+            var replacement = _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            Press(replacement, 43, .25f);
+            Press(replacement, 44, .75f);
+            yield return null;
+            Assert.That(joystick.HasCapture, Is.True);
+            Assert.That(interaction.HasCapture, Is.True);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldJoystickFullDeflectionReachesThePaintedRing()
         {
             if (!Application.isBatchMode)
                 yield return GameplayFeedbackFocusGameView();
             yield return BootAndEnter();
-            var touchscreen = InputSystem.AddDevice<Touchscreen>();
-            try
+            var manager = Get<InputManager>();
+            var previousDevice = manager.GetLastActiveInputDevice();
+            using (var input = FieldInputScope.Begin())
             {
-                Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(touchscreen));
+                input.AddDevice<Touchscreen>();
                 yield return null;
                 var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
                 var joystick = view.Joystick;
@@ -82,10 +260,8 @@ namespace Pal3.Game.Tests
                 Assert.That(trail.sizeDelta.y, Is.Zero);
                 Assert.That(surface.gameObject.activeSelf, Is.False);
             }
-            finally
-            {
-                InputSystem.RemoveDevice(touchscreen);
-            }
+            yield return NaturalOpeningInputUpdate();
+            Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(previousDevice));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
@@ -636,6 +812,18 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeJumpAcrossTheGapLeavesThePickupToTheSide()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "3");
+            FaceFieldObject(scene, 15, 137, 73);
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "lava ledge");
+            Assert.That(scene.GetSceneObject(15).IsActivated, Is.True);
+            yield return JumpAcrossLavaGap(scene, () => NaturalOpeningKey(Key.Space));
+            Assert.That(scene.GetSceneObject(15).IsActivated, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator LavaLedgeHiddenAntiqueDoesNotInterceptJump()
         {
             yield return BootAndEnter();
@@ -674,7 +862,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
-            var touch = InputSystem.AddDevice<Touchscreen>();
+            var touch = CreateTestDevice<Touchscreen>();
             float oldDelta = Time.captureDeltaTime;
             try
             {
@@ -957,6 +1145,96 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(
                     SceneDamageTrapController.RemainingHp(before, progress.GetMaximumAttributes(0)[0], 10)));
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgePickupRequiresFacingInsideTheForwardHalfPlane()
+        {
+            foreach (int tile in new[] { 137, 143 })
+            {
+                foreach (int degrees in new[] { 89, 90, 91 })
+                {
+                    yield return BootAndEnter();
+                    using var input = FieldInputScope.Begin();
+                    var scene = SceneStorageLoad("m20", "3");
+                    FaceFieldObject(scene, 15, tile, 73);
+                    var player = scene.GetActorGameEntity(0);
+                    var target = scene.GetSceneObject(15);
+                    var toward = target.GetGameEntity().Transform.Position - player.Transform.Position;
+                    toward.y = 0f;
+                    float radians = degrees * Mathf.Deg2Rad;
+                    player.Transform.Forward = degrees == 90 ? Vector3.back :
+                        toward.normalized * Mathf.Cos(radians) + Vector3.back * Mathf.Sin(radians);
+                    yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "jump area");
+                    var inventory = Get<GameSystems.Inventory.InventoryManager>();
+                    int before = inventory.GetTotalMoney();
+                    Assert.That(target.IsActivated, Is.True);
+                    float actual = Vector3.Angle(toward, player.Transform.Forward);
+                    Assert.That(actual, Is.EqualTo(degrees).Within(.01f));
+                    yield return NaturalOpeningKey(Key.Space);
+                    bool jumped = player.GetComponent<ActorActionController>().GetCurrentAction() == "c04";
+                    Assert.That(jumped, Is.EqualTo(degrees >= 90));
+                    Assert.That(target.IsActivated, Is.EqualTo(degrees >= 90));
+                    Assert.That(inventory.GetTotalMoney() - before, Is.EqualTo(degrees < 90 ? 3650 : 0));
+                    yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land");
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeAllowsPickupThenJumpWithKeyboard()
+        {
+            yield return BootAndEnter();
+            yield return LavaLedgePickupThenJump(() => NaturalOpeningKey(Key.Space));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeAllowsPickupThenJumpWithGamepad()
+        {
+            yield return BootAndEnter();
+            _activeFieldInput.AddDevice<Gamepad>();
+            yield return LavaLedgePickupThenJump(NpcPointerGamepadConfirm);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaLedgeAllowsPickupThenJumpWithTouch()
+        {
+            yield return BootAndEnter();
+            _activeFieldInput.AddDevice<Touchscreen>();
+            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            yield return LavaLedgePickupThenJump(() => ActivatePointer((RectTransform)view.InteractionArea.transform, "touch"));
+        }
+
+        private static IEnumerator LavaLedgePickupThenJump(System.Func<IEnumerator> interact)
+        {
+            var scene = SceneStorageLoad("m20", "3");
+            FaceFieldObject(scene, 15, 137, 73);
+            yield return Wait(() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), "lava ledge");
+
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int before = inventory.GetTotalMoney();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(scene.GetSceneObject(15).IsActivated, Is.True);
+            yield return interact();
+            Assert.That(scene.GetSceneObject(15).IsActivated, Is.False, "First interaction should collect the money instead of jumping.");
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before + 3650));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(137, 73)));
+
+            yield return JumpAcrossLavaGap(scene, interact);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before + 3650));
+        }
+
+        private static IEnumerator JumpAcrossLavaGap(GameScene scene, System.Func<IEnumerator> interact)
+        {
+            // Aim over the gap at the lower bank. An in-place jump also plays c04.
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Forward = Vector3.back;
+            yield return interact();
+            Assert.That(player.GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo("c04"));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land");
+            Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(137, 67)));
         }
 
         private static void FaceFieldObject(GameScene scene, int id, int x, int y, int layer = 0)

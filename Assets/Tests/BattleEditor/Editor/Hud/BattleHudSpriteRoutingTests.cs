@@ -177,7 +177,7 @@ namespace Pal3.BattleEditor.Tests
                         if (!Visible(x, y) || !Visible(x - 1, y) || !Visible(x + 1, y) || !Visible(x, y - 1) || !Visible(x, y + 1))
                             continue;
                         Vector2 point = new Vector2((x + .5f) / pixelsPerPoint.x, (y + .5f) / pixelsPerPoint.y);
-                        Assert.That(canvas.Hud.SendPointer(BattleHudIntentKind.PointerMove, 84, point), Is.True,
+                        Assert.That(canvas.Hud.SendMouseHover(point, simulateTouch: canvas.Touch), Is.True,
                             $"GPU-visible {expected}, aspect={canvas.Area.size}, touch={canvas.Touch}, point={point}");
                         Assert.That(canvas.Hud.Presenter.FocusedId, Is.EqualTo(expected), $"GPU-visible point={point}");
                         checkedPixels++;
@@ -239,7 +239,7 @@ namespace Pal3.BattleEditor.Tests
                         var top = controls.LastOrDefault(candidate => sprites[candidate.Id].Contains(candidate.Rect, point));
                         if (top.Id == null)
                             continue;
-                        Assert.That(canvas.Hud.SendPointer(BattleHudIntentKind.PointerMove, 83, viewport.ToViewport(point)), Is.True, top.Id);
+                        Assert.That(canvas.Hud.SendMouseHover(viewport.ToViewport(point), simulateTouch: canvas.Touch), Is.True, top.Id);
                         Assert.That(canvas.Hud.Presenter.FocusedId, Is.EqualTo(top.Id), $"{canvas.Area.size}, touch={canvas.Touch}, pixel={point}");
                         exposed[top.Id] = viewport.ToViewport(point);
                         checkedPixels++;

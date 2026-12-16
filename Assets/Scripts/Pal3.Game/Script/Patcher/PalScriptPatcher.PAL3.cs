@@ -9,6 +9,7 @@ namespace Pal3.Game.Script.Patcher
 {
     using System;
     using System.Collections.Generic;
+    using Command.Extensions;
     using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
@@ -95,6 +96,20 @@ namespace Pal3.Game.Script.Patcher
             if (PatchedCommands.TryGetValue(cmdHashKey, out ICommand patchedCommand))
             {
                 fixedCommand = patchedCommand;
+                return true;
+            }
+
+            // M24 first stores the other sword as a plot item. Only the subsequent
+            // equipment grant (6602/6603) should announce the player's choice.
+            if (scriptType == PalScriptType.Scene &&
+                string.Equals(scriptFile, "m24.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is InventoryAddItemCommand { Count: 1 } grant &&
+                (scriptId, grant.ItemId) is (1005, 6324) or (1006, 6323))
+            {
+                fixedCommand = new InventoryGrantRewardCommand(grant.ItemId, grant.Count, -1, -1, Array.Empty<int>())
+                {
+                    SuppressPrimaryNotification = true
+                };
                 return true;
             }
 

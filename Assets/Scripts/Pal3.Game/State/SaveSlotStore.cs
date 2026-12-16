@@ -695,7 +695,7 @@ namespace Pal3.Game.State
                     return reader.Read() && reader.TokenType == JsonToken.Integer &&
                         long.TryParse(Convert.ToString(reader.Value, CultureInfo.InvariantCulture),
                             NumberStyles.Integer, CultureInfo.InvariantCulture, out long version) &&
-                        version > GameSaveSnapshot.CurrentVersion;
+                        version > GameSaveSnapshot.LatestSupportedVersion;
                 }
             }
             catch (JsonException)

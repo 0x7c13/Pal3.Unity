@@ -141,6 +141,10 @@ namespace Pal3.Game.Tests
             Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
             Assert.That(remaining, Is.EqualTo(35f).Within(0.001f));
 
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(2u));
+            Assert.That(actors.GetContactEncounterCount(0), Is.EqualTo(1u));
+            Assert.That(actors.GetContactEncounterCount(9), Is.EqualTo(6u));
+
             // Activating another field item ORs its flag and refreshes the single shared 60s timer.
             Assert.That(actors.TryUseFieldItem(PlayerProgressManager.LuringPowderItemId, null), Is.True);
 #if PAL3
@@ -156,6 +160,8 @@ namespace Pal3.Game.Tests
             Assert.That(effects, Is.EqualTo(expectedCombined));
             Assert.That(remaining, Is.EqualTo(PlayerProgressManager.FieldEffectsDuration));
 
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(6u));
+
             actors.UpdateFieldExperienceBoost(18f);
             var captured = actors.CaptureProgress();
             JObject savedJson = JObject.Parse(JsonConvert.SerializeObject(captured[0]));
@@ -164,6 +170,7 @@ namespace Pal3.Game.Tests
 
             // Expire completely, then verify RestoreProgress brings back both flags and remaining seconds.
             actors.UpdateFieldExperienceBoost(42f);
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(2u));
             Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.False);
             Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.None));
             Assert.That(remaining, Is.Zero);

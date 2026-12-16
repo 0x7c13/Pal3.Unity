@@ -132,7 +132,22 @@ namespace Pal3.Game.Tests
                 RenderPipelineManager.beginCameraRendering += ObserveCamera;
                 try
                 {
+                    // Let LateUpdate hide the proxy before submitting the camera pass
+                    // ourselves when batch mode has no Game view.
                     yield return null;
+                    if (Application.isBatchMode && !observed)
+                    {
+                        var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24);
+                        try
+                        {
+                            RenderPipeline.SubmitRenderRequest(Camera.main,
+                                new UnityEngine.Rendering.Universal.UniversalRenderPipeline.SingleCameraRequest { destination = target });
+                        }
+                        finally
+                        {
+                            RenderTexture.ReleaseTemporary(target);
+                        }
+                    }
                 }
                 finally
                 {
@@ -151,13 +166,17 @@ namespace Pal3.Game.Tests
                 Assert.That(view.MenuButton.interactable, Is.True);
                 Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerActorControlEnabled(), Is.False,
                     "The menu entry must not release the boat's normal movement lock.");
-                Assert.That(view.InteractionArea.gameObject.activeSelf, Is.False);
+                Assert.That(view.TouchVisible, Is.False);
+                Assert.That(view.InteractionArea.isActiveAndEnabled, Is.False);
                 // ClearScripts skips the scene-entry fade waiter; finish that real fade
                 // before testing a visible menu target rather than clicking its black cover.
                 yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
-                yield return new WaitForEndOfFrame();
+                if (Application.isBatchMode)
+                    yield return null;
+                else
+                    yield return new WaitForEndOfFrame();
                 string captures = System.Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                if (!string.IsNullOrEmpty(captures))
+                if (!Application.isBatchMode && !string.IsNullOrEmpty(captures))
                 {
                     System.IO.Directory.CreateDirectory(captures);
                     Texture2D screenshot = ScreenCapture.CaptureScreenshotAsTexture();
@@ -269,6 +288,7 @@ namespace Pal3.Game.Tests
                 sailing.Update(1f / 60);
                 Assert.That(chests.Select(chest => chest.ObjectInfo.Times), Is.EqualTo(chests.Select(chest => attempts[chest.ObjectInfo.Id])),
                     "An unrelated sailing step must not consume any distant chest.");
+                Assert.That(chests.All(chest => chest.IsActivated && !chest.RewardCollected), Is.True);
                 var selectedChest = chests.First();
                 Assert.That(selectedChest.ObjectInfo.TileMapTriggerRect.IsEmpty, Is.True, "These real chest records have no rectangular trigger.");
                 var inventory = Get<InventoryManager>();
@@ -288,7 +308,11 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(actor.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.False);
                 Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1));
-                Assert.That(selectedChest.ObjectInfo.Times, Is.Zero, "Only the actual collection consumes the chest once.");
+                Assert.That(selectedChest.RewardCollected, Is.True);
+                Assert.That(selectedChest.ObjectInfo.Times, Is.EqualTo(attempts[selectedChest.ObjectInfo.Id]),
+                    "Boat collection records the reward without spending native Times.");
+                selectedChest.CollectSmallChest();
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), "Repeated contact must not award the item twice.");
             }
             finally
             {

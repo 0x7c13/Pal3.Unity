@@ -212,6 +212,8 @@ namespace Pal3.Game.Tests
                 yield return InheritanceKey(Key.Enter);
                 yield return ReadyInheritanceChoice();
                 Assert.That(View().Selectables.OfType<Button>().Single(b => b.name == "SaveSlot_98").enabled, Is.False);
+                var load = (Button)Field(menu, "_inheritanceLoadButton");
+                Assert.That(load.enabled, Is.False, "Load must not accept a click handler before slot 98 is ready.");
                 using var sounds = new OperationFeedbackSoundProbe();
                 yield return InheritanceKey(Key.Enter);
                 Assert.That(sounds.Commands, Is.Empty);
@@ -222,6 +224,7 @@ namespace Pal3.Game.Tests
                 System.Threading.Monitor.Exit(sync);
             }
             yield return WaitForSaveRows();
+            Assert.That(ButtonFor("读取进度").isActiveAndEnabled, Is.True);
             Assert.That(EventSystem.current.currentSelectedGameObject?.name, Is.EqualTo("SaveSlot_98"));
             using (var sounds = new OperationFeedbackSoundProbe())
             {
@@ -347,6 +350,7 @@ namespace Pal3.Game.Tests
             SeedRemakeInheritance();
             Get<TitleAchievementManager>().Restore(new TitleAchievementProgress { GoldenStatue = 0x11 });
             yield return OpenInheritanceFilePage();
+            yield return WaitForSaveRows();
             yield return Activate(ButtonFor("读取进度"), "mouse");
             yield return ReadyInheritanceChoice();
             yield return InheritanceKey(Key.Escape);
@@ -360,6 +364,45 @@ namespace Pal3.Game.Tests
             Assert.That(Get<BattleManager>().Progress.IsMonsterRecorded(7412), Is.False);
             Assert.That(Get<TitleAchievementManager>().Capture().GoldenStatue, Is.EqualTo(0x11));
             Assert.That(Get<GameSettings>().Progress.HasFinished, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InheritancePromptDropsQueuedClicksWhenInputResumes()
+        {
+            yield return BootAndEnter();
+            using var scope = new InheritanceMenuScope(this);
+            using var input = FieldInputScope.Begin();
+            var mouse = input.AddDevice<Mouse>();
+            var touch = input.AddDevice<Touchscreen>(makeActive: false);
+            SeedRemakeInheritance();
+            var menu = Get<MainMenu>();
+            menu.ShowInitView();
+            yield return null;
+            ButtonFor("新的故事").onClick.Invoke();
+            yield return ReadyInheritanceChoice();
+            var yes = ButtonFor("继承通关进度");
+            Vector2 first = MenuButtonCenter(ButtonFor("不继承"));
+            Vector2 second = MenuButtonCenter(yes);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = second });
+            yield return null;
+
+            // Reopen the input gate after the UI update but before LateUpdate.
+            // Neither the queued click nor a held press can cross that boundary.
+            foreach (bool hold in new[] { false, true })
+            {
+                Call(menu, "PauseInheritanceInput", 0f, false);
+                SendContact(touch, 1, first, UnityEngine.InputSystem.TouchPhase.Began);
+                SendContact(touch, 1, first, UnityEngine.InputSystem.TouchPhase.Ended);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = second, buttons = 1 });
+                if (hold)
+                    yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = second });
+                yield return null;
+                yield return null;
+                Assert.That(yes != null && yes.isActiveAndEnabled, Is.True, $"Early press, held = {hold}");
+            }
+            yield return Activate(yes, "touch");
+            Assert.That(View().Title, Is.EqualTo("继承通关进度"));
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -483,6 +526,7 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             var slots = (SaveSlotStore)Field(saves, "_slots");
             yield return OpenInheritanceFilePage();
+            yield return WaitForSaveRows();
             yield return Activate(ButtonFor("读取进度"), "mouse");
             yield return ReadyInheritanceChoice();
             int oldLevel = Get<PlayerProgressManager>().GetLevel(0);
@@ -617,6 +661,7 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("新的故事"), "mouse");
                 yield return ReadyInheritanceChoice();
                 yield return InheritanceKey(Key.Enter);
+                yield return WaitForSaveRows();
                 yield return Activate(ButtonFor("读取进度"), "pad");
                 yield return ReadyInheritanceChoice();
                 yield return Activate(ButtonFor("继承并开始"), "mouse");
@@ -677,6 +722,7 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("新的故事"), "mouse");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承通关进度"), "pad");
+            yield return WaitForSaveRows();
             yield return Activate(ButtonFor("读取进度"), "pad");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承并开始"), "mouse");

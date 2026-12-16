@@ -19,6 +19,11 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         public event EventHandler<IGameEntity> OnPlayerActorEntered;
         public event EventHandler<IGameEntity> OnPlayerActorExited;
 
+        internal bool StopsTapMovement
+        {
+            get; set;
+        }
+
         private bool _hasCollided;
         private BoxCollider _collider;
 

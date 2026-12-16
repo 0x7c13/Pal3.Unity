@@ -134,6 +134,7 @@ namespace Pal3.BattleEditor
         private BattleEditorGamepadSnapshot _snapshot;
         private BattleHudDirection? _direction;
         private BattleEditorGamepadIntent? _navigationPulse;
+        private BattleEditorGamepadIntent? _beforePartialRelease;
         private long _sequence;
         private int? _stickSector;
         private bool _navigationArmed, _pointingArmed;
@@ -199,8 +200,14 @@ namespace Pal3.BattleEditor
             {
                 // Axis components may coalesce, but a release preserves the
                 // preceding step and ends held navigation without choosing Attack.
+                // Some D-pads release a diagonal one axis at a time. If both
+                // axes return to neutral before dispatch, keep the diagonal
+                // (including a quick tap) instead of turning to the last axis.
+                if (!sampledDirection.HasValue && _navigationPulse is { IsPartialDpadRelease: true })
+                    _navigationPulse = _beforePartialRelease;
                 if (wasNeutral || !sampledDirection.HasValue)
                     SealNavigation();
+                _beforePartialRelease = partialDpadRelease ? _navigationPulse : null;
                 BattleEditorGamepadIntentKind kind = _navigationArmed && sampledDirection.HasValue
                     ? BattleEditorGamepadIntentKind.Navigate : BattleEditorGamepadIntentKind.Point;
                 _navigationPulse = new BattleEditorGamepadIntent(kind, pointingDirection, false, sequence * 2, pointingDirection, partialDpadRelease);
@@ -220,6 +227,7 @@ namespace Pal3.BattleEditor
                 return;
             _pending.Add(_navigationPulse.Value);
             _navigationPulse = null;
+            _beforePartialRelease = null;
         }
 
         internal void CapturePendingPointing(Action<BattleEditorGamepadIntent> collect)
@@ -234,6 +242,7 @@ namespace Pal3.BattleEditor
         {
             _pending.Clear();
             _navigationPulse = null;
+            _beforePartialRelease = null;
             SuspensionVersion++;
             _pointingArmed = false;
             _stickSector = null;

@@ -17,9 +17,9 @@ namespace Pal3.Game.Dev
     using Engine.Utilities;
     using State;
     using TMPro;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
-    using UnityEngine.EventSystems;
     using UnityEngine.UI;
 
     public sealed partial class MainMenu
@@ -630,9 +630,9 @@ namespace Pal3.Game.Dev
                     () => LaunchNativeGalleryVideo(capturedKey, capturedIndex),
                     artPath);
 
-                AttachNativeGalleryPreviewHook(button.gameObject, () =>
+                MenuHighlight.Attach(button, _nativeView.Highlights, lit =>
                 {
-                    if (infoText != null)
+                    if (lit && infoText != null)
                     {
                         infoText.text = $"{capturedDescription}（{capturedKey}）";
                     }
@@ -1490,6 +1490,9 @@ namespace Pal3.Game.Dev
                 20,
                 NativeLight);
             detailTitle.fontStyle = FontStyles.Bold;
+            detailTitle.enableAutoSizing = true;
+            detailTitle.fontSizeMax = 20;
+            detailTitle.fontSizeMin = 14;
 
             TextMeshProUGUI detailMeta = _nativeView.Text(
                 "MusicDetailMeta",
@@ -1505,7 +1508,7 @@ namespace Pal3.Game.Dev
                 15,
                 NativeGalleryAccentText);
 
-            void UpdateDetail(int index, NativeGalleryMusicEntry entry, bool lockSelection = true)
+            void UpdateDetail(int index, NativeGalleryMusicEntry entry, bool lockSelection = true, bool inspectingBlocked = false)
             {
                 if (detailTitle == null || detailMeta == null || statusText == null)
                 {
@@ -1524,7 +1527,7 @@ namespace Pal3.Game.Dev
                     $"编号：{entry.Id}\n" +
                     $"资源：music.cpk\\music\\{entry.Id}.mp3\n" +
                     $"类型：{(entry.IsCombatTrack ? "战斗配乐" : "场景 / 剧情配乐")}" +
-                    (blocked ? "\n\n提示：当前设置关闭了回合制战斗，AudioManager 会过滤战斗配乐。" : string.Empty);
+                    (blocked ? "\n\n提示：当前关闭了回合制战斗，请在「逆天改命」的全局设置中开启战斗后再试听。" : string.Empty);
 
                 if (!string.IsNullOrEmpty(_nativeGalleryPlayingTrack))
                 {
@@ -1541,7 +1544,7 @@ namespace Pal3.Game.Dev
 
                 if (playButton != null)
                 {
-                    bool canPlay = !IsNativeGalleryCombatTrackBlocked(selectedTrack);
+                    bool canPlay = !inspectingBlocked && !IsNativeGalleryCombatTrackBlocked(selectedTrack);
                     if (playButton.interactable != canPlay)
                     {
                         playButton.interactable = canPlay;
@@ -1592,10 +1595,17 @@ namespace Pal3.Game.Dev
                     rowImage.color = NativeGalleryActiveTabTint;
                 }
 
+                MenuHighlight.Attach(row, _nativeView.Highlights, deferTouchSelection: true);
+                row.GetComponent<NativeMenuControl>().CommittedSelection = () => preferred;
                 AttachNativeRowHook(row.gameObject,
                     () => UpdateDetail(capturedIndex, entry, lockSelection: false),
-                    onSelect: () => UpdateDetail(capturedIndex, entry),
-                    onHoverExit: () => UpdateDetail(_nativeGallerySelectedMusic, selectedTrack, lockSelection: false));
+                    onSelect: () =>
+                    {
+                        preferred = row;
+                        UpdateDetail(capturedIndex, entry);
+                    },
+                    onHoverExit: () => UpdateDetail(_nativeGallerySelectedMusic, selectedTrack, lockSelection: false),
+                    onTouchInspect: blocked ? () => UpdateDetail(capturedIndex, entry, lockSelection: false, inspectingBlocked: true) : null);
 
                 if (!blocked)
                 {
@@ -2293,7 +2303,7 @@ namespace Pal3.Game.Dev
                     "· 合理搭配五灵仙术与站位，可在战斗中获得显著优势。\n\n" +
                     "【界面与显示适配】\n" +
                     "· 原生菜单保留原版 800×600（4:3）构图，在宽屏、竖屏及异形安全区内等比居中缩放，不拉伸变形。\n" +
-                    "· 可在系统设置中调节音乐/音效音量、视角速度、调试信息、回合制战斗、自动战斗与画面效果。",
+                    "· 可在系统设置中调节音乐/音效音量、视角速度、调试信息、自动战斗与画面效果。",
             };
         }
 
@@ -2342,12 +2352,6 @@ namespace Pal3.Game.Dev
             {
                 Pal3.Instance.Execute(new PlaySfxCommand(NativeGalleryButtonSfx, 1));
             }
-        }
-
-        private static void AttachNativeGalleryPreviewHook(GameObject target, Action onPreview)
-        {
-            NativeGalleryPreviewHook hook = target.AddComponent<NativeGalleryPreviewHook>();
-            hook.OnPreview = onPreview;
         }
 
         private static bool TryExtractDollarToken(string line, out string value)
@@ -2420,23 +2424,6 @@ namespace Pal3.Game.Dev
             float targetHeight = Mathf.Max(minHeight, Mathf.Max(label.rectTransform.sizeDelta.y, preferred.y + 24f));
             label.rectTransform.sizeDelta = new Vector2(width, targetHeight);
             _nativeView.SetScrollContentHeight(scroll, targetHeight);
-        }
-
-        private sealed class NativeGalleryPreviewHook : MonoBehaviour,
-            IPointerEnterHandler,
-            ISelectHandler
-        {
-            public Action OnPreview;
-
-            public void OnPointerEnter(PointerEventData eventData)
-            {
-                OnPreview?.Invoke();
-            }
-
-            public void OnSelect(BaseEventData eventData)
-            {
-                OnPreview?.Invoke();
-            }
         }
 
         private sealed class NativeGalleryTextureCleanup : MonoBehaviour

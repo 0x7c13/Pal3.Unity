@@ -56,7 +56,7 @@ namespace Pal3.BattleEditor.Tests
                     {
                         var rect = new Rect(20 + col * 90, 20 + row * 60, 46, 46);
                         EditorGUI.DrawRect(rect, col == 0 ? Color.red : Color.blue);
-                        button.Invoke(view, new object[] { "control/" + id, rect, null, false, true });
+                        button.Invoke(view, new object[] { "control/" + id, rect, null, false, true, -1 });
                     }
                 }
             });

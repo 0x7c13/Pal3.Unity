@@ -418,7 +418,7 @@ namespace Pal3.Game.Tests
             Vector3 touchPosition = world.Player.Transform.Position;
             var touch = Touchscreen.current;
             if (touch == null || touch.native)
-                touch = InputSystem.AddDevice<Touchscreen>();
+                touch = CreateTestDevice<Touchscreen>();
             Vector2 right = new(Screen.width * .75f, Screen.height * .4f);
             int beforeTouchTaps = events.Taps;
             int beforeTouchFacing = events.FacingRequests;
@@ -638,7 +638,7 @@ namespace Pal3.Game.Tests
         {
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             try
             {
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2 });
@@ -660,7 +660,7 @@ namespace Pal3.Game.Tests
         {
             Gamepad pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             try
             {
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));

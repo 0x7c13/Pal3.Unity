@@ -75,7 +75,8 @@ namespace Pal3.Game.Tests
         private void RecordException(string message, string stack, LogType type)
         {
             if (type is LogType.Exception or LogType.Error &&
-                (stack.Contains("NativeMenu") || stack.Contains("MainMenu.Native") || stack.Contains("UiAtlas")))
+                (stack.Contains("NativeMenu") || stack.Contains("MainMenu.Native") || stack.Contains("UiAtlas") ||
+                    stack.Contains("InputManagerStateMonitors")))
                 _menuExceptions.Add(message + "\n" + stack);
         }
 
@@ -112,6 +113,199 @@ namespace Pal3.Game.Tests
                 scene.cullingMask = previousMask;
                 menu.HideMenu();
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantitySliderCancelsTheHeldConfirmation() => ChangeQuantityWithTwoFingers(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationRetiresTheOldSliderDrag() => ChangeQuantityWithTwoFingers(true);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationIgnoresMouseResetWhileBothFingersAreDown() =>
+            ChangeQuantityWithTwoFingers(true, QuantityInterruption.MouseReset);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationIgnoresAnotherTouchscreenReset() =>
+            ChangeQuantityWithTwoFingers(true, QuantityInterruption.TouchscreenReset);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationRejectsCanceledFingerWhenItsSlotIsReused() =>
+            ChangeQuantityWithTwoFingers(true, QuantityInterruption.CancelAndReuse);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationKeepsARealReleaseWhenItsSlotIsReused() =>
+            ChangeQuantityWithTwoFingers(true, QuantityInterruption.EndAndReuse);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationRejectsCanceledFingerWhenItsIdIsReused() =>
+            ChangeQuantityWithTwoFingers(true, QuantityInterruption.CancelAndReuseId);
+
+        private enum QuantityInterruption
+        {
+            None,
+            MouseReset,
+            TouchscreenReset,
+            CancelAndReuse,
+            CancelAndReuseId,
+            EndAndReuse
+        }
+
+        private IEnumerator ChangeQuantityWithTwoFingers(bool sliderFirst, QuantityInterruption interruption = QuantityInterruption.None)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            InputDevice other = interruption switch
+            {
+                QuantityInterruption.MouseReset => CreateTestDevice<Mouse>(),
+                QuantityInterruption.TouchscreenReset => CreateTestDevice<Touchscreen>(),
+                _ => null,
+            };
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                var committed = new List<int>();
+                Call(menu, "ShowNativeQuantityPicker", "止血草", 1, 5, 12, (Action<int>)committed.Add, (Action)(() => menu.ShowNativeParty()));
+                yield return null;
+                Slider slider = View().Selectables.OfType<Slider>().Single();
+                RectTransform rect = (RectTransform)slider.transform;
+                Vector2 Point(float x) => RectTransformUtility.WorldToScreenPoint(null,
+                    rect.TransformPoint(rect.rect.center + Vector2.right * (rect.rect.width * x)));
+                Vector2 button = MenuButtonCenter(ButtonFor("确定"));
+                void Send(int id, Vector2 position, UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = position });
+
+                Send(1, sliderFirst ? Point(0) : button, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Send(2, sliderFirst ? button : Point(0), UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Assert.That(slider.value, Is.EqualTo(3));
+                Assert.That(committed, Is.Empty, "Neither press may submit the picker.");
+                if (other != null)
+                {
+                    // UI/Click is shared across devices. A reset can synthesize an Up for finger 2.
+                    InputSystem.ResetDevice(other);
+                    yield return null;
+                    Assert.That(touch.touches[1].press.isPressed, Is.True);
+                    Assert.That(committed, Is.Empty, "An unrelated device reset cannot release a held confirmation.");
+                }
+                if (sliderFirst)
+                {
+                    Send(1, Point(.4f), UnityEngine.InputSystem.TouchPhase.Moved);
+                    yield return null;
+                    Assert.That(slider.value, Is.EqualTo(3));
+                }
+                if (interruption == QuantityInterruption.CancelAndReuseId)
+                {
+                    Send(2, button, UnityEngine.InputSystem.TouchPhase.Canceled);
+                    Send(2, new Vector2(12f, 12f), UnityEngine.InputSystem.TouchPhase.Began);
+                    Send(2, button, UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                    Assert.That(committed, Is.Empty, "The replacement touch started outside the button.");
+                    Send(1, Point(.4f), UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                }
+                else if (interruption is QuantityInterruption.CancelAndReuse or QuantityInterruption.EndAndReuse)
+                {
+                    bool cancel = interruption == QuantityInterruption.CancelAndReuse;
+                    Vector2 blank = new(12f, 12f);
+                    Send(2, button, cancel ? UnityEngine.InputSystem.TouchPhase.Canceled : UnityEngine.InputSystem.TouchPhase.Ended);
+                    Send(3, blank, UnityEngine.InputSystem.TouchPhase.Began);
+                    yield return null;
+                    Assert.That(touch.touches[1].touchId.ReadValue(), Is.EqualTo(3));
+                    Assert.That(committed.Count, Is.EqualTo(cancel ? 0 : 1));
+                    Send(3, blank, UnityEngine.InputSystem.TouchPhase.Ended);
+                    Send(1, Point(.4f), UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                }
+                else
+                {
+                    Send(1, sliderFirst ? Point(.4f) : button, UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                    Assert.That(committed, Is.Empty, "Releasing the first finger must not submit the second.");
+                    Send(2, sliderFirst ? button : Point(0), UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                }
+                if (!sliderFirst || interruption is not (QuantityInterruption.None or QuantityInterruption.EndAndReuse))
+                {
+                    Assert.That(committed, Is.Empty);
+                    yield return Activate(ButtonFor("确定"), "touch");
+                }
+                Assert.That(committed, Is.EqualTo(new[] { 3 }));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityConfirmationRespectsPressAndReleaseOrderWithinOneFrame() =>
+            WithQuantityInput(CheckQuantityConfirmationOrder);
+
+        private static IEnumerator CheckQuantityConfirmationOrder(QuantityInput picker)
+        {
+            Vector2 middle = picker.Point();
+            Vector2 button = picker.Confirm;
+            picker.Down(1, button);
+            yield return null;
+            picker.Down(2, middle);
+            picker.Up(1, button);
+            yield return null;
+            Assert.That(picker.Submitted, Is.Empty, "The slider took over before the button was released.");
+            Assert.That(picker.Slider.value, Is.EqualTo(3));
+            picker.Up(2, middle);
+            yield return null;
+
+            picker.Down(3, button);
+            yield return null;
+            picker.Up(3, button);
+            picker.Down(4, middle);
+            yield return null;
+            Assert.That(picker.Submitted, Is.EqualTo(new[] { 3 }), "A later press cannot undo a completed tap.");
+            picker.Submitted.Clear();
+
+            picker.Down(5, button);
+            yield return null;
+            picker.Up(5, picker.Blank);
+            picker.Down(5, button);
+            yield return null;
+            Assert.That(picker.Submitted, Is.Empty, "A reused ID cannot move the previous release onto the button.");
+            picker.Up(5, button);
+            picker.Up(4, middle);
+            yield return null;
+            Assert.That(picker.Submitted, Is.Empty);
+
+            picker.Down(6, picker.Blank);
+            picker.Up(6, button);
+            yield return null;
+            Assert.That(picker.Submitted, Is.Empty, "A swipe completed within a single frame cannot become a tap.");
+            picker.Down(7, button);
+            picker.Up(7, button);
+            yield return null;
+            Assert.That(picker.Submitted, Is.EqualTo(new[] { 3 }));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator QuantityMousePressIgnoresTouchscreenReset() =>
+            WithQuantityInput(CheckQuantityMouseReset);
+
+        private static IEnumerator CheckQuantityMouseReset(QuantityInput picker)
+        {
+            var button = ButtonFor("确定");
+            Vector2 point = picker.Confirm;
+            InputSystem.QueueStateEvent(picker.Mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
+            yield return null;
+            InputSystem.ResetDevice(picker.Screen);
+            yield return null;
+            Assert.That(picker.Mouse.leftButton.isPressed, Is.True);
+            Assert.That(picker.Submitted, Is.Empty);
+            InputSystem.QueueStateEvent(picker.Mouse, new MouseState { position = point });
+            yield return null;
+            Assert.That(picker.Submitted, Is.Empty);
+            yield return Activate(button, "mouse");
+            Assert.That(picker.Submitted, Is.EqualTo(new[] { 1 }));
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -169,7 +363,7 @@ namespace Pal3.Game.Tests
             menu.ShowMenu();
             var pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             try
             {
                 NativeMenuView view = View();
@@ -400,7 +594,7 @@ namespace Pal3.Game.Tests
             var team = Get<TeamManager>().GetActorsInTeam();
             var pad = Gamepad.current;
             if (pad == null || pad.native)
-                pad = InputSystem.AddDevice<Gamepad>();
+                pad = CreateTestDevice<Gamepad>();
             menu.ShowMenu();
             try
             {
@@ -420,6 +614,9 @@ namespace Pal3.Game.Tests
         public IEnumerator MouseTouchAndGamepadEquipOnlyAfterConfirmationAndCanUnequip()
         {
             yield return BootAndEnter();
+            var mouse = CreateTestDevice<Mouse>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
@@ -458,6 +655,40 @@ namespace Pal3.Game.Tests
                 yield return Activate(input == "pad" ? row : equipAction, input);
                 Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment), input);
                 Assert.That(inventory.GetQuantity(equipment), Is.EqualTo(quantity - 1));
+                if (input == "touch")
+                {
+                    Button unequip = ButtonFor("卸下");
+                    Vector2 point = MenuButtonCenter(unequip);
+                    SendContact(touch, 11, new Vector2(-30, -30), UnityEngine.InputSystem.TouchPhase.Began);
+                    SendContact(touch, 11, point, UnityEngine.InputSystem.TouchPhase.Moved);
+                    yield return null;
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Not.Contain("卸下预览"));
+                    SendContact(touch, 11, point, UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                    Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment));
+
+                    var press = new ExtendedPointerEventData(EventSystem.current) { pointerType = UIPointerType.Touch, pointerId = 4 };
+                    ExecuteEvents.Execute(unequip.gameObject, press, ExecuteEvents.pointerDownHandler);
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("卸下预览"));
+                    ExecuteEvents.Execute(unequip.gameObject, press, ExecuteEvents.pointerExitHandler);
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Not.Contain("卸下预览"));
+                    ExecuteEvents.Execute(unequip.gameObject, press, ExecuteEvents.pointerEnterHandler);
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("卸下预览"));
+                    ExecuteEvents.Execute(unequip.gameObject, press, ExecuteEvents.pointerUpHandler);
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Not.Contain("卸下预览"));
+                    Assert.That(progress.GetEquipment(0, equipmentSlot), Is.EqualTo(equipment));
+                    View().Execute(new ActiveInputDeviceChangedNotification(touch));
+                    View().Execute(new ActiveInputDeviceChangedNotification(pad));
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.SameAs(unequip.gameObject));
+
+                    // Merely moving the mouse over empty space must preserve a
+                    // deliberate navigation selection and its unequip preview.
+                    EventSystem.current.SetSelectedGameObject(unequip.gameObject);
+                    Assert.That(NativeLabel("EquipDetailBadge"), Does.Contain("卸下预览"));
+                    View().Execute(new ActiveInputDeviceChangedNotification(mouse));
+                    View().Execute(new ActiveInputDeviceChangedNotification(pad));
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(unequip.gameObject));
+                }
                 yield return Activate(ButtonFor("卸下"), input);
                 Assert.That(progress.GetEquipment(0, equipmentSlot), Is.Zero, input);
                 Assert.That(inventory.GetQuantity(equipment), Is.EqualTo(quantity));
@@ -465,8 +696,6 @@ namespace Pal3.Game.Tests
             menu.ShowNativeEquipment((PlayerActorId)0, equipmentSlot, selected: equipment);
             yield return null;
             Button doubleClickRow = NamedRow("EquipRow " + equipment);
-            var touch = Touchscreen.current ?? InputSystem.AddDevice<Touchscreen>();
-            var mouse = Mouse.current ?? InputSystem.AddDevice<Mouse>();
             ExecuteEvents.Execute(doubleClickRow.gameObject, new ExtendedPointerEventData(EventSystem.current)
             {
                 device = touch,
@@ -528,6 +757,18 @@ namespace Pal3.Game.Tests
             Assert.That(fieldSkill, Is.GreaterThanOrEqualTo(0));
             Assert.That(battleSkill, Is.GreaterThanOrEqualTo(0));
             menu.ShowMenu();
+
+            using (var devices = FieldInputScope.Begin())
+            {
+                var touch = devices.AddDevice<Touchscreen>(makeActive: false);
+                menu.ShowNativeInventory(selected: medicines[0]);
+                yield return null;
+                Vector2 origin = MenuButtonCenter(NamedRow("ItemRow " + medicines[1]));
+                yield return DragMenuRow(touch, origin, origin + Vector2.up * 64);
+                View().Execute(new ActiveInputDeviceChangedNotification(Keyboard.current));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(NamedRow("ItemRow " + medicines[0]).gameObject));
+                Assert.That(NativeLabel("DetailName"), Is.EqualTo(resources.GetGameItemInfos()[medicines[0]].Name));
+            }
 
             foreach (bool pointer in new[] { true, false })
             {
@@ -734,7 +975,7 @@ namespace Pal3.Game.Tests
             menu.ShowNativeInventory(selected: medicine);
             yield return null;
             // Use the actual iOS Switch layout. Its B label is the south button.
-            var pad = (Gamepad)InputSystem.AddDevice("SwitchProGamepadiOS");
+            var pad = (Gamepad)_activeFieldInput.Own(InputSystem.AddDevice("SwitchProGamepadiOS"));
             try
             {
                 yield return null;
@@ -874,7 +1115,7 @@ namespace Pal3.Game.Tests
             Slider slider = View().Content.GetComponentsInChildren<Slider>().Single();
             var mouse = Mouse.current;
             if (mouse == null || mouse.native)
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             Canvas.ForceUpdateCanvases();
             var rect = (RectTransform)slider.transform;
             var corners = new Vector3[4];
@@ -988,10 +1229,1177 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SavePortraitTouchRetiresMouseHoverWithoutAnExit()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Button Row(int slot)
+            {
+                var card = new SaveManager.SaveSlotCardData(slot, new SaveSlotStore.SlotRevision("save", null),
+                    true, false, "测试", 10, DateTime.Today, 0, 1, new[] { new SaveManager.SavedPartyMemberPreview(0, 1) });
+                var row = View().Rect("Save test", new Rect(0, 0, 600, 90)).gameObject.AddComponent<Button>();
+                Call(menu, "PopulateNativeSaveRow", row, MainMenu.NativeSaveMode.Load, card, true);
+                return row;
+            }
+            Button first = Row(1);
+            Button second = Row(2);
+            Image Portrait(Button row) => row.transform.Find("PartyPortrait_0").GetComponent<Image>();
+            Sprite dark = Portrait(first).sprite;
+            PreviewEntry(first, pointer: true);
+            Sprite bright = Portrait(first).sprite;
+            Assert.That(bright, Is.Not.SameAs(dark));
+            var touch = new ExtendedPointerEventData(EventSystem.current) { pointerType = UIPointerType.Touch, pointerId = 8 };
+            ExecuteEvents.Execute(second.gameObject, touch, ExecuteEvents.pointerDownHandler);
+            Assert.That(Portrait(first).sprite, Is.SameAs(dark));
+            Assert.That(Portrait(second).sprite, Is.SameAs(bright));
+            Assert.That((int)Field(menu, "_nativeSelectedSaveSlot"), Is.EqualTo(2));
+            ExecuteEvents.Execute(second.gameObject, touch, ExecuteEvents.pointerUpHandler);
+            first.interactable = false;
+            PreviewEntry(first, pointer: true);
+            Assert.That(Portrait(first).sprite, Is.SameAs(dark));
+            Assert.That(Portrait(second).sprite, Is.SameAs(bright), "A disabled slot must not mask the active save.");
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapTouchDragCannotLightAnotherRegion()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            int other = fixture.OtherRegion();
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(other, 2));
+            var buttons = (Dictionary<int, Button>)Field(fixture.View, "_buttons");
+            Button first = buttons[fixture.Current];
+            Button second = buttons[other];
+            first.Select();
+            var touch = new ExtendedPointerEventData(EventSystem.current) { pointerType = UIPointerType.Touch, pointerId = 9 };
+            ExecuteEvents.Execute(second.gameObject, touch, ExecuteEvents.pointerEnterHandler);
+            Assert.That(first.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(first.colors.selectedColor));
+            Assert.That(second.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(second.colors.normalColor));
+            ExecuteEvents.Execute(second.gameObject, touch, ExecuteEvents.pointerExitHandler);
+            PreviewEntry(second, pointer: true);
+            Assert.That(second.targetGraphic.canvasRenderer.GetColor(), Is.Not.EqualTo(second.colors.normalColor));
+            Assert.That(first.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(first.colors.normalColor));
+            EndRowHover(second);
+            Assert.That(first.targetGraphic.canvasRenderer.GetColor(), Is.Not.EqualTo(first.colors.normalColor));
+        }
+
+        private static Vector2 MenuButtonCenter(Button button)
+        {
+            RectTransform rect = (RectTransform)button.transform;
+            return RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+        }
+
+        private static IEnumerator DragMenuRow(Touchscreen touch, Vector2 origin, Vector2 end)
+        {
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = UnityEngine.InputSystem.TouchPhase.Began, position = origin });
+            yield return null;
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = Vector2.Lerp(origin, end, .3f) });
+            yield return null;
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = end });
+            yield return null;
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = end });
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelledEquipmentDragSubmitsOnlyTheDisplayedCandidate()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var inventory = Get<InventoryManager>();
+            var itemInfos = Get<GameResourceProvider>().GetGameItemInfos();
+
+            int originalWeapon = progress.GetEquipment(0, EquipmentSlot.Weapon);
+            int[] candidates = itemInfos.Values
+                .Where(info => (int)info.Id != originalWeapon &&
+                    progress.CanEquip(0, EquipmentSlot.Weapon, (int)info.Id))
+                .GroupBy(info => info.Name)
+                .Select(group => (int)group.First().Id)
+                .Take(2)
+                .ToArray();
+            Assert.That(candidates, Has.Length.EqualTo(2), "Expected two distinct equippable weapons in local game data.");
+
+            int weaponA = candidates[0];
+            int weaponB = candidates[1];
+            string weaponAName = itemInfos[weaponA].Name;
+            inventory.TryAdd(weaponA, 1);
+            inventory.TryAdd(weaponB, 1);
+
+            var pad = CreateTestDevice<Gamepad>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
+                yield return null;
+                menu.ShowMenu();
+                menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, 0, weaponA);
+                yield return null;
+                Vector2 center = MenuButtonCenter(NamedRow("EquipRow " + weaponB));
+                // A mouse drag can clear EventSystem selection as it crosses
+                // another row. The last crossed row is not a live preview.
+                Vector2 first = MenuButtonCenter(NamedRow("EquipRow " + weaponA));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = first, buttons = 1 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = center, buttons = 1 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
+                yield return null;
+                yield return null;
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(weaponAName));
+                View().Execute(new ActiveInputDeviceChangedNotification(pad));
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(NamedRow("EquipRow " + weaponA).gameObject));
+
+                yield return DragMenuRow(touch, center, center + Vector2.up * 64);
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(weaponAName));
+                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(originalWeapon));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weaponA));
+
+                // After another cancelled drag, a deliberate mouse hover on that
+                // same row must win over the old selection on gamepad takeover.
+                Assert.That(inventory.TryAdd(weaponA, 1), Is.True);
+                menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, 0, weaponA);
+                yield return null;
+                center = MenuButtonCenter(NamedRow("EquipRow " + weaponB));
+                yield return DragMenuRow(touch, center, center + Vector2.up * 64);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = center });
+                yield return null;
+                yield return null;
+                Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(itemInfos[weaponB].Name));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weaponB));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueWheelSubmitFollowsTheChoiceUnderTheMouse() => ScrollDialogueChoices(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HiddenDialogueChoiceRequiresRevealAfterTouchScrolling() => ScrollDialogueChoices(true);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueGapDragCannotRestoreAndSubmitTheFirstChoiceAtOnce() =>
+            ScrollDialogueChoices(true, startInGap: true);
+
+        private IEnumerator ScrollDialogueChoices(bool useTouch, bool startInGap = false)
+        {
+            yield return BootAndEnter();
+            var mouse = CreateTestDevice<Mouse>();
+            var pad = CreateTestDevice<Gamepad>();
+            var touch = CreateTestDevice<Touchscreen>();
+            InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return null;
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            object[] choices = Enumerable.Range(1, 18).Select(i => (object)$"前往第 {i} 处").ToArray();
+            Pal3.Instance.Execute(new DialogueAddSelectionsCommand(choices));
+            yield return null;
+            yield return null;
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var rows = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons"))
+                .Select(item => item.GetComponentInChildren<Button>()).ToArray();
+            int expected;
+            if (useTouch)
+            {
+                expected = startInGap ? 0 : 1;
+                Vector2 origin = MenuButtonCenter(rows[expected]);
+                if (startInGap)
+                {
+                    EventSystem.current.SetSelectedGameObject(null);
+                    origin = (origin + MenuButtonCenter(rows[1])) / 2;
+                }
+                yield return DragMenuRow(touch, origin, origin + Vector2.up * 300);
+                var scroll = (ScrollRect)Field(dialogue, "_choiceScroll");
+                scroll.StopMovement();
+                bool Visible() => NativeMenuView.IsPartiallyVisibleInScroll(scroll, (RectTransform)rows[expected].transform);
+                Assert.That(Visible(), Is.False);
+                Assert.That(EventSystem.current.currentSelectedGameObject,
+                    Is.SameAs(startInGap ? null : rows[expected].gameObject));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(Visible(), Is.True);
+                Assert.That(rows[expected].isActiveAndEnabled, Is.True);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(rows[expected].gameObject));
+            }
+            else
+            {
+                rows[0].Select();
+                Vector2 point = MenuButtonCenter(rows[0]);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, scroll = Vector2.down * 120 });
+                yield return null;
+                yield return null;
+                var hits = new List<RaycastResult>();
+                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
+                expected = Array.IndexOf(rows, hits.First().gameObject.GetComponentInParent<Button>());
+                Assert.That(expected, Is.GreaterThan(0));
+            }
+            Assert.That(rows.Where(row => row.transform.Find("Selected rim").GetComponent<Image>().enabled),
+                Is.EqualTo(new[] { rows[expected] }));
+            InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+            yield return null;
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(expected));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ModalNavigationRetiresTheParkedMouseAndIgnoresItsExitMove()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var mouse = CreateTestDevice<Mouse>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                menu.ShowMenu();
+                string result = null;
+                Call(menu, "NativeConfirm", "测试", "确认", (Action)(() => result = "取消"), (Action)(() => result = "确认"));
+                yield return null;
+                Button confirm = ButtonFor("确认");
+                Button cancel = ButtonFor("取消");
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = MenuButtonCenter(confirm) });
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadRight));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return new WaitForSecondsRealtime(.15f);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(cancel.gameObject));
+                Assert.That(confirm.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(confirm.colors.normalColor));
+                Assert.That(cancel.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(cancel.colors.selectedColor));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(3, 3) });
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(result, Is.EqualTo("取消"));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        private static IEnumerator CancelMenuTap(Touchscreen touch, Vector2 point)
+        {
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+            yield return null;
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = UnityEngine.InputSystem.TouchPhase.Canceled, position = point });
+            yield return null;
+            yield return null;
+        }
+
+        private static IEnumerator BlockAndRestoreDuringTap(Touchscreen touch, Vector2 point)
+        {
+            var parent = (CanvasGroup)Field(Get<MainMenu>(), "_mainMenuCanvasGroup");
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+            yield return null;
+            parent.interactable = false;
+            yield return null;
+            parent.interactable = true;
+            InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+            yield return null;
+            yield return null;
+        }
+
+        private static IEnumerator MoveTouchAndReturn(Touchscreen touch, Vector2 point, float distance, float holdSeconds = 0)
+        {
+            void Send(UnityEngine.InputSystem.TouchPhase phase, float offset) =>
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = phase, position = point + Vector2.right * offset });
+            Send(UnityEngine.InputSystem.TouchPhase.Began, 0);
+            yield return null;
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, distance);
+            yield return null;
+            if (holdSeconds > 0)
+                yield return new WaitForSecondsRealtime(holdSeconds);
+            Send(UnityEngine.InputSystem.TouchPhase.Moved, 0);
+            yield return null;
+            Send(UnityEngine.InputSystem.TouchPhase.Ended, 0);
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DraggingBackToConfirmationDoesNotCommitATap()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                int clicked = 0;
+                Action action = () => clicked++;
+                Call(menu, "NativeConfirm", "测试", "确认", action, action);
+                yield return null;
+                Vector2 point = MenuButtonCenter(ButtonFor("确认"));
+                yield return MoveTouchAndReturn(touch, point, 100);
+                Assert.That(clicked, Is.Zero);
+                yield return MoveTouchAndReturn(touch, point, 2);
+                Assert.That(clicked, Is.EqualTo(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReleasingAnOlderSaveListDragKeepsTheSecondFingerScrolling()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return WaitForSaveRows();
+                var slot = View().Selectables.OfType<Button>().Single(row => row.name == "SaveSlot_01");
+                var scroll = slot.GetComponentInParent<ScrollRect>();
+                scroll.inertia = false;
+                RectTransform viewport = scroll.viewport;
+                Vector2 center = RectTransformUtility.WorldToScreenPoint(null, viewport.TransformPoint(viewport.rect.center));
+                void Send(int id, float offset, UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = center + new Vector2(id == 5 ? -20 : 20, offset) });
+                for (int id = 5; id <= 6; id++)
+                {
+                    Send(id, -60, UnityEngine.InputSystem.TouchPhase.Began);
+                    yield return null;
+                    Send(id, -40, UnityEngine.InputSystem.TouchPhase.Moved);
+                    yield return null;
+                    Send(id, -20, UnityEngine.InputSystem.TouchPhase.Moved);
+                    yield return null;
+                }
+                float before = scroll.content.anchoredPosition.y;
+                Assert.That(before, Is.GreaterThan(0f));
+                Send(5, -20, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Send(6, 40, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(before));
+                Send(6, 40, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SaveListIgnoresThumbDragsWhileDebugOwnsInput()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var states = Get<GameStateManager>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return WaitForSaveRows();
+                var slot = View().Selectables.OfType<Button>().Single(row => row.name == "SaveSlot_01");
+                var scroll = slot.GetComponentInParent<ScrollRect>();
+                var thumb = scroll.verticalScrollbar.handleRect;
+                Vector2 start = RectTransformUtility.WorldToScreenPoint(null, thumb.TransformPoint(thumb.rect.center));
+                void Send(float amount, UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 5, phase = phase, position = start + Vector2.down * amount });
+                float before = scroll.content.anchoredPosition.y;
+                states.EnterDebugState();
+                Send(0, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Send(35, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                Send(70, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                Send(70, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(scroll.content.anchoredPosition.y, Is.EqualTo(before).Within(.1f));
+            }
+            finally
+            {
+                states.LeaveDebugState();
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchingTheScrollThumbRetiresAHeldArrow()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return WaitForSaveRows();
+                var slot = View().Selectables.OfType<Button>().Single(row => row.name == "SaveSlot_01");
+                var scroll = slot.GetComponentInParent<ScrollRect>();
+                var thumb = scroll.verticalScrollbar.handleRect;
+                var arrow = scroll.GetComponentsInChildren<Button>().Single(b => b.name == "ScrollDown");
+                Vector2 start = MenuButtonCenter(arrow);
+                Vector2 end = RectTransformUtility.WorldToScreenPoint(null, thumb.TransformPoint(thumb.rect.center));
+                float before = scroll.content.anchoredPosition.y;
+                void Send(int id, Vector2 point, UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = point });
+                Send(5, start, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Send(6, end, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Send(5, start, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(scroll.content.anchoredPosition.y, Is.EqualTo(before).Within(.1f));
+                Send(6, end + Vector2.down * 35, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                Send(6, end + Vector2.down * 70, UnityEngine.InputSystem.TouchPhase.Moved);
+                yield return null;
+                Send(6, end + Vector2.down * 70, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(before));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledTouchDoesNotScrollSaveSlots()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return WaitForSaveRows();
+                var slot = View().Selectables.OfType<Button>().Single(row => row.name == "SaveSlot_01");
+                var scroll = slot.GetComponentInParent<ScrollRect>();
+                Button arrow = scroll.GetComponentsInChildren<Button>().Single(b => b.name == "ScrollDown");
+                float before = scroll.content.anchoredPosition.y;
+                yield return CancelMenuTap(touch, MenuButtonCenter(arrow));
+                Assert.That(scroll.content.anchoredPosition.y, Is.EqualTo(before).Within(.1f));
+                yield return Activate(arrow, "touch");
+                Assert.That(scroll.content.anchoredPosition.y, Is.GreaterThan(before));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledTitleTapDoesNotCountTowardsUnlock()
+        {
+            yield return BootAndEnter();
+            var touch = CreateTestDevice<Touchscreen>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return null;
+            RectTransform logo = TitleLogo();
+            var gesture = logo.GetComponent<NativeTitleSaveEditor>();
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(null, logo.TransformPoint(logo.rect.center));
+            yield return MoveTouchAndReturn(touch, point, 50);
+            Assert.That(Field(gesture, "_taps"), Is.EqualTo(0));
+            yield return BlockAndRestoreDuringTap(touch, point);
+            Assert.That(Field(gesture, "_taps"), Is.EqualTo(0));
+            yield return CancelMenuTap(touch, point);
+            Assert.That(Field(gesture, "_taps"), Is.EqualTo(0));
+            yield return TapLogo("touch", 1);
+            Assert.That(Field(gesture, "_taps"), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledRenderScaleDragRestoresThePreviewAndSetting() => InterruptRenderScaleDrag("cancel");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PadTakesOverRenderScaleFromTheAppliedValue() => InterruptRenderScaleDrag("pad");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SecondFingerCannotApplyAnotherFingersRenderPreview() => InterruptRenderScaleDrag("second");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReenabledSliderDoesNotApplyAPressFromBeforeTheBlock() => InterruptRenderScaleDrag("restored");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator BlockedRenderScaleReleaseRestoresItsLabel() => InterruptRenderScaleDrag("blocked");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RemovedTouchscreenRollsBackRenderScaleAndAllowsANewDrag() => InterruptRenderScaleDrag("removed");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RenderScaleCommitsBeforeLaterButtonPress() => InterruptRenderScaleDrag("completed");
+
+        private IEnumerator InterruptRenderScaleDrag(string interruption)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            var previous = (settings.Upscaling, settings.UpscalingQuality, settings.ResolutionScale);
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                settings.Upscaling = UpscalingMethod.Basic;
+                settings.UpscalingQuality = UpscalingQuality.Custom;
+                settings.ResolutionScale = 1;
+                menu.ShowMenu();
+                Call(menu, "ShowNativeDisplaySettings");
+                yield return null;
+                Slider slider = View().Selectables.OfType<Slider>().Single(s => s.name == "渲染比例");
+                var label = View().Content.GetComponentsInChildren<TextMeshProUGUI>().Single(text => text.name == "渲染比例 value");
+                string before = label.text;
+                var rect = (RectTransform)slider.transform;
+                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                if (interruption == "completed")
+                    SendContact(touch, 11, new Vector2(12, 12), UnityEngine.InputSystem.TouchPhase.Began);
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 12, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                yield return null;
+                Assert.That(slider.value, Is.LessThan(1));
+                Assert.That(label.text, Is.Not.EqualTo(before));
+                Assert.That(settings.ResolutionScale, Is.EqualTo(1));
+                if (interruption == "completed")
+                {
+                    float preview = slider.value;
+                    SendContact(touch, 11, new Vector2(12, 12), UnityEngine.InputSystem.TouchPhase.Ended);
+                    yield return null;
+                    Vector2 other = MenuButtonCenter(ButtonFor("光影与特效"));
+                    SendContact(touch, 12, point, UnityEngine.InputSystem.TouchPhase.Ended);
+                    SendContact(touch, 13, other, UnityEngine.InputSystem.TouchPhase.Began);
+                    yield return null;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(preview).Within(.01f));
+                    Assert.That(slider.value, Is.EqualTo(preview).Within(.01f));
+                    SendContact(touch, 13, other, UnityEngine.InputSystem.TouchPhase.Canceled);
+                    yield return null;
+                    yield break;
+                }
+                if (interruption == "pad")
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadLeft));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(.95f).Within(.001f));
+                    Assert.That(slider.value, Is.EqualTo(settings.ResolutionScale).Within(.001f));
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 12, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    yield return null;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(.95f).Within(.001f));
+                    yield break;
+                }
+                if (interruption == "second")
+                {
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 13, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                    yield return null;
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 13, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+                    yield return null;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(1));
+                    Assert.That(slider.value, Is.LessThan(1));
+                }
+                var parent = (CanvasGroup)Field(menu, "_mainMenuCanvasGroup");
+                bool blocked = interruption is "blocked" or "restored";
+                try
+                {
+                    if (blocked)
+                        parent.interactable = false;
+                    if (interruption == "restored")
+                    {
+                        yield return null;
+                        parent.interactable = true;
+                    }
+                    if (interruption == "removed")
+                    {
+                        InputSystem.RemoveDevice(touch);
+                        touch = CreateTestDevice<Touchscreen>();
+                    }
+                    else
+                    {
+                        InputSystem.QueueStateEvent(touch, new TouchState
+                        {
+                            touchId = 12,
+                            phase = blocked ? UnityEngine.InputSystem.TouchPhase.Ended : UnityEngine.InputSystem.TouchPhase.Canceled,
+                            position = point,
+                        });
+                    }
+                    yield return null;
+                }
+                finally
+                {
+                    if (blocked)
+                        parent.interactable = true;
+                }
+                Assert.That(settings.ResolutionScale, Is.EqualTo(1));
+                Assert.That(slider.value, Is.EqualTo(1));
+                Assert.That(label.text, Is.EqualTo(before));
+                yield return ActivatePointer(rect, "touch");
+                Assert.That(settings.ResolutionScale, Is.LessThan(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+                settings.ResolutionScale = previous.ResolutionScale;
+                settings.UpscalingQuality = previous.UpscalingQuality;
+                settings.Upscaling = previous.Upscaling;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SecondFingerOnCancelRetiresTheHeldConfirmation() => ReplaceHeldConfirmation("touch");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MouseHoverRetiresTheHeldTouchConfirmation() => ReplaceHeldConfirmation("mouse");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PadNavigationRetiresTheHeldConfirmation() => ReplaceHeldConfirmation("pad");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PadNavigationRetiresAnUndispatchedConfirmation() => ReplaceHeldConfirmation("sameFrame");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RepeatedNavigationRetiresTheHeldConfirmation() => ReplaceHeldConfirmation("repeat");
+
+        private IEnumerator ReplaceHeldConfirmation(string input)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                menu.ShowMenu();
+                int confirmed = 0, canceled = 0;
+                Call(menu, "NativeConfirm", "测试", "确认", (Action)(() => canceled++), (Action)(() => confirmed++));
+                yield return null;
+                var confirm = ButtonFor("确认");
+                var cancel = ButtonFor("取消");
+                void Send(int id, Button button, UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = id, phase = phase, position = MenuButtonCenter(button) });
+                if (input == "sameFrame")
+                    confirm.Select();
+                Send(7, confirm, UnityEngine.InputSystem.TouchPhase.Began);
+                if (input != "sameFrame")
+                    yield return null;
+                if (input is "pad" or "sameFrame")
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadRight));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                }
+                else if (input == "repeat")
+                {
+                    // Held navigation can repeat without a new device change.
+                    var move = new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Right, moveVector = Vector2.right };
+                    ExecuteEvents.Execute(confirm.gameObject, move, ExecuteEvents.moveHandler);
+                }
+                else if (input == "mouse")
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = MenuButtonCenter(cancel) });
+                else
+                    Send(8, cancel, UnityEngine.InputSystem.TouchPhase.Began);
+                yield return new WaitForSecondsRealtime(.15f);
+                if (input == "mouse")
+                    Assert.That(cancel.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(cancel.colors.highlightedColor));
+                else
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(cancel.gameObject));
+                Color oldColor = confirm.targetGraphic.canvasRenderer.GetColor();
+                Send(7, confirm, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That((confirmed, canceled), Is.EqualTo((0, 0)));
+                Assert.That(oldColor, Is.EqualTo(confirm.colors.normalColor));
+                if (input is "pad" or "repeat" or "sameFrame")
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                else if (input == "mouse")
+                    yield return Activate(cancel, "mouse");
+                else
+                    Send(8, cancel, UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That((confirmed, canceled), Is.EqualTo((0, 1)));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledTouchOnConfirmDoesNotExecuteTheAction() => InterruptConfirmation("cancel");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReenabledConfirmationDoesNotAcceptAnOldPress() => InterruptConfirmation("blocked");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DisabledConfirmationCannotActivateWhenEnabledUnderAHeldFinger() => InterruptConfirmation("disabled");
+
+        private IEnumerator InterruptConfirmation(string interruption)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                int clicked = 0;
+                Action action = () => clicked++;
+                Call(menu, "NativeConfirm", "测试", "确认", action, action);
+                yield return null;
+                var confirm = ButtonFor("确认");
+                Vector2 point = MenuButtonCenter(confirm);
+                void Send(UnityEngine.InputSystem.TouchPhase phase) =>
+                    InputSystem.QueueStateEvent(touch, new TouchState { touchId = 17, phase = phase, position = point });
+                if (interruption == "disabled")
+                    confirm.interactable = false;
+                Send(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                if (interruption != "disabled")
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(confirm.gameObject));
+                if (interruption == "disabled")
+                {
+                    confirm.interactable = true;
+                    Send(UnityEngine.InputSystem.TouchPhase.Ended);
+                }
+                else if (interruption == "blocked")
+                {
+                    var parent = (CanvasGroup)Field(menu, "_mainMenuCanvasGroup");
+                    parent.interactable = false;
+                    yield return null;
+                    parent.interactable = true;
+                    Send(UnityEngine.InputSystem.TouchPhase.Ended);
+                }
+                else
+                    Send(UnityEngine.InputSystem.TouchPhase.Canceled);
+                yield return null;
+                yield return null;
+                Assert.That(clicked, Is.Zero);
+                Send(UnityEngine.InputSystem.TouchPhase.Began);
+                yield return null;
+                Send(UnityEngine.InputSystem.TouchPhase.Ended);
+                yield return null;
+                Assert.That(clicked, Is.EqualTo(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchCrossingModalActionsDoesNotHighlightTheSecondAction()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.ShowMenu();
+                int clicked = 0;
+                Action action = () => clicked++;
+                Call(menu, "NativeConfirm", "测试", "确认", action, action);
+                yield return null;
+                var confirm = ButtonFor("确认");
+                var cancel = ButtonFor("取消");
+                Vector2 end = MenuButtonCenter(cancel);
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 9, phase = UnityEngine.InputSystem.TouchPhase.Began, position = MenuButtonCenter(confirm) });
+                yield return null;
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(confirm.gameObject));
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 9, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = end });
+                yield return new WaitForSecondsRealtime(.15f);
+                Assert.That(cancel.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(cancel.colors.normalColor));
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 9, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = end });
+                yield return null;
+                Assert.That(clicked, Is.Zero);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HiddenSaveSlotRequiresRevealBeforeGamepadConfirmation() => ScrollPastSaveSlot(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScrollArrowCannotRestoreAndSubmitAHiddenSaveInOneFrame() => ScrollPastSaveSlot(true);
+
+        private IEnumerator ScrollPastSaveSlot(bool useArrow)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return WaitForSaveRows();
+                Button slot = View().Selectables.OfType<Button>().Single(row => row.name == "SaveSlot_01");
+                int clicks = 0;
+                slot.onClick.RemoveAllListeners();
+                slot.onClick.AddListener(() => clicks++);
+                var scroll = slot.GetComponentInParent<ScrollRect>();
+                if (useArrow)
+                {
+                    slot.Select();
+                    Button arrow = scroll.GetComponentsInChildren<Button>().Single(b => b.name == "ScrollDown");
+                    yield return Activate(arrow, "touch");
+                    yield return Activate(arrow, "touch");
+                }
+                else
+                {
+                    Vector2 origin = MenuButtonCenter(slot);
+                    yield return DragMenuRow(touch, origin, origin + Vector2.up * 260);
+                }
+                scroll.StopMovement();
+                bool Visible() => NativeMenuView.IsPartiallyVisibleInScroll(scroll, (RectTransform)slot.transform);
+                Assert.That(Visible(), Is.False);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(useArrow ? null : slot.gameObject));
+                for (int press = 0; press < 2; press++)
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                    Assert.That(clicks, Is.EqualTo(press));
+                    Assert.That(Visible(), Is.True);
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReopeningMovieGallerySubmitsTheStationaryPreview()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            using var preferences = new UnlockPreferences();
+            var slots = (Array)typeof(MainMenu).GetField("NativeGalleryMovieSlots", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            foreach (object slot in slots)
+                Get<GameSettings>().Progress.MarkMovie((string)slot.GetType().GetField("Key").GetValue(slot));
+            var mouse = CreateTestDevice<Mouse>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+                menu.ShowMenu();
+                Call(menu, "ShowNativeGalleryVideos", 0);
+                yield return null;
+                Rect cell = (Rect)typeof(MainMenu).GetMethod("GetNativeGalleryMovieCellRect",
+                    BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { 0 });
+                var movies = View().Selectables.OfType<Button>()
+                    .Where(button => ((RectTransform)button.transform).sizeDelta == cell.size).ToArray();
+                Assert.That(movies.Length, Is.GreaterThan(1));
+                Vector2 point = MenuButtonCenter(movies[1]);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                yield return null;
+                string title = NativeLabel("MovieInfo");
+                Assert.That(title, Does.StartWith(movies[1].name));
+                Call(menu, "ShowNativeGalleryVideos", 0);
+                yield return null;
+                yield return null;
+                Assert.That(NativeLabel("MovieInfo"), Is.EqualTo(title));
+                string submitted = null;
+                foreach (Button button in View().Selectables.OfType<Button>())
+                {
+                    button.onClick.RemoveAllListeners();
+                    button.onClick.AddListener(() => submitted = button.name);
+                }
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(title, Does.StartWith(submitted + "（"));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GamepadSubmitsTheSaveSlotScrolledUnderAStationaryMouse() => ScrollAndSubmitSaveSlot(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScrollingFromAnAlreadySelectedSaveSlotMovesGamepadSubmit() => ScrollAndSubmitSaveSlot(true);
+
+        private IEnumerator ScrollAndSubmitSaveSlot(bool startSelected)
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var mouse = CreateTestDevice<Mouse>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
+                yield return null;
+                menu.ShowMenu();
+                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Save, 0);
+                yield return null;
+                yield return WaitForSaveRows();
+                var rows = View().Selectables.OfType<Button>().Where(b => b.name.StartsWith("SaveSlot_")).ToArray();
+                Button first = rows.Single(r => r.name == "SaveSlot_02");
+                Button clicked = null;
+                foreach (Button row in rows)
+                {
+                    // Observe the actual submit without writing a save.
+                    row.onClick.RemoveAllListeners();
+                    row.onClick.AddListener(() => clicked = row);
+                }
+                if (startSelected)
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadDown));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                    first.Select();
+                    yield return null;
+                }
+                Vector2 origin = MenuButtonCenter(first);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = origin + Vector2.right * 2 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = origin });
+                yield return null;
+                yield return null;
+                if (startSelected)
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(first.gameObject));
+                var original = (Image)first.targetGraphic;
+                Assert.That(original.overrideSprite, Is.Not.SameAs(original.sprite));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = origin, scroll = new Vector2(0, -120) });
+                yield return null;
+                yield return null;
+                var hits = new List<RaycastResult>();
+                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = origin }, hits);
+                Button hovered = hits.First().gameObject.GetComponentInParent<Button>();
+                Assert.That(rows, Does.Contain(hovered));
+                Assert.That(hovered, Is.Not.SameAs(first));
+                var image = (Image)hovered.targetGraphic;
+                Assert.That(image.overrideSprite, Is.Not.SameAs(image.sprite));
+                Assert.That(image.overrideSprite, Is.SameAs(hovered.spriteState.highlightedSprite));
+                Assert.That(original.overrideSprite, Is.SameAs(original.sprite));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(clicked, Is.SameAs(hovered));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelledSkillDragKeepsTheDisplayedSkillOnGamepadSubmit()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var mouse = CreateTestDevice<Mouse>();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                var skills = Get<GameResourceProvider>().GetSkillInfos();
+                foreach (int id in skills.Keys.Take(8))
+                    progress.Execute(new ActorAddSkillCommand(0, id));
+                menu.ShowMenu();
+                menu.ShowNativeSkills((PlayerActorId)0);
+                yield return null;
+                var rows = View().Selectables.OfType<Button>().Where(b => b.name.StartsWith("SkillRow ")).ToArray();
+                Assert.That(rows.Length, Is.GreaterThan(1));
+                string SkillName(Button row) => skills[int.Parse(row.name["SkillRow ".Length..])].Name;
+
+                // A stationary mouse left by a previous test can preview a different row.
+                // Check the committed skill independently, then exercise a real hover takeover.
+                string committed = SkillName(rows[0]);
+                Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(committed));
+                Vector2 center = MenuButtonCenter(rows[1]);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = center });
+                yield return null;
+                yield return null;
+                Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(SkillName(rows[1])));
+                yield return DragMenuRow(touch, center, center + Vector2.up * 64);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(rows[1].gameObject));
+                bool Lit(Button row) => row.transform.Find("SelectHighlight").GetComponent<Image>().enabled;
+                Assert.That(Lit(rows[0]), Is.True);
+                Assert.That(Lit(rows[1]), Is.False);
+                Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(committed));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(rows[0].gameObject));
+                Assert.That(NativeLabel("SkillDetailName"), Is.EqualTo(committed));
+                Assert.That(Lit(rows[0]), Is.True);
+                Assert.That(Lit(rows[1]), Is.False);
+                yield return Activate(rows[1], "touch");
+                Assert.That(Lit(rows[1]), Is.True);
+                Assert.That(Lit(rows[0]), Is.False);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GalleryMusicDetailFitsEveryTrackTitle()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return Wait(() => menu.IsOpen, "return to title");
+            Call(menu, "ShowNativeGalleryMusic");
+            yield return null;
+            var title = View().Content.GetComponentsInChildren<TextMeshProUGUI>().Single(label => label.name == "MusicDetailTitle");
+            var tracks = (IList)Field(menu, "_nativeGalleryMusicCatalog");
+            Assert.That(tracks, Is.Not.Empty);
+            string previous = title.text;
+            try
+            {
+                foreach (object track in tracks)
+                {
+                    title.text = (string)Field(track, "Title");
+                    title.ForceMeshUpdate();
+                    Assert.That(title.isTextOverflowing, Is.False, title.text);
+                }
+            }
+            finally
+            {
+                title.text = previous;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MusicDragDoesNotTintThePressedOrCrossedTrackAsSelected()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            FieldInfo selection = menu.GetType().GetField("_nativeGallerySelectedMusic", Members);
+            int priorTrack = (int)selection.GetValue(menu);
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+                menu.ShowMenu();
+                selection.SetValue(menu, 0);
+                Call(menu, "ShowNativeGalleryMusic");
+                yield return null;
+                yield return null;
+                var scroll = View().Content.GetComponentsInChildren<ScrollRect>().Single(it => it.name == "MusicListScroll");
+                var rows = scroll.content.GetComponentsInChildren<Button>();
+                int index = (int)selection.GetValue(menu);
+                float startY = scroll.content.anchoredPosition.y;
+                // A parked mouse may be previewing another track before touch takes over.
+                string track = rows[index].name.Split('·')[0].TrimStart('▶', ' ').TrimEnd();
+                Button pressed = rows[index + 6];
+                Button crossed = rows[index + 5];
+                void CheckSelection()
+                {
+                    Assert.That(pressed.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(pressed.colors.normalColor));
+                    Assert.That(crossed.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(crossed.colors.normalColor));
+                    Assert.That(Field(menu, "_nativeGallerySelectedMusic"), Is.EqualTo(index));
+                    Assert.That(NativeLabel("MusicDetailMeta"), Does.StartWith($"编号：{track}\n"));
+                }
+                var first = MenuButtonCenter(pressed);
+                var second = MenuButtonCenter(crossed);
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 8, phase = UnityEngine.InputSystem.TouchPhase.Began, position = first });
+                yield return null;
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 8, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = second });
+                yield return new WaitForSecondsRealtime(.15f);
+                CheckSelection();
+                Vector2 end = MenuButtonCenter(rows[index + 3]);
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 8, phase = UnityEngine.InputSystem.TouchPhase.Moved, position = end });
+                yield return null;
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 8, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = end });
+                yield return new WaitForSecondsRealtime(.15f);
+                scroll.StopMovement();
+                Assert.That(scroll.content.anchoredPosition.y - startY, Is.GreaterThan(0f));
+                CheckSelection();
+                yield return Activate(ButtonFor("播放试听"), "touch");
+                Assert.That(Field(menu, "_nativeGalleryPlayingTrack"), Is.EqualTo(track));
+            }
+            finally
+            {
+                menu.HideMenu();
+                selection.SetValue(menu, priorTrack);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchScrollingMusicIgnoresTheParkedMouseWhenPlayingTheSelectedTrack()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            FieldInfo selection = menu.GetType().GetField("_nativeGallerySelectedMusic", Members);
+            int priorTrack = (int)selection.GetValue(menu);
+            var mouse = CreateTestDevice<Mouse>();
+            var touch = CreateTestDevice<Touchscreen>();
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
+            yield return null;
+            try
+            {
+                menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+                menu.ShowMenu();
+                selection.SetValue(menu, 0);
+                Call(menu, "ShowNativeGalleryMusic");
+                yield return null;
+                yield return null;
+                var scroll = View().Content.GetComponentsInChildren<ScrollRect>().Single(it => it.name == "MusicListScroll");
+                var rows = scroll.content.GetComponentsInChildren<Button>();
+                int index = (int)selection.GetValue(menu);
+                float startY = scroll.content.anchoredPosition.y;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = MenuButtonCenter(rows[index]) });
+                yield return null;
+                yield return null;
+                string detail = NativeLabel("MusicDetailMeta");
+                string track = detail.Split('\n')[0].Split('：')[1];
+                Vector2 origin = MenuButtonCenter(rows[index + 6]);
+                yield return DragMenuRow(touch, origin, origin + Vector2.up * 110);
+                scroll.StopMovement();
+                yield return null;
+                Assert.That(scroll.content.anchoredPosition.y - startY, Is.GreaterThan(40f));
+                Assert.That(NativeLabel("MusicDetailMeta"), Is.EqualTo(detail));
+                yield return Activate(ButtonFor("播放试听"), "touch");
+                Assert.That(Field(menu, "_nativeGalleryPlayingTrack"), Is.EqualTo(track));
+            }
+            finally
+            {
+                menu.HideMenu();
+                selection.SetValue(menu, priorTrack);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MusicGalleryNavigatesToPlayAfterTheRememberedTrackBecomesUnavailable()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
+            FieldInfo selection = menu.GetType().GetField("_nativeGallerySelectedMusic", Members);
+            int priorTrack = (int)selection.GetValue(menu);
             var settings = Get<GameSettings>();
             bool previous = settings.IsTurnBasedCombatEnabled;
             try
@@ -1002,7 +2410,7 @@ namespace Pal3.Game.Tests
                 int combatTrack = Array.FindIndex(tracks, track => (bool)Field(track, "IsCombatTrack"));
                 Assert.That(combatTrack, Is.GreaterThanOrEqualTo(0));
                 Assert.That(tracks.Any(track => !(bool)Field(track, "IsCombatTrack")), Is.True);
-                menu.GetType().GetField("_nativeGallerySelectedMusic", Members).SetValue(menu, combatTrack);
+                selection.SetValue(menu, combatTrack);
                 settings.IsTurnBasedCombatEnabled = false;
 
                 Call(menu, "ShowNativeGalleryMusic");
@@ -1010,19 +2418,32 @@ namespace Pal3.Game.Tests
 
                 int selected = (int)Field(menu, "_nativeGallerySelectedMusic");
                 Assert.That((bool)Field(tracks[selected], "IsCombatTrack"), Is.False);
-                Assert.That(ButtonFor("播放试听").navigation.mode, Is.EqualTo(Navigation.Mode.Explicit));
+                Button play = ButtonFor("播放试听");
+                Assert.That(play.navigation.mode, Is.EqualTo(Navigation.Mode.Explicit));
 
                 Button blocked = View().Content.GetComponentsInChildren<NativeMenuControl>()
                     .First(control => control.Label.Contains("（战斗已关）")).GetComponent<Button>();
                 PreviewEntry(blocked, pointer: true);
                 Assert.That((int)Field(menu, "_nativeGallerySelectedMusic"), Is.EqualTo(selected));
-                Assert.That(ButtonFor("播放试听").interactable, Is.True);
+                Assert.That(play.interactable, Is.True);
                 EndRowHover(blocked);
+                var touch = new ExtendedPointerEventData(EventSystem.current) { pointerType = UIPointerType.Touch, pointerId = 3 };
+                ExecuteEvents.Execute(blocked.gameObject, touch, ExecuteEvents.pointerEnterHandler);
+                Assert.That(NativeLabel("MusicDetailMeta"), Does.Not.Contain("关闭了回合制战斗"));
+                ExecuteEvents.Execute(blocked.gameObject, touch, ExecuteEvents.pointerClickHandler);
+                Assert.That(NativeLabel("MusicDetailMeta"), Does.Contain("关闭了回合制战斗"));
+                Assert.That((int)Field(menu, "_nativeGallerySelectedMusic"), Is.EqualTo(selected));
+                Assert.That(blocked.interactable, Is.False);
+                Assert.That(play.interactable, Is.False);
+                PreviewEntry(blocked, pointer: true);
+                EndRowHover(blocked);
+                Assert.That(play.interactable, Is.True);
             }
             finally
             {
                 settings.IsTurnBasedCombatEnabled = previous;
                 menu.HideMenu();
+                selection.SetValue(menu, priorTrack);
             }
         }
 
@@ -1051,7 +2472,7 @@ namespace Pal3.Game.Tests
                 Assert.That(rightStick.Select(index => move.bindings[index].effectivePath), Is.All.Empty);
                 Assert.That(move.bindings.Any(binding => binding.effectivePath == "<Gamepad>/leftStick/up"), Is.True);
 #endif
-                var pad = Gamepad.current ?? InputSystem.AddDevice<Gamepad>();
+                var pad = Gamepad.current ?? CreateTestDevice<Gamepad>();
                 EventSystem.current.SetSelectedGameObject(null);
                 Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(pad));
                 GameObject selected = EventSystem.current.currentSelectedGameObject;
@@ -1089,6 +2510,51 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SwordOverviewKeepsOriginalOrthographicSizeDuringRotation()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+            try
+            {
+                var component = View().Content.GetComponentInChildren<NativeMenuModelPreview>();
+                var preview = (ResourceModelPreview)Field(component, "_preview");
+                var host = (RectTransform)component.transform;
+                var bounds = preview.Root.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
+                float firstOffset = 0f;
+                foreach (float time in new[] { 0f, 3.75f, 7.5f })
+                {
+                    typeof(NativeMenuModelPreview).GetField("_time", Members).SetValue(component, time);
+                    // LateUpdate would advance the angle by an unpredictable frame duration.
+                    Call(component, "Render", (Vector2Int)Field(component, "_lastSize"));
+                    Vector2 Project(Vector3 point) => preview.ProjectReference(point, (int)host.rect.width, (int)host.rect.height) +
+                        new Vector2(host.anchoredPosition.x, -host.anchoredPosition.y);
+                    Assert.That(Project(Vector3.zero).x, Is.EqualTo(392f).Within(.1f));
+                    float offset = Project(Vector3.right).x - Project(Vector3.zero).x;
+                    if (time == 0f)
+                    {
+                        firstOffset = offset;
+                        Assert.That(Mathf.Abs(offset), Is.GreaterThan(30f));
+                    }
+                    else if (time == 3.75f)
+                        Assert.That(Mathf.Abs(offset), Is.LessThan(.1f), "Quarter turn");
+                    else
+                        Assert.That(offset, Is.EqualTo(-firstOffset).Within(.1f), "Half turn");
+                    Assert.That(Project(bounds.max).y, Is.EqualTo(89f).Within(1f));
+                    Assert.That(Project(bounds.min).y, Is.EqualTo(433f).Within(1f));
+                    if (time == 0f && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
+                        Capture(View(), "SwordOverview", overlayOnly: true);
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SwordFlightRemainsVisibleButDisabledInsideAMaze()
         {
@@ -1336,7 +2802,7 @@ namespace Pal3.Game.Tests
         public IEnumerator LongDialogueChoicesScrollToGamepadFocusAndAcceptTouch()
         {
             yield return BootAndEnter();
-            var pad = Gamepad.current ?? InputSystem.AddDevice<Gamepad>();
+            var pad = Gamepad.current ?? CreateTestDevice<Gamepad>();
             InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadDown));
             yield return null;
             InputSystem.QueueStateEvent(pad, new GamepadState());
@@ -1403,12 +2869,17 @@ namespace Pal3.Game.Tests
             object[] oldChoices = Enumerable.Range(0, 10).Select(index => (object)$"旧选项 {index + 1}").ToArray();
             Pal3.Instance.Execute(new DialogueAddSelectionsCommand(oldChoices));
             yield return null;
-            ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).Last().GetComponentInChildren<Button>().onClick.Invoke();
+            var last = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).Last().GetComponentInChildren<Button>();
+            last.Select();
+            yield return null;
+            var scroll = (ScrollRect)Field(dialogue, "_choiceScroll");
+            Assert.That(NativeMenuView.IsPartiallyVisibleInScroll(scroll, (RectTransform)last.transform), Is.True);
+            last.onClick.Invoke();
+            Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(oldChoices.Length - 1));
             // A script can immediately open the next choice before Unity destroys the old rows.
             Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "接下来的第一项", "接下来的第二项" }));
             var first = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).First().GetComponentInChildren<Button>();
             first.Select();
-            var scroll = (ScrollRect)Field(dialogue, "_choiceScroll");
             Bounds visible = RectTransformUtility.CalculateRelativeRectTransformBounds(scroll.viewport, first.transform);
             Assert.That(visible.min.y, Is.GreaterThanOrEqualTo(scroll.viewport.rect.yMin - 1));
             Assert.That(visible.max.y, Is.LessThanOrEqualTo(scroll.viewport.rect.yMax + 1));
@@ -1544,6 +3015,14 @@ namespace Pal3.Game.Tests
             Assert.That(AudioListener.pause, Is.True);
         }
 
+        private static void MuteQaVideoPlayback()
+        {
+            foreach (var video in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Video.VideoPlayer>())
+                video.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
+            // Bink has its own audio path. A disabled mixer has no output sample rate.
+            Get<Video.VideoManager>().AudioPlaybackEnabled = UsesMutedMusicBindingProfile();
+        }
+
         private static IEnumerator BootAndEnter()
         {
             Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"), "Run only in the isolated QA project");
@@ -1557,7 +3036,7 @@ namespace Pal3.Game.Tests
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
             if (Keyboard.current == null || Keyboard.current.native)
-                InputSystem.AddDevice<Keyboard>();
+                CreateTestDevice<Keyboard>();
             PlayerPrefs.SetString("GameDataFolderPath", Environment.GetEnvironmentVariable(Constants.GameConstants.AppName + "_TEST_DATA_ROOT"));
             if (UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault() == null)
             {
@@ -1565,8 +3044,7 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                     .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "title setup");
             }
-            foreach (var video in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Video.VideoPlayer>())
-                video.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
+            MuteQaVideoPlayback();
             typeof(EventSystem).GetMethod("OnApplicationFocus", Members)?.Invoke(EventSystem.current, new object[] { true });
             // Verify the native engine state after boot, independently of a
             // listener-volume readback from an engine with no active mixer.
@@ -1637,7 +3115,7 @@ namespace Pal3.Game.Tests
                 var pad = Gamepad.current;
                 if (pad == null || pad.native)
                 {
-                    pad = InputSystem.AddDevice<Gamepad>();
+                    pad = CreateTestDevice<Gamepad>();
                     // Let the UI module bind the new device before its first submit.
                     InputSystem.QueueStateEvent(pad, new GamepadState());
                     yield return null;
@@ -1670,7 +3148,7 @@ namespace Pal3.Game.Tests
                 var touch = Touchscreen.current;
                 if (touch == null || touch.native)
                 {
-                    touch = InputSystem.AddDevice<Touchscreen>();
+                    touch = CreateTestDevice<Touchscreen>();
                     // Device changes recheck existing pointer bindings before the first touch press.
                     yield return null;
                 }
@@ -1682,7 +3160,7 @@ namespace Pal3.Game.Tests
             {
                 var mouse = Mouse.current;
                 if (mouse == null || mouse.native)
-                    mouse = InputSystem.AddDevice<Mouse>();
+                    mouse = CreateTestDevice<Mouse>();
                 // A preceding touch can retire the mouse pointer. Send an actual
                 // move before pressing, even when its stored position matches.
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });

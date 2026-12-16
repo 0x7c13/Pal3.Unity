@@ -212,6 +212,61 @@ namespace Pal3.ResourceBrowser.Tests
                 }
             }, Array.Empty<TagNode>());
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ToonAttachmentUsesCharacterFillAndOnlyReconstructsMissingNormals(bool authoredNormals)
+        {
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), true);
+            using var textures = new Textures();
+            var root = new GameObject("Attachment lighting");
+            try
+            {
+                PolFile pol = Weapon();
+                pol.Meshes[0].VertexFvfFlag = authoredNormals ? (uint)GameBoxVertexType.Normal : 0u;
+                pol.Meshes[0].Textures[0].GameBoxTriangles = new[] { 0, 1, 2, 2, 1, 0 };
+                var actor = root.AddComponent<Mv3ModelRenderer>();
+                actor.Init(Model(), manager, textures, tagNodePolFile: pol, tagNodeTextureProvider: textures,
+                    textureFactory: new UnityTextureFactory(), animateTagWater: false);
+                var attachment = root.GetComponentInChildren<PolyModelRenderer>().GetComponentInChildren<MeshRenderer>();
+                Mesh mesh = attachment.GetComponent<MeshFilter>().sharedMesh;
+                if (authoredNormals)
+                {
+                    Assert.That(mesh.vertexCount, Is.EqualTo(3));
+                    Assert.That(mesh.normals, Is.All.EqualTo(Vector3.forward));
+                }
+                else
+                {
+                    Assert.That(mesh.vertexCount, Is.EqualTo(6));
+                    Vector3[] normals = mesh.normals;
+                    Vector3[] vertices = mesh.vertices;
+                    int[] triangles = mesh.triangles;
+                    Assert.That(normals[0], Is.EqualTo(-normals[5]));
+                    for (int i = 0; i < triangles.Length; i += 3)
+                    {
+                        Vector3 origin = vertices[triangles[i]];
+                        Vector3 face = Vector3.Cross(vertices[triangles[i + 1]] - origin, vertices[triangles[i + 2]] - origin).normalized;
+                        for (int j = 0; j < 3; j++)
+                            Assert.That(normals[triangles[i + j]], Is.EqualTo(face));
+                    }
+                }
+                foreach (float opacity in new[] { 1f, .4f, 1f })
+                {
+                    actor.SetOpacity(opacity);
+                    foreach (Material material in attachment.sharedMaterials)
+                        Assert.That(material.GetFloat("_IsCharacter"), Is.EqualTo(1f));
+                }
+                actor.Dispose();
+                var sceneModel = root.AddComponent<PolyModelRenderer>();
+                sceneModel.Render(pol, textures, manager, false, textureFactory: new UnityTextureFactory());
+                Assert.That(sceneModel.GetComponentInChildren<MeshRenderer>().sharedMaterial.GetFloat("_IsCharacter"), Is.Zero);
+                Assert.That(sceneModel.GetComponentInChildren<MeshFilter>().sharedMesh.vertexCount, Is.EqualTo(3));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void ConsecutivePolUploadsKeepIndependentVerticesIndicesAndUvs()
         {
@@ -573,12 +628,25 @@ namespace Pal3.ResourceBrowser.Tests
                 .First(value => value.model.TagNodes.Any(tag => tag.Name.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase) || tag.Name.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase)));
             ResourceEntry actor = actorModel.entry;
             Mv3File model = actorModel.model;
-            ResourceEntry weaponEntry = catalog.Entries.First(entry => entry.Extension == ".pol" && entry.Path.IndexOf("weapon", StringComparison.OrdinalIgnoreCase) >= 0);
+            // Exercise a hand-held model without authored normals in each game.
+#if PAL3
+            const string weaponName = "JT13";
+#elif PAL3A
+            const string weaponName = "WHA";
+#endif
+            ResourceEntry weaponEntry = catalog.Find(Core.Contract.Constants.FileConstants.GetWeaponModelFileVirtualPath(weaponName));
             var weapon = (PolFile)ResourceFormats.Read(weaponEntry, catalog.Read(weaponEntry), catalog.Codepage);
             using var preview = new ResourceModelPreview(catalog, toon);
             GameObject target = preview.CreateObject("Opacity actor");
             Mv3ModelRenderer renderer = preview.SetVertexModel(target, actor.Path, model, weaponEntry.Path, weapon);
-            Assert.That(target.GetComponentsInChildren<PolyModelRenderer>(), Is.Not.Empty, "The real tag hierarchy must include its weapon.");
+            var attachment = target.GetComponentInChildren<PolyModelRenderer>();
+            Assert.That(attachment, Is.Not.Null, "The real tag hierarchy must include its weapon.");
+            if (toon)
+            {
+                Vector3[] normals = attachment.GetComponentInChildren<MeshFilter>().sharedMesh.normals;
+                Assert.That(normals.Any(normal => normal.y > .5f), Is.True);
+                Assert.That(normals.Any(normal => normal.y < -.5f), Is.True);
+            }
             TestContext.WriteLine(variant + ": actor=" + actor.Path + "; weapon=" + weaponEntry.Path + "; toon=" + toon);
             preview.Frame();
             renderer.SetOpacity(1f);

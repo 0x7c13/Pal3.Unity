@@ -213,11 +213,16 @@ namespace Pal3.Game.Tests
             Assert.That(native.Expanded, Is.False);
             Assert.That(controls.alpha, Is.EqualTo(1f));
 
-            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
-            Gamepad pad = InputSystem.AddDevice<Gamepad>();
+            Keyboard keyboard = CreateTestDevice<Keyboard>();
+            Gamepad pad = CreateTestDevice<Gamepad>();
             try
             {
                 yield return null;
+                var touch = CreateTestDevice<Touchscreen>();
+                yield return MoveTouchAndReturn(touch, MenuButtonCenter(native.Probe), -100);
+                Assert.That(native.Expanded, Is.False);
+                yield return CancelMenuTap(touch, MenuButtonCenter(native.Probe));
+                Assert.That(native.Expanded, Is.False);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -280,9 +285,6 @@ namespace Pal3.Game.Tests
                 {
                     states.LeaveDebugState();
                 }
-
-                InputSystem.RemoveDevice(keyboard);
-                InputSystem.RemoveDevice(pad);
             }
 
             AssertQaAudioMuted();
@@ -348,6 +350,17 @@ namespace Pal3.Game.Tests
                 Vector2 offsetAfter = (Vector2)Field(view, "_offset");
                 Assert.That(offsetAfter.x, Is.GreaterThan(offsetBefore.x), "WASD horizontal panning must recover after debug closes.");
                 Assert.That(offsetAfter.y, Is.GreaterThan(offsetBefore.y), "WASD vertical panning must recover after debug closes.");
+
+                // Panning can leave the selected region offscreen. The first activation
+                // must reveal it without also accepting travel in the same frame.
+                if (!new Rect(offsetAfter, WorldMapDefinition.ViewSize).Overlaps(WorldMapDefinition.Regions[destination].Bounds))
+                {
+                    targetButton.onClick.Invoke();
+                    Assert.That(view.HasDialog, Is.False);
+                    var revealed = (Vector2)Field(view, "_offset");
+                    Assert.That(new Rect(revealed, WorldMapDefinition.ViewSize).Overlaps(WorldMapDefinition.Regions[destination].Bounds), Is.True);
+                    yield return null;
+                }
 #elif PAL3A
                 // On PAL3A MapSize == ViewSize; verify normal region interaction recovers after debug closes.
 #endif

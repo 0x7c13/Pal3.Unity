@@ -18,14 +18,39 @@ namespace Pal3.Game.State
     [Preserve]
     internal sealed partial class GameSaveSnapshot
     {
+        // Keep ordinary saves at v2. Older readers reject unknown fields, so
+        // layouts must opt into the slot store's newer-version protection.
         internal const int CurrentVersion = 2;
 #if PAL3
         internal const string CurrentGame = "PAL3";
+        internal const int RoomBoxVersion = 3;
+        internal const int LatestSupportedVersion = RoomBoxVersion;
 #elif PAL3A
         internal const string CurrentGame = "PAL3A";
+        internal const int LatestSupportedVersion = CurrentVersion;
 #endif
 
-        [JsonProperty(Required = Required.Always)] public int Version = CurrentVersion;
+        internal static bool SupportsVersion(int version) =>
+            version >= CurrentVersion && version <= LatestSupportedVersion;
+
+        private int _version = CurrentVersion;
+
+        // Derive the marker at the snapshot boundary so re-saving a draft or
+        // importing an earlier v2 layout gets the same protection as live play.
+        [JsonProperty(Required = Required.Always, Order = -2)]
+        public int Version
+        {
+            get
+            {
+#if PAL3
+                if (_version == CurrentVersion && RoomBoxPositions != null)
+                    return RoomBoxVersion;
+#endif
+                return _version;
+            }
+            set => _version = value;
+        }
+
         [JsonProperty(Required = Required.Always)] public string Game = CurrentGame;
         [JsonProperty(Required = Required.Always)] public string City;
         [JsonProperty(Required = Required.Always)] public string Scene;
@@ -70,6 +95,10 @@ namespace Pal3.Game.State
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float[] AudioLevels;
         [JsonProperty(Required = Required.Always)] public int ScreenEffect = -1;
 #if PAL3
+        // Free boxes reset on a new visit. A checkpoint within the room
+        // must instead restore their layout together with the player.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<int, Core.Primitives.GameBoxVector3> RoomBoxPositions;
         // Only store WishPool.flower when it differs from the inferred
         // M16/4 switch. Null keeps older v2 slots on the master-switch rule.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? NativeDivineTreeFlowersOpen;

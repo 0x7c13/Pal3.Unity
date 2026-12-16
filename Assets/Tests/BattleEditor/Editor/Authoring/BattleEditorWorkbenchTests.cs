@@ -197,8 +197,7 @@ namespace Pal3.BattleEditor.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
-        [Test]
-        public void ResultKeyboardInputFollowsFocusWhenThePointerIsOutsideTheCanvas()
+        private BattleResultPresentation StartCompletedBattle()
         {
             LoadData();
             Call("Edit", "Prepare a completed battle", (Action)(() =>
@@ -217,6 +216,45 @@ namespace Pal3.BattleEditor.Tests
             Session.StepBattle();
             BattleResultPresentation result = Session.ResultPresentation;
             Assert.That(result, Is.Not.Null);
+            return result;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClosingStatisticsDoesNotAlsoSkipTheCurrentResult(bool gamepad)
+        {
+            var result = StartCompletedBattle();
+            for (int step = 0; step < 1200 && !result.Completed &&
+                (!result.StatisticsVisible || result.Current.Kind == BattleResultStepKind.Statistics || !result.CanSkip); step++)
+                Session.StepBattle();
+            Assert.That(result.StatisticsVisible && result.CanSkip, Is.True);
+            Assert.That(result.Current.Kind, Is.Not.EqualTo(BattleResultStepKind.Statistics));
+            Paint();
+            int index = result.Index;
+            Set("_gamepadFocusedWindow", (Func<EditorWindow>)(() => _window));
+            void Cancel()
+            {
+                if (gamepad)
+                    Call("ReceiveGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel));
+                else
+                {
+                    Vector2 point = Get<Rect>("_workspaceCanvasRect").center;
+                    SendEvent(new Event { type = EventType.MouseDown, button = 1, mousePosition = point });
+                    SendEvent(new Event { type = EventType.MouseUp, button = 1, mousePosition = point });
+                }
+            }
+
+            Cancel();
+            Assert.That(result.StatisticsVisible, Is.False);
+            Assert.That(result.Index, Is.EqualTo(index));
+            Cancel();
+            Assert.That(result.Index, Is.EqualTo(index + 1));
+        }
+
+        [Test]
+        public void ResultKeyboardInputFollowsFocusWhenThePointerIsOutsideTheCanvas()
+        {
+            var result = StartCompletedBattle();
             for (int step = 0; step < 300 && !result.CanSkip; step++)
                 Session.StepBattle();
             Assert.That(result.CanSkip, Is.True);

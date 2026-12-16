@@ -23,8 +23,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var manager = Get<VideoManager>();
-            var audioPlayback = typeof(VideoManager).GetProperty("AudioPlaybackEnabled", Members);
-            bool previousAudio = (bool)audioPlayback.GetValue(manager);
+            Assert.That(manager.AudioPlaybackEnabled, Is.False, "Ordinary QA must disable Bink audio before playing a movie.");
             var canvas = (Canvas)Field(manager, "_videoPlayerUI");
             var template = (UnityEngine.Video.VideoPlayer)Field(manager, "_videoPlayerTemplate");
             RawImage image = canvas.GetComponentsInChildren<RawImage>(true).Single(i => i.texture == template.targetTexture);
@@ -39,7 +38,6 @@ namespace Pal3.Game.Tests
             foreach (var size in new[] { new Vector2Int(1280, 720), new Vector2Int(1024, 768), new Vector2Int(720, 1280) })
             {
                 var restoreSize = SetRenderSize(size);
-                audioPlayback.SetValue(manager, false);
                 try
                 {
                     foreach (string name in names)
@@ -74,7 +72,6 @@ namespace Pal3.Game.Tests
                 {
                     manager.Execute(new ResetGameStateCommand());
                     restoreSize();
-                    audioPlayback.SetValue(manager, previousAudio);
                 }
             }
         }

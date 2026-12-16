@@ -287,6 +287,70 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.Command), Is.EqualTo(1));
         }
 
+        [TestCase(BattleHudIntentKind.CycleNext, BattleHudDirection.Neutral, 0)]
+        [TestCase(BattleHudIntentKind.CyclePrevious, BattleHudDirection.Neutral, 1)]
+        [TestCase(BattleHudIntentKind.Navigate, BattleHudDirection.Right, 0)]
+        [TestCase(BattleHudIntentKind.Navigate, BattleHudDirection.Left, 1)]
+        public void CategoryNavigationStartsAtTheOnlyLitTab(BattleHudIntentKind kind, BattleHudDirection direction, int expected)
+        {
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(Session(BattleData.Variant));
+            presenter.Open(BattleHudPage.Items);
+            Assert.That(presenter.FocusPointerHover("category:2"), Is.True);
+            Assert.That(presenter.FocusedId, Is.EqualTo("category:2"));
+            Assert.That(presenter.Category, Is.Zero);
+            Assert.That(presenter.Handle(new BattleHudIntent(kind, direction: direction)), Is.True);
+            Assert.That(presenter.Category, Is.EqualTo(expected));
+        }
+
+        [TestCase("repeat", null)]
+        [TestCase("repeat", "")]
+        [TestCase("attack", "repeat")]
+        public void CancelledPortraitGestureCannotArmRepeatForTheNextConfirm(string start, string end)
+        {
+            var presenter = new BattleHudPresenter { AllowRepeatControl = true };
+            var session = Session(BattleData.Variant);
+            presenter.Synchronize(session);
+            Assert.That(presenter.SetFocus("attack"), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, start, 1)), Is.True);
+            if (end == null)
+                presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: 1));
+            else
+                presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, end, 1));
+            Assert.That(presenter.FocusedId, Is.EqualTo("attack"));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+        }
+
+        [Test]
+        public void RowPreviewDuringATabPressCannotOverrideTheLitCategoryForCycling()
+        {
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(Session(BattleData.Variant));
+            presenter.Open(BattleHudPage.Items);
+            string row = presenter.Abilities().First().ControlId;
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "category:2", 5)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerMove, null, 5)), Is.True);
+            Assert.That(presenter.FocusedId, Is.EqualTo("category:2"));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.CyclePrevious, row)), Is.True);
+            Assert.That(presenter.Category, Is.EqualTo(1));
+            Assert.That(presenter.CapturedPointerId, Is.Null);
+        }
+
+        [Test]
+        public void ConfirmDuringACategoryPressCannotChooseAnUnrelatedItem()
+        {
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(Session(BattleData.Variant));
+            presenter.Open(BattleHudPage.Items);
+            Assert.That(presenter.Abilities().Any(row => row.Denied == null), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "category:1", 5)), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(presenter.ActivatedControl, Is.EqualTo("category:0"));
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Items));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "category:1", 5)), Is.False);
+        }
+
         [TestCase(BattleHudPage.Magic, 3)]
         [TestCase(BattleHudPage.Items, 1)]
         public void ConfirmInAnEmptyCategoryKeepsTheDisplayedTab(BattleHudPage page, int category)
@@ -869,7 +933,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.RecordedInputCount, Is.EqualTo(before));
 
             hud.SetCategory(1);
-            Assert.That(view.SendPointer(BattleHudIntentKind.PointerMove, 0, pointer), Is.True);
+            Assert.That(view.SendPointer(BattleHudIntentKind.PointerMove, 1, pointer, isTouch: true), Is.False);
+            Assert.That(session.RecordedInputCount, Is.EqualTo(before), "A passing finger must not invalidate repeat.");
+            Assert.That(view.SendPointer(BattleHudIntentKind.PointerMove, 0, pointer, isTouch: false), Is.True);
             Assert.That(session.RecordedInputCount, Is.EqualTo(before + 1));
             Assert.That(session.Inputs.Last().Kind, Is.EqualTo(BattleInputKind.MagicMenuFieldDenial));
         }

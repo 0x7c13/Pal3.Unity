@@ -113,7 +113,6 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var settings = Get<GameSettings>();
             bool enabled = settings.IsDebugInfoEnabled, detailed = settings.IsDebugInfoDetailed;
-            int[] devices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             Action restoreSize = SetRenderSize(new Vector2Int(800, 600));
             try
             {
@@ -270,9 +269,72 @@ namespace Pal3.Game.Tests
                 settings.IsDebugInfoDetailed = detailed;
                 menu.HideMenu();
                 restoreSize();
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                    if (!device.native && !devices.Contains(device.deviceId))
-                        InputSystem.RemoveDevice(device);
+            }
+        }
+
+        private static Vector2 TitleHoverPoint(Button target)
+        {
+            var targetRect = (RectTransform)target.transform;
+            foreach (float x in new[] { .2f, .4f, .6f, .8f })
+                foreach (float y in new[] { .2f, .4f, .6f, .8f })
+                {
+                    Vector2 candidate = RectTransformUtility.WorldToScreenPoint(null, targetRect.TransformPoint(
+                        targetRect.rect.min + Vector2.Scale(targetRect.rect.size, new Vector2(x, y))));
+                    var hits = new System.Collections.Generic.List<RaycastResult>();
+                    EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = candidate }, hits);
+                    if (hits.Count > 0 && hits[0].gameObject == target.gameObject)
+                        return candidate;
+                }
+            throw new InvalidOperationException("No hoverable point for " + target.name);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator ReturningToTitleSubmitsTheButtonUnderTheStationaryMouse()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            try
+            {
+                menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+                menu.ShowMenu();
+                Call(menu, "ShowNativeTitle");
+                yield return null;
+                var mouse = CreateTestDevice<Mouse>();
+                var pad = CreateTestDevice<Gamepad>();
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
+                yield return null;
+                Vector2 point = TitleHoverPoint(ButtonFor("旧的回忆"));
+                foreach (ushort buttons in new ushort[] { 0, 1, 0 })
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = buttons });
+                    yield return null;
+                }
+                yield return WaitForSaveRows();
+                Assert.That(View().Title, Is.EqualTo("读取进度"));
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 2 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+                yield return null;
+                yield return null;
+                Button load = ButtonFor("旧的回忆");
+                var image = (Image)load.targetGraphic;
+                string invoked = null;
+                foreach (Button b in View().Selectables.OfType<Button>())
+                {
+                    b.onClick.RemoveAllListeners();
+                    b.onClick.AddListener(() => invoked = b.name);
+                }
+                Assert.That(image.overrideSprite, Is.Not.SameAs(image.sprite));
+                Assert.That(image.overrideSprite, Is.SameAs(load.spriteState.highlightedSprite));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(invoked, Is.EqualTo(load.name));
+            }
+            finally
+            {
+                menu.HideMenu();
             }
         }
 
@@ -281,7 +343,6 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
-            int[] devices = InputSystem.devices.Select(device => device.deviceId).ToArray();
             try
             {
                 menu.ShowMenu();
@@ -293,7 +354,7 @@ namespace Pal3.Game.Tests
 #elif PAL3A
                 Button other = ButtonFor("游戏信息");
 #endif
-                var mouse = InputSystem.AddDevice<Mouse>();
+                var mouse = CreateTestDevice<Mouse>();
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(-100, -100) });
                 yield return null;
                 // Change the actual active device too: a synthetic notification alone
@@ -306,27 +367,22 @@ namespace Pal3.Game.Tests
                 EventSystem.current.SetSelectedGameObject(first.gameObject);
                 yield return null;
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(first.gameObject));
-                Vector2 HoverPoint(Button target)
-                {
-                    var targetRect = (RectTransform)target.transform;
-                    foreach (float x in new[] { .2f, .4f, .6f, .8f })
-                        foreach (float y in new[] { .2f, .4f, .6f, .8f })
-                        {
-                            Vector2 candidate = RectTransformUtility.WorldToScreenPoint(null, targetRect.TransformPoint(
-                                targetRect.rect.min + Vector2.Scale(targetRect.rect.size, new Vector2(x, y))));
-                            var hits = new System.Collections.Generic.List<RaycastResult>();
-                            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = candidate }, hits);
-                            if (hits.Count > 0 && hits[0].gameObject == target.gameObject)
-                                return candidate;
-                        }
-                    throw new InvalidOperationException("No hoverable point for " + target.name);
-                }
-                InputSystem.QueueStateEvent(mouse, new MouseState { position = HoverPoint(first) });
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = TitleHoverPoint(first) });
                 yield return null;
                 yield return null;
                 Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(first.gameObject),
                     "Moving onto the same selected control must preserve its preview owner.");
-                Vector2 point = HoverPoint(other);
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.DownArrow));
+                yield return null;
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+                yield return null;
+                Button next = EventSystem.current.currentSelectedGameObject.GetComponent<Button>();
+                Assert.That(next, Is.Not.SameAs(first));
+                Image parked = (Image)first.targetGraphic;
+                Assert.That(parked.overrideSprite, Is.SameAs(parked.sprite));
+                Assert.That(((Image)next.targetGraphic).overrideSprite, Is.SameAs(next.spriteState.selectedSprite));
+                EventSystem.current.SetSelectedGameObject(first.gameObject);
+                Vector2 point = TitleHoverPoint(other);
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
                 yield return null;
                 yield return null;
@@ -347,9 +403,6 @@ namespace Pal3.Game.Tests
             finally
             {
                 menu.HideMenu();
-                foreach (InputDevice device in InputSystem.devices.ToArray())
-                    if (!device.native && !devices.Contains(device.deviceId))
-                        InputSystem.RemoveDevice(device);
             }
         }
     }

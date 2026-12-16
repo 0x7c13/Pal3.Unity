@@ -63,8 +63,8 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(weapons[0]));
                 if (shortcuts)
                 {
-                    keyboard = InputSystem.AddDevice<Keyboard>();
-                    pad = InputSystem.AddDevice<Gamepad>();
+                    keyboard = CreateTestDevice<Keyboard>();
+                    pad = CreateTestDevice<Gamepad>();
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                     InputSystem.QueueStateEvent(pad, new GamepadState());
                     yield return null;

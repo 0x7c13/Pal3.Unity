@@ -494,14 +494,11 @@ namespace Pal3.Game.GameSystems.Team
 
             // A reward without a usable equipment target stays in the bag.
             TryEquip(command.ActorId, (EquipmentSlot)command.Slot, command.ItemId);
-            if (!notifyLinked)
-            {
-                _inventory.NotifyItemGranted(command.ItemId, command.Count);
-                return;
-            }
-
             foreach ((int itemId, long delta) in changes)
             {
+                bool notify = itemId == command.ItemId ? !command.SuppressPrimaryNotification : notifyLinked;
+                if (!notify)
+                    continue;
                 if (delta > 0)
                     _inventory.NotifyItemGranted(itemId, (int)delta);
                 else if (delta < 0)

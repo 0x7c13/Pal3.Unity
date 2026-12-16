@@ -57,10 +57,7 @@ namespace Pal3.Game.GameSystems.Battle
         internal int SpiritWheelUseCount => _state.SpiritWheelUseCount;
 #endif
 
-        internal uint GetContactEncounterCount(uint authoredCount)
-        {
-            return _actors.HasFieldEffect(PlayerProgressManager.FieldEffects.LureMoreMonsters) ? 6u : authoredCount;
-        }
+        internal uint GetContactEncounterCount(uint authoredCount) => _actors.GetContactEncounterCount(authoredCount);
 
         internal SavedBattleProgress Capture()
         {
@@ -222,7 +219,8 @@ namespace Pal3.Game.GameSystems.Battle
             return actor;
         }
 
-        internal void SkipEncounter() => _state.LastOutcome = EncounterOutcome.Victory;
+        internal void SkipEncounter(bool mustFail) =>
+            _state.LastOutcome = mustFail ? EncounterOutcome.Defeat : EncounterOutcome.Victory;
 
         internal bool HasPersonalAutomation => _state.AiProfiles.Values.Any(flags => (flags & 32) != 0);
 

@@ -31,33 +31,13 @@ namespace Pal3.Game.Tests
     {
         private sealed class MiniGameDebugDevicesScope : IDisposable
         {
-            private readonly Keyboard _previousKeyboard = Keyboard.current;
-            private readonly Gamepad _previousGamepad = Gamepad.current;
-            private readonly Mouse _previousMouse = Mouse.current;
+            private readonly FieldInputScope _input = FieldInputScope.Begin();
 
-            internal readonly Keyboard Keyboard;
-            internal readonly Gamepad Gamepad;
-            internal readonly Mouse Mouse;
+            internal readonly Keyboard Keyboard = CreateTestDevice<Keyboard>();
+            internal readonly Gamepad Gamepad = CreateTestDevice<Gamepad>();
+            internal readonly Mouse Mouse = CreateTestDevice<Mouse>();
 
-            internal MiniGameDebugDevicesScope()
-            {
-                Keyboard = InputSystem.AddDevice<Keyboard>();
-                Gamepad = InputSystem.AddDevice<Gamepad>();
-                Mouse = InputSystem.AddDevice<Mouse>();
-                Keyboard.MakeCurrent();
-                Gamepad.MakeCurrent();
-                Mouse.MakeCurrent();
-            }
-
-            public void Dispose()
-            {
-                InputSystem.RemoveDevice(Keyboard);
-                InputSystem.RemoveDevice(Gamepad);
-                InputSystem.RemoveDevice(Mouse);
-                _previousKeyboard?.MakeCurrent();
-                _previousGamepad?.MakeCurrent();
-                _previousMouse?.MakeCurrent();
-            }
+            public void Dispose() => _input.Dispose();
         }
 
         private static Vector2 MiniGameButtonScreenCenter(Button button, Canvas canvas)
@@ -147,7 +127,7 @@ namespace Pal3.Game.Tests
                             .WithButton(MouseButton.Right));
                     yield return null;
 
-                    MiniGameInput sampledDuringDebug = MiniGameInput.Devices();
+                    MiniGameInput sampledDuringDebug = screen.SampleDevices();
                     Assert.That(sampledDuringDebug.DeviceSample, Is.False);
                     Assert.That(sampledDuringDebug.Primary, Is.False);
                     Assert.That(sampledDuringDebug.Cancel, Is.False);
@@ -557,7 +537,7 @@ namespace Pal3.Game.Tests
                         .WithButton(MouseButton.Right));
                 yield return null;
 
-                MiniGameInput sampledDuringDebug = MiniGameInput.Devices();
+                MiniGameInput sampledDuringDebug = screen.SampleDevices();
                 Assert.That(sampledDuringDebug.DeviceSample, Is.False);
                 Assert.That(sampledDuringDebug.Primary, Is.False);
                 Assert.That(sampledDuringDebug.Cancel, Is.False);

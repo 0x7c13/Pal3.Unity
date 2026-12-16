@@ -318,7 +318,11 @@ namespace Pal3.Game.GamePlay
                 var bounds = sceneObject.GetRendererBounds();
                 Vector3 closestPoint = bounds.ClosestPoint(actorCenterPosition);
                 float distanceToActor = Vector3.Distance(actorCenterPosition, closestPoint);
-                Vector3 actorToObjectFacing = (canJump ? bounds.center : closestPoint) - actorCenterPosition;
+                // A pickup's mesh can be off-center (M20/3). Use the ground
+                // positions for facing so a pickup beside the player cannot take a jump.
+                Vector3 actorToObjectFacing = canJump
+                    ? sceneObject.GetGameEntity().Transform.Position - _playerActorGameEntity.Transform.Position
+                    : closestPoint - actorCenterPosition;
                 float facingAngle = Vector2.Angle(
                     new Vector2(actorFacingDirection.x, actorFacingDirection.z),
                     new Vector2(actorToObjectFacing.x, actorToObjectFacing.z));

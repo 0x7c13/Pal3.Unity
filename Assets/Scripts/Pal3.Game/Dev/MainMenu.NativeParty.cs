@@ -18,6 +18,7 @@ namespace Pal3.Game.Dev
     using State;
     using GameSystems.Team;
     using TMPro;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
@@ -289,15 +290,20 @@ namespace Pal3.Game.Dev
                 icons.Add(@"ui\GameMainUI\State\state3.tga");
             }
 
+            // Use the strip between the time display and the first portrait.
+            // Keep the vertical page title clear when several effects are active.
+#if PAL3
+            const float size = 24f;
+            const float top = 66f;
+#elif PAL3A
+            const float size = 19f;
+            const float top = 43f;
+#endif
+            const float stride = size + 5f;
+            float left = 772f - size - (icons.Count - 1) * stride;
             for (int i = 0; i < icons.Count; i++)
             {
-                DrawNativePicture(view, icons[i], new Rect(
-#if PAL3
-                    626, 14, 48, 54
-#elif PAL3A
-                    600, 15, 48, 55
-#endif
-                    ), preserveAspect: true);
+                DrawNativePicture(view, icons[i], new Rect(left + i * stride, top, size, size), preserveAspect: true);
             }
         }
 
@@ -342,9 +348,9 @@ namespace Pal3.Game.Dev
                 ActorCombatStateType? poison = _progress.GetRolePoison(actorId);
 
 #if PAL3
-                // Exact original PAL3 C++ (stateui.cpp:382-434,1174-1205; mainpropui.cpp; mainequipui.cpp; magicui.cpp)
-                // and live Win11 800x600 client coordinates with 1:1 intrinsic HeadBk (115x100) and Bar (86x12).
-                float top = i == 0 ? 62f : 60f + i * 122f;
+                // The vertical page title is baked into the frame. Leave it clear
+                // and keep four 100px portraits above the bottom toolbar at y=542.
+                float top = 94f + i * 110f;
                 Rect headBkRect = new(686f, top, 115f, 100f);
                 Rect jingBarRect = new(614f, top + 21f, 86f, 12f);
                 Rect qiBarRect = new(606f, top + 49f, 86f, 12f);
@@ -987,9 +993,12 @@ namespace Pal3.Game.Dev
 
         private void AttachNativeRowHook(GameObject target, Action onHover,
             Action onSelect = null, Action onHoverExit = null, Action onMouseDoubleClick = null,
-            Action onDeselect = null, Action onSubmit = null)
+            Action onDeselect = null, Action onSubmit = null,
+            bool previewOnTouchPress = false, Action onTouchInspect = null)
         {
             NativeMenuRowHook hook = target.AddComponent<NativeMenuRowHook>();
+            hook.Control = target.GetComponent<NativeMenuControl>();
+            hook.Control.EndMousePreview = onHoverExit;
             hook.OnHover = onHover;
             hook.OnFocus = onSelect ?? onHover;
             hook.OnHoverExit = onHoverExit;
@@ -997,6 +1006,14 @@ namespace Pal3.Game.Dev
             hook.SubmitAction = onSubmit;
             hook.CanActivate = CanActivateNativeRow;
             hook.OnFocusExit = onDeselect;
+            if (previewOnTouchPress)
+            {
+                hook.PreviewButton = target.GetComponent<MenuHighlight>();
+                hook.PreviewButton.PressCanceled = hook.EndTouchPreview;
+            }
+            hook.OnTouchInspect = onTouchInspect;
+            if (onMouseDoubleClick != null || onTouchInspect != null)
+                target.GetComponent<NativeMenuButton>().RowAction = hook.GetClickAction;
         }
 
         private void AttachNativeWestKeyHandler(Transform parent, Action onWestPressed)
@@ -1022,13 +1039,16 @@ namespace Pal3.Game.Dev
         }
 
         private sealed class NativeMenuRowHook : MonoBehaviour,
+            IPointerDownHandler,
+            IPointerUpHandler,
+            IPointerMoveHandler,
             IPointerEnterHandler,
             IPointerExitHandler,
             ISelectHandler,
             IDeselectHandler,
-            IPointerClickHandler,
             ISubmitHandler
         {
+            public NativeMenuControl Control;
             public Action OnHover;
             public Action OnFocus;
             public Action OnHoverExit;
@@ -1036,10 +1056,81 @@ namespace Pal3.Game.Dev
             public Action OnMouseDoubleClick;
             public Action SubmitAction;
             public Func<bool> CanActivate;
+            public MenuHighlight PreviewButton;
+            public Action OnTouchInspect;
+            private (int Id, int Serial)? _previewPointer;
 
-            public void OnPointerEnter(PointerEventData eventData) => OnHover?.Invoke();
+            private bool OwnsPreviewPress(PointerEventData data) =>
+                PreviewButton != null && data.IsTouch() && PreviewButton.Group.Presses.OwnsPress(PreviewButton, data);
 
-            public void OnPointerExit(PointerEventData eventData) => OnHoverExit?.Invoke();
+            public void OnPointerDown(PointerEventData eventData)
+            {
+                if (OwnsPreviewPress(eventData))
+                {
+                    Activate(() =>
+                    {
+                        _previewPointer = eventData.PressId();
+                        OnHover?.Invoke();
+                    });
+                }
+            }
+
+            public void OnPointerUp(PointerEventData eventData)
+            {
+                if (_previewPointer.HasValue && _previewPointer == eventData.PressId())
+                    EndTouchPreview();
+            }
+
+            public void EndTouchPreview()
+            {
+                if (!_previewPointer.HasValue)
+                    return;
+                _previewPointer = null;
+                OnHoverExit?.Invoke();
+            }
+
+            private void OnDisable()
+            {
+                _previewPointer = null;
+                if (Control != null && Control.View.MousePreview == Control)
+                    Control.View.MousePreview = null;
+            }
+
+            private void EndMousePreview()
+            {
+                Control.View.MousePreview = null;
+                OnHoverExit?.Invoke();
+            }
+
+            public void OnPointerMove(PointerEventData eventData)
+            {
+                // A real mouse can resume inside a row without another Enter.
+                if (!eventData.IsTouch() && Control.View.MousePreview != Control && eventData.MovedOver(transform))
+                    OnPointerEnter(eventData);
+            }
+
+            public void OnPointerEnter(PointerEventData eventData)
+            {
+                if (_previewPointer.HasValue && _previewPointer == eventData.PressId() && OwnsPreviewPress(eventData))
+                    Activate(OnHover);
+                else if (!_previewPointer.HasValue && !eventData.IsTouch())
+                {
+                    // Scrolling beneath a stationary mouse also generates Enter.
+                    if (eventData is ExtendedPointerEventData { device: Mouse } && !Control.View.AcceptsMouseHover)
+                        return;
+                    Control.View.MousePreview = Control;
+                    OnHover?.Invoke();
+                }
+            }
+
+            public void OnPointerExit(PointerEventData eventData)
+            {
+                // Keep ownership until Up. A finger can return and still click.
+                if (_previewPointer.HasValue && _previewPointer == eventData.PressId() && OwnsPreviewPress(eventData))
+                    OnHoverExit?.Invoke();
+                else if (!eventData.IsTouch() && Control.View.MousePreview == Control)
+                    EndMousePreview();
+            }
 
             public void OnSelect(BaseEventData eventData)
             {
@@ -1055,11 +1146,22 @@ namespace Pal3.Game.Dev
                     Activate(SubmitAction);
             }
 
-            public void OnPointerClick(PointerEventData eventData)
+            public Action GetClickAction(PointerEventData data)
             {
-                if (eventData is ExtendedPointerEventData
-                    { device: Mouse, button: PointerEventData.InputButton.Left, clickCount: >= 2 })
-                    Activate(OnMouseDoubleClick);
+                if (OnTouchInspect != null && data.IsTouch())
+                    return Inspect;
+                if (OnMouseDoubleClick != null && data is ExtendedPointerEventData { device: Mouse, clickCount: >= 2 })
+                    return DoubleClick;
+                return null;
+            }
+
+            private void DoubleClick() => Activate(OnMouseDoubleClick);
+
+            private void Inspect()
+            {
+                // Disabled gallery tracks can still be inspected after a tap.
+                if (isActiveAndEnabled && CanActivate() && AreAncestorCanvasGroupsInteractable())
+                    OnTouchInspect();
             }
 
             private void Activate(Action action)

@@ -247,7 +247,7 @@ namespace Pal3.Game.Tests
                             ((RectTransform)forfeit.transform).TransformPoint(((RectTransform)forfeit.transform).rect.center));
                         var mouse = Mouse.current;
                         if (mouse == null || mouse.native)
-                            mouse = InputSystem.AddDevice<Mouse>();
+                            mouse = CreateTestDevice<Mouse>();
                         InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });
                         yield return null;
                         InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
@@ -265,7 +265,7 @@ namespace Pal3.Game.Tests
                         var touch = Touchscreen.current;
                         if (touch == null || touch.native)
                         {
-                            touch = InputSystem.AddDevice<Touchscreen>();
+                            touch = CreateTestDevice<Touchscreen>();
                             yield return null;
                         }
                         // Same-frame touch Began + Ended through real EventSystem before live MiniGameDriver.Update.

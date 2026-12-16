@@ -33,10 +33,10 @@ namespace Pal3.Game.GameSystems.Dialogue
     using State;
     using TMPro;
     using UI;
+    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.DualShock;
     using UnityEngine.UI;
 
     public sealed partial class DialogueManager : IDisposable,
@@ -47,6 +47,8 @@ namespace Pal3.Game.GameSystems.Dialogue
         ICommandExecutor<DialogueRenderHeadTextCommand>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<DialogueAddSelectionsCommand>,
+        ICommandExecutor<ActiveInputDeviceChangedNotification>,
+        ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<DialogueRenderTextWithTimeLimitCommand>,
         ICommandExecutor<ScriptFinishedRunningNotification>,
         ICommandExecutor<ResetGameStateCommand>
@@ -146,12 +148,14 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             _inputActions = inputManager.GetPlayerInputActions();
             _inputActions.Cutscene.Continue.performed += SkipDialoguePerformed;
+            _gameStateManager.DebugStateLeft += RetireChoicePresses;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            _gameStateManager.DebugStateLeft -= RetireChoicePresses;
 #if PAL3
             CancelStarForestDialogue();
 #endif
@@ -541,12 +545,24 @@ namespace Pal3.Game.GameSystems.Dialogue
             _isSkipDialogueRequested = false;
         }
 
-        private void SkipDialoguePerformed(InputAction.CallbackContext _)
+        private void SkipDialoguePerformed(InputAction.CallbackContext context)
         {
             if (_gameStateManager.IsDebugging)
                 return;
             if (_heads.Count > 0)
             {
+                // A direct hit belongs to the button under the pointer. The
+                // global Continue action fires on Down, before a tap can cancel.
+                if (context.control?.device is Pointer pointer)
+                {
+                    Vector2 point = pointer.position.ReadValue();
+                    foreach (HeadDialogue head in _heads.Values)
+                    {
+                        if (head.Rect != null && head.Rect.gameObject.activeInHierarchy &&
+                            RectTransformUtility.RectangleContainsScreenPoint(head.Rect, point))
+                            return;
+                    }
+                }
                 CloseHeadDialogue(_heads.Keys.Last());
                 return;
             }
@@ -643,9 +659,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             Button firstButton = _selectionButtons.First().GetComponentInChildren<Button>();
 
             InputDevice lastActiveInputDevice = _inputManager.GetLastActiveInputDevice();
-            if (lastActiveInputDevice == Keyboard.current ||
-                lastActiveInputDevice == Gamepad.current ||
-                lastActiveInputDevice == DualShockGamepad.current)
+            if (lastActiveInputDevice is Keyboard or Gamepad)
             {
                 _eventSystem.firstSelectedGameObject = firstButton.gameObject;
                 firstButton.Select();
@@ -660,16 +674,61 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialogueSelectionButtonsCanvas.enabled = true;
         }
 
+        // The UI module stays active while a different state owns input.
+        // Releasing a finger after returning must not answer the dialogue.
+        public void Execute(GameStateChangedNotification command)
+        {
+            RetireChoicePresses();
+            foreach (var head in _heads.Values)
+            {
+                if (head.Button != null)
+                    head.Button.RetirePendingPresses();
+            }
+        }
+
+        private void RetireChoicePresses()
+        {
+            if (_selectionButtons.Count > 0)
+                _dialogueSkin.Choices.Presses.RetirePendingPresses();
+        }
+
+        public void Execute(ActiveInputDeviceChangedNotification command)
+        {
+            if (command.Device is not (Keyboard or Gamepad) || _selectionButtons.Count == 0 ||
+                !_dialogueSelectionButtonsCanvas.enabled || _gameStateManager.IsDebugging ||
+                _gameStateManager.GetCurrentState() != GameState.UI)
+                return;
+
+            _dialogueSkin.Choices.ResumeNavigation();
+            Button first = null;
+            foreach (GameObject choice in _selectionButtons)
+            {
+                Button button = choice.GetComponentInChildren<Button>();
+                if (button == null || !button.isActiveAndEnabled || !button.IsInteractable())
+                    continue;
+                if (button.gameObject == _eventSystem.currentSelectedGameObject)
+                    return;
+                first ??= button;
+            }
+            if (first != null)
+            {
+                _eventSystem.firstSelectedGameObject = first.gameObject;
+                first.Select();
+            }
+        }
+
         private bool CanCommitSelection(GameObject selectionButton, Button button)
         {
-            return !_gameStateManager.IsDebugging &&
-                _gameStateManager.GetCurrentState() == GameState.UI &&
-                _dialogueSelectionButtonsCanvas.enabled &&
-                selectionButton != null &&
-                button != null &&
-                button.IsInteractable() &&
-                button.gameObject.activeInHierarchy &&
-                _selectionButtons.Contains(selectionButton);
+            if (_gameStateManager.IsDebugging || _gameStateManager.GetCurrentState() != GameState.UI ||
+                !_dialogueSelectionButtonsCanvas.enabled || selectionButton == null || button == null ||
+                !button.IsInteractable() || !button.gameObject.activeInHierarchy || !_selectionButtons.Contains(selectionButton))
+                return false;
+
+            var row = (RectTransform)selectionButton.transform;
+            if (NativeMenuView.IsPartiallyVisibleInScroll(_choiceScroll, row))
+                return !button.TryGetComponent(out DialogueChoiceFocus focus) || focus.RevealedFrame != Time.frameCount;
+            ScrollChoiceIntoView(row);
+            return false;
         }
 
         private void SelectionButtonClicked(int index)

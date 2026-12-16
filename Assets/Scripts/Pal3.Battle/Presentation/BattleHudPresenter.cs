@@ -553,6 +553,20 @@ namespace Pal3.Battle.Presentation
             return built;
         }
 
+        // Both the recovery and status tabs draw from type 1. A mixed item can appear on both.
+        private static bool MatchesItemCategory(BattleAbilityDefinition ability, int category)
+        {
+            return category switch
+            {
+                0 => ability.ItemType == 1 && (ability.Revives || ability.Attributes.Any(effect =>
+                    effect.Attribute <= 2 && (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0))),
+                1 => ability.ItemType == 2,
+                2 => ability.ItemType == 1 && ability.States.Any(effect =>
+                    effect.State <= BattleState.PoisonResist && effect.State is not (BattleState.Dying or BattleState.Death)),
+                _ => false
+            };
+        }
+
         private IReadOnlyList<BattleHudAbility> BuildAbilities()
         {
             bool item = Page == BattleHudPage.Items;
@@ -564,14 +578,13 @@ namespace Pal3.Battle.Presentation
                 _session.CopyHudInventoryEntries(_itemBuffer);
                 _seenAbilityIds.Clear();
                 IReadOnlyDictionary<int, BattleAbilityDefinition> itemTable = _session.Definitions.Items;
-                int targetItemType = Category + 1;
                 var itemRows = new List<BattleHudAbility>();
                 for (int i = 0; i < _itemBuffer.Count; i++)
                 {
                     BattleHudItemEntry entry = _itemBuffer[i];
                     if (entry.Count <= 0 || !_seenAbilityIds.Add(entry.Id) ||
                         !itemTable.TryGetValue(entry.Id, out BattleAbilityDefinition ability) ||
-                        ability.ItemType != targetItemType)
+                        !MatchesItemCategory(ability, Category))
                         continue;
                     itemRows.Add(new BattleHudAbility
                     {

@@ -229,6 +229,9 @@ namespace Pal3.Game.Dev
                 yield break;
             }
 
+            // A disabled CanvasGroup still receives pointer events. Drop
+            // presses and queued clicks from the wait before reopening it.
+            _nativeView.Highlights.Presses.CancelPress();
             _mainMenuCanvasGroup.interactable = true;
             if (IsInheritanceSelectionReady(firstSelected))
             {

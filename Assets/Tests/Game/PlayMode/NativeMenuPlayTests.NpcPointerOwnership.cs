@@ -179,7 +179,7 @@ namespace Pal3.Game.Tests
             NpcPointerAssertNoFacingUi(point);
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             try
             {
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2 });

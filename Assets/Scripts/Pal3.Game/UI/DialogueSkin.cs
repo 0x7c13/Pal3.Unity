@@ -25,6 +25,7 @@ namespace Pal3.Game.UI
         private readonly Texture2D _outlineTexture;
         private readonly Sprite _outline;
         private readonly NativeMenuArt _art;
+        internal readonly MenuHighlightGroup Choices = new(followMouseOnLayout: true);
         private Sprite _nativeButton;
         private readonly Dictionary<ISprite, (Sprite Sprite, Color Average)> _portraits = new();
         private readonly List<Image> _backgrounds = new();
@@ -278,7 +279,7 @@ namespace Pal3.Game.UI
             label.alignment = TextAlignmentOptions.Midline;
             label.margin = Vector4.zero;
             label.transform.SetAsLastSibling();
-            button.gameObject.AddComponent<DialogueChoiceHighlight>().Initialize(focus);
+            MenuHighlight.Attach(button, Choices, lit => focus.enabled = lit);
         }
 
         private static Image CreateChoiceImage(string name, Transform parent)

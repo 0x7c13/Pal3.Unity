@@ -95,6 +95,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 context.LoopSound = _audio.BeginMiniGameSound;
                 context.Music = _audio.BeginMiniGameMusic;
                 Runtime = new MiniGameRuntimeHost(_data, _font, _events, context);
+                Runtime.IsInputBlocked = () => _states.IsDebugging;
                 switch (game)
                 {
                     case TitleMiniGame.Appraisal:

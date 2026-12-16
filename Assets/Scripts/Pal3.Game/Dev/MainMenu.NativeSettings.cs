@@ -82,7 +82,7 @@ namespace Pal3.Game.Dev
         private void DrawSettingsCategories()
         {
             string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "战斗 · 文字版本", "游戏资源 · 存档读取" };
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取" };
             for (int i = 0; i < categories.Length; i++)
             {
                 var category = (SettingsCategory)i;
@@ -207,22 +207,31 @@ namespace Pal3.Game.Dev
 
         private void SettingsToggle(string title, string hint, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
         {
+            float y = SettingsRow(title, hint);
+            SettingsToggleButton(title, new Rect(574, y + 8, 174, 34), get, set, enabled, rebuild);
+        }
+
+        private Button SettingsToggleButton(string title, Rect bounds, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
+        {
+            string Value() => get() ? "开启" : "关闭";
             Button button = null;
-            button = SettingsValue(title, hint, get() ? "开启" : "关闭", () =>
+            button = SettingsButton(title + "：" + Value(), bounds, () =>
             {
                 set(!get());
                 if (rebuild)
                 {
-                    _settingsFocus = title + "：" + (get() ? "开启" : "关闭");
+                    _settingsFocus = title + "：" + Value();
                     ShowNativeSettingsPage();
                 }
                 else
                 {
-                    button.name = title + "：" + (get() ? "开启" : "关闭");
-                    button.GetComponentInChildren<TextMeshProUGUI>().text = get() ? "开启" : "关闭";
+                    button.name = title + "：" + Value();
+                    button.GetComponentInChildren<TextMeshProUGUI>().text = Value();
                     button.GetComponent<NativeMenuControl>().Label = button.name;
                 }
-            }, enabled);
+            }, enabled: enabled);
+            button.GetComponentInChildren<TextMeshProUGUI>().text = Value();
+            return button;
         }
 
         private void SettingsSlider(string title, string hint, float value, float minimum, float maximum,
@@ -411,7 +420,7 @@ namespace Pal3.Game.Dev
         private void DrawAutomaticBattleSetting(BattleManager battles)
         {
             bool enabled = _gameSettings.IsTurnBasedCombatEnabled;
-            const string disabledHint = "需先开启战斗；保留原有偏好";
+            const string disabledHint = "请在标题画面「逆天改命」的全局设置中开启战斗";
             if (_isInInitView || !battles.Progress.HasPersonalAutomation)
             {
                 SettingsToggle("自动战斗", enabled ? "全队自动行动，也可在队列中单独设置角色" : disabledHint,
@@ -434,8 +443,6 @@ namespace Pal3.Game.Dev
 
         private void DrawSettingsGame()
         {
-            SettingsToggle("开启战斗", "关闭后自动胜利并跳过战斗", () => _gameSettings.IsTurnBasedCombatEnabled,
-                value => _gameSettings.IsTurnBasedCombatEnabled = value, rebuild: true);
             var battles = ServiceLocator.Instance.Get<BattleManager>();
             DrawAutomaticBattleSetting(battles);
             SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>

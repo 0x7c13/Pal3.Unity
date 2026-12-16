@@ -82,10 +82,12 @@ namespace Pal3.BattleEditor
             _layoutPage = default;
             _layoutCategory = 0;
             _layoutMenuRevision = 0;
+            _abilityPreview = null;
             _gamepadPointingDirection = null;
             _hintGamepad = null;
             _commandSelectedByButton = false;
-            _inputEnabled = _navigationInput = false;
+            _inputEnabled = _navigationInput = _touchPointer = false;
+            _lastPointer = null;
             _listScroll = Vector2.zero;
             LastDrawnAbilityRowCount = 0;
         }
@@ -115,6 +117,7 @@ namespace Pal3.BattleEditor
                 _inspectControls.Clear();
                 if (_preparedPointerBattle != combat || _preparedPointerPreview != preview)
                     ClearPreparedPointerClock();
+                _abilityPreview = null;
                 _layout = new BattleHudLayout(combat.Variant);
             }
             _vitalDisplay.Bind(combat);
@@ -170,11 +173,7 @@ namespace Pal3.BattleEditor
                     !ForeignGuiPointer && content.Contains(Event.current.mousePosition))
                 {
                     MouseScrolled?.Invoke();
-                    if (_navigationInput)
-                    {
-                        PointerTookControl?.Invoke();
-                        _navigationInput = false;
-                    }
+                    TakePointerInput(Event.current.mousePosition, isTouch: false);
                 }
                 HandleGuiInput(Event.current, content);
                 if (Event.current.type == EventType.Repaint)
@@ -192,6 +191,7 @@ namespace Pal3.BattleEditor
                     _layoutPage = _presenter.Page;
                     _layoutCategory = _presenter.Category;
                     _layoutMenuRevision = _presenter.MenuViewRevision;
+                    _abilityPreview = null;
                     _listScroll = Vector2.zero;
                     _touchPanel = default;
                     _touchScrollLimit = 0;
@@ -201,7 +201,11 @@ namespace Pal3.BattleEditor
                 var menu = _presenter.CaptureMenuView();
                 _renderFocus = menu.Focus;
                 _renderFocusedId = menu.FocusedId;
-                _pointer = _navigationInput ? new Vector2(float.NegativeInfinity, float.NegativeInfinity) : _viewport.ToCanvas(Event.current.mousePosition);
+                // Repaint can retain the last tap after the touch has opened another page.
+                // A touch-capable desktop can still return to mouse input without changing layout.
+                bool canHover = _inputEnabled && AcceptGuiPointer && !_navigationInput && !_touchPointer &&
+                    Event.current.pointerType != PointerType.Touch;
+                _pointer = canHover ? _viewport.ToCanvas(Event.current.mousePosition) : Vector2.negativeInfinity;
                 IReadOnlyList<BattleActorSnapshot> actors;
                 using (new BattleHudCanvas(_viewport))
                 {
@@ -296,6 +300,8 @@ namespace Pal3.BattleEditor
             if (controllerChanged || previousPage != _presenter.Page || previousTarget != _presenter.Target ||
                 previousPointer != _presenter.CapturedPointerId)
             {
+                if (controllerChanged || previousPage != _presenter.Page)
+                    _focusBeforeTouch = null;
                 if (previousPointer is int pointer)
                     _retiredPointers.Add(pointer);
                 CancelInput();
@@ -354,7 +360,8 @@ namespace Pal3.BattleEditor
         // input dispatcher is the sole path into the shared presenter.
         private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true, int category = -1)
         {
-            bool hover = rect.Contains(_pointer);
+            // Command sprites overlap. The dispatcher has already picked one opaque pixel.
+            bool hover = _presenter.Page != BattleHudPage.Commands && rect.Contains(_pointer);
             string control = ControlId(name);
             bool enabled = IsRenderFocusEnabled(control);
             // Cache only the fixed artwork names and label. Hit testing still uses
@@ -365,9 +372,11 @@ namespace Pal3.BattleEditor
                 _buttonSprites.Add((name, tooltip), sprites);
             }
             RegisterControl(control, rect, SpriteTexture(sprites.Normal));
-            // Gold marks the active category only. Navigation focus has its own pulse below.
-            bool highlight = category >= 0 ? _presenter.Category == category : selected || hover || control == _renderFocusedId;
-            string sprite = !enabled && disabledImage ? sprites.Disabled : highlight ? sprites.Highlight : sprites.Normal;
+            // The active tab and AI flags describe the displayed state.
+            // Navigation focus has its own pulse and must not change that state.
+            bool toggle = control?.StartsWith("flag:", StringComparison.Ordinal) == true;
+            bool lit = category >= 0 ? _presenter.Category == category : selected || !toggle && (hover || control == _renderFocusedId);
+            string sprite = !enabled && disabledImage ? sprites.Disabled : lit ? sprites.Highlight : sprites.Normal;
             Color before = GUI.color;
             if (!enabled && !disabledImage)
                 GUI.color = new Color(1, 1, 1, .4f);
@@ -378,6 +387,8 @@ namespace Pal3.BattleEditor
                 float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
                 GUI.color *= new Color(pulse, pulse, pulse, 1f);
             }
+            else if (toggle && hover)
+                GUI.color *= new Color(1, .9f, .7f, 1);
             Sprite(sprite, rect);
             GUI.color = before;
             GUI.Label(rect, sprites.Label);
@@ -406,7 +417,16 @@ namespace Pal3.BattleEditor
             GUI.color = previous;
         }
 
-        public string NavigationFocusedControl => _navigationInput ? _presenter.FocusedId : null;
+        public string NavigationFocusedControl
+        {
+            get
+            {
+                // The spirit wheel is drawn by the preview, outside the command
+                // panel. Its pointer focus is also the next confirmation target.
+                string focus = _presenter.FocusedId;
+                return _navigationInput || focus?.StartsWith("wheel:", StringComparison.Ordinal) == true ? focus : null;
+            }
+        }
 
         private string ActorName(BattleActorSnapshot actor) => _data.Database.CombatActorInfos.TryGetValue(actor.ActorId, out var info) ? info.Name : actor.ActorId.ToString();
     }

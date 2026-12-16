@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Dev;
     using GameSystems.Battle;
+    using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
     using State;
@@ -151,6 +152,63 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator PartyStatusShowsStackedFieldEffectsAboveFullSidebar()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var team = Get<TeamManager>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            var original = team.GetActorsInTeam().ToList();
+            var positions = original.ToDictionary(actor => actor, actor => team.GetFormationPosition(actor));
+#if PAL3
+            int[] items = { 6402, 6406, 6403, 6404 };
+#elif PAL3A
+            int[] items = { 6402, 6406, 6404 };
+#endif
+            try
+            {
+                ClearTeamMembers(team);
+                for (int i = 0; i < 4; i++)
+                    team.AddActor((PlayerActorId)i);
+                foreach (int item in items)
+                {
+                    Assert.That(inventory.TryAdd(item, 1), Is.True);
+                    Assert.That(progress.TryUseFieldItem(item, null), Is.True, $"Use field item {item}");
+                }
+
+                menu.ShowMenu();
+                menu.ShowNativeParty();
+                yield return null;
+                Capture(View(), "Status-stacked-effects");
+                var images = View().Content.GetComponentsInChildren<Image>();
+                var portraits = images.Where(image => image.name.StartsWith("HeadBk ", StringComparison.Ordinal)).ToArray();
+                Assert.That(portraits.Length, Is.EqualTo(4));
+                float firstRow = portraits.Min(image => GetStageRect(image.rectTransform).yMin);
+                var icons = images.Where(image => image.sprite != null &&
+                        image.sprite.name.Contains(@"\state\state", StringComparison.OrdinalIgnoreCase))
+                    .Select(image => GetStageRect(image.rectTransform)).OrderBy(rect => rect.xMin).ToArray();
+                Assert.That(icons.Length, Is.EqualTo(items.Length));
+                float previousRight = 646f;
+                foreach (var icon in icons)
+                {
+                    Assert.That(icon.xMin, Is.GreaterThan(previousRight));
+                    Assert.That(icon.xMax, Is.LessThan(784f));
+                    Assert.That(icon.yMin, Is.GreaterThan(MainMenu.NativeTimeMoneyRect.yMax));
+                    Assert.That(icon.yMax, Is.LessThan(firstRow));
+                    previousRight = icon.xMax;
+                }
+            }
+            finally
+            {
+                progress.UpdateFieldExperienceBoost(PlayerProgressManager.FieldEffectsDuration + 1f);
+                RestoreTeamState(team, original, positions);
+                menu.HideMenu();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator PartyMenuOrderMatchesOriginalIdentityAcrossOpeningJoinSwapRejoinAndMenuPages()
         {
             yield return BootAndEnter();
@@ -239,6 +297,7 @@ namespace Pal3.Game.Tests
                 menu.ShowNativeInventory();
                 yield return null;
                 AssertPartySidebarOrder(expectedWithFifth);
+                CaptureLayoutScreenshot(View(), "C06-inventory-full-party");
                 AssertActorCycleOrder(menu, expectedWithFifth);
 
                 menu.ShowNativeEquipment(actor0, EquipmentSlot.Weapon);
@@ -419,21 +478,27 @@ namespace Pal3.Game.Tests
                 "Sidebar HeadBk frames must match the visible party member count.");
 
             float previousButtonY = float.NegativeInfinity;
-            float previousHeadY = float.NegativeInfinity;
+            float previousHeadBottom = float.NegativeInfinity;
+            var vitals = View().Content.GetComponentsInChildren<TextMeshProUGUI>();
             for (int i = 0; i < expected.Length; i++)
             {
                 int actorId = (int)expected[i];
                 Button button = sidebarButtons.Single(item => item.gameObject.name == "SidebarRole " + actorId);
                 Image headBk = headBackgrounds.Single(item => item.gameObject.name == "HeadBk " + actorId);
                 float buttonY = GetStageRect((RectTransform)button.transform).yMin;
-                float headY = GetStageRect(headBk.rectTransform).yMin;
+                Rect head = GetStageRect(headBk.rectTransform);
+                Rect jing = GetStageRect(vitals.Single(label => label.name == "Jing " + actorId + "Val").rectTransform);
 
                 Assert.That(buttonY, Is.GreaterThan(previousButtonY),
                     $"SidebarRole {actorId} (y={buttonY:F1}) must appear below previous row (y={previousButtonY:F1}).");
-                Assert.That(headY, Is.GreaterThan(previousHeadY),
-                    $"HeadBk {actorId} (y={headY:F1}) must appear below previous row (y={previousHeadY:F1}).");
+#if PAL3
+                Assert.That(jing.yMin, Is.GreaterThanOrEqualTo(94f), "Keep the first value below the vertical page title.");
+#endif
+                Assert.That(Mathf.Min(head.yMin, jing.yMin) - previousHeadBottom, Is.GreaterThanOrEqualTo(9.5f),
+                    $"Sidebar row {i} must leave a gap after the previous portrait.");
+                Assert.That(head.yMax, Is.LessThanOrEqualTo(526.5f), "Leave room above the bottom toolbar.");
                 previousButtonY = buttonY;
-                previousHeadY = headY;
+                previousHeadBottom = head.yMax;
             }
         }
 

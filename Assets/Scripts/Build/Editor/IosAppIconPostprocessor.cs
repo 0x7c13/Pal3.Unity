@@ -1,3 +1,8 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
 #if UNITY_EDITOR && (UNITY_EDITOR_OSX || UNITY_IOS)
 
 namespace Build.Editor

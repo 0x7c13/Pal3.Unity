@@ -46,18 +46,34 @@ namespace Pal3.Game.Scene
         private readonly Dictionary<int, HashSet<Vector2Int>> _monsterObstacles = new();
 
 #if PAL3
-        private readonly HashSet<SceneObjects.SpecialSwitchObject> _monsterBarriers = new();
+        private readonly HashSet<SceneObjects.SceneObject> _monsterBarriers = new();
 
-        internal void SetMonsterBarrier(SceneObjects.SpecialSwitchObject special, bool active)
+        internal void SetMonsterBarrier(SceneObjects.SceneObject obstacle, bool active)
         {
             if (active)
-                _monsterBarriers.Add(special);
-            else
-                _monsterBarriers.Remove(special);
+            {
+                // The side passages in M24/1 use both operable gates and
+                // fixed panels. Monsters are kinematic and cannot rely on
+                // the player's physical collision against either one.
+                if (obstacle is not SceneObjects.SpecialSwitchObject)
+                {
+                    if (!obstacle.SceneInfo.Is("m24", "1") || obstacle.ObjectInfo.Id is not (10 or 11 or 12 or 14 or 15 or 16 or 17))
+                        return;
+
+                    // An already open gate has no collider on reload. Use Unity's
+                    // null check before accessing a possibly missing component.
+                    var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                    if (box == null || !box.enabled || box.isTrigger)
+                        return;
+                }
+                _monsterBarriers.Add(obstacle);
+            }
+            else if (!_monsterBarriers.Remove(obstacle))
+                return;
 
             // Rebuild the union lazily. Removing one of two overlapping
             // obstacles must leave the other's cells blocked.
-            _monsterObstacles.Remove(special.ObjectInfo.LayerIndex);
+            _monsterObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
         private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
@@ -231,8 +247,12 @@ namespace Pal3.Game.Scene
                         if (obstacle.ObjectInfo.Id == 6)
                             obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
                     }
-                    else if (obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is { enabled: true } box)
+                    else
                     {
+                        var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                        if (box == null || !box.enabled)
+                            continue;
+
                         // In a narrow seam both tile centres can be inside neighbouring boxes.
                         // Allow old saves to move toward the nearest exit without admitting new entries.
                         AddBarrierCells(obstacles.Cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
@@ -370,15 +390,18 @@ namespace Pal3.Game.Scene
 
             cells = new HashSet<Vector2Int>();
 #if PAL3
-            foreach (var special in _monsterBarriers)
+            foreach (var obstacle in _monsterBarriers)
             {
-                if (special.ObjectInfo.LayerIndex != layer || !special.IsActivated ||
-                    special.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is not { } box)
+                if (obstacle.ObjectInfo.LayerIndex != layer || !obstacle.IsActivated)
+                    continue;
+                var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                if (box == null)
                     continue;
 
+                bool gate = obstacle is not SceneObjects.SpecialSwitchObject;
                 AddBarrierCells(cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
-                    pad: special.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
-                         special.GraphicsEffectType == GraphicsEffectType.PoisonFog);
+                    pad: gate || obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
+                         obstacle.GraphicsEffectType == GraphicsEffectType.PoisonFog, sealEdges: gate);
             }
 #endif
             _monsterObstacles.Add(layer, cells);

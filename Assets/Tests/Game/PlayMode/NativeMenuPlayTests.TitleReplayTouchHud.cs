@@ -51,7 +51,7 @@ namespace Pal3.Game.Tests
             Touchscreen touchscreen = Touchscreen.current;
             if (touchscreen == null || touchscreen.native)
             {
-                touchscreen = InputSystem.AddDevice<Touchscreen>();
+                touchscreen = CreateTestDevice<Touchscreen>();
                 yield return null;
             }
 
@@ -78,7 +78,7 @@ namespace Pal3.Game.Tests
                 Assert.That(view.TouchVisible, Is.True, "Mobile touch canvas must remain active during title Wolf replay.");
                 Assert.That((bool)Field(view.Joystick, "_inputEnabled"), Is.True,
                     "Mobile floating joystick input must remain enabled during title Wolf replay.");
-                Assert.That(view.InteractionArea.gameObject.activeSelf, Is.True);
+                Assert.That(view.InteractionArea.isActiveAndEnabled, Is.True);
                 menuCenter = RectTransformUtility.WorldToScreenPoint(null, menuRect.TransformPoint(menuRect.rect.center));
                 Assert.That(touch.AllowsCameraDrag(menuCenter), Is.True,
                     "Hidden menu area must not block right-half camera drag during title replay.");

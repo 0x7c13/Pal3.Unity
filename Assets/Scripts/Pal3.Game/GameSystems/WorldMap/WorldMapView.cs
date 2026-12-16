@@ -14,6 +14,7 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Engine.Services;
     using State;
     using TMPro;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
@@ -35,6 +36,8 @@ namespace Pal3.Game.GameSystems.WorldMap
         private readonly Action<int> _arrive;
         private readonly Action _close;
         private readonly Dictionary<int, Button> _buttons = new();
+        private readonly MenuHighlightGroup _regions = new();
+        private readonly MenuHighlightGroup _answers = new(fixedLayout: true);
         private readonly Dictionary<int, int> _states;
         private readonly HashSet<int> _newRegions;
         private readonly List<ITexture2D> _textures = new();
@@ -53,6 +56,7 @@ namespace Pal3.Game.GameSystems.WorldMap
         private GameObject _selectionBeforeDialog;
         private Action _dialogAnswerAccepted;
         private Vector2 _offset;
+        private (int Region, int Frame)? _revealedRegion;
         private float _elapsed;
         private bool _disposed;
 
@@ -91,7 +95,10 @@ namespace Pal3.Game.GameSystems.WorldMap
                 _viewport.anchorMin = _viewport.anchorMax = _viewport.pivot = Vector2.one * .5f;
                 _viewport.gameObject.AddComponent<RectMask2D>();
                 _viewport.gameObject.AddComponent<Image>().color = Color.black;
-                _viewport.gameObject.AddComponent<WorldMapPanSurface>().View = this;
+                var surface = _viewport.gameObject.AddComponent<WorldMapPanSurface>();
+                surface.View = this;
+                surface.Highlights = _regions;
+                _viewport.gameObject.AddComponent<MenuPressMonitor>().Group = _regions;
                 _map = Rect("Map art", _viewport, WorldMapDefinition.MapSize, Vector2.zero);
                 BuildBackground();
                 _regionMaterial = new Material(Shader.Find("Pal3/WorldMap"));
@@ -101,6 +108,7 @@ namespace Pal3.Game.GameSystems.WorldMap
                     _frames[direction] = new[] { Load($"Spirit_{direction}0.tga"), Load($"Spirit_{direction}1.tga") };
                 _spirit = Picture("Flying spirit", _map, new Rect(0, 0, 64, 64), _frames["LU"][0]);
                 _exit = TextButton("关闭", _viewport, new Rect(708, 10, 80, 34), _close);
+                MenuHighlight.Attach(_exit, _regions);
                 _caption = Text("Region name", _viewport, new Rect(16, 561, 580, 30), "", 21);
                 _caption.color = new Color(1, .95f, .75f);
                 _caption.raycastTarget = false;
@@ -165,8 +173,22 @@ namespace Pal3.Game.GameSystems.WorldMap
             button.colors = colors;
             button.onClick.AddListener(() =>
             {
-                if (!_disposed && !HasDialog && !IsFlying && CanAcceptInput() && IsUsableFocus(button))
+                if (_disposed || HasDialog || IsFlying || !CanAcceptInput() || !IsUsableFocus(button))
+                    return;
+                // Panning keeps the old selection. Reveal it before allowing
+                // travel, including when navigation just restored that focus.
+                if (!IsRegionVisible(region.Id))
+                {
+                    FocusRegion(region.Id, reveal: true);
+                    return;
+                }
+                if (_revealedRegion != (region.Id, Time.frameCount))
                     _select(region.Id);
+            });
+            MenuHighlight.Attach(button, _regions, lit =>
+            {
+                if (lit)
+                    FocusRegion(region.Id, reveal: false);
             });
             _buttons.Add(region.Id, button);
         }
@@ -206,6 +228,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         internal void RestoreNavigationFocus()
         {
+            (HasDialog ? _answers : _regions).ResumeNavigation();
             GameObject scope = _dialog != null ? _dialog : _root;
             GameObject selected = _events.currentSelectedGameObject;
             if (selected != null && selected.transform.IsChildOf(scope.transform) &&
@@ -231,6 +254,9 @@ namespace Pal3.Game.GameSystems.WorldMap
             return state == null || !state.IsDebugging && state.GetCurrentState() == GameState.UI;
         }
 
+        private bool IsRegionVisible(int region) =>
+            new Rect(_offset, WorldMapDefinition.ViewSize).Overlaps(WorldMapDefinition.Regions[region].Bounds);
+
         internal void FocusRegion(int region, bool reveal)
         {
             if (_dialog != null || IsFlying || !CanAcceptInput())
@@ -238,6 +264,8 @@ namespace Pal3.Game.GameSystems.WorldMap
             _caption.text = WorldMapConstants.WorldMapRegions[region];
             if (reveal)
             {
+                if (!IsRegionVisible(region))
+                    _revealedRegion = (region, Time.frameCount);
                 _offset = WorldMapDefinition.Reveal(_offset, WorldMapDefinition.Regions[region].Bounds);
                 ApplyPositions();
             }
@@ -246,6 +274,7 @@ namespace Pal3.Game.GameSystems.WorldMap
         internal void BeginFlight(int region)
         {
             DismissDialog();
+            _regions.Presses.CancelPress();
             _flight.Begin(region);
             Refresh();
             _events.SetSelectedGameObject(_exit.gameObject);
@@ -287,11 +316,13 @@ namespace Pal3.Game.GameSystems.WorldMap
             // malformed artwork or actual construction failures still propagate to the owner.
             Sprite[] artwork = TryGetDialogArtwork(out string missingArtwork);
             DismissDialog();
+            _regions.Presses.CancelPress();
             _selectionBeforeDialog = _events.currentSelectedGameObject;
             RectTransform blocker = Rect("Travel confirmation", _viewport, WorldMapDefinition.ViewSize, Vector2.zero);
             blocker.gameObject.SetActive(false);
             try
             {
+                blocker.gameObject.AddComponent<MenuPressMonitor>().Group = _answers;
                 blocker.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .35f);
                 Action acceptedConfirm = confirm == null ? null : () =>
                 {
@@ -302,7 +333,10 @@ namespace Pal3.Game.GameSystems.WorldMap
                     ? BuildNativeDialog(blocker, message, acceptedConfirm, artwork)
                     : BuildCompatibleDialog(blocker, message, acceptedConfirm, missingArtwork);
                 if (confirm == null)
+                {
+                    MenuHighlight.Attach(first, _answers);
                     first.navigation = new Navigation { mode = Navigation.Mode.None };
+                }
                 _dialog = blocker.gameObject;
                 _dialogDefaultButton = first;
                 _dialogAnswerAccepted = confirm != null ? answerAccepted : null;
@@ -405,7 +439,7 @@ namespace Pal3.Game.GameSystems.WorldMap
             visual.type = Image.Type.Simple;
             visual.color = Color.white;
             visual.raycastTarget = false;
-            Button button = hit.gameObject.AddComponent<Button>();
+            Button button = hit.gameObject.AddComponent<MenuHighlightButton>();
             button.targetGraphic = visual;
             button.transition = Selectable.Transition.SpriteSwap;
             button.spriteState = new SpriteState
@@ -439,8 +473,10 @@ namespace Pal3.Game.GameSystems.WorldMap
             return TextButton("确定", box, new Rect(118, 92, 124, 44), () => DismissDialog());
         }
 
-        private static void Link(Button first, Button second)
+        private void Link(Button first, Button second)
         {
+            MenuHighlight.Attach(first, _answers);
+            MenuHighlight.Attach(second, _answers);
             var navigation = new Navigation
             {
                 mode = Navigation.Mode.Explicit,
@@ -455,9 +491,11 @@ namespace Pal3.Game.GameSystems.WorldMap
             second.navigation = navigation;
         }
 
+        internal bool CanPan => !_disposed && !IsFlying && !HasDialog && CanAcceptInput();
+
         internal void Pan(Vector2 delta)
         {
-            if (IsFlying || HasDialog || !CanAcceptInput())
+            if (!CanPan)
                 return;
             _offset = WorldMapDefinition.ClampOffset(_offset + delta);
             ApplyPositions();
@@ -469,7 +507,12 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
             Fit();
             _elapsed += delta;
-            if (!HasDialog && !IsFlying && CanAcceptInput())
+            if (!CanAcceptInput())
+            {
+                _regions.Presses.CancelPress();
+                _answers.Presses.CancelPress();
+            }
+            else if (!HasDialog && !IsFlying)
             {
                 Vector2 pan = Gamepad.current?.rightStick.ReadValue() ?? Vector2.zero;
                 pan.y = -pan.y;
@@ -593,27 +636,49 @@ namespace Pal3.Game.GameSystems.WorldMap
         private void Update() => View?.Tick(Time.unscaledDeltaTime);
     }
 
-    internal class WorldMapPanSurface : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
+    internal sealed class WorldMapPanSurface : MonoBehaviour, IMenuPressSurface, IInitializePotentialDragHandler,
+        IBeginDragHandler, IDragHandler, IEndDragHandler
     {
         internal WorldMapView View;
+        internal MenuHighlightGroup Highlights;
+
+        bool IMenuPressSurface.CanTakePress(MenuHighlightGroup group) =>
+            isActiveAndEnabled && Highlights == group && View.CanPan;
+
+        public void OnInitializePotentialDrag(PointerEventData data)
+        {
+            // Dialogs share this viewport. Their gestures cannot turn into
+            // map pans when another finger dismisses the dialog.
+            if (data.button == PointerEventData.InputButton.Left && !Highlights.Presses.PrepareDrag(this, data))
+                data.pointerDrag = null;
+        }
 
         public void OnBeginDrag(PointerEventData data)
         {
-        }
-
-        public void OnEndDrag(PointerEventData data)
-        {
+            if (data.button == PointerEventData.InputButton.Left && View.CanPan && Highlights.Presses.CanBeginDrag(this, data))
+                Highlights.Presses.BeginPress(this, data, null);
         }
 
         public void OnDrag(PointerEventData data)
         {
+            if (data.button != PointerEventData.InputButton.Left || !Highlights.Presses.CanDrag(this, data))
+                return;
             float scale = GetComponentInParent<Canvas>().scaleFactor;
             View.Pan(new Vector2(-data.delta.x, data.delta.y) / scale);
         }
+
+        private void OnDisable() => Highlights?.Presses.CancelPress(this);
+
+        public void OnEndDrag(PointerEventData data)
+        {
+            if (data.button == PointerEventData.InputButton.Left)
+                Highlights.Presses.EndPress(this, data);
+        }
     }
 
-    internal sealed class WorldMapRegionGraphic : RawImage, ICanvasRaycastFilter, ISelectHandler, IPointerEnterHandler,
-        IBeginDragHandler, IDragHandler, IEndDragHandler
+    // The parent pan surface must own drags. Sharing the drag and press
+    // target allows the UI module to click a region after a completed pan.
+    internal sealed class WorldMapRegionGraphic : RawImage, ICanvasRaycastFilter, ISelectHandler
     {
         internal ITexture2D Pixels;
         internal WorldMapView View;
@@ -629,22 +694,11 @@ namespace Pal3.Game.GameSystems.WorldMap
         }
 
         // Pointer presses also select buttons; keep their hit target still until release.
-        public void OnSelect(BaseEventData data) => View.FocusRegion(Region, reveal: data is not PointerEventData);
-
-        public void OnPointerEnter(PointerEventData data) => View.FocusRegion(Region, reveal: false);
-
-        public void OnBeginDrag(PointerEventData data)
+        public void OnSelect(BaseEventData data)
         {
-        }
-
-        public void OnEndDrag(PointerEventData data)
-        {
-        }
-
-        public void OnDrag(PointerEventData data)
-        {
-            float scale = GetComponentInParent<Canvas>().scaleFactor;
-            View.Pan(new Vector2(-data.delta.x, data.delta.y) / scale);
+            if (data is PointerEventData pointer && TryGetComponent(out MenuHighlight item) && !item.CanFocus(pointer))
+                return;
+            View.FocusRegion(Region, reveal: data is not PointerEventData);
         }
     }
 }

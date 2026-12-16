@@ -534,9 +534,12 @@ namespace Pal3.Game.GamePlay
             {
                 font = BattleEditor.BattleGui.GameFont,
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = 16,
-                normal = { textColor = new UnityEngine.Color32(200, 200, 200, 128) },
+                fontStyle = FontStyle.Bold,
+                normal = { textColor = new UnityEngine.Color32(153, 235, 255, 255) },
             };
+            int fontSize = Mathf.Max(16, Mathf.RoundToInt(Screen.height * 0.03f));
+            _fieldMonsterCountStyle.fontSize = fontSize;
+            float size = Mathf.Ceil(fontSize * 1.4f);
 
             foreach ((int id, GameActor actor) in scene.GetAllActors())
             {
@@ -551,8 +554,14 @@ namespace Pal3.Game.GamePlay
                     continue;
 
                 Vector3 screen = camera.WorldToScreenPoint(head);
-                GUI.Label(new Rect(screen.x - 24f, Screen.height - screen.y - 22f, 48f, 22f),
-                    actor.Info.NumberOfMonsters.ToString(), _fieldMonsterCountStyle);
+                var rect = new Rect(
+                    Mathf.Clamp(screen.x - size * 0.5f, 0f, Screen.width - size),
+                    Mathf.Max(0f, Screen.height - screen.y - size),
+                    size,
+                    size);
+                uint count = _progress.GetContactEncounterCount(actor.Info.NumberOfMonsters);
+                BattleEditor.BattleGui.Fill(rect, new UnityEngine.Color32(9, 22, 35, 196));
+                GUI.Label(rect, count.ToString(), _fieldMonsterCountStyle);
             }
         }
 #endif

@@ -245,7 +245,7 @@ namespace Pal3.Game.Tests
             // Valid primary + newer-version backup: protected from delete.
             File.Delete(backupPath);
             store.Write(4, snapshot, IsCurrentVariant, allowOverwriteCorrupt: true);
-            string newerPayload = $"{{\"Version\":{GameSaveSnapshot.CurrentVersion + 1}}}";
+            string newerPayload = $"{{\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}";
             using var sha256 = SHA256.Create();
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(newerPayload)))
                 .Replace("-", string.Empty);

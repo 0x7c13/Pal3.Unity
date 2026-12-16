@@ -196,7 +196,7 @@ namespace Pal3.Game.Tests
             {
                 object actor = entry.Value;
                 var geometry = (global::Pal3.Game.Rendering.Renderer.Mv3ModelRenderer)Field(actor, "Renderer");
-                var renderers = (Renderer[])Field(actor, "Renderers");
+                var renderers = (IReadOnlyList<Renderer>)Field(actor, "Renderers");
                 Assert.That(renderers, Is.Not.Empty);
                 foreach (Renderer renderer in renderers)
                 {

@@ -38,6 +38,15 @@ namespace Pal3.BattleEditor
                 BeginReplay();
         }
 
+        internal void HandleResultInput(bool cancel)
+        {
+            // Statistics can remain over a later reward. Consume Cancel once.
+            if (cancel && ResultPresentation is { StatisticsVisible: true } result)
+                result.CloseStatistics();
+            else
+                SkipResultStep();
+        }
+
         public bool SkipResultStep()
         {
             if (ResultPresentation?.SkipCurrent() != true)

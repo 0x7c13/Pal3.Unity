@@ -48,12 +48,12 @@ namespace Pal3.Game.UI
             _player = player;
             _progress = progress;
             _sceneReady = sceneManager.GetCurrentScene() != null;
-            _view = new FieldControlView(resources, touchControlUI, font);
 #if UNITY_EDITOR
             _isTouchSupported = true;
 #else
             _isTouchSupported = UnityEngineUtility.IsHandheldDevice();
 #endif
+            _view = new FieldControlView(resources, touchControlUI, _isTouchSupported, font);
             _view.InteractionArea.Clicked += Interact;
             _view.MenuButton.onClick.AddListener(OpenMenu);
             _view.MenuButton.Held = OpenLeaderPicker;

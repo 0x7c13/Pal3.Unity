@@ -183,7 +183,7 @@ namespace Pal3.Game.Tests
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
             if (Keyboard.current == null || Keyboard.current.native)
-                InputSystem.AddDevice<Keyboard>();
+                CreateTestDevice<Keyboard>();
             PlayerPrefs.SetString("GameDataFolderPath", Environment.GetEnvironmentVariable(GameSaveSnapshot.CurrentGame + "_TEST_DATA_ROOT"));
             // A previous PlayMode case may already own the persistent game services.
             // Re-enter the title through the game so live actors are released before a new story.
@@ -196,8 +196,7 @@ namespace Pal3.Game.Tests
             yield return null;
             yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                 .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "natural boot to title");
-            foreach (VideoPlayer video in UnityEngine.Resources.FindObjectsOfTypeAll<VideoPlayer>())
-                video.audioOutputMode = VideoAudioOutputMode.None;
+            MuteQaVideoPlayback();
             typeof(EventSystem).GetMethod("OnApplicationFocus", Members)?.Invoke(EventSystem.current, new object[] { true });
             Get<GameSettings>().MusicVolume = 0f;
             Get<GameSettings>().SfxVolume = 0f;
@@ -211,7 +210,7 @@ namespace Pal3.Game.Tests
         private static Keyboard NaturalOpeningKeyboard()
         {
             return InputSystem.devices.OfType<Keyboard>().FirstOrDefault(device => !device.native && device.added && device.enabled)
-                ?? InputSystem.AddDevice<Keyboard>();
+                ?? CreateTestDevice<Keyboard>();
         }
 
         private static IEnumerator NaturalOpeningInputUpdate()

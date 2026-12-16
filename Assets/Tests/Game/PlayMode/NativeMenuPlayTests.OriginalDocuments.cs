@@ -672,6 +672,7 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("新的故事"), "mouse");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承通关进度"), "pad");
+            yield return WaitForSaveRows();
             yield return Activate(ButtonFor("读取进度"), "pad");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承并开始"), "mouse");

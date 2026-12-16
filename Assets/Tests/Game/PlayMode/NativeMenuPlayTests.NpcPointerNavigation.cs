@@ -164,7 +164,7 @@ namespace Pal3.Game.Tests
         {
             Mouse mouse = Mouse.current;
             if (mouse == null || mouse.native)
-                mouse = InputSystem.AddDevice<Mouse>();
+                mouse = CreateTestDevice<Mouse>();
             InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2 });
             yield return null;
             InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
