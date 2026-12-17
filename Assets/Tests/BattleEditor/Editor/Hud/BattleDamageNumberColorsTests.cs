@@ -14,14 +14,14 @@ namespace Pal3.BattleEditor.Tests
     {
         [TestCase(-123)]
         [TestCase(0)]
-        public void TargetModeUsesWhiteToNativeBlueForAlliesAndGoldToRedOrangeForEnemies(int value)
+        public void TargetModeUsesPeriwinkleForAlliesAndSilverToBronzeForEnemies(int value)
         {
             BattleNumberFrame frame = Frame(value, 0, false, false);
             Assert.That(frame.Target, Is.EqualTo("target"));
-            Assert.That(BattleDamageNumberColors.Resolve(frame.Color, BattleDamageNumberColorMode.ByTarget, BattleSide.Ally), Is.EqualTo(0xe3f4ffu));
-            Assert.That(BattleDamageNumberColors.Resolve(frame.Color, BattleDamageNumberColorMode.ByTarget, BattleSide.Enemy), Is.EqualTo(0xffe77bu));
-            Assert.That(BattleDamageNumberColors.DamageBase(BattleSide.Ally), Is.EqualTo(frame.Color));
-            Assert.That(BattleDamageNumberColors.DamageBase(BattleSide.Enemy), Is.EqualTo(0xff5222u));
+            Assert.That(BattleDamageNumberColors.Resolve(frame.Color, BattleDamageNumberColorMode.ByTarget, BattleSide.Ally), Is.EqualTo(0xf2f7ffu));
+            Assert.That(BattleDamageNumberColors.Resolve(frame.Color, BattleDamageNumberColorMode.ByTarget, BattleSide.Enemy), Is.EqualTo(0xf4f6ffu));
+            Assert.That(BattleDamageNumberColors.DamageBase(BattleSide.Ally), Is.EqualTo(0x5f6bdcu));
+            Assert.That(BattleDamageNumberColors.DamageBase(BattleSide.Enemy), Is.EqualTo(0xaa9271u));
         }
 
         [TestCase(-123, BattleDamageNumberColorMode.Original, 0x3232ff)]

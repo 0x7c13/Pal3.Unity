@@ -87,9 +87,9 @@ namespace Pal3.Game.Settings
 
         private void ApplyShadowAtlasBudget()
         {
-            // Each point-light shadow needs six tiles at the fire lights' Low tier.
+            // Each point light needs six tiles at the tier selected by ToonLighting.CreateFireFill.
             int tilesPerAxis = Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Sqrt(_gameSettings.ToonFireShadowBudget * 6)));
-            int requiredResolution = tilesPerAxis * _pipeline.additionalLightsShadowResolutionTierLow;
+            int requiredResolution = tilesPerAxis * _pipeline.additionalLightsShadowResolutionTierMedium;
             _pipeline.additionalLightsShadowmapResolution = Math.Max(_originalAdditionalShadowAtlasResolution, requiredResolution);
         }
 

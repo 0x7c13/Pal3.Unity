@@ -324,6 +324,36 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator AppraisalTimerCropsTheStripWithoutSquashingTheDial()
+        {
+            yield return BootAndEnter();
+            using var scope = new Pal3MiniGameSoundScope();
+            Get<MiniGameHost>().Runtime.Context.Options.AppraisalSeconds = 60f;
+            var screen = Pal3MiniGameSoundsOpen(false, 913);
+            yield return Pal3MiniGameSoundsReady(screen);
+            yield return AppraisalNativeStart(screen);
+            var view = AppraisalNativeView(screen);
+            var state = AppraisalNativeSession(screen).State;
+            var foreground = (Image)Field(view, "_timeForeground");
+            view.Animate(.1f);
+            for (int i = 0; i < 51; i++)
+            {
+                state.Tick(0f); // Arm the next second after the previous tick.
+                state.Tick(1.01f);
+                view.Animate(1.01f);
+            }
+            view.Refresh();
+            AppraisalNativeCapture(screen, "timer-low");
+            Assert.That(state.Second, Is.InRange(8, 10));
+            Assert.That(foreground.rectTransform.rect.width, Is.EqualTo(772f));
+            Assert.That(foreground.type, Is.EqualTo(Image.Type.Filled));
+            Assert.That(foreground.fillMethod, Is.EqualTo(Image.FillMethod.Horizontal));
+            Assert.That(foreground.fillOrigin, Is.EqualTo((int)Image.OriginHorizontal.Left));
+            Assert.That(foreground.fillAmount, Is.EqualTo(state.ProgressValue / 620f).Within(.001f));
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator AppraisalNativeOriginalProjectionAndTransparentModelsRemainVisibleAtThreeRealRatios()
         {

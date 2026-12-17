@@ -38,6 +38,9 @@ namespace Pal3.Game.Tests
                     CollectionAssert.AreEqual(owners, Owners(map),
                         "Changing cango or visibility cannot insert an earlier owner over a later one.");
                     Assert.That(map.CanGoMovementTile(0, 27, 30, 3), Is.EqualTo(open || !active));
+                    var closed = map.GetClosedDoorTiles(0);
+                    Assert.That(closed.Contains(new Vector2Int(27, 30)), Is.EqualTo(active && !open));
+                    Assert.That(closed.Contains(new Vector2Int(30, 30)), Is.False, "Only the current owner can block as a door.");
                     Assert.That(map.CanGoMovementTile(0, 27, 30, 1), Is.False,
                         "A door never replaces the NAV distance>1 requirement with OR.");
                     Assert.That(map.CanGoMovementTile(0, 30, 30, 3), Is.False,
@@ -113,12 +116,15 @@ namespace Pal3.Game.Tests
             map.EndNativeObjectPoseUpdate(door.Id);
             Assert.That(map.GetOwner(0, 30, 30), Is.EqualTo(-1));
             Assert.That(map.GetOwner(1, 30, 30), Is.Zero);
+            Assert.That(map.GetClosedDoorTiles(0), Is.Empty);
+            Assert.That(map.GetClosedDoorTiles(1), Does.Contain(new Vector2Int(30, 30)));
             int[] owners = Owners(map);
             states[0] = State(door, true);
             map.ReplayScriptObjectRestore(door.Id, NativeObjectRestorePlacement.RetainCreated);
             map.Refresh();
             CollectionAssert.AreEqual(owners, Owners(map));
             Assert.That(map.CanGoMovementTile(1, 30, 30, 3), Is.True);
+            Assert.That(map.GetClosedDoorTiles(1), Is.Empty);
             Assert.That(map.CanGoMovementTile(1, 30, 30, 1), Is.False);
         }
 

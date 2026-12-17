@@ -336,6 +336,10 @@ namespace Pal3.Game.GamePlay
 #if PAL3
                 if (!CanReachFieldObject(sceneObject, currentLayerIndex))
                     continue;
+#elif PAL3A
+                if (sceneObject is ClimbableObject ladder &&
+                    !ladder.IsInInteractionRange(_playerActorGameEntity.Transform.Position, actorFacingDirection))
+                    continue;
 #endif
                 if (facingAngle < nearestInteractableFacingAngle)
                 {

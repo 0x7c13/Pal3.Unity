@@ -225,12 +225,14 @@ namespace Pal3.Game.Dev
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
-            NativeButton("新的故事", new Rect(166, 30, 226, 172), NativeClick(NativeNewGame), @"ui\menu\btn_xdgs");
-            NativeButton("旧的回忆", new Rect(406, 30, 226, 172), NativeClick(SetupLoadMenuButtons), @"ui\menu\btn_jdhy");
-            NativeButton("前尘听梦", new Rect(120, 208, 137, 247), NativeClick(ShowNativeGallery), @"ui\menu\btn_qctm");
-            NativeButton("仙剑图目", new Rect(164, 392, 222, 170), NativeClick(ShowNativeArtbook), @"ui\menu\btn_xjtm");
-            NativeButton("游戏信息", new Rect(590, 181, 131, 243), NativeClick(ShowNativeSettings), @"ui\menu\btn_yxxx");
-            NativeButton("离开游戏", new Rect(406, 423, 226, 172), NativeClick(NativeQuit), @"ui\menu\btn_lkyx");
+            // Match the painted slots on the 800x600 frame. Each button's
+            // transparent padding is different, even between opposite pairs.
+            NativeButton("新的故事", new Rect(164, 12, 226, 172), NativeClick(NativeNewGame), @"ui\menu\btn_xdgs");
+            NativeButton("旧的回忆", new Rect(404, 11, 226, 172), NativeClick(SetupLoadMenuButtons), @"ui\menu\btn_jdhy");
+            NativeButton("前尘听梦", new Rect(82, 175, 137, 247), NativeClick(ShowNativeGallery), @"ui\menu\btn_qctm");
+            NativeButton("仙剑图目", new Rect(166, 423, 222, 170), NativeClick(ShowNativeArtbook), @"ui\menu\btn_xjtm");
+            NativeButton("游戏信息", new Rect(579, 179, 131, 243), NativeClick(ShowNativeSettings), @"ui\menu\btn_yxxx");
+            NativeButton("离开游戏", new Rect(406, 420, 226, 172), NativeClick(NativeQuit), @"ui\menu\btn_lkyx");
 #endif
             if (logo != null)
                 logo.gameObject.AddComponent<NativeTitleSaveEditor>().Bind(_nativeView, logo, OpenSaveEditor);

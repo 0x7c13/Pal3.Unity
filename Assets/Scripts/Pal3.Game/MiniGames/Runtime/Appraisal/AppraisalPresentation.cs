@@ -168,6 +168,11 @@ namespace Pal3.Game.MiniGames
                 _timer = Panel("Native timer", _root);
                 Art("Timer background", _timer, new Rect(16, 0, 772, 92), Doing + "TimeBarbk.tga");
                 _timeForeground = Art("Timer foreground", _timer, new Rect(16, -1, 772, 93), Doing + "TimeBarFo.tga");
+                // The foreground includes the dial. Crop its UVs from the right
+                // like UIProgressBar::Render instead of rescaling the artwork.
+                _timeForeground.type = Image.Type.Filled;
+                _timeForeground.fillMethod = Image.FillMethod.Horizontal;
+                _timeForeground.fillOrigin = (int)Image.OriginHorizontal.Left;
                 _digits[0] = Art("Seconds tens", _timer, new Rect(64, 18, 32, 24), Numbers + "0.tga");
                 _digits[1] = Art("Seconds units", _timer, new Rect(64, 42, 32, 24), Numbers + "0.tga");
                 Art("Comparison remark", _comparison, new Rect(168, 32, 468, 104), Exhibit + "ExhibitRemark.tga");
@@ -677,8 +682,7 @@ namespace Pal3.Game.MiniGames
 
         private void ApplyTimerGeometry()
         {
-            float width = Mathf.Clamp(_displayedBarWidth, 0, 772);
-            Place(_timeForeground.rectTransform, new Rect(16, -1, width, 93));
+            _timeForeground.fillAmount = _displayedBarWidth / 772f;
             _timeForeground.color = new Color(1, 1, 1, _barAlpha / 255);
         }
 

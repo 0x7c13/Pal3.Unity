@@ -17,14 +17,11 @@ namespace Pal3.BattleEditor.Tests
     [Category("LocalGameData")]
     public sealed class BattleHudSpiritReplayTests
     {
-        [TestCase(true)]
-        [TestCase(false)]
-        public void Actual4102RecordingKeepsTicksEventsAndRandomStateAcrossResizeSafeAreasAndReplay(bool expand)
+        internal static void StartCapture(BattleEditorSession editor, bool expand)
         {
             string root = Environment.GetEnvironmentVariable("PAL3A_TEST_DATA_ROOT");
             if (root == null || !Directory.Exists(root))
                 Assert.Ignore("Original PAL3A data is required.");
-            using var editor = new BattleEditorSession();
             editor.Load(root, 936);
             var scenario = new BattleScenario
             {
@@ -55,8 +52,17 @@ namespace Pal3.BattleEditor.Tests
             for (int step = 0; step < 600 && editor.Battle.SpiritOrbs.Count == 0; step++)
                 editor.StepBattle();
             Assert.That(editor.Battle.SpiritOrbs.Count, Is.EqualTo(4));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Actual4102RecordingKeepsTicksEventsAndRandomStateAcrossResizeSafeAreasAndReplay(bool expand)
+        {
+            using var editor = new BattleEditorSession();
+            StartCapture(editor, expand);
             foreach (BattleSpiritOrbSnapshot orb in editor.Battle.SpiritOrbs)
                 Assert.That(orb.Origin.X, Is.EqualTo((int)orb.Origin.X));
+            Assert.That(editor.Battle.SpiritCaptureWheelStage, Is.Zero);
             long appeared = editor.Battle.Tick;
             int frame = 0;
             while (editor.Battle.SpiritOrbs.Count > 0 && frame++ < 600)
@@ -70,8 +76,15 @@ namespace Pal3.BattleEditor.Tests
                     Assert.That(float.IsFinite(display.x) && float.IsFinite(display.y), Is.True);
                 }
                 editor.StepBattle();
+                Assert.That(editor.Battle.SpiritCaptureWheelStage, Is.EqualTo(Math.Min(3, frame / 4)));
             }
             Assert.That(editor.Battle.SpiritOrbs, Is.Empty);
+            Assert.That(editor.Battle.SpiritCaptureWheelStage, Is.EqualTo(3));
+            for (int tick = 1; tick <= 12; tick++)
+            {
+                editor.StepBattle();
+                Assert.That(editor.Battle.SpiritCaptureWheelStage, Is.EqualTo(3 - tick / 4));
+            }
             Assert.That(editor.Battle.Tick, Is.GreaterThan(appeared));
             long ended = editor.Battle.Tick;
             string before = JsonConvert.SerializeObject(new

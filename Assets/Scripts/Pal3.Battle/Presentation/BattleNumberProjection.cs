@@ -69,6 +69,11 @@ namespace Pal3.Battle.Presentation
             get;
         }
 
+        public bool Critical
+        {
+            get;
+        }
+
         public byte Alpha
         {
             get;
@@ -96,6 +101,7 @@ namespace Pal3.Battle.Presentation
             Rise = 0;
             Color = color;
             Alpha = alpha;
+            Critical = false;
             AgeSeconds = ageSeconds;
             Target = target;
         }
@@ -104,6 +110,7 @@ namespace Pal3.Battle.Presentation
             : this(entry.NumberIsMiss ? "MISS" : null, entry.NumberPosition, x, stack, color, alpha, age, entry.Target)
         {
             Rise = rise;
+            Critical = entry.Critical;
             Scatter = scatter;
             _value = entry.RequestedDelta;
             _prefix = entry.Resource == 16 ? guPrefix : null;

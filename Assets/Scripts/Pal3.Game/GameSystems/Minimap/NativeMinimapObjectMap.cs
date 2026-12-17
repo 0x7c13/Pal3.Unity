@@ -221,6 +221,37 @@ namespace Pal3.Game.GameSystems.Minimap
             }
         }
 
+        private readonly List<int> _doors = new();
+        private readonly Dictionary<int, (long Version, HashSet<Vector2Int> Cells)> _closedDoorTiles = new();
+
+        internal HashSet<Vector2Int> GetClosedDoorTiles(int layer)
+        {
+            if (_doors.Count == 0)
+                return null;
+            if (_hasPendingChanges)
+                SyncPendingChanges();
+            if (_closedDoorTiles.TryGetValue(layer, out var cached) && cached.Version == PaintVersion)
+                return cached.Cells;
+
+            // Scene::CanGoTile checks the current owner. POL gates toggle
+            // active and CVD gates toggle cango without repainting the grid.
+            var cells = cached.Cells ?? new HashSet<Vector2Int>();
+            cells.Clear();
+            foreach (int index in _doors)
+            {
+                var footprint = _footprints[index];
+                if (footprint.Layer != layer || EvaluateMovementPassability(true, _snapshots[index]))
+                    continue;
+
+                int width = _layers[layer].Width;
+                foreach (int tile in footprint.Tiles)
+                    if (_owners[layer][tile] == index)
+                        cells.Add(new Vector2Int(tile % width, tile / width));
+            }
+            _closedDoorTiles[layer] = (PaintVersion, cells);
+            return cells;
+        }
+
         internal Dictionary<Vector2Int, float> CaptureSurfaceHeights(int layer, NavLayer nav)
         {
             if (_hasPendingChanges)
@@ -270,6 +301,8 @@ namespace Pal3.Game.GameSystems.Minimap
             {
                 ObjectSnapshot created = _createFromAuthored && _authoredRestore(i) ? CreateSnapshot(i) : next;
                 _createdSnapshots[i] = created;
+                if (created.Info.Type == Core.Contract.Enums.SceneObjectType.Door && Parameter(created.Info, 1) != 0)
+                    _doors.Add(i);
                 Footprint initial = BuildFootprint(created);
                 _footprints[i] = initial;
                 WriteFootprint(initial, i, clear: false, created.Info);

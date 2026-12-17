@@ -236,7 +236,7 @@ namespace Pal3.Battle
         }
 
         private bool QueueNumber(Actor actor, int resource, int signedValue, float duration,
-            bool blockBody, bool miss = false, bool dodgeBody = false, bool recovery = false)
+            bool blockBody, bool miss = false, bool dodgeBody = false, bool recovery = false, bool critical = false)
         {
             if (Definitions == null)
                 return false;
@@ -261,6 +261,7 @@ namespace Pal3.Battle
                     NumberPosition = new BattleMovementPoint(anchor.X, miss ? anchor.Y + 80 : 50, anchor.Z),
                     NumberIsMiss = miss,
                     NumberIsRecovery = recovery,
+                    Critical = critical,
                     Detail = miss ? "native miss" : "native resource number"
                 });
             }, blockBody || dodgeBody ? _ => PushBodyBlock(actor, dodgeBody) : null);

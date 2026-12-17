@@ -22,10 +22,11 @@ namespace Pal3.BattleEditor
             try
             {
                 var pixels = new Color32[Width * Height];
-                BakeGlyphs(pixels, Digits + Captions, FontStyle.Normal, 0);
-                BakeGlyphs(pixels, Digits, FontStyle.Normal, 1);
-                BakeGlyphs(pixels, Digits, FontStyle.Bold, 2);
+                BakeCaptions(pixels);
+                BakeDamage(pixels);
                 BakeSparks(pixels);
+                BakeSlash(pixels);
+                BakeHealingCross(pixels);
                 atlas.SetPixels32(pixels);
                 string path = "Assets/Resources/" + BattleNumberAtlas.Path + ".png";
                 File.WriteAllBytes(path, atlas.EncodeToPNG());
@@ -45,8 +46,10 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private static void BakeGlyphs(Color32[] pixels, string chars, FontStyle style, int row)
+        private static void BakeCaptions(Color32[] pixels)
         {
+            const string chars = Digits + Captions;
+            const FontStyle style = FontStyle.Normal;
             Font font = BattleGui.GameFont;
             font.RequestCharactersInTexture(chars, Em, style);
             Texture source = font.material.mainTexture;
@@ -62,7 +65,7 @@ namespace Pal3.BattleEditor
                 {
                     if (!font.GetCharacterInfo(c, out CharacterInfo glyph, Em, style))
                         throw new InvalidOperationException("Missing menu glyph " + c);
-                    Paint(pixels, Glyph(c, row), glyph, mask, row);
+                    Paint(pixels, Glyph(c, 0), glyph, mask);
                 }
             }
             finally
@@ -75,12 +78,49 @@ namespace Pal3.BattleEditor
 
         private static Color Ink(uint rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
-        private static void Paint(Color32[] pixels, RectInt cell, CharacterInfo glyph, Texture2D mask, int row)
+        // The brush strip stores opacity in alpha and ink coverage in red.
+        // Reuse the same silhouette, dry strokes and outline for all palettes.
+        private static void BakeDamage(Color32[] pixels)
         {
-            BattleSide side = row == 2 ? BattleSide.Enemy : BattleSide.Ally;
-            Color top = Ink(BattleDamageNumberColors.Resolve(0x3232ffu, BattleDamageNumberColorMode.ByTarget, side));
-            Color bottom = Ink(BattleDamageNumberColors.DamageBase(side));
-            Color edge = row == 0 ? Color.black : Ink(row == 2 ? 0x271911u : 0x13255cu);
+            const string source = "Assets/Scripts/Editor/BattleEditor/Authoring/BattleDamageBrush.png";
+            var brush = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            try
+            {
+                if (!brush.LoadImage(File.ReadAllBytes(source)) || brush.width != BrushWidth * Digits.Length ||
+                    brush.height != RowHeight || brush.width > Spark(0).x)
+                    throw new InvalidDataException("Unexpected damage glyph strip layout.");
+
+                Color32[] mask = brush.GetPixels32();
+                foreach (int row in new[] { BlueRow, SilverRow, CriticalRow })
+                {
+                    bool critical = row == CriticalRow;
+                    BattleSide side = row == BlueRow ? BattleSide.Ally : BattleSide.Enemy;
+                    Color edge = Ink(row == BlueRow ? 0x0e1836u : 0x220f0du);
+                    Color top = Ink(critical ? 0xffef99u : BattleDamageNumberColors.Resolve(0x3232ffu, BattleDamageNumberColorMode.ByTarget, side));
+                    Color middle = Ink(critical ? 0xff8147u : row == BlueRow ? 0xa0bcffu : 0xdbd8c7u);
+                    Color bottom = Ink(critical ? 0xff3424u : BattleDamageNumberColors.DamageBase(side));
+                    for (int y = 0; y < RowHeight; y++)
+                    {
+                        float t = (y - RowHeight * .5f) / BrushEm * 2f;
+                        Color ink = Color.Lerp(middle, t > 0 ? top : bottom, Mathf.Abs(t));
+                        for (int x = 0; x < brush.width; x++)
+                        {
+                            Color32 sample = mask[y * brush.width + x];
+                            Color32 color = Color.Lerp(edge, ink, sample.r / 255f);
+                            color.a = sample.a;
+                            pixels[(row * RowHeight + y) * Width + x] = color;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(brush);
+            }
+        }
+
+        private static void Paint(Color32[] pixels, RectInt cell, CharacterInfo glyph, Texture2D mask)
+        {
             var coverage = new float[cell.width * cell.height];
             int left = (cell.width - glyph.advance) / 2 + glyph.minX;
             int baseline = cell.height / 2 - 28;
@@ -110,11 +150,50 @@ namespace Pal3.BattleEditor
                                 alpha = Mathf.Max(alpha, coverage[offset + dy * cell.width + dx]);
                     if (alpha <= 0)
                         continue;
-                    Color color = row == 0 ? Color.white : Color.Lerp(bottom, top, (y - 24f) / 48);
-                    color = Color.Lerp(edge, color, fill / alpha);
+                    Color color = Color.Lerp(Color.black, Color.white, fill / alpha);
                     color.a = alpha;
                     pixels[(cell.y + y) * Width + cell.x + x] = color;
                 }
+        }
+
+        private static void BakeHealingCross(Color32[] pixels)
+        {
+            RectInt tile = HealingCross;
+            for (int y = 0; y < tile.height; y++)
+            {
+                for (int x = 0; x < tile.width; x++)
+                {
+                    float dx = Mathf.Abs(x + .5f - tile.width * .5f);
+                    float dy = Mathf.Abs(y + .5f - tile.height * .5f);
+                    float distance = Mathf.Max(Mathf.Min(dx, dy) - 4, Mathf.Max(dx, dy) - 17);
+                    float core = Mathf.Clamp01(.5f - distance);
+                    float halo = Mathf.Clamp01(1 - distance / 7);
+                    Color color = Color.Lerp(Ink(0x26dc88), Ink(0xcaffdf), core);
+                    color.a = Mathf.Max(core, .65f * halo * halo);
+                    pixels[(tile.y + y) * Width + tile.x + x] = color;
+                }
+            }
+        }
+
+        private static void BakeSlash(Color32[] pixels)
+        {
+            // A dedicated, thin highlight stays sharp when stretched across the impact.
+            RectInt tile = Slash;
+            for (int y = 0; y < tile.height; y++)
+            {
+                for (int x = 0; x < tile.width; x++)
+                {
+                    float dx = x + .5f - tile.width / 2f;
+                    float dy = y + .5f - tile.height / 2f;
+                    float taper = Mathf.Clamp01(1 - Mathf.Abs(dx) / 91);
+                    float distance = Mathf.Abs(dy - dx * .61f);
+                    float core = Mathf.Clamp01(1.9f * taper + .4f - distance) * Mathf.Min(1, 8 * taper);
+                    float glow = Mathf.Max(0, taper - distance / 14);
+                    float glint = Mathf.Max(0, 1 - Mathf.Abs(dy) / 29 - Mathf.Abs(dx + dy * .45f) / 2);
+                    float alpha = Mathf.Clamp01(core + glow * glow * .55f + glint);
+                    pixels[(tile.y + y) * Width + tile.x + x] = new Color32(255, 255, 255, (byte)(255 * alpha));
+                }
+            }
         }
 
         private static void BakeSparks(Color32[] pixels)

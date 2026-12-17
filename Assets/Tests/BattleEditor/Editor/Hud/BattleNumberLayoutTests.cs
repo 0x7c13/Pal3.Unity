@@ -13,6 +13,60 @@ namespace Pal3.BattleEditor.Tests
     public sealed class BattleNumberLayoutTests
     {
         [Test]
+        public void DamageStrikesQuicklySettlesThenAcceleratesAsItFades()
+        {
+            float Lift(float age) => BattlePreview.DamageLift(age) - BattlePreview.LaunchOffset(age);
+
+            Assert.That(Lift(0), Is.EqualTo(38));
+            Assert.That(Lift(.1f) - Lift(0), Is.GreaterThan(15));
+            Assert.That(Lift(.4f) - Lift(.3f), Is.LessThan(2));
+            Assert.That(Lift(1.9f) - Lift(1.8f), Is.GreaterThan(4));
+            Assert.That(BattlePreview.LaunchOffset(.25f), Is.Zero);
+            Assert.That(BattlePreview.ImpactScale(0), Is.GreaterThan(1));
+            Assert.That(BattlePreview.ImpactScale(.12f), Is.LessThan(1));
+            Assert.That(BattlePreview.ImpactScale(.24f), Is.EqualTo(1).Within(.001f));
+        }
+
+        [Test]
+        public void FirePoisonDoesNotCoverEquipmentRecoveryAtRoundStart()
+        {
+            // ProcessRounds publishes fire poison first, then the jade pendant's
+            // recovery. The newer green brush number gets placed first.
+            var safe = new Rect(0, 0, 800, 600);
+            var anchor = new Vector2(400, 300);
+            var placed = new List<BattlePreview.NumberGroup>();
+            Rect Place()
+            {
+                var hit = new Rect(0, 0, 64, 21 * BattlePreview.ImpactScale(0)) { center = anchor - Vector2.up * BattlePreview.DamageLift(0) };
+                var group = new BattlePreview.NumberGroup { Anchor = anchor, Bounds = hit };
+                float launch = BattlePreview.LaunchOffset(0);
+                group.IncludeHit(hit.size, launch, false);
+                group.Place(safe, 1, placed, placed.Count);
+                placed.Add(group);
+                hit.center = group.HitCenter(default, launch);
+                return hit;
+            }
+            Rect recovery = Place();
+            Rect poison = Place();
+            Assert.That(poison.yMax, Is.LessThanOrEqualTo(recovery.yMin - 3 + .001f));
+        }
+
+        [Test]
+        public void ANewHitKeepsTheOlderCriticalInBoundsWithoutRelaunchingIt()
+        {
+            var front = new Rect(200, 250, 60, 24);
+            var group = new BattlePreview.NumberGroup { Bounds = front };
+            float launch = BattlePreview.LaunchOffset(0);
+            group.IncludeHit(front.size, launch, true);
+            group.IncludeHit(new Vector2(80, 31), 0, true);
+            group.Place(new Rect(0, 0, 800, 600), 1, new List<BattlePreview.NumberGroup>(), 0);
+            Assert.That(group.HitCenter(default, 0).y, Is.EqualTo(front.center.y).Within(.001f));
+            Assert.That(group.HitCenter(default, launch).y, Is.EqualTo(front.center.y + launch).Within(.001f));
+            Assert.That(group.HitCenter((1, 1), launch).y + 15.5f, Is.EqualTo(group.Bounds.yMax).Within(.001f));
+            Assert.That(group.HitCenter((-1, -1), 0).y - 15.5f, Is.EqualTo(group.Bounds.yMin).Within(.001f));
+        }
+
+        [Test]
         public void NearTheTopAnOlderHitKeepsItsRowAsTheNewerHitRises()
         {
             var safe = new Rect(0, 0, 800, 600);
@@ -65,7 +119,6 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [TestCase(0, true)]
-        [TestCase(0, false)]
         [TestCase(1, false)]
         [TestCase(2, false)]
         [TestCase(10, false)]

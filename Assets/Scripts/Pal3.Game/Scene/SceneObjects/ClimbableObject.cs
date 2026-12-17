@@ -37,6 +37,10 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private readonly PlayerGamePlayManager _playerGamePlayManager;
 
+#if PAL3A
+        private float _modelRadiusSquared;
+#endif
+
         private const string INTERACTION_INDICATOR_MODEL_FILE_NAME = "g02.cvd";
 
         private CvdModelRenderer _upperInteractionIndicatorRenderer;
@@ -63,6 +67,17 @@ namespace Pal3.Game.Scene.SceneObjects
             return IsActivated && HasClimbAction(ObjectInfo) && distance < MAX_INTERACTION_DISTANCE;
         }
 
+#if PAL3A
+        internal bool IsInInteractionRange(Vector3 player, Vector3 forward)
+        {
+            Vector3 origin = GetGameEntity().Transform.Position;
+            Vector3 offset = origin - player;
+            offset.y = 0f;
+            return offset.sqrMagnitude - _modelRadiusSquared < MAX_INTERACTION_DISTANCE * MAX_INTERACTION_DISTANCE &&
+                SavingPointInteractionRules.IsInView(player, origin, forward);
+        }
+#endif
+
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
@@ -74,6 +89,12 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!HasClimbAction(ObjectInfo))
                 return sceneObjectGameEntity;
 
+#if PAL3A
+            // Native Space tests the ground distance to the object origin minus
+            // the squared model radius. Measure the POL before adding the arrows.
+            Vector3 extents = GetMeshBounds().extents;
+            _modelRadiusSquared = extents.x * extents.x + extents.z * extents.z;
+#endif
             Vector3 climbablePosition = sceneObjectGameEntity.Transform.Position;
             Bounds bounds = GetRendererBounds();
 
