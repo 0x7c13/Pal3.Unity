@@ -40,13 +40,15 @@ namespace Pal3.BattleEditor.Tests
                 bool targetAtHome = true, int damageDivisor = 1) => new(-10, false, false);
         }
 
-        [TestCase("PAL3", false, false)]
-        [TestCase("PAL3A", false, false)]
-        [TestCase("PAL3", true, false)]
-        [TestCase("PAL3A", true, false)]
-        [TestCase("PAL3", false, true)]
-        [TestCase("PAL3A", false, true)]
-        public void ActivationFreezesTheNativeAnchorAndConsumesOnlyTheOwnedRandomDraw(string variant, bool miss, bool block)
+        [TestCase("PAL3", false, false, false)]
+        [TestCase("PAL3A", false, false, false)]
+        [TestCase("PAL3", true, false, false)]
+        [TestCase("PAL3A", true, false, false)]
+        [TestCase("PAL3", false, true, false)]
+        [TestCase("PAL3A", false, true, false)]
+        [TestCase("PAL3", false, false, true)]
+        [TestCase("PAL3A", false, false, true)]
+        public void ActivationFreezesTheNativeAnchorAndConsumesOnlyTheOwnedRandomDraw(string variant, bool miss, bool block, bool critical)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "fixture", DataFingerprint = "numbers", Seed = 1 };
             foreach (BattleSide side in Enum.GetValues(typeof(BattleSide)))
@@ -73,9 +75,10 @@ namespace Pal3.BattleEditor.Tests
             Position("Position", new BattleMovementPoint(123, 456, 789));
             Position("Home", new BattleMovementPoint(12, 34, 56));
             typeof(BattleSession).GetMethod("QueueNumber", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(session,
-                new object[] { target, 0, -123, miss ? 1f : 2f, block, miss, false, false });
+                new object[] { target, 0, -123, miss ? 1f : 2f, block, miss, false, false, critical });
             session.Step();
             BattleEvent number = session.Events.Single(entry => entry.Kind == BattleEventKind.NumberShown);
+            Assert.That(number.Critical, Is.EqualTo(critical));
             Assert.That(number.NumberActivationTick, Is.EqualTo(1));
             Assert.That(number.NumberStartedTime, Is.EqualTo(block ? .02f : 0));
             Assert.That(number.NumberPosition.X, Is.EqualTo(miss ? 12 : 123));
@@ -89,6 +92,7 @@ namespace Pal3.BattleEditor.Tests
             var projection = new BattleNumberProjection();
             projection.Synchronize(session.Events, session.SimulationTick);
             BattleNumberFrame frame = projection.Sample().Single();
+            Assert.That(frame.Critical, Is.EqualTo(critical));
             Assert.That(frame.Position.X, Is.EqualTo(number.NumberPosition.X));
             Assert.That(frame.Position.Z, Is.EqualTo(number.NumberPosition.Z));
             var random = (BattleRandom)typeof(BattleSession).GetField("_random", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
