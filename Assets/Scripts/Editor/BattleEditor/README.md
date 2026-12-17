@@ -20,7 +20,7 @@ The live battle, captured initial setup and mutable authoring draft have separat
 
 Random examples and newly added player allies use `BattleTestLoadoutBuilder`: all personal techniques and magic permitted by the original character data start mastered at level 4, including story-gated skills. Resource costs, equipment, transformation and special command requirements still apply. The original participant factory and imported presets retain their captured skill state.
 
-Floating numbers project immutable stage activations through the current camera using the original `unicode20.tft` glyphs. Rendering owns its texture cache and consumes no battle randomness. Result prompts use the fitted original UI canvas; the exit fade covers the entire rendered viewport.
+Floating numbers project immutable stage activations through the current camera. Damage, recovery, MISS, resource changes and costs share the bundled LXGW WenKai glyphs and spark atlas in `Resources/UI/BattleFloatingText.png`. The editor color overrides use the same glyphs. Rebuild the atlas after changing the font or gradient stops with Unity's `-executeMethod Pal3.BattleEditor.BattleNumberAtlasBaker.Bake`. Rendering consumes no battle randomness. Result prompts use the fitted original UI canvas; the exit fade covers the entire rendered viewport.
 
 `BattleData` caches immutable animation timing, markers and source collision bounds by full canonical resource path. The first read parses the MV3 without calculating lighting normals. Subsequent catalogs reuse the compact metadata. Only previews using original lighting request per-frame normals. Each data owner has a separate cache and clears it on disposal, including when changing games or resource roots.
 

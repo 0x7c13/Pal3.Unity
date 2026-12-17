@@ -367,9 +367,10 @@ namespace Pal3.Game.Dev
                 }
 
                 int? displayId = skillId ?? activeSkillId;
+                int? highlightId = view.Highlights.PreviewingDrag ? displayId : activeSkillId;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    pair.Value.enabled = activeSkillId.HasValue && pair.Key == activeSkillId.Value;
+                    pair.Value.enabled = pair.Key == highlightId;
                 }
 
                 if (!displayId.HasValue || !skillLookup.TryGetValue(displayId.Value, out var learned) ||

@@ -134,13 +134,32 @@ namespace Pal3.Game.GameSystems.Inventory
                 SetQuantity(id, quantity);
         }
 
-        internal bool TryAdd(int itemId, int count)
+        // Apply PAL3's stack limit to medicine grants, including a bulk first
+        // pickup. RestoreInventory preserves existing saves above the limit.
+        internal int GetGrantCapacity(int itemId)
         {
+#if PAL3
+            if (_gameItemInfos.TryGetValue(itemId, out var item) && item.Type == Core.Contract.Enums.ItemType.Healing)
+                return GetShopPurchaseCapacity(itemId);
+#endif
+            return int.MaxValue - GetQuantity(itemId);
+        }
+
+        internal bool TryAdd(int itemId, int count) => TryAdd(itemId, count, out _);
+
+        private bool TryAdd(int itemId, int count, out int added)
+        {
+            added = 0;
+            int current = GetQuantity(itemId);
             if (itemId <= 0 || count <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
-                count > int.MaxValue - GetQuantity(itemId))
+                count > int.MaxValue - current)
                 return false;
 
-            SetQuantity(itemId, GetQuantity(itemId) + count);
+            added = Math.Min(count, GetGrantCapacity(itemId));
+            if (added == 0)
+                return false;
+
+            SetQuantity(itemId, current + added);
             return true;
         }
 
@@ -216,7 +235,7 @@ namespace Pal3.Game.GameSystems.Inventory
             {
                 int current = GetQuantity(itemId);
                 if (itemId <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
-                    delta < -current || delta > int.MaxValue - current)
+                    delta < -current || delta > GetGrantCapacity(itemId))
                 {
                     return false;
                 }
@@ -261,8 +280,8 @@ namespace Pal3.Game.GameSystems.Inventory
 
         public void Execute(InventoryAddItemCommand command)
         {
-            if (TryAdd(command.ItemId, command.Count))
-                NotifyItemGranted(command.ItemId, command.Count);
+            if (TryAdd(command.ItemId, command.Count, out int added))
+                NotifyItemGranted(command.ItemId, added);
         }
 
         internal void NotifyItemGranted(int itemId, int count) =>

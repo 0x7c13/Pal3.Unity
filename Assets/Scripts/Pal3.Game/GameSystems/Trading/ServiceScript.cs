@@ -17,9 +17,7 @@ namespace Pal3.Game.GameSystems.Trading
     {
         private static readonly Regex Fields = new(
             @"^[ \t]*(?:"
-#if PAL3
             + @"(?<section>FIVE|SIX|SEVEN|EIGHT|NINE|Equip|Prop|#)[ \t]*\r?$|"
-#endif
             + @"(?<key>[a-zA-Z][a-zA-Z_0-9]*)[ \t]*\$(?<value>[^&]*)&)",
             RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
@@ -32,29 +30,29 @@ namespace Pal3.Game.GameSystems.Trading
 
         private static readonly string[] DiscountSections = { "FIVE", "SIX", "SEVEN", "EIGHT", "NINE" };
         private readonly Dictionary<string, string>[] _discountFields = new Dictionary<string, string>[DiscountSections.Length];
-        private readonly HashSet<int> _equipmentStock = new();
 #endif
+        private readonly HashSet<int> _equipmentStock = new();
 
         private ServiceScript(string text)
         {
             var uniqueStock = new HashSet<int>();
-#if PAL3
             string section = null;
+#if PAL3
             Dictionary<string, string> discount = null;
 #endif
             foreach (Match match in Fields.Matches(text))
             {
-#if PAL3
                 if (match.Groups["section"].Success)
                 {
                     section = match.Groups["section"].Value;
+#if PAL3
                     int discountIndex = Array.IndexOf(DiscountSections, section);
                     discount = discountIndex >= 0
                         ? _discountFields[discountIndex] ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                         : null;
+#endif
                     continue;
                 }
-#endif
                 string key = match.Groups["key"].Value;
                 string value = match.Groups["value"].Value.Trim();
 #if PAL3
@@ -71,10 +69,8 @@ namespace Pal3.Game.GameSystems.Trading
                     {
                         if (uniqueStock.Add(item))
                             _stock.Add(item);
-#if PAL3
                         if (section == "Equip")
                             _equipmentStock.Add(item);
-#endif
                     }
                 }
                 else
@@ -88,6 +84,11 @@ namespace Pal3.Game.GameSystems.Trading
 
         internal IReadOnlyList<int> Stock => _stock;
 
+        internal bool HasWeaponShopTabs => _equipmentStock.Count > 0 && _equipmentStock.Count < _stock.Count &&
+            TryGetNumber("ST", out int type) && type == 1;
+
+        internal bool SellsEquipment(int itemId) => _equipmentStock.Contains(itemId);
+
         internal uint TalkScript => TryGetNumber("M_ID", out int id) && id > 0 ? (uint)id : 0;
 
         internal string Get(string key) => _fields.GetValueOrDefault(key, string.Empty).Replace("\\n", "\n");
@@ -99,8 +100,6 @@ namespace Pal3.Game.GameSystems.Trading
         internal bool AllowsBargaining => TryGetNumber("DK", out int enabled) && enabled > 0;
 
         internal int Patience => TryGetNumber("Patience", out int patience) ? patience : 0;
-
-        internal bool SellsEquipment(int itemId) => _equipmentStock.Contains(itemId);
 
         internal string GetDiscountField(int fold, string key) =>
             _discountFields[fold - FirstDiscount]?.GetValueOrDefault(key, string.Empty).Replace("\\n", "\n") ?? string.Empty;

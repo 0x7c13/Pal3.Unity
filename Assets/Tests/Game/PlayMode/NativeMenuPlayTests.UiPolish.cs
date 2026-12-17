@@ -1725,19 +1725,14 @@ namespace Pal3.Game.Tests
             Assert.That(qiFill.fillAmount, Is.EqualTo((float)curQi / maxQi).Within(0.01f));
             Assert.That(shenFill.fillAmount, Is.EqualTo((float)curShen / maxShen).Within(0.01f));
 
-            // Variant-authentic bar fill colors preserved (PAL3 purple/blue/orange; PAL3A orange/blue/purple).
+            // Keep Jing orange, Qi blue and Shen purple in both games, matching the battle HUD.
             Color jingRgb = SampleCenterColor(jingFill.sprite);
             Color qiRgb = SampleCenterColor(qiFill.sprite);
             Color shenRgb = SampleCenterColor(shenFill.sprite);
             Assert.That(qiRgb.b, Is.GreaterThan(0.65f));
             Assert.That(qiRgb.g, Is.GreaterThan(0.55f));
-#if PAL3
-            Assert.That(jingRgb.r > 0.55f && jingRgb.b > 0.70f, Is.True, "PAL3 Jing bar must remain native purple.");
-            Assert.That(shenRgb.r > 0.70f && shenRgb.b < 0.65f, Is.True, "PAL3 Shen bar must remain native orange.");
-#elif PAL3A
-            Assert.That(jingRgb.r > 0.70f && jingRgb.b < 0.65f, Is.True, "PAL3A Jing bar must remain native orange.");
-            Assert.That(shenRgb.r > 0.55f && shenRgb.b > 0.70f, Is.True, "PAL3A Shen bar must remain native purple.");
-#endif
+            Assert.That(jingRgb.r > 0.70f && jingRgb.b < 0.65f, Is.True, "Jing must be orange.");
+            Assert.That(shenRgb.r > 0.55f && shenRgb.b > 0.70f, Is.True, "Shen must be purple.");
 
             // Numeric labels must not overlap progress bars.
             Rect jingValRect = GetStageRect(jingVal.rectTransform);

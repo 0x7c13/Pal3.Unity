@@ -26,7 +26,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.Video;
     using Video;
 
     public sealed partial class NativeMenuPlayTests
@@ -44,7 +43,7 @@ namespace Pal3.Game.Tests
             internal int Reentries;
             internal long ExitGeneration;
             internal long NewGeneration;
-            internal VideoPlayer SecondPlayer;
+            internal BinkVideoPlayer SecondPlayer;
             internal object SecondMusicSnapshot;
 
             internal VideoReentrantExit(VideoManager video, AudioManager audio)
@@ -87,9 +86,9 @@ namespace Pal3.Game.Tests
                 ExitGeneration = command.TransitionGeneration;
                 // This is a genuine nested public command while the old exit notification still has
                 // VideoManager and AudioManager ahead of it in the dispatcher's captured handler list.
-                Pal3.Instance.Execute(new PlayVideoCommand("QA_VIDEO_SECOND"));
+                Pal3.Instance.Execute(new PlayVideoCommand(SecondMovie));
                 NewGeneration = Get<GameStateManager>().TransitionGeneration;
-                SecondPlayer = (VideoPlayer)Field(_video, "_videoPlayer");
+                SecondPlayer = CurrentBink(_video);
                 SecondMusicSnapshot = Field(_audio, "_videoMusicRestore");
             }
 
@@ -116,8 +115,6 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             using var errors = new VideoLifecycleErrors();
             using var video = new VideoLifecycleHostScope();
-            using var delayed = new VideoLifecycleServer(video.InstalledPath);
-            errors.ExpectUrl(delayed.Url);
             AudioManager audio = Get<AudioManager>();
             AudioSource output = (AudioSource)Field(audio, "_musicPlayer");
             string cue = AudioConstants.ThemeMusicName;
@@ -131,17 +128,14 @@ namespace Pal3.Game.Tests
             Assert.That(clip.channels, Is.GreaterThan(0));
             var musicOwner = (CancellationTokenSource)Field(audio, "_musicCts");
             CancellationToken musicToken = musicOwner.Token;
-            video.Manager.VideoPathResolver = name => name == video.InstalledName ? delayed.Url : video.InstalledPath;
-
             // Construct the script before the order scope, but do not yield until the early observer is installed.
             // Reverse disposal restores handlers before Script.Dispose's Reset destroys scene actor controllers.
             using var script = new VideoLifecycleScript(video.InstalledName);
             using var order = new VideoReentrantExit(video.Manager, audio);
-            yield return Wait(() => script.Waiter != null && delayed.Received.IsSet,
-                "the real first 115 caller is waiting on a native preparing player");
-            VideoPlayer first = video.Current;
+            yield return Wait(() => script.Waiter != null && BinkHasFrame(video.Current),
+                "first script waits on an actual decoded BIK frame");
+            var first = video.Current;
             var firstId = first.GetEntityId();
-            Assert.That(first.isPrepared, Is.False);
             Assert.That(script.Marker, Is.False);
             Assert.That(order.Waiters.Count, Is.EqualTo(1));
             Assert.That(order.Waiters[0], Is.SameAs(script.Waiter));
@@ -167,7 +161,7 @@ namespace Pal3.Game.Tests
                 "The late old exit must not cancel the second session's independent waiter.");
             Assert.That(script.Marker, Is.False, "The original script remains paused while the second real movie owns VideoPlaying.");
             Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(video.InstalledName), Is.True);
-            Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked("QA_VIDEO_SECOND"), Is.True);
+            Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(SecondMovie), Is.True);
             Assert.That(output.mute, Is.True, "Old exit AudioManager must not unmute a new active movie.");
             object secondSnapshot = Field(audio, "_videoMusicRestore");
             Assert.That(secondSnapshot, Is.Not.Null);
@@ -180,11 +174,7 @@ namespace Pal3.Game.Tests
             Assert.That((int)Field(secondSnapshot, "Loops"), Is.EqualTo(-1));
             Assert.That((bool)Field(secondSnapshot, "Restore"), Is.True);
             Assert.That(musicToken.IsCancellationRequested, Is.False);
-            delayed.Release();
-            using var second = new VideoLifecyclePlayerEvents(order.SecondPlayer);
-            yield return Wait(() => second.Frames > 0 && second.HadTexture && second.Player.isPlaying,
-                "second reentrant movie really decodes an installed WebM frame");
-            Assert.That(second.Errors, Is.Empty);
+            yield return Wait(() => BinkHasFrame(order.SecondPlayer), "nested movie decodes an original BIK frame");
             Assert.That(Field(audio, "_videoMusicRestore"), Is.SameAs(secondSnapshot));
             Assert.That(output.mute, Is.True);
             // Controlled output-buffer release distinguishes real MP3 rebind from merely unmuting a stopped source.
@@ -218,7 +208,6 @@ namespace Pal3.Game.Tests
             InputAction movement = actions.Gameplay.Movement;
             Keyboard keyboard = NaturalOpeningKeyboard();
             int canceled = 0;
-            int lookups = 0;
             void OnCanceled(InputAction.CallbackContext context)
             {
                 if (canceled != 0)
@@ -226,11 +215,6 @@ namespace Pal3.Game.Tests
                 canceled++;
                 Pal3.Instance.Execute(new GameStateChangeRequest(GameState.UI));
             }
-            video.Manager.VideoPathResolver = _ =>
-            {
-                lookups++;
-                return video.InstalledPath;
-            };
             bool subscribed = false;
             try
             {
@@ -254,8 +238,7 @@ namespace Pal3.Game.Tests
                     Assert.That(actions.Gameplay.enabled, Is.False);
                     Assert.That(Field(video.Manager, "_playback"), Is.Null);
                     Assert.That(video.Canvas.enabled, Is.False);
-                    Assert.That(video.Current.isPlaying, Is.False);
-                    Assert.That(lookups, Is.Zero);
+                    Assert.That(video.Current, Is.Null);
                     Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(video.InstalledName), Is.False,
                         "A UI takeover during admission precedes media lookup and native viewing publication.");
                     yield return null;

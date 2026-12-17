@@ -214,6 +214,7 @@ namespace Pal3.Game.Audio
                     _worldSfx.MarkStopped(audioSource);
                 }
 
+                var wait = new WaitForSecondsRealtime((float)WaveClipLoader.GetDurationSeconds(audioClip) + interval);
                 while (!cancellationToken.IsCancellationRequested && audioSource != null)
                 {
                     if (!audioSource.isActiveAndEnabled || isWorldSfx && _worldSfx.IsSuspended)
@@ -223,7 +224,7 @@ namespace Pal3.Game.Audio
                     }
 
                     audioSource.PlayOneShot(audioClip, volume);
-                    yield return CoroutineYieldInstruction.WaitForSeconds((float)WaveClipLoader.GetDurationSeconds(audioClip) + interval);
+                    yield return wait;
                 }
             }
             else
@@ -233,6 +234,9 @@ namespace Pal3.Game.Audio
                     _worldSfx.MarkStopped(audioSource);
                 }
 
+                // A one-shot is owned by the source after PlayOneShot. Keep the
+                // coroutine alive only when another repetition is due.
+                WaitForSecondsRealtime wait = null;
                 while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested && audioSource != null)
                 {
                     if (audioSource.isActiveAndEnabled && (!isWorldSfx || !_worldSfx.IsSuspended))
@@ -240,7 +244,11 @@ namespace Pal3.Game.Audio
                         audioSource.PlayOneShot(audioClip, volume);
                     }
 
-                    yield return CoroutineYieldInstruction.WaitForSeconds((float)WaveClipLoader.GetDurationSeconds(audioClip));
+                    if (loopCount > 0)
+                    {
+                        wait ??= new WaitForSecondsRealtime((float)WaveClipLoader.GetDurationSeconds(audioClip));
+                        yield return wait;
+                    }
                 }
             }
         }

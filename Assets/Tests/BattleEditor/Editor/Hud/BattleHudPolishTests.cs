@@ -430,12 +430,21 @@ namespace Pal3.BattleEditor.Tests
             var focused = ReadRows("focus");
             _canvas.Pointer = third;
             Assert.That(ReadRows("touch"), Is.EqualTo(focused));
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 9, third, true);
+            typeof(BattleHudView).GetField("_rowPressTime", Members).SetValue(hud, BattleGui.TimeSeconds - .2);
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 9, second, true);
+            Assert.That(ReadRows("drag-up"), Is.EqualTo(focused));
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 9, third, true);
+            var dragged = ReadRows("drag-down");
+            hud.SendPointer(BattleHudIntentKind.PointerCancel, 9, third, true);
+            Assert.That(ReadRows("cancel"), Is.EqualTo(focused));
             hud.AcceptGuiPointer = true;
             Assert.That(ReadRows("idle-mouse"), Is.EqualTo(focused));
 
             // Take over with a real mouse, then move only the repaint coordinate.
             hud.SendMouseHover(_canvas.Area.position + Vector2.one);
             var preview = ReadRows("hover");
+            Assert.That(dragged, Is.EqualTo(preview), "Touch and mouse must highlight and describe the same row.");
             Assert.That(preview.Item1, Is.Not.EqualTo(focused.Item1), "The previous row must lose its highlight.");
             Assert.That(preview.Item2, Is.Not.EqualTo(focused.Item2), "The new row must gain the highlight.");
             Assert.That(presenter.FocusedId, Is.EqualTo(rows[1].ControlId));
@@ -473,9 +482,13 @@ namespace Pal3.BattleEditor.Tests
         private BattleHudView OpenTouchItems(int count = 20)
         {
             BattleScenario scenario = _session.CapturedScenario;
+            // Some PAL3A type 1 items only affect status and never enter the recovery list.
             scenario.Items = _session.Data.Database.GameItemInfos.Values.Where(item => (int)item.Type == 1)
-                .Take(count).Select(item => new BattleItem { Id = checked((int)item.Id), Count = 1 }).ToList();
-            Assert.That(scenario.Items.Count, Is.EqualTo(count));
+                .Select(BattleDefinitionCompiler.Item)
+                .Where(item => item.Revives || item.Attributes.Any(effect => effect.Attribute <= 2 &&
+                    (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0)))
+                .Take(count).Select(item => new BattleItem { Id = item.Id, Count = 1 }).ToList();
+            Assert.That(scenario.Items.Count, Is.GreaterThanOrEqualTo(Math.Min(count, 10)));
             _session.StartBattle(scenario);
             _session.Preview.Audio.Muted = _session.Preview.Effects.Muted = true;
             BattleHudView hud = _canvas.Hud;
@@ -489,6 +502,31 @@ namespace Pal3.BattleEditor.Tests
 
         private Vector2 ControlCenter(string id) => _canvas.Area.position +
             Field<List<(string Id, Rect Rect)>>("_hitControls").Single(hit => hit.Id == id).Rect.center;
+
+        [TestCase(3)]
+        [TestCase(20)]
+        public void DragAcrossItemsFollowsFingerWithoutUsingAnything(int count)
+        {
+            var hud = OpenTouchItems(count);
+            var rows = hud.Presenter.Abilities();
+            string original = hud.Presenter.FocusedId;
+            Vector2 first = ControlCenter(rows[0].ControlId);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 7, first, true);
+            string previous = null;
+            foreach (int i in new[] { 1, 2, 1 })
+            {
+                hud.SendPointer(BattleHudIntentKind.PointerMove, 7, ControlCenter(rows[i].ControlId), true);
+                _canvas.Paint();
+                Assert.That(Field<string>("_abilityPreview"), Is.EqualTo(rows[i].ControlId));
+                Assert.That(Field<string>("_descriptionText"), Is.Not.Empty.And.Not.EqualTo(previous));
+                previous = Field<string>("_descriptionText");
+                Assert.That(Field<Vector2>("_listScroll").y, Is.Zero);
+            }
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 7, ControlCenter(rows[1].ControlId), true);
+            Assert.That(hud.Presenter.ActivatedControl, Is.Null);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo(original));
+            Assert.That(Field<string>("_abilityPreview"), Is.Null);
+        }
 
         [TestCase(false, false)]
         [TestCase(true, false)]

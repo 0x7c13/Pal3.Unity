@@ -8,6 +8,7 @@ namespace Pal3.BattleEditor
     using System;
     using System.Linq;
     using Battle.Presentation;
+    using Game.Input;
     using UnityEngine;
 
     public sealed partial class BattleHudView
@@ -18,6 +19,8 @@ namespace Pal3.BattleEditor
         private const float TouchDragThreshold = 8f;
         private int? _touchCandidatePointer;
         private bool _scrollingList;
+        private double? _rowPressTime;
+        private bool _browsingRows;
         private Vector2 _touchStart, _touchPrevious;
         private BattleHudPage _touchPressedPage;
         private string _pressedAbilityRow;
@@ -61,8 +64,8 @@ namespace Pal3.BattleEditor
                     {
                         _pressedAbilityRow = row;
                         _pressedRowEnabled = _presenter.Abilities().Any(item => item.ControlId == row && item.Denied == null);
-                        if (_pressedRowEnabled)
-                            _abilityPreview = row;
+                        _rowPressTime = BattleGui.TimeSeconds;
+                        _abilityPreview = row;
                         return _pressedRowEnabled;
                     }
                 }
@@ -75,17 +78,34 @@ namespace Pal3.BattleEditor
                 return false;
             }
             // Check Up as well. The OS may coalesce the last movement.
-            if (IsTouchDrag(_touchStart, point))
+            if (_pressedAbilityRow != null && IsTouchDrag(_touchStart, point))
             {
                 _pressedAbilityRow = null;
                 _abilityPreview = null;
             }
             if (phase == BattleHudIntentKind.PointerMove)
             {
-                if (!_scrollingList && _touchScrollLimit > 0 && Math.Abs(point.y - _touchStart.y) > TouchDragThreshold)
+                float dy = point.y - _touchStart.y;
+                if (!_scrollingList && !_browsingRows && Math.Abs(dy) > TouchDragThreshold)
                 {
-                    _scrollingList = true;
-                    _scrollFocus = _presenter.FocusedId;
+                    if (_rowPressTime is double start && TouchListGesture.ShouldPreview(
+                        BattleGui.TimeSeconds - start, dy < 0, _listScroll.y <= 0, _listScroll.y >= _touchScrollLimit))
+                        _browsingRows = true;
+                    else if (_touchScrollLimit > 0)
+                    {
+                        _scrollingList = true;
+                        _scrollFocus = _presenter.FocusedId;
+                    }
+                }
+                if (_browsingRows)
+                {
+                    string row = AbilityUnderFinger(point);
+                    if (_abilityPreview != row)
+                    {
+                        _abilityPreview = row;
+                        _repaint?.Invoke();
+                    }
+                    return true;
                 }
                 if (_scrollingList)
                 {
@@ -97,7 +117,7 @@ namespace Pal3.BattleEditor
             if (phase is not (BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel))
                 return false;
 
-            bool consumed = _scrollingList || _pressedRowEnabled;
+            bool consumed = _scrollingList || _pressedRowEnabled || _browsingRows;
             string pressed = _pressedAbilityRow;
             bool enabled = _pressedRowEnabled;
             _abilityPreview = null;
@@ -120,6 +140,17 @@ namespace Pal3.BattleEditor
             return true;
         }
 
+        private string AbilityUnderFinger(Vector2 point)
+        {
+            if (!_touchPanel.Contains(point))
+                return null;
+            Vector2 canvas = _viewport.ToCanvas(point);
+            foreach (var control in _hitControls)
+                if (control.Rect.Contains(canvas) && control.Id.StartsWith("ability:", StringComparison.Ordinal))
+                    return control.Id;
+            return null;
+        }
+
         private void ScrollTouchList(Vector2 point, bool snap)
         {
             float offset = _listScroll.y - (point.y - _touchPrevious.y) / Math.Max(.001f, _touchPanelScale);
@@ -133,10 +164,12 @@ namespace Pal3.BattleEditor
         {
             // Only a deliberate navigation takeover inherits a held row.
             // A lost release or cancellation must restore the previous focus.
-            if (!keepPressedPreview && _pressedRowEnabled && _abilityPreview == _pressedAbilityRow)
+            if (!keepPressedPreview && (_browsingRows || _pressedAbilityRow != null))
                 _abilityPreview = null;
             _touchCandidatePointer = null;
             _scrollingList = false;
+            _browsingRows = false;
+            _rowPressTime = null;
             _pressedAbilityRow = null;
             _pressedRowEnabled = false;
         }

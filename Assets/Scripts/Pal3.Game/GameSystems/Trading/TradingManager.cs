@@ -29,6 +29,8 @@ namespace Pal3.Game.GameSystems.Trading
         internal const string NativeTradeSuccessSfxName = "wa001";
 #endif
 
+        private static readonly string[] WeaponShopCategories = { "装备", "暗器" };
+
         private static readonly string[] SellCategories =
         {
             "全部", "恢复", "仙宝", "投掷", "装备", "其他",
@@ -78,6 +80,7 @@ namespace Pal3.Game.GameSystems.Trading
             }
 
             _lastDealerScript = command.DealerScriptName;
+            bool splitStock = shop.HasWeaponShopTabs;
             MainMenu menu = _menu();
 #if PAL3
             var order = new Dictionary<int, int>();
@@ -129,6 +132,8 @@ namespace Pal3.Game.GameSystems.Trading
                 var offers = new List<MainMenu.NativeTradeOffer>();
                 foreach (int id in sourceIds)
                 {
+                    if (purchase && splitStock && shop.SellsEquipment(id) != (category == 0))
+                        continue;
                     int? price = GetUnitPrice(id, purchase);
                     if (!price.HasValue || !_inventory.TryGetItemInfo(id, out var item))
                         continue;
@@ -163,6 +168,8 @@ namespace Pal3.Game.GameSystems.Trading
                 int activeIndex = ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
                 MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
                 int activeId = active?.ItemId ?? 0;
+                if (selectedId == 0 && active is { CartQuantity: > 0 })
+                    quantity = active.CartQuantity;
                 int activeQty = active != null
                     ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity))
                     : 1;
@@ -175,12 +182,12 @@ namespace Pal3.Game.GameSystems.Trading
                     Purchase = purchase,
                     Money = money,
                     CategoryIndex = category,
-                    Categories = purchase ? null : SellCategories,
+                    Categories = !purchase ? SellCategories : splitStock ? WeaponShopCategories : null,
                     Offers = offers,
                     SelectedItemId = activeId,
                     Quantity = activeQty,
 #if PAL3
-                    AllowsBargaining = shop.AllowsBargaining,
+                    AllowsBargaining = shop.AllowsBargaining && (!splitStock || category == 0),
                     CartItemCount = order.Values.Sum(),
                     CartSubtotal = order.Count != 0 ? Subtotal() : 0,
                     UpdateCart = (id, qty) =>

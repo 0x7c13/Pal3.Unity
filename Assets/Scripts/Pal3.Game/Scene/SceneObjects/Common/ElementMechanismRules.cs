@@ -84,13 +84,15 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             }
             else
             {
-                int hp = progress.GetCurrentAttributes(actor)[0];
-                int remaining = RemainingHp(hp, progress.GetMaximumAttributes(actor)[0], rates.Failure);
+                var (hp, maximum) = progress.GetHp(actor);
+                int remaining = RemainingHp(hp, maximum, rates.Failure);
                 progress.Execute(new ActorSetAttributeValueCommand(actor, 0, remaining));
+                int lost = Math.Max(0, hp - remaining);
+                Pal3.Instance.ShowFieldDamage(ctx.PlayerActorGameEntity, lost);
                 yield return action.PerformActionAsync(ActorConstants.ActionToNameMap[ActorActionType.BeAttack]);
                 if (!owner.IsActivated || !ReferenceEquals(entity, owner.GetGameEntity()))
                     yield break;
-                Pal3.Instance.Execute(new UIDisplayNoteCommand($"机关未能开启，{progress.GetName(actor)}损失 {Math.Max(0, hp - remaining)} 精。可以再次尝试。"));
+                Pal3.Instance.Execute(new UIDisplayNoteCommand($"机关未能开启，{progress.GetName(actor)}损失 {lost} 精。可以再次尝试。"));
                 finished(null);
             }
         }

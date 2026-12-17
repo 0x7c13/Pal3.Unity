@@ -79,7 +79,8 @@ namespace Pal3.Game.Tests
                 _source.enabled = false;
             else
                 _root.SetActive(false);
-            Assert.That(routine.MoveNext(), Is.True);
+            Assert.That(routine.MoveNext(), Is.EqualTo(count == -1),
+                "A finite sequence must end after its last scheduled attempt.");
             Assert.That(_warnings, Is.Empty);
             if (count == -1)
             {
@@ -90,6 +91,37 @@ namespace Pal3.Game.Tests
                 Assert.That(routine.Current, Is.Not.Null, "A reactivated source resumes its normal repeat interval.");
             }
             (routine as IDisposable)?.Dispose();
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void FinitePlaybackOnlyWaitsBetweenRepetitions(int count)
+        {
+            IEnumerator routine = Playback(count, 0);
+            for (int i = 1; i < count; i++)
+                Assert.That(routine.MoveNext(), Is.True);
+            Assert.That(routine.MoveNext(), Is.False);
+        }
+
+        [TestCase(3, 0f)]
+        [TestCase(-1, .75f)]
+        public void RepeatWaitsForTheUnscaledClipDurationAndReusesTheWait(int count, float interval)
+        {
+            var routine = Playback(count, interval);
+            try
+            {
+                Assert.That(routine.MoveNext(), Is.True);
+                Assert.That(routine.Current, Is.TypeOf<WaitForSecondsRealtime>());
+                var wait = (WaitForSecondsRealtime)routine.Current;
+                Assert.That(wait.waitTime, Is.EqualTo(.1f + interval).Within(.0001f));
+                Assert.That(routine.MoveNext(), Is.True);
+                Assert.That(routine.Current, Is.SameAs(wait));
+            }
+            finally
+            {
+                (routine as IDisposable)?.Dispose();
+            }
         }
 
         [Test]

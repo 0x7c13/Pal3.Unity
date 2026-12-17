@@ -6,6 +6,7 @@
 namespace Pal3.Game.UI.NativeMenus
 {
     using System;
+    using Input;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.UI;
@@ -15,6 +16,9 @@ namespace Pal3.Game.UI.NativeMenus
     {
         internal MenuHighlightGroup Highlights;
         internal Func<bool> CanAcceptInput;
+        private double _pressTime;
+        private bool _browsingRows;
+        private NativeMenuControl _previewRow;
 
         internal float RowStep
         {
@@ -42,6 +46,7 @@ namespace Pal3.Game.UI.NativeMenus
                 eventData.pointerDrag = null;
                 return;
             }
+            _pressTime = Time.unscaledTimeAsDouble;
             base.OnInitializePotentialDrag(eventData);
         }
 
@@ -50,14 +55,47 @@ namespace Pal3.Game.UI.NativeMenus
             if (eventData.button != PointerEventData.InputButton.Left || !Highlights.Presses.CanBeginDrag(this, eventData) ||
                 !IsActive() || !CanAcceptInput())
                 return;
-            if (Highlights.Presses.BeginPress(this, eventData, CancelDrag))
-                base.OnBeginDrag(eventData);
+            if (!Highlights.Presses.BeginPress(this, eventData, CancelDrag))
+                return;
+            if (eventData.IsTouch() && PreviewRow(eventData.pointerPressRaycast.gameObject) != null &&
+                (content.rect.height <= viewport.rect.height || TouchListGesture.ShouldPreview(
+                    Time.unscaledTimeAsDouble - _pressTime, eventData.position.y > eventData.pressPosition.y,
+                    verticalNormalizedPosition >= .999f, verticalNormalizedPosition <= .001f)))
+            {
+                StopMovement();
+                _browsingRows = true;
+                return;
+            }
+            base.OnBeginDrag(eventData);
         }
 
         public override void OnDrag(PointerEventData eventData)
         {
-            if (Highlights.Presses.CanDrag(this, eventData) && CanAcceptInput())
+            if (!Highlights.Presses.CanDrag(this, eventData) || !CanAcceptInput())
+                return;
+            if (_browsingRows)
+                ShowPreview(PreviewRow(eventData.pointerCurrentRaycast.gameObject));
+            else
                 base.OnDrag(eventData);
+        }
+
+        private NativeMenuControl PreviewRow(GameObject hit)
+        {
+            var row = hit != null ? hit.GetComponentInParent<NativeMenuControl>() : null;
+            return row != null && row.ScrollContainer == this && row.PreviewTouchRow != null ? row : null;
+        }
+
+        private void ShowPreview(NativeMenuControl row)
+        {
+            if (_previewRow == row)
+                return;
+            var previous = _previewRow;
+            _previewRow = row;
+            Highlights.PreviewDrag(row != null ? row.GetComponent<MenuHighlight>() : null);
+            if (row != null)
+                row.PreviewTouchRow();
+            else if (previous != null)
+                previous.EndMousePreview?.Invoke();
         }
 
         public override void OnEndDrag(PointerEventData eventData)
@@ -71,6 +109,8 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void FinishDrag(PointerEventData data)
         {
+            _browsingRows = false;
+            ShowPreview(null);
             base.OnEndDrag(data);
             if (TryGetComponent(out NativeMenuAutoScroll autoScroll))
                 autoScroll.NotifyManualInteraction();

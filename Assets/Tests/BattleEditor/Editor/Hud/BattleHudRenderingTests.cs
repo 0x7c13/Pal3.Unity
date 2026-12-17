@@ -23,6 +23,10 @@ namespace Pal3.BattleEditor.Tests
     [Category("OffscreenGraphics")]
     public sealed partial class BattleHudRenderingTests
     {
+        private static bool IsRecoveryItem(BattleAbilityDefinition item) =>
+            item.Revives || item.Attributes.Any(effect => effect.Attribute <= 2 &&
+                (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0));
+
         private sealed class Canvas : IDisposable
         {
             public static readonly Vector2 Size = new(1320, 920);
@@ -435,7 +439,9 @@ namespace Pal3.BattleEditor.Tests
             int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
             scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
             scenario.Items = editor.Data.Database.GameItemInfos.Values.Where(item => item.Type == Core.Contract.Enums.ItemType.Healing && item.Id != 6201)
-                .Take(hiddenIndex).Select(item => new BattleItem { Id = checked((int)item.Id) }).ToList();
+                .Select(BattleDefinitionCompiler.Item)
+                .Where(IsRecoveryItem)
+                .Take(hiddenIndex).Select(item => new BattleItem { Id = item.Id }).ToList();
             Assert.That(scenario.Items.Count, Is.EqualTo(hiddenIndex));
             scenario.Items.Add(new BattleItem { Id = 6201 });
             editor.StartBattle(scenario);
@@ -593,7 +599,11 @@ namespace Pal3.BattleEditor.Tests
             canvas.View.Presenter.Synchronize(editor.Battle);
             canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
             var abilities = canvas.View.Presenter.Abilities();
-            Assert.That(abilities.Count, Is.EqualTo(healingItems.Count));
+            // Type 1 also includes status-only items. Only recovery items appear on this tab.
+            var recoveryIds = healingItems.Select(item => editor.Battle.Definitions.Items[item.Id])
+                .Where(IsRecoveryItem)
+                .Select(item => item.Id);
+            Assert.That(abilities.Select(row => row.Definition.Id), Is.EquivalentTo(recoveryIds));
 
             Rect list = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
             int maxVisibleRows = Mathf.FloorToInt((list.height - 2) / 19f) + 1;
@@ -616,7 +626,9 @@ namespace Pal3.BattleEditor.Tests
 
             // 2. Keyboard/gamepad navigation past the visible window scrolls focus into view and confirms the off-screen row.
             canvas.View.TakeNavigationInput(editor.Battle);
-            int targetIndex = Math.Min(abilities.Count - 1, maxVisibleRows + 4);
+            // Leave room to scroll by two more rows with touch.
+            int targetIndex = Math.Min(abilities.Count - 3, maxVisibleRows + 2);
+            Assert.That(targetIndex, Is.GreaterThanOrEqualTo(maxVisibleRows));
             for (int step = 0; step < targetIndex; step++)
                 Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Navigate, direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
             string expectedFocus = abilities[targetIndex].ControlId;
@@ -1291,10 +1303,10 @@ namespace Pal3.BattleEditor.Tests
             var healingItems = editor.Data.Database.GameItemInfos.Values
                 .Where(item => item.Type == Core.Contract.Enums.ItemType.Healing)
                 .OrderBy(item => item.Id)
+                .Select(BattleDefinitionCompiler.Item)
+                .Where(IsRecoveryItem)
                 .Take(20)
                 .ToList();
-            Assert.That(healingItems.Count, Is.GreaterThanOrEqualTo(14),
-                "Expected enough real healing items to require scrolling in both variants.");
 
             var throwableItems = editor.Data.Database.GameItemInfos.Values
                 .Where(item => item.Type == Core.Contract.Enums.ItemType.Throwable)
@@ -1306,7 +1318,11 @@ namespace Pal3.BattleEditor.Tests
 
             Rect itemListBounds = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
             int visibleItemRows = Mathf.FloorToInt((itemListBounds.height - 2) / 19f);
+            // PAL3 has 13 recovery items. Reserve three tail rows for depletion
+            // and require the remembered row to start entirely outside the viewport.
             int offscreenItemIndex = Math.Min(healingItems.Count - 4, visibleItemRows + 4);
+            Assert.That(offscreenItemIndex, Is.GreaterThan(visibleItemRows),
+                "The remembered item must require scrolling, even with a partially visible row.");
 
             BattleScenario CreateScenario()
             {
@@ -1340,7 +1356,7 @@ namespace Pal3.BattleEditor.Tests
                 {
                     scenario.Items.Add(new BattleItem
                     {
-                        Id = checked((int)healingItems[i].Id),
+                        Id = healingItems[i].Id,
                         Count = i > offscreenItemIndex ? 1 : 99,
                     });
                 }

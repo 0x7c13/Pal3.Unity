@@ -422,7 +422,7 @@ namespace Pal3.Game.GameSystems.Battle
             _view.ApplyResultPresentation(_results, animate);
         }
 
-        public void Update(float deltaTime)
+        public void Update(float deltaTime, float? unscaledDeltaTime = null)
         {
             if (Session == null || _finishedRaised)
                 return;
@@ -454,6 +454,10 @@ namespace Pal3.Game.GameSystems.Battle
                     _view.Effects.AudioPlaybackEnabled = _effectsAudioPlaybackBeforeDebug;
                 }
 
+                // AudioSources play at normal pitch. Only battle actions and
+                // settlement animations follow the gameplay speed multiplier.
+                float mediaDelta = unscaledDeltaTime ?? deltaTime;
+                _view.AdvanceRuntimeAudio(mediaDelta);
                 _view.Audio.Update();
                 _view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 _view.Audio.SetSfxGain(_settings.SfxVolume);
@@ -475,7 +479,7 @@ namespace Pal3.Game.GameSystems.Battle
                 }
                 else
                 {
-                    Session.Advance(Math.Min(deltaTime, 0.25));
+                    Session.Advance(Math.Min(Session.IsModalPresentation ? mediaDelta : deltaTime, 0.25));
 #if PAL3
                     SubmitQueuedRepeat();
 #endif

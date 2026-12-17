@@ -122,14 +122,17 @@ namespace Pal3.Game.Scene
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
-        // The two walls of the M06/3 corridor end at different side passages.
-        private static readonly UnityEngine.RectInt PenglaiNorthMargin = new(41, 211, 106, 1);
-        private static readonly UnityEngine.RectInt PenglaiSouthMargin = new(41, 230, 120, 1);
-
-        internal bool HasPenglaiUndergroundWall
+        internal UnityEngine.RectInt NorthWallMargin
         {
             get; set;
         }
+
+        internal UnityEngine.RectInt SouthWallMargin
+        {
+            get; set;
+        }
+
+        private bool HasWallMargin => NorthWallMargin.width > 0 || SouthWallMargin.width > 0;
 
         internal bool HasWesternIceSlide
         {
@@ -138,22 +141,22 @@ namespace Pal3.Game.Scene
 
         internal Vector2Int PreparePointerApproach(int layer, Vector2Int from, HashSet<Vector2Int> obstacles)
         {
-            if (!HasPenglaiUndergroundWall || layer != 0)
+            if (!HasWallMargin || layer != 0)
                 return from;
 
-            foreach (Vector2Int tile in PenglaiNorthMargin.allPositionsWithin)
+            foreach (Vector2Int tile in NorthWallMargin.allPositionsWithin)
             {
                 obstacles.Add(tile);
             }
-            foreach (Vector2Int tile in PenglaiSouthMargin.allPositionsWithin)
+            foreach (Vector2Int tile in SouthWallMargin.allPositionsWithin)
             {
                 obstacles.Add(tile);
             }
 
             // Start a legacy route one cell towards the corridor interior.
-            if (PenglaiNorthMargin.Contains(from))
+            if (NorthWallMargin.Contains(from))
                 return from + Vector2Int.up;
-            if (PenglaiSouthMargin.Contains(from))
+            if (SouthWallMargin.Contains(from))
                 return from + Vector2Int.down;
             return from;
         }
@@ -207,14 +210,14 @@ namespace Pal3.Game.Scene
                     return false;
             }
 
-            if (HasPenglaiUndergroundWall && layer == 0 && playerControlled)
+            if (HasWallMargin && layer == 0 && playerControlled)
             {
                 // Keep one tile of clearance, but let old saves walk back out.
                 Vector2Int target = GetTilePosition(end, layer);
-                if ((PenglaiNorthMargin.Contains(target) &&
-                        (end.z <= start.z || !PenglaiNorthMargin.Contains(GetTilePosition(start, layer)))) ||
-                    (PenglaiSouthMargin.Contains(target) &&
-                        (end.z >= start.z || !PenglaiSouthMargin.Contains(GetTilePosition(start, layer)))))
+                if ((NorthWallMargin.Contains(target) &&
+                        (end.z <= start.z || !NorthWallMargin.Contains(GetTilePosition(start, layer)))) ||
+                    (SouthWallMargin.Contains(target) &&
+                        (end.z >= start.z || !SouthWallMargin.Contains(GetTilePosition(start, layer)))))
                 {
                     return false;
                 }

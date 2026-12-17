@@ -190,12 +190,15 @@ namespace Pal3.Game.Actor.Controllers
                     weaponTexture = null;
                 ITextureResourceProvider weaponTextureProvider = _resourceProvider.CreateTextureResourceProvider(
                     directory, textureOverride: weaponTexture);
+                var sockets = (_actor as GameActor)?.GetSceneWeaponSockets(actionType.Value) ?? (Left: true, Right: true);
                 _mv3ModelRenderer.Init(mv3File,
                     _materialManager,
                     textureProvider,
                     _tintColor,
                     polFile,
-                    weaponTextureProvider);
+                    weaponTextureProvider,
+                    attachLeft: sockets.Left,
+                    attachRight: sockets.Right);
             }
             else
             {

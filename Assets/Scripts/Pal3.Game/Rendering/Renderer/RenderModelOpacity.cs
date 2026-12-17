@@ -105,7 +105,7 @@ namespace Pal3.Game.Rendering.Renderer
                 renderer.SetMaterials(Materials);
         }
 
-        public void SetOpacity(float opacity)
+        public void SetOpacity(float opacity, bool fieldHit = false)
         {
             IMaterial[] previous = Materials;
             _opacity = opacity;
@@ -130,6 +130,12 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 Color tint = _tint;
                 tint.A *= opacity;
+                if (fieldHit)
+                {
+                    tint.R *= 2.5f;
+                    tint.G *= .22f;
+                    tint.B *= .18f;
+                }
                 if (_blend is GameBoxBlendFlag.AdditiveBlend or GameBoxBlendFlag.InvertColorBlend)
                 {
                     tint.R *= opacity;

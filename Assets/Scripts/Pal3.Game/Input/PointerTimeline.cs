@@ -9,6 +9,14 @@ namespace Pal3.Game.Input
     using System.Collections.Generic;
     using UnityEngine;
 
+    internal static class TouchListGesture
+    {
+        // A quick swipe scrolls. Holding before dragging, or dragging past a
+        // boundary where the content cannot move, browses the visible rows.
+        internal static bool ShouldPreview(double heldSeconds, bool towardsEnd, bool atStart, bool atEnd) =>
+            heldSeconds >= .15 || (towardsEnd ? atEnd : atStart);
+    }
+
     internal enum PointerPhase
     {
         Began,

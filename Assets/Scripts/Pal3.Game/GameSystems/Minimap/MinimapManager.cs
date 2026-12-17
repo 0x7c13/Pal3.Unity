@@ -541,7 +541,9 @@ namespace Pal3.Game.GameSystems.Minimap
 #if PAL3
                 bool prepainted = revealAll;
 #elif PAL3A
-                bool prepainted = revealAll && rank == 0;
+                // Unknown base pixels retain their previous color. Painting the entire
+                // floor here permanently hides partial exploration restored from a save.
+                bool prepainted = revealAll && rank == 0 && sceneType != SceneType.Maze;
 #endif
                 _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer,
                     prepainted ? null : _layerExploration[i], rank);

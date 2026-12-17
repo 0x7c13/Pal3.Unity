@@ -286,10 +286,11 @@ namespace Pal3.Game.GameSystems.Team
                 progress.FieldPoisonLastPosition = null;
         }
 
-        internal bool UpdateFieldPoisonPosition(PlayerActorId actor, FloorType floor, float elapsed, GameBoxVector3 position)
+        internal (bool Acquired, int Lost, bool FirstHit) UpdateFieldPoisonPosition(
+            PlayerActorId actor, FloorType floor, float elapsed, GameBoxVector3 position)
         {
             if (!_team.IsActorInTeam(actor))
-                return false;
+                return default;
 
             ActorProgress progress = Get((int)actor);
             // Native role coordinates are planar. Elevation belongs to the rendered pose.
@@ -301,19 +302,18 @@ namespace Pal3.Game.GameSystems.Team
                 float dz = position.Z - last.Z;
                 distance = MathF.Sqrt(dx * dx + dz * dz);
             }
-            bool acquired = UpdateFieldPoison(actor, floor, elapsed, distance);
+            var result = ApplyFieldPoison((int)actor, progress, floor, elapsed, distance);
             if (progress.FieldPoison.HasValue)
                 progress.FieldPoisonLastPosition = position;
-            return acquired;
+            return result;
         }
 
-        internal bool UpdateFieldPoison(PlayerActorId actor, FloorType floor, float elapsed, float distance)
-        {
-            if (!_team.IsActorInTeam(actor))
-                return false;
+        internal bool UpdateFieldPoison(PlayerActorId actor, FloorType floor, float elapsed, float distance) =>
+            _team.IsActorInTeam(actor) && ApplyFieldPoison((int)actor, Get((int)actor), floor, elapsed, distance).Acquired;
 
-            int actorId = (int)actor;
-            ActorProgress progress = Get(actorId);
+        private (bool Acquired, int Lost, bool FirstHit) ApplyFieldPoison(
+            int actorId, ActorProgress progress, FloorType floor, float elapsed, float distance)
+        {
             ActorCombatStateType? terrainPoison = floor switch
             {
                 FloorType.Wet => ActorCombatStateType.PoisonWater,
@@ -326,8 +326,9 @@ namespace Pal3.Game.GameSystems.Team
                 progress.SetFieldPoison(terrainPoison);
 
             if (progress.FieldPoison is not { } poison)
-                return false;
+                return default;
 
+            int lost = 0;
             bool firstHit = acquired || progress.FieldPoisonCounter == 0;
             if (!firstHit)
                 progress.FieldPoisonTime += elapsed;
@@ -338,8 +339,7 @@ namespace Pal3.Game.GameSystems.Team
             if (hit)
             {
                 const int hp = (int)ActorAttributeType.Hp;
-                int current = GetCurrentAttributes(actorId)[hp];
-                int maximum = GetMaximumAttributes(actorId)[hp];
+                var (current, maximum) = GetHp(actorId);
                 if (poison == ActorCombatStateType.PoisonEarth)
                 {
                     // An explicit zero is a valid native accumulator. Only legacy saves lack a counter.
@@ -359,7 +359,11 @@ namespace Pal3.Game.GameSystems.Team
                     _ => 0,
                 };
                 if (maximum > 0)
-                    progress.AttributeOverrides[hp] = Math.Max(1, current - damage);
+                {
+                    int remaining = Math.Max(1, current - damage);
+                    progress.AttributeOverrides[hp] = remaining;
+                    lost = Math.Max(0, current - remaining);
+                }
                 progress.FieldPoisonTime = 0f;
             }
 
@@ -370,7 +374,7 @@ namespace Pal3.Game.GameSystems.Team
                 progress.FieldPoisonCounter = 1;
             if (progress.FieldPoisonDistance >= FieldPoisonTravelLimit)
                 progress.SetFieldPoison(null);
-            return acquired;
+            return (acquired, lost, firstHit);
         }
 
         private IEnumerable<PlayerActorId> FieldItemPoisonTargets(GameItemInfo item, PlayerActorId? target)

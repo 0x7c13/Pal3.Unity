@@ -228,7 +228,7 @@ namespace Pal3.BattleEditor
                 TakePointerInput(viewportPoint, isTouch);
                 if (isTouch)
                 {
-                    if (phase == BattleHudIntentKind.PointerDown || !_pressedRowEnabled)
+                    if (phase == BattleHudIntentKind.PointerDown || !_touchCandidatePointer.HasValue)
                         _abilityPreview = null;
                     // A disabled row can be inspected without ever calling SetFocus.
                     if (phase == BattleHudIntentKind.PointerDown && AbilityMenuOpen)

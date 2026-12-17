@@ -300,23 +300,23 @@ namespace Pal3.Game.UI
             return DeferClick(button, data);
         }
 
-        internal bool DeferClick(MonoBehaviour target, PointerEventData data, Action afterClick = null)
+        internal bool DeferClick(MonoBehaviour target, PointerEventData data, Action afterClick = null, Func<bool> confirm = null)
         {
             if (_clickFrame != Time.frameCount || _waitingClicks?.Remove(data.PressId()) != true)
                 return false;
             // Standalone buttons outside a native page have no page driver.
             if (target is MenuTapButton && target.GetComponentInParent<NativeMenuViewDriver>() == null)
                 return false;
-            Defer(data.Gesture(_group.Input).Up, () => ApplyClick(target, afterClick));
+            Defer(data.Gesture(_group.Input).Up, () => ApplyClick(target, afterClick, confirm));
             return true;
         }
 
-        private void ApplyClick(MonoBehaviour target, Action afterClick)
+        private void ApplyClick(MonoBehaviour target, Action afterClick, Func<bool> confirm)
         {
             if (target == null || !target.isActiveAndEnabled)
                 return;
             if (target is NativeMenuButton native)
-                native.ApplyClick(afterClick);
+                native.ApplyClick(afterClick, confirm);
             else if (target is Button button && button.IsInteractable())
                 button.onClick.Invoke();
             else if (target is NativeMenuViewDriver backdrop && backdrop.AcceptsBackdrop(_group))

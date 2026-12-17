@@ -297,22 +297,29 @@ namespace Pal3.Game.GameSystems.Special
         }
 
 #if PAL3A
-        private void ShowTasks(Action back)
+        private void ShowTasks(Action back) => ShowTaskPage(back, null);
+
+        private void ShowTaskPage(Action back, byte[] currentScene)
         {
             var manager = ServiceLocator.Instance.Get<Task.TaskManager>();
             var tasks = manager.GetMenuTasks();
+            int index = manager.GetSelectedIndex(tasks);
+            byte[] picture = tasks.Length == 0 ? null : manager.GetTaskPicture(tasks[index].Id);
+            // A legacy save has no historical picture. Share one labelled preview while browsing.
+            if (tasks.Length > 0 && picture == null)
+                currentScene ??= State.SaveScreenshot.CaptureTaskPicture(UnityEngine.Camera.main);
             _menu().NativeRenderTasksView(
                 tasks,
-                manager.GetSelectedIndex(tasks),
+                index,
                 next =>
                 {
                     if ((uint)next < (uint)tasks.Length)
                         manager.SelectTask(tasks[next].Id);
-                    ShowTasks(back);
+                    ShowTaskPage(back, currentScene);
                 },
                 () => ShowCrafting(0, () => ShowTasks(back)),
                 _state.JusticeBookEnabled ? () => ShowCatalogue(0, () => ShowTasks(back)) : null,
-                back, manager.IsCompleted);
+                back, manager.IsCompleted, picture ?? currentScene, picture == null);
         }
 #endif
 
@@ -494,9 +501,9 @@ namespace Pal3.Game.GameSystems.Special
             Func<int> rollPercent, out bool succeeded, out string feedback)
         {
             succeeded = false;
-            if (!CanCraft(recipe, isSmeltingEntry))
+            if (!CheckCraftingRequirements(recipe, isSmeltingEntry, out bool full))
             {
-                feedback = isSmeltingEntry
+                feedback = full ? "该药品持有数量已达上限。" : isSmeltingEntry
                     ? "冶炼未完成：请核对材料和持有数量。"
                     : "制作未完成：请核对材料、队友和持有数量。";
                 return false;
@@ -593,7 +600,7 @@ namespace Pal3.Game.GameSystems.Special
                 bool canLearn = needsLearning && _inventory.HaveItem(recipe.Blueprint) &&
                     _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor);
 #endif
-                bool canCraft = CanCraft(recipe, isSmeltingEntry);
+                bool canCraft = CheckCraftingRequirements(recipe, isSmeltingEntry, out bool full);
                 var materials = recipe.Materials
                     .Select(item => (item.Key, _items[item.Key].Name, item.Value, _inventory.GetQuantity(item.Key)))
                     .ToArray();
@@ -665,6 +672,7 @@ namespace Pal3.Game.GameSystems.Special
                     AlreadyCrafted = alreadyCrafted,
                     CanLearn = canLearn,
                     CanCraft = canCraft,
+                    ProductFull = full,
                     SuccessChance = chance,
                     RequiredFavor = recipe.Favor,
                     CurrentFavor = recipe.Actor >= 0 ? _favor.GetFavorByActor(recipe.Actor) : 0,
@@ -690,13 +698,23 @@ namespace Pal3.Game.GameSystems.Special
         }
 
         internal bool CanCraft(CraftingRecipe recipe, bool isSmeltingEntry) =>
-            IsRecipeAllowedForEntry(recipe, isSmeltingEntry) &&
-            CraftingRules.HasMaterials(_inventory, recipe) &&
-#if PAL3A
-            (recipe.Blueprint == 0 || _state.KnownBlueprints.Contains(recipe.Blueprint)) &&
-            (recipe.Blueprint == 0 || recipe.Actor >= 3 || !_state.CraftedBlueprints.Contains(recipe.Blueprint)) &&
+            CheckCraftingRequirements(recipe, isSmeltingEntry, out _);
+
+        private bool CheckCraftingRequirements(CraftingRecipe recipe, bool isSmeltingEntry, out bool full)
+        {
+            full = false;
+            if (!IsRecipeAllowedForEntry(recipe, isSmeltingEntry))
+                return false;
+#if PAL3
+            full = !isSmeltingEntry && _inventory.GetGrantCapacity(recipe.Product) == 0;
 #endif
-            (recipe.Actor < 0 || _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor)) &&
-            (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
+            return !full && CraftingRules.HasMaterials(_inventory, recipe) &&
+#if PAL3A
+                (recipe.Blueprint == 0 || _state.KnownBlueprints.Contains(recipe.Blueprint)) &&
+                (recipe.Blueprint == 0 || recipe.Actor >= 3 || !_state.CraftedBlueprints.Contains(recipe.Blueprint)) &&
+#endif
+                (recipe.Actor < 0 || _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor)) &&
+                (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
+        }
     }
 }

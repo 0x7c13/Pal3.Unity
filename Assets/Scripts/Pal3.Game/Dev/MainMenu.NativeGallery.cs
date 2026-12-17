@@ -592,6 +592,8 @@ namespace Pal3.Game.Dev
 
             Button preferred = null;
             int availableCount = 0;
+            int previewIndex = -1;
+            int previewThroughFrame = -1;
             string initialDescription = null;
 
             for (int i = 0; i < NativeGalleryMovieSlots.Length; i++)
@@ -630,8 +632,31 @@ namespace Pal3.Game.Dev
                     () => LaunchNativeGalleryVideo(capturedKey, capturedIndex),
                     artPath);
 
+                // Default focus and pointer down both highlight a thumbnail.
+                // Only a completed tap counts as a preview, with no time limit.
+                // The normal navigation frame hides on pointer input. Let this
+                // thumbnail's highlight own the same frame as its synopsis.
+                var control = button.GetComponent<NativeMenuControl>();
+                GameObject previewFrame = control.FocusVisual;
+                control.FocusVisual = null;
+                bool highlighted = false;
+                ((NativeMenuButton)button).ConfirmTouch = () =>
+                {
+                    if (previewIndex == capturedIndex && Time.frameCount <= previewThroughFrame)
+                        return true;
+                    previewIndex = capturedIndex;
+                    previewThroughFrame = highlighted ? int.MaxValue : Time.frameCount;
+                    return false;
+                };
                 MenuHighlight.Attach(button, _nativeView.Highlights, lit =>
                 {
+                    highlighted = lit;
+                    if (previewFrame != null)
+                        previewFrame.SetActive(lit);
+                    // A newer Down can be dispatched before an earlier completed
+                    // tap. Let queued taps finish in order without stealing focus.
+                    if (!lit && previewIndex == capturedIndex && previewThroughFrame == int.MaxValue)
+                        previewThroughFrame = Time.frameCount;
                     if (lit && infoText != null)
                     {
                         infoText.text = $"{capturedDescription}（{capturedKey}）";
@@ -676,7 +701,7 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("FooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
             TextMeshProUGUI footer = _nativeView.Text(
                 "GalleryFooter",
-                $"可用动画 {availableCount}/{NativeGalleryMovieSlots.Length} · 确认播放 · Esc/点击/手柄下方键跳过 · LB/RB 切页 · Esc/右键/手柄右侧键返回",
+                $"可用动画 {availableCount}/{NativeGalleryMovieSlots.Length} · 轻触预览，再点播放 · 长按屏幕/空格/ABXY 3 秒跳过 · LB/RB 切页 · Esc 返回",
                 new Rect(52f, 564f, 670f, 22f),
                 13,
                 NativeLight);
@@ -2294,7 +2319,7 @@ namespace Pal3.Game.Dev
                     "· 手柄 LB / RB：快速切换顶部或底部大类页签。\n" +
                     "· 手柄 LT / RT：快速切换角色、原画或目录分组。\n\n" +
                     "【过场动画与配乐鉴赏】\n" +
-                    "· 过场动画播放期间，按 Esc、点按屏幕或按手柄下方键可跳过并返回鉴赏页。\n" +
+                    "· 过场动画播放期间，按 Esc 或长按屏幕、空格、ABXY 任一键 3 秒可跳过。\n" +
                     "· 试听配乐后返回标题界面时，将自动恢复标题主题曲。\n" +
                     "· 过场回忆随剧情解锁，记录跨存档保留；播放还需要安装对应过场资源。",
                 _ =>

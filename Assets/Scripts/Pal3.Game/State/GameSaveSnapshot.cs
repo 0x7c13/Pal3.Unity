@@ -27,7 +27,8 @@ namespace Pal3.Game.State
         internal const int LatestSupportedVersion = RoomBoxVersion;
 #elif PAL3A
         internal const string CurrentGame = "PAL3A";
-        internal const int LatestSupportedVersion = CurrentVersion;
+        internal const int TaskPictureVersion = 3;
+        internal const int LatestSupportedVersion = TaskPictureVersion;
 #endif
 
         internal static bool SupportsVersion(int version) =>
@@ -45,6 +46,9 @@ namespace Pal3.Game.State
 #if PAL3
                 if (_version == CurrentVersion && RoomBoxPositions != null)
                     return RoomBoxVersion;
+#elif PAL3A
+                if (_version == CurrentVersion && TaskPictures != null)
+                    return TaskPictureVersion;
 #endif
                 return _version;
             }
@@ -133,6 +137,7 @@ namespace Pal3.Game.State
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NativeTaskSeek;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string SelectedTaskId;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string[] TaskOrder;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Dictionary<string, byte[]> TaskPictures;
         // The native completion flag belongs to the task slot, independently of script history.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string[] CompletedTaskSlots;
         public GameSystems.Special.TitleAchievementProgress Titles;

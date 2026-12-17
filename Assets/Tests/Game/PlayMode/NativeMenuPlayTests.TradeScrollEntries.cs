@@ -28,6 +28,56 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator TradeWeaponShopTabsKeepStockOrderAndSeparatePurchases()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string path = @"DealScript\WeaponShop\q11weapon.txt";
+            const int equipmentCount = 10;
+            const int firstProp = 6104;
+#elif PAL3A
+            const string path = @"DealScript\WeaponShop\q02weapon.txt";
+            const int equipmentCount = 8;
+            const int firstProp = 6102;
+#endif
+            var shop = ServiceScript.Read(Get<GameResourceProvider>(), path);
+            var inventory = Get<InventoryManager>();
+            var saved = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            string Name(int id) => inventory.TryGetItemInfo(id, out var item) ? item.Name : throw new InvalidOperationException();
+
+            try
+            {
+                inventory.RestoreInventory(1000000, new Dictionary<int, int>());
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(path));
+                yield return null;
+                yield return null;
+                yield return Activate(ButtonFor("购买"), "mouse");
+                Assert.That(TradeScrollRows().Select(row => row.name), Is.EqualTo(shop.Stock.Take(equipmentCount).Select(Name)));
+#if PAL3
+                yield return Activate(ButtonFor("增加 1"), "touch");
+                yield return Activate(ButtonFor("加入待购"), "touch");
+#endif
+                yield return Activate(ButtonFor("暗器"), "touch");
+                Assert.That(TradeScrollRows().Select(row => row.name), Is.EqualTo(shop.Stock.Skip(equipmentCount).Select(Name)));
+                yield return Activate(ButtonFor("确认购买"), "touch");
+                Assert.That(inventory.GetQuantity(firstProp), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(shop.Stock[0]), Is.Zero);
+                yield return Activate(ButtonFor("装备"), "mouse");
+                Assert.That(TradeScrollRows().First().name, Is.EqualTo(Name(shop.Stock[0])));
+#if PAL3
+                Assert.That(View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("数量 2/", StringComparison.Ordinal)), Is.True);
+                Assert.That(View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("结算待购（2件", StringComparison.Ordinal)), Is.True);
+#endif
+            }
+            finally
+            {
+                Get<MainMenu>().CloseServiceMenu();
+                inventory.RestoreInventory(money, saved);
+            }
+        }
+
         private static ScrollRect TradeScrollList() => View().Scrolls.Single(scroll => scroll.name == "Trade offers");
 
         private static Button[] TradeScrollRows() => TradeScrollList().content.GetComponentsInChildren<Button>();

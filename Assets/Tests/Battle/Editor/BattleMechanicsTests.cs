@@ -402,6 +402,15 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Inputs, Is.Empty);
             Assert.That((Actor(session, "A").Mp, Actor(session, "A").Ready), Is.EqualTo((9, true)));
             Assert.That(Actor(session, "A").Skills.Single().Uses, Is.Zero);
+
+            scenario.Participants[0].Vitals[2] = 10;
+            session = Session(scenario, new[] { Magic() }, new[] { actor });
+            Assert.That(session.Submit(command), Is.True);
+            Assert.That(Actor(session, "A").Mp, Is.EqualTo(10));
+            for (int tick = 0; tick < 240 && Actor(session, "A").Skills.Single().Uses == 0; tick++)
+                session.Step();
+            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(1));
+            Assert.That(Actor(session, "A").Mp, Is.EqualTo(5));
         }
 
         [TestCase(1, 165)]

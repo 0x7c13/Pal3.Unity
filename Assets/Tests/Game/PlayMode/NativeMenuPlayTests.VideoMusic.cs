@@ -366,10 +366,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
             Pal3.Instance.Execute(new PlayVideoCommand(video.InstalledName));
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.VideoPlaying));
-            using var frames = new VideoLifecyclePlayerEvents(video.Current);
-            yield return Wait(() => frames.Frames > 0 && frames.HadTexture,
-                "the installed silent WebM actually decodes before the music ownership transition");
-            Assert.That(frames.Errors, Is.Empty);
+            yield return Wait(() => BinkHasFrame(video.Current), "installed BIK decodes before music ownership changes");
             Assert.That(video.Canvas.enabled, Is.True);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.VideoPlaying));
             AssertQaAudioMuted();

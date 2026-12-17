@@ -371,9 +371,8 @@ static void PAL3PresentRequest(PAL3OriginalDocumentRequest *request)
     {
         // UTTypeData also admits providers which do not advertise a custom
         // ARC/REG UTI. Strict extension/count rules still run on the worker.
-        // GameDataFolder uses UTTypeFolder strictly with single selection.
         NSArray<UTType *> *contentTypes = request.kind == PAL3DocumentKindGameDataFolder
-            ? @[UTTypeFolder]
+            ? @[UTTypeFolder, UTTypeZIP]
             : request.kind == PAL3DocumentKindSave ? @[UTTypeData, UTTypeFolder] : @[UTTypeData];
         PAL3OriginalDocumentPicker *picker = [[PAL3OriginalDocumentPicker alloc]
             initForOpeningContentTypes:contentTypes asCopy:NO];
@@ -952,6 +951,7 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
         NSMutableArray<NSString *> *paths = [[NSMutableArray alloc] init];
         BOOL success = NO;
         NSURL *selectedFolder = nil;
+        NSURL *selectedArchive = nil;
         BOOL scoped = NO;
         @try
         {
@@ -959,7 +959,7 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
             {
                 if (urls.count != 1 || ![urls.firstObject isKindOfClass:[NSURL class]] || !urls.firstObject.isFileURL)
                 {
-                    error = PAL3DocumentError(@"请选择原始游戏数据文件夹根目录。");
+                    error = PAL3DocumentError(@"请选择游戏数据文件夹或 ZIP 压缩包。");
                 }
                 else
                 {
@@ -968,8 +968,10 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                     [urls.firstObject getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
                     if (isDirectory.boolValue)
                         selectedFolder = urls.firstObject;
+                    else if ([urls.firstObject.pathExtension.lowercaseString isEqualToString:@"zip"])
+                        selectedArchive = urls.firstObject;
                     else
-                        error = PAL3DocumentError(@"所选项目不是文件夹，请选择原始游戏数据根目录。");
+                        error = PAL3DocumentError(@"请选择游戏数据文件夹或 ZIP 压缩包。");
                 }
             }
             else if (request.kind == PAL3DocumentKindSave && urls.count == 1)
@@ -981,7 +983,7 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                     selectedFolder = urls.firstObject;
             }
             if (!PAL3RequestIsCancelled(request) &&
-                ((request.kind == PAL3DocumentKindGameDataFolder && selectedFolder != nil) ||
+                ((request.kind == PAL3DocumentKindGameDataFolder && (selectedFolder != nil || selectedArchive != nil)) ||
                  (request.kind != PAL3DocumentKindGameDataFolder && (selectedFolder != nil || PAL3ValidateSelection(request, urls, &error)))))
             {
                 NSURL *root = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
@@ -994,7 +996,15 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                 [PAL3StateLock unlock];
                 success = [[NSFileManager defaultManager] createDirectoryAtURL:directory
                     withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:&error];
-                if (success && selectedFolder != nil)
+                if (success && selectedArchive != nil)
+                {
+                    // The archive may exceed the per-file limit of its individual entries.
+                    NSURL *target = [directory URLByAppendingPathComponent:@"GameData.zip"];
+                    success = PAL3ReadGameDataFile(request, selectedArchive, target, PAL3GameDataMaxTotalBytes, NULL, &error);
+                    if (success)
+                        [paths addObject:target.path];
+                }
+                else if (success && selectedFolder != nil)
                 {
                     success = request.kind == PAL3DocumentKindGameDataFolder
                         ? PAL3StageGameDataFolder(request, selectedFolder, directory, &error)

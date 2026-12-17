@@ -18,6 +18,7 @@ namespace Pal3.Game.Input
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.Controls;
     using UnityEngine.InputSystem.UI;
+    using UnityEngine.InputSystem.Utilities;
     using InputState = UnityEngine.InputSystem.LowLevel.InputState;
     using TouchPhase = UnityEngine.InputSystem.TouchPhase;
 
@@ -212,6 +213,12 @@ namespace Pal3.Game.Input
         {
             return _playerInputActions;
         }
+
+        // Unity tags the joystick synthesized by the on-screen controls.
+        private static readonly InternedString OnScreenUsage = new("OnScreen");
+
+        internal static bool IsTouchDevice(InputDevice device) =>
+            device is Touchscreen || device is Joystick && device.usages.Contains(OnScreenUsage);
 
         public InputDevice GetLastActiveInputDevice()
         {

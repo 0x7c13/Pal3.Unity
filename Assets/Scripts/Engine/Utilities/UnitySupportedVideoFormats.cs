@@ -23,7 +23,6 @@ namespace Engine.Utilities
             ".mpeg",
             ".ogv",
             ".vp8",
-            ".webm",
             ".wmv",
         };
 
@@ -37,25 +36,21 @@ namespace Engine.Utilities
             ".mpeg",
             ".ogv",
             ".vp8",
-            ".webm",
         };
 
         public static readonly HashSet<string> LinuxSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
             ".ogv",
             ".vp8",
-            ".webm",
         };
 
         public static readonly HashSet<string> AndroidSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
-            ".webm",
             ".mp4",
         };
 
         public static readonly HashSet<string> iOSSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
-            ".webm",
             ".mp4",
         };
 

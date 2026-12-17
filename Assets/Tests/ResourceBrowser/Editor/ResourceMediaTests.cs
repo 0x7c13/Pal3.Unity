@@ -64,7 +64,9 @@ namespace Pal3.ResourceBrowser.Tests
         {
             Scene original = SceneManager.GetActiveScene();
             bool dirty = original.isDirty;
-            ResourceEntry entry = _catalog.Entries.First(e => e.Extension == ".webm");
+            ResourceEntry entry = _catalog.Entries.FirstOrDefault(e => e.Extension is ".mp4" or ".avi");
+            if (entry == null)
+                Assert.Ignore("Optional Unity video preview requires a loose MP4 or AVI. Original movies use ResourceBinkPreviewTests.");
             using var preview = new ResourceMediaPreview(_catalog, entry);
             double deadline = EditorApplication.timeSinceStartup + 35;
             while (preview.Loading && EditorApplication.timeSinceStartup < deadline)

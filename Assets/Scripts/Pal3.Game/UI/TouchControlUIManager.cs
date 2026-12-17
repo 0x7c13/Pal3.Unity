@@ -55,6 +55,7 @@ namespace Pal3.Game.UI
 #endif
             _view = new FieldControlView(resources, touchControlUI, _isTouchSupported, font);
             _view.InteractionArea.Clicked += Interact;
+            _view.Joystick.Tapped += TapSavingPoint;
             _view.MenuButton.onClick.AddListener(OpenMenu);
             _view.MenuButton.Held = OpenLeaderPicker;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
@@ -133,6 +134,12 @@ namespace Pal3.Game.UI
             (CanUseFieldControls || (allowDuringClimbCutscene && CanUseClimbCameraDrag)) &&
             startPosition.x >= Screen.width * .5f && !(CanUseFieldMenu && _view.IsOverMenu(startPosition));
 
+        private void TapSavingPoint(Vector2 origin)
+        {
+            if (CanUseFieldControls && !IsTitleReplayActive)
+                Engine.Services.ServiceLocator.GetExisting<PlayerGamePlayManager>()?.TapNearbySavingPoint(origin);
+        }
+
         private void Interact()
         {
             if (CanUseFieldControls)
@@ -192,6 +199,7 @@ namespace Pal3.Game.UI
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _view.InteractionArea.Clicked -= Interact;
+            _view.Joystick.Tapped -= TapSavingPoint;
             _view.MenuButton.onClick.RemoveListener(OpenMenu);
             _view.MenuButton.Held = null;
             _view.SetVisible(false, false);

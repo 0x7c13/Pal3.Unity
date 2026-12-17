@@ -143,23 +143,14 @@ namespace Pal3.Game.Tests
             Assert.Throws<ObjectDisposedException>(() => data.ActorModel("disposed", false));
         }
 
-        [Test, Category("LocalGameData")]
-        public void PreparedNumberGlyphsMatchTheOriginalFontAndSurvivePreviewChanges()
+        [Test]
+        public void FloatingTextUsesOneSharedResourceAcrossPreviews()
         {
-            using var cache = new BattleStartupCache(DataRoot(), 936, CancellationToken.None);
-            cache.Completion.GetAwaiter().GetResult();
-            using BattleData data = cache.TakeData();
-            var font = new BattleNumberFont(data.Bytes(BattleData.NumberFontPath));
-            foreach (char character in "0123456789-MISS 蛊蠱文钱錢")
-            {
-                byte[] glyph = data.PreparedNumberGlyph(character);
-                Assert.That(glyph, Is.EqualTo(font.GlyphAlpha(character)));
-                glyph[0] ^= 255;
-                Assert.That(data.PreparedNumberGlyph(character), Is.EqualTo(font.GlyphAlpha(character)));
-            }
-            Assert.That(data.PreparedNumberGlyph('A'), Is.Null);
-            data.Dispose();
-            Assert.Throws<ObjectDisposedException>(() => data.PreparedNumberGlyph('0'));
+            var atlas = UnityEngine.Resources.Load<UnityEngine.Texture2D>(BattleNumberAtlas.Path);
+            Assert.That(atlas, Is.Not.Null);
+            Assert.That(atlas.width, Is.EqualTo(BattleNumberAtlas.Width));
+            Assert.That(atlas.height, Is.EqualTo(BattleNumberAtlas.Height));
+            Assert.That(atlas.isReadable, Is.False);
         }
 
         [Test, Category("LocalGameData")]

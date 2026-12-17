@@ -55,6 +55,23 @@ namespace Pal3.Game.Actor
             return _progress.GetWeaponPresentation(Id);
         }
 
+        internal (bool Left, bool Right) GetSceneWeaponSockets(ActorActionType action)
+        {
+#if PAL3A
+            // Scripted Z actions share the native combat indices from Attack1 to Win.
+            // The two tags on a model are possible attachment points, not a count.
+            if (action is >= ActorActionType.Attack1 and <= ActorActionType.Win &&
+                _progress != null && ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)Id) &&
+                _progress.TryGetWeapon(Id, out var item))
+            {
+                var sockets = Battle.BattleWeaponPresentationRules.Visible(Constants.GameConstants.AppName,
+                    Id, (int)action, (int)item.WeaponType);
+                return (sockets.Left, sockets.Right);
+            }
+#endif
+            return (true, true);
+        }
+
         public uint GetScriptId()
         {
             return _overwrittenScriptId ?? Info.ScriptId;

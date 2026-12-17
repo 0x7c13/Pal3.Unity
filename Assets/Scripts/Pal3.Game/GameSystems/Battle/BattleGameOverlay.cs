@@ -14,7 +14,6 @@ namespace Pal3.Game.GameSystems.Battle
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.EnhancedTouch;
-    using UnityEngine.InputSystem.Utilities;
     using UnityEngine.UI;
     using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
 
@@ -24,9 +23,6 @@ namespace Pal3.Game.GameSystems.Battle
         // strictly below IngameDebugConsole (1001) so IMGUI never paints over it.
         private const int DebugPresentationCanvasSortingOrder = 100;
         private const string GameOverImagePath = "basedata.cpk\\ui\\GameOver\\di.tga";
-
-        // Unity tags devices created by OnScreenControl, including the field joystick.
-        private static readonly InternedString OnScreenUsage = new("OnScreen");
 
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
@@ -153,13 +149,9 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
-        private static bool UseTouchLayout(InputDevice device) => device switch
-        {
-            Touchscreen => true,
-            Joystick => device.usages.Contains(OnScreenUsage),
-            null => Application.isMobilePlatform || Touchscreen.current != null,
-            _ => false,
-        };
+        private static bool UseTouchLayout(InputDevice device) => device == null
+            ? Application.isMobilePlatform || Touchscreen.current != null
+            : InputManager.IsTouchDevice(device);
 
         internal void Bind(BattleManager manager, BattleData data, BattlePreview view)
         {

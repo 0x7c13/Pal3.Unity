@@ -171,7 +171,16 @@ namespace Pal3.Game.Scene
                 FileConstants.GetNavFileVirtualPath(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.Model));
             Tilemap = new Tilemap(NavFile);
 #if PAL3
-            Tilemap.HasPenglaiUndergroundWall = ScnFile.SceneInfo.Is("m06", "3");
+            if (ScnFile.SceneInfo.Is("m06", "3"))
+            {
+                Tilemap.NorthWallMargin = new UnityEngine.RectInt(41, 211, 106, 1);
+                Tilemap.SouthWallMargin = new UnityEngine.RectInt(41, 230, 120, 1);
+            }
+            else if (ScnFile.SceneInfo.Is("q04", "n01"))
+            {
+                // The first walkable row overlaps the back wall of Yujian Hall.
+                Tilemap.NorthWallMargin = new UnityEngine.RectInt(25, 1, 18, 1);
+            }
             Tilemap.HasWesternIceSlide = ScnFile.SceneInfo.Is("m22", "4");
 #endif
         }

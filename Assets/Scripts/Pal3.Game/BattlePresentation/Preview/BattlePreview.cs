@@ -261,7 +261,7 @@ namespace Pal3.BattleEditor
             float horizontalFieldOfView = _scenario.Camera.Override
                 ? UnityEngine.Camera.VerticalToHorizontalFieldOfView(_scenario.Camera.FieldOfView, 4f / 3) : 50;
             Camera = new BattleCameraDirector(_data, initial, TracePosition, ApplyCameraPose, horizontalFieldOfView);
-            BindFormationCamera(combat);
+            BindStageCamera(combat);
             Effects.Bind(combat, Camera);
             Effects.StageAdvanced += Camera.Advance;
             Effects.StageAdvanced += Trail.Advance;
@@ -453,12 +453,23 @@ namespace Pal3.BattleEditor
             SampleShadows();
         }
 
+        // Editor scrubbing and replay follow the simulated timeline. A live
+        // battle advances audio once per rendered frame, even during results.
+        private double? _runtimeAudioTime;
+
+        internal void AdvanceRuntimeAudio(float elapsed)
+        {
+            _runtimeAudioTime = (_runtimeAudioTime ?? 0d) + elapsed;
+            Audio.SetTime(_runtimeAudioTime.Value);
+        }
+
         public void ApplyBattle(BattleSession combat, BattleAnimationCatalog catalog) =>
             ApplyBattleState(combat, catalog, deferGeometry: false);
 
         private void ApplyBattleState(BattleSession combat, BattleAnimationCatalog catalog, bool deferGeometry)
         {
-            Audio.SetTime(combat.Tick * BattleSession.StepSeconds);
+            if (!_runtimeAudioTime.HasValue)
+                Audio.SetTime(combat.Tick * BattleSession.StepSeconds);
             Time = (float)(combat.Tick * BattleSession.StepSeconds);
             SetBladeFrameTime(combat.Tick * BattleSession.StepSeconds);
             Trail.Suspended = combat.IsModalPresentation;
@@ -607,7 +618,7 @@ namespace Pal3.BattleEditor
                 return;
             _disposed = true;
             ClearPreparedAction();
-            UnbindFormationCamera();
+            UnbindStageCamera();
             Effects?.Dispose();
             Audio?.Dispose();
             Trail?.Dispose();

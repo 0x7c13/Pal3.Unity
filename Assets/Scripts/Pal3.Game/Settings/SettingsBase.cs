@@ -6,6 +6,7 @@
 namespace Pal3.Game.Settings
 {
     using System;
+    using System.Collections.ObjectModel;
     using System.ComponentModel;
     using System.Runtime.CompilerServices;
     using Constants;
@@ -454,6 +455,19 @@ namespace Pal3.Game.Settings
                 SettingsStore.Set(nameof(IsAutomaticCombatEnabled), value);
                 NotifyPropertyChanged();
             }
+        }
+
+        internal static readonly ReadOnlyCollection<float> GameSpeeds = Array.AsReadOnly(new[] { 1f, 1.2f, 1.5f, 2f });
+
+        public float GameSpeed { get; private set; } = 1f;
+
+        protected void ApplyGameSpeed(float speed)
+        {
+            if (GameSpeed == speed)
+                return;
+
+            GameSpeed = speed;
+            NotifyPropertyChanged(nameof(GameSpeed));
         }
 
         internal const string TurnBasedCombatPreference = "TurnBasedCombatEnabled";

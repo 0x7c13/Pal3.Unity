@@ -61,12 +61,12 @@ namespace Engine.Display
             int maximum = MaximumRate(capabilities);
             var rates = new SortedSet<int> { 30, 60 };
             foreach (int rate in CommonRates)
-                if (rate <= maximum && CanPresent(capabilities, rate))
+                if (rate <= maximum && CanOffer(capabilities, rate))
                     rates.Add(rate);
             foreach (DisplayMode mode in capabilities.Modes)
             {
                 int rate = NominalRate(mode.RefreshRate);
-                if (rate >= 30 && rate <= maximum && CanPresent(capabilities, rate))
+                if (rate >= 30 && rate <= maximum && CanOffer(capabilities, rate))
                     rates.Add(rate);
             }
             var result = new List<int>(rates.Count + 1) { -1 };
@@ -74,8 +74,13 @@ namespace Engine.Display
             return result.AsReadOnly();
         }
 
-        private static bool CanPresent(DisplayCapabilities capabilities, int rate) =>
-            !capabilities.RequiresWholeRefreshIntervals || MobileFrameRate(rate,
+        // iOS reports the ProMotion ceiling, not a list of switchable modes.
+        // Offer 90 as a cap without claiming a fixed 90 Hz display mode.
+        private static bool IsIos90Cap(DisplayCapabilities capabilities, int rate) =>
+            capabilities.Platform == DisplayPlatformKind.IOS && rate == 90 && NominalRate(capabilities.CurrentRefreshRate) >= rate;
+
+        private static bool CanOffer(DisplayCapabilities capabilities, int rate) =>
+            !capabilities.RequiresWholeRefreshIntervals || IsIos90Cap(capabilities, rate) || MobileFrameRate(rate,
                 SelectMode(capabilities.Modes, rate).RefreshRate) == rate;
 
         public static int MaximumRate(DisplayCapabilities capabilities)
@@ -95,6 +100,11 @@ namespace Engine.Display
             {
                 DisplayMode selected = SelectMode(capabilities.Modes, cap);
                 double presentationRate = MobileFrameRate(cap, selected.RefreshRate);
+                // Pass the preference through to Unity's display link. Keep
+                // the conservative interval estimate for adaptive resolution.
+                if (IsIos90Cap(capabilities, cap))
+                    return new FrameRatePlan(cap, 0, selected, presentationRate);
+
                 // Rounding this down would introduce an extra Unity division:
                 // target 83 on 165 Hz presents at 82.5; target 82 presents at 55.
                 return new FrameRatePlan((int)Math.Ceiling(presentationRate), 0, selected, presentationRate);

@@ -172,6 +172,9 @@ namespace Pal3.Game.Tests
                     Assert.That(new Vector2Int(cloneFlare.width, cloneFlare.height), Is.EqualTo(new Vector2Int(128, 128)));
                     Assert.That(cloneFlare.GetPixels32(), Is.EqualTo(originalFlare.GetPixels32()));
                     Assert.That(cloneFlare, Is.Not.SameAs(originalFlare));
+                    bool warm = sample.Subtype >= 2 && resources.GetMaterialManager().UsesToonRendering;
+                    Assert.That(WorldFireFlare(fixture.Renderer).sharedMaterial.GetFloat("_WarmFlare"), Is.EqualTo(warm ? 1f : 0f));
+                    Assert.That(flame.sharedMaterial.GetFloat("_WarmFlare"), Is.Zero);
                 }
                 if (sample.ModelTexture != null)
                 {
@@ -188,6 +191,44 @@ namespace Pal3.Game.Tests
                 }
                 yield return null;
                 AssertQaAudioMuted();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldFireSmallLightsKeepWarmHalosInToonMode()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var world = new LegacyCheckpointWorldScope();
+            using var paused = new Native17PausedWorld();
+            using var logs = new WorldFireLogs();
+            bool toon = Get<GameResourceProvider>().GetMaterialManager().UsesToonRendering;
+            var samples = WorldFireSamples().Where(s => s.Subtype >= 2 && s.ModelTexture != null).ToList();
+#if PAL3A
+            samples.Add(new WorldFireSample("q02", "qn07y", 4, 2, 8, 8, new Vector3(-3.4f, 10, -3.4f), @"Fire2\{0:00}.tga", @"Lamp\youdeng.tga"));
+            samples.Add(new WorldFireSample("q02", "qn08y", 6, 5, 12, 20, new Vector3(0, 1, 0), @"Candle\{0:000}.tga", null));
+            samples.Add(new WorldFireSample("q02", "qn11y", 2, 5, 12, 20, new Vector3(0, 1, 0), @"Candle\{0:000}.tga", null));
+#endif
+            foreach (var sample in samples)
+            {
+                var fixture = WorldFireLoad(sample);
+                using var gpu = new WorldFireGpu(fixture.Renderer);
+                gpu.Camera.backgroundColor = Color.black;
+                WorldFireFlame(fixture.Renderer).enabled = false;
+                NativeType17Random.Seed(0x1234);
+                Color32[] pixels = gpu.Capture(new Vector2Int(320, 240), "halo-" + sample.Room);
+                int red = pixels.Sum(pixel => pixel.r);
+                int blue = pixels.Sum(pixel => pixel.b);
+                Assert.That(Math.Max(red, blue), Is.GreaterThan(1000), sample.Room);
+                if (toon)
+                    Assert.That(red, Is.GreaterThan(blue * 2), sample.Room);
+                else
+                    Assert.That(blue, Is.GreaterThan(red), sample.Room);
             }
         }
 
@@ -350,6 +391,7 @@ namespace Pal3.Game.Tests
                 {
                     var other = WorldFireOwnedComponent(otherProvider.Provider, WorldFireCandle().Subtype, roots);
                     Texture2D otherTexture = WorldFireTexture(other);
+                    Assert.That(WorldFireFlare(other).sharedMaterial.GetFloat("_WarmFlare"), Is.Zero, "Original rendering retains Flare4.");
                     Assert.That(otherTexture, Is.Not.SameAs(shared), "Same path across different real provider identities must not share owned clones.");
                     Assert.That(otherTexture.GetPixels32(), Is.EqualTo(shared.GetPixels32()));
                     other.Dispose();

@@ -68,6 +68,11 @@ namespace Pal3.Game.UI
         private readonly ExclusivePressOrder _order = new();
         private bool _inputEnabled;
         private FieldJoystickRelay _relay;
+        private bool _canTap;
+        private float _tapStarted;
+        private Vector2 _tapOrigin;
+
+        internal event System.Action<Vector2> Tapped;
 
         protected override string controlPathInternal
         {
@@ -118,6 +123,9 @@ namespace Pal3.Game.UI
                 !_order.TryCapture(frame, new PointerTarget(gameObject), HasCapture))
                 return false;
             _relay = relay;
+            _canTap = relay == null && frame.Down >= 0 && eventData.IsTouch();
+            _tapStarted = Time.unscaledTime;
+            _tapOrigin = origin;
             _camera = eventData.pressEventCamera;
             _origin = local;
             _capture.Begin(eventData, frame, Release);
@@ -140,6 +148,8 @@ namespace Pal3.Game.UI
             if (!_inputEnabled || !_capture.Owns(eventData) ||
                 !RectTransformUtility.ScreenPointToLocalPointInRectangle(_area, eventData.position, _camera, out var point))
                 return;
+            if ((point - _origin).sqrMagnitude > 4f)
+                _canTap = false;
             // Keep the original thumb travel for full input. The painted
             // ring is inset from the edge of its transparent sprite.
             Vector2 input = Vector2.ClampMagnitude(point - _origin, MovementRange) / MovementRange;
@@ -151,8 +161,14 @@ namespace Pal3.Game.UI
         {
             if (eventData.button == PointerEventData.InputButton.Left && _capture.Owns(eventData))
             {
+                bool tap = _canTap && Time.unscaledTime - _tapStarted <= .35f &&
+                    eventData.eligibleForClick && !eventData.IsCanceledPress() &&
+                    eventData.pointerCurrentRaycast.gameObject == gameObject;
+                Vector2 origin = _tapOrigin;
                 _order.Released(eventData.Gesture());
                 Release();
+                if (tap)
+                    Tapped?.Invoke(origin);
             }
         }
 

@@ -28,6 +28,52 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TaskJournalPictureSurvivesSaveAndLabelsLegacyFallback()
+        {
+            yield return BootAndEnter();
+            var tasks = Get<GameSystems.Task.TaskManager>();
+            tasks.RestoreTasks(Array.Empty<string>(), Array.Empty<string>());
+            tasks.Execute(new TaskOpenCommand("078"));
+            var original = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            Assert.That(original.TaskPictures, Is.Not.Null);
+            Assert.That(SaveScreenshot.IsValid(original.TaskPictures["078"]), Is.True);
+            var snapshot = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(original));
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks, snapshot.SelectedTaskId,
+                snapshot.NativeTaskSeek, snapshot.TaskOrder, snapshot.CompletedTaskSlots, snapshot.TaskPictures);
+            Assert.That(tasks.GetTaskPicture("078"), Is.EqualTo(original.TaskPictures["078"]));
+            Get<MainMenu>().ShowMenu();
+            void OpenJournal() => Call(Get<GameSystems.Special.CraftingManager>(), "ShowTasks", (Action)(() => { }));
+            OpenJournal();
+            yield return null;
+            var view = View();
+            var image = view.Content.GetComponentsInChildren<RawImage>().Single(row => row.name == "Task image");
+            Assert.That(image.texture.width, Is.EqualTo(160));
+            Assert.That(image.texture.height, Is.EqualTo(120));
+            Assert.That(view.Content.Find("Task list backing"), Is.Not.Null);
+            Assert.That(view.Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Not.Contain("当前场景"));
+            Assert.That(view.Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Contain("主线任务"));
+            CaptureLayoutScreenshot(view, "Task-journal");
+            Get<MainMenu>().ShowNativeParty();
+            yield return null;
+            OpenJournal();
+            yield return null;
+            Assert.That(View().Content.Find("Task image"), Is.Not.Null);
+            Assert.That(View().Content.Find("Task list backing"), Is.Not.Null);
+            tasks.Execute(new TaskOpenCommand("101"));
+            Assert.That(tasks.GetTaskPicture("078"), Is.Null);
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks);
+            OpenJournal();
+            yield return null;
+            Assert.That(View().Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Contain("当前场景"));
+            Assert.That(tasks.GetTaskPictures(), Is.Null);
+            snapshot.TaskPictures["078"] = new byte[] { 1, 2 };
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks, pictures: snapshot.TaskPictures);
+            Assert.That(tasks.GetTaskPictures(), Is.Null);
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator TradeFlagActionsHaveSeparateLargerTouchTargets()
         {

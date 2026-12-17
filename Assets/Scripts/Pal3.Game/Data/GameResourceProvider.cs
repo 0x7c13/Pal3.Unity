@@ -464,26 +464,6 @@ namespace Pal3.Game.Data
             }
         }
 
-        public string GetVideoFilePath(string videoName)
-        {
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-
-            if (!Directory.Exists(videoFolder))
-            {
-                throw new DirectoryNotFoundException($"Video directory does not exists: {videoFolder}");
-            }
-
-            HashSet<string> supportedVideoFormats = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
-
-            if (TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out string matchedPath))
-            {
-                return matchedPath;
-            }
-
-            throw new FileNotFoundException($"Cannot find video file: {videoName} under path: {videoFolder}. " +
-                                $"Supported video formats are: {string.Join(" ", supportedVideoFormats)}");
-        }
-
         public bool TryGetVideoFilePath(string videoName, out string videoFilePath)
         {
             string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";

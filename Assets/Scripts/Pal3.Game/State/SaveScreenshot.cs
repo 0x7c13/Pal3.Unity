@@ -58,7 +58,13 @@ namespace Pal3.Game.State
             return false;
         }
 
-        internal static byte[] CaptureScene(Camera camera)
+        internal static byte[] CaptureScene(Camera camera) => Capture(camera, Size, Size, false);
+
+#if PAL3A
+        internal static byte[] CaptureTaskPicture(Camera camera) => Capture(camera, 160, 120, true);
+#endif
+
+        private static byte[] Capture(Camera camera, int width, int height, bool centerCrop)
         {
             if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
@@ -68,10 +74,9 @@ namespace Pal3.Game.State
             try
             {
                 // Render only the world camera: overlay menus and the HUD never enter the save.
-                // Preserve the view's aspect, then downsample to the native 64x64 thumbnail.
-                int width = Mathf.Clamp(Mathf.RoundToInt(Size * camera.aspect), 16, 256);
-                scene = RenderTexture.GetTemporary(width, Size, 24, RenderTextureFormat.ARGB32);
-                thumbnail = RenderTexture.GetTemporary(Size, Size, 0, RenderTextureFormat.ARGB32);
+                int sceneWidth = Mathf.Clamp(Mathf.RoundToInt(height * camera.aspect), 16, height * 4);
+                scene = RenderTexture.GetTemporary(sceneWidth, height, 24, RenderTextureFormat.ARGB32);
+                thumbnail = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
                 if (GraphicsSettings.currentRenderPipeline != null)
                     RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = scene });
                 else
@@ -87,10 +92,18 @@ namespace Pal3.Game.State
                         camera.targetTexture = target;
                     }
                 }
-                Graphics.Blit(scene, thumbnail);
+                // Preserve the native square save preview. Task frames use an undistorted 4:3 crop.
+                if (centerCrop)
+                {
+                    float ratio = (float)width / sceneWidth;
+                    var scale = new Vector2(Mathf.Min(1, ratio), Mathf.Min(1, 1 / ratio));
+                    Graphics.Blit(scene, thumbnail, scale, (Vector2.one - scale) * .5f);
+                }
+                else
+                    Graphics.Blit(scene, thumbnail);
                 RenderTexture.active = thumbnail;
-                image = new Texture2D(Size, Size, TextureFormat.RGB24, false);
-                image.ReadPixels(new Rect(0, 0, Size, Size), 0, 0);
+                image = new Texture2D(width, height, TextureFormat.RGB24, false);
+                image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
                 image.Apply(false, false);
                 byte[] bytes = image.EncodeToJPG(90);
                 return IsValid(bytes) ? bytes : null;

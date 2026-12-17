@@ -780,6 +780,9 @@ namespace Pal3.Game.State
 #if PAL3A
             scene?.CaptureNativeChestStates();
             scene?.CaptureNativeWaterStates();
+            // The cutscene exit can auto-save synchronously, before this frame's LateUpdate.
+            if (scene != null)
+                _taskManager.CapturePendingPictures(UnityEngine.Camera.main);
 #endif
             (string city, string room) = _sceneManager.CurrentSceneAddress;
             var result = new GameSaveSnapshot
@@ -832,6 +835,7 @@ namespace Pal3.Game.State
                 NativeTaskSeek = _taskManager.NativeTaskSeek,
                 SelectedTaskId = _taskManager.SelectedTaskId,
                 TaskOrder = _taskManager.GetTaskOrder(),
+                TaskPictures = _taskManager.GetTaskPictures(),
                 CompletedTaskSlots = _taskManager.GetCompletedTaskSlots(),
 #endif
 #if PAL3
@@ -1606,7 +1610,7 @@ namespace Pal3.Game.State
             ServiceLocator.Instance.Get<Pal3ALegacyCommandExecutor>().FlowerToggled = snapshot.LegacyFlowerToggled;
             var tasks = _taskManager.ResolveOriginalTasks(snapshot);
             _taskManager.RestoreTasks(tasks.OpenedTasks, tasks.CompletedTasks,
-                tasks.SelectedTaskId, tasks.NativeTaskSeek, tasks.TaskOrder, tasks.CompletedTaskSlots);
+                tasks.SelectedTaskId, tasks.NativeTaskSeek, tasks.TaskOrder, tasks.CompletedTaskSlots, tasks.TaskPictures);
             ServiceLocator.Instance.Get<GameSystems.MiniGames.GhostHuntingMiniGame>().Restore(
                 snapshot.GhostHunt, tasks.CompletedTasks.Contains("041"));
             ServiceLocator.Instance.Get<BattleCoordinator>().ScriptState.Restore(
@@ -1865,9 +1869,10 @@ namespace Pal3.Game.State
         {
 #if PAL3
             // Old arrival animations hid companions after the entry script.
-            // Keep the restored scene pose for these two story events.
+            // Keep the entry pose only when the scene still assigns the event.
             if (state.Active == false && (scene.IsGuchengAltarCompanion(id) ||
-                state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id)))
+                state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id) ||
+                scene.IsAnxiEventCompanion(id) && state.Script == scene.GetActor(id).GetScriptId()))
                 return;
 #endif
             IGameEntity entity = scene.GetActorGameEntity(id);

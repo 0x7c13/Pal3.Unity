@@ -68,7 +68,8 @@
 ## 如何在终端设备上运行游戏
   - Mac 上可运行 `./Tools/iOS/deploy.sh` 自动编译、签名并覆盖更新已连接 iPhone 上的两作，保留存档与待导入文件，安装后不自动启动。环境要求、断连后继续安装及单独更新某一作的用法见 [iOS 自动更新工具](Tools/iOS/README.md)。
   - 在打包后的运行时，第一次游戏启动的时候，游戏会搜索 [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) 目录或者 [StreamingAssets](https://docs.unity3d.com/6000.0/Documentation/Manual/StreamingAssets.html) 目录来检测游戏数据是否存在。在桌面版本的游戏中，如果未能检测到原始游戏的数据文件，游戏则会弹出文件夹选择窗口，请选择当前设备上原游戏安装文件的根目录即可。
-  - 如果上一步未成功，请拷贝整个仙剑奇侠三（或者外传）原游戏目录到 [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) 下即可。注意：如果自行拷贝游戏数据至这个目录的话，如果是仙剑三，文件夹的名称必须为PAL3，如果是仙剑三外传，文件夹名必须为PAL3A。iOS设备请使用iTunes将文件夹共享给游戏应用（这个位置就是persistentDataPath所在的地方）或者在编译时自行打包游戏原始数据到StreamingAssets文件夹下也可。
+  - iOS 未找到可用数据时会自动打开系统「文件」。请选择自己持有的原版游戏数据文件夹，或仅包含一部作品的 ZIP 压缩包。文件夹应直接包含 `basedata/`、`music/`、`scene/` 等目录。ZIP 也可在外层包含作品目录。导入时请留出临时副本和解压所需的空间。取消或选错后，轻触屏幕可重新搜索并选择。
+  - 也可通过 Finder 文件共享等方式将完整游戏目录复制到应用的 [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) 下。仙剑三目录名为 `PAL3`，外传为 `PAL3A`，例如 `PAL3/basedata/basedata.cpk`。
 
 ## 如何切换仙剑奇侠传三/仙剑奇侠传三外传
 两部游戏版本在项目中的切换是靠 [Custom scripting symbols](https://docs.unity3d.com/6000.0/Documentation/Manual/CustomScriptingSymbols.html) 实现的，PAL3对应仙剑奇侠传三，PAL3A对应仙剑奇侠传三外传。我在Unity编辑器菜单栏里面加了一个快捷按钮可以一键切换（菜单栏->Pal3->Switch Variant->PAL3A），切换之后对应的游戏文件夹也自动的从PAL3转换成PAL3A。切换的过程中，包括Symbol，图标和应用程序名在内的所有名称和标示都会由PAL3变为PAL3A。

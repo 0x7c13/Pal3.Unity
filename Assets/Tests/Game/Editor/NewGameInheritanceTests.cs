@@ -230,7 +230,7 @@ namespace Pal3.Game.Tests
                     City = "q01",
                     Scene = "q01",
                     CompletionSave = true,
-                    Version = GameSaveSnapshot.CurrentVersion + 1,
+                    Version = GameSaveSnapshot.LatestSupportedVersion + 1,
                 };
                 Assert.That(store.Write(98, futureSnapshot, _ => true, expectedRevision: valid.Revision), Is.True);
                 var futureRevision = store.ReadCompletionPreview(_ => true).Revision;

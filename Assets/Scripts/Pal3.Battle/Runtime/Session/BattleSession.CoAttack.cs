@@ -70,6 +70,8 @@ namespace Pal3.Battle
         private bool _coAttackAtbPaused;
         private CoAttackStageRun _coAttackFadeOwner;
 
+        public event Action<int> CoAttackPositionsRestored;
+
         public bool HasActiveCoAttack => _coAttackStages.Count != 0;
 
         public bool IsCoAttackAtbPaused => _coAttackAtbPaused;
@@ -360,17 +362,15 @@ namespace Pal3.Battle
             if (stage.Combo.NativeRange != 2 || targetIndex == -1)
                 return;
             Actor center = ActorAtNativeIndex(10);
-            if (targetIndex != 10)
+            if (targetIndex != 10 && center != null && !center.Escaped && center.ModelAlive)
             {
-                if (center != null && !center.Escaped && center.ModelAlive)
-                {
-                    SetActorPosition(center, center.Home);
-                    stage.HiddenActors.Add(center.Initial.InstanceId);
-                }
-                Actor target = ActorAtNativeIndex(targetIndex);
-                if (target != null)
-                    SetActorPosition(target, center?.Home ?? stage.Profile.EnemyCenter);
+                SetActorPosition(center, center.Home);
+                stage.HiddenActors.Add(center.Initial.InstanceId);
             }
+            // A prior effect can displace even the occupant of native slot 10.
+            Actor target = ActorAtNativeIndex(targetIndex);
+            if (target != null && (targetIndex != 10 || Definitions.Variant == "PAL3"))
+                SetActorPosition(target, center?.Home ?? stage.Profile.EnemyCenter);
             if (Definitions.Variant == "PAL3A")
                 foreach (Actor actor in _actors.Where(actor => actor.Initial.Side == BattleSide.Ally && !actor.Escaped &&
                     actor.Slot == BattleSlot.Center && actor.Initial.ActorId != stage.Combo.Requirement.Members[0]))
@@ -386,6 +386,7 @@ namespace Pal3.Battle
             }
             // Visibility due to death or escape is handled separately by the preview.
             stage.HiddenActors.Clear();
+            CoAttackPositionsRestored?.Invoke(stage.Combo.Id);
         }
 
         private void ResolveCoAttackValues(CoAttackStageRun stage)

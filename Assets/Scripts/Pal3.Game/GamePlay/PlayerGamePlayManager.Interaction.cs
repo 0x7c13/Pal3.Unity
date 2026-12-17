@@ -507,7 +507,20 @@ namespace Pal3.Game.GamePlay
                 bool active = current != null && current.IsActivated && !entity.IsNullOrDisposed();
                 var candidate = current?.ObjectInfo ?? info;
                 if (active && current is SavingPointObject savingPoint)
+                {
                     candidate.LayerIndex = (byte)savingPoint.GetInteractionLayer(scene);
+#if PAL3A
+                    // M01/2 has two points on the same NAV layer but on different terraces.
+                    // A point far below cannot be approached and must not overwrite lastDistance.
+                    if (candidate.LayerIndex == _playerActorMovementController.GetCurrentLayerIndex())
+                    {
+                        var owners = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionObjectMap(scene);
+                        if (owners != null && !IsSavingPointHeightReachable(owners.GetGroundHeight(candidate.LayerIndex,
+                            entity.Transform.Position), _playerActorGameEntity.Transform.Position.y))
+                            active = false;
+                    }
+#endif
+                }
                 _nativeSpaceCandidates.Add(new SavingPointInteractionRules.SpaceCandidate(candidate,
                     active, active ? entity.Transform.Position : Vector3.zero));
             }

@@ -138,6 +138,31 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PenglaiHallBackWallKeepsPlayerClearAndAllowsLegacyRetreat()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q04", "n01");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var moves = player.GetComponent<ActorMovementController>();
+            foreach (int x in new[] { 25, 33, 42 })
+            {
+                var wall = new Vector2Int(x, 1);
+                Vector3 inside = map.GetWorldPosition(wall, 0);
+                Vector3 safe = map.GetWorldPosition(wall + Vector2Int.up, 0);
+                player.Transform.Position = safe;
+                moves.MoveTowards(inside, MovementMode.Run, false, 1f, Mathf.PI);
+                Assert.That(moves.GetTilePosition().y, Is.GreaterThan(1));
+                player.Transform.Position = inside;
+                var blocked = new System.Collections.Generic.HashSet<Vector2Int>();
+                Assert.That(map.PreparePointerApproach(0, wall, blocked), Is.EqualTo(wall + Vector2Int.up));
+                Assert.That(blocked.Contains(wall), Is.True);
+                Assert.That(blocked.Contains(wall + Vector2Int.up), Is.False);
+                Assert.That(moves.MoveTowards(safe, MovementMode.Run, false, 1f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator PenglaiUndergroundPointerApproachAvoidsWallAndEscapesLegacyPosition()
         {

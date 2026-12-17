@@ -187,6 +187,106 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator SwordTombWesternPileResetsOnReentryAndAllowsWeaponPickup()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "5");
+            var player = scene.GetActorGameEntity(0);
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            const int weapon = 82119;
+            int quantity = inventory.GetQuantity(weapon);
+            var starts = Enumerable.Range(21, 9).ToDictionary(id => id, id => scene.GetSceneObject(id).GetGameEntity().Transform.Position);
+
+            foreach (int id in new[] { 25, 22 })
+            {
+                var box = scene.GetSceneObject(id);
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                float step = (size.x + size.z) * .5f;
+                player.Transform.Position = starts[id] - Vector3.right * (.8f * step);
+                Physics.SyncTransforms();
+                Call(box, "OnPlayerActorEntered", null, player);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"push {id}");
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"push {id}");
+                Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, starts[id] + Vector3.right * step), Is.LessThan(.01f));
+            }
+
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            player = scene.GetActorGameEntity(0);
+            foreach (int id in new[] { 25, 22 })
+                Assert.That(Vector3.Distance(scene.GetSceneObject(id).GetGameEntity().Transform.Position, starts[id]), Is.GreaterThan(1f));
+
+            IEnumerator Walk(int x, int y)
+            {
+                var movement = player.GetComponent<ActorMovementController>();
+                var destination = new Vector2Int(x, y);
+                Vector3 goal = scene.GetTilemap().GetWorldPosition(destination, 0);
+                for (int i = 0; i < 100 && Vector3.Distance(movement.GetWorldPosition(), goal) > .01f; i++)
+                {
+                    movement.MoveTowards(goal, MovementMode.Walk, false, .125f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(destination));
+            }
+
+            // Back out of the pile into the main passage, then change rooms.
+            yield return Walk(24, 8);
+            yield return Walk(24, 14);
+            yield return Walk(32, 14);
+            LoadMazeWithoutCombatNpcs("m24", "6");
+            scene = LoadMazeWithoutCombatNpcs("m24", "5");
+            player = scene.GetActorGameEntity(0);
+            foreach (var pair in starts)
+                Assert.That(Vector3.Distance(scene.GetSceneObject(pair.Key).GetGameEntity().Transform.Position, pair.Value),
+                    Is.LessThan(.01f), $"box {pair.Key}");
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 32, 14));
+            yield return Walk(23, 14);
+            yield return Walk(23, 8);
+
+            IEnumerator Push(int id, Vector3 direction)
+            {
+                var box = scene.GetSceneObject(id);
+                var movement = player.GetComponent<ActorMovementController>();
+                var start = box.GetGameEntity().Transform.Position;
+                var size = box.GetPolyModelRenderer().GetMeshBounds().size;
+                float step = (size.x + size.z) * .5f;
+                var game = Get<GameStateManager>();
+                for (int i = 0; i < 32 && game.GetCurrentState() == GameState.Gameplay; i++)
+                {
+                    movement.MoveTowards(start, MovementMode.Walk, false, .125f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(game.GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"approach {id} from {movement.GetTilePosition()}");
+                yield return Wait(() => game.GetCurrentState() == GameState.Gameplay, $"push {id}");
+                Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, start + direction * step), Is.LessThan(.01f), $"box {id}");
+            }
+
+            yield return Push(22, Vector3.right);
+            yield return Push(25, Vector3.forward);
+            yield return Walk(13, 12);
+            yield return Push(22, Vector3.back);
+            yield return Push(23, Vector3.right);
+            yield return Walk(8, 4);
+            yield return Walk(4, 4);
+            var pickup = scene.GetSceneObject(32);
+            Assert.That(pickup.ObjectInfo.Parameters[0], Is.EqualTo(weapon));
+            Assert.That(pickup.IsDirectlyInteractable(Vector3.Distance(player.Transform.Position, pickup.GetGameEntity().Transform.Position)), Is.True);
+            yield return pickup.InteractAsync(new InteractionContext
+            {
+                StartedByPlayer = true,
+                CurrentScene = scene,
+                PlayerActorGameEntity = player,
+                InitObjectId = 32
+            });
+            Assert.That(inventory.GetQuantity(weapon), Is.EqualTo(quantity + 1));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator OriginalMazeMechanismsRoomBoxesKeepPlayerClearAcrossTwoSlotLoads()
         {
             yield return BootAndEnter();

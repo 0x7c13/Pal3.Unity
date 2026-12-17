@@ -36,7 +36,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
-    using UnityEngine.Video;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -342,7 +341,7 @@ namespace Pal3.Game.Tests
         {
             var video = Get<global::Pal3.Game.Video.VideoManager>();
             Assert.That(((Canvas)Field(video, "_videoPlayerUI")).enabled, Is.False, "A skipped opening must not cover the playable world.");
-            Assert.That(((VideoPlayer)Field(video, "_videoPlayer")).isPlaying, Is.False);
+            Assert.That(Field(video, "_playback"), Is.Null);
         }
 
         private static void NaturalOpeningTrace(string stage, NaturalOpeningEvents events)

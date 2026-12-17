@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
+    using Engine.Services;
     using GameSystems.Battle;
     using NUnit.Framework;
     using Settings;
@@ -495,6 +496,67 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator GlobalSpeedCyclesAndAppliesWhenReturningFromEditor()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            float original = settings.GameSpeed;
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            try
+            {
+                Assert.That(settings.TrySaveGlobalSettings(combat, 1f, out _), Is.True);
+                menu.ShowMenu();
+                Call(menu, "OpenSaveEditor");
+                yield return EditorSourcesReady();
+                yield return Activate(ButtonFor("全局设置"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
+                yield return Activate(ButtonFor("游戏速度：1.2 倍"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1.5 倍"), "mouse");
+                yield return Activate(ButtonFor("游戏速度：2 倍"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
+                Assert.That(Time.timeScale, Is.EqualTo(1f));
+                View().Back();
+                yield return EditorSourcesReady();
+                Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
+                Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(combat));
+                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
+                Assert.That(GameTimeProvider.Instance.IsPaused, Is.True);
+                yield return Activate(ButtonFor("全局设置"), "pad");
+                Assert.That(ButtonFor("游戏速度：1.2 倍"), Is.Not.Null);
+                Call(menu, "CloseNativeMenu");
+                yield return null;
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(GameTimeProvider.Instance.IsPaused, Is.False);
+                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
+
+                var saves = Get<SaveManager>();
+                foreach (float speed in new[] { 1.2f, 2f })
+                {
+                    Assert.That(settings.TrySaveGlobalSettings(combat, speed, out _), Is.True);
+                    yield return null;
+                    double before = saves.PlayTimeSeconds;
+                    double elapsed = 0;
+                    for (int frame = 0; frame < 5; frame++)
+                    {
+                        yield return null;
+                        Assert.That(Time.timeScale, Is.EqualTo(speed));
+                        Assert.That(GameTimeProvider.Instance.DeltaTime, Is.EqualTo(Time.deltaTime));
+                        elapsed += Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
+                    }
+                    Assert.That(elapsed, Is.Positive);
+                    Assert.That(saves.PlayTimeSeconds - before, Is.EqualTo(elapsed).Within(.00001d));
+                }
+            }
+            finally
+            {
+                if (menu.IsOpen)
+                    menu.HideMenu();
+                Assert.That(settings.TrySaveGlobalSettings(combat, original, out _), Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator GlobalCombatSettingsAllowDiscardAndRetryWhenSavingFails()
         {
             yield return BootAndEnter();
@@ -517,6 +579,7 @@ namespace Pal3.Game.Tests
                 {
                     yield return Activate(ButtonFor("全局设置"), "pad");
                     yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                    yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
                     View().Back();
                     yield return null;
                     Assert.That(View().Title, Is.EqualTo("重试保存"));
@@ -526,6 +589,7 @@ namespace Pal3.Game.Tests
                     yield return Activate(ButtonFor(retry ? "重试保存" : "放弃修改"), "pad");
                     yield return EditorSourcesReady();
                     Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!retry));
+                    Assert.That(settings.GameSpeed, Is.EqualTo(retry ? 1.2f : 1f));
                 }
             }
             finally

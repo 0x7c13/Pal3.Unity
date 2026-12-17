@@ -36,6 +36,7 @@ namespace Pal3.Game.Rendering.Renderer
         private const string MV3_MODEL_DEFAULT_TEXTURE_EXTENSION = ".tga";
 
         private ITextureResourceProvider _textureProvider;
+        private bool _normalizedTextureOrigin;
         private IMaterialManager _materialManager;
         private Color _tintColor;
 
@@ -58,6 +59,7 @@ namespace Pal3.Game.Rendering.Renderer
         private bool[] _textureHasAlphaChannel;
         private RenderModelOpacity[] _materials;
         private float _opacity = 1f;
+        private bool _fieldHit;
         private Vector3[][] _sourceNormals;
         private Vector3 _nativeLightAnchor;
 
@@ -147,7 +149,10 @@ namespace Pal3.Game.Rendering.Renderer
             ITextureResourceProvider tagNodeTextureProvider = default,
             Color? tagNodeTintColor = default,
             ITextureFactory textureFactory = null,
-            bool animateTagWater = true)
+            bool animateTagWater = true,
+            bool attachLeft = true,
+            bool attachRight = true,
+            bool normalizedTextureOrigin = false)
         {
             Dispose();
 
@@ -156,6 +161,7 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 _materialManager = materialManager;
                 _textureProvider = textureProvider;
+                _normalizedTextureOrigin = normalizedTextureOrigin;
                 _tintColor = tintColor ?? Color.White;
                 _tagNodePolFile = tagNodePolFile;
 
@@ -239,8 +245,9 @@ namespace Pal3.Game.Rendering.Renderer
                     for (int i = 0; i < _tagNodesInfo.Length; i++)
                     {
                         // Head/effect tags describe anchors, never equipped weapon sockets.
-                        if (!_tagNodesInfo[i].Name.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase) &&
-                            !_tagNodesInfo[i].Name.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase))
+                        string tag = _tagNodesInfo[i].Name;
+                        if (!(attachRight && tag.Equals("tag_weapon1", StringComparison.OrdinalIgnoreCase)) &&
+                            !(attachLeft && tag.Equals("tag_weapon2", StringComparison.OrdinalIgnoreCase)))
                         {
                             _tagNodes[i] = null;
                             continue;
@@ -318,7 +325,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             string texturePath = _textureProvider.GetTexturePath(textureName);
             _materials[index] = CreateMaterials(texturePath, _textures[index], hasAlphaChannel, _gbMaterials[index]);
-            _materials[index].SetOpacity(_opacity);
+            _materials[index].SetOpacity(_opacity, _fieldHit);
 
             _renderMeshComponents[index] ??= new RenderMeshComponent();
             _renderMeshComponents[index].MeshDataBuffer ??= new MeshDataBuffer();
@@ -381,7 +388,22 @@ namespace Pal3.Game.Rendering.Renderer
         {
             return new RenderModelOpacity(_materialManager, RendererType.Mv3, (texturePath, texture), default,
                 _tintColor, hasAlphaChannel ? GameBoxBlendFlag.AlphaBlend : GameBoxBlendFlag.Opaque,
-                configure: ApplyTextureScale, returnMaterials: ReturnMaterials, sourceMaterial: sourceMaterial);
+                // Resource previews and battles already normalize top-origin TGA
+                // pixels. Only the raw field loader needs the legacy UV correction.
+                configure: _normalizedTextureOrigin ? null : ApplyTextureScale,
+                returnMaterials: ReturnMaterials, sourceMaterial: sourceMaterial);
+        }
+
+        // Body materials can be replaced when the hit animation starts.
+        // Keep the flash across that rebind without changing opacity or attachments.
+        internal void SetFieldHit(bool active)
+        {
+            if (_fieldHit == active)
+                return;
+            _fieldHit = active;
+            if (IsInitialized)
+                foreach (RenderModelOpacity materials in _materials)
+                    materials?.SetOpacity(_opacity, active);
         }
 
         public void SetOpacity(float opacity)
@@ -390,7 +412,7 @@ namespace Pal3.Game.Rendering.Renderer
             if (!IsInitialized)
                 return;
             foreach (RenderModelOpacity materials in _materials)
-                materials?.SetOpacity(_opacity);
+                materials?.SetOpacity(_opacity, _fieldHit);
             if (_tagNodeRenderers != null)
                 foreach (PolyModelRenderer renderer in _tagNodeRenderers)
                     renderer?.SetOpacity(_opacity);
@@ -428,7 +450,7 @@ namespace Pal3.Game.Rendering.Renderer
             if (_textureHasAlphaChannel[0] != hasAlphaChannel)
             {
                 RenderModelOpacity replacement = CreateMaterials(texturePath, texture, hasAlphaChannel, _gbMaterials[0]);
-                replacement.SetOpacity(_opacity);
+                replacement.SetOpacity(_opacity, _fieldHit);
                 replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: _nativeLightAnchor,
                     vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
                 _materials[0] = replacement;

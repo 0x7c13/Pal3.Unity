@@ -30,6 +30,10 @@ namespace Pal3.Game.GameSystems.Task
         private readonly Dictionary<string, Task> _tasks = new();
         private readonly Task[] _definitions;
         private readonly HashSet<string> _completedSlots = new();
+        private readonly HashSet<string> _pendingPictures = new();
+        private readonly Dictionary<string, byte[]> _pictures = new();
+        private const int MaxPictureBytes = 32 * 1024;
+        private const int MaxPictures = 32;
 
         private readonly List<string> _openedTasks = new();
         private readonly List<string> _order = new();
@@ -68,6 +72,29 @@ namespace Pal3.Game.GameSystems.Task
 
         internal string GetTaskDescriptions() => string.Join("\n\n", _openedTasks
             .Where(id => _tasks.ContainsKey(id)).Select(id => _tasks[id].Description));
+
+        internal Dictionary<string, byte[]> GetTaskPictures() =>
+            _pictures.Count == 0 ? null : new Dictionary<string, byte[]>(_pictures);
+
+        internal byte[] GetTaskPicture(string id) => _pictures.TryGetValue(id, out var image) ? image : null;
+
+        internal void CapturePendingPictures(UnityEngine.Camera camera)
+        {
+            if (_pendingPictures.Count == 0 || camera == null)
+                return;
+
+            // A script can open several tasks together, even before the first world camera update.
+            byte[] picture = SaveScreenshot.CaptureTaskPicture(camera);
+            if (picture is { Length: <= MaxPictureBytes })
+            {
+                foreach (string id in _pendingPictures)
+                {
+                    if (_pictures.Count < MaxPictures)
+                        _pictures[id] = picture;
+                }
+            }
+            _pendingPictures.Clear();
+        }
 
         internal string[] GetTaskOrder() => _order.ToArray();
 
@@ -125,8 +152,11 @@ namespace Pal3.Game.GameSystems.Task
         }
 
         internal void RestoreTasks(string[] opened, string[] completed, string selectedId = null,
-            int? nativeSeek = null, string[] order = null, string[] completedSlots = null)
+            int? nativeSeek = null, string[] order = null, string[] completedSlots = null,
+            Dictionary<string, byte[]> pictures = null)
         {
+            _pictures.Clear();
+            _pendingPictures.Clear();
             _order.Clear();
             _completedSlots.Clear();
             SelectedTaskId = null;
@@ -155,6 +185,16 @@ namespace Pal3.Game.GameSystems.Task
                 _completedSlots.UnionWith(_order.Intersect(completedSlots ?? completed));
             }
 
+            if (pictures != null)
+            {
+                foreach (string id in _order)
+                {
+                    if (_pictures.Count < MaxPictures && _tasks.ContainsKey(id) &&
+                        pictures.TryGetValue(id, out var image) && image is { Length: <= MaxPictureBytes } &&
+                        SaveScreenshot.IsValid(image))
+                        _pictures[id] = image;
+                }
+            }
             SelectedTaskId = selectedId;
             NativeTaskSeek = nativeSeek;
         }
@@ -172,6 +212,11 @@ namespace Pal3.Game.GameSystems.Task
             if (index >= 0)
             {
                 string previous = _order[index];
+                if (previous != id)
+                {
+                    _pendingPictures.Remove(previous);
+                    _pictures.Remove(previous);
+                }
                 _order[index] = id;
                 if (_completedSlots.Remove(previous))
                     _completedSlots.Add(id);
@@ -233,6 +278,12 @@ namespace Pal3.Game.GameSystems.Task
             save.OpenedTasks = draft.GetOpenedTaskIds();
             save.CompletedTasks = draft.GetCompletedTaskIds();
             save.TaskOrder = draft.GetTaskOrder();
+            if (save.TaskPictures != null)
+            {
+                var retained = save.TaskPictures.Where(pair => draft._order.Contains(pair.Key))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value);
+                save.TaskPictures = retained.Count > 0 ? retained : null;
+            }
             save.CompletedTaskSlots = draft.GetCompletedTaskSlots();
             // An ARC can have tasks but no selected row (SEEK = -1 or out of range).
             // Preserve that raw value. Only a previously selected row needs reindexing.
@@ -255,6 +306,8 @@ namespace Pal3.Game.GameSystems.Task
             _openedTasks.Remove(command.TaskId);
             _openedTasks.Add(command.TaskId);
             SetStage(command.TaskId);
+            if (_tasks.ContainsKey(command.TaskId) && !_pictures.ContainsKey(command.TaskId))
+                _pendingPictures.Add(command.TaskId);
         }
 
         private bool CanCompleteSlot(string id) =>
@@ -274,6 +327,8 @@ namespace Pal3.Game.GameSystems.Task
 
         public void Execute(ResetGameStateCommand command)
         {
+            _pendingPictures.Clear();
+            _pictures.Clear();
             NativeTaskSeek = null;
             SelectedTaskId = null;
             _order.Clear();

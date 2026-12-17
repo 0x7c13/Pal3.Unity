@@ -32,6 +32,7 @@ namespace Pal3.Game
     using Rendering.Material;
     using Scene;
     using Settings;
+    using State;
     using SimpleFileBrowser;
     using TMPro;
     using UI;
@@ -147,18 +148,50 @@ namespace Pal3.Game
                 }
             }
 
-            if (gameDataFolderSearchLocations.Count == 0)
+            var openSystemPicker = OriginalDocumentPicker.CreateGameDataFolderFactory();
+            if (gameDataFolderSearchLocations.Count == 0 && openSystemPicker == null)
             {
                 EngineLogger.LogError("No game data folder search locations found");
                 yield break;
             }
 
             string pickedDuringStartup = null;
-            while (gameDataFolderSearchLocations.Count > 0)
+            while (gameDataFolderSearchLocations.Count > 0 || openSystemPicker != null)
             {
                 if (InitializationRetired)
                 {
                     yield break;
+                }
+
+                if (gameDataFolderSearchLocations.Count == 0)
+                {
+                    GameDataLocationManager.ManagedImportResult imported = null;
+                    string[] protectedPaths = { gameSettings.PreferredGameDataFolderPath, gameSettings.GameDataFolderPath };
+                    var picker = new StartupGameDataPicker();
+                    using var cleanup = _resourceImportCancellation.Token.Register(() =>
+                        GameDataLocationManager.ScheduleAbandonedManagedSlotCleanup(picker.ImportTask, persistentDataRoot, protectedPaths));
+                    yield return picker.Pick(openSystemPicker,
+                        (source, token) =>
+                        {
+                            imported = GameDataLocationManager.ImportFromStagedSelection(source, persistentDataRoot,
+                                protectedPaths, path => InitializeImportedCpkFileSystem(path, crcHash, codepage), token);
+                            return imported.InstalledPath;
+                        },
+                        message => loadingText.text = message, StartupNotice.Pressed, _resourceImportCancellation.Token);
+
+                    if (InitializationRetired)
+                        yield break;
+                    if (imported == null)
+                    {
+                        // The user may have added a local copy in Files while the picker was open.
+                        gameDataFolderSearchLocations = new Queue<string>(gameSettings.GetGameDataFolderSearchLocations());
+                        loadingText.text = "正在重新查找游戏数据……";
+                        continue;
+                    }
+
+                    pickedDuringStartup = imported.InstalledPath;
+                    gameDataFolderSearchLocations.Enqueue(pickedDuringStartup);
+                    cpkFileSystem = imported.FileSystem;
                 }
 
                 string gameDataFolderPath = gameDataFolderSearchLocations.Dequeue();
@@ -181,12 +214,39 @@ namespace Pal3.Game
 
                 if (cpkFileSystem != null) // Init file system successfully
                 {
-                    ServiceLocator.Instance.Register<ICpkFileSystem>(cpkFileSystem);
-
                     bool fromExplicitPick = !string.IsNullOrEmpty(pickedDuringStartup) &&
                         gameSettings.AreSameDirectoryPath(gameDataFolderPath, pickedDuringStartup);
-                    gameSettings.RecordLoadedGameDataFolderPath(gameDataFolderPath, fromExplicitPick);
-                    gameSettings.SaveSettings();
+                    if (openSystemPicker != null && fromExplicitPick)
+                    {
+                        if (!gameSettings.TrySaveStartupImport(gameDataFolderPath, out Exception saveError))
+                        {
+                            EngineLogger.LogWarning($"Unable to persist imported data location: {saveError}");
+                            cpkFileSystem = null;
+                            pickedDuringStartup = null;
+                            string[] preserved = { gameSettings.PreferredGameDataFolderPath, gameSettings.GameDataFolderPath };
+                            yield return RunResourceOperationAsync(_ =>
+                            {
+                                GameDataLocationManager.DeleteAbandonedManagedSlot(persistentDataRoot, gameDataFolderPath, preserved);
+                                return null;
+                            }, CancellationToken.None, (_, _) => { });
+                            if (InitializationRetired)
+                                yield break;
+                            loadingText.text = "无法保存数据路径，请检查可用空间后轻触屏幕重试。";
+                            do
+                            {
+                                yield return null;
+                            }
+                            while (!InitializationRetired && !StartupNotice.Pressed());
+                            gameDataFolderSearchLocations = new Queue<string>(gameSettings.GetGameDataFolderSearchLocations());
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        gameSettings.RecordLoadedGameDataFolderPath(gameDataFolderPath, fromExplicitPick);
+                        gameSettings.SaveSettings();
+                    }
+                    ServiceLocator.Instance.Register<ICpkFileSystem>(cpkFileSystem);
 
                     string[] protectedManagedPaths =
                     {
@@ -215,7 +275,8 @@ namespace Pal3.Game
 
                 // If file system is not initialized successfully, retry with next search
                 // location when there is any
-                if (gameDataFolderSearchLocations.Count > 0) continue;
+                if (gameDataFolderSearchLocations.Count > 0 || openSystemPicker != null)
+                    continue;
 
                 string userPickedGameDataFolderPath = null;
 

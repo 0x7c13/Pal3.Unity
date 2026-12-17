@@ -29,6 +29,8 @@ namespace Pal3.BattleEditor
             get; private set;
         }
 
+        internal int LastStartedList { get; private set; } = -1;
+
         public bool HasStartedList
         {
             get; private set;
@@ -50,6 +52,7 @@ namespace Pal3.BattleEditor
                 return false;
             // Native lists retain camera ownership after stopping or finishing.
             HasStartedList = true;
+            LastStartedList = index;
             ListVersion++;
             return true;
         }
@@ -57,6 +60,7 @@ namespace Pal3.BattleEditor
         public void StopList()
         {
             Controller.StopList();
+            LastStartedList = -1;
             ListVersion++;
         }
 

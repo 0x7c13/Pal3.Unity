@@ -269,6 +269,95 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SavePointTouchDirectLeftHalfTapIgnoresCancellationAndOpensNearbyPoint()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadSavingPointScene();
+            var (point, player) = PositionForSavingPoint(scene, 3f, 4f);
+#elif PAL3A
+            var scene = SceneStorageLoad("m01", "2");
+            var point = (SavingPointObject)scene.GetSceneObject(28);
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(95, 31), 0);
+#endif
+            player.Transform.Forward = player.Transform.Position - point.GetGameEntity().Transform.Position;
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            using var input = FieldInputScope.Begin();
+            var touch = input.AddDevice<Touchscreen>();
+            var field = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+            yield return null;
+            var camera = Camera.main;
+            var previous = camera.transform.position;
+            var rotation = camera.transform.rotation;
+            Vector3 target = point.GetGameEntity().Transform.Position + Vector3.up * .4f;
+            Vector2 Aim()
+            {
+                camera.transform.position = target + new Vector3(6, 7, -9);
+                camera.transform.LookAt(target);
+                camera.transform.position += camera.transform.right * 2f;
+                return camera.WorldToScreenPoint(target);
+            }
+            // Keep the point on the left when the follow camera moves at the end of the frame.
+            var cameraManager = Get<global::Pal3.Game.Camera.CameraManager>();
+            bool follow = (bool)Field(cameraManager, "_cameraFollowPlayer");
+            int taps = 0;
+            void CountTap(Vector2 origin) => taps++;
+            field.Joystick.Tapped += CountTap;
+            cameraManager.Execute(new Core.Command.SceCommands.CameraFollowPlayerCommand(0));
+            try
+            {
+                for (int id = 300; id <= 302; id++)
+                {
+                    Vector2 tap = Aim();
+                    Assert.That(tap.x, Is.InRange(1f, Screen.width * .5f - 1));
+                    InputSystem.QueueStateEvent(touch, new TouchState
+                    {
+                        touchId = id,
+                        position = tap,
+                        phase = UnityEngine.InputSystem.TouchPhase.Began,
+                    });
+                    yield return null;
+                    Assert.That(field.Joystick.HasCapture, Is.True);
+                    if (id == 300)
+                    {
+                        InputSystem.QueueStateEvent(touch, new TouchState
+                        {
+                            touchId = id,
+                            position = tap + Vector2.right * 25,
+                            phase = UnityEngine.InputSystem.TouchPhase.Moved,
+                        });
+                        yield return null;
+                    }
+                    InputSystem.QueueStateEvent(touch, new TouchState
+                    {
+                        touchId = id,
+                        position = tap,
+                        phase = id == 301 ? UnityEngine.InputSystem.TouchPhase.Canceled : UnityEngine.InputSystem.TouchPhase.Ended,
+                    });
+                    yield return null;
+                    if (id != 302)
+                    {
+                        Assert.That(taps, Is.Zero);
+                        Assert.That(Get<MainMenu>().IsOpen, Is.False);
+                        Assert.That(Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.False);
+                    }
+                }
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(Get<MainMenu>().IsOpen || Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.True);
+                yield return Wait(() => Get<MainMenu>().IsOpen, "direct left-half save point tap");
+            }
+            finally
+            {
+                cameraManager.Execute(new Core.Command.SceCommands.CameraFollowPlayerCommand(follow ? 1 : 0));
+                field.Joystick.Tapped -= CountTap;
+                camera.transform.SetPositionAndRotation(previous, rotation);
+                Call(Get<PlayerGamePlayManager>(), "CancelSavingPointApproach");
+                Get<MainMenu>().CloseServiceMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SavePointTouchRightHalfTapOpensNearbyPointWithoutPreciseFacing()
         {
             if (!Application.isBatchMode)

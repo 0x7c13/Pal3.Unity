@@ -78,6 +78,50 @@ namespace Pal3.Game.Tests
 
 #if UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleSpeedKeepsMovieAndAudioOnRealTime()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var states = Get<GameStateManager>();
+            var manager = Get<BattleManager>();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            bool previousAuto = settings.IsAutomaticCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemyId = PrepareRuntimeBattleField(states);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var view = (BattlePreview)Field(manager, "_view");
+                var session = manager.Session;
+                using var movie = view.Effects.PlayMovie(@"2DEFFECT\t102.bik");
+                yield return Wait(() => !session.IsPreparingPresentation, "t102 is ready");
+                Assert.That(session.IsModalPresentation, Is.True, string.Join("\n", view.Effects.MovieDiagnostics));
+                double audio = (double)Field(view.Audio, "_time");
+                double elapsed = (double)Field(movie, "Elapsed");
+                long tick = session.Tick;
+                manager.Update(.2f, .1f);
+                Assert.That(session.Tick - tick, Is.EqualTo(5));
+                Assert.That((double)Field(movie, "Elapsed") - elapsed, Is.EqualTo(.1d).Within(.00001d));
+                Assert.That((double)Field(view.Audio, "_time") - audio, Is.EqualTo(.1d).Within(.00001d));
+                Assert.That(view.Effects.SkipModalPresentation(), Is.True);
+                tick = session.Tick;
+                manager.Update(.2f, .1f);
+                Assert.That(session.Tick - tick, Is.EqualTo(10));
+                Assert.That((double)Field(view.Audio, "_time") - audio, Is.EqualTo(.2d).Within(.00001d));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.IsAutomaticCombatEnabled = previousAuto;
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator RuntimeBattleTouchLayoutSurvivesFieldJoystickAndReturnsAfterGamepadRemoval()
         {
             yield return BootAndEnter();
