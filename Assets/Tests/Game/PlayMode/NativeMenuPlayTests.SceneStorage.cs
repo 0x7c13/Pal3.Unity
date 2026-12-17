@@ -32,7 +32,9 @@ namespace Pal3.Game.Tests
             private readonly string _directory;
             private readonly Dictionary<string, byte[]> _files;
 
-            internal SceneStorageSlotScope()
+            private readonly MazeSavingScope _permission;
+
+            internal SceneStorageSlotScope(bool allowMazeSaving = false)
             {
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
 #if PAL3
@@ -48,10 +50,13 @@ namespace Pal3.Game.Tests
                     .ToDictionary(path => path, File.ReadAllBytes);
                 foreach (string path in _files.Keys)
                     File.Delete(path);
+                if (allowMazeSaving)
+                    _permission = new MazeSavingScope(true);
             }
 
             public void Dispose()
             {
+                _permission?.Dispose();
                 Get<MainMenu>().HideMenu();
                 foreach (string path in Directory.GetFiles(_directory).Where(path =>
                     Path.GetFileName(path).StartsWith("slot_99.save", StringComparison.Ordinal) ||
@@ -60,6 +65,24 @@ namespace Pal3.Game.Tests
                 foreach (var file in _files)
                     File.WriteAllBytes(file.Key, file.Value);
             }
+        }
+
+        private sealed class MazeSavingScope : IDisposable
+        {
+            private readonly bool _original = Get<Settings.GameSettings>().AllowMazeSaving;
+
+            internal MazeSavingScope(bool enabled)
+            {
+                SetPermission(enabled);
+            }
+
+            private static void SetPermission(bool enabled)
+            {
+                var settings = Get<Settings.GameSettings>();
+                Assert.That(settings.TrySaveGlobalSettings(settings.IsTurnBasedCombatEnabled, settings.GameSpeed, enabled, out _), Is.True);
+            }
+
+            public void Dispose() => SetPermission(_original);
         }
 
         private static GameScene SceneStorageLoad(string city, string room)
@@ -80,16 +103,27 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneStorageMazeNormalMenuAllowsSaveAndPointPermissionEndsWithTheMenu()
+        public IEnumerator SceneStorageMazeRequiresSavePointOrGlobalPermission()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(false);
             using var files = new SceneStorageSlotScope();
             var menu = Get<MainMenu>();
             var saves = Get<SaveManager>();
             Assert.That(saves.CanSave(), Is.True, "The ordinary city fixture remains saveable.");
             SceneStorageLoad("m02", "1");
+            var settings = Get<Settings.GameSettings>();
+            Assert.That(settings.AllowMazeSaving, Is.False);
+            Assert.That(saves.CanSave(), Is.False);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.False);
+            menu.ShowMenu();
+            Call(menu, "ShowNativeSystem");
+            Assert.That(View().Title, Is.EqualTo("读取进度"));
+            Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
+            menu.HideMenu();
+            Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            Assert.That(settings.TrySaveGlobalSettings(settings.IsTurnBasedCombatEnabled, settings.GameSpeed, true, out _), Is.True);
             Assert.That(saves.CanSave(), Is.True);
-            Assert.That(saves.CanSaveWithoutShortcut(), Is.True);
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
             menu.ShowMenu();
             Call(menu, "ShowNativeSystem");
@@ -111,15 +145,16 @@ namespace Pal3.Game.Tests
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             Assert.That(View().Title, Is.EqualTo("存储进度"));
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.True);
+            Assert.That(saves.CanSave(), Is.True);
 #elif PAL3A
             Assert.That(saves.CanUseNativeSaveShortcut(), Is.False, "PAL3A does not use the PgUp shortcut.");
 #endif
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             menu.HideMenu();
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
+            Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
 
+            Assert.That(settings.TrySaveGlobalSettings(settings.IsTurnBasedCombatEnabled, settings.GameSpeed, false, out _), Is.True);
             // Protected state must still deny manual saving and shortcut entry.
             Get<GameStateManager>().TryGoToState(GameState.Cutscene);
             Assert.That(saves.CanSave(), Is.False);
@@ -133,11 +168,11 @@ namespace Pal3.Game.Tests
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             menu.CloseServiceMenu();
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
-            Assert.That(saves.CanSave(), Is.True);
+            Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
+            Assert.That(saves.CanSave(), Is.False);
             menu.ShowMenu();
             Call(menu, "ShowNativeSystem");
-            Assert.That(View().Title, Is.EqualTo("存储进度"));
+            Assert.That(View().Title, Is.EqualTo("读取进度"));
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
             menu.HideMenu();
         }
@@ -172,7 +207,7 @@ namespace Pal3.Game.Tests
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             Assert.That(View().Title, Is.EqualTo("存储进度"));
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.True);
+            Assert.That(saves.CanSave(), Is.True);
             menu.HideMenu();
         }
 
@@ -182,10 +217,11 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStorageMazeAutomaticSaveStillWritesOnlyItsInternalSlot()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(false);
             using var files = new SceneStorageSlotScope();
             SceneStorageLoad("m02", "1");
             var saves = Get<SaveManager>();
-            Assert.That(saves.CanSave(), Is.True);
+            Assert.That(saves.CanSave(), Is.False);
             Get<GameStateManager>().TryGoToState(GameState.Cutscene);
             Assert.That(saves.CanSave(), Is.False);
             Assert.That(saves.SaveGameStateToSlot(SaveManager.AutoSaveSlotIndex), Is.False,
@@ -212,6 +248,7 @@ namespace Pal3.Game.Tests
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             var revision = saves.GetSlotCardData(99).Revision;
             GameScene ship = SceneStorageLoad("m04", "1");
+            using var permission = new MazeSavingScope(true);
             Assert.That(saves.CanSave(), Is.True, "User-load restrictions must remain independent of ordinary manual saving.");
             bool validated = false;
 #if PAL3
@@ -305,9 +342,10 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStorageFailedLoadRetainsTheMazeCheckpointAndProtectsRestore()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(false);
             SceneStorageLoad("m02", "1");
             var saves = Get<SaveManager>();
-            Assert.That(saves.CanSave(), Is.True);
+            Assert.That(saves.CanSave(), Is.False);
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
             Assert.That((bool)Call(saves, "CanCaptureSnapshot"), Is.True);
             var checkpoint = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
@@ -324,7 +362,7 @@ namespace Pal3.Game.Tests
             Assert.That(validated, Is.True);
             Assert.That(blockedDuringRestore, Is.True);
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m02", "1"), Is.True);
-            Assert.That(saves.CanSave(), Is.True);
+            Assert.That(saves.CanSave(), Is.False);
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
         }
 
@@ -333,14 +371,15 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStoragePal3AScript180ForcesSaveButWorldMapFrame13DoesNot()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(false);
             SceneStorageLoad("m02", "1");
             var menu = Get<MainMenu>();
             var saves = Get<SaveManager>();
-            Assert.That(saves.CanSave(), Is.True);
+            Assert.That(saves.CanSave(), Is.False);
             Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
             menu.ShowMenu();
             Call(menu, "ShowNativeSystem");
-            Assert.That(View().Title, Is.EqualTo("存储进度"));
+            Assert.That(View().Title, Is.EqualTo("读取进度"));
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
             Assert.That(View().Title, Is.EqualTo("读取进度"));
             InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.PageUp));
@@ -348,7 +387,7 @@ namespace Pal3.Game.Tests
             InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
             yield return null;
             Assert.That(View().Title, Is.EqualTo("读取进度"));
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
+            Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
             menu.HideMenu();
             Get<GameStateManager>().TryGoToState(GameState.Cutscene);
             Assert.That(saves.CanSave(), Is.False);
@@ -359,7 +398,7 @@ namespace Pal3.Game.Tests
             Assert.That(saves.CanSave(), Is.True);
             Pal3.Instance.Execute(new ResetGameStateCommand());
             Assert.That(saves.NativeSystemSaveEnabled, Is.False);
-            Assert.That(saves.NativeSaveShortcutEnabled, Is.False);
+            Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
             Assert.That(menu.IsServiceMenuOpen, Is.False);
             SceneStorageLoad("m02", "1");
             Get<GameStateManager>().TryGoToState(GameState.Cutscene);

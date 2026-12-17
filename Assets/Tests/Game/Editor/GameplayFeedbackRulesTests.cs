@@ -97,10 +97,10 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void CabinAndMazeAllowOrdinarySavingWithoutRelaxingShipLoadRestrictions()
+        public void CabinAndMazeRespectManualSavingWithoutRelaxingShipLoadRestrictions()
         {
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(SceneType.InDoor, "M02"), Is.True);
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(SceneType.Maze, "M02"), Is.True);
+            Assert.That(SceneStorageRules.AllowsOrdinarySave(SceneType.InDoor, false), Is.True);
+            Assert.That(SceneStorageRules.AllowsOrdinarySave(SceneType.Maze, false), Is.False);
             Assert.That(SceneStorageRules.AllowsUserLoad("M04"), Is.False);
             Assert.That(SceneStorageRules.AllowsUserLoad("M05"), Is.False);
             Assert.That(SceneStorageRules.AllowsUserLoad("M02"), Is.True);

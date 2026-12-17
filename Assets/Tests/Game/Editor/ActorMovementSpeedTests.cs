@@ -12,7 +12,9 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Engine.Extensions;
+    using GamePlay;
     using NUnit.Framework;
+    using UnityEngine;
 
     public sealed class ActorMovementSpeedTests
     {
@@ -40,10 +42,73 @@ namespace Pal3.Game.Tests
 #endif
 
         [Test]
+        public void PatrolResumesTheSavedSegmentInBothDirectionsAndRetainsTheWholeRoute()
+        {
+            var path = new Engine.Navigation.Path();
+            Vector3 start = Vector3.zero;
+            Vector3 corner = Vector3.forward;
+            Vector3 end = corner + Vector3.right;
+            Vector3 saved = corner + Vector3.right * 0.5f + Vector3.up;
+            path.SetPath(new[] { start, corner, end }, MovementMode.Walk,
+                Engine.Navigation.EndOfPathActionType.WaitAndReverse, true);
+
+            path.ResumePatrol(saved + Vector3.forward, Vector3.right, 0.05f);
+            path.ResumePatrol(saved, Vector3.forward, 0.05f);
+            Assert.That(path.GetCurrentWayPoint(), Is.EqualTo(start));
+            path.ResumePatrol(saved, Vector3.right, 0.05f);
+            Assert.That(path.GetCurrentWayPoint(), Is.EqualTo(end));
+            path.ResumePatrol(saved, Vector3.left, 0.05f);
+            Assert.That(path.GetCurrentWayPoint(), Is.EqualTo(corner));
+            Assert.That(path.MoveToNextWayPoint(), Is.True);
+            Assert.That(path.GetCurrentWayPoint(), Is.EqualTo(start));
+            Assert.That(path.GetAllWayPoints(), Is.EqualTo(new[] { end, corner, start }));
+        }
+
+        [Test]
+        public void MonsterWanderUsesLocalJitterHalfSpeedAndPredictiveReturn()
+        {
+            var direction = Vector3.forward;
+            var velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.forward,
+                Vector3.zero, Vector3.zero, 40f, 50f, .1f);
+            Assert.That(Vector3.Distance(velocity, Vector3.forward * 12f), Is.LessThan(.0001f));
+            velocity = PlayerGamePlayManager.SteerWander(ref direction, new Vector3(3f, 4f, 0f), Vector3.forward,
+                velocity, Vector3.zero, 40f, 50f, .2f);
+            Assert.That(direction.x / direction.z, Is.EqualTo(.12f).Within(.0001f));
+            Assert.That(velocity.x, Is.Positive);
+            Assert.That(velocity.y, Is.Zero);
+            Assert.That(velocity.magnitude, Is.EqualTo(25f).Within(.001f));
+
+            // Still inside the range, but the projected position exceeds it by 25.
+            direction = Vector3.forward;
+            velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.right,
+                Vector3.right * 25f, Vector3.left * 30f, 40f, 100f, .1f);
+            Assert.That(Vector3.Distance(direction, Vector3.right), Is.LessThan(.0001f));
+            Assert.That(velocity.x, Is.EqualTo(33.5f).Within(.001f));
+
+            // Isolate the 400-unit force cap with no lateral steering.
+            direction = Vector3.forward;
+            velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.right,
+                Vector3.right * 25f, Vector3.left * 500f, 40f, 100f, .1f);
+            Assert.That(Vector3.Distance(velocity, Vector3.left * 15f), Is.LessThan(.001f));
+        }
+
+        [Test]
+        public void MonsterVelocityKeepsMomentumWhileTurningAndClampsToTheNewSpeed()
+        {
+            var velocity = PlayerGamePlayManager.SteerMonster(Vector3.zero, Vector3.forward, 210f, .1f);
+            Assert.That(velocity.z, Is.EqualTo(21f).Within(.001f));
+            velocity = PlayerGamePlayManager.SteerMonster(velocity, Vector3.right, 210f, .1f);
+            Assert.That(velocity.x, Is.EqualTo(21f).Within(.001f));
+            Assert.That(velocity.z, Is.EqualTo(18.9f).Within(.001f));
+            velocity = PlayerGamePlayManager.SteerMonster(velocity, Vector3.right, 10f, .1f);
+            Assert.That(velocity.magnitude, Is.EqualTo(10f).Within(.001f));
+        }
+
+        [Test]
         public void AuthoredGameBoxMoveSpeedAppliesOnlyToWalkAndStepBackNotRun()
         {
             GameActor npc = CreateActor(ActorType.StoryNpc, StoryNpcAuthoredSpeedModel, SampleAuthoredGameBoxSpeed);
-            float expectedWalkSpeed = SampleAuthoredGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit / 2f;
+            float expectedWalkSpeed = SampleAuthoredGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
 
             Assert.That(npc.GetMovementSpeed(MovementMode.Walk), Is.EqualTo(expectedWalkSpeed).Within(0.0001f));
             Assert.That(npc.GetMovementSpeed(MovementMode.StepBack), Is.EqualTo(expectedWalkSpeed).Within(0.0001f));
@@ -65,7 +130,7 @@ namespace Pal3.Game.Tests
         public void ExplicitSpeedOverrideTakesPriorityOverAuthoredAndRunSpeedsUntilReset()
         {
             GameActor npc = CreateActor(ActorType.StoryNpc, StoryNpcAuthoredSpeedModel, SampleAuthoredGameBoxSpeed);
-            float expectedWalkSpeed = SampleAuthoredGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit / 2f;
+            float expectedWalkSpeed = SampleAuthoredGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
 
             npc.ChangeMoveSpeed(15u);
             Assert.That(npc.GetMovementSpeed(MovementMode.Walk), Is.EqualTo(15f));

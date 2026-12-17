@@ -162,11 +162,12 @@ namespace Pal3.Game.Dev
         private void ShowEditorGlobalSettings()
         {
             bool combatEnabled = _gameSettings.IsTurnBasedCombatEnabled;
+            bool allowMazeSaving = _gameSettings.AllowMazeSaving;
             var speeds = GameSettings.GameSpeeds;
             int speedIndex = speeds.IndexOf(_gameSettings.GameSpeed);
             void SaveAndReturn()
             {
-                if (_gameSettings.TrySaveGlobalSettings(combatEnabled, speeds[speedIndex], out Exception error))
+                if (_gameSettings.TrySaveGlobalSettings(combatEnabled, speeds[speedIndex], allowMazeSaving, out Exception error))
                 {
                     ShowEditorSources();
                     return;
@@ -195,6 +196,8 @@ namespace Pal3.Game.Dev
             SettingsCycleButton("游戏速度", AddRow("游戏速度", "点击切换游戏整体速度，默认 1 倍"),
                 () => FormattableString.Invariant($"{speeds[speedIndex]:0.#} 倍"),
                 () => speedIndex = (speedIndex + 1) % speeds.Count);
+            SettingsToggleButton("随时存档", AddRow("随时存档", "开启后可在迷宫自由行动时手动存档，默认仅限存档点"),
+                () => allowMazeSaving, value => allowMazeSaving = value);
             NativeComplete(first);
         }
 

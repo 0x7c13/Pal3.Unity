@@ -966,7 +966,26 @@ namespace Pal3.Game.Tests
                 new Core.Primitives.GameBoxVector3(x, 900f, z));
             Assert.That(actors.CaptureProgress()[leader].FieldPoisonDistance, Is.EqualTo(15f).Within(0.01f),
                 "The pending 3-4-5 segment counts once across two loads. Elevation does not count.");
-            var world = Get<Scene.SceneManager>().GetCurrentScene().GetActorGameEntity(leader).Transform.Position;
+            var room = Get<Scene.SceneManager>().GetCurrentScene();
+            var player = room.GetActorGameEntity(leader);
+            var world = player.Transform.Position;
+            var movement = player.GetComponent<ActorMovementController>();
+            int originalLayer = movement.GetCurrentLayerIndex();
+            try
+            {
+                movement.SetNavLayer(room.GetTilemap().GetLayerCount());
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(leader, 1, 1));
+                Assert.That(actors.CaptureProgress()[leader].FieldPoisonLastPosition.HasValue, Is.True);
+                Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, world.x, world.z));
+                Assert.That(actors.CaptureProgress()[leader].FieldPoisonLastPosition.HasValue, Is.True);
+            }
+            finally
+            {
+                movement.SetNavLayer(originalLayer);
+            }
+
+            Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, 100000f, 100000f));
+            Assert.That(actors.CaptureProgress()[leader].FieldPoisonLastPosition.HasValue, Is.True);
             Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, world.x, world.z));
             Assert.That(actors.CaptureProgress()[leader].FieldPoisonLastPosition, Is.Null);
             actors.UpdateFieldPoisonPosition((PlayerActorId)leader, FloorType.Default, 0f,

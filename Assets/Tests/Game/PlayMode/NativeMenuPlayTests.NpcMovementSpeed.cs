@@ -112,7 +112,7 @@ namespace Pal3.Game.Tests
                 Tilemap tilemap = scene.GetTilemap();
                 Vector3 fleeStart = tilemap.GetWorldPosition(new Vector2Int(117, 43), 0);
                 Vector3 fleeTarget = tilemap.GetWorldPosition(new Vector2Int(151, 41), 0);
-                const float stepDelta = 0.1f;
+                const float stepDelta = 0.05f;
 
                 float runStep = MeasureHorizontalStepDistance(entity, movement, fleeStart, fleeTarget, MovementMode.Run, stepDelta);
                 Assert.That(runStep, Is.EqualTo(ActorConstants.NpcActorRunSpeed * stepDelta).Within(0.03f));
@@ -170,7 +170,7 @@ namespace Pal3.Game.Tests
             Assert.That(npc.Info.InitBehaviour, Is.EqualTo(ActorBehaviourType.PathFollow));
             Assert.That(npc.Info.GameBoxMoveSpeed, Is.EqualTo(expectedGameBoxSpeed));
 
-            float expectedWalkSpeed = expectedGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit / 2f;
+            float expectedWalkSpeed = expectedGameBoxSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             Assert.That(npc.GetMovementSpeed(MovementMode.Walk), Is.EqualTo(expectedWalkSpeed).Within(0.0001f));
             Assert.That(npc.GetMovementSpeed(MovementMode.Run), Is.EqualTo(ActorConstants.NpcActorRunSpeed));
 
@@ -201,7 +201,7 @@ namespace Pal3.Game.Tests
                 }
 
                 Vector3 npcTarget = originalNpcPosition + (direction * 5f);
-                const float stepDelta = 0.1f;
+                const float stepDelta = 0.05f;
 
                 // Authored patrol / walk speed stays preserved at 1x animation speed.
                 float walkStep = MeasureHorizontalStepDistance(entity, movement, originalNpcPosition, npcTarget, MovementMode.Walk, stepDelta);
@@ -226,6 +226,11 @@ namespace Pal3.Game.Tests
                 Assert.That(overrideRunStep, Is.EqualTo(15f * stepDelta).Within(0.03f));
                 Assert.That(action.CurrentActionTimeScale, Is.EqualTo(ActorConstants.NpcRunAnimationTimeScale).Within(0.001f));
                 Assert.That(GetRendererAnimationTimeScale(action), Is.EqualTo(ActorConstants.NpcRunAnimationTimeScale).Within(0.001f));
+
+                // Role::UpdateMove caps displacement at 1.5 times the 12-unit
+                // role radius, even with an explicit speed override.
+                float hitchStep = MeasureHorizontalStepDistance(entity, movement, originalNpcPosition, npcTarget, MovementMode.Run, 0.1f);
+                Assert.That(hitchStep, Is.EqualTo(18f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit).Within(0.001f));
 
                 npc.ResetMoveSpeed();
                 float restoredWalkStep = MeasureHorizontalStepDistance(entity, movement, originalNpcPosition, npcTarget, MovementMode.Walk, stepDelta);

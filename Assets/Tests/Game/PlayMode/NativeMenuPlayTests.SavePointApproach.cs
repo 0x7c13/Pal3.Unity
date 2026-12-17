@@ -110,6 +110,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SavePointApproachLocallyLocksControlWithoutLeavingGameplayAndReleasesBeforeSaving()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(false);
             GameScene scene = LoadSavingPointScene();
             var (point, player) = PositionForSavingPoint(scene);
             var gameplay = Get<PlayerGamePlayManager>();
@@ -130,7 +131,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SaveManager>().CanSave(), Is.True);
             Get<MainMenu>().CloseServiceMenu();
             Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.False, "The saving point's scoped permission ends with the menu.");
-            Assert.That(Get<SaveManager>().CanSave(), Is.True, "Free maze gameplay retains ordinary save permission.");
+            Assert.That(Get<SaveManager>().CanSave(), Is.False, "Closing the save point must restore the default maze restriction.");
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -656,7 +657,9 @@ namespace Pal3.Game.Tests
                             camera.transform.SetPositionAndRotation(cameraPosition, cameraRotation);
                         }
                     }
-                    var (point, positionedPlayer) = PositionForSavingPoint(scene, 3.8f, 4f, AcceptsFormalInvestigation);
+                    float minRange = SavingPointInteractionRules.ApproachDistance +
+                        scene.GetActor(0).GetMovementSpeed(MovementMode.Walk) * Time.maximumDeltaTime + .01f;
+                    var (point, positionedPlayer) = PositionForSavingPoint(scene, minRange, 4.9f, AcceptsFormalInvestigation);
                     Assert.That(positionedPlayer, Is.SameAs(player));
                     player.Transform.Forward = chosenForward;
                     pet.Transform.Position = chosenPetPosition;

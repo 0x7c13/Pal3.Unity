@@ -41,9 +41,11 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         internal bool IsPlayerOnDeck(int actorId, Vector3 position) =>
             actorId == _playerActorManager.GetPlayerActorId() && MathF.Abs(position.y - GetPlatformHeight()) <= 0.05f;
 
-        // Use the same slope and edge tolerance for walking and restoring a rider.
+        // Share the edge tolerance with the worker planning a deck approach.
+        internal const float StandingTolerance = 0.3f;
+
         internal bool ContainsStandingPoint(Vector3 point) =>
-            UnityEngineUtility.IsPointInsideCollider(_collider, point, 0.3f);
+            UnityEngineUtility.IsPointInsideCollider(_collider, point, StandingTolerance);
 
         internal Func<Vector3, bool> StandablePositionPredicate
         {

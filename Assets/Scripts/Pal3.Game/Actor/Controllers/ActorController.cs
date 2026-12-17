@@ -38,6 +38,7 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorChangeScaleCommand>
     {
         private GameActor _actor;
+        private ActorController _deferredEncounterPlayer;
         private ActorActionController _actionController;
         private ActorMovementController _movementController;
         private PlayerInputActions _inputActions;
@@ -66,6 +67,7 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnDisableGameEntity()
         {
+            _deferredEncounterPlayer = null;
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             if (_scaleRoutine != null)
             {
@@ -166,6 +168,15 @@ namespace Pal3.Game.Actor.Controllers
                         break;
                 }
             }
+            else if (_actor.FieldMonsterId != 0 && _actor.HasFixedPatrol)
+            {
+                // Repeated activation must not take movement back from the AI.
+                // A save restore can still restart a patrol after CancelMovement.
+                if (!_movementController.IsMovementOnHold && _actionController.CanFieldMonsterControlAction() &&
+                    ServiceLocator.GetExisting<PlayerGamePlayManager>()?.HasPendingMonsterReturn(_actor.Id) != true)
+                    ResumeAuthoredPatrol();
+                return;
+            }
 
             StartAuthoredPatrol();
         }
@@ -179,37 +190,61 @@ namespace Pal3.Game.Actor.Controllers
 
         private void StartAuthoredPatrol()
         {
+            // A stationary guard can still have authored waypoints. Starting
+            // a zero-speed walk would leave the movement task alive forever.
             if (_currentBehaviour == ActorBehaviourType.PathFollow &&
-                _actor.Info.Path.NumberOfWaypoints > 0)
+                !_movementController.MonsterReturnPortal.HasValue && _actor.PatrolSpeed != 0f && _actor.Info.Path.NumberOfWaypoints > 0)
             {
-                Vector3[] waypoints = new Vector3[_actor.Info.Path.NumberOfWaypoints];
-                for (int i = 0; i < _actor.Info.Path.NumberOfWaypoints; i++)
-                {
-                    waypoints[i] = _actor.Info.Path.GameBoxWaypoints[i].ToUnityPosition();
-#if PAL3
-                    waypoints[i] = _movementController.GroundPatrolPoint(waypoints[i]);
-#endif
-                }
-                _movementController.SetupPath(waypoints, 0, EndOfPathActionType.WaitAndReverse, ignoreObstacle: true);
+                _movementController.StartAuthoredPatrol();
             }
         }
 
         private void DeActivate()
         {
+            if (_actor.FieldMonsterId != 0)
+            {
+                _deferredEncounterPlayer = null;
+                // A script can reactivate this monster before the next field update.
+                ServiceLocator.GetExisting<PlayerGamePlayManager>()?.ForgetFieldMonster(_actor.Id);
+                _movementController.FieldVelocity = Vector3.zero;
+            }
             _actionController.DeActivate();
         }
 
         protected override void OnCollisionEnterGameEntity(IGameEntity otherGameEntity)
         {
-            if (_actor.Info.Type == ActorType.CombatNpc &&
-                (_actor.Info.MonsterIds[0] != 0 || _actor.Info.MonsterIds[1] != 0 || _actor.Info.MonsterIds[2] != 0) &&
-                otherGameEntity.GetComponent<ActorController>() is {} actorController &&
-                ServiceLocator.Instance.Get<PlayerActorManager>()
-                    .GetPlayerActorId() == actorController.GetActor().Id)
+            if (_actor.FieldMonsterId != 0 && otherGameEntity.GetComponent<ActorController>() is { } other &&
+                ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == other.GetActor().Id)
+                TryStartContactEncounter(other);
+        }
+
+        private void TryStartContactEncounter(ActorController player)
+        {
+            // Role::UpdateMonster checks foot height. The tall collision capsules
+            // can touch across a ledge before the player reaches the same level.
+            if (MathF.Abs(Transform.Position.y - player.Transform.Position.y) >= 2f * ActorConstants.RoleRadius.ToUnityDistance())
             {
-                Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(
-                        _actor.Id, actorController.GetActor().Id));
+                _deferredEncounterPlayer = player;
+                return;
             }
+
+            _deferredEncounterPlayer = null;
+            Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(_actor.Id, player.GetActor().Id));
+        }
+
+        private void OnCollisionStay(UnityEngine.Collision collision)
+        {
+            // Only retry contacts rejected for height, never a dispatched encounter.
+            var player = _deferredEncounterPlayer;
+            if (player != null && collision.gameObject == player.gameObject &&
+                ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == player.GetActor().Id)
+                TryStartContactEncounter(player);
+        }
+
+        protected override void OnCollisionExitGameEntity(IGameEntity other)
+        {
+            if (_deferredEncounterPlayer != null && ReferenceEquals(other.NativeObject, _deferredEncounterPlayer.gameObject))
+                _deferredEncounterPlayer = null;
         }
 
         internal void BindScale(ActorScaleAnimation scale)

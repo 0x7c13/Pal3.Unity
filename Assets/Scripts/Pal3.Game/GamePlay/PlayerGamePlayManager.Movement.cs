@@ -14,6 +14,7 @@ namespace Pal3.Game.GamePlay
     using Core.Contract.Enums;
     using Core.DataReader.Nav;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
     using Scene;
     using Scene.SceneObjects.Common;
     using UnityEngine.EventSystems;
@@ -39,9 +40,11 @@ namespace Pal3.Game.GamePlay
             CancelPointerApproach();
             _playerActorMovementController.CancelMovement();
             ITransform cameraTransform = _cameraManager.GetCameraTransform();
-            Vector2 normalizedDirection = movement.normalized;
-            Vector3 inputDirection = cameraTransform.Forward * normalizedDirection.y +
-                                     cameraTransform.Right * normalizedDirection.x;
+            Vector3 right = cameraTransform.Right;
+            right.y = 0f;
+            right.Normalize();
+            Vector3 forward = Vector3.Cross(right, Vector3.up);
+            Vector3 inputDirection = (forward * movement.y + right * movement.x).normalized;
             MovementResult result = PlayerActorMoveTowards(inputDirection, movementMode, deltaTime);
             _playerActorActionController.PerformAction(result == MovementResult.Blocked
                 ? ActorActionType.Stand
@@ -120,6 +123,7 @@ namespace Pal3.Game.GamePlay
 
         private void MoveToTapPosition(bool isDoubleTap)
         {
+            _validTapPoints.Clear();
             if (!_lastInputTapPosition.HasValue)
                 return;
 
@@ -134,62 +138,34 @@ namespace Pal3.Game.GamePlay
                 _lastInputTapPosition.Value,
                 _hitResults);
 
-            if (hitCount == 0)
-                return;
-
             Tilemap tilemap = currentScene.GetTilemap();
+            var ray = _cameraManager.GetScreenPointRay(_lastInputTapPosition.Value);
+            for (int layer = 0; layer < tilemap.GetLayerCount(); layer++)
+            {
+                if (currentScene.TryRaycastNavLayer(ray, layer, out var point) &&
+                    tilemap.TryGetTile(point, layer, out _))
+                    _validTapPoints[layer] = (point, false);
+            }
 
             for (int i = 0; i < hitCount; i++)
             {
-                (Vector3 hitPoint, IGameEntity colliderGameEntity) = _hitResults[i];
-
-                if (colliderGameEntity.GetComponent<ActorController>() != null)
-                {
-                    continue; // Ignore actor
-                }
-
-                if (colliderGameEntity.GetComponent<StandingPlatformController>() is { }
-                        standingPlatformController)
-                {
-                    if (!standingPlatformController.AllowsStandingAt(hitPoint, standingPlatformController.LayerIndex))
-                        continue;
-                    _validTapPoints[standingPlatformController.LayerIndex] = (hitPoint, true);
+                var (point, entity) = _hitResults[i];
+                var platform = entity.GetComponent<StandingPlatformController>();
+                if (platform == null || !platform.AllowsStandingAt(point, platform.LayerIndex))
                     continue;
-                }
-
-                int layerIndex = _playerActorManager.LastKnownLayerIndex ?? 0;
-
-                if (colliderGameEntity.GetComponent<NavMesh>() is { } navMesh)
-                {
-                    layerIndex = navMesh.NavLayerIndex;
-                }
-
-                if (!tilemap.TryGetTile(hitPoint, layerIndex, out NavTile _))
-                {
-                    continue;
-                }
-
-                Vector3 cameraPosition = _cameraManager.GetCameraTransform().Position;
-                float distanceToCamera = Vector3.Distance(cameraPosition, hitPoint);
-
-                if (_validTapPoints.ContainsKey(layerIndex))
-                {
-                    float existingDistance = Vector3.Distance(cameraPosition, _validTapPoints[layerIndex].point);
-                    if (distanceToCamera < existingDistance)
-                    {
-                        _validTapPoints[layerIndex] = (hitPoint, false);
-                    }
-                }
-                else
-                {
-                    _validTapPoints[layerIndex] = (hitPoint, false);
-                }
+                int layer = platform.LayerIndex;
+                if (!_validTapPoints.TryGetValue(layer, out var existing) ||
+                    (ray.origin - point).sqrMagnitude < (ray.origin - existing.point).sqrMagnitude)
+                    _validTapPoints[layer] = (point, true);
             }
 
-            if (_validTapPoints.Count > 0)
-            {
-                _playerActorMovementController.MoveToTapPoint(_validTapPoints, isDoubleTap);
-            }
+            StartTapMovement(isDoubleTap);
+        }
+
+        private void StartTapMovement(bool isDoubleTap)
+        {
+            if (_validTapPoints.Count > 0 && !_playerActorMovementController.MoveToTapPoint(_validTapPoints, isDoubleTap))
+                _validTapPoints.Clear();
         }
 
         /// <summary>
@@ -206,7 +182,7 @@ namespace Pal3.Game.GamePlay
             _playerActorMovementController.RecoverPlayerAtNavEdge();
             Vector3 playerActorPosition = _playerActorGameEntity.Transform.Position;
 
-            float maxDistanceDelta = _playerActor.GetMovementSpeed(movementMode) * deltaTime;
+            float maxDistanceDelta = UnityEngine.Mathf.Min(_playerActor.GetMovementSpeed(movementMode) * deltaTime, ActorMovementController.MaxGroundStep);
             float maxRadiansDelta = _playerActor.GetRotationSpeed() * deltaTime;
 
             MovementResult result = _playerActorMovementController.MoveTowards(
@@ -226,34 +202,21 @@ namespace Pal3.Game.GamePlay
             if (IsPlayerActorInsideJumpableArea())
                 return result;
 
-            // Try change direction a little bit to see if it works
+            // Sliding probes are not new input. Turning a blocked step
+            // toward a wall must not rotate it through a stair entrance.
             for (int degrees = 2; degrees <= 80; degrees += 2)
             {
-                // + degrees
-                {
-                    Vector3 newDirection = Quaternion.Euler(0f, degrees, 0f) * inputDirection;
-                    result = _playerActorMovementController.MoveTowards(
-                        playerActorPosition + newDirection,
-                        movementMode,
-                        ignoreObstacle: false,
-                        maxDistanceDelta,
-                        maxRadiansDelta);
-                    if (result != MovementResult.Blocked)
-                        return result;
-                }
-                // - degrees
-                {
-                    Vector3 newDirection = Quaternion.Euler(0f, -degrees, 0f) * inputDirection;
-                    result = _playerActorMovementController.MoveTowards(
-                        playerActorPosition + newDirection,
-                        movementMode,
-                        ignoreObstacle: false,
-                        maxDistanceDelta,
-                        maxRadiansDelta);
-                    if (result != MovementResult.Blocked)
-                        return result;
-                }
+                result = Slide(degrees);
+                if (result != MovementResult.Blocked)
+                    return result;
+                result = Slide(-degrees);
+                if (result != MovementResult.Blocked)
+                    return result;
             }
+
+            MovementResult Slide(int angle) => _playerActorMovementController.MoveTowardsOnCurrentLayer(
+                playerActorPosition + Quaternion.Euler(0f, angle, 0f) * inputDirection,
+                movementMode, maxDistanceDelta, maxRadiansDelta);
 
             return result;
         }

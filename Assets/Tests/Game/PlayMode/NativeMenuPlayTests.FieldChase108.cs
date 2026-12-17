@@ -9,7 +9,6 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Reflection;
     using Actor;
     using Actor.Controllers;
     using Command.Extensions;
@@ -55,18 +54,18 @@ namespace Pal3.Game.Tests
                 }
             }
 
-            yield return RunTowards(Point(8, 3) + alongRack, 60);
+            yield return RunTowards(Point(8, 4) + alongRack, 60);
             Assert.That(item.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.Zero);
-            yield return RunTowards(Point(2, 3) + alongRack, 70, untilContact: true);
+            yield return RunTowards(Point(2, 4) + alongRack, 70, untilContact: true);
             // PAL3 does not set Info.switch on contact. Only the live quiver
             // falls, so verify the animation before testing the escape route.
             yield return new WaitForSeconds(2.8f);
             var renderer = item.GetCvdModelRenderer();
             Assert.That(renderer.GetCurrentAnimationTime(), Is.EqualTo(renderer.GetDefaultAnimationDuration()).Within(.001f));
             Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
-            yield return RunTowards(Point(2, 3) + alongRack, 18);
+            yield return RunTowards(Point(2, 4) + alongRack, 18);
             Vector3 corner = player.Transform.Position;
-            Assert.That(map.GetTilePosition(corner, 0), Is.EqualTo(new Vector2Int(3, 3)));
+            Assert.That(map.GetTilePosition(corner, 0), Is.EqualTo(new Vector2Int(3, 4)));
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             yield return RunTowards(hall, 65);
             Assert.That(Vector3.Distance(player.Transform.Position, hall), Is.LessThan(.2f));
@@ -78,14 +77,43 @@ namespace Pal3.Game.Tests
             player = scene.GetActorGameEntity(0);
             Assert.That(item.ObjectInfo.SwitchState, Is.Zero);
             Assert.That(item.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.Zero);
-            Assert.That(scene.GetTilemap().GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(3, 3)));
+            Assert.That(scene.GetTilemap().GetTilePosition(player.Transform.Position, 0), Is.EqualTo(new Vector2Int(3, 4)));
             yield return new WaitForFixedUpdate();
             yield return RunTowards(hall, 65);
             Assert.That(Vector3.Distance(player.Transform.Position, hall), Is.LessThan(.2f));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator PenglaiUndergroundWallKeepsPlayerClearAndAllowsLegacyRetreat()
+        public IEnumerator AncientVineFlowerFacesAwayFromTheDestinationAfterEmerging()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m10", "1");
+            var source = scene.GetSceneObject(32);
+            var destination = scene.GetSceneObject(33);
+            var ctx = MechanismContact(scene, 32);
+            var player = ctx.PlayerActorGameEntity.Transform;
+            player.Forward = Vector3.left;
+            yield return source.InteractAsync(ctx);
+            var exit = player.Position - destination.GetGameEntity().Transform.Position;
+            exit.y = 0f;
+            Assert.That(Vector3.Dot(exit.normalized, player.Forward), Is.GreaterThan(.99f));
+            Assert.That(scene.GetTilemap().GetTilePosition(player.Position, 0), Is.EqualTo(new Vector2Int(268, 67)));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator StoryNpcSpeedsFollowTheBambooGroveAndHeavenGateScripts()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, id) in new[] { ("q01", "b", 12), ("q10", "q10", 13) })
+            {
+                var npc = SceneStorageLoad(city, room).GetAllActors()[id];
+                Assert.That(npc.GetMovementSpeed(MovementMode.Walk), Is.EqualTo(4f), city);
+                Assert.That(npc.GetMovementSpeed(MovementMode.Run), Is.EqualTo(10f), city);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PenglaiUndergroundWallKeepsPlayerClearAndAllowsManualRecovery()
         {
             yield return BootAndEnter();
             GameScene scene = SceneStorageLoad("m06", "3");
@@ -93,7 +121,7 @@ namespace Pal3.Game.Tests
             var actor = scene.GetActorGameEntity(0);
             var moves = actor.GetComponent<ActorMovementController>();
             Vector3 Point(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
-            foreach (var (row, inward, last) in new[] { (211, 1, 146), (230, -1, 160) })
+            foreach (var (row, inward, last) in new[] { (211, 1, 146), (230, -1, 159) })
             {
                 foreach (int x in new[] { 41, 100, last })
                 {
@@ -110,13 +138,18 @@ namespace Pal3.Game.Tests
                         Assert.That(moves.MoveTowards(Point(x, row + 5 * inward), MovementMode.Run, false, step, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
                     }
                     actor.Transform.Position = wall + .02f * inward * Vector3.forward;
-                    Assert.That(moves.MoveTowards(Point(x, row + 3 * inward), MovementMode.Walk, false, .05f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+                    Assert.That(moves.RecoverStuckPlayer(scene), Does.Contain("已移至"));
+                    Vector3 recovered = actor.Transform.Position;
+                    Assert.That(map.TryGetTile(moves.GetTilePosition(), 0, out var floor) && floor.IsWalkable(), Is.True);
+                    Assert.That(moves.RecoverStuckPlayer(scene), Does.Contain("无需"));
+                    Assert.That(actor.Transform.Position, Is.EqualTo(recovered));
                 }
-                var blocked = new HashSet<Vector2Int>();
-                Assert.That(map.PreparePointerApproach(0, new Vector2Int(100, row), blocked), Is.EqualTo(new Vector2Int(100, row + inward)));
-                Assert.That(blocked.Contains(new Vector2Int(last, row)), Is.True);
-                Assert.That(blocked.Contains(new Vector2Int(last + 1, row)), Is.False);
             }
+            // The east edge of the corridor is also inside the one-tile wall margin.
+            actor.Transform.Position = Point(160, 229);
+            Assert.That(moves.RecoverStuckPlayer(scene), Does.Contain("已移至"));
+            Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(159, 229)));
+
             foreach (int x in new[] { 38, 218 })
             {
                 actor.Transform.Position = Point(x, 229);
@@ -139,7 +172,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator PenglaiHallBackWallKeepsPlayerClearAndAllowsLegacyRetreat()
+        public IEnumerator PenglaiHallBackWallKeepsPlayerClearAndAllowsManualRecovery()
         {
             yield return BootAndEnter();
             var scene = SceneStorageLoad("q04", "n01");
@@ -155,16 +188,13 @@ namespace Pal3.Game.Tests
                 moves.MoveTowards(inside, MovementMode.Run, false, 1f, Mathf.PI);
                 Assert.That(moves.GetTilePosition().y, Is.GreaterThan(1));
                 player.Transform.Position = inside;
-                var blocked = new System.Collections.Generic.HashSet<Vector2Int>();
-                Assert.That(map.PreparePointerApproach(0, wall, blocked), Is.EqualTo(wall + Vector2Int.up));
-                Assert.That(blocked.Contains(wall), Is.True);
-                Assert.That(blocked.Contains(wall + Vector2Int.up), Is.False);
-                Assert.That(moves.MoveTowards(safe, MovementMode.Run, false, 1f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+                Assert.That(moves.RecoverStuckPlayer(scene), Does.Contain("已移至"));
+                Assert.That(moves.GetTilePosition(), Is.EqualTo(wall + Vector2Int.up));
             }
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator PenglaiUndergroundPointerApproachAvoidsWallAndEscapesLegacyPosition()
+        public IEnumerator PenglaiUndergroundPointerApproachAvoidsWallAfterRecovery()
         {
             yield return BootAndEnter();
             Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.ZiXuan);
@@ -181,7 +211,7 @@ namespace Pal3.Game.Tests
             }
 
             // From the side passage, the original straight line clips the margin.
-            player.Transform.Position = map.GetWorldPosition(new Vector2Int(147, 211), 0);
+            player.Transform.Position = map.GetWorldPosition(new Vector2Int(147, 212), 0);
             yield return null;
             yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
             Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
@@ -193,6 +223,7 @@ namespace Pal3.Game.Tests
             var ziXuan = scene.GetActorGameEntity((int)PlayerActorId.ZiXuan);
             ziXuan.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 211), 0) + .15f * Vector3.forward;
             yield return null;
+            Assert.That(ziXuan.GetComponent<ActorMovementController>().RecoverStuckPlayer(scene), Does.Contain("已移至"));
             Assert.That(target.IsActivated, Is.True);
             yield return (IEnumerator)Call(game, "ApproachObjectFromPointerAsync", target, null);
             Assert.That(target.IsActivated, Is.False, "Zi Xuan should reach and clear the seal.");
@@ -204,8 +235,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             GameScene scene = SceneStorageLoad("m18", "2");
             var map = scene.GetTilemap();
-            Vector3 start = map.GetWorldPosition(new Vector2Int(149, 45), 0);
-            Vector3 end = map.GetWorldPosition(new Vector2Int(165, 45), 0);
+            Vector3 start = map.GetWorldPosition(new Vector2Int(149, 44), 0);
+            Vector3 end = map.GetWorldPosition(new Vector2Int(165, 44), 0);
             Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.True);
             // One slow frame would land at (144,38), skipping trigger columns 141..143.
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 140, 38));
@@ -220,18 +251,18 @@ namespace Pal3.Game.Tests
             Assert.That(scene.GetSceneObject(26).ObjectInfo.Times, Is.Zero);
             Assert.That(map.TryResolvePlayerStep(0, start, end, out _), Is.False);
 
-            Vector3 fringe = map.GetWorldPosition(new Vector2Int(151, 45), 0);
-            Vector3 inside = map.GetWorldPosition(new Vector2Int(152, 45), 0);
+            Vector3 fringe = map.GetWorldPosition(new Vector2Int(151, 44), 0);
+            Vector3 inside = map.GetWorldPosition(new Vector2Int(152, 44), 0);
             Assert.That(map.TryResolvePlayerStep(0, fringe, inside, out _), Is.False);
             Assert.That(map.TryResolvePlayerStep(0, inside, fringe, out _), Is.True);
             Assert.That(map.TryResolvePlayerStep(0, fringe, end, out _), Is.False);
-            Vector3 wall = map.GetWorldPosition(new Vector2Int(155, 31), 0);
-            Vector3 retreat = map.GetWorldPosition(new Vector2Int(156, 31), 0);
-            Assert.That(map.TryResolvePlayerStep(0, wall, retreat, out _), Is.True,
-                "The shortest exit along the wall must not be routed through the solid rock.");
+            // The former escape along row 31 is itself in the native wall margin.
+            Assert.That(map.TryGetTile(new Vector2Int(156, 31), 0, out var wall) && wall.IsWalkable(), Is.False);
+            Assert.That(map.TryResolvePlayerStep(0, inside, end, out _), Is.False,
+                "An actor inside the footprint must not be routed through the solid rock.");
 
             Get<GameSystems.Team.TeamManager>().AddActor(PlayerActorId.LongKui);
-            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 149, 45));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 149, 44));
             yield return null;
             var players = Get<PlayerActorManager>();
             for (int change = 0; change < 8; change++)
@@ -244,7 +275,7 @@ namespace Pal3.Game.Tests
                 for (int step = 0; step < 18; step++)
                     moves.MoveTowards(end, MovementMode.Run, false, .12f, Mathf.PI);
                 yield return new WaitForFixedUpdate();
-                Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(150, 45)));
+                Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(151, 44)));
                 Assert.That(moves.MoveTowards(end, MovementMode.Run, false, 12f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
             }
 
@@ -261,8 +292,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             GameScene scene = SceneStorageLoad("m16", "1");
             var map = scene.GetTilemap();
-            Vector3 start = map.GetWorldPosition(new Vector2Int(104, 105), 0);
-            Vector3 end = map.GetWorldPosition(new Vector2Int(115, 105), 0);
+            Vector3 start = map.GetWorldPosition(new Vector2Int(104, 106), 0);
+            Vector3 end = map.GetWorldPosition(new Vector2Int(115, 106), 0);
             var actor = scene.GetActorGameEntity(0);
             var moves = actor.GetComponent<ActorMovementController>();
             actor.Transform.Position = map.GetWorldPosition(new Vector2Int(106, 78), 0);
@@ -396,7 +427,6 @@ namespace Pal3.Game.Tests
         public IEnumerator MonsterRoutesRespectActiveTimberAndPoisonFog()
         {
             yield return BootAndEnter();
-            var sight = typeof(PlayerGamePlayManager).GetMethod("HasFieldMonsterSight", BindingFlags.NonPublic | BindingFlags.Static);
             foreach (var (city, room, id) in new[] { ("m02", "1", 8), ("m03", "1", 7), ("m16", "2", 24) })
             {
                 GameScene scene = SceneStorageLoad(city, room);
@@ -404,12 +434,11 @@ namespace Pal3.Game.Tests
                 BoxCollider box = scene.GetSceneObject(id).GetGameEntity().GetComponent<BoxCollider>();
                 var tile = map.GetTilePosition(box.transform.TransformPoint(box.center), 0);
                 Vector3 center = map.GetWorldPosition(tile, 0);
-                object[] args = { map, 0, center, center };
                 Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.False, $"{city} {id} blocked");
-                Assert.That((bool)sight.Invoke(null, args), Is.False);
+                Assert.That(map.HasClearSight(0, tile, tile, monster: true), Is.False);
                 scene.DeactivateSceneObject(id);
                 Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.True, $"{city} {id} cleared");
-                Assert.That((bool)sight.Invoke(null, args), Is.True);
+                Assert.That(map.HasClearSight(0, tile, tile, monster: true), Is.True);
                 scene.ActivateSceneObject(id);
                 Assert.That(map.HasDirectMonsterRoute(0, center, center), Is.False);
             }
@@ -424,21 +453,21 @@ namespace Pal3.Game.Tests
             var npc = scene.GetActorGameEntity(20);
             var movement = npc.GetComponent<ActorMovementController>();
             Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
-            Vector3 start = map.GetWorldPosition(new Vector2Int(351, 41), 0);
-            Vector3 end = map.GetWorldPosition(new Vector2Int(354, 51), 0);
-            Assert.That(map.IsMonsterTileWalkable(new Vector2Int(351, 41), 0), Is.True);
-            Assert.That(map.IsMonsterTileWalkable(new Vector2Int(354, 51), 0), Is.True);
-            var sight = typeof(PlayerGamePlayManager).GetMethod("HasFieldMonsterSight", BindingFlags.NonPublic | BindingFlags.Static);
-            object[] args = { map, 0, start, end };
+            var first = new Vector2Int(351, 41);
+            var last = new Vector2Int(354, 51);
+            Vector3 start = map.GetWorldPosition(first, 0);
+            Vector3 end = map.GetWorldPosition(last, 0);
+            Assert.That(map.IsMonsterTileWalkable(first, 0), Is.True);
+            Assert.That(map.IsMonsterTileWalkable(last, 0), Is.True);
             npc.Transform.Position = start;
             Assert.That(map.HasDirectMonsterRoute(0, start, end), Is.False);
-            Assert.That(sight.Invoke(null, args), Is.False);
+            Assert.That(map.HasClearSight(0, first, last, monster: true), Is.False);
             Assert.That(movement.MoveTowardsOnCurrentLayer(end, MovementMode.Walk, 10f, 10f), Is.EqualTo(MovementResult.Blocked));
             Assert.That(npc.Transform.Position, Is.EqualTo(start));
 
             scene.DeactivateSceneObject(7);
             Assert.That(map.HasDirectMonsterRoute(0, start, end), Is.True);
-            Assert.That(sight.Invoke(null, args), Is.True);
+            Assert.That(map.HasClearSight(0, first, last, monster: true), Is.True);
             Assert.That(movement.MoveTowardsOnCurrentLayer(end, MovementMode.Walk, 10f, 10f), Is.EqualTo(MovementResult.Completed));
             Assert.That(Vector3.Distance(npc.Transform.Position, end), Is.LessThan(.01f));
         }
@@ -505,7 +534,7 @@ namespace Pal3.Game.Tests
                 Vector3 center = (home + target) * 0.5f;
                 player.Transform.Position = target;
                 // A 250 ms frame exercises the native 18-unit step cap as the monster accelerates.
-                foreach (int rate in new[] { 4, 30, 60 })
+                foreach (int rate in new[] { 4, 30, 60, 120 })
                 {
                     Call(gameplay, "ResetFieldItemPresentation");
                     entity.Transform.Position = home;

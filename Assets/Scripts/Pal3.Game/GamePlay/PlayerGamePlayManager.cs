@@ -289,8 +289,8 @@ namespace Pal3.Game.GamePlay
             // MultiTap fires on release. The second press already chose a target.
             // A UI press can leave a previous door route running. Only upgrade
             // the ground move or door selected by this press.
-            if (_validTapPoints.Count > 0 && _playerActorMovementController.IsMovementInProgress())
-                _playerActorMovementController.MoveToTapPoint(_validTapPoints, true);
+            if (_validTapPoints.Count > 0)
+                _playerActorMovementController.RunToTappedPoint();
             else if (_tappedDoorOwner != null)
                 _pointerMovement?.RunToPointerDoor(_tappedDoorOwner);
         }
@@ -463,9 +463,8 @@ namespace Pal3.Game.GamePlay
             {
                 CancelPointerApproach();
                 CancelSavingPointApproach();
-            }
-            if (command.NewState != GameState.Gameplay)
                 StandDownFieldMonsters(overworldHidden: command.NewState == GameState.Combat);
+            }
         }
 
         public void Execute(PlayerEnableInputCommand command)
@@ -498,14 +497,14 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(ActorSetWorldPositionCommand command)
         {
-            // Flower portals use world coordinates and the movement controller resolves the tile locally.
-            if (_playerActor != null && _playerActor.Id == command.ActorId)
+            // Ignore rejected teleports regardless of command handler order.
+            if (_playerActor?.Id == command.ActorId && _playerActorMovementController?.ResolveWorldPosition(command) != null)
                 _progress.ClearFieldPoisonPosition(command.ActorId);
         }
 
         public void Execute(ActorSetTilePositionCommand command)
         {
-            if (_playerActor != null && _playerActor.Id == command.ActorId)
+            if (_playerActor?.Id == command.ActorId && _playerActorMovementController?.ResolveTilePosition(command) != null)
             {
                 _progress.ClearFieldPoisonPosition(command.ActorId);
                 _isTilePositionPendingNotify = true;

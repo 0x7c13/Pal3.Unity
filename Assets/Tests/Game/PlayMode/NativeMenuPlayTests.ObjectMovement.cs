@@ -406,7 +406,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ObjectMovementVisibilityUsesTheSameEligibilityForWorldAndArchive()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = ObjectMovementLoad("m06", "1");
             // 27 and 29 use the same model but different p[1]. Saving point
             // 32 is hidden by the room script and starts visible in the SCN.
@@ -710,7 +710,7 @@ namespace Pal3.Game.Tests
 #if PAL3A
             using var waterProcess = new NativeWaterProcessScope();
 #endif
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
 #if PAL3
             var scene = ObjectMovementLoad("m08", "3");
             const int id = 14;
@@ -815,7 +815,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ObjectMovementM08NativeEntryReplaysItsRealShortMovesOnceWithoutAFalseArchiveRecord()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = ObjectMovementLoad("m08", "3");
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m08", "3", 13, 1));
             var updatedInfo = scene.GetSceneObject(13).ObjectInfo;
@@ -852,7 +852,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ObjectMovementDependentPlatformReloadCapturesTheFreshCurrentMapBeforeEachRecord()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             // Controlled existing archive dependency, followed by real fresh
             // binding and actual save/load. This is not a natural puzzle run.
             Pal3.Instance.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m11", "9", 6, 1));
@@ -986,7 +986,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ObjectMovementCarriedObjectFreshBindingAndStateOnlyRestorePreserveNativeRecordOrder()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = ObjectMovementLoad("m11", "4");
             var platform = (LiftingPlatformObject)scene.GetSceneObject(8);
             var carried = scene.GetSceneObject(14);

@@ -6,6 +6,7 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Linq;
     using Actor.Controllers;
     using Command.Extensions;
     using Core.Command.SceCommands;
@@ -487,7 +488,20 @@ namespace Pal3.Game.Tests
             return RunFieldCursorDoor(doubleClick: true, menuPress: true);
         }
 
-        private IEnumerator RunFieldCursorDoor(bool doubleClick, bool menuPress = false)
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorUsesAnotherEntranceTileWhenAnActorBlocksTheFirst()
+        {
+            return RunFieldCursorDoor(doubleClick: false, occupyFirst: true);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorLeavesAnOccupiedStartWithoutWalkingBackIntoAnActor()
+        {
+            return RunFieldCursorDoor(doubleClick: false, besideActor: true);
+        }
+
+        private IEnumerator RunFieldCursorDoor(bool doubleClick, bool menuPress = false, bool occupyFirst = false,
+            bool besideActor = false)
         {
             yield return BootAndEnter();
 #if PAL3
@@ -506,6 +520,42 @@ namespace Pal3.Game.Tests
             Physics.SyncTransforms();
             // The native door trigger ignores the first second after scene entry.
             yield return new WaitForSecondsRealtime(1.1f);
+            if (occupyFirst || besideActor)
+            {
+#if PAL3
+                var first = new Vector2Int(236, 49);
+#elif PAL3A
+                var first = new Vector2Int(76, 256);
+#endif
+                int layer = door.ObjectInfo.LayerIndex;
+                var blocker = scene.GetAllActorGameEntities().Values.First(entity =>
+                    entity.GetComponent<ActorController>().IsActive &&
+                    entity.GetComponent<ActorController>().GetActor().Info.Type != Core.Contract.Enums.ActorType.MainActor &&
+                    !entity.GetComponent<ActorActionController>().AllowsActorOverlap);
+                var npc = blocker.GetComponent<ActorMovementController>();
+                npc.CancelMovement();
+                npc.SetNavLayer(layer);
+                var player = scene.GetActorGameEntity(0);
+                var capsule = player.GetComponent<ActorActionController>().GetCollider();
+                if (besideActor)
+                {
+                    // The player is clear on the near edge but would collide if
+                    // the route sent them back to the center before walking out.
+                    var other = blocker.GetComponent<ActorActionController>().GetCollider();
+                    Vector3 center = scene.GetTilemap().GetWorldPosition(start, layer);
+                    player.Transform.Position = center - Vector3.forward * .25f;
+                    Vector3 offset = other.transform.TransformVector(other.center);
+                    offset.y = 0;
+                    blocker.Transform.Position = center + Vector3.forward * (other.radius + capsule.radius - .18f) - offset;
+                }
+                else
+                {
+                    blocker.Transform.Position = scene.GetTilemap().GetWorldPosition(first + Vector2Int.up, layer);
+                }
+                Physics.SyncTransforms();
+                Assert.That(scene.GetAllActiveActorBlockingTilePositions(layer, new[] { 0 }, capsule),
+                    Does.Contain(besideActor ? start : first));
+            }
             Vector2 point = FrameCursorObject(scene, 2);
             Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
             Assert.That(movement.GetTilePosition(), Is.EqualTo(start));
@@ -648,6 +698,50 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 230, 58));
             yield return Wait(() => !trigger.WasTriggered, "leaving the trigger rearms the door");
             Assert.That(SampleDoor(), Is.EqualTo(FieldCursor.Check), "door after leaving");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDoorFindsAnEntranceWhenTheFirstIsIsolated()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q11", "q11");
+            var map = scene.GetTilemap();
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            int layer = scene.GetSceneObject(8).ObjectInfo.LayerIndex;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 79, 298));
+            yield return new WaitForSecondsRealtime(1.1f);
+
+            // Block the narrow diagonal into the preferred cell, leaving the
+            // cell itself clear and the east side of the doorway reachable.
+            var blocker = scene.GetActorGameEntity(14);
+            var npc = blocker.GetComponent<ActorMovementController>();
+            npc.CancelMovement();
+            npc.SetNavLayer(layer);
+            blocker.Transform.Position = map.GetWorldPosition(new Vector2Int(72, 300), layer);
+            Physics.SyncTransforms();
+            var capsule = scene.GetActorGameEntity(0).GetComponent<ActorActionController>().GetCollider();
+            var obstacles = scene.GetAllActiveActorBlockingTilePositions(layer, new[] { 0 }, capsule);
+            var snapshot = map.CapturePointerMap(layer, obstacles);
+            var first = new Vector2Int(72, 303);
+            var start = movement.GetTilePosition();
+            Assert.That(obstacles.Contains(first), Is.False);
+            Assert.That(snapshot.FindPointerRoute(start, first, layer, obstacles, default), Is.Empty);
+            Assert.That(snapshot.FindPointerRoute(start, new Vector2Int(74, 301), layer, obstacles, default), Is.Not.Empty);
+
+            var point = FrameCursorObject(scene, 8);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(point);
+            yield return Wait(() => !ReferenceEquals(scene, Get<SceneManager>().GetCurrentScene()) ||
+                !gameplay.IsApproachingNpcByPointer && !movement.IsMovementInProgress(), "finish the door route");
+            if (ReferenceEquals(scene, Get<SceneManager>().GetCurrentScene()))
+                Assert.That(movement.GetTilePosition(), Is.Not.EqualTo(start));
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene() is { } next && !ReferenceEquals(scene, next),
+                "enter through the reachable side of the doorway");
+            Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("q11", "n06c"), Is.True);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+            AssertQaAudioMuted();
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]

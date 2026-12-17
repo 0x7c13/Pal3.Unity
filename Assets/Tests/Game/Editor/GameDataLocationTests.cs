@@ -689,12 +689,14 @@ namespace Pal3.Game.Tests
             using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
             settings.InitOrLoadSettings();
             Assert.That(settings.GameSpeed, Is.EqualTo(1f));
-            Assert.That(settings.TrySaveGlobalSettings(true, speed, out _), Is.True);
+            Assert.That(settings.TrySaveGlobalSettings(true, speed, true, out _), Is.True);
             using var reloaded = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
             reloaded.InitOrLoadSettings();
             Assert.That(reloaded.GameSpeed, Is.EqualTo(speed));
+            Assert.That(reloaded.AllowMazeSaving, Is.True);
             reloaded.ResetSettings();
             Assert.That(reloaded.GameSpeed, Is.EqualTo(1f));
+            Assert.That(reloaded.AllowMazeSaving, Is.False);
         }
 
         [Test]
@@ -708,7 +710,9 @@ namespace Pal3.Game.Tests
             Assert.That(settings.TrySaveGlobalSettings(false, 3f, out _), Is.False);
             Assert.That(settings.TrySaveGlobalSettings(true, 1.2f, out _), Is.True);
             store.FailCommit = () => new IOException("Commit failed");
-            Assert.That(settings.TrySaveGlobalSettings(false, 2f, out _), Is.False);
+            Assert.That(settings.TrySaveGlobalSettings(false, 2f, true, out _), Is.False);
+            Assert.That(settings.AllowMazeSaving, Is.False);
+            Assert.That(store.TryGet(nameof(GameSettings.AllowMazeSaving), out bool _), Is.False);
             Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
             Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
             Assert.That(store.TryGet(nameof(GameSettings.GameSpeed), out float saved), Is.True);

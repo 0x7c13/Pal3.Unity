@@ -596,8 +596,21 @@ namespace Pal3.Game.Scene.SceneObjects
                     return CanMovePlatformBox(direction, distance, bounds, HasClearance);
 
                 Vector3 targetPosition = origin + direction * distance;
-                return _tilemap.TryGetTile(targetPosition, ObjectInfo.LayerIndex, out NavTile tile) &&
-                    tile.IsWalkable();
+                if (!_tilemap.TryGetTile(targetPosition, ObjectInfo.LayerIndex, out NavTile tile) || !tile.HasGround())
+                    return false;
+                if (!IsRoomBox(ObjectInfo))
+                    return true;
+
+                // SceneObj::CanGoTo tests the translated box at all four
+                // corners. Our push moves one whole box at a time. Let the
+                // rim touch the wall margin, but keep its centre clear.
+                var rotation = pushableEntity.Transform.Rotation;
+                bool Supported(float x, float z) =>
+                    _tilemap.TryGetTile(targetPosition + rotation * new Vector3(x, 0, z), ObjectInfo.LayerIndex, out var corner) &&
+                    corner.HasGround();
+
+                return tile.IsWalkable() && Supported(bounds.min.x, bounds.min.z) && Supported(bounds.max.x, bounds.min.z) &&
+                    Supported(bounds.min.x, bounds.max.z) && Supported(bounds.max.x, bounds.max.z);
             }
         }
 
@@ -611,7 +624,7 @@ namespace Pal3.Game.Scene.SceneObjects
             // M24/3 has walkable upper ledges beside the box lanes. Keep the
             // centre, the player's alignment and the retreat on the lower floor.
             bool Supported(Vector3 point) =>
-                _tilemap.TryGetTile(point, ObjectInfo.LayerIndex, out var floor) && floor.IsWalkable() &&
+                _tilemap.TryGetTile(point, ObjectInfo.LayerIndex, out var floor) && floor.HasGround() &&
                 MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - current.y) <= 1f;
 
             bool CanStep(Vector3 from, Vector3 step) =>

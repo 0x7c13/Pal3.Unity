@@ -39,6 +39,16 @@ namespace Pal3.Game.Actor
             base(resourceProvider, npcInfo.Id, npcInfo.Name)
         {
             Info = npcInfo;
+            if (npcInfo.Type == ActorType.CombatNpc && npcInfo.MonsterIds != null)
+            {
+                FieldMonsterId = (int)System.Array.Find(npcInfo.MonsterIds, id => id != 0);
+                if (FieldMonsterId != 0 && resourceProvider.GetCombatActorInfos().TryGetValue(FieldMonsterId, out var monster))
+                {
+                    float freeSpeed = MonsterFreeSpeed(monster.MoveSpeedLevel);
+                    CanReturnFromPursuit = freeSpeed > 0f;
+                    PatrolSpeed = monster.MoveRangeLevel == 0 ? 0f : freeSpeed.ToUnityDistance();
+                }
+            }
             _progress = progress;
         }
 
@@ -87,6 +97,37 @@ namespace Pal3.Game.Actor
             return _overwrittenScriptId != null;
         }
 
+        // DataScript/scene.txt uses GameBox units per second. Only Wander
+        // halves these speeds. A scripted walk and an authored path do not.
+        internal static float MonsterFreeSpeed(byte level) => level switch
+        {
+            0 => 0f,
+            1 => 30f,
+            2 => 50f,
+            _ => 100f
+        };
+
+        internal int FieldMonsterId
+        {
+            get;
+        }
+
+        // Range zero disables roaming, but does not disable walking home.
+        internal bool CanReturnFromPursuit
+        {
+            get;
+        }
+
+        internal bool HasFixedPatrol => Info.InitBehaviour == ActorBehaviourType.PathFollow && Info.Path.NumberOfWaypoints > 0;
+
+        internal bool CanWander => FieldMonsterId != 0 && PatrolSpeed > 0f && !HasFixedPatrol &&
+            Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Wander or ActorBehaviourType.PathFollow;
+
+        internal float? PatrolSpeed
+        {
+            get;
+        }
+
         public float GetMovementSpeed(MovementMode movementMode)
         {
             if (_overwrittenMoveSpeed != null)
@@ -108,7 +149,7 @@ namespace Pal3.Game.Actor
 
             if (Info.GameBoxMoveSpeed > 0)
             {
-                return Info.GameBoxMoveSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit / 2f;
+                return Info.GameBoxMoveSpeed / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             }
 
             return ActorConstants.NpcActorWalkSpeed;

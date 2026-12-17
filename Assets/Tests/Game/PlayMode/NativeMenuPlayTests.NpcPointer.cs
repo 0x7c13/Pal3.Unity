@@ -38,6 +38,109 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CounterInteractionKeepsTheAuthoredPositionOnTheWallMargin()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q02", "n04");
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n02");
+#endif
+            var actor = scene.GetActor(11);
+            var info = actor.Info;
+            var authored = new GameBoxVector3(info.GameBoxXPosition, info.GameBoxYPosition,
+                info.GameBoxZPosition).ToUnityPosition();
+            var map = scene.GetTilemap();
+            Assert.That(map.TryGetTile(authored, info.LayerIndex, out var tile), Is.True);
+            Assert.That(tile.DistanceToNearestObstacle, Is.EqualTo(1));
+            Assert.That(tile.IsWalkable(), Is.False);
+            authored.y = tile.GameBoxYPosition.ToUnityYPosition();
+            var keeper = scene.GetActorGameEntity(actor.Id);
+            Assert.That(keeper.GetComponent<ActorMovementController>().SpawnPosition, Is.EqualTo(authored));
+            Assert.That(keeper.Transform.Position, Is.EqualTo(authored));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CounterInteractionOpensAnInnFromTwoTilesBack()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q01", "xn01a");
+            var aisle = new Vector2Int(30, 20);
+            const int id = 13;
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n03");
+            var aisle = new Vector2Int(31, 17);
+            const int id = 11;
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var keeper = scene.GetActorGameEntity(id);
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(aisle, 0);
+            Vector3 toward = keeper.Transform.Position - player.Transform.Position;
+            toward.y = 0f;
+            Assert.That(toward.magnitude, Is.GreaterThan(6f));
+            player.Transform.Forward = toward.normalized;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<ScriptManager>().CreateInteractionScriptWaiter(scene.GetActor(id).GetScriptId()), Is.Not.Null);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CounterInteractionReachesTheKeeperFromTheCustomerAisle()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q02", "n04");
+            // Stay beyond the ordinary six-unit range of the authored keeper.
+            var aisle = new Vector2Int(14, 17);
+#elif PAL3A
+            var scene = SceneStorageLoad("q02", "qn11");
+            var aisle = new Vector2Int(15, 10);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var keeper = scene.GetActorGameEntity(11);
+            var scripts = Get<ScriptManager>();
+            uint script = scene.GetActor(11).GetScriptId();
+            var start = scene.GetTilemap().GetWorldPosition(aisle, 0);
+            player.Transform.Position = start;
+            Vector3 toward = keeper.Transform.Position - start;
+            toward.y = 0f;
+            Assert.That(toward.magnitude, Is.GreaterThan(6f));
+            player.Transform.Forward = -toward.normalized;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(scripts.CreateInteractionScriptWaiter(script), Is.Null, "Do not extend reach behind the player.");
+            player.Transform.Forward = toward.normalized;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(scripts.CreateInteractionScriptWaiter(script), Is.Not.Null);
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CounterPointerApproachesFromTheCustomerAisle()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q02", "n04");
+            var from = new Vector2Int(10, 17);
+#elif PAL3A
+            var scene = SceneStorageLoad("q02", "qn11");
+            var from = new Vector2Int(15, 16);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var keeper = scene.GetActorGameEntity(11);
+            var map = scene.GetTilemap();
+            Assert.That(map.TryGetTile(from, 0, out var floor) && floor.IsWalkable(), Is.True);
+            player.Transform.Position = map.GetWorldPosition(from, 0);
+            var gameplay = Get<PlayerGamePlayManager>();
+            var scripts = Get<ScriptManager>();
+            uint script = scene.GetActor(11).GetScriptId();
+            Call(gameplay, "StartInteraction", Call(gameplay, "ApproachActorFromPointerAsync", (11, keeper)));
+            yield return Wait(() => !gameplay.IsApproachingNpcByPointer, "approach shop counter");
+            Assert.That(scripts.CreateInteractionScriptWaiter(script), Is.Not.Null);
+            Assert.That(map.GetTilePosition(player.Transform.Position, 0), Is.Not.EqualTo(from));
+            Assert.That(map.TryGetTile(player.Transform.Position, 0, out var end) && end.IsWalkable(), Is.True);
+        }
+
         private sealed class NpcPointerEvents : IDisposable,
             ICommandExecutor<PlayerInteractionRequest>,
             ICommandExecutor<DialogueRenderTextCommand>,

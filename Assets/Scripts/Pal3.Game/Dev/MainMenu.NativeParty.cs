@@ -152,12 +152,12 @@ namespace Pal3.Game.Dev
 
             DrawNativePicture(view, @"ui\GameMainUI\State\Shade.tga", new Rect(colX, 0f, 148f, shadeHeight));
 
+#if PAL3
             if (isFocused)
             {
                 DrawNativeOutline(view, new Rect(colX + 2f, 2f, 144f, 526f), NativeGoldBorder, 2f);
             }
 
-#if PAL3
             Rect portraitRect = portraitIndex switch
             {
                 2 => new Rect(colX + 10f, 28f, 128f, 256f),
@@ -165,7 +165,8 @@ namespace Pal3.Game.Dev
                 _ => new Rect(colX + 10f, 26f, 128f, 258f),
             };
 #elif PAL3A
-            Rect portraitRect = new Rect(colX + 10f, 16f, 128f, 268f);
+            // The portrait and Shade share the same plaque. Align both at native scale.
+            Rect portraitRect = new Rect(colX + 10f, 0f, 128f, 329f);
 #endif
 
             DrawNativePicture(view, $@"ui\GameMainUI\State\Portrait{portraitIndex}.tga", portraitRect,
@@ -183,13 +184,8 @@ namespace Pal3.Game.Dev
                 NativeInk);
             levelLabel.alignment = TextAlignmentOptions.MidlineRight;
 #elif PAL3A
-            // The fitted portrait carries the narrow level plaque; Shade.tga carries the wider name plaque.
-            DrawNativeCenteredPicture(view, NativeRoleNameArt[portraitIndex],
-                new Rect(colX + 121.5f, 28f, 15f, 83f));
-            // The openings occupy rows 28..110; the portrait's plaque scales with its fitted artwork.
-            float portraitScale = portraitRect.height / 329f;
             TextMeshProUGUI levelLabel = view.Text("Level " + actorId, FormatNativeVerticalLevel(level),
-                new Rect(colX + 100.75f, portraitRect.y + 28f * portraitScale, 12f, 83f * portraitScale), 11, NativeInk);
+                new Rect(colX + 121.5f, 28f, 15f, 83f), 14, NativeInk);
             levelLabel.alignment = TextAlignmentOptions.Midline;
 #endif
             levelLabel.textWrappingMode = TextWrappingModes.NoWrap;

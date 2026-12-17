@@ -282,39 +282,7 @@ namespace Pal3.Game.GameSystems.Special
         {
             int layer = guard.GetCurrentLayerIndex();
             Vector2Int first = guard.GetTilePosition(), last = map.GetTilePosition(destination, layer);
-            return HasClearSight(first, last, point => map.TryGetTile(point, layer, out var tile) && tile.IsWalkable());
-        }
-
-        internal static bool HasClearSight(Vector2Int first, Vector2Int last, Func<Vector2Int, bool> walkable)
-        {
-            if (!walkable(first) || !walkable(last))
-                return false;
-            int dx = Math.Abs(last.x - first.x), dy = Math.Abs(last.y - first.y);
-            int sx = last.x >= first.x ? 1 : -1, sy = last.y >= first.y ? 1 : -1;
-            bool interchange = dy > dx;
-            if (interchange)
-                (dx, dy) = (dy, dx);
-            int error = 2 * dy - dx;
-            Vector2Int point = first;
-            for (int step = 0; step < dx; step++)
-            {
-                if (!walkable(point))
-                    return false;
-                if (error >= 0)
-                {
-                    if (interchange)
-                        point.x += sx;
-                    else
-                        point.y += sy;
-                    error -= 2 * dx;
-                }
-                if (interchange)
-                    point.y += sy;
-                else
-                    point.x += sx;
-                error += 2 * dy;
-            }
-            return true;
+            return map.HasClearSight(layer, first, last, monster: false);
         }
 
         private void UpdateWolf(GameScene scene, IGameEntity player, float deltaTime)

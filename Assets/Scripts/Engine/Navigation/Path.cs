@@ -38,7 +38,7 @@ namespace Engine.Navigation
 
         private int _currentWayPointIndex;
 
-        public void SetPath(Vector3[] wayPoints,
+        public void SetPath(IEnumerable<Vector3> wayPoints,
             MovementMode movementMode,
             EndOfPathActionType endOfPathAction,
             bool ignoreObstacle)
@@ -51,6 +51,61 @@ namespace Engine.Navigation
             MovementMode = movementMode;
             EndOfPathAction = endOfPathAction;
             IgnoreObstacle = ignoreObstacle;
+        }
+
+        // Saves contain a pose, not a waypoint index. Only resume a segment
+        // when both the position and heading agree with the authored route.
+        public void ResumePatrol(Vector3 position, Vector3 forward, float tolerance)
+        {
+            if (EndOfPathAction != EndOfPathActionType.WaitAndReverse)
+                return;
+
+            int target = -1;
+            bool reverse = false;
+            float nearest = tolerance * tolerance;
+            for (int i = 1; i < _wayPoints.Count; i++)
+            {
+                Vector3 segment = _wayPoints[i] - _wayPoints[i - 1];
+                segment.y = 0f;
+                float length = segment.magnitude;
+                if (length <= tolerance)
+                    continue;
+
+                Vector3 direction = segment / length;
+                float alignment = Vector3.Dot(forward, direction);
+                if (System.MathF.Abs(alignment) < 0.99f)
+                    continue;
+
+                Vector3 offset = position - _wayPoints[i - 1];
+                offset.y = 0f;
+                float along = UnityEngine.Mathf.Clamp(Vector3.Dot(offset, direction), 0f, length);
+                float distance = (offset - direction * along).sqrMagnitude;
+                if (distance >= nearest)
+                    continue;
+
+                nearest = distance;
+                reverse = alignment < 0f;
+                target = reverse ? i - 1 : i;
+            }
+
+            if (target < 0)
+                return;
+
+            // Keep the full route so the next turnaround can retrace it.
+            if (reverse)
+            {
+                _wayPoints.Reverse();
+                target = _wayPoints.Count - 1 - target;
+            }
+            _currentWayPointIndex = target;
+        }
+
+        public bool TryStartRunning()
+        {
+            if (MovementMode != MovementMode.Walk || IsEndOfPath())
+                return false;
+            MovementMode = MovementMode.Run;
+            return true;
         }
 
         public void Clear()

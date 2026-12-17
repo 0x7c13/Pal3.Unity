@@ -261,13 +261,28 @@ namespace Pal3.Game.GamePlay
             Vector2Int from = map.GetTilePosition(start, layer);
 #if PAL3A
             bool branches = IsShaoyangBranch(scene);
+            bool atRim = branches && map.TryGetTile(from, layer, out var origin) && origin.DistanceToNearestObstacle == 2;
+
+            bool HasRisingLip(Vector2Int destination)
+            {
+                var edge = from + new Vector2Int(Math.Sign(destination.x - from.x), Math.Sign(destination.y - from.y));
+                if (!map.TryGetTile(edge, layer, out var tile) || !tile.HasGround() || tile.DistanceToNearestObstacle != 1)
+                    return false;
+                float rise = tile.GameBoxYPosition.ToUnityYPosition() - start.y;
+                return rise > .001f && rise <= 12f.ToUnityDistance();
+            }
 #endif
             bool CanLand(int index, Vector2Int tile, float height, bool sameArea)
             {
                 float drop = start.y - height;
                 bool withinHeight = MathF.Abs(drop) <= MAX_JUMP_Y_DIFFERENTIAL;
 #if PAL3A
-                withinHeight |= branches && sameArea && drop > 0f && drop <= MAX_BRANCH_DROP;
+                // A narrow branch loses its last few takeoff cells to the
+                // wall margin. Keep the return jump within the same trigger
+                // and allow at most half a tile of additional rise.
+                if (!withinHeight && branches && sameArea)
+                    withinHeight = drop > 0f ? drop <= MAX_BRANCH_DROP :
+                        atRim && -drop <= MAX_JUMP_Y_DIFFERENTIAL + 6f.ToUnityDistance() && HasRisingLip(tile);
 #endif
                 if (!withinHeight)
                     return false;

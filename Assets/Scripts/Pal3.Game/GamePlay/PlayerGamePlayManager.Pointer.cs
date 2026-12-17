@@ -6,6 +6,7 @@
 namespace Pal3.Game.GamePlay
 {
     using System.Collections;
+    using System.Collections.Generic;
     using Actor.Controllers;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
@@ -37,7 +38,7 @@ namespace Pal3.Game.GamePlay
                 !mechanism.TryFindNativeApproach(_sceneManager.GetCurrentScene(), _playerActorGameEntity, out _))
                 return FieldCursor.Normal;
 #endif
-            if (target.Object is DoorObject door && !TryFindDoorTile(door, out _))
+            if (target.Object is DoorObject door && !FindDoorEntrances(door))
                 return FieldCursor.Normal;
             return target.Object != null ? FieldCursor.Check : FieldCursor.Normal;
         }
@@ -59,19 +60,20 @@ namespace Pal3.Game.GamePlay
 
             if (target.Object is DoorObject door)
             {
-                if (!TryFindDoorTile(door, out var tile))
+                var entrances = new List<Vector2Int>();
+                if (!FindDoorEntrances(door, entrances))
                     return false;
                 var current = _playerActorMovementController.GetTilePosition();
                 if (door.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(current.x, current.y))
-                    tile = current;
-                StartInteraction(ApproachObjectFromPointerAsync(door, tile));
+                    entrances[0] = current;
+                StartInteraction(ApproachObjectFromPointerAsync(door, entrances));
                 _tappedDoorOwner = _pointerOwner;
             }
 #if PAL3
             else if (target.Object is PushableObject box)
             {
                 _validTapPoints[box.ObjectInfo.LayerIndex] = (box.GetGameEntity().Transform.Position, false);
-                _playerActorMovementController.MoveToTapPoint(_validTapPoints, false);
+                StartTapMovement(false);
             }
 #endif
             else if (target.Object is SavingPointObject
@@ -178,9 +180,8 @@ namespace Pal3.Game.GamePlay
             return info.LayerIndex == layer && target.IsDirectlyInteractable(0);
         }
 
-        private bool TryFindDoorTile(DoorObject door, out Vector2Int destination)
+        private bool FindDoorEntrances(DoorObject door, List<Vector2Int> entrances = null)
         {
-            destination = default;
             GameScene scene = _sceneManager.GetCurrentScene();
             Tilemap map = scene.GetTilemap();
             int layer = door.ObjectInfo.LayerIndex;
@@ -214,11 +215,14 @@ namespace Pal3.Game.GamePlay
                     if (!navigation.CanGoMovementTile(layer, x, y, floor.DistanceToNearestObstacle))
                         continue;
 #endif
-                    destination = tile;
-                    return true;
+                    // Hover needs only the first valid hit. Snapshot all candidates
+                    // on click so the worker can check reachability in native order.
+                    if (entrances == null)
+                        return true;
+                    entrances.Add(tile);
                 }
             }
-            return false;
+            return entrances is { Count: > 0 };
         }
 
         private static Bounds PointerInteractionBounds(SceneObject target)
@@ -241,7 +245,7 @@ namespace Pal3.Game.GamePlay
         // Each object still enforces its own, often smaller, range before interaction.
         private const float MaximumObjectReach = 5f;
 
-        private IEnumerator ApproachObjectFromPointerAsync(SceneObject target, Vector2Int? doorTile = null)
+        private IEnumerator ApproachObjectFromPointerAsync(SceneObject target, List<Vector2Int> entrances = null)
         {
             GameScene scene = _sceneManager.GetCurrentScene();
             IGameEntity entity = target.GetGameEntity();
@@ -274,14 +278,17 @@ namespace Pal3.Game.GamePlay
 
             try
             {
-                if (doorTile is { } tile && target is DoorObject door)
+                if (entrances != null && target is DoorObject door)
                 {
                     bool arrived = false;
                     yield return movement.ApproachFromPointerAsync(default, null, 0, owner, IsCurrent,
-                        canInteract: null, finished: value => arrived = value, doorTile: tile);
-                    if (arrived)
+                        canInteract: null, finished: value => arrived = value, doorTiles: entrances);
+                    if (arrived && IsCurrent())
+                    {
+                        var tile = movement.GetTilePosition();
                         yield return door.RecheckPointerEntryAsync(tile, layer, () =>
                             IsCurrent() && !movement.IsMovementInProgress() && movement.GetTilePosition() == tile);
+                    }
                     yield break;
                 }
                 if (movement.IsMovementInProgress())

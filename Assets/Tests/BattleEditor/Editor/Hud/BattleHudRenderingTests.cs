@@ -23,6 +23,22 @@ namespace Pal3.BattleEditor.Tests
     [Category("OffscreenGraphics")]
     public sealed partial class BattleHudRenderingTests
     {
+        [Test]
+        public void MagicCategoryDisabledSpritesUseOnlyTheAuthoredElementTabs()
+        {
+            const string prefix = "control/MagicList/";
+            foreach (string element in new[] { "water", "fire", "thunder", "wind", "earth" })
+            {
+#if PAL3A
+                string expected = prefix + "un" + element + "0";
+#elif PAL3
+                string expected = prefix + element + "3";
+#endif
+                Assert.That(BattleHudView.DisabledButtonSprite(prefix + element), Is.EqualTo(expected));
+            }
+            Assert.That(BattleHudView.DisabledButtonSprite(prefix + "double"), Is.EqualTo(prefix + "double3"));
+        }
+
         private static bool IsRecoveryItem(BattleAbilityDefinition item) =>
             item.Revives || item.Attributes.Any(effect => effect.Attribute <= 2 &&
                 (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0));

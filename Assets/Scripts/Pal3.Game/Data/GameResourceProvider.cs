@@ -245,7 +245,16 @@ namespace Pal3.Game.Data
 
             string rootPath = _fileSystem.GetRootPath();
             string sfxFilePath = $"{rootPath}{sfxFileRelativePath}";
-
+#if PAL3
+            // The original stealth floors refer to the same effect as wc020 and wc20.
+            // Preserve an exact file supplied by the player, including custom data packs.
+            if (sfxFileName == "wc20.wav" && !File.Exists(sfxFilePath))
+            {
+                string padded = Path.Combine(rootPath, FileConstants.SfxFolderName, "wc020.wav");
+                if (File.Exists(padded))
+                    return padded;
+            }
+#endif
             return sfxFilePath;
         }
 

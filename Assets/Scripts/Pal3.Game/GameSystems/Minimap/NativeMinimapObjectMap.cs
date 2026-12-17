@@ -201,6 +201,45 @@ namespace Pal3.Game.GameSystems.Minimap
             get; private set;
         }
 
+        // Keep a sparse superset of cells ever painted by a native moving
+        // surface. Recheck the current owner when taking a worker snapshot:
+        // mechanisms can overlap, move, or restore a prior ownership grid.
+        private static bool IsSurfaceType(ScnObjectInfo info) =>
+            info.Type is Core.Contract.Enums.SceneObjectType.RoadElevatorOrBlocker or
+                Core.Contract.Enums.SceneObjectType.ThreePhaseBridge or Core.Contract.Enums.SceneObjectType.ThreePhaseSwitch;
+
+        private readonly HashSet<(int Layer, int Index)> _surfaceCells = new();
+        private long _surfaceVersion;
+
+        internal long SurfaceVersion
+        {
+            get
+            {
+                if (_hasPendingChanges)
+                    SyncPendingChanges();
+                return _surfaceVersion;
+            }
+        }
+
+        internal Dictionary<Vector2Int, float> CaptureSurfaceHeights(int layer, NavLayer nav)
+        {
+            if (_hasPendingChanges)
+                SyncPendingChanges();
+            Dictionary<Vector2Int, float> heights = null;
+            foreach (var cell in _surfaceCells)
+            {
+                if (cell.Layer != layer)
+                    continue;
+                var point = new Vector2Int(cell.Index % nav.Width, cell.Index / nav.Width);
+                var tile = nav.Tiles[cell.Index];
+                if (GetSurfacePassability(layer, point.x, point.y, tile.DistanceToNearestObstacle) is not bool open)
+                    continue;
+                heights ??= new Dictionary<Vector2Int, float>();
+                heights[point] = open ? GetMovementHeight(layer, point, tile) : float.NaN;
+            }
+            return heights;
+        }
+
         private void StoreSnapshot(int index, ObjectSnapshot next)
         {
             // Color and climbable markers can change without a new footprint.
@@ -210,6 +249,10 @@ namespace Pal3.Game.GameSystems.Minimap
                 previous.InteractionCount != next.InteractionCount || previous.HasClimbAction != next.HasClimbAction ||
                 (next.Info.Type == Core.Contract.Enums.SceneObjectType.Climbable && !previous.Position.Equals(next.Position)))
                 PaintVersion++;
+            if (IsSurfaceType(next.Info) && (previous.Active != next.Active ||
+                previous.NonBlocking != next.NonBlocking || previous.InteractionCount != next.InteractionCount ||
+                previous.Position.y != next.Position.y))
+                _surfaceVersion++;
             _snapshots[index] = next;
         }
 
@@ -310,6 +353,7 @@ namespace Pal3.Game.GameSystems.Minimap
 
         private void OnPolicyChanged()
         {
+            _surfaceVersion++;
             for (int i = 0; i < _observedObjects.Length; i++)
                 if (_observedObjects[i] is NativeThreePhaseObject)
                     MarkChanged(i);
@@ -343,7 +387,11 @@ namespace Pal3.Game.GameSystems.Minimap
                 return;
             _disposed = true;
             if (_trackedScene != null)
+            {
                 _trackedScene.NativeAllocationReplaced -= ReplaceObservedAllocation;
+                if (_trackedScene.GetTilemap() is { } tiles && ReferenceEquals(tiles.GroundOwners, this))
+                    tiles.GroundOwners = null;
+            }
             if (_observedObjects != null)
                 for (int i = 0; i < _observedObjects.Length; i++)
                     if (_observedObjects[i] != null)
@@ -419,6 +467,32 @@ namespace Pal3.Game.GameSystems.Minimap
             return EvaluateMovementPassability(staticPassable, _snapshots[owner]);
         }
 
+        // A route must not use the static floor beneath a closed mechanism.
+        // Read the live owner instead of retaining its state between searches.
+        internal bool? GetSurfacePassability(int layer, int x, int y, byte distance, bool requireOwner = false)
+        {
+            if (_hasPendingChanges)
+                SyncPendingChanges();
+            int owner = GetOwner(layer, x, y);
+            if (owner == EmptyOwner || !_snapshots[owner].Active)
+            {
+                // UpdateRect54 clears the stored rectangle on layer zero
+                // even when the moving deck no longer owns those cells.
+                // A cleared floor vetoes NAV, but cannot supply a rider height.
+                if (!requireOwner && layer == 0 && _observedPolicies != null && GetDistance(layer, x, y, byte.MaxValue) == 0)
+                {
+                    foreach (var process in _observedPolicies)
+                        if (!process.IsLegacySession)
+                            return false;
+                }
+                return null;
+            }
+            if (_observedObjects?[owner] is not (RoadElevatorOrBlockerObject { HasNativeRoadState: true } or
+                    NativeThreePhaseObject { IsNativeThreePhase: true }))
+                return null;
+            return CanGoMovementTile(layer, x, y, distance);
+        }
+
         internal static bool EvaluateMovementPassability(bool staticPassable, ObjectSnapshot state)
         {
             if (!state.Active)
@@ -471,6 +545,14 @@ namespace Pal3.Game.GameSystems.Minimap
             Vector2Int point = WorldToTile(ToVector(unityPosition.ToGameBoxPosition()), _layers[layer]);
             if (!Inside(layer, point.x, point.y) || _tile(layer, point.x, point.y) is not { } tile)
                 return float.NaN;
+            return GetGroundHeight(layer, point, tile);
+        }
+
+        internal float GetMovementHeight(int layer, Vector2Int point, NavTile tile) =>
+            GetGroundHeight(layer, point, tile) + 2f / 20f;
+
+        private float GetGroundHeight(int layer, Vector2Int point, NavTile tile)
+        {
             int owner = _owners[layer][point.x + point.y * _layers[layer].Width];
             float height = tile.GameBoxYPosition;
             if (owner == EmptyOwner || !_snapshots[owner].Active)
@@ -780,6 +862,7 @@ namespace Pal3.Game.GameSystems.Minimap
                 return;
             _checkpoint = null;
             PaintVersion++;
+            _surfaceVersion++;
             var drift = new HashSet<int>();
             foreach (int objectId in driftObjectIds)
             {
@@ -816,7 +899,13 @@ namespace Pal3.Game.GameSystems.Minimap
         private void SetOwner(int layer, int at, int owner)
         {
             if (_owners[layer][at] != owner)
+            {
                 PaintVersion++;
+                if (owner != EmptyOwner && IsSurfaceType(_authored[owner]))
+                    _surfaceCells.Add((layer, at));
+                if (_surfaceCells.Contains((layer, at)))
+                    _surfaceVersion++;
+            }
             _owners[layer][at] = owner;
             _checkpoint?.Mutations.Add(new CellMutation(_mutationWriter, layer, at, owner, false));
         }
@@ -824,6 +913,11 @@ namespace Pal3.Game.GameSystems.Minimap
         private void SetDistance(int layer, int at, byte distance)
         {
             PaintVersion++;
+            if (!_distanceOverrides[layer].TryGetValue(at, out byte previous) || previous != distance)
+            {
+                _surfaceCells.Add((layer, at));
+                _surfaceVersion++;
+            }
             _distanceOverrides[layer][at] = distance;
             _checkpoint?.Mutations.Add(new CellMutation(_mutationWriter, layer, at, distance, true));
         }

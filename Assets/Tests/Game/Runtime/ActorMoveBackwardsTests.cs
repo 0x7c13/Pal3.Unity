@@ -386,7 +386,7 @@ namespace Pal3.Game.PlayMode.Tests
             Assert.That(actionController.GetCurrentAction(), Is.EqualTo(initialAction));
             AssertNoWaiterAdded(movement);
 
-            // 30 ticks * 0.05s * 4m/s = 6.0m max budget; 2.4m slide completes in ~12 ticks (11 intermediate).
+            // Role::MoveBack uses 70 native units per second in both games.
             int intermediateTicks = 0;
             for (int tick = 0; tick < 30 && movement.IsMovementInProgress(); tick++)
             {
@@ -398,7 +398,7 @@ namespace Pal3.Game.PlayMode.Tests
                     intermediateTicks++;
             }
 
-            Assert.That(intermediateTicks, Is.GreaterThanOrEqualTo(10), "Expected multiple intermediate ticks for 2.4m walk-speed slide.");
+            Assert.That(intermediateTicks, Is.EqualTo(13), "48 units at 70 units/s takes 14 ticks at 20 Hz.");
             Assert.That(movement.IsMovementInProgress(), Is.False);
             AssertHeadingPreserved(entity.Transform.Forward, initialForward, "completion");
             Assert.That(actionController.RequestedActions, Is.Empty, "Opcode 208 must not stomp pose with idle on completion.");

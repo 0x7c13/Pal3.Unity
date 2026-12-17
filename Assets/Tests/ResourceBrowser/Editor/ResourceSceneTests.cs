@@ -32,7 +32,9 @@ namespace Pal3.ResourceBrowser.Tests
             Assert.That(ResourceSceneData.TileAt(new Vector2(45, 35), rect, layer), Is.EqualTo(new Vector2Int(3, 0)));
             var obstacle = new NavTile { IsObstacle = true };
             var nearObstacle = new NavTile { IsObstacle = false, DistanceToNearestObstacle = 0 };
-            var walkable = new NavTile { IsObstacle = false, DistanceToNearestObstacle = 1 };
+            var margin = new NavTile { IsObstacle = false, DistanceToNearestObstacle = 1 };
+            var walkable = new NavTile { IsObstacle = false, DistanceToNearestObstacle = 2 };
+            Assert.That(ResourceSceneData.TileColor(margin), Is.EqualTo(ResourceSceneData.TileColor(nearObstacle)));
             Assert.That(ResourceSceneData.TileColor(nearObstacle), Is.Not.EqualTo(ResourceSceneData.TileColor(obstacle)));
             Assert.That(ResourceSceneData.TileColor(nearObstacle), Is.Not.EqualTo(ResourceSceneData.TileColor(walkable)));
         }

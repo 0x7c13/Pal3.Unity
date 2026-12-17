@@ -196,6 +196,9 @@ namespace Pal3.Game.Tests
         public IEnumerator StealthYn14ToYn15UpstairsTransitionAndReloadPreventSpuriousGuardTurnWhilePreservingDetection()
         {
             yield return BootAndEnter();
+            // An asynchronous missing clip can surface only after the scene has already unloaded.
+            string effect = Get<Data.GameResourceProvider>().GetSfxFilePath("wc20");
+            Assert.That(System.IO.File.Exists(effect), Is.True, effect);
 
             var scenes = Get<SceneManager>();
             var scripts = Get<ScriptManager>();

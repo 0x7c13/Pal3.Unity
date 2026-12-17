@@ -198,9 +198,19 @@ namespace Pal3.Game.Tests
         [TestCase(-1, -2, -1, -1)]
         public void GuardSightChecksNativeHalfIntegerCorners(int x, int y, int blockedX, int blockedY)
         {
-            var blocked = new UnityEngine.Vector2Int(blockedX, blockedY);
-            Assert.That(SceneChallengeManager.HasClearSight(UnityEngine.Vector2Int.zero,
-                new UnityEngine.Vector2Int(x, y), point => point != blocked), Is.False);
+            const int size = 5;
+            var tiles = new Core.DataReader.Nav.NavTile[size * size];
+            Array.Fill(tiles, new Core.DataReader.Nav.NavTile { DistanceToNearestObstacle = 2 });
+            var layer = new Core.DataReader.Nav.NavLayer { Width = size, Height = size, Tiles = tiles };
+            var map = new Scene.Tilemap(new Core.DataReader.Nav.NavFile(
+                new[] { layer }, new[] { default(Core.DataReader.Nav.NavMeshData) }));
+            var origin = new UnityEngine.Vector2Int(2, 2);
+            var target = origin + new UnityEngine.Vector2Int(x, y);
+            Assert.That(map.HasClearSight(0, origin, target, monster: false), Is.True);
+
+            var blocked = origin + new UnityEngine.Vector2Int(blockedX, blockedY);
+            tiles[blocked.x + blocked.y * size].DistanceToNearestObstacle = 1;
+            Assert.That(map.HasClearSight(0, origin, target, monster: false), Is.False);
         }
 
         [Test]
@@ -248,7 +258,7 @@ namespace Pal3.Game.Tests
         }
 
         [Test, Category("LocalGameData")]
-        public void RealYn15Guard11AuthoredStartResidualSkipsLeadingWaypointWhileSightToStairSpawnRemainsClear()
+        public void RealYn15Guard11SkipsLeadingWaypointAndChecksTheWallMarginOnTheWayToTheStairs()
         {
             CpkFileSystem files = OpenData();
             files.Mount(FileConstants.GetSceneCpkFileRelativePath("Q01.cpk"), 936);
@@ -281,13 +291,14 @@ namespace Pal3.Game.Tests
             Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(initPos, wp0), Is.True);
             Assert.That(Actor.Controllers.ActorMovementController.ShouldSkipLeadingWayPoint(initPos, wp1), Is.False);
 
-            // Confirm the underlying stealth sight geometry from Guard 11 to Script 139's (75, 20) arrival tile
-            // remains unchanged: safety comes from preventing the spurious turn, not weakening stealth rules.
-            UnityEngine.Vector2Int guardTile = tilemap.GetTilePosition(initPos, guard11.LayerIndex);
-            var stairSpawnTile = new UnityEngine.Vector2Int(75, 20);
-            Assert.That(SceneChallengeManager.HasClearSight(guardTile, stairSpawnTile,
-                point => tilemap.TryGetTile(point, guard11.LayerIndex, out Core.DataReader.Nav.NavTile tile) &&
-                         tile.IsWalkable()), Is.True);
+            // The line to Script 139's arrival crosses the first wall ring.
+            // Guard 11 still has a clear line along the patrol corridor.
+            int layer = guard11.LayerIndex;
+            var guardTile = tilemap.GetTilePosition(initPos, layer);
+            Assert.That(tilemap.TryGetTile(new UnityEngine.Vector2Int(54, 7), layer, out var margin), Is.True);
+            Assert.That(margin.DistanceToNearestObstacle, Is.EqualTo(1));
+            Assert.That(tilemap.HasClearSight(layer, guardTile, new UnityEngine.Vector2Int(75, 20), monster: false), Is.False);
+            Assert.That(tilemap.HasClearSight(layer, guardTile, new UnityEngine.Vector2Int(48, 12), monster: false), Is.True);
         }
 
         [Test]
