@@ -11,10 +11,15 @@ namespace Pal3.Game.Script.Patcher
     using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
+    using GameCamera = UnityEngine.Camera;
+    using Mathf = UnityEngine.Mathf;
 
     public sealed class PalScriptPatcher : IPalScriptPatcher
     {
-        public Dictionary<string, ICommand> PatchedCommands => new ()
+        public Dictionary<string, ICommand> PatchedCommands
+        {
+            get;
+        } = new()
         {
             {
                 $"{936}_{PalScriptType.Scene}_{4036}_ 蜀中第一丐_{0}_{typeof(DialogueRenderTextCommand)}",
@@ -43,6 +48,33 @@ namespace Pal3.Game.Script.Patcher
                 new PlaySfxCommand("wd347", 1)
             }
         };
+
+        public bool TryPatchCommandInScript(PalScriptType scriptType, uint scriptId, string scriptDescription,
+            long positionInScript, int codepage, ICommand command, out ICommand fixedCommand, string scriptFile = null)
+        {
+            // M08: Wen Hui is staged just outside the right edge while the
+            // banana tree moves. Extend this shot to the left on wide displays.
+            if (scriptType == PalScriptType.Scene && scriptId == 2002 && scriptDescription == "出浴" &&
+                positionInScript == 556 && command is CameraSetTransformCommand shot &&
+                GameCamera.main is { } camera && camera.aspect > 4f / 3f)
+            {
+                // Anchor the lower right ray, where the actor stands. At this
+                // pitch the horizontal FOV at the bottom exceeds the center's.
+                float slope = Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+                float pitch = shot.Pitch * Mathf.Deg2Rad;
+                float depth = Mathf.Cos(pitch) + slope * Mathf.Sin(pitch);
+                float extraYaw = (Mathf.Atan2(slope * camera.aspect, depth) -
+                    Mathf.Atan2(slope * (4f / 3f), depth)) * Mathf.Rad2Deg;
+                // Allow for Wen Hui's idle pose extending past her feet at the right edge.
+                const float poseMargin = .5f;
+                fixedCommand = new CameraSetTransformCommand(shot.Yaw - extraYaw - poseMargin, shot.Pitch, shot.GameBoxDistance,
+                    shot.GameBoxXPosition, shot.GameBoxYPosition, shot.GameBoxZPosition);
+                return true;
+            }
+
+            return IPalScriptPatcher.TryGetCommand(PatchedCommands, scriptType, scriptId, scriptDescription,
+                positionInScript, codepage, command, out fixedCommand);
+        }
     }
 }
 

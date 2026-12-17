@@ -25,6 +25,46 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator LeizhouShakingCandleAllowsImmediateRetreatDuringAnimation()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q09", "cn10");
+            var player = scene.GetActorGameEntity(0);
+            var game = Get<PlayerGamePlayManager>();
+            var states = Get<State.GameStateManager>();
+            var candle = scene.GetSceneObject(5).GetCvdModelRenderer();
+            Vector3 start = scene.GetTilemap().GetWorldPosition(new Vector2Int(8, 9), 0);
+            Vector3 corner = scene.GetTilemap().GetWorldPosition(new Vector2Int(3, 3), 0);
+            player.Transform.Position = start;
+            yield return new WaitForFixedUpdate();
+
+            bool touched = false;
+            for (int i = 0; i < 90; i++)
+            {
+                Assert.That(states.GetCurrentState(), Is.EqualTo(State.GameState.Gameplay));
+                Vector3 delta = (touched ? start : corner) - player.Transform.Position;
+                if (touched && delta.magnitude < .1f)
+                    break;
+
+                Call(game, "PlayerActorMoveTowards", delta.normalized, MovementMode.Run, 1f / 60f);
+                yield return new WaitForFixedUpdate();
+                touched |= candle.GetCurrentAnimationTime() > 0f;
+            }
+
+            Assert.That(touched, Is.True);
+            Assert.That(Vector3.Distance(start, player.Transform.Position), Is.LessThan(.1f));
+
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (corner, false) }, true), Is.True);
+            for (int i = 0; i < 120 && movement.IsMovementInProgress(); i++)
+                yield return new WaitForFixedUpdate();
+
+            Assert.That(movement.IsMovementInProgress(), Is.False, "A tap through the solid candle must not run in place.");
+            Assert.That(Vector3.Distance(start, player.Transform.Position), Is.GreaterThan(1f));
+            Assert.That(states.GetCurrentState(), Is.EqualTo(State.GameState.Gameplay));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator LeizhouTrainingHallQuiverAllowsRetreatAlongRackAfterFallingAndReload()
         {
             yield return BootAndEnter();

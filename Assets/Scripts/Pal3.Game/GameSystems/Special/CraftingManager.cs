@@ -456,9 +456,6 @@ namespace Pal3.Game.GameSystems.Special
                 return Array.Empty<CraftingRecipe>();
 
             return CraftingRules.ReadRecipes(_items)
-                .Where(recipe => recipe.Blueprint == 0 ||
-                    _inventory.HaveItem(recipe.Blueprint) ||
-                    _state.KnownBlueprints.Contains(recipe.Blueprint))
                 .OrderBy(recipe => recipe.Id)
                 .ThenBy(recipe => recipe.Actor)
                 .ToArray();
@@ -572,17 +569,20 @@ namespace Pal3.Game.GameSystems.Special
                 ? allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray()
                 : allRecipes;
 #elif PAL3A
-            string[] filters = { "全部", "待学习", "可制作" };
+            string[] filters = { "全部", "待赠送", "可制作", "未收集" };
             filter = Math.Clamp(filter, 0, filters.Length - 1);
             CraftingRecipe[] filtered = filter switch
             {
-                1 => allRecipes.Where(recipe => recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint)).ToArray(),
+                1 => allRecipes.Where(recipe => !_state.KnownBlueprints.Contains(recipe.Blueprint) &&
+                    _inventory.HaveItem(recipe.Blueprint)).ToArray(),
                 2 => allRecipes.Where(recipe => CanCraft(recipe, isSmeltingEntry)).ToArray(),
+                3 => allRecipes.Where(recipe => !_state.KnownBlueprints.Contains(recipe.Blueprint) &&
+                    !_inventory.HaveItem(recipe.Blueprint)).ToArray(),
                 _ => allRecipes,
             };
 #endif
 
-            var entries = new List<MainMenu.NativeCraftingEntry>();
+            var entries = new List<MainMenu.NativeCraftingEntry>(filtered.Length);
             for (int i = 0; i < filtered.Length; i++)
             {
                 CraftingRecipe recipe = filtered[i];
@@ -595,10 +595,10 @@ namespace Pal3.Game.GameSystems.Special
                 bool canLearn = false;
 #elif PAL3A
                 const int chance = 100;
-                bool needsLearning = recipe.Blueprint != 0 && !_state.KnownBlueprints.Contains(recipe.Blueprint);
-                bool alreadyCrafted = recipe.Blueprint != 0 && recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint);
-                bool canLearn = needsLearning && _inventory.HaveItem(recipe.Blueprint) &&
-                    _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor);
+                bool needsLearning = !_state.KnownBlueprints.Contains(recipe.Blueprint);
+                bool alreadyCrafted = recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint);
+                bool missingBlueprint = needsLearning && !_inventory.HaveItem(recipe.Blueprint);
+                bool canLearn = needsLearning && !missingBlueprint && _team.IsActorInTeam((PlayerActorId)recipe.Actor);
 #endif
                 bool canCraft = CheckCraftingRequirements(recipe, isSmeltingEntry, out bool full);
                 var materials = recipe.Materials
@@ -613,8 +613,8 @@ namespace Pal3.Game.GameSystems.Special
                     {
                         string nextFeedback = null;
                         if (!_state.KnownBlueprints.Contains(recipe.Blueprint) &&
-                            _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor) &&
-                            _inventory.TryTake(recipe.Blueprint, 1))
+                            _team.IsActorInTeam((PlayerActorId)recipe.Actor) &&
+                            _inventory.HaveItem(recipe.Blueprint))
                         {
                             _state.KnownBlueprints.Add(recipe.Blueprint);
                             if (_favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
@@ -667,6 +667,10 @@ namespace Pal3.Game.GameSystems.Special
                     ActorId = recipe.Actor,
                     ActorName = recipe.Actor >= 0 ? _actors.GetName(recipe.Actor) : string.Empty,
                     BlueprintId = recipe.Blueprint,
+#if PAL3A
+                    BlueprintName = _items[recipe.Blueprint].Name,
+                    MissingBlueprint = missingBlueprint,
+#endif
                     IsMedicine = medicine,
                     NeedsLearning = needsLearning,
                     AlreadyCrafted = alreadyCrafted,
@@ -707,13 +711,13 @@ namespace Pal3.Game.GameSystems.Special
                 return false;
 #if PAL3
             full = !isSmeltingEntry && _inventory.GetGrantCapacity(recipe.Product) == 0;
+#elif PAL3A
+            if (!_state.KnownBlueprints.Contains(recipe.Blueprint) ||
+                (recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint)))
+                return false;
 #endif
-            return !full && CraftingRules.HasMaterials(_inventory, recipe) &&
-#if PAL3A
-                (recipe.Blueprint == 0 || _state.KnownBlueprints.Contains(recipe.Blueprint)) &&
-                (recipe.Blueprint == 0 || recipe.Actor >= 3 || !_state.CraftedBlueprints.Contains(recipe.Blueprint)) &&
-#endif
-                (recipe.Actor < 0 || _team.GetActorsInTeam().Any(actor => (int)actor == recipe.Actor)) &&
+            return !full && (recipe.Actor < 0 || _team.IsActorInTeam((PlayerActorId)recipe.Actor)) &&
+                CraftingRules.HasMaterials(_inventory, recipe) &&
                 (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
         }
     }

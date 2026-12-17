@@ -187,6 +187,79 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator PackedBinkFramesMatchPlanarPlayback()
+        {
+            yield return BootAndEnter();
+            var host = new GameObject("Bink frame comparison");
+            var player = host.AddComponent<BinkVideoPlayer>();
+            player.ManualUpdate = true;
+            var target = new RenderTexture(1, 1, 0, RenderTextureFormat.ARGB32);
+            Texture2D readback = null;
+            var reference = new List<Color32[]>();
+            try
+            {
+                foreach (bool packed in new[] { false, true })
+                {
+                    player.UsePackedFrames = packed;
+                    Assert.That(Get<Data.GameResourceProvider>().TryOpenBinkVideoStream(SecondMovie, out var stream), Is.True);
+                    player.Play(stream, target, 0f, null, error => Assert.Fail(error.ToString()),
+                        onVideoSize: (width, height) =>
+                        {
+                            target.Release();
+                            target.width = width;
+                            target.height = height;
+                            target.Create();
+                        }, audioEnabled: false);
+                    readback ??= new Texture2D(target.width, target.height, TextureFormat.RGBA32, false, true);
+
+                    // Exercise both upload buffers and reuse the first with a new frame.
+                    for (int frame = 0; frame < 3; frame++)
+                    {
+                        player.Advance(.45);
+                        yield return null;
+                        Assert.That(player.IsPlaying, Is.True);
+                        var previous = RenderTexture.active;
+                        try
+                        {
+                            RenderTexture.active = target;
+                            readback.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0, false);
+                        }
+                        finally
+                        {
+                            RenderTexture.active = previous;
+                        }
+
+                        Color32[] pixels = readback.GetPixels32();
+                        if (!packed)
+                        {
+                            reference.Add(pixels);
+                            continue;
+                        }
+
+                        Color32[] expected = reference[frame];
+                        Assert.That(pixels.Length, Is.EqualTo(expected.Length));
+                        for (int i = 0; i < pixels.Length; i++)
+                        {
+                            Color32 a = expected[i], b = pixels[i];
+                            if (Mathf.Abs(a.r - b.r) > 2 || Mathf.Abs(a.g - b.g) > 2 || Mathf.Abs(a.b - b.b) > 2)
+                                Assert.Fail($"Frame {frame}, pixel {i}: expected {a}, got {b}.");
+                        }
+                    }
+                    player.Stop();
+                }
+                Assert.That(reference.Any(frame => frame.Any(p => Mathf.Abs(p.r - p.b) > 15)), Is.True);
+            }
+            finally
+            {
+                player.Stop();
+                target.Release();
+                Object.Destroy(readback);
+                Object.Destroy(target);
+                Object.Destroy(host);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalBinkFitsTheWholeViewportWithoutNestedLetterboxing()
         {
             yield return BootAndEnter();

@@ -24,12 +24,15 @@ namespace Pal3.Game
 #if PAL3
         private static readonly string[] FieldHurtVoices = { "we015", "we016", "we017", "we018", "we019" };
 
+#elif PAL3A
+        private static readonly string[] FieldHurtVoices = { "we002", "we003", "we004", "we005", "we006" };
+#endif
+
         internal void PlayFieldHurtVoice(int actorId)
         {
             if ((uint)actorId < FieldHurtVoices.Length)
                 Execute(new Core.Command.SceCommands.PlaySfxCommand(FieldHurtVoices[actorId], 1));
         }
-#endif
 
         internal void ShowFieldDamage(IGameEntity actor, int lost)
         {

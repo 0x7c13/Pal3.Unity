@@ -1134,20 +1134,21 @@ namespace Pal3.Game.Actor.Controllers
             if (navigationCheck == null && IsDuringCollision() && _actionController.GetRigidBody() is { isKinematic: false } &&
                 FindBlockingEntity(currentPosition, newPosition) is { } blocker)
             {
-                // A blocked tap cannot finish this short step. Stop instead of
-                // skipping an occupied corner or walking in place at the goal.
-                if (_tapPortal.HasValue && IsWithinWaypointArrivalTolerance(currentPosition, targetPosition))
+                // Ground taps end at any solid obstruction. A pointer approach
+                // has its own interaction range and progress checks.
+#if PAL3
+                // Preserve the turn into a box before the push takes over.
+                if (_tapPortal.HasValue && (IsWithinWaypointArrivalTolerance(currentPosition, targetPosition) ||
+                    blocker.GetComponent<ActorController>() != null))
                     return MovementResult.Blocked;
-#if PAL3A
-                if (_tapPortal.HasValue && blocker.GetComponent<SceneObjectMeshCollider>() != null)
+#elif PAL3A
+                if (_tapPortal.HasValue)
                     return MovementResult.Blocked;
 #endif
                 if (!preserveFacing)
                     RotateTowards(currentPosition, newPosition, movementMode, maxRadiansDelta);
 #if PAL3
-                // A legal push takes control on contact. End a blocked tap even
-                // when the player clicked the ground or another box behind this one.
-                if (_tapPortal.HasValue && blocker.GetComponent<SceneObjectMeshCollider>() != null ||
+                if (_tapPortal.HasValue ||
                     IsPlayerTapPath && blocker.GetComponent<BoundsTriggerController>() is { StopsTapMovement: true })
                     return MovementResult.Blocked;
 #endif
@@ -1268,29 +1269,20 @@ namespace Pal3.Game.Actor.Controllers
         private bool IsPlayerTapPath => _actor.Info.Type == ActorType.MainActor && !_teamMovement && !HasScriptedMovement &&
             IsMovementInProgress() && _currentPath.EndOfPathAction == EndOfPathActionType.Idle;
 
-#if PAL3
-        private static bool IsMovingIntoBox(CapsuleCollider capsule, Collider box, Vector3 step)
+        private static bool IsMovingIntoCollider(CapsuleCollider capsule, Collider obstacle, Vector3 step)
         {
-            // During a walk cycle the capsule can extend beyond the origin-based
-            // probe. Short steps can then keep pressing into a box indefinitely.
-            Vector3 center = capsule.transform.TransformPoint(capsule.center);
-
-            // Check the closest height on the upright capsule axis so a box
-            // beneath a standing platform does not block movement across it.
-            float halfSegment = Mathf.Max(0f, capsule.height * .5f - capsule.radius);
-            center.y = Mathf.Clamp(box.bounds.center.y, center.y - halfSegment, center.y + halfSegment);
-
-            // Let physics slide the player when most of the step runs along
-            // the face. Even a nearly parallel tap may point slightly inward.
-            Vector3 normal = (box.ClosestPoint(center) - center).normalized;
-            float inward = Vector3.Dot(step, normal);
-            if (inward <= 0f || inward * inward <= (step - inward * normal).sqrMagnitude)
+            // A tilted prop or an offset walking pose can make contact before
+            // the forward probe does. Test the actual shape one step ahead.
+            var body = capsule.transform;
+            var pose = obstacle.transform;
+            if (!UnityEngine.Physics.ComputePenetration(capsule, body.position + step, body.rotation,
+                obstacle, pose.position, pose.rotation, out Vector3 outward, out _))
                 return false;
 
-            Vector3 next = center + step;
-            return (box.ClosestPoint(next) - next).sqrMagnitude < capsule.radius * capsule.radius;
+            // Preserve sliding along the face and stepping away from contact.
+            float inward = -Vector3.Dot(step, outward);
+            return inward > 0f && inward * inward > (step + inward * outward).sqrMagnitude;
         }
-#endif
 
         private IGameEntity FindBlockingEntity(Vector3 currentPosition, Vector3 newPosition)
         {
@@ -1302,6 +1294,7 @@ namespace Pal3.Game.Actor.Controllers
             Vector3 to = new(newPosition.x, centerY, newPosition.z);
             Vector3 probe = to + (to - from).normalized * capsuleCollider.radius;
             IGameEntity blocker = null;
+            bool tapPath = IsPlayerTapPath;
             foreach (ActiveColliderInfo colliderInfo in _activeColliders)
             {
                 var entity = colliderInfo.ColliderGameEntity;
@@ -1318,13 +1311,20 @@ namespace Pal3.Game.Actor.Controllers
                     continue;
 
                 bool blocked = UnityEngineUtility.IsPointInsideCollider(otherCollider, probe);
+                if (_tapPortal.HasValue)
+                {
+                    if (blocked || (tapPath && !otherCollider.isTrigger && otherCollider is BoxCollider or CapsuleCollider &&
+                        IsMovingIntoCollider(capsuleCollider, otherCollider, to - from)))
+                        return entity;
+                    continue;
+                }
 #if PAL3
-                // A wall and a box can block the same step in either contact order.
-                if (IsPlayerTapPath)
+                // A pushable must win over a simultaneous wall contact.
+                if (tapPath)
                 {
                     if (entity.GetComponent<BoundsTriggerController>() is { StopsTapMovement: true })
                     {
-                        if (blocked || IsMovingIntoBox(capsuleCollider, otherCollider, to - from))
+                        if (blocked || IsMovingIntoCollider(capsuleCollider, otherCollider, to - from))
                             return entity;
                     }
                     else if (blocked)

@@ -19,12 +19,16 @@ namespace Pal3.Game.Script.Patcher
             int codepage,
             ICommand command,
             out ICommand fixedCommand,
-            string scriptFile = null)
+            string scriptFile = null) =>
+            TryGetCommand(PatchedCommands, scriptType, scriptId, scriptDescription, positionInScript, codepage, command, out fixedCommand);
+
+        internal static bool TryGetCommand(Dictionary<string, ICommand> commands, PalScriptType scriptType, uint scriptId,
+            string scriptDescription, long positionInScript, int codepage, ICommand command, out ICommand fixedCommand)
         {
             string cmdHashKey = $"{codepage}_{scriptType}_{scriptId}_{scriptDescription}" +
                                 $"_{positionInScript}_{command.GetType()}";
 
-            if (PatchedCommands.TryGetValue(cmdHashKey, out ICommand patchedCommand))
+            if (commands.TryGetValue(cmdHashKey, out ICommand patchedCommand))
             {
                 fixedCommand = patchedCommand;
                 return true;

@@ -10,6 +10,7 @@ namespace Pal3.Game.Video
     using Core.DataReader.Bink;
     using Engine.Logging;
     using UnityEngine;
+    using UnityEngine.Rendering;
 
     /// <summary>
     /// Runtime MonoBehaviour that streams Bink 1 (.bik) video and audio onto a target RenderTexture
@@ -40,6 +41,10 @@ namespace Pal3.Game.Video
             }
         }
 
+        private const string PackedKeyword = "BINK_PACKED";
+        private const int PackedWidth = 1024;
+        private static readonly int PackedLayoutId = Shader.PropertyToID("_PackedLayout");
+        private static readonly int PackedOffsetsId = Shader.PropertyToID("_PackedOffsets");
         private static readonly int YTexId = Shader.PropertyToID("_YTex");
         private static readonly int UTexId = Shader.PropertyToID("_UTex");
         private static readonly int VTexId = Shader.PropertyToID("_VTex");
@@ -55,6 +60,8 @@ namespace Pal3.Game.Video
         private Texture2D _yTex;
         private Texture2D _uTex;
         private Texture2D _vTex;
+        private Texture2D _packedFrame;
+        private Texture2D _previousFrame;
 
         private GameObject _audioHost;
         private AudioSource _audioSource;
@@ -91,6 +98,17 @@ namespace Pal3.Game.Video
         public int VideoWidth => _player == null ? 0 : _contentBounds.Width;
 
         public int VideoHeight => _player == null ? 0 : _contentBounds.Height;
+
+        internal bool UsePackedFrames
+        {
+            get; set;
+        }
+
+        private void Awake()
+        {
+            UsePackedFrames = Application.platform == RuntimePlatform.Android &&
+                SystemInfo.graphicsDeviceType == GraphicsDeviceType.Vulkan;
+        }
 
         private void OnEnable()
         {
@@ -345,23 +363,46 @@ namespace Pal3.Game.Video
         {
             ReleasePlaneTextures();
 
-            _yTex = new Texture2D(video.YStride, video.YPaddedHeight, TextureFormat.R8, mipChain: false, linear: true)
+            if (UsePackedFrames)
             {
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                hideFlags = HideFlags.DontSave
-            };
+                // Keep all three planes in the same upload on Android Vulkan.
+                // Each RGBA texel holds four consecutive bytes, including stride padding.
+                int bytes = video.YPlane.Length + video.UPlane.Length + video.VPlane.Length;
+                int rowBytes = PackedWidth * 4;
+                int rows = (bytes + rowBytes - 1) / rowBytes;
+                _packedFrame = CreateVideoTexture(PackedWidth, rows, TextureFormat.RGBA32, FilterMode.Point);
+                _previousFrame = CreateVideoTexture(PackedWidth, rows, TextureFormat.RGBA32, FilterMode.Point);
+                _material.EnableKeyword(PackedKeyword);
+                _material.SetVector(PackedLayoutId, new Vector4(video.Width, video.Height, video.YStride, video.UvStride));
+                return;
+            }
 
-            _uTex = new Texture2D(video.UvStride, video.UvPaddedHeight, TextureFormat.R8, mipChain: false, linear: true)
-            {
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                hideFlags = HideFlags.DontSave
-            };
+            _material.DisableKeyword(PackedKeyword);
+            _yTex = CreateVideoTexture(video.YStride, video.YPaddedHeight, TextureFormat.R8, FilterMode.Bilinear);
+            _uTex = CreateVideoTexture(video.UvStride, video.UvPaddedHeight, TextureFormat.R8, FilterMode.Bilinear);
+            _vTex = CreateVideoTexture(video.UvStride, video.UvPaddedHeight, TextureFormat.R8, FilterMode.Bilinear);
+            _material.SetTexture(YTexId, _yTex);
+            _material.SetTexture(UTexId, _uTex);
+            _material.SetTexture(VTexId, _vTex);
+            int uvWidth = video.Width >> 1;
+            int uvHeight = video.Height >> 1;
+            _material.SetVector(UvScaleId, new Vector4(
+                (float)video.Width / video.YStride,
+                (float)video.Height / video.YPaddedHeight,
+                (float)uvWidth / video.UvStride,
+                (float)uvHeight / video.UvPaddedHeight));
+            _material.SetVector(UvClampId, new Vector4(
+                Mathf.Max(0f, (video.Width - 0.5f) / video.YStride),
+                Mathf.Max(0f, (video.Height - 0.5f) / video.YPaddedHeight),
+                Mathf.Max(0f, (uvWidth - 0.5f) / video.UvStride),
+                Mathf.Max(0f, (uvHeight - 0.5f) / video.UvPaddedHeight)));
+        }
 
-            _vTex = new Texture2D(video.UvStride, video.UvPaddedHeight, TextureFormat.R8, mipChain: false, linear: true)
+        private static Texture2D CreateVideoTexture(int width, int height, TextureFormat format, FilterMode filter)
+        {
+            return new Texture2D(width, height, format, mipChain: false, linear: true)
             {
-                filterMode = FilterMode.Bilinear,
+                filterMode = filter,
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.DontSave
             };
@@ -478,31 +519,30 @@ namespace Pal3.Game.Video
                 _onVideoSize?.Invoke(video.Width, video.Height);
             }
 
-            _yTex.LoadRawTextureData(video.YPlane);
-            _yTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            if (_packedFrame != null)
+            {
+                // Leave the last frame untouched while the render thread consumes it.
+                (_packedFrame, _previousFrame) = (_previousFrame, _packedFrame);
+                var bytes = _packedFrame.GetPixelData<byte>(0).AsSpan();
+                int uOffset = video.YPlane.Length;
+                int vOffset = uOffset + video.UPlane.Length;
+                video.YPlane.AsSpan().CopyTo(bytes);
+                video.UPlane.AsSpan().CopyTo(bytes.Slice(uOffset));
+                video.VPlane.AsSpan().CopyTo(bytes.Slice(vOffset));
+                bool nativeSize = _targetTexture.width == _contentBounds.Width && _targetTexture.height == _contentBounds.Height;
+                _material.SetVector(PackedOffsetsId, new Vector4(uOffset, vOffset, nativeSize ? 1f : 0f, 0f));
+                _packedFrame.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            }
+            else
+            {
+                _yTex.LoadRawTextureData(video.YPlane);
+                _yTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                _uTex.LoadRawTextureData(video.UPlane);
+                _uTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                _vTex.LoadRawTextureData(video.VPlane);
+                _vTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            }
 
-            _uTex.LoadRawTextureData(video.UPlane);
-            _uTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
-
-            _vTex.LoadRawTextureData(video.VPlane);
-            _vTex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
-
-            int uvWidth = video.Width >> 1;
-            int uvHeight = video.Height >> 1;
-
-            _material.SetTexture(YTexId, _yTex);
-            _material.SetTexture(UTexId, _uTex);
-            _material.SetTexture(VTexId, _vTex);
-            _material.SetVector(UvScaleId, new Vector4(
-                (float)video.Width / video.YStride,
-                (float)video.Height / video.YPaddedHeight,
-                (float)uvWidth / video.UvStride,
-                (float)uvHeight / video.UvPaddedHeight));
-            _material.SetVector(UvClampId, new Vector4(
-                Mathf.Max(0f, (video.Width - 0.5f) / video.YStride),
-                Mathf.Max(0f, (video.Height - 0.5f) / video.YPaddedHeight),
-                Mathf.Max(0f, (uvWidth - 0.5f) / video.UvStride),
-                Mathf.Max(0f, (uvHeight - 0.5f) / video.UvPaddedHeight)));
             _material.SetVector(ContentRectId, ComputeFitInsideRect(
                 _contentBounds.Width, _contentBounds.Height, _targetTexture.width, _targetTexture.height));
             _material.SetVector(CropRectId, new Vector4(
@@ -513,7 +553,7 @@ namespace Pal3.Game.Video
             RenderTexture previous = RenderTexture.active;
             try
             {
-                Graphics.Blit(null, _targetTexture, _material);
+                Graphics.Blit(_packedFrame, _targetTexture, _material);
             }
             finally
             {
@@ -583,20 +623,17 @@ namespace Pal3.Game.Video
 
         private void ReleasePlaneTextures()
         {
-            if (_yTex != null)
+            Release(ref _yTex);
+            Release(ref _uTex);
+            Release(ref _vTex);
+            Release(ref _packedFrame);
+            Release(ref _previousFrame);
+
+            static void Release(ref Texture2D texture)
             {
-                DestroyPlaybackObject(_yTex);
-                _yTex = null;
-            }
-            if (_uTex != null)
-            {
-                DestroyPlaybackObject(_uTex);
-                _uTex = null;
-            }
-            if (_vTex != null)
-            {
-                DestroyPlaybackObject(_vTex);
-                _vTex = null;
+                if (texture != null)
+                    DestroyPlaybackObject(texture);
+                texture = null;
             }
         }
     }

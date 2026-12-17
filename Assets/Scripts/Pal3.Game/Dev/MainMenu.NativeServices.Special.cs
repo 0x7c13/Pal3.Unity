@@ -26,6 +26,10 @@ namespace Pal3.Game.Dev
             internal int ActorId;
             internal string ActorName;
             internal int BlueprintId;
+#if PAL3A
+            internal string BlueprintName;
+            internal bool MissingBlueprint;
+#endif
             internal bool IsMedicine;
             internal bool NeedsLearning;
             internal bool AlreadyCrafted;
@@ -173,7 +177,7 @@ namespace Pal3.Game.Dev
 #if PAL3
             string beginTitle = model.IsSmeltingEntry ? "冶炼" : "药品合成";
 #elif PAL3A
-            string beginTitle = "合成与制作";
+            string beginTitle = showToolbar ? "合成与制作" : "合成与赠送";
 #endif
             NativeBegin(NativeMenuPage.Crafting, beginTitle, model.Back, navigation: showToolbar);
 
@@ -195,7 +199,7 @@ namespace Pal3.Game.Dev
             float maxY = showToolbar ? 536f : 540f;
             if (!showToolbar)
                 _nativeView.Picture(@"ui\subgame\zshc\hcdb.tga", new Rect(0, 542, 800, 58));
-            _nativeView.Text("Craft title", "合成与制作", new Rect(24, 8, 290, 32), 21, NativeAccentGold);
+            _nativeView.Text("Craft title", beginTitle, new Rect(24, 8, 290, 32), 21, NativeAccentGold);
             string listArt = NativeListFramePath;
             string rowArt = @"ui\GameMainUI\Magic\Skill_Grid.tga";
 #endif
@@ -276,8 +280,6 @@ namespace Pal3.Game.Dev
                     metaParts.Add($"好感 {selected.CurrentFavor}/{selected.RequiredFavor}");
                 if (selected.AlreadyCrafted)
                     metaParts.Add("已制作");
-                else if (selected.NeedsLearning)
-                    metaParts.Add("未学习图谱");
 
                 string metaLine = string.Join(" · ", metaParts);
                 string statsLine = hasProdInfo ? FormatItemStats(prodInfo) : string.Empty;
@@ -307,6 +309,9 @@ namespace Pal3.Game.Dev
 
                 string desc = hasProdInfo ? CleanServiceText(prodInfo.Description) : string.Empty;
                 float materialsBlockH = 30f + selected.Materials.Count * 28f;
+#if PAL3A
+                materialsBlockH += 28f;
+#endif
                 float descBlockH = string.IsNullOrEmpty(desc)
                     ? 0f
                     : 8f + EstimateWrappedHeight(desc, detailInnerW - 16f, 15) + 16f;
@@ -317,6 +322,14 @@ namespace Pal3.Game.Dev
                 _nativeView.Text("Materials header", "所需材料",
                     new Rect(8f, matY, detailInnerW - 16f, 20f), 15, bottomMuted, detailScroll.content);
                 matY += 22f;
+#if PAL3A
+                NativeItemIcon(selected.BlueprintId, new Rect(8f, matY + 2f, 22f, 22f), detailScroll.content);
+                string blueprintState = selected.MissingBlueprint ? "未收集" : selected.NeedsLearning ? "待赠送" : "已赠送";
+                _nativeView.Text("Blueprint", $"{selected.BlueprintName} · {blueprintState}",
+                    new Rect(34f, matY + 2f, detailInnerW - 42f, 24f), 15,
+                    selected.MissingBlueprint ? bottomDanger : bottomInk, detailScroll.content);
+                matY += 28f;
+#endif
                 foreach ((int matId, string matName, int req, int owned) in selected.Materials)
                 {
                     NativeItemIcon(matId, new Rect(8f, matY + 2f, 22f, 22f), detailScroll.content);
@@ -366,7 +379,12 @@ namespace Pal3.Game.Dev
                     ? (model.FilterIndex == 1 ? "暂无材料齐备的冶炼配方。" : "暂无可冶炼的配方。")
                     : (model.FilterIndex == 1 ? "暂无材料齐备的药品配方。" : "尚未习得药品合成配方。");
 #elif PAL3A
-                string emptyMessage = "暂无可制作的配方。";
+                string emptyMessage = model.FilterIndex switch
+                {
+                    1 => "暂无待赠送的图谱。",
+                    3 => "已收集全部图谱。",
+                    _ => "暂无可制作的配方。",
+                };
 #endif
                 _nativeView.Text("Craft empty", emptyMessage,
                     new Rect(infoFrame.x + 28f, showcaseTop + (showcaseHeight - 64f) * 0.5f, infoFrame.width - 56f, 64f),
@@ -408,7 +426,13 @@ namespace Pal3.Game.Dev
             // the product side of the divider so a three-character name fits.
             bool hasMaker = model.Entries.Any(entry => !string.IsNullOrEmpty(entry.ActorName));
             float makerX = statusDivider - (hasMaker ? 68f : 0f);
-            _nativeView.Text("Recipe col name", "成品", new Rect(listScrollRect.x + 6, headerY, makerX - 10f, 24), 15, NativeInk);
+            string nameHeader = "成品";
+#if PAL3A
+            bool showBlueprints = model.FilterIndex is 1 or 3;
+            if (showBlueprints)
+                nameHeader = "图谱与花种";
+#endif
+            _nativeView.Text("Recipe col name", nameHeader, new Rect(listScrollRect.x + 6, headerY, makerX - 10f, 24), 15, NativeInk);
             if (hasMaker)
                 _nativeView.Text("Recipe col actor", "制作者", new Rect(listScrollRect.x + makerX, headerY, 64, 24), 15, NativeInk)
                     .alignment = TextAlignmentOptions.Midline;
@@ -422,22 +446,35 @@ namespace Pal3.Game.Dev
                 NativeCraftingEntry entry = model.Entries[i];
                 bool isSelected = idx == selIndex;
                 Rect row = new(0, 2 + i * rowStep, rowWidth, rowH);
-                Button btn = NativeButton(entry.ProductName, row, NativeClick(() => model.SelectEntry(idx), NativeSfxSelect),
+                string name = entry.ProductName;
+                int icon = entry.ProductId;
+#if PAL3A
+                if (showBlueprints)
+                {
+                    name = entry.BlueprintName;
+                    icon = entry.BlueprintId;
+                }
+#endif
+                Button btn = NativeButton(name, row, NativeClick(() => model.SelectEntry(idx), NativeSfxSelect),
                     rowArt, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
                 if (isSelected)
                     DrawNativeSolidBox(_nativeView, "Recipe selection", new Rect(0, 0, row.width, row.height), NativeRowHighlight, btn.transform);
 
-                NativeItemIcon(entry.ProductId, new Rect(6, 4, 24, 24), btn.transform);
-                _nativeView.Text("Name", entry.ProductName,
+                NativeItemIcon(icon, new Rect(6, 4, 24, 24), btn.transform);
+                _nativeView.Text("Name", name,
                     new Rect(34, 4, makerX - 38f, 24), 16, NativeInk, btn.transform).overflowMode = TextOverflowModes.Ellipsis;
 
                 if (!string.IsNullOrEmpty(entry.ActorName))
                     _nativeView.Text("Recipe maker", entry.ActorName, new Rect(makerX, 4, 64, 24), 14, NativeInk, btn.transform)
                         .alignment = TextAlignmentOptions.Midline;
-                string status = entry.ProductFull ? "已满" : entry.NeedsLearning ? "未学" :
+                string status = entry.ProductFull ? "已满" :
                     entry.AlreadyCrafted ? "已制" : entry.CanCraft ? "可制作" :
                     string.IsNullOrEmpty(entry.ActorName) ? "缺材料" : "不可";
+#if PAL3A
+                if (entry.NeedsLearning)
+                    status = entry.MissingBlueprint ? "未收集" : "待赠送";
+#endif
                 var stText = _nativeView.Text("Status", status,
                     new Rect(statusX, 4, statusWidth, 24), 14,
                     entry.CanCraft || entry.CanLearn ? NativeInkGood : NativeInkMuted, btn.transform);
