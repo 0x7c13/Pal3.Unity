@@ -6,6 +6,11 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+#if PAL3A
+    using Actor.Controllers;
+    using Engine.Services;
+    using GameSystems.Team;
+#endif
     using Command;
     using Command.Extensions;
     using Common;
@@ -136,6 +141,15 @@ namespace Pal3.Game.Scene.SceneObjects
                 Pal3.Instance.Execute(new ActorActivateCommand(ActorConstants.PlayerActorVirtualID, 1));
                 Pal3.Instance.Execute(new ActorSetWorldPositionCommand(ActorConstants.PlayerActorVirtualID, worldPosition.x, worldPosition.z));
                 delivered = true;
+
+                // PAL3A Obj_Hurt(0.05f, 1, 1) affects only the controlled actor.
+                int leader = ctx.PlayerActorGameEntity.GetComponent<ActorController>().GetActor().Id;
+                var progress = ServiceLocator.Instance.Get<PlayerProgressManager>();
+                var (hp, maximum) = progress.GetHp(leader);
+                int remaining = System.Math.Max(1, (int)(hp - maximum * .05f));
+                progress.Execute(new ActorSetAttributeValueCommand(leader, 0, remaining));
+                Pal3.Instance.PlayFieldHurtVoice(leader);
+                Pal3.Instance.ShowFieldDamage(ctx.PlayerActorGameEntity, hp - remaining);
 #endif
             }
             finally

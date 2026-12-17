@@ -231,7 +231,7 @@ namespace Pal3.Game.Tests
                     Id = 6301,
                     Name = "测试图谱",
                     Type = ItemType.Blueprint,
-                    CreatorActorId = (PlayerActorId)0,
+                    CreatorActorId = PlayerActorId.WenHui,
                     MaterialId = 6201,
                     ProductId = 82101,
                     RequiredFavorValue = 0,
@@ -246,15 +246,22 @@ namespace Pal3.Game.Tests
             using var actors = CreateProgress(items, team, inventory);
             using var crafting = new CraftingManager(items, inventory, actors, team, favor);
 
+            inventory.TryAdd(6201, 2);
+            Assert.That(crafting.GetRecipesForEntry(isSmeltingEntry: true), Is.Empty);
+            CraftingRecipe[] portable = crafting.GetRecipesForEntry(isSmeltingEntry: false);
+            Assert.That(portable.Select(recipe => recipe.Blueprint), Is.EqualTo(new[] { 6301 }),
+                "The missing blueprint must appear in the catalogue.");
+            team.AddActor(PlayerActorId.WenHui);
+            Assert.That(crafting.CanCraft(portable[0], false), Is.False, "The maker has not learned the recipe.");
+            team.RemoveActor(PlayerActorId.WenHui);
+
             crafting.Restore(new SpecialGameplayState
             {
                 KnownBlueprints = new HashSet<int> { 6301 },
             });
-            inventory.TryAdd(6201, 2);
-
-            Assert.That(crafting.GetRecipesForEntry(isSmeltingEntry: true), Is.Empty);
-            CraftingRecipe[] portable = crafting.GetRecipesForEntry(isSmeltingEntry: false);
-            Assert.That(portable.Select(recipe => recipe.Blueprint), Is.EqualTo(new[] { 6301 }));
+            Assert.That(crafting.CanCraft(portable[0], false), Is.False, "The maker is away.");
+            team.AddActor(PlayerActorId.WenHui);
+            Assert.That(crafting.CanCraft(portable[0], false), Is.True);
 
             Assert.That(crafting.TryCraftForEntry(portable[0], isSmeltingEntry: true, () => 0, out _, out _), Is.False);
             Assert.That(inventory.GetQuantity(6201), Is.EqualTo(2));

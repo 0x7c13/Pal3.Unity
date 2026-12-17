@@ -33,6 +33,7 @@ namespace Pal3.Game.Actor.Controllers
         #if PAL3A
         ICommandExecutor<ActorSetNoTurnCommand>,
         #endif
+        ICommandExecutor<ActorStopActionCommand>,
         ICommandExecutor<ActorSetScriptCommand>,
         ICommandExecutor<ActorSetYPositionCommand>,
         ICommandExecutor<ActorChangeScaleCommand>
@@ -81,6 +82,7 @@ namespace Pal3.Game.Actor.Controllers
             ActorMovementController movementController)
         {
             _actor = actor;
+            _currentBehaviour = actor.Info.InitBehaviour;
             _actionController = actionController;
             _movementController = movementController;
 
@@ -96,6 +98,14 @@ namespace Pal3.Game.Actor.Controllers
 
             // Activate if InitActive == 1
             if (_actor.Info.InitActive == 1) IsActive = true;
+        }
+
+        public void Execute(ActorStopActionCommand command)
+        {
+            // RoleEndAction can release a scene pose before the first activation
+            // (Q01/N07A, Yuan Jinchun). There may be no renderer yet.
+            if (_actor.Id == command.ActorId && _currentBehaviour == ActorBehaviourType.Hold)
+                _currentBehaviour = ActorBehaviourType.None;
         }
 
         public ActorBehaviourType GetCurrentBehaviour()
@@ -144,28 +154,17 @@ namespace Pal3.Game.Actor.Controllers
             // Perform init action
             if (!_actor.IsActive)
             {
-                switch (_actor.Info.InitBehaviour)
+                if (_currentBehaviour == ActorBehaviourType.Hold)
                 {
-                    case ActorBehaviourType.None:
-                        _currentBehaviour = ActorBehaviourType.None;
-                        _actionController.PerformAction(_actor.GetIdleAction());
-                        break;
-                    case ActorBehaviourType.Hold:
-                        _currentBehaviour = ActorBehaviourType.Hold;
-                        _actionController.PerformAction(_actor.GetInitAction());
-                        if (_actor.Info.LoopAction == 0)
-                        {
-                            _actionController.PauseAnimation(); // Hold at the first frame
-                        }
-                        break;
-                    case ActorBehaviourType.Wander:
-                        _currentBehaviour = ActorBehaviourType.Wander;
-                        _actionController.PerformAction(_actor.GetIdleAction());
-                        break;
-                    case ActorBehaviourType.PathFollow:
-                        _currentBehaviour = ActorBehaviourType.PathFollow;
-                        _actionController.PerformAction(_actor.GetIdleAction());
-                        break;
+                    _actionController.PerformAction(_actor.GetInitAction());
+                    if (_actor.Info.LoopAction == 0)
+                    {
+                        _actionController.PauseAnimation(); // Hold at the first frame
+                    }
+                }
+                else
+                {
+                    _actionController.PerformAction(_actor.GetIdleAction());
                 }
             }
             else if (_actor.FieldMonsterId != 0 && _actor.HasFixedPatrol)

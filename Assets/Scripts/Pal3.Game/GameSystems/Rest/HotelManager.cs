@@ -18,6 +18,11 @@ namespace Pal3.Game.GameSystems.Rest
     using Core.Contract.Enums;
     using Data;
     using Dev;
+#if PAL3A
+    using System.Linq;
+    using Engine.Services;
+    using Special;
+#endif
     using Inventory;
     using Scene;
     using Script;
@@ -162,6 +167,25 @@ namespace Pal3.Game.GameSystems.Rest
                 CancellationToken fade = default;
                 if (!scriptedStay)
                 {
+#if PAL3A
+                    if (_variables.Get(ScriptConstants.MainStoryVariableId) >= 60100 &&
+                        _team.GetActorsInTeam().Any(id => id is >= PlayerActorId.WenHui and <= PlayerActorId.LeiYuanGe))
+                    {
+                        // The hotel already owns the script waiter. Resume this stay
+                        // after the player leaves the donation and crafting page.
+                        var menu = _menu();
+                        var crafting = ServiceLocator.Instance.Get<CraftingManager>();
+                        bool closed = false;
+                        if (menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu(resume: false)),
+                                waitForScript: false, page: NativeMenuPage.Crafting, onClosed: () => closed = true))
+                        {
+                            while (!closed && OwnsRest())
+                                yield return null;
+                            if (!OwnsRest())
+                                yield break;
+                        }
+                    }
+#endif
                     yield return _camera.FadeForRest(fadeIn: false, out fade);
                     if (!OwnsRest() || fade.IsCancellationRequested)
                         yield break;

@@ -19,6 +19,7 @@ namespace Pal3.Game.Scene.SceneObjects
 #endif
 
     using Color = Core.Primitives.Color;
+    using Vector3 = UnityEngine.Vector3;
 
 #if PAL3
     [ScnSceneObject(SceneObjectType.Collidable)]
@@ -39,17 +40,6 @@ namespace Pal3.Game.Scene.SceneObjects
         {
         }
 
-        private bool BlocksAfterFall()
-        {
-#if PAL3
-            // In the Leizhou training hall the fallen quiver spans the only
-            // exit behind the rack. Keep the upright collision and animation.
-            if (ObjectInfo.Id == 3 && SceneInfo.Is("q09", "cn12"))
-                return false;
-#endif
-            return ObjectInfo.IsNonBlocking == 0;
-        }
-
         public override IGameEntity Activate(GameResourceProvider resourceProvider,
             Color tintColor)
         {
@@ -66,22 +56,34 @@ namespace Pal3.Game.Scene.SceneObjects
             // nine remaining uses. Older slots only retained the final pose.
             ScriptMovementSpecialState = saved?.ScriptMovementSpecialState ?? (completed ? (byte)1 : (byte)0);
 #endif
+            // Like SceneObj::FillMapRect, start with the upright footprint.
+            // Keep one solid box through the animation, including on reload.
+            if (ObjectInfo.IsNonBlocking == 0)
+            {
+                _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
+#if PAL3
+                if (ObjectInfo.Type == SceneObjectType.Collidable)
+#elif PAL3A
+                // Contact is consumed before the animation finishes. Restoring
+                // that interval must retain the upright object's clearance.
+                if (ObjectInfo.Times != 0 || ScriptMovementSpecialState != 0 || completed)
+#endif
+                    ClipFootprintToPose();
+            }
+
             if (completed && ModelType == SceneObjectModelType.CvdModel)
             {
                 CvdModelRenderer cvdModelRenderer = GetCvdModelRenderer();
                 cvdModelRenderer.SetCurrentTime(cvdModelRenderer.GetDefaultAnimationDuration());
+                ClipFootprintToPose();
             }
 
             if (CanTrigger)
             {
                 _triggerController = sceneObjectGameEntity.AddComponent<BoundsTriggerController>();
-                _triggerController.SetBounds(GetMeshBounds(), ObjectInfo.IsNonBlocking == 1);
+                if (_meshCollider == null)
+                    _triggerController.SetBounds(GetMeshBounds(), isTrigger: true);
                 _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
-                _triggerController.OnPlayerActorExited += OnPlayerActorExited;
-            }
-            else if (BlocksAfterFall())
-            {
-                _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
             }
 
             return sceneObjectGameEntity;
@@ -101,20 +103,22 @@ namespace Pal3.Game.Scene.SceneObjects
             }
         }
 
-        private void OnPlayerActorExited(object sender, IGameEntity playerGameEntity)
+        private void ClipFootprintToPose()
         {
-            if (!CanTrigger && BlocksAfterFall())
-            {
-                if (_meshCollider == null)
-                {
-                    _meshCollider = GetGameEntity().AddComponent<SceneObjectMeshCollider>();
-                }
-            }
+            if (_meshCollider == null)
+                return;
+
+            // Leave clearance on both sides without lowering the contact height.
+            // The settled box may shrink further but must not grow into the exit.
+            const float footprintScale = .85f;
+            var bounds = GetMeshBounds();
+            bounds.size = Vector3.Scale(bounds.size, new Vector3(footprintScale, 1f, footprintScale));
+            _meshCollider.ClipToBounds(bounds);
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
-        public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
+        public override bool ShouldGoToCutsceneWhenInteractionStarted() => false;
 
         public override IEnumerator InteractAsync(InteractionContext ctx) => RunExclusiveInteraction(ShakeAsync(ctx));
 
@@ -144,32 +148,17 @@ namespace Pal3.Game.Scene.SceneObjects
 #if PAL3
             if (!_hasFallen)
                 renderer.SetCurrentTime(0f);
+            else
+                ClipFootprintToPose();
 #elif PAL3A
             SaveCompletedAnimation();
+            ClipFootprintToPose();
 #endif
 
             yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
             if (!ReferenceEquals(trigger, _triggerController))
                 yield break;
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-            if (!ReferenceEquals(trigger, _triggerController))
-                yield break;
-
-#if PAL3
-            // A shake returns to the original bounds. Keep the solid collider:
-            // repeatable props never take the spent-object exit path below.
-            if (!_hasFallen)
-                yield break;
-#endif
-            // The final pose may overlap the player. Only an object that has
-            // settled needs new bounds and a temporary trigger until exit.
-            _triggerController.SetBounds(GetMeshBounds(), isTrigger: true);
-
-            if (_meshCollider != null)
-            {
-                _meshCollider.Destroy();
-                _meshCollider = null;
-            }
         }
 
         public override void Deactivate()
@@ -177,7 +166,6 @@ namespace Pal3.Game.Scene.SceneObjects
             if (_triggerController != null)
             {
                 _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
-                _triggerController.OnPlayerActorExited -= OnPlayerActorExited;
                 _triggerController.Destroy();
                 _triggerController = null;
             }

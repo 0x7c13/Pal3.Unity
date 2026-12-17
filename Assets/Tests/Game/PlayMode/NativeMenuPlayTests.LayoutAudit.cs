@@ -342,6 +342,7 @@ namespace Pal3.Game.Tests
                     yield return Shot("Hotel-confirm");
                     menu.NativeRenderSmeltingHome(noop, noop, noop);
                     yield return Shot("Smelting-home");
+#if PAL3
                     foreach (bool smelt in new[] { false, true })
                     {
                         menu.NativeRenderCraftingView(new MainMenu.NativeCraftingViewModel
@@ -375,6 +376,10 @@ namespace Pal3.Game.Tests
                         });
                         yield return Shot(smelt ? "Smelting" : "Crafting");
                     }
+#elif PAL3A
+                    Get<GameSystems.Special.CraftingManager>().ShowCrafting(0, noop);
+                    yield return Shot("Crafting");
+#endif
                     menu.NativeRenderLearnCompose((int)items[0].Id, items[0].Name,
                         Get<TeamManager>().GetActorsInMenuOrder().Select(actor => new MainMenu.NativeLearnComposeMember
                         {

@@ -91,13 +91,9 @@ namespace Pal3.Game.Script.Patcher
             out ICommand fixedCommand,
             string scriptFile = null)
         {
-            string cmdHashKey = $"{codepage}_{scriptType}_{scriptId}_{scriptDescription}" +
-                                $"_{positionInScript}_{command.GetType()}";
-            if (PatchedCommands.TryGetValue(cmdHashKey, out ICommand patchedCommand))
-            {
-                fixedCommand = patchedCommand;
+            if (IPalScriptPatcher.TryGetCommand(PatchedCommands, scriptType, scriptId, scriptDescription,
+                    positionInScript, codepage, command, out fixedCommand))
                 return true;
-            }
 
             // M24 first stores the other sword as a plot item. Only the subsequent
             // equipment grant (6602/6603) should announce the player's choice.
@@ -129,7 +125,6 @@ namespace Pal3.Game.Script.Patcher
                 return true;
             }
 
-            fixedCommand = command;
             return false;
         }
     }

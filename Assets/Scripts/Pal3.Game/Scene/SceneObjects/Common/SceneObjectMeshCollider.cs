@@ -171,6 +171,23 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             return true;
         }
 
+        // A toppled prop may recede from its base. Keep the remaining solid
+        // part without extending into the route the player just took.
+        internal void ClipToBounds(Bounds bounds)
+        {
+            Bounds current = new(_collider.center, _collider.size);
+            Vector3 min = Vector3.Max(current.min, bounds.min);
+            Vector3 max = Vector3.Min(current.max, bounds.max);
+            if (max.x <= min.x || max.y <= min.y || max.z <= min.z)
+            {
+                _collider.enabled = false;
+                return;
+            }
+
+            _collider.center = (min + max) * .5f;
+            _collider.size = max - min;
+        }
+
         // Disable the owned collider immediately before deferred component
         // destruction, so a native cango change does not block for one frame.
         internal void DisableNativeCollision()
