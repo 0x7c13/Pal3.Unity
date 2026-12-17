@@ -527,29 +527,41 @@ namespace Pal3.Game.State
 
         internal void ResetTransientTriggerUses(ScnFile file)
         {
-            // Old remake saves wrote a spent use even when IfNeedSave omitted
-            // the trigger. Only repair an ordinary arrival with known history,
-            // never a live checkpoint, a moved object or an actual archive row.
+            // Old saves kept transient trigger uses and portal visibility.
+            // Only repair an ordinary arrival with known history, never a
+            // live checkpoint, a moved object or an actual archive row.
             var scene = file.SceneInfo;
             foreach (var info in file.ObjectInfos)
             {
-                if (info.Type != SceneObjectType.AutoTrigger || info.Times != 1)
+                if (info.Type != SceneObjectType.AutoTrigger)
                     continue;
                 var key = (scene.CityName.ToLowerInvariant(), scene.SceneName.ToLowerInvariant(), (int)info.Id);
-                if (!_sceneObjectStateOverrides.TryGetValue(key, out var saved) || saved.TimesCount != 0 ||
+                if (!_sceneObjectStateOverrides.TryGetValue(key, out var saved) ||
                     saved.ScriptMoved.HasValue || saved.ScriptMovementRecordEligible == true)
                     continue;
+                bool spent = info.Times == 1 && saved.TimesCount == 0;
 #if PAL3
                 // Before ScriptActivated was serialized, IsActivated was the
                 // only evidence of command 85. It qualifies a PAL3 trigger.
-                if (saved.IsActivated.HasValue || saved.ScriptActivated > 0)
+                if (!spent || saved.IsActivated.HasValue || saved.ScriptActivated > 0)
+                    continue;
+#elif PAL3A
+                // Up to 0.88, command 85 wrote IsActivated even on transient
+                // portals. Q04/6002 only opens the current one on arrival.
+                bool opened = info.InitActive == 0 && saved.IsActivated == true && !saved.ScriptActivated.HasValue;
+                if (!spent && !opened)
                     continue;
 #endif
                 if (NativeArchiveQueryEligibility.IsEligible(info, scene) ||
                     NativeArchiveQueries.Lookup(scene.CityName, scene.SceneName, info.Id).Status != NativeArchiveQueryStatus.Absent)
                     continue;
 
-                saved.TimesCount = null;
+                if (spent)
+                    saved.TimesCount = null;
+#if PAL3A
+                if (opened)
+                    saved.IsActivated = null;
+#endif
                 if (saved == new SceneObjectStateOverride())
                     _sceneObjectStateOverrides.Remove(key);
             }

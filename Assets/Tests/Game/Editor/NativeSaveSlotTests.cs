@@ -362,6 +362,25 @@ namespace Pal3.Game.Tests
         [TestCase("Q16", "N07", "听潮居贰楼走廊")]
         [TestCase("q01", "yn09a", "渝州")]
         [TestCase("custom", "Room", "custom/Room")]
+#elif PAL3A
+        [TestCase("m04", "1", "少阳三焦一")]
+        [TestCase("M04", "2", "少阳三焦二")]
+        [TestCase("m04", "4", "少阳三焦")]
+        [TestCase("M08", "1", "双溪")]
+        [TestCase("m11", "10", "锁妖塔十层")]
+        [TestCase("m16", "2", "少阳参天树洞一")]
+        [TestCase("m17", "3", "厥阴蔽日西南部")]
+        [TestCase("M19", "5a", "妖居甲")]
+        [TestCase("m19", "5H", "妖居辛")]
+        [TestCase("m19", "6a", "妖居子")]
+        [TestCase("M19", "6n", "妖居癸")]
+        [TestCase("q02", "xH", "蜀山西侧")]
+        [TestCase("q02", "yty", "御风台")]
+        [TestCase("q02", "z", "醮坛")]
+        [TestCase("q04", "ny", "里蜀山内城")]
+        [TestCase("q04", "WN", "里蜀山外城南部")]
+        [TestCase("custom", "Room", "custom/Room")]
+#endif
         public void SlotLocationUsesSavedAreaInListAndConfirmation(string city, string scene, string expected)
         {
             var snapshot = new GameSaveSnapshot { City = city, Scene = scene };
@@ -370,7 +389,6 @@ namespace Pal3.Game.Tests
             Assert.That(card.Location, Is.EqualTo(expected));
             Assert.That(MainMenu.FormatNativeSlotConfirmSummary(card), Does.Contain(expected));
         }
-#endif
 
         [Test]
         public void SlotCardDataUsesOnlyPersistedSnapshotPartyMoneyAndTimestamp()

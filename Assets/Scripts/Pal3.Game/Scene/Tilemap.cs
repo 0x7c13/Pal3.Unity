@@ -302,6 +302,10 @@ namespace Pal3.Game.Scene
 
         internal HashSet<Vector2Int> GetMonsterObstacles(int layer)
         {
+#if PAL3A
+            if (GroundOwners?.GetClosedDoorTiles(layer) is { } doors)
+                return doors;
+#endif
             if (_monsterObstacles.TryGetValue(layer, out var cells))
                 return cells;
 

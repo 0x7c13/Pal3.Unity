@@ -1106,15 +1106,15 @@ namespace Pal3.Game.Actor.Controllers
                     return MovementResult.Blocked;
                 newPosition = destination;
             }
+#endif
 
-            // Authored patrols ignore static NAV, but like pursuit and
-            // return routes must respect active mechanisms, even on long frames.
+            // A gate may close after a patrol, pursuit or return route was planned.
+            // Trace the whole step, including cells skipped on a long frame.
             if (_actor.Info.Type == ActorType.CombatNpc &&
                 (!allowLayerChange || _currentPath.EndOfPathAction == EndOfPathActionType.WaitAndReverse && !HasScriptedMovement) &&
                 _tilemap.GetMonsterObstacles(_currentLayerIndex).Count > 0 &&
                 !_tilemap.HasDirectMonsterRoute(_currentLayerIndex, currentPosition, newPosition, barriersOnly: true))
                 return MovementResult.Blocked;
-#endif
 
             if (_teamMovement)
             {

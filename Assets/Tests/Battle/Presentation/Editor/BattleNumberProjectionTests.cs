@@ -42,8 +42,18 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(frame.Color, Is.EqualTo((uint)color));
         }
 
+        [Test]
+        public void CriticalStyleAppliesOnlyToItsOwnHitInACombo()
+        {
+            var projection = new BattleNumberProjection();
+            projection.Synchronize(new[] { Number(-123, critical: true), Number(-124) }, 1);
+            var frames = projection.Sample();
+            Assert.That(frames.Single(frame => frame.Text == "-123").Critical, Is.True);
+            Assert.That(frames.Single(frame => frame.Text == "-124").Critical, Is.False);
+        }
+
         private static BattleEvent Number(int value = -123, int resource = 0, float duration = 2,
-            bool miss = false, bool recovery = false, long tick = 0, float start = 0, int offset = 31)
+            bool miss = false, bool recovery = false, long tick = 0, float start = 0, int offset = 31, bool critical = false)
         {
             var entry = new BattleEvent();
             void Set(string name, object value) => typeof(BattleEvent).GetProperty(name).SetValue(entry, value);
@@ -54,6 +64,7 @@ namespace Pal3.BattleEditor.Tests
             Set(nameof(BattleEvent.DurationSeconds), duration);
             Set(nameof(BattleEvent.NumberIsMiss), miss);
             Set(nameof(BattleEvent.NumberIsRecovery), recovery);
+            Set(nameof(BattleEvent.Critical), critical);
             Set(nameof(BattleEvent.NumberActivationTick), tick);
             Set(nameof(BattleEvent.NumberStartedTime), start);
             Set(nameof(BattleEvent.NumberOffset), offset);

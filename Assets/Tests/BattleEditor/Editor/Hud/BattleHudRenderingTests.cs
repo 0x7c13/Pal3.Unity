@@ -278,6 +278,39 @@ namespace Pal3.BattleEditor.Tests
         }
 
 #if PAL3A
+        [Test]
+        public void SpiritCaptureOpensTheWheelWithoutShowingCommandControls()
+        {
+            using var editor = new BattleEditorSession();
+            BattleHudSpiritReplayTests.StartCapture(editor, expand: true);
+            using var canvas = new Canvas(editor)
+            {
+                Area = new Rect(30, 60, 1260, 582),
+                Touch = true,
+                PixelOracle = true
+            };
+            var viewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            var wheel = new Rect(viewport.NativeToViewport(new Vector2(710, 20)), new Vector2(90, 100) * viewport.Scale);
+            canvas.PaintOverlay = () =>
+            {
+                bool controls = BattleHudView.ElementWheelVisible(editor.Battle, canvas.View.Presenter);
+                Assert.That(controls, Is.False);
+                editor.Preview.DrawBattleOverlay(editor.Battle, canvas.Area, canvas.SafeInsets, controls);
+            };
+            canvas.Paint();
+            Color32[] previous = canvas.ReadPixels(wheel);
+            Assert.That(previous, Is.Not.Empty);
+            for (int stage = 1; stage <= 3; stage++)
+            {
+                for (int tick = 0; tick < 4; tick++)
+                    editor.StepBattle();
+                canvas.Paint();
+                Color32[] opened = canvas.ReadPixels(wheel);
+                Assert.That(opened.SequenceEqual(previous), Is.False, $"Missing spirit wheel stage {stage}.");
+                previous = opened;
+            }
+        }
+
         [TestCase(0)]
         [TestCase(9)]
         public void SpiritWheelPiecesAndTransformRenderTogetherOnAWideTouchScreen(int charge)

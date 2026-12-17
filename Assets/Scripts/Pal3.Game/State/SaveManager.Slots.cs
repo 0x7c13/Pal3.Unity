@@ -355,9 +355,65 @@ namespace Pal3.Game.State
                 ("Q16", "N07") => "听潮居贰楼走廊",
                 _ => null,
             };
+#elif PAL3A
+            // Match the destination names in the scene transition scripts.
+            // Only numbered areas use the scene number as a suffix.
+            string area = (city?.ToUpperInvariant(), scene?.ToUpperInvariant()) switch
+            {
+                ("M01", "1" or "2") => "登云麓" + AreaNumber(scene),
+                ("M02", "1") => "地脉门户道路",
+                ("M02", "2") => "地脉门户大厅",
+                ("M04", "1" or "2" or "3") => "少阳三焦" + AreaNumber(scene),
+                ("M05", "1" or "2" or "3" or "4") => "厥阴心包" + AreaNumber(scene),
+                ("M06", "1" or "2" or "3") => "纳林河源" + AreaNumber(scene),
+                ("M07", "1" or "2" or "3") => "阳名百纳" + AreaNumber(scene),
+                ("M09", "1" or "2") => "太阴归尘" + AreaNumber(scene),
+                ("M10", "1" or "2") => "蜀山故道" + AreaNumber(scene) + "层",
+                ("M11", "4" or "5" or "6" or "7" or "8" or "9" or "10") => "锁妖塔" + AreaNumber(scene) + "层",
+                ("M12", "1" or "2" or "3") => "太阳华池" + AreaNumber(scene),
+                ("M13", "1" or "2" or "3" or "4" or "5" or "6") => "魔界之门" + AreaNumber(scene),
+                ("M14", "1" or "2" or "3" or "4") => "少阴凝碧" + AreaNumber(scene),
+                ("M15", "1") => "月光城森林",
+                ("M15", "2" or "3") => "月光城" + AreaNumber(scene),
+                ("M16", "1") => "少阳参天一层",
+                ("M16", "2") => "少阳参天树洞一",
+                ("M16", "3") => "少阳参天二层",
+                ("M16", "4") => "少阳参天树洞二",
+                ("M16", "5") => "少阳参天三层",
+                ("M17", "1") => "厥阴蔽日东北部",
+                ("M17", "2") => "厥阴蔽日西北部",
+                ("M17", "3") => "厥阴蔽日西南部",
+                ("M17", "4") => "厥阴蔽日东南部",
+                ("M18", "1" or "2" or "3" or "4") => "盘古之心" + AreaNumber(scene),
+                ("M19", "2") => "里蜀山内城地城",
+                ("M19", "3") => "山体迷宫一层",
+                ("M19", "4") => "山体迷宫二层",
+                // M19/1035–1049 and 1005–1031 use different sequences for the two sets of dwellings.
+                ("M19", { Length: 2 } room) when room[0] == '5' && room[1] is >= 'A' and <= 'H'
+                    => "妖居" + "甲乙丙丁戊己庚辛"[room[1] - 'A'],
+                ("M19", { Length: 2 } room) when room[0] == '6' && room[1] is >= 'A' and <= 'N'
+                    => "妖居" + "子丑寅卯辰巳午未申酉戌亥壬癸"[room[1] - 'A'],
+                ("M19", "7") => "里蜀山收藏室",
+                ("M19", "8") => "燎日居所",
+                ("Q02", "Q" or "QH" or "QY" or "QL" or "QT" or "QS" or "QTY") => "蜀山前山",
+                ("Q02", "H" or "HH" or "HY" or "HL" or "HT" or "HS" or "HTY") => "蜀山后山",
+                ("Q02", "X" or "XH" or "XY" or "XL" or "XT" or "XS" or "XTY") => "蜀山西侧",
+                ("Q02", "Y" or "YH" or "YY" or "YL" or "YT" or "YS" or "YTY") => "御风台",
+                ("Q02", "Z" or "ZH" or "ZL" or "ZT" or "ZS") => "醮坛",
+                ("Q04", "WB") => "里蜀山外城北部",
+                ("Q04", "WN") => "里蜀山外城南部",
+                ("Q04", "N" or "NY") => "里蜀山内城",
+                ("Q09", "B") => "渝州北部",
+                ("Q09", "D") => "渝州东南",
+                ("Q09", "X") => "渝州西南",
+                ("Q09", "S") => "渝州上层",
+                _ => null,
+            };
+
+            static char AreaNumber(string id) => id == "10" ? '十' : "〇一二三四五六七八九"[id[0] - '0'];
+#endif
             if (area != null)
                 return area;
-#endif
             return SceneConstants.SceneCpkNameInfos.FirstOrDefault(entry =>
                 string.Equals(entry.cpkName, city + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
                 ?? $"{city}/{scene}";

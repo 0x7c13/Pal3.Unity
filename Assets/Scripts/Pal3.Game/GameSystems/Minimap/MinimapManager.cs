@@ -50,8 +50,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private ITexture2D[] _miniMapTextures;
         private ISprite[] _miniMapSprites;
         private Image[] _layerImages;
-        private MinimapLayerExploration[] _layerExploration;
-        private bool _trackExploration;
+        private (MinimapLayerExploration Mask, bool Track)[] _layerExploration;
         private MinimapExplorationState _exploration = new();
         private Tilemap _currentTilemap;
         private GameScene _objectMapScene;
@@ -425,7 +424,8 @@ namespace Pal3.Game.GameSystems.Minimap
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 Vector2Int tile = _currentTilemap.GetTilePosition(position, i);
-                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, _layerExploration[i], tile.x, tile.y, LayerRank(i), _trackExploration);
+                var (mask, track) = _layerExploration[i];
+                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, mask, tile.x, tile.y, LayerRank(i), track);
             }
         }
 
@@ -520,34 +520,30 @@ namespace Pal3.Game.GameSystems.Minimap
             (string city, string scene) = _sceneManager.CurrentSceneAddress;
             string key = MinimapExplorationState.SceneKey(city, scene);
             _exploration.Enter(key);
-            bool revealAll = sceneType == SceneType.OutDoor || _exploration.VisitedScenes.Contains(key);
-#if PAL3
-            _trackExploration = !revealAll;
-#elif PAL3A
-            // PAL3A still updates the player's field of view in a previously built maze.
-            _trackExploration = !revealAll || sceneType == SceneType.Maze;
-#endif
             int count = _currentTilemap.GetLayerCount();
             _miniMapTextures = new ITexture2D[count];
             _miniMapSprites = new ISprite[count];
             _layerImages = new Image[count];
-            _layerExploration = new MinimapLayerExploration[count];
+            _layerExploration = new (MinimapLayerExploration, bool)[count];
             for (int i = 0; i < count; i++)
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
-                _layerExploration[i] = _exploration.GetLayer(i, layer.Width, layer.Height, revealAll);
+                var (mask, revealAll) = _exploration.GetMapLayer(i, layer.Width, layer.Height, sceneType);
                 // Native Build paints the texture before Read restores the saved mask.
                 // On PAL3A an unknown upper pixel is repainted with the fog background.
                 int rank = LayerRank(i);
 #if PAL3
+                _layerExploration[i] = (mask, !revealAll);
                 bool prepainted = revealAll;
 #elif PAL3A
+                // PAL3A still updates the field of view in a previously built maze.
+                _layerExploration[i] = (mask, !revealAll || sceneType == SceneType.Maze);
                 // Unknown base pixels retain their previous color. Painting the entire
                 // floor here permanently hides partial exploration restored from a save.
                 bool prepainted = revealAll && rank == 0 && sceneType != SceneType.Maze;
 #endif
                 _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer,
-                    prepainted ? null : _layerExploration[i], rank);
+                    prepainted ? null : mask, rank);
                 // Minimap exploration mutates alpha in place via Texture2D.Apply.
                 // Tight sprite meshes freeze alpha padding to the initially revealed pixels,
                 // clipping newly explored terrain outside the initial sprite bounds.

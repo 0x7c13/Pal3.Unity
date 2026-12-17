@@ -25,10 +25,11 @@ namespace Pal3.BattleEditor
             internal Vector2 Anchor;
             internal int Group;
             internal int Depth;
-            internal bool Damage;
-            internal bool Enemy;
-            internal bool Sparks;
+            internal int Row;
+            internal bool Healing;
+            internal bool Emit;
             internal float Width;
+            internal float Launch;
         }
 
         internal struct NumberGroup
@@ -36,13 +37,67 @@ namespace Pal3.BattleEditor
             internal string Target;
             internal Vector2 Anchor;
             internal Rect Bounds;
-            internal int Count;
             internal bool Damage;
-            internal bool Scattered;
+            private int _hitCount;
+            private bool _scattered;
+            private float _minLaunch;
+            private float _maxLaunch;
+
+            internal int IncludeHit(Vector2 size, float launch, bool scattered)
+            {
+                _scattered |= scattered;
+                Vector2 center = Bounds.center;
+                Bounds.size = Vector2.Max(Bounds.size, size);
+                Bounds.center = center;
+                _minLaunch = _hitCount == 0 ? launch : Mathf.Min(_minLaunch, launch);
+                _maxLaunch = _hitCount == 0 ? launch : Mathf.Max(_maxLaunch, launch);
+                return _hitCount++;
+            }
+
+            // Reserve the full range of individual launches for collision checks.
+            // Draw from the shared drift so a new hit never relaunches older hits.
+            internal void Place(Rect safe, float scale, List<NumberGroup> placed, int count)
+            {
+                Bounds = ComboBounds(Bounds, _scattered);
+                Bounds.y += _minLaunch;
+                Bounds.height += _maxLaunch - _minLaunch;
+                Bounds = PlaceNumber(Bounds, Anchor, safe, scale, placed, count);
+            }
+
+            internal Vector2 HitCenter((float X, float Y) scatter, float launch)
+            {
+                Rect combo = Bounds;
+                combo.height -= _maxLaunch - _minLaunch;
+                combo.y += launch - _minLaunch;
+                return ComboCenter(combo, scatter);
+            }
         }
 
-        private static float DamageSize(bool enemy, float pop) =>
-            enemy ? 1.19f * (1 + .05f * pop) : 1.24f * (1 + .06f * pop);
+        private const float BrushAdvance = .81f;
+        private const float PeakScale = 1.16f;
+
+        private static float DamageHeight(bool critical) => critical ? 27f : 21f;
+
+        // The short strike belongs to the individual hit, so another hit
+        // cannot restart the whole combo's launch. Only the slow drift is shared.
+        internal static float LaunchOffset(float age)
+        {
+            float remaining = 1 - Mathf.Clamp01(age / .22f);
+            return 18 * remaining * remaining * remaining;
+        }
+
+        internal static float DamageLift(float age)
+        {
+            float t = Mathf.Clamp01(age / 2f);
+            return 56 + 12 * t * (2 - t) + 35 * t * t * t;
+        }
+
+        internal static float ImpactScale(float age)
+        {
+            if (age < .12f)
+                return Mathf.SmoothStep(PeakScale, .95f, age / .12f);
+            return Mathf.SmoothStep(.95f, 1f, (age - .12f) / .12f);
+        }
 
         internal static Vector2 CaptionOffset(BattleNumberFrame frame) =>
             new(frame.OffsetX * .6f, -32 - frame.StackHeight - frame.Rise);
@@ -67,22 +122,33 @@ namespace Pal3.BattleEditor
                     continue;
                 point -= context.SafeRect.position;
                 bool damage = enhanced && frame.Color == 0x3232ffu;
-                bool enemy = damage && frame.Target != null && _actors.TryGetValue(frame.Target, out ActorView actor)
-                    && actor.Actor.Side == BattleSide.Enemy;
-                ReadOnlySpan<char> text = buffer.Slice(0, frame.WriteText(buffer));
-                Rect bounds = NumberBounds(frame, point, scale, text);
+                bool healing = enhanced && frame.Color == 0x00ff00u;
+                int row = healing ? BattleNumberAtlas.SilverRow : 0;
                 if (damage)
                 {
-                    float peak = DamageSize(enemy, 1);
-                    float width = text.Length * 12 + 2;
-                    bounds.size = new Vector2(width, 20) * (peak * scale);
-                    float lift = 44f + frame.AgeSeconds * 30f + 5f * Mathf.Clamp01(frame.AgeSeconds * 5f);
-                    bounds.center = point + new Vector2(frame.OffsetX * .6f, -lift) * scale;
+                    bool enemy = frame.Target != null && _actors.TryGetValue(frame.Target, out ActorView actor)
+                        && actor.Actor.Side == BattleSide.Enemy;
+                    row = !enemy ? BattleNumberAtlas.BlueRow : frame.Critical ? BattleNumberAtlas.CriticalRow : BattleNumberAtlas.SilverRow;
                 }
-                else if (enhanced)
+                ReadOnlySpan<char> text = buffer.Slice(0, frame.WriteText(buffer));
+                Rect bounds;
+                if (row != 0)
                 {
-                    bounds.size *= 1.05f;
-                    bounds.center = point + CaptionOffset(frame) * scale;
+                    float peak = DamageHeight(row == BattleNumberAtlas.CriticalRow) * PeakScale * scale;
+                    bounds = new Rect(0, 0, (text.Length * BrushAdvance + .2f) * peak, peak);
+                    // Recovery lasts 2.5 seconds instead of 2. Keep the same launch
+                    // but stretch the drift over the whole lifetime.
+                    float age = healing ? frame.AgeSeconds * .8f : frame.AgeSeconds;
+                    bounds.center = point + new Vector2(frame.OffsetX * .6f, -DamageLift(age)) * scale;
+                }
+                else
+                {
+                    bounds = NumberBounds(frame, point, scale, text);
+                    if (enhanced)
+                    {
+                        bounds.size *= 1.05f;
+                        bounds.center = point + CaptionOffset(frame) * scale;
+                    }
                 }
                 int index = _numberGroups.Count;
                 if (damage && frame.Target != null)
@@ -101,25 +167,20 @@ namespace Pal3.BattleEditor
                 if (index == _numberGroups.Count)
                     _numberGroups.Add(new NumberGroup { Target = frame.Target, Anchor = point, Bounds = bounds, Damage = damage });
                 NumberGroup group = _numberGroups[index];
+                float launch = row != 0 ? LaunchOffset(frame.AgeSeconds) * scale : 0;
+                int depth = row != 0 ? group.IncludeHit(bounds.size, launch, frame.Scatter != default) : 0;
                 _numberLabels.Add(new NumberLabel
                 {
                     Frame = frame,
                     Anchor = point,
                     Group = index,
-                    Depth = group.Count,
-                    Enemy = enemy,
-                    Damage = damage,
-                    Sparks = damage && text[0] == '-',
+                    Depth = depth,
+                    Row = row,
+                    Healing = healing,
+                    Emit = healing ? text[0] != '0' : damage && text[0] == '-',
+                    Launch = launch,
                     Width = bounds.width
                 });
-                group.Count++;
-                group.Scattered |= damage && frame.Scatter != default;
-                if (bounds.width > group.Bounds.width)
-                {
-                    float center = group.Bounds.center.x;
-                    group.Bounds.width = bounds.width;
-                    group.Bounds.center = new Vector2(center, group.Bounds.center.y);
-                }
                 _numberGroups[index] = group;
             }
 
@@ -128,7 +189,7 @@ namespace Pal3.BattleEditor
             for (int i = 0; i < _numberGroups.Count; i++)
             {
                 NumberGroup group = _numberGroups[i];
-                group.Bounds = PlaceNumber(ComboBounds(group.Bounds, group.Scattered), group.Anchor, safe, scale, _numberGroups, i);
+                group.Place(safe, scale, _numberGroups, i);
                 _numberGroups[i] = group;
             }
         }
@@ -212,22 +273,20 @@ namespace Pal3.BattleEditor
                 NumberLabel label = _numberLabels[i];
                 BattleNumberFrame frame = label.Frame;
                 NumberGroup group = _numberGroups[label.Group];
-                Vector2 center = ComboCenter(group.Bounds, group.Scattered ? frame.Scatter : default);
+                int row = label.Row;
+                Vector2 center = row != 0 ? group.HitCenter(frame.Scatter, label.Launch) : group.Bounds.center;
                 ReadOnlySpan<char> text = buffer.Slice(0, frame.WriteText(buffer));
-                int row = 0;
                 float height;
                 float width;
-                if (label.Damage)
+                if (row != 0)
                 {
-                    row = label.Enemy ? 2 : 1;
-                    float pop = 1 - Mathf.Clamp01(frame.AgeSeconds / .2f);
-                    float size = DamageSize(label.Enemy, pop * pop) * scale;
+                    height = DamageHeight(row == BattleNumberAtlas.CriticalRow) * ImpactScale(frame.AgeSeconds) * scale;
                     if (label.Depth > 0)
-                        size *= .87f;
-                    height = 20 * size;
-                    width = text.Length * 12 * size;
+                        height *= .87f;
+                    width = text.Length * BrushAdvance * height;
                     float opacity = Mathf.SmoothStep(0, 1, frame.Alpha / 120f);
-                    GUI.color = new Color(1, 1, 1, opacity);
+                    // Tint the silver brush so recovery retains the ink and gradient.
+                    GUI.color = label.Healing ? new Color(.43f, 1f, .67f, opacity) : new Color(1, 1, 1, opacity);
                 }
                 else
                 {
@@ -237,20 +296,48 @@ namespace Pal3.BattleEditor
                     ink.a = frame.Alpha;
                     GUI.color = ink;
                 }
+                float tilt = row == BattleNumberAtlas.CriticalRow ? .11f : .065f;
+                float units = height / (row != 0 ? BattleNumberAtlas.BrushEm : BattleNumberAtlas.Em);
                 float cursor = center.x - width * .5f;
                 foreach (char c in text)
                 {
-                    float advance = c < 128 ? height * (label.Damage ? .6f : .5f) : height;
+                    float advance = c < 128 ? height * (row != 0 ? BrushAdvance : .5f) : height;
                     if (c != ' ')
                     {
                         RectInt cell = BattleNumberAtlas.Glyph(c, row);
-                        float w = cell.width * height / BattleNumberAtlas.Em;
-                        float h = cell.height * height / BattleNumberAtlas.Em;
-                        Rect dest = new(cursor + (advance - w) * .5f, center.y - h * .5f, w, h);
+                        float w = cell.width * units;
+                        float h = cell.height * units;
+                        float x = cursor + advance * .5f;
+                        float y = row != 0 ? center.y - (x - center.x) * tilt : center.y;
+                        Rect dest = new(x - w * .5f, y - h * .5f, w, h);
                         GUI.DrawTextureWithTexCoords(dest, _numberAtlas, BattleNumberAtlas.Uv(cell), true);
                     }
                     cursor += advance;
                 }
+            }
+        }
+
+        private void DrawHealingCrosses(Rect bounds, float age, float scale)
+        {
+            const int count = 3;
+            const float delay = .13f;
+            const float duration = .68f;
+            if (age >= duration + (count - 1) * delay)
+                return;
+            Rect uv = BattleNumberAtlas.Uv(BattleNumberAtlas.HealingCross);
+            for (int i = 0; i < count; i++)
+            {
+                float t = (age - i * delay) / duration;
+                if (t < 0 || t >= 1)
+                    continue;
+                float pulse = 4 * t * (1 - t);
+                float side = i == 1 ? -1 : 1;
+                float x = side * (bounds.width * .5f + (i == 2 ? 12 : 6) * scale);
+                float y = (9 + 5 * i - 30 * t) * scale;
+                Vector2 center = bounds.center + new Vector2(x, y);
+                float size = (15 - 2 * i) * (.6f + .4f * pulse) * scale;
+                GUI.color = new Color(1, 1, 1, pulse);
+                GUI.DrawTextureWithTexCoords(new Rect(center.x - size * .5f, center.y - size * .5f, size, size), _numberAtlas, uv, true);
             }
         }
 
@@ -263,7 +350,14 @@ namespace Pal3.BattleEditor
             foreach (NumberLabel label in _numberLabels)
             {
                 BattleNumberFrame frame = label.Frame;
-                if (!label.Sparks || frame.AgeSeconds >= ImpactDuration)
+                if (!label.Emit)
+                    continue;
+                if (label.Healing)
+                {
+                    DrawHealingCrosses(_numberGroups[label.Group].Bounds, frame.AgeSeconds, scale);
+                    continue;
+                }
+                if (_impactCenters.Count >= maxBursts || frame.AgeSeconds >= ImpactDuration)
                     continue;
                 // One burst per nearby impact, even when a skill publishes
                 // several damage events together. Preserve each individual value.
@@ -281,10 +375,22 @@ namespace Pal3.BattleEditor
                 float travel = t * (2 - t);
                 float fade = 1 - t * t;
                 Vector2 center = label.Anchor;
-                Color ink = label.Enemy ? ColorOf(0xffe8a1u) : ColorOf(0xb1ddffu);
+                bool critical = label.Row == BattleNumberAtlas.CriticalRow;
+                Color ink = ColorOf(label.Row == BattleNumberAtlas.BlueRow ? 0xa0bcffu : critical ? 0xff9a55u : 0xf4dfb5u);
+                if (t < .55f)
+                {
+                    // One sharp diagonal cut, using the same atlas as the sparks.
+                    float flash = 1 - t / .55f;
+                    Color core = Color.Lerp(ink, Color.white, .65f);
+                    core.a = flash;
+                    GUI.color = core;
+                    RectInt slash = BattleNumberAtlas.Slash;
+                    Vector2 size = new Vector2(slash.width, slash.height) * ((critical ? .85f : .55f) * (.65f + travel) * scale);
+                    GUI.DrawTextureWithTexCoords(new Rect(center - size * .5f, size), _numberAtlas, BattleNumberAtlas.Uv(slash), true);
+                }
                 ink.a = fade;
                 GUI.color = ink;
-                int particles = label.Enemy ? 5 : 4;
+                int particles = critical ? 7 : label.Row == BattleNumberAtlas.BlueRow ? 4 : 5;
                 for (int i = 0; i < particles; i++)
                 {
                     int turn = Mathf.RoundToInt((i * 2.4f + frame.OffsetX * .17f) * BattleNumberAtlas.SparkAngles / Mathf.PI);
@@ -299,8 +405,6 @@ namespace Pal3.BattleEditor
                     GUI.DrawTextureWithTexCoords(new Rect(center + delta * scale - extent * .5f, extent),
                         _numberAtlas, uv, true);
                 }
-                if (_impactCenters.Count == maxBursts)
-                    break;
             }
         }
     }

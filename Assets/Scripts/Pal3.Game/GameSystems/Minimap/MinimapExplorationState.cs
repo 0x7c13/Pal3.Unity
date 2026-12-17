@@ -8,6 +8,7 @@ namespace Pal3.Game.GameSystems.Minimap
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using Core.Contract.Enums;
     using UnityEngine.Scripting;
 
     [Preserve]
@@ -16,6 +17,10 @@ namespace Pal3.Game.GameSystems.Minimap
         public HashSet<string> VisitedScenes = new();
         public string CurrentScene;
         public List<MinimapLayerExploration> Layers = new();
+
+        // The original keeps the last maze per NAV layer in memory only. Visiting a
+        // single-layer maze leaves the previous maze's upper map intact.
+        private readonly Dictionary<int, (string Key, MinimapLayerExploration Mask, bool Built)> _mazeLayers = new();
 
         internal static string SceneKey(string city, string scene) => (city + "/" + scene).ToLowerInvariant();
 
@@ -51,11 +56,27 @@ namespace Pal3.Game.GameSystems.Minimap
 
         internal void Leave()
         {
-            // The original fully reveals a room once it has been left and revisited.
+            // A visited room is built in full only when its native map is no longer cached.
             if (CurrentScene != null)
                 VisitedScenes.Add(CurrentScene);
             CurrentScene = null;
             Layers.Clear();
+        }
+
+        internal (MinimapLayerExploration Mask, bool Built) GetMapLayer(int index, int width, int height, SceneType type)
+        {
+            if (type == SceneType.Maze && _mazeLayers.TryGetValue(index, out var cached) && cached.Key == CurrentScene)
+            {
+                if (!Layers.Contains(cached.Mask))
+                    Layers.Add(cached.Mask);
+                return (cached.Mask, cached.Built);
+            }
+
+            bool built = type == SceneType.OutDoor || VisitedScenes.Contains(CurrentScene);
+            var mask = GetLayer(index, width, height, built);
+            if (type == SceneType.Maze)
+                _mazeLayers[index] = (CurrentScene, mask, built);
+            return (mask, built);
         }
 
         internal MinimapLayerExploration GetLayer(int index, int width, int height, bool revealAll)

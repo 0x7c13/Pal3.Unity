@@ -344,6 +344,75 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator M03VineInteractionChecksTheOriginBeforeClimbingBothWays()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m03", "1");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var state = Get<GameStateManager>();
+            var vine = (ClimbableObject)scene.GetSceneObject(18);
+            void FaceVine()
+            {
+                Vector3 toward = vine.GetGameEntity().Transform.Position - player.Transform.Position;
+                toward.y = 0f;
+                player.Transform.Forward = toward.normalized;
+            }
+
+            // The side of the vine is within the old renderer reach at both tiles.
+            // The first is beyond the native radius, the second behind the player.
+            foreach (int x in new[] { 362, 363 })
+            {
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, 388));
+                FaceVine();
+                if (x == 363)
+                    player.Transform.Forward = -player.Transform.Forward;
+                yield return null;
+                Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+                Assert.That(vine.IsDirectlyInteractable(Vector3.Distance(center, vine.GetRendererBounds().ClosestPoint(center))), Is.True);
+                Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+                yield return null;
+                Assert.That(state.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(x, 388)));
+            }
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 363, 395));
+            foreach (int destination in new[] { 372, 363 })
+            {
+                FaceVine();
+                Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+                yield return Wait(() => state.GetCurrentState() == GameState.Gameplay &&
+                    movement.GetTilePosition() == new Vector2Int(destination, 395), "climb M03 vine 18 to the opposite end");
+            }
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator M04EntranceReturnsToFirstAreaOnInvestigation()
+        {
+            yield return BootAndEnter();
+            ObjectMovementLoad("m04", "1");
+            var scenes = Get<SceneManager>();
+            var state = Get<GameStateManager>();
+            bool Arrived(string room, int x, int y) =>
+                scenes.GetCurrentScene() is { } scene && scene.GetSceneInfo().Is("m04", room) &&
+                state.GetCurrentState() == GameState.Gameplay &&
+                scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetTilePosition() == new Vector2Int(x, y);
+
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(2));
+            yield return Wait(() => Arrived("2", 219, 418), "enter M04/2 through script 1001");
+
+            // Object 16 is the arrow. The return script belongs to investigation box 125.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 218, 425));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 0));
+            yield return null;
+            Assert.That(Arrived("2", 218, 425), Is.True);
+            Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+            yield return Wait(() => Arrived("1", 199, 75), "return to M04/1 through script 1002");
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NalinCaveExitWallBlocksMovementAndRecoveryAvoidsTheSealedStrip()
         {
             yield return BootAndEnter();

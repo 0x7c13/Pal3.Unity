@@ -451,6 +451,54 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeDoorShaoyangWestGateBlocksPursuitUntilElementSwitchOpensIt()
+        {
+            yield return BootAndEnter();
+            GameScene scene = ObjectMovementLoad("m04", "1");
+            var map = scene.GetTilemap();
+            var gate = NativeDoor(scene, 60);
+            var mechanism = scene.GetSceneObject(67);
+            Assert.That(mechanism.ObjectInfo.LinkedObjectId, Is.EqualTo(gate.ObjectInfo.Id));
+            var player = scene.GetActorGameEntity(0);
+            var gameplay = Get<PlayerGamePlayManager>();
+            var start = new Vector2Int(66, 362);
+            var end = new Vector2Int(58, 362);
+            Vector3 inside = map.GetWorldPosition(start, 0);
+            Vector3 outside = map.GetWorldPosition(end, 0);
+            var route = new Queue<Vector3>();
+
+            int Chase()
+            {
+                Pal3.Instance.Execute(new ActorActivateCommand(16, 1));
+                var enemy = scene.GetActorGameEntity(16);
+                player.Transform.Position = outside;
+                enemy.Transform.Position = inside;
+                Camera camera = Camera.main;
+                camera.transform.position = inside + new Vector3(0, 15, 15);
+                camera.transform.LookAt(inside);
+                for (int i = 0; i < 30; i++)
+                    Call(gameplay, "UpdateFieldMonsters", .05f);
+                Assert.That(((IDictionary)Field(gameplay, "_pursuingMonsters")).Contains(16), Is.True);
+                int x = map.GetTilePosition(enemy.Transform.Position, 0).x;
+                Pal3.Instance.Execute(new ActorActivateCommand(16, 0));
+                return x;
+            }
+
+            Assert.That(gate.IsActivated, Is.True);
+            Assert.That(Chase(), Is.GreaterThan(61));
+            Assert.That(map.HasClearSight(0, start, end, monster: true), Is.False);
+            map.BuildMonsterRoute(0, inside, outside, route);
+            Assert.That(route, Is.Empty);
+
+            yield return NativeDoorRunPlayerInteraction(mechanism);
+            Assert.That(gate.IsActivated, Is.False);
+            Assert.That(map.HasClearSight(0, start, end, monster: true), Is.True);
+            map.BuildMonsterRoute(0, inside, outside, route);
+            Assert.That(route, Is.Not.Empty);
+            Assert.That(Chase(), Is.LessThan(61));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeDoorActualSingleMemberGroupRunsOnceWithoutTouchingUnrelatedDoors()
         {
             yield return BootAndEnter();

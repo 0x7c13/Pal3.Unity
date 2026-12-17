@@ -632,6 +632,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Actors.Single(actor => actor.Id == "E").Gauge, Is.EqualTo(before));
             for (int i = 0; i < 8; i++)
                 session.Step();
+            Assert.That(session.SpiritCaptureWheelStage, Is.Zero);
             Assert.That(session.Actors.Single(actor => actor.Id == "E").Gauge, Is.GreaterThan(before));
             Assert.That(session.WasSpiritCaptured("E"), Is.False);
         }

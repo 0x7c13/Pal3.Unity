@@ -27,6 +27,67 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapRetainsTheLastMazeAcrossTownUntilAnotherMazeReplacesIt()
+        {
+            yield return BootAndEnter();
+            var map = Get<MinimapManager>();
+            map.Execute(new ResetGameStateCommand());
+            var scene = SceneStorageLoad("m03", "1");
+            var layer = scene.GetTilemap().GetLayer(0);
+            Assert.That(scene.GetSceneInfo().SceneType, Is.EqualTo(SceneType.Maze));
+            int first = System.Array.FindIndex(layer.Tiles, tile => tile.DistanceToNearestObstacle > 1);
+            int x = first % layer.Width;
+            int y = first / layer.Width;
+            map.Execute(new PlayerActorTilePositionUpdatedNotification(x, y, 0, false));
+            var before = map.Capture().Layers[0];
+            int far = Enumerable.Range(0, layer.Tiles.Length).Last(index =>
+                layer.Tiles[index].DistanceToNearestObstacle > 1 && !before.IsRevealed(index % layer.Width, index / layer.Width));
+            int farX = far % layer.Width;
+            int farY = far / layer.Width;
+            int unexplored = Enumerable.Range(0, layer.Tiles.Length).First(index =>
+                layer.Tiles[index].DistanceToNearestObstacle > 1 && !before.IsRevealed(index % layer.Width, index / layer.Width) &&
+                (Mathf.Abs(index % layer.Width - farX) > 32 || Mathf.Abs(index / layer.Width - farY) > 32));
+            int nextX = unexplored % layer.Width;
+            int nextY = unexplored / layer.Width;
+            map.Execute(new PlayerActorTilePositionUpdatedNotification(farX, farY, 0, false));
+
+#if PAL3
+            SceneStorageLoad("q01", "b");
+#elif PAL3A
+            SceneStorageLoad("q03", "q03");
+#endif
+            SceneStorageLoad("m03", "1");
+            var returned = map.Capture().Layers[0];
+            Assert.That(returned.IsRevealed(farX, farY), Is.True, "Walking away from the entrance must survive a trip to town.");
+            Assert.That(returned.IsRevealed(nextX, nextY), Is.False, "Returning via town must not build the entire maze.");
+            map.Execute(new PlayerActorTilePositionUpdatedNotification(nextX, nextY, 0, false));
+            Assert.That(map.Capture().Layers[0].IsRevealed(nextX, nextY), Is.True, "Walking must still clear the fog.");
+            SceneStorageLoad("m02", "1");
+            SceneStorageLoad("m03", "1");
+            Assert.That(map.Capture().Layers[0].IsRevealed(0, 0), Is.True, "A different maze replaced the cached map.");
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MinimapSingleLayerMazeOnlyReplacesTheLowerMap()
+        {
+            yield return BootAndEnter();
+            var map = Get<MinimapManager>();
+            map.Execute(new ResetGameStateCommand());
+            SceneStorageLoad("m18", "3");
+            var original = map.Capture();
+            Assert.That(original.Layers.Count, Is.EqualTo(2));
+            Assert.That(original.Layers[1].IsRevealed(0, 0), Is.False);
+            SceneStorageLoad("m18", "4");
+            Assert.That(map.Capture().Layers.Count, Is.EqualTo(1));
+            SceneStorageLoad("m18", "3");
+            var returned = map.Capture();
+            Assert.That(returned.Layers[0].IsRevealed(0, 0), Is.True);
+            Assert.That(returned.Layers[1].IsRevealed(0, 0), Is.False);
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MinimapSlotWithOnlyVisitedScenesRebuildsTheActiveRoom()
         {
             yield return BootAndEnter();
@@ -214,7 +275,7 @@ namespace Pal3.Game.Tests
             Get<SceneManager>().LoadScene("m12", "1");
 #endif
             Call(Get<ScriptManager>(), "ClearScripts");
-            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.True);
+            Assert.That(map.Capture().Layers[0].IsRevealed(farX, farY), Is.False, "Reloading the same maze reuses the cached map.");
             Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             yield return null;
             map.LateUpdate(NativeMinimapView.OpeningDuration);

@@ -437,7 +437,7 @@ namespace Pal3.Battle
             if (requested < 0 && IsFleeWaiting(target))
                 InterruptFleeWaiting(target, "negative HP request interrupted escape waiting");
             bool displayed = target.ModelAlive && QueueNumber(target, 0, delta > 0 ? actual : delta,
-                delta > 0 ? 2.5f : 2f, delta < 0 && showAction, recovery: delta > 0);
+                delta > 0 ? 2.5f : 2f, delta < 0 && showAction, recovery: delta > 0, critical: critical && delta < 0);
             if (target.Hp == 0)
             {
                 if (before > 0 && target.Initial.ActorId == 7412)

@@ -272,6 +272,43 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TitleButtonsFitTheSixPaintedSlots()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            try
+            {
+                menu.ShowMenu();
+                Call(menu, "ShowNativeTitle");
+                yield return null;
+                Capture(View(), "Title-slots");
+
+                // Centers of the six ornaments on the 800x600 ditu background.
+                foreach (var (label, x, y) in new[]
+                {
+                    ("新的故事", 277, 98), ("旧的回忆", 517, 97),
+                    ("前尘听梦", 150, 298), ("游戏信息", 644, 300),
+                    ("仙剑图目", 277, 508), ("离开游戏", 519, 506),
+                })
+                {
+                    var button = ButtonFor(label);
+                    var rect = (RectTransform)button.transform;
+                    var center = rect.anchoredPosition + rect.rect.center;
+                    Assert.That(center.x, Is.EqualTo(x).Within(1), label);
+                    Assert.That(-center.y, Is.EqualTo(y).Within(1), label);
+                    Assert.That(rect.rect.size, Is.EqualTo(button.image.sprite.rect.size), label);
+                    TitleHoverPoint(button);
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+#endif
+
         private static Vector2 TitleHoverPoint(Button target)
         {
             var targetRect = (RectTransform)target.transform;

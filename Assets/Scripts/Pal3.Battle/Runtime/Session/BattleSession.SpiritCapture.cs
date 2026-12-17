@@ -22,11 +22,21 @@ namespace Pal3.Battle
         }
 
         private long _nextSpiritOrb;
+        private int _captureWheelTicks;
+
+        public int SpiritCaptureWheelStage
+        {
+            get;
+            private set;
+        }
+
         private readonly List<SpiritOrbRun> _spiritOrbs = new();
         private readonly HashSet<string> _spiritCapturedActors = new(StringComparer.Ordinal);
 
-        public IReadOnlyList<BattleSpiritOrbSnapshot> SpiritOrbs => Array.AsReadOnly(_spiritOrbs.Select(orb =>
-            new BattleSpiritOrbSnapshot(orb.Id, orb.Actor, orb.Element, orb.Orb.Position, orb.Destination, orb.Acceleration, orb.Orb.Origin)).ToArray());
+        public IReadOnlyList<BattleSpiritOrbSnapshot> SpiritOrbs => _spiritOrbs.Count == 0
+            ? Array.Empty<BattleSpiritOrbSnapshot>()
+            : Array.AsReadOnly(_spiritOrbs.Select(orb =>
+                new BattleSpiritOrbSnapshot(orb.Id, orb.Actor, orb.Element, orb.Orb.Position, orb.Destination, orb.Acceleration, orb.Orb.Origin)).ToArray());
 
         public bool WasSpiritCaptured(string actorId) => actorId != null && _spiritCapturedActors.Contains(actorId);
 
@@ -129,12 +139,29 @@ namespace Pal3.Battle
 
         private void AdvancePal3ASpiritOrbs()
         {
-            foreach (SpiritOrbRun orb in _spiritOrbs.ToArray())
-                if (orb.Orb.Advance((float)StepSeconds))
+            // PAL3A 0x4f2c44 / 0x50ec9b: open on actual orbs, close after
+            // the last arrival. The UI reveals one pair every 68.6 ms
+            // (0x513c8d), resetting the timer at each step.
+            int target = _spiritOrbs.Count == 0 ? 0 : 3;
+            if (SpiritCaptureWheelStage != target && ++_captureWheelTicks * StepSeconds >= .0686)
+            {
+                SpiritCaptureWheelStage += target == 0 ? -1 : 1;
+                _captureWheelTicks = 0;
+            }
+
+            for (int i = 0; i < _spiritOrbs.Count;)
+            {
+                SpiritOrbRun orb = _spiritOrbs[i];
+                if (!orb.Orb.Advance((float)StepSeconds))
                 {
-                    _spiritWheel = BattlePal3ARules.Gain(_spiritWheel, orb.Element, 1);
-                    _spiritOrbs.Remove(orb);
+                    i++;
+                    continue;
                 }
+                _spiritWheel = BattlePal3ARules.Gain(_spiritWheel, orb.Element, 1);
+                _spiritOrbs.RemoveAt(i);
+                if (_spiritOrbs.Count == 0)
+                    _captureWheelTicks = 0;
+            }
         }
 
         private void FlushPal3ASpiritOrbs()
@@ -142,6 +169,7 @@ namespace Pal3.Battle
             foreach (SpiritOrbRun orb in _spiritOrbs)
                 _spiritWheel = BattlePal3ARules.Gain(_spiritWheel, orb.Element, 1);
             _spiritOrbs.Clear();
+            SpiritCaptureWheelStage = 0;
         }
     }
 }

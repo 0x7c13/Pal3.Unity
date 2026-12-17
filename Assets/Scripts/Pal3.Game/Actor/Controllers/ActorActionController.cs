@@ -682,6 +682,14 @@ namespace Pal3.Game.Actor.Controllers
                     return;
                 }
 
+#if PAL3A
+                // RoleShowAction does not activate a companion. An inactive role
+                // neither renders nor waits for a one-shot (Q04/3011, Wen Hui).
+                // Keep scripted loop and hold poses available for later activation.
+                if (!_actor.IsActive && command.LoopCount > 0)
+                    return;
+#endif
+
                 // We can safely assume that when loop count > 0 or == -2 (1 time),
                 // the requested action will be played for finite times, which means
                 // it has to be triggered by the story script and we should wait for

@@ -17,7 +17,7 @@ namespace Pal3.BattleEditor
 
     public static class BattleDamageNumberColors
     {
-        public static uint DamageBase(BattleSide target) => target == BattleSide.Enemy ? 0xff5222u : 0x3232ffu;
+        public static uint DamageBase(BattleSide target) => target == BattleSide.Enemy ? 0xaa9271u : 0x5f6bdcu;
 
         public static uint Resolve(uint nativeColor, BattleDamageNumberColorMode mode, BattleSide target = BattleSide.Ally)
         {
@@ -29,7 +29,7 @@ namespace Pal3.BattleEditor
             {
                 BattleDamageNumberColorMode.Yellow => 0xffff00u,
                 BattleDamageNumberColorMode.White => 0xffffffu,
-                BattleDamageNumberColorMode.ByTarget => target == BattleSide.Enemy ? 0xffe77bu : 0xe3f4ffu,
+                BattleDamageNumberColorMode.ByTarget => target == BattleSide.Enemy ? 0xf4f6ffu : 0xf2f7ffu,
                 _ => nativeColor
             };
         }

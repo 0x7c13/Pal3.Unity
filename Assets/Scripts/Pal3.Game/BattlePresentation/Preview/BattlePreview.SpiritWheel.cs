@@ -56,9 +56,15 @@ namespace Pal3.BattleEditor
             // Released UI 0x50b63f / 0x513941: a 90x140 padded backdrop,
             // followed by five cropped pieces. Charge tiers use unwtN0..2;
             // the full tier uses wtN0. Native core order swaps wind/thunder.
-            Sprite("wll", 710, 20, 90, 140);
-            if (wheelControls)
+            // Capture also opens the wheel, without registering command buttons
+            // or giving focus to Nangong while the player controls another actor.
+            int stage = wheelControls ? 3 : combat.SpiritCaptureWheelStage;
+            if (stage > 0)
             {
+                Sprite("wll", 710, 20, 90, 140);
+                if (!wheelControls)
+                    Sprite("unbs", BeastButton.x, BeastButton.y, BeastButton.width, BeastButton.height);
+                var charges = combat.Pal3AState.SpiritWheel.Charges;
                 for (int element = 0; element < 5; element++)
                 {
                     BattleSpiritRect target = SpiritWheelTarget(element);
@@ -68,7 +74,9 @@ namespace Pal3.BattleEditor
                         3 => 2,
                         _ => element
                     };
-                    int tier = combat.Pal3AState.SpiritWheel.Charges[element] / 3;
+                    if (Math.Abs(ui - 2) >= stage)
+                        continue;
+                    int tier = charges[element] / 3;
                     string image = (tier < 3 ? "unwt" : "wt") + (4 - ui) + (tier < 3 ? tier : 0);
                     int skill = element switch
                     {
@@ -79,7 +87,7 @@ namespace Pal3.BattleEditor
                     Color previous = GUI.color;
                     try
                     {
-                        if (focusedControl == "wheel:" + skill)
+                        if (wheelControls && focusedControl == "wheel:" + skill)
                         {
                             float pulse = .65f + .35f * MathF.Sin((float)BattleGui.TimeSeconds * 7.8f);
                             GUI.color *= new Color(pulse, pulse, pulse, 1);

@@ -173,9 +173,12 @@ namespace Pal3.BattleEditor.Tests
         [TestCase(.8f, -1234, false, 1)]
         [TestCase(0f, 0, false, 1)]
         [TestCase(0f, -1234, true, 3)]
+        [TestCase(0f, -1234, true, 3, true)]
         [TestCase(.8f, -1234, false, 3)]
         [TestCase(0f, 0, false, 3)]
-        public void BothSidesKeepDistinctNumbersAndOnlyFreshDamageEmitsSparks(float age, int value, bool sparks, int hitsPerSide)
+        [TestCase(.4f, 1234, false, 1)]
+        [TestCase(1.1f, 1234, false, 1)]
+        public void BothSidesKeepDistinctNumbersAndOnlyFreshDamageEmitsSparks(float age, int value, bool sparks, int hitsPerSide, bool critical = false)
         {
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT") ??
                 Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data", BattleData.Variant));
@@ -205,6 +208,8 @@ namespace Pal3.BattleEditor.Tests
                 Set(nameof(BattleEvent.Target), scenario.Participants[i % 2].InstanceId);
                 Set(nameof(BattleEvent.NumberPosition), new BattleMovementPoint(i % 2 == 0 ? 50 : -50, 0, 0));
                 Set(nameof(BattleEvent.RequestedDelta), value);
+                Set(nameof(BattleEvent.NumberIsRecovery), value > 0);
+                Set(nameof(BattleEvent.Critical), critical);
                 Set(nameof(BattleEvent.DurationSeconds), 2f);
                 Set(nameof(BattleEvent.NumberStartedTime), -age);
                 Set(nameof(BattleEvent.NumberOffset), 16);
@@ -220,8 +225,8 @@ namespace Pal3.BattleEditor.Tests
                     canvas.Background = background;
                     canvas.Paint();
                     Assert.That(canvas.Restored, Is.True);
-                    AssertImpactPixels(canvas, sparks, false, hitsPerSide);
-                    AssertImpactPixels(canvas, sparks, true, hitsPerSide);
+                    AssertImpactPixels(canvas, sparks, false, hitsPerSide, critical, value > 0 ? age : null);
+                    AssertImpactPixels(canvas, sparks, true, hitsPerSide, critical, value > 0 ? age : null);
                 }
             }
             if (sparks && hitsPerSide == 3)
@@ -246,6 +251,7 @@ namespace Pal3.BattleEditor.Tests
                 Set(nameof(BattleEvent.Resource), Math.Max(0, resource));
                 Set(nameof(BattleEvent.NumberIsMiss), resource == -1);
                 Set(nameof(BattleEvent.NumberIsRecovery), resource == 0);
+                Set(nameof(BattleEvent.NumberStartedTime), -.4f);
                 Set(nameof(BattleEvent.RequestedDelta), resource > 2 ? -10 : 123);
                 Set(nameof(BattleEvent.DurationSeconds), 2f);
                 events.Add(caption);
@@ -270,7 +276,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(measured, Is.True);
         }
 
-        private static void AssertImpactPixels(Canvas canvas, bool sparks, bool enemy, int hitsPerSide = 0)
+        private static void AssertImpactPixels(Canvas canvas, bool sparks, bool enemy, int hitsPerSide = 0, bool critical = false, float? healingAge = null)
         {
             RenderTexture buffer = canvas.RenderTarget;
             Vector2 density = new(buffer.width / Canvas.Size.x, buffer.height / Canvas.Size.y);
@@ -293,53 +299,83 @@ namespace Pal3.BattleEditor.Tests
                     width, height), 0, 0);
                 texture.Apply();
                 Color32[] pixels = texture.GetPixels32();
+                if (healingAge.HasValue)
+                {
+                    // The green brush fills the middle. The small crosses are
+                    // outside the four digits and disappear before the number.
+                    int digits = 0, crosses = 0;
+                    for (int i = 0; i < pixels.Length; i++)
+                    {
+                        Color32 pixel = pixels[i];
+                        if (pixel.g < 140 || pixel.g - pixel.r < 24 || pixel.g - pixel.b < 12)
+                            continue;
+                        if (Mathf.Abs(i % width - width / 2) > 42 * scale * density.x)
+                            crosses++;
+                        else
+                            digits++;
+                    }
+                    Assert.That(digits, Is.GreaterThan(20));
+                    Assert.That(crosses > 0, Is.EqualTo(healingAge.Value < 1));
+                    return;
+                }
                 int sparkPixels = 0, inkLeft = width, inkRight = 0, inkBottom = height, inkTop = 0;
-                int highlightY = -1, baseY = -1;
+                int highlightY = 0, baseY = 0, redCore = 0;
+                int highlights = 0, bases = 0;
+                // Only mask the flash when present. A zero can extend into that region.
+                float labelStart = height / 4 + (sparks ? 29 * scale * density.y : 0);
                 for (int y = 0; y < height; y++)
                 {
                     int inkPixels = 0;
                     for (int x = 0; x < width; x++)
                     {
                         Color32 pixel = pixels[y * width + x];
-                        if (enemy ? pixel.r <= 140 || pixel.r - pixel.b <= 50 : pixel.b <= 140 || pixel.b - pixel.r <= 12)
+                        bool silver = pixel.r >= 155 && pixel.r - pixel.b is >= 8 and <= 56 && pixel.r >= pixel.g;
+                        bool fire = pixel.r >= 185 && pixel.r - pixel.g > 72;
+                        bool blue = pixel.b >= 155 && pixel.b - pixel.r > 16;
+                        if (enemy ? !silver && !fire : !blue)
                             continue;
                         inkPixels++;
-                        // ReadPixels starts at the bottom. Check the first gradient
-                        // above the particles, independent of the background.
-                        if (y < height / 4 + 29 * scale * density.y)
+                        if (y < labelStart)
                             continue;
                         inkLeft = Math.Min(inkLeft, x);
                         inkRight = Math.Max(inkRight, x);
-                        // A translucent indigo edge on white also looks pale.
-                        // Sample the high-intensity core, excluding the outline.
-                        int primary = enemy ? pixel.r : pixel.b;
-                        if (primary < 212)
-                            continue;
-                        if (pixel.g > 165 && (enemy || pixel.g - pixel.r >= 8) && highlightY < 0)
-                            highlightY = y;
-                        if (primary - pixel.g > 95 && baseY < 0)
-                            baseY = y;
+                        // The tilted brush can have both colors on the same scanline.
+                        // Compare the vertical centers of the light and dark strokes.
+                        if (fire)
+                            redCore++;
+                        if (pixel.g > (enemy ? 165 : 155))
+                        {
+                            highlightY += y;
+                            highlights++;
+                        }
+                        else
+                        {
+                            baseY += y;
+                            bases++;
+                        }
                     }
                     if (y < height / 4)
                         sparkPixels += inkPixels;
-                    if (inkPixels >= 2 && y >= height / 4 + 29 * scale * density.y)
+                    if (inkPixels >= 2 && y >= labelStart)
                     {
                         inkBottom = Math.Min(inkBottom, y);
                         inkTop = y;
                     }
                 }
-                Assert.That(baseY, Is.GreaterThanOrEqualTo(0));
+                if (enemy && hitsPerSide > 0)
+                    Assert.That(redCore > 0, Is.EqualTo(critical), "Only critical hits have a red core.");
+                Assert.That(bases, Is.Positive);
+                Assert.That(highlights, Is.Positive);
                 if (hitsPerSide > 1)
                 {
                     // Overlapping glyphs can put one highlight below another glyph's base.
                     // Bound the whole cluster by the glyph height plus its vertical scatter.
-                    Assert.That(highlightY, Is.GreaterThanOrEqualTo(0));
                     Assert.That(inkTop - inkBottom, Is.InRange(12 * scale * density.y, 69 * scale * density.y));
                     Assert.That(inkRight - inkLeft, Is.GreaterThan(18 * scale * density.x));
                 }
                 else
                 {
-                    Assert.That(highlightY, Is.GreaterThan(baseY), "The light end of each gradient must face up.");
+                    Assert.That((float)highlightY / highlights, Is.GreaterThan((float)baseY / bases), "The light end of each gradient must face up.");
                 }
                 Assert.That(sparkPixels > 1, Is.EqualTo(sparks), "Only fresh, nonzero damage should flash below the label.");
             }

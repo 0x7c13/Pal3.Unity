@@ -49,7 +49,7 @@ namespace Pal3.Game.Rendering.Toon
             light.cullingMask = SceneLayers;
             light.shadowNearPlane = 0.25f;
             light.GetUniversalAdditionalLightData().additionalLightsShadowResolutionTier =
-                UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierLow;
+                UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierMedium;
             ConfigureFireFill(light, enhanced, indoors, settings);
             return light;
         }

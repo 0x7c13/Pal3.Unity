@@ -560,6 +560,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(critical.Targets, Is.EqualTo(new[] { "A" }));
             Assert.That(critical.Origin, Is.EqualTo(guardian.Position));
             Assert.That(critical.Origin, Is.Not.EqualTo(Snapshot(session, "B").Position));
+            Steps(session, 3);
+            Assert.That(session.Events.Single(entry => entry.Kind == BattleEventKind.NumberShown && entry.Target == "A").Critical, Is.True);
         }
 
         [TestCase("PAL3")]
