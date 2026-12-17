@@ -11,30 +11,14 @@ namespace Pal3.Game.Tests
 
     public sealed class SceneStorageRulesTests
     {
-        [TestCase(SceneType.OutDoor, "t01", true)]
-        [TestCase(SceneType.InDoor, "t01", true)]
-        [TestCase(SceneType.Maze, "m01", true)]
-        [TestCase(SceneType.Maze, "t01", true)]
-        [TestCase(SceneType.Maze, "m02", true)]
-        [TestCase(SceneType.Maze, "m04", true)]
-        [TestCase(SceneType.InDoor, "m020", true)]
-        [TestCase(SceneType.OutDoor, "m04", true)]
-        [TestCase((SceneType)99, "t01", false)]
-        public void OrdinarySaveAllowsAllValidGameplaySceneTypesIncludingMazes(SceneType type, string city, bool allowed)
+        [TestCase(SceneType.OutDoor, true, true)]
+        [TestCase(SceneType.InDoor, true, true)]
+        [TestCase(SceneType.Maze, false, true)]
+        [TestCase((SceneType)99, false, false)]
+        public void OrdinarySavingOnlyRelaxesMazeRestriction(SceneType type, bool normal, bool withModifier)
         {
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, city), Is.EqualTo(allowed));
-        }
-
-        [TestCase(SceneType.OutDoor)]
-        [TestCase(SceneType.InDoor)]
-        [TestCase(SceneType.Maze)]
-        public void M02ScenesAllowOrdinarySavingAcrossAllSceneTypes(SceneType type)
-        {
-#if PAL3
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.True);
-#elif PAL3A
-            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, "M02"), Is.True);
-#endif
+            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, false), Is.EqualTo(normal));
+            Assert.That(SceneStorageRules.AllowsOrdinarySave(type, true), Is.EqualTo(withModifier));
         }
 
         [TestCase("m04")]

@@ -113,6 +113,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 Pal3.Instance.Execute(new ActorSetTilePositionCommand(ActorConstants.PlayerActorVirtualID,
                         ObjectInfo.Parameters[0],
                         ObjectInfo.Parameters[1]));
+                var player = ctx.PlayerActorGameEntity.Transform;
+                Vector3 exit = player.Position - destination.Transform.Position;
+                exit.y = 0f;
+                if (exit.sqrMagnitude > 0.0001f)
+                    player.Forward = exit.normalized;
                 delivered = true;
 #elif PAL3A
                 yield return GetCvdModelRenderer().PlayAnimationAsync(1.9f, 1, 1f, true);

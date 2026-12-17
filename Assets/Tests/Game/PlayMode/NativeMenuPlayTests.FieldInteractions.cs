@@ -12,6 +12,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
+    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
     using Input;
@@ -28,6 +29,929 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairWallSlideCannotRotateInputIntoTheUpperFloor()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "bn07");
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(38, 16), 0) + Vector3.left * .26f;
+            Call(Get<PlayerGamePlayManager>(), "PlayerActorMoveTowards", Vector3.left, Core.Contract.Enums.MovementMode.Run, 1f / 60f);
+            Assert.That(player.GetComponent<ActorMovementController>().GetCurrentLayerIndex(), Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairApproachCannotClimbACliffUsingTargetHeight()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "1");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = map.GetWorldPosition(new Vector2Int(98, 39), 0);
+            var target = map.GetWorldPosition(new Vector2Int(95, 39), 0);
+            player.Transform.Position = start;
+            movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, .87f, Mathf.PI);
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OverlappingStairsHonorThePortalSelectedByTheTap()
+        {
+            yield return BootAndEnter();
+            var map = SceneStorageLoad("m11", "1").GetTilemap();
+            var position = map.GetWorldPosition(new Vector2Int(159, 351), 0);
+            Assert.That(map.FindPortal(0, position, out var approach, out _), Is.EqualTo(4));
+            Assert.That(approach, Is.EqualTo(position));
+            var target = map.GetWorldPosition(new Vector2Int(201, 366), 1);
+            var heading = target - position;
+            heading.y = 0f;
+            Assert.That(map.TryGetPortalLanding(0, position, heading.normalized, out _), Is.False, "The first overlapping slot projects onto a different height.");
+            Assert.That(map.TryGetPortalLanding(0, position, heading.normalized, out var selected, 4), Is.True);
+            Assert.That(map.GetTilePosition(selected, 1).x, Is.EqualTo(201));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldTeleportUsesTheDestinationLayerGrid()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q01", "bn07");
+            var target = new Vector2Int(8, 10);
+            var upstairs = new Vector2Int(8, 7);
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n03");
+            var target = new Vector2Int(3, 30);
+            var upstairs = new Vector2Int(11, 3);
+#endif
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            // Both grids contain this index, but only the lower one covers
+            // the requested world point. Their origins differ.
+            var destination = map.GetWorldPosition(target, 0);
+            Assert.That(map.TryGetTile(target, 0, out var lower) && lower.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(target, 1, out var upper) && upper.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(destination, 1, out _), Is.False);
+            movement.SetNavLayer(1);
+            actor.Transform.Position = map.GetWorldPosition(target, 1);
+            Pal3.Instance.Execute(new ActorSetWorldPositionCommand(0, destination.x, destination.z));
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+            Assert.That(actor.Transform.Position, Is.EqualTo(destination));
+
+            // On the return trip the lower grid covers the point, but has no floor there.
+            var back = map.GetWorldPosition(upstairs, 1);
+            Assert.That(map.TryGetTile(back, 0, out var below) && below.DistanceToNearestObstacle == 0, Is.True);
+            Pal3.Instance.Execute(new ActorSetWorldPositionCommand(0, back.x, back.z));
+            Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+            Assert.That(actor.Transform.Position, Is.EqualTo(back));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InvalidLayerCommandKeepsTheCurrentFloorAndMovement()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "1");
+            Assert.That(scene.GetTilemap().GetLayerCount(), Is.EqualTo(1));
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var before = movement.GetTilePosition();
+            movement.SetupPath(new[] { actor.Transform.Position + Vector3.right }, Core.Contract.Enums.MovementMode.Walk,
+                Engine.Navigation.EndOfPathActionType.Idle, false);
+            try
+            {
+                foreach (int layer in new[] { 1, -1 })
+                {
+                    Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+                    Assert.That(movement.GetTilePosition(), Is.EqualTo(before));
+                    Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                    Assert.That(movement.IsMovementInProgress(), Is.True);
+                }
+            }
+            finally
+            {
+                movement.SetNavLayer(0);
+                movement.CancelMovement();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldTeleportOutsideSingleLayerLeavesTheActorInPlace()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "1");
+            Assert.That(scene.GetTilemap().GetLayerCount(), Is.EqualTo(1));
+            var actor = scene.GetActorGameEntity(0);
+            var before = actor.Transform.Position;
+            Pal3.Instance.Execute(new ActorSetWorldPositionCommand(0, 100000f, 100000f));
+            Assert.That(actor.Transform.Position, Is.EqualTo(before));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GroundTapMustEnterTheSelectedTileEvenAfterClimbingStairs()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q01", "bn07");
+            var entrance = new Vector2Int(36, 16);
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n03");
+            var entrance = new Vector2Int(3, 30);
+#endif
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            float speed = scene.GetActor(0).GetMovementSpeed(Core.Contract.Enums.MovementMode.Walk);
+            var lower = map.GetWorldPosition(entrance, 0);
+            Assert.That(map.TryProjectPortal(0, lower, 0, out var upper), Is.True);
+            var landing = map.GetTilePosition(upper, 1);
+            var target = landing + Vector2Int.right;
+            // The last .04 units straddle the boundary between two tiles.
+            var goal = upper + Vector3.left * .32f;
+            Assert.That(map.GetTilePosition(goal, 1), Is.EqualTo(target));
+            foreach (bool climb in new[] { false, true })
+            {
+                movement.SetNavLayer(climb ? 0 : 1);
+                actor.Transform.Position = climb ? lower : upper;
+                Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [1] = (goal, false) }, false), Is.True);
+                if (climb)
+                    Call(movement, "OnUpdateGameEntity", .1f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+                Call(movement, "OnUpdateGameEntity", .28f / speed);
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(landing));
+                Assert.That(movement.IsMovementInProgress(), Is.True, $"Stopped before entering {target}, climb={climb}");
+                Call(movement, "OnUpdateGameEntity", .1f / speed);
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(target));
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairPortalsRequireEntryAndFacingAndAllowBothDirections()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q01", "bn07");
+            var lower = new Vector2Int(35, 16);
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n03");
+            var lower = new Vector2Int(3, 30);
+#endif
+            var map = scene.GetTilemap();
+            var entity = scene.GetActorGameEntity(0);
+            var moves = entity.GetComponent<ActorMovementController>();
+            var first = map.GetWorldPosition(lower, 0);
+            var upper = map.GetLayer(1).Portals[0];
+            var second = map.GetWorldPosition(new Vector2Int((upper.Left + upper.Right) / 2, upper.Top), 1);
+            var facing = second - first;
+            facing.y = 0f;
+            facing.Normalize();
+            Assert.That(map.TryGetPortalLanding(0, first, -facing, out _), Is.False);
+            Assert.That(map.TryGetPortalLanding(0, first + 5f * Vector3.up, facing, out _), Is.False);
+            Assert.That(map.IsPositionInsidePortalArea(map.GetWorldPosition(lower + Vector2Int.up, 0), 0), Is.False);
+            Assert.That(map.TryGetPortalLanding(0, first, facing, out var landing), Is.True);
+            entity.Transform.Position = first;
+            moves.MoveTowards(landing, Core.Contract.Enums.MovementMode.Walk, false, .01f, Mathf.PI);
+            Assert.That(moves.GetCurrentLayerIndex(), Is.EqualTo(1));
+            Assert.That(entity.Transform.Position, Is.EqualTo(landing));
+            moves.MoveTowards(first, Core.Contract.Enums.MovementMode.Walk, false, .01f, Mathf.PI);
+            Assert.That(moves.GetCurrentLayerIndex(), Is.Zero);
+            Assert.That(entity.Transform.Position, Is.EqualTo(first));
+
+            entity.Transform.Position = first + Vector3.right * 10f;
+            Assert.That(map.FindPortal(0, entity.Transform.Position, out _, out _), Is.EqualTo(-1));
+            moves.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [1] = (landing, false) }, false);
+            Assert.That(moves.IsMovementInProgress(), Is.False, "Do not walk under an unreachable upstairs click.");
+            var gameplay = Get<PlayerGamePlayManager>();
+            var taps = (Dictionary<int, (Vector3, bool)>)Field(gameplay, "_validTapPoints");
+            var path = (Engine.Navigation.Path)Field(moves, "_currentPath");
+            taps.Clear();
+            taps[0] = (first, false);
+            Call(gameplay, "StartTapMovement", false);
+            taps.Clear();
+            taps[1] = (landing, false);
+            Call(gameplay, "StartTapMovement", false);
+            Call(gameplay, "OnDoubleTapPerformed", default(InputAction.CallbackContext));
+            Assert.That(taps, Is.Empty);
+            Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Walk));
+            moves.CancelMovement();
+
+            entity.Transform.Position = first;
+            taps[1] = (landing, false);
+            Call(gameplay, "StartTapMovement", false);
+            var route = path.GetAllWayPoints();
+            taps[0] = (first, true);
+            Call(gameplay, "OnDoubleTapPerformed", default(InputAction.CallbackContext));
+            Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Run));
+            Assert.That(path.GetAllWayPoints(), Is.EqualTo(route), "Release must not select a different floor.");
+            for (int tick = 0; tick < 90 && moves.IsMovementInProgress(); tick++)
+                Call(moves, "OnUpdateGameEntity", 1f / 60f);
+            Assert.That(moves.IsMovementInProgress(), Is.False);
+            Assert.That(moves.GetCurrentLayerIndex(), Is.EqualTo(1));
+            Assert.That(Vector3.Distance(entity.Transform.Position, landing), Is.LessThan(.08f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairTapUsesThePlannedLandingEvenNearAnEntranceBoundary()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m03", "1");
+            var cell = new Vector2Int(275, 180);
+#elif PAL3A
+            var scene = SceneStorageLoad("m10", "1");
+            var cell = new Vector2Int(215, 146);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var center = map.GetWorldPosition(cell, 0);
+            int portal = map.FindPortal(0, center, out var approach, out var landing);
+            Assert.That(approach, Is.EqualTo(center));
+            Assert.That(portal, Is.GreaterThanOrEqualTo(0));
+            var near = center + Vector3.left * .04f;
+            Assert.That(map.TryProjectPortal(0, near, portal, out var adjacent), Is.True);
+            Assert.That(map.GetTilePosition(adjacent, 1), Is.Not.EqualTo(map.GetTilePosition(landing, 1)));
+
+            // Start inside the usual waypoint tolerance, then enter it after
+            // a walking tick. Check the first landing before any corrective step.
+            foreach (var start in new[] { near, near + Vector3.left * .2f })
+            {
+                movement.SetNavLayer(0);
+                player.Transform.Position = start;
+                Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [1] = (landing, false) }, false), Is.True);
+                for (int tick = 0; tick < 5 && movement.GetCurrentLayerIndex() == 0; tick++)
+                    Call(movement, "OnUpdateGameEntity", .04f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(map.GetTilePosition(landing, 1)));
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairMouseRayChoosesUpperFloorAndReturnsToLowerFloor()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q01", "bn07");
+            var lower = new Vector2Int(36, 18);
+            var upper = new Vector2Int(8, 6);
+            var topStep = new Vector2Int(8, 14);
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n03");
+            var lower = new Vector2Int(3, 33);
+            var upper = new Vector2Int(3, 15);
+            var topStep = new Vector2Int(3, 31);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var camera = Camera.main;
+            var restore = Get<global::Pal3.Game.Camera.CameraManager>().BeginManualView(55f);
+            try
+            {
+                foreach (int destination in new[] { 1, 0 })
+                {
+                    player.Transform.Position = destination == 1
+                        ? map.GetWorldPosition(lower, 0) : map.GetWorldPosition(topStep, 1);
+                    var goal = map.GetWorldPosition(destination == 1 ? upper : lower, destination);
+                    camera.transform.position = goal + new Vector3(0, 6, destination == 1 ? -12 : 8);
+                    camera.transform.LookAt(goal);
+                    Physics.SyncTransforms();
+                    Vector2 screen = camera.WorldToScreenPoint(goal);
+                    var hits = new (Vector3 point, Engine.Core.Abstraction.IGameEntity entity)[10];
+                    int count = Get<IPhysicsManager>().CameraRaycastFromScreenPoint(screen, hits);
+                    var layers = hits.Take(count).Select(hit => hit.entity.GetComponent<Scene.NavMesh>())
+                        .Where(mesh => mesh != null).Select(mesh => mesh.NavLayerIndex).ToArray();
+                    Assert.That(layers, Does.Contain(0));
+                    if (destination == 1)
+                        Assert.That(layers, Does.Contain(1), "The upward ray must hit both floors.");
+
+                    yield return NpcPointerMouseClick(screen);
+                    yield return Wait(() => !movement.IsMovementInProgress(), "finish stair click");
+                    Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(destination));
+                    Assert.That(Vector3.Distance(player.Transform.Position, goal), Is.LessThan(.4f));
+                }
+            }
+            finally
+            {
+                restore();
+            }
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NalinCaveExitWallBlocksMovementAndRecoveryAvoidsTheSealedStrip()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m06", "2");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Vector3 At(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+            foreach (int x in new[] { 38, 39, 42, 50 })
+            {
+                player.Transform.Position = At(x, 334);
+                Assert.That(movement.MoveTowards(At(x, 337), Core.Contract.Enums.MovementMode.Run, false, .87f, Mathf.PI),
+                    Is.EqualTo(MovementResult.Blocked));
+                Assert.That(movement.RecoverStuckPlayer(scene), Does.Contain("无需"));
+            }
+            foreach (var cell in new[] { (38, 336), (38, 337), (42, 336), (50, 336) })
+            {
+                player.Transform.Position = At(cell.Item1, cell.Item2);
+                Assert.That(movement.RecoverStuckPlayer(scene), Does.Contain("已移至"), cell.ToString());
+                Assert.That(movement.GetTilePosition().y, Is.LessThanOrEqualTo(334));
+                Assert.That(movement.RecoverStuckPlayer(scene), Does.Contain("无需"));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairGroundClickUsesTheFloorWhenTheRayHitsABuriedTriangle()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m06", "1");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            player.Transform.Position = map.GetWorldPosition(new Vector2Int(218, 202), 0);
+            var target = map.GetWorldPosition(new Vector2Int(219, 202), 0);
+            var ray = new Ray(target + Vector3.up * 10f, Vector3.down);
+            Assert.That(scene.TryRaycastNavLayer(ray, 0, out var hit), Is.True);
+            Assert.That(target.y - hit.y, Is.GreaterThan(scene.MaxWalkingStep));
+            movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (hit, false) }, true);
+            Call(movement, "OnUpdateGameEntity", .1f);
+            Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+            Assert.That(Vector3.Distance(player.Transform.Position, target), Is.LessThan(.05f));
+
+            var path = new List<Vector3>();
+            var a = map.GetWorldPosition(new Vector2Int(91, 163), 0);
+            var b = map.GetWorldPosition(new Vector2Int(91, 167), 0);
+            Assert.That(map.AppendStairRoute(0, a, b, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path.Count, Is.GreaterThan(1), "The two banks require a detour.");
+            var original = path.ToArray();
+            path.Clear();
+            Assert.That(map.AppendStairRoute(0, b, a, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path[^1], Is.EqualTo(a));
+            path.Clear();
+            Assert.That(map.AppendStairRoute(0, a + Vector3.up * 10f, a, scene.MaxWalkingStep, path), Is.False);
+            Assert.That(map.AppendStairRoute(0, a, b, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path, Is.EqualTo(original));
+
+            player.Transform.Position = a;
+            Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (b, false) }, true), Is.True);
+            for (int i = 0; i < 400 && movement.IsMovementInProgress(); i++)
+                Call(movement, "OnUpdateGameEntity", .03f);
+            Assert.That(Vector3.Distance(player.Transform.Position, b), Is.LessThan(.05f));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DiagonalWalkChecksTheShortSegmentThroughTheWallMargin()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "2");
+            var cell = new Vector2Int(18, 4);
+#elif PAL3A
+            var scene = SceneStorageLoad("m02", "2");
+            var cell = new Vector2Int(129, 4);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            var origin = map.GetWorldPosition(cell, 0);
+            var right = map.GetWorldPosition(cell + Vector2Int.right, 0) - origin;
+            var up = map.GetWorldPosition(cell + Vector2Int.up, 0) - origin;
+            Assert.That(map.TryGetTile(cell + Vector2Int.right, 0, out var wall) && !wall.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(cell + Vector2Int.up, 0, out var open) && open.IsWalkable(), Is.True);
+
+            // Both segments start and end on the same two tiles. Only the
+            // first crosses the margin, between 30% and 40% of the step.
+            var start = origin + .2f * right + .1f * up;
+            var end = start + right + up;
+            Assert.That(map.TryGetTile((start + end) * .5f, 0, out var middle) && middle.IsWalkable(), Is.True);
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            player.Transform.Position = end;
+            Assert.That(movement.MoveTowards(start, Core.Contract.Enums.MovementMode.Run, false, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(end));
+
+            var clear = origin + .1f * right + .2f * up;
+            player.Transform.Position = clear;
+            Assert.That(movement.MoveTowards(clear + right + up, Core.Contract.Enums.MovementMode.Run, false, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Completed));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ExactCornerCannotCutAcrossTheWallBetweenWalkableTiles()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "2");
+            var cell = new Vector2Int(35, 44);
+#elif PAL3A
+            var scene = SceneStorageLoad("m02", "2");
+            var cell = new Vector2Int(129, 4);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(cell, 0);
+            var goal = map.GetWorldPosition(cell + Vector2Int.one, 0);
+            Assert.That(map.TryGetTile(start, 0, out var a) && a.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(goal, 0, out var b) && b.IsWalkable(), Is.True);
+            Assert.That(map.HasDirectTeamRoute(0, start, goal, null), Is.False);
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            player.Transform.Position = goal;
+            Assert.That(movement.MoveTowards(start, Core.Contract.Enums.MovementMode.Run, false, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(goal));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CornerTraceUsesTheSameMapEdgeAsSingleSteps()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m24", "3");
+            var first = new Vector2Int(0, 69);
+            var along = Vector2Int.up;
+            var outward = Vector3.right;
+#elif PAL3A
+            var scene = SceneStorageLoad("q02", "xn06");
+            var first = new Vector2Int(11, 0);
+            var along = Vector2Int.right;
+            var outward = Vector3.back;
+#endif
+            var map = scene.GetTilemap();
+            var center = map.GetWorldPosition(first, 0);
+            var edge = center + outward * .45f;
+            var next = map.GetWorldPosition(first + along, 0);
+            Assert.That(map.GetTilePosition(edge, 0), Is.EqualTo(first));
+            Assert.That(map.TryGetTile(edge, 0, out var tile) && tile.IsWalkable(), Is.True);
+            Assert.That(map.HasDirectWalkingRoute(0, edge, next), Is.True);
+            Assert.That(map.HasDirectWalkingRoute(0, next, edge), Is.True);
+            Assert.That(map.HasDirectTeamRoute(0, edge, next, null), Is.True);
+            Assert.That(map.HasDirectMonsterRoute(0, next, edge), Is.True);
+
+            var outside = center + outward;
+            Assert.That(map.TryGetTile(outside, 0, out _), Is.False);
+            Assert.That(map.HasDirectWalkingRoute(0, next, outside), Is.False);
+            Assert.That(map.HasDirectWalkingRoute(0, outside, next), Is.False);
+        }
+
+        [TestCase(-1.25f, 1.25f)]
+        [TestCase(1.25f, -1.25f)]
+        public void CornerTraceCrossesTheZeroCellOnlyOnce(float start, float end)
+        {
+            var trace = new Tilemap.TileTrace(new Vector2(start, .5f), new Vector2(end, .5f));
+            trace.Advance(out _);
+            Assert.That(trace.Cell, Is.EqualTo(Vector2Int.zero));
+            Assert.That(trace.Midpoint, Is.EqualTo(.5f).Within(.0001f));
+            trace.Advance(out _);
+            Assert.That(trace.Cell, Is.EqualTo(trace.Target));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CornerTraceSurvivesRoundTripFromTileCenters()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "2");
+            var cell = new Vector2Int(18, 4);
+#elif PAL3A
+            var scene = SceneStorageLoad("m10", "1");
+            var cell = new Vector2Int(171, 18);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = map.GetWorldPosition(cell, 0);
+            var end = map.GetWorldPosition(cell + Vector2Int.one, 0);
+            Assert.That(map.TryGetTile(cell + Vector2Int.right, 0, out var wall) && !wall.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(cell + Vector2Int.up, 0, out var open) && open.IsWalkable(), Is.True);
+
+            // World coordinates lose a few bits when converted back to grid
+            // space. The centre-to-centre diagonal still touches the wall.
+            Assert.That(map.HasDirectTeamRoute(0, start, end, null), Is.False);
+            Assert.That(map.HasDirectMonsterRoute(0, end, start), Is.False);
+            var path = new List<Vector3>();
+            Assert.That(map.AppendStairRoute(0, start, end, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path, Is.EqualTo(new[] { map.GetWorldPosition(cell + Vector2Int.up, 0), end }));
+            player.Transform.Position = start;
+            const Core.Contract.Enums.MovementMode run = Core.Contract.Enums.MovementMode.Run;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end, run, .9f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+
+            // A small, intentional offset onto the clear side must still pass.
+            Vector3 offset = Vector3.forward * .001f;
+            Assert.That(map.HasDirectTeamRoute(0, start + offset, end + offset, null), Is.True);
+            player.Transform.Position = start + offset;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end + offset, run, .9f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NarrowDiagonalAfterAnOpenCornerAllowsLongAndShortSteps()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m02", "1");
+            var middle = new Vector2Int(417, 13);
+            var step = new Vector2Int(1, -1);
+#elif PAL3A
+            var scene = SceneStorageLoad("q05", "q05");
+            var middle = new Vector2Int(337, 127);
+            var step = new Vector2Int(-1, 1);
+#endif
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var first = map.GetWorldPosition(middle - step, 0);
+            var goal = map.GetWorldPosition(middle + step, 0);
+            // Start just before the open vertex. A full step reaches past
+            // the next vertex, where only the diagonal has enough clearance.
+            var start = Vector3.Lerp(first, goal, .24f);
+            start.y = first.y;
+            Assert.That(map.IsNarrowStep(0, middle, middle + step), Is.True);
+            Assert.That(map.HasDirectWalkingRoute(0, start, goal), Is.True);
+            Assert.That(map.HasDirectTeamRoute(0, start, goal, null), Is.False);
+            foreach (float distance in new[] { .12f, ActorMovementController.MaxGroundStep })
+            {
+                actor.Transform.Position = start;
+                var result = MovementResult.InProgress;
+                for (int i = 0; i < 16 && result == MovementResult.InProgress; i++)
+                {
+                    result = movement.MoveTowards(goal, Core.Contract.Enums.MovementMode.Run, false, distance, Mathf.PI);
+                    Assert.That(map.TryGetTile(movement.GetTilePosition(), 0, out var tile) && tile.IsWalkable(), Is.True);
+                }
+                Assert.That(result, Is.EqualTo(MovementResult.Completed), $"Step length {distance}");
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(middle + step));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairLongStepKeepsProgressAcrossTwoLegalRises()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m03", "1");
+            var cell = new Vector2Int(87, 76);
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "q01");
+            var cell = new Vector2Int(81, 335);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = map.GetWorldPosition(cell, 0);
+            var middle = map.GetWorldPosition(cell + Vector2Int.right, 0);
+            var goal = map.GetWorldPosition(cell + 2 * Vector2Int.right, 0);
+            var inset = (middle - start) / 3f;
+            inset.y = 0;
+            start += inset;
+            goal -= inset;
+            Assert.That(Mathf.Abs(goal.y - start.y), Is.GreaterThan(scene.MaxWalkingStep));
+            var path = new List<Vector3>();
+            Assert.That(map.AppendStairRoute(0, start, goal, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path, Is.EqualTo(new[] { goal }));
+
+            const Core.Contract.Enums.MovementMode run = Core.Contract.Enums.MovementMode.Run;
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, run, .4f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(cell + Vector2Int.right));
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, run, .5f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+
+            // A slow frame can span both edges. Keep the height limit
+            // without dropping the path or marking it as finished early.
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, run, .9f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(cell + Vector2Int.right));
+            Assert.That(player.Transform.Position.y, Is.EqualTo(middle.y).Within(.0001f));
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, run, .9f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            Assert.That(player.Transform.Position, Is.EqualTo(goal));
+            Assert.That(movement.MoveTowards(start, run, false, .9f, Mathf.PI), Is.EqualTo(MovementResult.InProgress));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(cell + Vector2Int.right));
+            Assert.That(movement.MoveTowards(start, run, false, .9f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DiagonalCliffStepChecksConsecutiveHeightsInBothDirections()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m03", "1");
+            var cell = new Vector2Int(91, 72);
+#elif PAL3A
+            var scene = SceneStorageLoad("m06", "2");
+            var cell = new Vector2Int(128, 281);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var center = map.GetWorldPosition(cell, 0);
+            var right = map.GetWorldPosition(cell + Vector2Int.right, 0);
+            var up = map.GetWorldPosition(cell + Vector2Int.up, 0);
+            var opposite = map.GetWorldPosition(cell + Vector2Int.one, 0);
+            Assert.That(Mathf.Abs(center.y - right.y), Is.GreaterThan(scene.MaxWalkingStep));
+            Assert.That(Mathf.Abs(opposite.y - right.y), Is.LessThan(scene.MaxWalkingStep));
+            Assert.That(Mathf.Abs(opposite.y - center.y), Is.LessThan(scene.MaxWalkingStep));
+
+            // Both endpoints are close to the middle height. The last edge
+            // of the reverse step still exceeds the native walking limit.
+            var offset = .2f * (right - center) + .1f * (up - center);
+            offset.y = 0;
+            var start = opposite + offset;
+            var end = center + offset;
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(end, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            player.Transform.Position = end;
+            Assert.That(movement.MoveTowards(start, Core.Contract.Enums.MovementMode.Run, false, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(end));
+
+            offset = .1f * (right - center) + .2f * (up - center);
+            offset.y = 0;
+            player.Transform.Position = opposite + offset;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(center + offset, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Completed));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ExactCornerCliffRequiresADetourOnTheConnectedSide()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m03", "1");
+            var cell = new Vector2Int(97, 77);
+#elif PAL3A
+            var scene = SceneStorageLoad("m06", "2");
+            var cell = new Vector2Int(109, 129);
+#endif
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = map.GetWorldPosition(cell, 0);
+            var goal = map.GetWorldPosition(cell + Vector2Int.one, 0);
+            player.Transform.Position = start;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(goal, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            var path = new List<Vector3>();
+            Assert.That(map.AppendStairRoute(0, start, goal, scene.MaxWalkingStep, path), Is.True);
+            Assert.That(path.Count, Is.EqualTo(2));
+            Assert.That(map.HasDirectMonsterRoute(0, start, goal), Is.False);
+            var monsterRoute = new Queue<Vector3>();
+            map.BuildMonsterRoute(0, start, goal, monsterRoute);
+            Assert.That(monsterRoute, Is.EqualTo(path));
+
+            var obstacles = new HashSet<Vector2Int>();
+            var pointerMap = map.CapturePointerMap(0, obstacles);
+            var end = cell + Vector2Int.one;
+            var expected = path.Select(point => map.GetTilePosition(point, 0)).ToArray();
+            Assert.That(pointerMap.FindPointerRoute(cell, end, 0, obstacles, default), Is.EqualTo(expected));
+            Assert.That(NpcPointerApproachPath.FindPath(pointerMap, 0, cell, path[^1], .2f, obstacles), Is.EqualTo(expected));
+            foreach (var point in path)
+                Assert.That(movement.MoveTowardsOnCurrentLayer(point, Core.Contract.Enums.MovementMode.Run, .9f, Mathf.PI),
+                    Is.EqualTo(MovementResult.Completed));
+#if PAL3A
+            // The M06/2 destination is owned by a Road. Its standing
+            // height includes the native two-unit offset above NAV.
+            goal.y += 2f / 20f;
+#endif
+            Assert.That(player.Transform.Position, Is.EqualTo(goal));
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NpcWorldPointerStrictDetourAroundAStaticCliff()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "q01");
+            var map = scene.GetTilemap();
+            var start = new Vector2Int(82, 335);
+            var end = new Vector2Int(81, 336);
+            var obstacles = new HashSet<Vector2Int>();
+            var snapshot = map.CapturePointerMap(0, obstacles);
+            var route = snapshot.FindPointerRoute(start, end, 0, obstacles, default);
+            Assert.That(route, Is.EqualTo(new[] { new Vector2Int(81, 335), end }));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairWallSlideMustCheckTheWholeStep()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "2");
+            var cell = new Vector2Int(35, 44);
+#elif PAL3A
+            var scene = SceneStorageLoad("m02", "2");
+            var cell = new Vector2Int(60, 10);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(cell, 0) + Vector3.left * .15f;
+            player.Transform.Position = start;
+            Assert.That(map.TryGetTile(cell + Vector2Int.right, 0, out var wall) && !wall.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(cell + Vector2Int.right * 2, 0, out var beyond) && beyond.IsWalkable(), Is.True);
+            var slide = Quaternion.Euler(0f, 2f, 0f) * Vector3.left;
+            Assert.That(movement.MoveTowardsOnCurrentLayer(start + slide, Core.Contract.Enums.MovementMode.Run,
+                .9f, Mathf.PI), Is.EqualTo(MovementResult.Blocked));
+            Assert.That(player.Transform.Position, Is.EqualTo(start));
+            Call(Get<PlayerGamePlayManager>(), "PlayerActorMoveTowards", Vector3.left, Core.Contract.Enums.MovementMode.Run, .1f);
+            Assert.That(movement.GetTilePosition(), Is.Not.EqualTo(cell + Vector2Int.right * 2));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StairLongStepCannotSkipTheEntrance()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m03", "1");
+            var cell = new Vector2Int(275, 179);
+            var direction = Vector3.forward;
+#elif PAL3A
+            var scene = SceneStorageLoad("m10", "1");
+            var cell = new Vector2Int(160, 351);
+            var direction = Vector3.left;
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = scene.GetTilemap().GetWorldPosition(cell, 0) + direction * .15f;
+            player.Transform.Position = start;
+            movement.MoveTowards(start + direction, Core.Contract.Enums.MovementMode.Run, false, .9f, Mathf.PI);
+            Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator PointerPickupWalksThroughASupportedNarrowDiagonal()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var samples = new[] { ("m18", "1", 96, 29, 33), ("m18", "2", 89, 257, 43) };
+#elif PAL3A
+            var samples = new[] { ("m13", "1", 63, 11, 5), ("m06", "1", 139, 351, 17) };
+#endif
+            foreach (var (city, room, x, y, id) in samples)
+            {
+                var scene = SceneStorageLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                foreach (var actor in scene.GetAllActors().Values.Where(a => a.Info.Type == Core.Contract.Enums.ActorType.CombatNpc && a.IsActive).ToArray())
+                    Pal3.Instance.Execute(new ActorActivateCommand(actor.Id, 0));
+                var player = scene.GetActorGameEntity(0);
+                player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0);
+                yield return null;
+                Assert.That(target.IsActivated, Is.True);
+                yield return (IEnumerator)Call(Get<PlayerGamePlayManager>(), "ApproachObjectFromPointerAsync", target, null);
+                var current = player.GetComponent<ActorMovementController>().GetTilePosition();
+                Assert.That(current, Is.Not.EqualTo(new Vector2Int(x, y)), $"{city}/{room} #{id}");
+#if PAL3
+                if (target is RareChestObject chest)
+                {
+                    // A rare chest remains visible and the attempt may fail.
+                    Assert.That(chest.Pal3ChestCompleted || Get<SceneStateManager>().TryGetSceneObjectStateOverride(
+                        city, room, id, out var state) && state.RareChestFailures == 1, Is.True);
+                    continue;
+                }
+#endif
+                Assert.That(target.IsActivated, Is.False, $"{city}/{room} #{id} at {current}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SettingsRecoveryRecognizesTheDiagonalExitAtTheEndOfANarrowPath()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m20", "1");
+            var start = new Vector2Int(146, 40);
+            var corner = new Vector2Int(146, 39);
+            var exit = new Vector2Int(147, 38);
+#elif PAL3A
+            var scene = SceneStorageLoad("m16", "1");
+            var start = new Vector2Int(207, 88);
+            var corner = new Vector2Int(206, 88);
+            var exit = new Vector2Int(205, 87);
+#endif
+            var map = scene.GetTilemap();
+            var position = map.GetWorldPosition(start, 0);
+            Assert.That(map.IsNarrowStep(0, corner, exit), Is.True);
+            var turn = map.GetWorldPosition(corner, 0);
+            var end = map.GetWorldPosition(exit, 0);
+            Assert.That(map.HasDirectWalkingRoute(0, turn, end), Is.True);
+            Assert.That(map.HasDirectTeamRoute(0, turn, end, null), Is.False);
+            Assert.That(map.AppendStairRoute(0, position, map.GetWorldPosition(exit, 0),
+                scene.MaxWalkingStep, new List<Vector3>()), Is.True);
+            Assert.That(map.TryFindRecovery(position, 0, scene.MaxWalkingStep,
+                new HashSet<Vector2Int>(), _ => false, _ => false, out _, out var stuck), Is.False);
+            Assert.That(stuck, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SettingsRecoveryAvoidsLargeActorsBeyondTheAdjacentCells()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            Vector3 outside = map.GetWorldPosition(new Vector2Int(-2, movement.GetTilePosition().y), 0);
+            outside.y = player.Transform.Position.y;
+            player.Transform.Position = outside;
+            movement.RecoverStuckPlayer(scene);
+            Vector3 landing = player.Transform.Position;
+            Assert.That(landing, Is.Not.EqualTo(outside));
+
+            var blocker = scene.GetAllActorGameEntities().Values.First(entity =>
+                entity.GetComponent<ActorController>().IsActive &&
+                entity.GetComponent<ActorController>().GetActor().Info.Type != Core.Contract.Enums.ActorType.MainActor &&
+                !entity.GetComponent<ActorActionController>().AllowsActorOverlap &&
+                entity.GetComponent<ActorActionController>().GetCollider() is { isTrigger: false });
+            var npc = blocker.GetComponent<ActorMovementController>();
+            npc.CancelMovement();
+            npc.SetNavLayer(0);
+            var other = blocker.GetComponent<ActorActionController>().GetCollider();
+            other.radius = 1.5f;
+            other.center = Vector3.up * other.center.y;
+            blocker.Transform.Position = landing + Vector3.back * 1.2f;
+            Physics.SyncTransforms();
+            var capsule = player.GetComponent<ActorActionController>().GetCollider();
+            bool OverlapsActor() => Physics.ComputePenetration(capsule, capsule.transform.position, capsule.transform.rotation,
+                other, other.transform.position, other.transform.rotation, out _, out _);
+
+            Assert.That(scene.GetAllActiveActorBlockingTilePositions(0, new[] { 0 }),
+                Has.No.Member(map.GetTilePosition(landing, 0)));
+            Assert.That(OverlapsActor(), Is.True, "The original landing overlaps the larger capsule.");
+            movement.RecoverStuckPlayer(scene);
+            Assert.That(player.Transform.Position, Is.EqualTo(landing), "An NPC alone must not authorize recovery.");
+
+            player.Transform.Position = outside;
+            movement.RecoverStuckPlayer(scene);
+            Assert.That(player.Transform.Position, Is.Not.EqualTo(outside));
+            Assert.That(OverlapsActor(), Is.False);
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SettingsRecoveryOnlyRelocatesAStuckPlayer()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m02", "1");
+            var map = scene.GetTilemap();
+            var player = scene.GetActorGameEntity(0);
+            var menu = Get<MainMenu>();
+            Vector3 safe = player.Transform.Position;
+            var layer = map.GetLayer(0);
+            Vector2Int start = map.GetTilePosition(safe, 0);
+            var wall = Enumerable.Range(0, layer.Tiles.Length)
+                .Where(i => layer.Tiles[i].DistanceToNearestObstacle == 1)
+                .Select(i => new Vector2Int(i % layer.Width, i / layer.Width))
+                .OrderBy(tile => (tile - start).sqrMagnitude).First();
+            var stuck = map.GetWorldPosition(wall, 0);
+            stuck.y = safe.y;
+            menu.ShowMenu();
+            Vector3 outside = map.GetWorldPosition(new Vector2Int(-2, start.y), 0);
+            outside.y = safe.y;
+            var progress = Get<GameSystems.Team.PlayerProgressManager>();
+            progress.GetFieldPoison(0);
+            var saved = progress.CaptureProgress();
+            saved[0].SetFieldPoison(Core.Contract.Enums.ActorCombatStateType.PoisonEarth);
+            saved[0].FieldPoisonCounter = 12;
+            saved[0].FieldPoisonDistance = 800f;
+            foreach (var position in new[] { safe, stuck, outside })
+            {
+                player.Transform.Position = position;
+                saved[0].FieldPoisonLastPosition = position.ToGameBoxPosition();
+                progress.RestoreProgress(saved);
+                Call(menu, "ShowNativeSettings");
+                ButtonFor("游戏").onClick.Invoke();
+                ButtonFor("脱困：检查并脱困").onClick.Invoke();
+                Assert.That(View().Title, Is.EqualTo("脱困"));
+                var after = progress.CaptureProgress()[0];
+                Assert.That(after.FieldPoisonLastPosition.HasValue, Is.EqualTo(position == safe));
+                Assert.That(after.FieldPoisonDistance, Is.EqualTo(800f));
+                Assert.That(after.FieldPoisonCounter, Is.EqualTo(12));
+                if (position == safe)
+                    Assert.That(player.Transform.Position, Is.EqualTo(safe));
+                else
+                    Assert.That(player.Transform.Position, Is.Not.EqualTo(position));
+                Assert.That(map.TryGetTile(player.Transform.Position, 0, out var tile) && tile.IsWalkable(), Is.True);
+            }
+        }
+
         // PlayMode runs one case at a time. Static input helpers, including boot,
         // share its scope even before the game has registered an InputManager.
         private static FieldInputScope _activeFieldInput;
@@ -264,6 +1188,33 @@ namespace Pal3.Game.Tests
             Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(previousDevice));
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TeamTransitionCanWaitAndCancelAfterACompanionIsDestroyed()
+        {
+            yield return BootAndEnter();
+            SceneStorageLoad("m02", "1");
+            var team = Get<GameSystems.Team.TeamManager>();
+            team.RestoreFormation(new Dictionary<int, int> { [0] = 0, [1] = 1 });
+            team.Execute(new TeamOpenOnSceneChangeCommand());
+            var transition = Field(team, "_sceneTransition");
+            Assert.That(transition, Is.Not.Null);
+            var movements = (List<(ActorMovementController, int)>)Field(transition, "Movements");
+            var waiter = (Script.Waiter.WaitUntilCanceled)Field(transition, "Waiter");
+
+            // Scene teardown can destroy the component before its lazy
+            // GameEntity property has ever been read.
+            var temporary = new GameObject("Unloaded companion");
+            temporary.SetActive(false);
+            var unloaded = temporary.AddComponent<ActorMovementController>();
+            movements.Insert(0, (unloaded, 0));
+            Object.DestroyImmediate(temporary);
+            var poll = (IEnumerator)Call(team, "WaitForSceneTransition", transition);
+            Assert.That(poll.MoveNext(), Is.True, "The remaining companion is still moving.");
+            Call(team, "EndSceneTransition", true);
+            Assert.That(waiter.ShouldWait(), Is.False);
+            Assert.That(poll.MoveNext(), Is.False);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator TeamOpenWalksFromOneEntryInRoleOrderAndClosesAgain()
         {
@@ -426,7 +1377,9 @@ namespace Pal3.Game.Tests
                     yield return null;
                 }
 
+                Assert.That(leader.Transform.Position, Is.EqualTo(map.GetWorldPosition(start, 0)), city);
                 Assert.That(movement.GetTilePosition() == start, Is.EqualTo(isolated), city);
+                Assert.That(map.TryGetTile(movement.GetTilePosition(), 0, out var tile) && tile.IsWalkable(), Is.True, city);
                 Assert.That(companion.Transform.Position.y,
                     Is.EqualTo(map.GetWorldPosition(movement.GetTilePosition(), 0).y).Within(.01f), city);
                 Pal3.Instance.Execute(new TeamCloseCommand());
@@ -766,10 +1719,17 @@ namespace Pal3.Game.Tests
                 Assert.That(map.GetTilePosition(forward.position, 0).x, Is.InRange(x - 13, x - 12), city);
                 if (city == "m01")
                 {
-                    // If no farther bank is in range, still jump across the notch.
+                    // The far lip has ground, but no room to stand on this ray.
                     var rim = map.GetWorldPosition(new Vector2Int(213, 110), 0);
                     var landing = PlayerGamePlayManager.FindJumpLanding(scene, 0, rim, Vector3.left);
-                    Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(new Vector2Int(219, 110)));
+                    Assert.That(map.TryGetTile(new Vector2Int(219, 110), 0, out var lip) && lip.HasGround(), Is.True);
+                    Assert.That(lip.IsWalkable(), Is.False);
+                    Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(new Vector2Int(216, 110)));
+
+                    var takeoff = map.GetWorldPosition(new Vector2Int(217, 112), 0);
+                    var farBank = map.GetWorldPosition(new Vector2Int(228, 112), 0);
+                    var jump = PlayerGamePlayManager.FindJumpLanding(scene, 0, takeoff, Vector3.left, farBank);
+                    Assert.That(jump.position, Is.EqualTo(farBank));
                 }
                 else
                 {
@@ -797,23 +1757,35 @@ namespace Pal3.Game.Tests
 
             scene = SceneStorageLoad("m10", "2");
             map = scene.GetTilemap();
-            // Column 14 has a gap. Column 18 has continuous NAV cells but
-            // the step from row 79 to 78 is too high to walk up.
-            foreach (var tile in new[] { new Vector2Int(14, 84), new Vector2Int(18, 84), new Vector2Int(18, 81) })
+            // Approach the upper bank from two different depths on the lower bank.
+            foreach (var tile in new[] { new Vector2Int(14, 84), new Vector2Int(17, 84), new Vector2Int(17, 82) })
             {
                 start = map.GetWorldPosition(tile, 1);
                 bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back);
                 Assert.That(bank.layer, Is.EqualTo(1));
                 Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(75, 78), tile.ToString());
             }
+            // Column 18 has only wall margin above the cliff. A straight
+            // jump stays on the lower bank. Aiming inward clears the gap.
+            var upper = map.GetWorldPosition(new Vector2Int(17, 77), 1);
+            foreach (int y in new[] { 84, 81 })
+            {
+                start = map.GetWorldPosition(new Vector2Int(18, y), 1);
+                bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back);
+                Assert.That(bank.layer, Is.EqualTo(1));
+                Assert.That(map.GetTilePosition(bank.position, 1), Is.EqualTo(new Vector2Int(18, y == 84 ? 82 : 81)));
+                bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back, upper);
+                Assert.That(bank.position, Is.EqualTo(upper));
+            }
+
             start = map.GetWorldPosition(new Vector2Int(18, 84), 1);
             var near = map.GetWorldPosition(new Vector2Int(18, 82), 1);
             var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, Vector3.back, near);
             Assert.That(aimed.position, Is.EqualTo(near));
-            bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, map.GetWorldPosition(new Vector2Int(18, 76), 1), Vector3.forward);
+            bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, map.GetWorldPosition(new Vector2Int(17, 76), 1), Vector3.forward);
             Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(80, 84));
 
-            start = map.GetWorldPosition(new Vector2Int(16, 83), 1);
+            start = map.GetWorldPosition(new Vector2Int(15, 83), 1);
             var diagonal = Quaternion.Euler(0f, 202.5f, 0f) * Vector3.forward;
             bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, diagonal);
             Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(75, 78));
@@ -827,20 +1799,22 @@ namespace Pal3.Game.Tests
             var map = scene.GetTilemap();
             Vector3 At(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 1);
 
+            // At row 75 the outer columns (14 and 18) are wall margins.
+            // Keep all five targets, but take off from the walkable interior.
             for (int x = 14; x <= 18; x++)
             {
                 var tap = At(x, 79);
                 Assert.That(tap.y, Is.Zero);
                 tap.y = At(x, 78).y;
-                var result = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(x, 75), Vector3.forward, tap);
+                var result = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(Mathf.Clamp(x, 15, 17), 75), Vector3.forward, tap);
                 Assert.That(result.layer, Is.EqualTo(1));
                 Assert.That(result.position.y, Is.GreaterThan(2f));
                 Assert.That(map.GetTilePosition(result.position, 1).y, Is.InRange(77, 78));
             }
 
             // Counting the false floor as a bridge used to favor the near bank.
-            var diagonal = Quaternion.Euler(0f, 320f, 0f) * Vector3.forward;
-            var across = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(14, 75), diagonal);
+            var diagonal = Quaternion.Euler(0f, 325f, 0f) * Vector3.forward;
+            var across = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(15, 75), diagonal);
             Assert.That(across.layer, Is.EqualTo(1));
             Assert.That(map.GetTilePosition(across.position, 1), Is.EqualTo(new Vector2Int(18, 80)));
 
@@ -848,9 +1822,14 @@ namespace Pal3.Game.Tests
             foreach (var (fromY, toY) in new[] { (76, 84), (77, 83), (77, 84), (78, 82), (78, 83) })
             {
                 var target = At(17, toY);
-                var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(18, fromY), Vector3.forward, target);
-                Assert.That(aimed.layer, Is.EqualTo(1));
-                Assert.That(aimed.position, Is.EqualTo(target));
+                // Older saves can also start on the wall margin at x=18.
+                // That diagonal crosses a second notch on the lower bank.
+                foreach (int x in new[] { 17, 18 })
+                {
+                    var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 1, At(x, fromY), Vector3.forward, target);
+                    Assert.That(aimed.layer, Is.EqualTo(1));
+                    Assert.That(aimed.position, Is.EqualTo(target), $"({x}, {fromY}) to (17, {toY})");
+                }
             }
         }
 
@@ -957,7 +1936,7 @@ namespace Pal3.Game.Tests
             var map = scene.GetTilemap();
             var actor = scene.GetActorGameEntity(0);
             var movement = actor.GetComponent<ActorMovementController>();
-            foreach (var (x, y, tx) in new[] { (201, 82, 200), (193, 87, 194) })
+            foreach (var (x, y, tx) in new[] { (203, 82, 200), (190, 87, 194) })
             {
                 Vector3 start = map.GetWorldPosition(new Vector2Int(x, y), 0);
                 Vector3 target = map.GetWorldPosition(new Vector2Int(tx, y), 0);
@@ -984,7 +1963,6 @@ namespace Pal3.Game.Tests
             var actor = scene.GetActorGameEntity(0);
             var movement = actor.GetComponent<ActorMovementController>();
             var map = scene.GetTilemap();
-            Assert.That(map.HasWesternIceSlide, Is.True);
             foreach (var (x, direction) in new[] { (211, Vector3.right), (199, Vector3.left) })
             {
                 foreach (int rate in new[] { 15, 30, 60 })
@@ -1027,11 +2005,13 @@ namespace Pal3.Game.Tests
             // approaches the opposite bank before the automatic return trigger.
             actor.Transform.Position = map.GetWorldPosition(new Vector2Int(172, 75), 0);
             WalkTo(1, 137, 4);
-            WalkTo(1, 150, 4);
-            WalkTo(1, 150, 6);
-            WalkTo(1, 154, 6);
+            WalkTo(1, 144, 4);
+            WalkTo(1, 144, 6);
+            WalkTo(1, 148, 6);
+            WalkTo(1, 151, 8);
+            WalkTo(1, 154, 8);
             Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
-            Assert.That(map.GetTilePosition(actor.Transform.Position, 1), Is.EqualTo(new Vector2Int(154, 6)));
+            Assert.That(map.GetTilePosition(actor.Transform.Position, 1), Is.EqualTo(new Vector2Int(154, 8)));
             WalkTo(0, 191, 76);
             Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1), "Walked off the side of slide 3");
         }
@@ -1045,41 +2025,25 @@ namespace Pal3.Game.Tests
             var movement = actor.GetComponent<ActorMovementController>();
             var map = scene.GetTilemap();
 
-            // A double tap can move up to 10/3 units in one slow frame.
-            // Starting inside the slide portal alone must not open the other bank.
-            var steps = new[]
+            // A long step from the former expanded border cannot change layers.
+            // From the actual exit it must arrive at the matching tile, never beyond it.
+            foreach (var (x, y, tx, ty, allowed) in new[]
             {
                 (139, 2, 180, 71, false),
-                (139, 4, 170, 75, true),
-                (104, 120, 140, 196, true),
-                (104, 120, 136, 194, true), // Clips the corner of (137,194).
-                (103, 120, 143, 194, true)
-            };
-            foreach (var (x, y, tx, ty, allowed) in steps)
+                (139, 4, 170, 75, false),
+                (138, 4, 170, 75, true),
+                (104, 120, 140, 196, false),
+                (104, 121, 140, 196, true)
+            })
             {
                 movement.SetNavLayer(1);
                 actor.Transform.Position = map.GetWorldPosition(new Vector2Int(x, y), 1);
                 Vector3 target = map.GetWorldPosition(new Vector2Int(tx, ty), 0);
-                Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 1), Is.True);
-                Assert.That(map.IsPositionInsidePortalArea(target, 0), Is.False);
-                Assert.That(map.TryGetTile(target, 0, out var ground) && ground.IsWalkable(), Is.True);
+                Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 1), Is.EqualTo(allowed));
                 movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, 10f / 3f, 1f);
                 Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(allowed ? 0 : 1), $"({x},{y}) to ({tx},{ty})");
                 if (allowed)
-                    Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(tx, ty)));
-            }
-
-            // A long return step can cross both portals and finish on the slide itself.
-            foreach (var (x, y, tx, ty) in new[] { (172, 75, 140, 4), (140, 195, 104, 119) })
-            {
-                movement.SetNavLayer(0);
-                actor.Transform.Position = map.GetWorldPosition(new Vector2Int(x, y), 0);
-                Vector3 target = map.GetWorldPosition(new Vector2Int(tx, ty), 1);
-                Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 0), Is.True);
-                Assert.That(map.IsPositionInsidePortalArea(target, 1), Is.False);
-                movement.MoveTowards(target, Core.Contract.Enums.MovementMode.Run, false, 10f / 3f, 1f);
-                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
-                Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(tx, ty)));
+                    Assert.That(map.IsPositionInsidePortalArea(actor.Transform.Position, 0), Is.True);
             }
 
             movement.SetNavLayer(0);

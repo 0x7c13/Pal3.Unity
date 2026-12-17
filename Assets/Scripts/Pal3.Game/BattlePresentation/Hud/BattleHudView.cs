@@ -346,6 +346,17 @@ namespace Pal3.BattleEditor
                 BattleHudCanvas.SpriteUv(texture, rect.size), true);
         }
 
+        internal static string DisabledButtonSprite(string name)
+        {
+#if PAL3A
+            // Five-spirit seals have dedicated crossed-out tabs in MagicList.
+            const string prefix = "control/MagicList/";
+            if (name is prefix + "water" or prefix + "fire" or prefix + "thunder" or prefix + "wind" or prefix + "earth")
+                return prefix + "un" + name.Substring(prefix.Length) + "0";
+#endif
+            return name + "3";
+        }
+
         private bool IsRenderFocusEnabled(string control)
         {
             if (control == null)
@@ -368,7 +379,7 @@ namespace Pal3.BattleEditor
             // the current preview's normal sprite, even when the button is lit.
             if (!_buttonSprites.TryGetValue((name, tooltip), out var sprites))
             {
-                sprites = (name + "0", name + "1", name + "3", new GUIContent("", tooltip));
+                sprites = (name + "0", name + "1", DisabledButtonSprite(name), new GUIContent("", tooltip));
                 _buttonSprites.Add((name, tooltip), sprites);
             }
             RegisterControl(control, rect, SpriteTexture(sprites.Normal));

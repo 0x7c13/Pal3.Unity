@@ -11,6 +11,8 @@ namespace Pal3.Game.Dev
     using Constants;
     using Engine.Display;
     using Engine.Services;
+    using Actor.Controllers;
+    using GamePlay;
     using GameSystems.Battle;
     using Input;
     using Settings;
@@ -465,6 +467,22 @@ namespace Pal3.Game.Dev
                         _gameSettings.IsDebugInfoEnabled = index > 0;
                         _gameSettings.IsDebugInfoDetailed = index == 2;
                     }), string.Empty)).ToArray()));
+            if (!_isInInitView)
+                SettingsValue("脱困", "仅在角色被困时移至附近可通行的位置", "检查并脱困", RecoverStuckPlayer);
+        }
+
+        private void RecoverStuckPlayer()
+        {
+            var scene = _sceneManager.GetCurrentScene();
+            var players = ServiceLocator.Instance.Get<PlayerActorManager>();
+            var movement = scene?.GetActorGameEntity(players.GetPlayerActorId())?.GetComponent<ActorMovementController>();
+            string message = _isInInitView || movement == null || _sceneManager.IsLoadingScene ||
+                _sceneManager.IsOverworldSuspendedForBattle || _saveManager.IsRestoring ||
+                _scriptManager.GetNumberOfRunningScripts() != 0 || !players.IsPlayerInputEnabled() ||
+                !players.IsPlayerActorControlEnabled()
+                ? "请在可自由行动时使用脱困。"
+                : movement.RecoverStuckPlayer(scene);
+            NativeMessage("脱困", message, ShowNativeSettingsPage);
         }
 
         private void ReturnToSettingsFromSaves()
@@ -493,7 +511,6 @@ namespace Pal3.Game.Dev
             {
                 _settingsReadReturn = _nativeSettingsReturn;
                 _settingsSaveBrowser = true;
-                _saveManager.NativeSaveShortcutEnabled = false;
                 ShowNativeSaveSlots(load: true);
             });
             SettingsText("Data separation", "资源目录与存档读取相互独立，不会清除已有存档。", new Rect(236, 486, 512, 36), 12, SettingsMuted);

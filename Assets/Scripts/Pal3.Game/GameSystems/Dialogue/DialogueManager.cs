@@ -58,7 +58,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private const float DIALOGUE_SHOW_HIDE_ANIMATION_Y_OFFSET = -30f;
         private const float DIALOGUE_FLASHING_ANIMATION_DURATION = 0.5f;
 
-        private const string INFORMATION_TEXT_COLOR_HEX = "#F0D6A4";
+        private const string INFORMATION_TEXT_COLOR_HEX = "#FFCE55";
 
         private readonly GameResourceProvider _resourceProvider;
         private readonly GameStateManager _gameStateManager;

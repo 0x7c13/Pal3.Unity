@@ -10,16 +10,8 @@ namespace Pal3.Game.State
 
     internal static class SceneStorageRules
     {
-        internal static bool AllowsOrdinarySave(SceneType type, string city)
-        {
-#if PAL3
-            // Allow ordinary saving during normal free gameplay across all valid scene types, including mazes.
-            return type is SceneType.OutDoor or SceneType.InDoor or SceneType.Maze;
-#elif PAL3A
-            // Allow ordinary saving during normal free gameplay across all valid scene types, including mazes.
-            return type is SceneType.OutDoor or SceneType.InDoor or SceneType.Maze;
-#endif
-        }
+        internal static bool AllowsOrdinarySave(SceneType type, bool allowMazeSaving) =>
+            type is SceneType.OutDoor or SceneType.InDoor || type == SceneType.Maze && allowMazeSaving;
 
         internal static bool AllowsUserLoad(string city)
         {

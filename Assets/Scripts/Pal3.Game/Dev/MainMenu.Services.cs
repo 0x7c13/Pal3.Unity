@@ -153,7 +153,6 @@ namespace Pal3.Game.Dev
             _settingsReadReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;
-            _saveManager.NativeSaveShortcutEnabled = false;
             _gameStateManager.RemoveGamePlayStateLocker(_serviceStateLock);
             RestoreNativeSavePermission();
             RestoreNativeTitleState();

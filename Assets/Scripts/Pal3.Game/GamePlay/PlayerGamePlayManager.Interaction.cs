@@ -411,8 +411,16 @@ namespace Pal3.Game.GamePlay
                     new Vector2(actorFacingDirection.x, actorFacingDirection.z),
                     new Vector2(actorToActorFacing.x, actorToActorFacing.z));
 
-                if (actorController.IsDirectlyInteractable(distance) &&
-                    facingAngle < nearestInteractableFacingAngle)
+                if (facingAngle >= nearestInteractableFacingAngle)
+                    continue;
+
+                // Extend the interaction key only on the customer side of
+                // a counter, with the player actually facing the keeper.
+                if (actorController.IsDirectlyInteractable(distance) ||
+                    facingAngle < 30f && actorController.GetActor().GetScriptId() != ScriptConstants.InvalidScriptId &&
+                    TryGetCounterApproach(_sceneManager.GetCurrentScene(), currentLayerIndex, actorInfo.Value, out var approach,
+                        _playerActorGameEntity.Transform.Position) &&
+                    AtCounter(_sceneManager.GetCurrentScene(), currentLayerIndex, _playerActorGameEntity.Transform.Position, approach))
                 {
                     //Debug.DrawLine(actorCenterPosition, targetActorCenterPosition, Color.white, 1000);
                     nearestInteractableFacingAngle = facingAngle;
@@ -472,12 +480,12 @@ namespace Pal3.Game.GamePlay
                 to = new Vector2Int(196, 39);
 
             // Preserve standing platforms and items placed on scenery.
-            // A distance-one NAV margin is still a walkable floor.
-            if (!map.TryGetTile(from, layer, out var start) || !start.IsWalkable() ||
-                !map.TryGetTile(to, layer, out var end) || !end.IsWalkable())
+            // A pickup can lie on the wall margin even when the actor cannot stand there.
+            if (!map.TryGetTile(from, layer, out var start) || !start.HasGround() ||
+                !map.TryGetTile(to, layer, out var end) || !end.HasGround())
                 return true;
 
-            bool CanGo(int x, int y) => map.TryGetTile(new Vector2Int(x, y), layer, out var tile) && tile.IsWalkable();
+            bool CanGo(int x, int y) => map.TryGetTile(new Vector2Int(x, y), layer, out var tile) && tile.HasGround();
 
             if (SavingPointInteractionRules.IsStraightLineClear(from, to, CanGo))
                 return true;

@@ -198,7 +198,7 @@ namespace Pal3.Game.Tests
             using var policy = new LegacyWaterPolicyScope();
             using var progress = new NativeWaterProcessProgressScope();
             using var world = new NativeChestAllocationWorldScope();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             using var events = new NaturalOpeningEvents();
             var saves = Get<SaveManager>();
             saves.IsAutoSaveEnabled = false; // Protect every non-QA slot from fixture portal autosaves.
@@ -276,7 +276,7 @@ namespace Pal3.Game.Tests
             var pair = PositionForSavingPoint(scene, 3f, 4f, (point, _) => point.ObjectInfo.Id is 20 or 21);
             Assert.That((int)pair.Point.ObjectInfo.Type, Is.EqualTo(42));
             Assert.That(saves.NativeSystemSaveEnabled, Is.False, "No saving-point service is open before Space interaction.");
-            Assert.That(saves.CanSave(), Is.True, "Free maze gameplay allows ordinary saving.");
+            Assert.That(saves.CanSave(), Is.True, "The maze saving option allows ordinary saving.");
             yield return NaturalOpeningKey(Key.Space);
             yield return Wait(() => Get<MainMenu>().IsOpen && !Get<PlayerGamePlayManager>().IsApproachingSavingPoint,
                 "actual type42 input opens its saving service");

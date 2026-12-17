@@ -10,6 +10,7 @@ namespace Pal3.Game.Actor.Controllers
     using System.Threading;
     using System.Threading.Tasks;
     using Scene;
+    using Scene.SceneObjects.Common;
     using UnityEngine;
 
     internal static class NpcPointerApproachPath
@@ -19,15 +20,15 @@ namespace Pal3.Game.Actor.Controllers
 
         internal static async Task<Vector2Int[]> FindPathAsync(Tilemap map, int layer, Vector2Int from,
             Vector3 target, float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken,
-            Vector2Int? doorTile = null, Bounds? landing = null)
+            List<Vector2Int> doorTiles = null, Bounds? landing = null)
         {
             try
             {
                 await SearchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    return await Task.Run(() => doorTile is { } tile
-                        ? map.FindPathToTilePositionThreadSafe(from, tile, layer, obstacles, requireReachable: true)
+                    return await Task.Run(() => doorTiles != null
+                        ? map.FindDoorRoute(from, doorTiles, layer, obstacles, cancellationToken)
                         : FindPath(map, layer, from, target, maxDistance, obstacles, cancellationToken, landing),
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -42,6 +43,21 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        private static bool CanBoard(Bounds deck, Vector3 position)
+        {
+            // The actor can step onto a lift from just outside its edge.
+            // Keep the vertical step limit separate from the horizontal gap.
+            var offset = position - deck.center;
+            var extent = deck.extents;
+            if (MathF.Abs(offset.y) > extent.y)
+                return false;
+
+            float dx = MathF.Max(0f, MathF.Abs(offset.x) - extent.x);
+            float dz = MathF.Max(0f, MathF.Abs(offset.z) - extent.z);
+            const float tolerance = StandingPlatformController.StandingTolerance;
+            return dx * dx + dz * dz < tolerance * tolerance;
+        }
+
         internal static Vector2Int[] FindPath(Tilemap map, int layer, Vector2Int from, Vector3 target,
             float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken = default,
             Bounds? landing = null)
@@ -53,15 +69,16 @@ namespace Pal3.Game.Actor.Controllers
             Vector3 step = map.GetWorldPosition(Vector2Int.right, layer) - map.GetWorldPosition(Vector2Int.zero, layer);
             step.y = 0;
             float extent = Math.Max(nav.Width, nav.Height) * step.magnitude;
-            var reachable = map.GetReachableFormationTiles(from, from, layer, extent, obstacles, cancellationToken);
+            var reachable = map.GetReachableFormationTiles(from, from, layer, extent, obstacles, cancellationToken,
+                includeNarrowSteps: !landing.HasValue, checkStepHeight: true);
             Vector2Int? endpoint = null;
             float nearest = landing.HasValue ? float.PositiveInfinity : maxDistance * maxDistance;
             foreach (Vector2Int candidate in reachable)
             {
                 if (cancellationToken.IsCancellationRequested)
                     return Array.Empty<Vector2Int>();
-                var position = map.GetWorldPosition(candidate, layer);
-                if (landing is { } bounds && !bounds.Contains(position))
+                var position = map.RoutePosition(candidate, layer);
+                if (landing is { } bounds && !CanBoard(bounds, position))
                     continue;
                 float distance = (position - (landing?.center ?? target)).sqrMagnitude;
                 if (distance > nearest)
@@ -75,7 +92,7 @@ namespace Pal3.Game.Actor.Controllers
                 return new[] { from };
             // A counter or an unwalkable NPC tile can still have a reachable
             // approach point. Never use the permissive direct-goal fallback.
-            return map.FindPathToTilePositionThreadSafe(from, endpoint.Value, layer, obstacles, requireReachable: true);
+            return map.FindPointerRoute(from, endpoint.Value, layer, obstacles, cancellationToken);
         }
     }
 }

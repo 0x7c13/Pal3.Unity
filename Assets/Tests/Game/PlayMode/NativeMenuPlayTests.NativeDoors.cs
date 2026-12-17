@@ -422,7 +422,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NativeDoorPolFlipsActiveAtEnqueueAndSavesWithoutChangingSwitchOrOwners()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             GameScene scene = ObjectMovementLoad("m10", "1");
             DoorObject door = NativeDoor(scene, 1);
             Assert.That(door.ModelType, Is.EqualTo(SceneObjectModelType.PolModel));
@@ -669,7 +669,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NativeDoorMid87ActualSlotRestoresMetadataWithoutSavingAnAnimationClock()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             using var probe = new NativeDoorProbe();
             GameScene scene = NativeDoorLoad();
             DoorObject door = NativeDoor(scene, 12);
@@ -705,7 +705,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             using var waterProcess = new NativeWaterProcessScope();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             NativeDoorLoad();
             var saves = Get<SaveManager>();
             var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");

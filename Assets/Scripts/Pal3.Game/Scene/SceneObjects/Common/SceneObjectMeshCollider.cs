@@ -8,14 +8,15 @@ namespace Pal3.Game.Scene.SceneObjects.Common
     using System.Collections.Generic;
     using Engine.Core.Implementation;
     using Engine.Extensions;
+    using Engine.Services;
     using Rendering.Renderer;
     using UnityEngine;
 
     public sealed class SceneObjectMeshCollider : GameEntityScript
     {
         private BoxCollider _collider;
-        private Vector3 _maxSize = Vector3.positiveInfinity;
         private Vector3 _boundsSizeOffset;
+        private int? _switchLayer;
 
         private bool _initialized;
 
@@ -24,6 +25,8 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             if (!_initialized)
             {
                 UpdateBounds();
+                if (_switchLayer is int layer)
+                    FitSwitchBase(layer);
             }
         }
 
@@ -48,11 +51,75 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _initialized = true;
         }
 
-        // Limit the solid base independently of the animated mesh and interaction bounds.
-        internal void LimitFootprint(float width, float depth)
+        // The animated handle can extend far beyond the pedestal. Leave
+        // the first walkable row beside walls clear for the player capsule.
+        // Only ordinary controls opt in, never gates or sliding puzzle pieces.
+        internal void FitSwitchBase(int layer)
         {
-            _maxSize = new Vector3(width, float.PositiveInfinity, depth);
-            UpdateBounds();
+            _switchLayer = layer;
+            var map = ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene()?.GetTilemap();
+            if (map == null || layer < 0 || layer >= map.GetLayerCount() || _collider == null)
+                return;
+
+            var pose = _collider.transform;
+            var center = pose.TransformPoint(_collider.center);
+            var scale = pose.lossyScale;
+            Vector3 half = Vector3.Scale(_collider.size * .5f,
+                new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            if (half.x <= 0 || half.z <= 0)
+                return;
+
+            const float clearance = FORMATION_RADIUS + .05f;
+            float cellSize = 12f.ToUnityDistance();
+            float radius = new Vector2(half.x, half.z).magnitude + clearance;
+            int range = Mathf.CeilToInt(radius / cellSize);
+            var origin = map.GetTilePosition(center, layer);
+            var inverse = Quaternion.Inverse(pose.rotation);
+            var limit = half;
+            for (int y = origin.y - range; y <= origin.y + range; y++)
+            {
+                for (int x = origin.x - range; x <= origin.x + range; x++)
+                {
+                    var cell = new Vector2Int(x, y);
+                    if (!map.TryGetTile(cell, layer, out var floor) || !floor.IsWalkable() ||
+                        floor.DistanceToNearestObstacle != 2)
+                        continue;
+
+                    var point = map.GetWorldPosition(cell, layer);
+                    var local = inverse * (point + Vector3.up * FORMATION_RADIUS - center);
+                    float dx = Mathf.Abs(local.x);
+                    float dz = Mathf.Abs(local.z);
+                    if (Mathf.Abs(local.y) > half.y + clearance || Mathf.Max(dx, dz) < cellSize ||
+                        dx >= half.x + clearance || dz >= half.z + clearance || !TouchesWall(cell))
+                        continue;
+
+                    // Clip the axis that retains the greater fraction of the base.
+                    if ((dx - clearance) * half.z >= (dz - clearance) * half.x)
+                        limit.x = Mathf.Min(limit.x, dx - clearance);
+                    else
+                        limit.z = Mathf.Min(limit.z, dz - clearance);
+                }
+            }
+
+            // Keep a solid central post even on very narrow ledges.
+            float post = cellSize / 6f;
+            limit.x = Mathf.Min(half.x, Mathf.Max(post, limit.x));
+            limit.z = Mathf.Min(half.z, Mathf.Max(post, limit.z));
+            _collider.size = Vector3.Scale(_collider.size, new Vector3(limit.x / half.x, 1f, limit.z / half.z));
+
+            bool TouchesWall(Vector2Int cell)
+            {
+                for (int y = -1; y <= 1; y++)
+                {
+                    for (int x = -1; x <= 1; x++)
+                    {
+                        if (!map.TryGetTile(cell + new Vector2Int(x, y), layer, out var tile) ||
+                            tile.DistanceToNearestObstacle < 2)
+                            return true;
+                    }
+                }
+                return false;
+            }
         }
 
         private const float FORMATION_RADIUS = .5f;
@@ -144,7 +211,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             }
 
             _collider.center = bounds.center;
-            _collider.size = Vector3.Min(bounds.size + _boundsSizeOffset, _maxSize);
+            _collider.size = bounds.size + _boundsSizeOffset;
         }
     }
 }

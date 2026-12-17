@@ -137,7 +137,6 @@ namespace Pal3.Game.Tests
             {
                 if (!_scenes.IsLoadingScene ||
                     _saves.CanSave() ||
-                    _saves.CanSaveWithoutShortcut() ||
                     _saves.CanUseNativeSaveShortcut() ||
                     _saves.SaveGameStateToSlot(99))
                 {
@@ -213,6 +212,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStorageMazeSaveAnywhereRoundTripRestoresLayerPositionPartyAndSceneStateAndCapturesNativeUi()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(true);
             using var files = new SceneStorageSlotScope();
             var menu = Get<MainMenu>();
             var saves = Get<SaveManager>();
@@ -280,7 +280,6 @@ namespace Pal3.Game.Tests
                 variables.Set(customGlobalVar, 42);
 
                 Assert.That(saves.NativeSystemSaveEnabled, Is.False);
-                Assert.That(saves.CanSaveWithoutShortcut(), Is.True);
                 Assert.That(saves.CanSave(), Is.True);
 
                 // Open the normal gameplay menu via ToggleMainMenuRequest and enter the System tab.
@@ -385,6 +384,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStorageMazeSaveAnywhereKeepsSavePointAndScriptedSaveCompatibility()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(true);
             using var files = new SceneStorageSlotScope();
             var menu = Get<MainMenu>();
             var saves = Get<SaveManager>();
@@ -453,7 +453,6 @@ namespace Pal3.Game.Tests
                     "The owning script remains running while the scripted save menu is open.");
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
                 Assert.That(saves.NativeSystemSaveEnabled, Is.True);
-                Assert.That(saves.CanSaveWithoutShortcut(), Is.True);
                 Assert.That(saves.CanSave(), Is.True);
                 Assert.That(saves.SaveGameStateToSlot(99), Is.True);
 
@@ -474,6 +473,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SceneStorageMazeSaveAnywherePreservesAllProtectedStates()
         {
             yield return BootAndEnter();
+            using var permission = new MazeSavingScope(true);
             using var files = new SceneStorageSlotScope();
             var menu = Get<MainMenu>();
             var saves = Get<SaveManager>();
@@ -494,7 +494,6 @@ namespace Pal3.Game.Tests
                 states.HoldsCombatState = () => true;
                 Assert.That(states.TryGoToState(GameState.Combat), Is.True);
                 Assert.That(saves.CanSave(), Is.False);
-                Assert.That(saves.CanSaveWithoutShortcut(), Is.False);
                 Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
                 Assert.That(saves.SaveGameStateToSlot(99), Is.False);
 
@@ -538,7 +537,6 @@ namespace Pal3.Game.Tests
             using (new MazeRunningScriptScope())
             {
                 Assert.That(saves.CanSave(), Is.False);
-                Assert.That(saves.CanSaveWithoutShortcut(), Is.False);
                 Assert.That(saves.SaveGameStateToSlot(99), Is.False);
                 states.TryGoToState(GameState.UI);
                 Assert.That(saves.CanUseNativeSaveShortcut(), Is.False);
@@ -594,7 +592,6 @@ namespace Pal3.Game.Tests
                     saves.NativeSystemSaveEnabled = true;
                     blockedDuringRestore = saves.IsRestoring &&
                         !saves.CanSave() &&
-                        !saves.CanSaveWithoutShortcut() &&
                         !saves.CanUseNativeSaveShortcut() &&
                         !saves.SaveGameStateToSlot(99);
                 }
@@ -646,7 +643,6 @@ namespace Pal3.Game.Tests
             {
                 scenes.NativeArchiveQuerySceneProvider = () => null;
                 Assert.That(saves.CanSave(), Is.False);
-                Assert.That(saves.CanSaveWithoutShortcut(), Is.False);
                 Assert.That(saves.SaveGameStateToSlot(99), Is.False);
                 bool previousNativeSave = saves.NativeSystemSaveEnabled;
                 try

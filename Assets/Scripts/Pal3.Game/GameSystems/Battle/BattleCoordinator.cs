@@ -60,7 +60,6 @@ namespace Pal3.Game.GameSystems.Battle
         ICommandExecutor<ResetGameStateCommand>
     {
         private const string COMBAT_SCN_FILE_NAME = "combatScn.txt";
-        private const float RoleRadius = 12f; // Original GameBox units
 
 #if PAL3A
         public Core.Contract.Pal3ACombatScriptState ScriptState { get; } = new();
@@ -308,7 +307,7 @@ namespace Pal3.Game.GameSystems.Battle
             var playerCollider = player?.GetComponent<ActorActionController>()?.GetCollider();
             if (playerCollider == null)
                 return;
-            float retryDistance = 2f * RoleRadius.ToUnityDistance();
+            float retryDistance = 2f * ActorConstants.RoleRadius.ToUnityDistance();
             foreach ((int actor, Vector3 failedPosition) in _failedEncounterActors.ToArray())
             {
                 var enemyCollider = scene.GetActorGameEntity(actor)?.GetComponent<ActorActionController>()?.GetCollider();
@@ -597,7 +596,7 @@ namespace Pal3.Game.GameSystems.Battle
             Vector3 towardEnemy = enemyTransform.Position - playerTransform.Position;
             towardEnemy.y = 0f;
 
-            float radius = RoleRadius.ToUnityDistance();
+            float radius = ActorConstants.RoleRadius.ToUnityDistance();
             if (towardEnemy.sqrMagnitude < radius * radius)
                 return MeetType.RunningIntoEachOther;
 

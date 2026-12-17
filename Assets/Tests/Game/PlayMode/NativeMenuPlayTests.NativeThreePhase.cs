@@ -543,7 +543,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             using var waterProcess = new NativeWaterProcessScope();
             using var coldProcess = new ThreePhaseColdProcessScope();
-            using var slots = new SceneStorageSlotScope();
+            using var slots = new SceneStorageSlotScope(allowMazeSaving: true);
             Pal3.Instance.Execute(new ResetGameStateCommand());
             ThreePhaseProcess.RestoreCycle(-1);
             GameScene scene = ThreePhaseLoad("1");
@@ -851,6 +851,85 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeThreePhasePointerSnapshotHonorsClearedFloorWithoutAnOwner()
+        {
+            yield return BootAndEnter();
+            using var coldProcess = new ThreePhaseColdProcessScope();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            ThreePhaseProcess.RestoreCycle(-1);
+            var scene = ThreePhaseLoad("3");
+            yield return ThreePhaseSettleEntry();
+            var map = scene.GetTilemap();
+            var owners = Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
+            var bridge = ThreePhaseBridges(scene, ThreePhaseSource(scene, 10))
+                .First(item => item.ObjectInfo.GetParameterValue(5) <= 0f);
+            var nav = map.GetLayer(0);
+            var playerId = Get<PlayerActorManager>().GetPlayerActorId();
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(playerId, 0));
+            var movement = scene.GetActorGameEntity(playerId).GetComponent<ActorMovementController>();
+            // Supply a controlled previous rectangle over open NAV. A normal
+            // void under the moving bridge would hide a stale-floor regression.
+            for (int i = 0; i < nav.Tiles.Length; i++)
+            {
+                var cell = new Vector2Int(i % nav.Width, i / nav.Width);
+                if (!nav.Tiles[i].IsWalkable() || owners.GetOwner(0, cell.x, cell.y) >= 0 ||
+                    owners.GetDistance(0, cell.x, cell.y, 255) != 255)
+                    continue;
+
+                var position = map.GetWorldPosition(cell, 0);
+                if (!NativeRoadCanGo(movement, position, position, out _))
+                    continue;
+
+                var old = new GameBoxRect(cell.x, cell.y, cell.x, cell.y);
+                long version = owners.SurfaceVersion;
+                Assert.That(owners.UpdateNativeThreePhaseFootprint(bridge.ObjectInfo.Id, 0, old, out _), Is.True);
+                Assert.That(owners.GetOwner(0, cell.x, cell.y), Is.Negative);
+                Assert.That(owners.GetDistance(0, cell.x, cell.y, 255), Is.Zero);
+                Assert.That(owners.CanGoMovementTile(0, cell.x, cell.y, 255), Is.False);
+                var snapshot = map.CapturePointerMap(0, new HashSet<Vector2Int>());
+                Assert.That(snapshot.IsMonsterTileWalkable(cell, 0), Is.False);
+                Assert.That(map.IsMonsterTileWalkable(cell, 0), Is.False);
+                Assert.That(NativeRoadCanGo(movement, position, position, out _), Is.False);
+                Assert.That(owners.SurfaceVersion, Is.GreaterThan(version));
+
+                var obstacles = new HashSet<Vector2Int>();
+                Assert.That(map.CanEnterFormation(0, position, cell, obstacles, scene.MaxWalkingStep), Is.False);
+                Assert.That(map.GetReachableFormationTiles(cell, cell, 0, 0f, obstacles), Is.Empty);
+                Assert.That(map.CanTakeTeamStep(0, position, position), Is.False);
+                map.AddClosedTeamSurfaces(0, obstacles);
+                Assert.That(obstacles, Does.Contain(cell));
+                yield break;
+            }
+            Assert.Fail("Missing unowned walkable NAV tile.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeThreePhasePointerSnapshotKeepsSwitchCellsBlocked()
+        {
+            yield return BootAndEnter();
+            using var coldProcess = new ThreePhaseColdProcessScope();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            ThreePhaseProcess.RestoreCycle(-1);
+            var scene = ThreePhaseLoad("3");
+            yield return ThreePhaseSettleEntry();
+            var map = scene.GetTilemap();
+            var owners = Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
+            var snapshot = map.CapturePointerMap(0, new HashSet<Vector2Int>());
+            var nav = map.GetLayer(0);
+            int checkedCells = 0;
+            for (int i = 0; i < nav.Tiles.Length; i++)
+            {
+                var cell = new Vector2Int(i % nav.Width, i / nav.Width);
+                if (!nav.Tiles[i].IsWalkable() || !owners.TryGetObjectOwnerId(0, cell.x, cell.y, out int id) ||
+                    id != 10 || map.IsMonsterTileWalkable(cell, 0))
+                    continue;
+                Assert.That(snapshot.IsMonsterTileWalkable(cell, 0), Is.False);
+                checkedCells++;
+            }
+            Assert.That(checkedCells, Is.Positive);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeThreePhaseActualStandingRiderUsesSingleNativeGroundSampleDuringRealBridgeMotion()
         {
             yield return BootAndEnter();
@@ -908,6 +987,11 @@ namespace Pal3.Game.Tests
                 }
             }
             Assert.That(found, Is.True, "An actual native owner/passable cell intersects the real actor capsule and standing trigger.");
+            Assert.That(scene.GetTilemap().HasDirectMonsterRoute(bridge.ObjectInfo.LayerIndex, standing, standing), Is.True);
+            int bridgeLayer = bridge.ObjectInfo.LayerIndex;
+            var snapshot = scene.GetTilemap().CapturePointerMap(bridgeLayer, new HashSet<Vector2Int>());
+            var cell = snapshot.GetTilePosition(standing, bridgeLayer);
+            Assert.That(snapshot.RoutePosition(cell, bridgeLayer).y, Is.EqualTo(standing.y).Within(.001f));
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(Get<PlayerActorManager>().GetPlayerActorId(), bridge.ObjectInfo.LayerIndex));
             player.Transform.Position = standing;
             Physics.SyncTransforms();

@@ -217,10 +217,11 @@ namespace Pal3.Game.GameSystems.Team
             var assignedTiles = new HashSet<Vector2Int>(obstacles) { playerTile };
             var leaderAction = playerActor.GetComponent<ActorActionController>();
             CapsuleCollider leaderCollider = leaderAction.GetCollider();
-            bool CanWalk(Vector3 start, Vector3 end)
+            bool CanWalk(Vector3 start, Vector3 end) =>
+                tilemap.HasDirectTeamRoute(currentNavLayer, start, end, obstacles) && ClearOfSolids(start, end);
+
+            bool ClearOfSolids(Vector3 start, Vector3 end)
             {
-                if (!tilemap.HasDirectTeamRoute(currentNavLayer, start, end, obstacles))
-                    return false;
                 foreach (var solid in solids)
                 {
                     if (solid.BlocksFormationRoute(start, end))
@@ -237,7 +238,20 @@ namespace Pal3.Game.GameSystems.Team
             }
 
             Vector3 entry = Grounded(origin - playerActor.Transform.Forward * TEAM_ROLE_RADIUS);
-            if (!CanWalk(origin, entry))
+            var spreadOrigin = playerTile;
+            if (tilemap.TryGetTile(playerTile, currentNavLayer, out var leaderFloor) &&
+                leaderFloor.HasGround() && !leaderFloor.IsWalkable())
+            {
+                // Preserve the scripted leader pose. Only the companions'
+                // starting point moves to the nearest clear area.
+                bool CanEnter(Vector2Int cell) =>
+                    tilemap.CanEnterFormation(currentNavLayer, origin, cell, obstacles, scene.MaxWalkingStep) &&
+                    ClearOfSolids(origin, tilemap.GetWorldPosition(cell, currentNavLayer));
+
+                spreadOrigin = FindFormationTile(playerTile, CanEnter, obstacles, radius: 2) ?? playerTile;
+                entry = tilemap.GetWorldPosition(spreadOrigin, currentNavLayer);
+            }
+            else if (!CanWalk(origin, entry))
                 entry = origin;
 
             HashSet<Vector2Int> leaderReachable = null;
@@ -315,9 +329,9 @@ namespace Pal3.Game.GameSystems.Team
                 }
 
                 // Around a tight corner the only reachable slots may require a path.
-                actorEntity.Transform.Position = origin;
+                actorEntity.Transform.Position = spreadOrigin == playerTile ? origin : entry;
                 controller.IsActive = true;
-                leaderReachable ??= tilemap.GetReachableFormationTiles(playerTile, playerTile,
+                leaderReachable ??= tilemap.GetReachableFormationTiles(spreadOrigin, playerTile,
                     currentNavLayer, TEAM_WALK_RADIUS, obstacles);
                 // In a confined space prefer a distinct reachable cell to stacking
                 // at the leader if no full-width slot remains.
@@ -376,6 +390,9 @@ namespace Pal3.Game.GameSystems.Team
                     solids?.Add(solid);
             }
             obstacles.Remove(leaderTile);
+#if PAL3A
+            map.AddClosedTeamSurfaces(layer, obstacles);
+#endif
             return obstacles;
         }
 
@@ -430,7 +447,7 @@ namespace Pal3.Game.GameSystems.Team
 
                 if (movement.GetCurrentLayerIndex() == layer &&
                     tilemap.TryGetTile(entity.Transform.Position, layer, out _) &&
-                    tilemap.TryGetTile(target, layer, out var tile) && tile.IsWalkable() &&
+                    tilemap.TryGetTile(target, layer, out var tile) && tile.IsWalkable() && !obstacles.Contains(target) &&
                     Vector3.Distance(playerPosition, entity.Transform.Position) <= TEAM_WALK_RADIUS)
                     movement.MoveForTeam(target, obstacles, leaderAction, hideOnArrival: true);
                 else

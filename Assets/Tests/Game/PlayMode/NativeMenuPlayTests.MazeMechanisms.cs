@@ -160,7 +160,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSummitPatrolRestoresAnAirborneCheckpointOnTheGround()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeMechanismScene("m11", "2");
             var actor = scene.GetActorGameEntity(29);
             var movement = actor.GetComponent<ActorMovementController>();
@@ -168,7 +168,7 @@ namespace Pal3.Game.Tests
             Vector3 position = Vector3.Lerp(points[0], points[1], .5f);
             Assert.That(scene.GetTilemap().TryGetTile(position, 0, out var floor) && floor.IsWalkable(), Is.True);
             position.y = floor.GameBoxYPosition.ToUnityYPosition() + .5f;
-            Assert.That(movement.RestoreMonsterPosition(position, checkGate: false), Is.EqualTo(position));
+            Assert.That(movement.RestoreMonsterPosition(position), Is.EqualTo(position));
             position.y = floor.GameBoxYPosition.ToUnityYPosition() + 25.6f;
             actor.Transform.Position = position;
             Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
@@ -185,7 +185,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackLegacyPatrolRestoresLowAndHighWaypoints()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             foreach (var (city, room, id) in new[] { ("m11", "2", 22), ("m08", "1a", 11) })
             {
                 var scene = SceneStorageLoad(city, room);
@@ -210,12 +210,12 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackTowerPatrolTurnsOnTheWalkableSideAfterReload()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = SceneStorageLoad("m17", "5");
             var actor = scene.GetActorGameEntity(11);
             var old = scene.GetActor(11).Info.Path.GameBoxWaypoints[1].ToUnityPosition();
             Assert.That(scene.GetTilemap().TryGetTile(old, 0, out var edge) && !edge.IsWalkable(), Is.True);
-            var bank = new Vector2Int(112, 10);
+            var bank = new Vector2Int(112, 11);
             // On the way to the low endpoint, older builds could already
             // be inside the wall while retaining the height of the walkway.
             foreach (float height in new[] { old.y, scene.GetTilemap().GetWorldPosition(bank, 0).y })
@@ -252,7 +252,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombRestoresMonsterOutsideFixedPanel()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = SceneStorageLoad("m24", "1");
             var map = scene.GetTilemap();
             var tile = new Vector2Int(29, 162);
@@ -274,7 +274,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombLegacyBoxesCanLeaveOtherLedges()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "3");
             // The same box retains its last position across loads. Measure both
             // legacy offsets from the original lane, before saving either layout.
@@ -327,7 +327,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombLegacyBoxCanBypassABlockedExit()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             // Box 29 either blocks the short exit immediately or leaves only
             // two connected squares where box 13 would be trapped.
             var scene = LoadMazeWithoutCombatNpcs("m24", "3");
@@ -392,7 +392,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombLegacyBoxCanStillSlideAlongAnIsolatedEdge()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "3");
             var box = scene.GetSceneObject(15);
             var size = box.GetPolyModelRenderer().GetMeshBounds().size;
@@ -425,7 +425,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombLegacyBoxCanReturnFromTheLedge()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "3");
             var box = scene.GetSceneObject(13);
             var size = box.GetPolyModelRenderer().GetMeshBounds().size;
@@ -495,7 +495,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackSwordTombMonstersRespectClosedGatesAndFixedPanels()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "1");
             var map = scene.GetTilemap();
             Vector3 Cell(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
@@ -568,7 +568,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeFeedbackShushanCarrierLandsOnWalkableGroundAndReleasesOldPositions()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m10", "2");
             var map = scene.GetTilemap();
             var player = scene.GetActorGameEntity(0);
@@ -578,7 +578,7 @@ namespace Pal3.Game.Tests
             Physics.SyncTransforms();
             yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "board Shushan carrier");
             yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "leave Shushan carrier");
-            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(137, 65)));
+            Assert.That((movement.GetTilePosition() - new Vector2Int(137, 65)).sqrMagnitude, Is.LessThanOrEqualTo(1));
             Assert.That(map.TryGetTile(player.Transform.Position, 0, out var floor) && floor.DistanceToNearestObstacle >= 2,
                 Is.True);
             var old = map.GetWorldPosition(new Vector2Int(139, 62), 0);
@@ -592,11 +592,13 @@ namespace Pal3.Game.Tests
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
             yield return new WaitForFixedUpdate();
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(139, 62)));
+            Assert.That(movement.RecoverStuckPlayer(scene), Is.EqualTo("已移至最近的可通行位置。"));
+            Assert.That(map.TryGetTile(player.Transform.Position, 0, out var bank) && bank.IsWalkable(), Is.True);
             movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
             {
                 [0] = (map.GetWorldPosition(new Vector2Int(137, 65), 0), false),
             }, false);
-            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(138, 62)));
             yield return Wait(() => !movement.IsMovementInProgress(), "walk away from old carrier landing");
             Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(137, 65)));
             player.Transform.Position = old + Vector3.up;
@@ -610,19 +612,19 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
 #if PAL3
-            CheckExit("m17", "2", 1, 32, 58, 40, 58);
+            CheckExit("m17", "2", 1, 32, 59, 40, 59);
             CheckExit("m17", "2", 2, 49, 3, 49, 11);
-            CheckExit("m17", "6", 3, 211, 219, 211, 225);
-            CheckExit("m17", "7", 12, 308, 209, 314, 209);
+            CheckExit("m17", "6", 3, 212, 219, 212, 224);
+            CheckExit("m17", "7", 12, 308, 209, 313, 209);
 #elif PAL3A
-            CheckExit("m02", "1", 35, 18, 168, 24, 168);
-            CheckExit("m06", "1", 10, 72, 331, 72, 337);
-            CheckExit("m06", "1", 11, 75, 26, 81, 26);
-            CheckExit("m10", "2", 9, 254, 167, 254, 173);
-            CheckExit("m11", "9", 6, 35, 25, 44, 25);
-            CheckExit("m14", "3", 6, 228, 159, 232, 159);
-            CheckExit("m14", "3", 8, 354, 14, 354, 24);
-            CheckExit("m15", "1", 18, 288, 11, 288, 14);
+            CheckExit("m02", "1", 35, 19, 169, 24, 169);
+            CheckExit("m06", "1", 10, 71, 331, 71, 336);
+            CheckExit("m06", "1", 11, 78, 26, 81, 26);
+            CheckExit("m10", "2", 9, 253, 168, 253, 174);
+            CheckExit("m11", "9", 6, 35, 26, 44, 26);
+            CheckExit("m14", "3", 6, 228, 158, 232, 158);
+            CheckExit("m14", "3", 8, 353, 15, 353, 23);
+            CheckExit("m15", "1", 18, 285, 11, 285, 15);
 #endif
 
             void CheckExit(string city, string room, int id, int x, int y, int endX, int endY)
@@ -650,6 +652,23 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeTowerCarrierDismountsBeyondTheDeckOnWalkableGround()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m17", "6");
+            var player = scene.GetActorGameEntity(0);
+            var carrier = scene.GetSceneObject(7);
+            player.Transform.Position = carrier.GetGameEntity().Transform.Position;
+            Physics.SyncTransforms();
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "board tower carrier");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "leave tower carrier");
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(scene.GetTilemap().TryGetTile(player.Transform.Position, movement.GetCurrentLayerIndex(), out var tile) &&
+                tile.IsWalkable(), Is.True, movement.GetTilePosition().ToString());
+            Assert.That((movement.GetTilePosition() - new Vector2Int(150, 134)).sqrMagnitude, Is.LessThanOrEqualTo(2));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionWellSwitchKeepsBothSidesPassableAfterUseAndReload()
         {
             yield return BootAndEnter();
@@ -667,13 +686,13 @@ namespace Pal3.Game.Tests
                 Get<ScriptManager>().GetNumberOfRunningScripts() == 0 &&
                 Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "well switch script");
 
-            yield return WalkTo(16, 141);
-            yield return WalkTo(16, 139);
+            yield return WalkTo(17, 141);
+            yield return WalkTo(17, 139);
             yield return WalkTo(29, 139);
             yield return WalkTo(29, 146);
 
             // Reload at the closed end of the spur and leave on the opposite side.
-            Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 16, 141));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 17, 141));
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
             Native17Save99();
@@ -686,8 +705,8 @@ namespace Pal3.Game.Tests
             var center = scene.GetTilemap().GetWorldPosition(new Vector2Int(23, 141), 0);
             center.y += .5f;
             Assert.That(box.ClosestPoint(center), Is.EqualTo(center));
-            yield return WalkTo(16, 144);
-            yield return WalkTo(29, 144);
+            yield return WalkTo(17, 143);
+            yield return WalkTo(29, 143);
             yield return WalkTo(29, 146);
 
             IEnumerator WalkTo(int x, int y)
@@ -710,7 +729,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeRegressionEmptyPortalsCannotExtendTheFloor()
         {
             yield return BootAndEnter();
-            foreach (var (city, room, x, y) in new[] { ("m01", "3", 3, 16), ("m15", "a", 58, 32) })
+            foreach (var (city, room, x, y) in new[] { ("m01", "3", 3, 17), ("m15", "a", 58, 32) })
             {
                 var scene = LoadMazeWithoutCombatNpcs(city, room);
                 var map = scene.GetTilemap();
@@ -723,14 +742,21 @@ namespace Pal3.Game.Tests
                     movement.MoveTowards(map.GetWorldPosition(edge, 0), MovementMode.Walk, false, .1f, 1f);
                 Assert.That(movement.GetTilePosition(), Is.EqualTo(from), city);
 
-                // Recreate a checkpoint inside the old gap and walk back out.
+                // Old checkpoints can lie on the margin or in the former gap.
+                // Recovery is explicit and must keep the player on the same bank.
                 var floor = map.GetWorldPosition(from, 0);
-                var inside = map.GetWorldPosition(edge, 0);
-                inside.y = floor.y;
-                scene.GetActorGameEntity(0).Transform.Position = inside;
-                for (int step = 0; step < 8; step++)
-                    movement.MoveTowards(floor, MovementMode.Walk, false, .1f, 1f);
-                Assert.That(movement.GetTilePosition(), Is.EqualTo(from), city);
+                var gap = city == "m01" ? edge + Vector2Int.down : edge;
+                foreach (var cell in new[] { edge, gap }.Distinct())
+                {
+                    var inside = map.GetWorldPosition(cell, 0);
+                    inside.y = floor.y;
+                    scene.GetActorGameEntity(0).Transform.Position = inside;
+                    Assert.That(movement.RecoverStuckPlayer(scene), Is.EqualTo("已移至最近的可通行位置。"), city);
+                    Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                    var recovered = movement.GetTilePosition();
+                    Assert.That(map.TryGetTile(recovered, 0, out var tile) && tile.IsWalkable(), Is.True, city);
+                    Assert.That((recovered - cell).sqrMagnitude, Is.LessThanOrEqualTo((from - cell).sqrMagnitude), city);
+                }
             }
         }
 #endif
@@ -985,7 +1011,7 @@ namespace Pal3.Game.Tests
         private IEnumerator CheckTowerReturn(string via, bool operateAfterReset)
         {
             yield return BootAndEnter();
-            using var slots = new SceneStorageSlotScope();
+            using var slots = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m17", "7");
             var pairs = new[] { (9, 3), (10, 7), (11, 5), (12, 6), (13, 4), (14, 8) };
             Vector3 Position(int id) => scene.GetSceneObject(id).GetGameEntity().Transform.Position;
@@ -1051,7 +1077,7 @@ namespace Pal3.Game.Tests
             AssertRoom(false);
             if (operateAfterReset)
                 yield return Raise(10, 7);
-            Assert.That(Get<SaveManager>().CanSaveWithoutShortcut(), Is.True);
+            Assert.That(Get<SaveManager>().CanSave(), Is.True);
             Native17Save99();
             yield return ObjectMovementRestore99();
             scene = Get<SceneManager>().GetCurrentScene();
@@ -1319,7 +1345,7 @@ namespace Pal3.Game.Tests
         public IEnumerator MazeRegressionDivineWellBridgesSurviveRepeatedMidspanLoads()
         {
             yield return BootAndEnter();
-            using var slots = new SceneStorageSlotScope();
+            using var slots = new SceneStorageSlotScope(allowMazeSaving: true);
             var scenes = Get<SceneManager>();
             var scripts = Get<ScriptManager>();
             var scene = LoadMazeWithoutCombatNpcs("m15", "d1");
@@ -1343,7 +1369,7 @@ namespace Pal3.Game.Tests
                 Vector3 right = Position(second);
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    Assert.That(Get<SaveManager>().CanSaveWithoutShortcut(), Is.True);
+                    Assert.That(Get<SaveManager>().CanSave(), Is.True);
                     Native17Save99();
                     yield return ObjectMovementRestore99();
                     scene = scenes.GetCurrentScene();

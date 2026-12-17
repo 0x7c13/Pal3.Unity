@@ -443,36 +443,23 @@ namespace Pal3.Game.State
             get; set;
         }
 
-        // Keep native PgUp page permission separate from SeekToSaveLoad,
-        // which also permits scripted UI entry.
-        internal bool NativeSaveShortcutEnabled
-        {
-            get; set;
-        }
-
+        // PgUp changes the active page, never the permission to write a slot.
         internal bool CanUseNativeSaveShortcut()
         {
 #if PAL3
-            if (!CanCaptureSnapshot() || _gameStateManager.GetCurrentState() != GameState.UI)
-                return false;
-            var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
-            return NativeSystemSaveEnabled ||
-                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
+            return _gameStateManager.GetCurrentState() == GameState.UI && CanSave();
 #elif PAL3A
             return false;
 #endif
         }
 
-        internal bool CanSave() => CanSaveWithoutShortcut() ||
-            NativeSaveShortcutEnabled && CanUseNativeSaveShortcut();
-
-        internal bool CanSaveWithoutShortcut()
+        internal bool CanSave()
         {
             if (!CanCaptureSnapshot())
                 return false;
             var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
             return NativeSystemSaveEnabled && _gameStateManager.GetCurrentState() == GameState.UI ||
-                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
+                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, ServiceLocator.GetExisting<Settings.GameSettings>()?.AllowMazeSaving == true);
         }
 
         internal bool CanLoadFromCurrentLocation => SceneStorageRules.AllowsUserLoad(
@@ -892,6 +879,10 @@ namespace Pal3.Game.State
                     (active && actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
                 {
                     CapturePose(entity, state);
+                    if (active && actor.CanReturnFromPursuit && !state.MonsterReturnPortal.HasValue &&
+                        entity.GetComponent<ActorMovementController>() is { IsOnSpawnLayer: true, HasScriptedMovement: false } movement &&
+                        !movement.IsMovementInProgress())
+                        state.MonsterReturningHome = ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().HasPendingMonsterReturn(id);
                     // Unplaced actors may have a sentinel layer. Retain their position and heading.
                     if (id != result.Player && (state.Layer < 0 || state.Layer >= scene.GetTilemap().GetLayerCount()))
                         state.Layer = null;
@@ -939,6 +930,7 @@ namespace Pal3.Game.State
             var movement = entity.GetComponent<ActorMovementController>();
             Vector3 position = movement.GetWorldPosition();
             state.Layer = movement.GetCurrentLayerIndex();
+            state.MonsterReturnPortal = movement.MonsterReturnPortal;
             state.X = position.x;
             state.Y = position.y;
             state.Z = position.z;
@@ -1089,11 +1081,14 @@ namespace Pal3.Game.State
 #if PAL3A
             actorIds.UnionWith(Enum.GetValues(typeof(FengYaSongActorId)).Cast<FengYaSongActorId>().Select(id => (int)id));
 #endif
-            if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
-                !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player)))
-                return false;
-
             var map = new Tilemap(navigation);
+            if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
+                !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player) ||
+                item.Value.HasMonsterReturn && (!item.Value.Layer.HasValue || !item.Value.X.HasValue ||
+                    item.Value.MonsterReturnPortal is int portal && (!map.HasPortalPair(portal) || item.Value.MonsterReturningHome) ||
+                    item.Value.MonsterReturningHome && item.Value.Active != true ||
+                    !scene.NpcInfos.Any(npc => npc.Id == item.Key && npc.Type == ActorType.CombatNpc))))
+                return false;
             if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
                 return false;
 
@@ -1108,7 +1103,9 @@ namespace Pal3.Game.State
                         !Array.Exists(scene.ObjectInfos, info => info.Id == id &&
                             Scene.SceneObjects.PushableObject.IsRoomBox(info) &&
                             MathF.Abs(position.Y - info.GameBoxPosition.Y) < .1f &&
-                            map.TryGetTile(position.ToUnityPosition(), info.LayerIndex, out var tile) && tile.IsWalkable()))
+                            // 0.90 allowed box centres on the first ring. The stricter actor
+                            // clearance applies to new steps, not to previously saved box positions.
+                            map.TryGetTile(position.ToUnityPosition(), info.LayerIndex, out var tile) && tile.HasGround()))
                         return false;
                 }
             }
@@ -1876,6 +1873,7 @@ namespace Pal3.Game.State
                 return;
 #endif
             IGameEntity entity = scene.GetActorGameEntity(id);
+            ActorMovementController patrol = null;
             if (state.Layer.HasValue || state.X.HasValue || state.Y.HasValue)
             {
                 var movement = entity.GetComponent<ActorMovementController>();
@@ -1890,10 +1888,13 @@ namespace Pal3.Game.State
 
                 Vector3 position = entity.Transform.Position;
                 position = new Vector3(state.X ?? position.x, state.Y ?? position.y, state.Z ?? position.z);
-#if PAL3
-                position = movement.RestoreMonsterPosition(position, checkGate: scene.GetSceneInfo().Is("m24", "1"));
-#endif
+                position = movement.RestoreMonsterPosition(position);
+                movement.RestoreMonsterReturnPortal(state.MonsterReturnPortal);
                 entity.Transform.Position = position;
+                // A recovery onto a bank or back to spawn invalidates the
+                // saved heading as evidence of progress along the route.
+                if (state.Active == true && state.Facing.HasValue && state.X == position.x && state.Z == position.z)
+                    patrol = movement;
             }
 
             // Activating a patrol starts its authored route from the restored position.
@@ -1910,6 +1911,23 @@ namespace Pal3.Game.State
             if (state.Facing is { } facing)
                 entity.Transform.Rotation = Quaternion.Euler(0f, facing, 0f);
 #endif
+            if (state.HasMonsterReturn && scene.GetActor(id).CanReturnFromPursuit &&
+                entity.GetComponent<ActorMovementController>() is { } returning &&
+                (returning.MonsterReturnPortal.HasValue || state.MonsterReturningHome && returning.IsOnSpawnLayer))
+            {
+                // Activation can restart an authored patrol before its owner
+                // has reached home. Resume the interrupted return first.
+                if (returning.IsFollowingAuthoredPatrol)
+                    returning.CancelMovement();
+                var animation = entity.GetComponent<ActorActionController>();
+                animation.AdoptFieldMonsterWalkIfWalking();
+                animation.StopFieldMonsterWalk();
+                if (state.MonsterReturningHome)
+                    ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().RestoreMonsterReturn(id);
+            }
+            else
+                patrol?.RestorePatrolProgress();
+
             if (state.Script is { } script)
                 scene.GetActor(id).ChangeScriptId(unchecked((uint)script));
 #if PAL3A

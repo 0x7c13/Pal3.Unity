@@ -231,6 +231,7 @@ namespace Pal3.Game.Tests
                 Assert.That(ObjectMovementSaved(scene, id).GameBoxPosition, Is.EqualTo(road.ObjectInfo.GameBoxPosition));
             }
             NativeDoorAssertOwners(scene, owners);
+            AssertNativeRoadRoutes(scene, first);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -578,7 +579,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NativeRoadActualMidMotionSlotSavesCurrentInfoAndRestoresBusyWithoutInventingAQueue()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             GameScene scene = NativeRoadLoad("m05", "3");
             var road = NativeRoad(scene, 4);
             float origin = road.ObjectInfo.GameBoxPosition.Y;
@@ -678,7 +679,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             using var waterProcess = new NativeWaterProcessScope();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             GameScene scene = NativeRoadLoad();
             var saves = Get<SaveManager>();
             var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
@@ -747,6 +748,146 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeRoadPointerSearchUsesTheCapturedSurface()
+        {
+            yield return BootAndEnter();
+            GameScene scene = NativeRoadLoad();
+            var road = NativeRoad(scene, 1);
+            var sample = NativeRoadOwnedFloor(scene, road);
+            var map = scene.GetTilemap();
+            int layer = road.ObjectInfo.LayerIndex;
+            var deck = road.ObjectInfo.GameBoxPosition;
+            road.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, true, deck));
+            var open = map.CapturePointerMap(layer, new HashSet<Vector2Int>());
+            road.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, false, deck));
+            var closed = map.CapturePointerMap(layer, new HashSet<Vector2Int>());
+            var point = sample.Position + Vector3.up * .1f;
+            Assert.That(map.HasDirectMonsterRoute(layer, point, point), Is.False);
+            road.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, true, deck));
+            var reopened = map.CapturePointerMap(layer, new HashSet<Vector2Int>());
+
+            Vector2Int[] Search(Tilemap snapshot) => NpcPointerApproachPath.FindPath(snapshot, layer,
+                sample.Tile, point, .2f, new HashSet<Vector2Int>());
+            Assert.That(Search(open), Is.Not.Empty);
+            Assert.That(Search(closed), Is.Empty, "The worker must not find the floor under the closed deck.");
+            Assert.That(Search(reopened), Is.Not.Empty);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator NativeRoadPointerDetoursWhenTheBridgeClosesDuringMovement()
+        {
+            yield return BootAndEnter();
+            GameScene scene = NativeRoadLoad();
+            var map = scene.GetTilemap();
+            var road = NativeRoad(scene, 1);
+            void Open(bool value) => road.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, value, road.ObjectInfo.GameBoxPosition));
+            foreach (int id in new[] { 2, 3 })
+            {
+                var other = NativeRoad(scene, id);
+                other.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, true, other.ObjectInfo.GameBoxPosition));
+            }
+            var start = new Vector2Int(163, 310);
+            var end = new Vector2Int(163, 324);
+            var from = map.GetWorldPosition(start, 0);
+            var goal = map.GetWorldPosition(end, 0);
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Open(false);
+            Assert.That(map.HasDirectMonsterRoute(0, from, goal), Is.False);
+            var blocked = map.CapturePointerMap(0, new HashSet<Vector2Int>());
+            var route = blocked.FindPointerRoute(start, end, 0, new HashSet<Vector2Int>(), default);
+            Assert.That(route.Length, Is.GreaterThan(1));
+            Assert.That(route[^1], Is.EqualTo(end));
+
+            // A ray hitting an open native deck is still a ground order.
+            // Road 1 already blocks the direct approach to its neighbour.
+            var owners = Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
+            bool tested = false;
+            for (int y = 315; y >= 310 && !tested; y--)
+            {
+                for (int x = 163; x >= 157; x--)
+                {
+                    if (!owners.TryGetObjectOwnerId(0, x, y, out int id) || id != 2)
+                        continue;
+                    var deck = map.RoutePosition(new Vector2Int(x, y), 0);
+                    if (map.HasDirectMonsterRoute(0, goal, deck) ||
+                        !map.AppendStairRoute(0, goal, deck, scene.MaxWalkingStep, new List<Vector3>()))
+                        continue;
+                    player.Transform.Position = goal;
+                    Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (deck, true) }, false), Is.True);
+                    Assert.That(((Engine.Navigation.Path)Field(movement, "_currentPath")).HasNextWayPoint(), Is.True);
+                    tested = true;
+                    break;
+                }
+            }
+            Assert.That(tested, Is.True);
+            foreach (bool groundTap in new[] { true, false })
+            {
+                Open(true);
+                Assert.That(map.HasDirectMonsterRoute(0, from, goal), Is.True);
+                movement.CancelMovement();
+                player.Transform.Position = from;
+                bool arrived = false;
+                IEnumerator approach = null;
+                if (groundTap)
+                {
+                    Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (goal, false) }, false), Is.True);
+                }
+                else
+                {
+                    approach = movement.ApproachFromPointerAsync(goal, null, .2f, new object(), () => true,
+                        () => movement.GetTilePosition() == end, value => arrived = value, groundTarget: true);
+                    while (!movement.IsMovementInProgress())
+                    {
+                        Assert.That(approach.MoveNext(), Is.True);
+                        yield return null;
+                    }
+                }
+                Open(false);
+                bool detoured = false;
+                for (int frame = 0; frame < 600; frame++)
+                {
+                    if (groundTap ? !movement.IsMovementInProgress() : !approach.MoveNext())
+                        break;
+                    var tile = movement.GetTilePosition();
+                    detoured |= tile.x != start.x;
+                    Assert.That(map.IsMonsterTileWalkable(tile, 0), Is.True, tile.ToString());
+                    yield return null;
+                }
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(end), $"ground tap {groundTap}");
+                Assert.That(detoured, Is.True);
+                Assert.That(groundTap || arrived, Is.True);
+            }
+        }
+
+        private static void AssertNativeRoadRoutes(GameScene scene, RoadElevatorOrBlockerObject road)
+        {
+            var sample = NativeRoadOwnedFloor(scene, road);
+            int layer = road.ObjectInfo.LayerIndex;
+            var map = scene.GetTilemap();
+            var route = new Queue<Vector3>();
+            var deck = road.ObjectInfo.GameBoxPosition;
+            Vector3 start = sample.Position;
+            start.y = deck.Y / 20f + .1f;
+            Vector3 next = start + Vector3.right * .05f;
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            Assert.That(NativeRoadCanGo(movement, start, next, out var height), Is.True);
+            Assert.That(height, Is.EqualTo(start.y).Within(.001f));
+            map.BuildMonsterRoute(layer, start, next, route);
+            Assert.That(route.Count, Is.EqualTo(1));
+            Assert.That(route.Peek().y, Is.EqualTo(height).Within(.001f));
+            var snapshot = map.CapturePointerMap(layer, new HashSet<Vector2Int>());
+            Assert.That(snapshot.RoutePosition(sample.Tile, layer).y, Is.EqualTo(height).Within(.001f));
+            var steps = new List<Vector3>();
+            Assert.That(map.AppendStairRoute(layer, start, sample.Position, scene.MaxWalkingStep, steps), Is.True);
+            Assert.That(steps[^1].y, Is.EqualTo(height).Within(.001f));
+            road.RestoreNativeRoadState(NativeRoadRecord(1, 0, false, false, deck));
+            map.BuildMonsterRoute(layer, start, next, route);
+            Assert.That(route, Is.Empty);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator NativeRoadActualRiderAndOrdinaryStepsUseNativeOwnerHeightAndPassability()
         {
             yield return BootAndEnter();
@@ -916,7 +1057,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NativeRoadGeneric87ActualScriptAndSlotKeepTheSingleSubstateWithoutCreatingMotion()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             GameScene scene = NativeRoadLoad("m18", "1");
             var road = NativeRoad(scene, 4);
             using var script = new NativeDoorScriptScope(4, group: false);
@@ -1029,21 +1170,37 @@ namespace Pal3.Game.Tests
             var player = scene.GetActorGameEntity(0);
             var movement = player.GetComponent<ActorMovementController>();
             var minimap = Get<MinimapManager>();
+            var tiles = scene.GetTilemap();
+            Assert.That(tiles.GroundOwners, Is.Not.Null);
             var hud = typeof(MinimapManager).GetField("_currentTilemap", Members);
             object oldHud = hud.GetValue(minimap);
             try
             {
                 hud.SetValue(minimap, null);
                 Assert.That(scene.CanInitializeNativeObjectOwnership, Is.True);
-                Assert.That(minimap.GetNativeObjectOwnershipMap(scene), Is.Not.Null);
+                Assert.That(minimap.GetNativeObjectOwnershipMap(scene), Is.SameAs(tiles.GroundOwners));
                 Assert.That(NativeRoadCanGo(movement, sample.Position, sample.Position, out _), Is.False,
                     "The native Road cango0 gate remains live without a HUD tilemap and without standing.");
+                Assert.That(scene.GetTilemap().HasDirectMonsterRoute(road.ObjectInfo.LayerIndex, sample.Position, sample.Position),
+                    Is.False, "A closed Road cannot be a pursuit destination.");
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, road.ObjectInfo.LayerIndex));
+                movement.CancelMovement();
+                player.Transform.Position = sample.Position;
+                Assert.That(movement.RecoverStuckPlayer(scene), Is.EqualTo("已移至最近的可通行位置。"));
+                Assert.That(player.Transform.Position, Is.Not.EqualTo(sample.Position));
+                road.RestoreNativeRoadState(NativeRoadRecord(0, 0, false, true, road.ObjectInfo.GameBoxPosition));
+                Assert.That(scene.GetTilemap().HasDirectMonsterRoute(road.ObjectInfo.LayerIndex, sample.Position, sample.Position),
+                    Is.True, "Reopening the same Road should immediately allow pursuit.");
+                player.Transform.Position = sample.Position;
+                Assert.That(movement.RecoverStuckPlayer(scene), Is.EqualTo("当前位置可以通行，无需脱困。"));
+                Assert.That(player.Transform.Position, Is.EqualTo(sample.Position));
             }
             finally
             {
                 hud.SetValue(minimap, oldHud);
             }
             NativeRoadLoad("m05", "3");
+            Assert.That(tiles.GroundOwners, Is.Null);
             Assert.That(scene.CanInitializeNativeObjectOwnership, Is.False);
             Assert.That(minimap.GetNativeObjectOwnershipMap(scene), Is.Null);
             Assert.That(minimap.TryGetNativeRoadPassability(scene, 1, 0, sample.Position, out _), Is.False);

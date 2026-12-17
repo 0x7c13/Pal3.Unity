@@ -100,10 +100,78 @@ namespace Pal3.Game.Tests
                 opened.GetWorldPosition(cornerTarget, 0), .1f, new HashSet<Vector2Int>());
             Assert.That(reachable, Is.Not.Empty, "Opening the two cardinal sides restores a legal approach.");
             Assert.That(reachable[^1], Is.EqualTo(cornerTarget));
+            Assert.That(opened.FindPointerRoute(cornerStart, cornerTarget, 0,
+                new HashSet<Vector2Int> { cornerTarget }, default), Is.Empty,
+                "A door cannot override a blocked target tile.");
+        }
+
+        [Test]
+        public void NpcWorldPointerDoorKeepsEntranceOrderAndRejectsIsolatedCells()
+        {
+            var map = NpcPointerNavigationMap(7, 5, (x, _) => x != 4);
+            var start = new Vector2Int(0, 2);
+            var far = new Vector2Int(3, 2);
+            var near = new Vector2Int(2, 3);
+            var entrances = new List<Vector2Int> { new(5, 2), far, near };
+            var blocked = new HashSet<Vector2Int>();
+            var snapshot = map.CapturePointerMap(0, blocked);
+            Vector2Int[] Route() => snapshot.FindDoorRoute(start, entrances, 0, blocked, default);
+
+            Assert.That(Route()[^1], Is.EqualTo(far), "Use the first reachable entrance in the original scan order.");
+            blocked.Add(far);
+            Assert.That(Route()[^1], Is.EqualTo(near));
+            blocked.Add(near);
+            Assert.That(Route(), Is.Empty, "A failed search cannot reuse a previous landing.");
+            blocked.Clear();
+            Assert.That(snapshot.FindDoorRoute(start, entrances, 0, blocked,
+                new System.Threading.CancellationToken(true)), Is.Empty);
+        }
+
+        [Test]
+        public void NpcWorldPointerStrictLiftApproachUsesOnlyTheSupportedEdge()
+        {
+            var map = NpcPointerNavigationMap(3, 3, (x, y) => y == 1 && x < 2);
+            var start = new Vector2Int(0, 1);
+            var last = new Vector2Int(1, 1);
+            var edge = map.GetWorldPosition(last, 0);
+            Vector2Int[] Approach(Vector3 offset) => NpcPointerApproachPath.FindPath(map, 0, start, edge, 1f,
+                new HashSet<Vector2Int>(), landing: new Bounds(edge + offset, Vector3.one * 2f));
+
+            Assert.That(Approach(new Vector3(-1.12f, 0f, 0f)), Is.EqualTo(new[] { last }));
+            Assert.That(Approach(new Vector3(-1.31f, 0f, 0f)), Is.Empty);
+            Assert.That(Approach(new Vector3(-1.24f, 0f, 1.24f)), Is.Empty);
+            Assert.That(Approach(new Vector3(-1.12f, 1.01f, 0f)), Is.Empty);
+        }
+
+        [Test]
+        public void NpcWorldPointerStrictApproachSkipsAnUnreachableUpperTerrace()
+        {
+            var map = NpcPointerNavigationMap(5, 3, (_, _) => true);
+            var nav = map.GetLayer(0);
+            var from = new Vector2Int(0, 1);
+            var upper = new Vector2Int(4, 1);
+            for (int y = 0; y < nav.Height; y++)
+                nav.Tiles[upper.x + y * nav.Width].GameBoxYPosition += 60f;
+
+            var obstacles = new HashSet<Vector2Int>();
+            var snapshot = map.CapturePointerMap(0, obstacles);
+            var target = map.GetWorldPosition(upper, 0);
+            Assert.That(snapshot.FindPointerRoute(from, upper, 0, obstacles, default), Is.Empty);
+            Assert.That(NpcPointerApproachPath.FindPath(snapshot, 0, from, target, .2f, obstacles), Is.Empty);
+            var path = NpcPointerApproachPath.FindPath(snapshot, 0, from, target, 4f, obstacles);
+            Assert.That(path, Is.Not.Empty);
+            Assert.That(path[^1], Is.EqualTo(upper + Vector2Int.left));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator NpcWorldPointerNoProgressCancelsWithoutLateDialogue()
+        public IEnumerator NpcWorldPointerNoProgressCancelsWithoutLateDialogue() =>
+            RunStalledPointerApproach(jitter: false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator NpcWorldPointerCollisionJitterDoesNotKeepAnApproachAlive() =>
+            RunStalledPointerApproach(jitter: true);
+
+        private IEnumerator RunStalledPointerApproach(bool jitter)
         {
             yield return BootAndEnter();
             yield return NpcPointerLoadScene();
@@ -117,7 +185,7 @@ namespace Pal3.Game.Tests
             try
             {
                 // Controlled setup: a real movement-speed override stalls normal Mouse-owned movement.
-                // No owner, cancellation token, position or game clock is replaced by the fixture.
+                // Keep the real owner, cancellation token and game clock in both cases.
                 actor.ChangeMoveSpeed(0);
                 Assert.That(actor.GetMovementSpeed(Core.Contract.Enums.MovementMode.Walk), Is.Zero);
                 double beforeClick = GameTimeProvider.Instance.TimeSinceStartup;
@@ -133,6 +201,10 @@ namespace Pal3.Game.Tests
                     Assert.That(Vector3.ProjectOnPlane(world.Player.Transform.Position - start, Vector3.up).magnitude,
                         Is.LessThan(.01f));
                     Assert.That(events.MatchingDialogues, Is.Zero);
+                    // Simulate alternating physics pushback. Each step exceeds the
+                    // old progress threshold but never moves closer on average.
+                    if (jitter)
+                        world.Player.Transform.Position = start + Vector3.right * (Time.frameCount % 2 == 0 ? .008f : -.008f);
                     yield return null;
                 }
                 Assert.That(GameTimeProvider.Instance.TimeSinceStartup - beforeClick, Is.GreaterThanOrEqualTo(1d),

@@ -439,7 +439,7 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             Assert.That((int)Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneType, Is.Zero);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-            Assert.That(saves.CanSaveWithoutShortcut(), Is.True, "ordinary nonmaze save, no NativeSystemSave permission override");
+            Assert.That(saves.CanSave(), Is.True, "ordinary nonmaze save, no NativeSystemSave permission override");
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             Assert.That(saves.GetSlotCardData(99).Readable, Is.True);
             Object[] beforeTitle = SkyboxOwnedObjects(manager);

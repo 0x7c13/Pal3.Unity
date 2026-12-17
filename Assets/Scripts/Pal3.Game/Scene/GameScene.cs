@@ -499,6 +499,21 @@ namespace Pal3.Game.Scene
             _skyBoxRenderer.Render(_cameraEntity, skyboxMaterial);
         }
 
+        internal bool TryRaycastNavLayer(Ray ray, int layer, out Vector3 point)
+        {
+            // Query the layer itself so a crowded scene cannot push its
+            // triangle out of the fixed-size general physics hit buffer.
+            if (layer >= 0 && layer < _navMeshEntities.Count &&
+                _navMeshEntities[layer].GetComponent<MeshCollider>() is { enabled: true } mesh &&
+                mesh.Raycast(ray, out var hit, float.PositiveInfinity))
+            {
+                point = hit.point;
+                return true;
+            }
+            point = default;
+            return false;
+        }
+
         private void SetupNavMesh()
         {
             if (UnityEngineUtility.IsHandheldDevice())
@@ -1053,7 +1068,7 @@ namespace Pal3.Game.Scene
                 tileMap,
                 isDropShadowEnabled: !_usesToonRendering,
                 tintColor,
-                ActorMovementMaxYDifferential,
+                MaxWalkingStep,
                 ActorMovementMaxYDifferentialCrossLayer,
                 ActorMovementMaxYDifferentialCrossPlatform,
                 GetAllActiveActorBlockingTilePositions,
@@ -1075,46 +1090,49 @@ namespace Pal3.Game.Scene
         /// <summary>
         /// Get all tile positions blocked by the active actors in current scene.
         /// </summary>
-        internal HashSet<Vector2Int> GetAllActiveActorBlockingTilePositions(int layerIndex, int[] excludeActorIds)
+        internal HashSet<Vector2Int> GetAllActiveActorBlockingTilePositions(int layerIndex, int[] excludeActorIds) =>
+            GetAllActiveActorBlockingTilePositions(layerIndex, excludeActorIds, null);
+
+        internal HashSet<Vector2Int> GetAllActiveActorBlockingTilePositions(int layerIndex, int[] excludeActorIds,
+            CapsuleCollider traveller)
         {
-            Dictionary<int, IGameEntity> allActors = GetAllActorGameEntities();
-
-            HashSet<Vector2Int> actorTiles = new HashSet<Vector2Int>();
-            foreach ((int id, IGameEntity actor) in allActors)
-            {
-                if (excludeActorIds.Contains(id))
-                    continue;
-                if (actor.GetComponent<ActorController>().IsActive &&
-                    !actor.GetComponent<ActorActionController>().AllowsActorOverlap)
-                {
-                    ActorMovementController actorMovementController = actor.GetComponent<ActorMovementController>();
-                    if (actorMovementController.GetCurrentLayerIndex() != layerIndex)
-                        continue;
-                    Vector2Int tilePosition = actorMovementController.GetTilePosition();
-                    actorTiles.Add(tilePosition);
-                }
-            }
-
             HashSet<Vector2Int> obstacles = new();
-            foreach (Vector2Int actorTile in actorTiles)
+            float radius = traveller != null ? WorldRadius(traveller) : 0f;
+            foreach ((int id, IGameEntity actor) in GetAllActorGameEntities())
             {
-                if (!Tilemap.IsTilePositionInsideTileMap(actorTile, layerIndex))
+                if (Array.IndexOf(excludeActorIds, id) >= 0 || !actor.GetComponent<ActorController>().IsActive)
+                    continue;
+                var action = actor.GetComponent<ActorActionController>();
+                var movement = actor.GetComponent<ActorMovementController>();
+                if (action.AllowsActorOverlap || movement.GetCurrentLayerIndex() != layerIndex)
+                    continue;
+                Vector2Int tile = movement.GetTilePosition();
+                if (!Tilemap.IsTilePositionInsideTileMap(tile, layerIndex))
                     continue;
 
-                obstacles.Add(actorTile);
-
-                // Mark 8 tiles right next to the actor tile as obstacles
-                foreach (Direction direction in DirectionUtils.AllDirections)
+                // Preserve the ordinary nine-cell footprint. Pointer routes and recovery
+                // also need room for both capsules around a large or off-center actor.
+                for (int y = tile.y - 1; y <= tile.y + 1; y++)
                 {
-                    Vector2Int neighbourTile = actorTile + DirectionUtils.ToVector2Int(direction);
-                    if (Tilemap.IsTilePositionInsideTileMap(neighbourTile, layerIndex))
+                    for (int x = tile.x - 1; x <= tile.x + 1; x++)
                     {
-                        obstacles.Add(neighbourTile);
+                        var cell = new Vector2Int(x, y);
+                        if (Tilemap.IsTilePositionInsideTileMap(cell, layerIndex))
+                            obstacles.Add(cell);
                     }
                 }
+                if (traveller != null && action.GetCollider() is { isTrigger: false } other &&
+                    !Physics.GetIgnoreCollision(traveller, other))
+                    Tilemap.AddActorClearance(layerIndex, other.transform.TransformPoint(other.center),
+                        radius + WorldRadius(other), obstacles);
             }
-
             return obstacles;
+        }
+
+        private static float WorldRadius(CapsuleCollider capsule)
+        {
+            Vector3 scale = capsule.transform.lossyScale;
+            return capsule.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
         }
 
         public void Execute(SceneEnablePlaneFogCommand command)

@@ -502,14 +502,17 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var settings = Get<GameSettings>();
             float original = settings.GameSpeed;
+            bool mazeSaving = settings.AllowMazeSaving;
             bool combat = settings.IsTurnBasedCombatEnabled;
             try
             {
-                Assert.That(settings.TrySaveGlobalSettings(combat, 1f, out _), Is.True);
+                Assert.That(settings.TrySaveGlobalSettings(combat, 1f, false, out _), Is.True);
                 menu.ShowMenu();
                 Call(menu, "OpenSaveEditor");
                 yield return EditorSourcesReady();
                 yield return Activate(ButtonFor("全局设置"), "pad");
+                yield return Activate(ButtonFor("随时存档：关闭"), "touch");
+                Assert.That(settings.AllowMazeSaving, Is.False, "The settings draft is not yet applied.");
                 yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
                 yield return Activate(ButtonFor("游戏速度：1.2 倍"), "pad");
                 yield return Activate(ButtonFor("游戏速度：1.5 倍"), "mouse");
@@ -518,11 +521,13 @@ namespace Pal3.Game.Tests
                 Assert.That(Time.timeScale, Is.EqualTo(1f));
                 View().Back();
                 yield return EditorSourcesReady();
+                Assert.That(settings.AllowMazeSaving, Is.True);
                 Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
                 Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(combat));
                 Assert.That(Time.timeScale, Is.EqualTo(1.2f));
                 Assert.That(GameTimeProvider.Instance.IsPaused, Is.True);
                 yield return Activate(ButtonFor("全局设置"), "pad");
+                Assert.That(ButtonFor("随时存档：开启"), Is.Not.Null);
                 Assert.That(ButtonFor("游戏速度：1.2 倍"), Is.Not.Null);
                 Call(menu, "CloseNativeMenu");
                 yield return null;
@@ -552,7 +557,7 @@ namespace Pal3.Game.Tests
             {
                 if (menu.IsOpen)
                     menu.HideMenu();
-                Assert.That(settings.TrySaveGlobalSettings(combat, original, out _), Is.True);
+                Assert.That(settings.TrySaveGlobalSettings(combat, original, mazeSaving, out _), Is.True);
             }
         }
 

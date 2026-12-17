@@ -1166,6 +1166,85 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator GroundTapStopsAtAnOccupiedCornerOrEndpoint()
+        {
+            yield return BootAndEnter();
+            var scene = LoadSavingPointScene();
+            var enemy = scene.GetAllActors().Values.First(actor => actor.FieldMonsterId != 0);
+            Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+            var entity = scene.GetActorGameEntity(enemy.Id);
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            movement.SetNavLayer(entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex());
+            var animation = player.GetComponent<ActorActionController>();
+            var bounds = entity.GetComponent<Collider>().bounds;
+            float offset = animation.GetRendererBounds().center.y - player.Transform.Position.y;
+            var contact = bounds.center + Vector3.left * (bounds.extents.x + animation.GetCollider().radius) - Vector3.up * offset;
+            player.Transform.Position = contact;
+            var end = contact + Vector3.right * .04f;
+            Call(movement, "OnCollisionEnterGameEntity", entity);
+            try
+            {
+                foreach (var route in new[] { new[] { end }, new[] { end, contact + Vector3.forward * .2f } })
+                {
+                    movement.SetupPath(route, MovementMode.Walk, EndOfPathActionType.Idle, false, tapPortal: -1);
+                    Physics.SyncTransforms();
+                    Assert.That(Call(movement, "FindBlockingEntity", contact, end), Is.SameAs(entity));
+                    Call(movement, "OnUpdateGameEntity", .05f);
+                    Assert.That(movement.IsMovementInProgress(), Is.False);
+                    Assert.That(player.Transform.Position, Is.EqualTo(contact));
+                }
+            }
+            finally
+            {
+                Call(movement, "OnCollisionExitGameEntity", entity);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterContactRequiresSimilarGroundHeightAndRetriesWhileTouching()
+        {
+            yield return BootAndEnter();
+            var scene = LoadSavingPointScene();
+            var monster = scene.GetAllActors().Values.First(actor => actor.FieldMonsterId != 0);
+            Pal3.Instance.Execute(new ActorActivateCommand(monster.Id, 1));
+            var enemy = scene.GetActorGameEntity(monster.Id);
+            var player = scene.GetActorGameEntity(0);
+            var settings = Get<GameSettings>();
+            bool previous = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var simulation = Physics.simulationMode;
+            try
+            {
+                settings.IsAutomaticCombatEnabled = false;
+                settings.IsTurnBasedCombatEnabled = false;
+                Physics.simulationMode = SimulationMode.Script;
+                // Keep real capsules touching as the player descends an adjacent stair.
+                var feet = enemy.Transform.Position;
+                player.Transform.Position = feet + Vector3.up * 1.3f + Vector3.left * .3f;
+                Physics.SyncTransforms();
+                var a = enemy.GetComponent<Collider>();
+                var b = player.GetComponent<Collider>();
+                Assert.That(Physics.ComputePenetration(a, a.transform.position, a.transform.rotation,
+                    b, b.transform.position, b.transform.rotation, out _, out _), Is.True);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(monster.IsActive, Is.True, "A capsule extending past the ledge must not start an encounter.");
+                Assert.That(player.GetComponent<ActorMovementController>().IsDuringCollision(), Is.True);
+
+                player.Transform.Position = feet + Vector3.left * .3f;
+                Physics.SyncTransforms();
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(monster.IsActive, Is.False, "Returning to the same height must trigger the existing contact.");
+            }
+            finally
+            {
+                Physics.simulationMode = simulation;
+                settings.IsTurnBasedCombatEnabled = previous;
+                settings.IsAutomaticCombatEnabled = automatic;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator GameplayFeedbackSkippedEncounterRetiresBlockingContactBeforeTheNextPhysicsTick()
         {
             yield return BootAndEnter();
@@ -1471,6 +1550,15 @@ namespace Pal3.Game.Tests
                 player.Transform.Position = home + Vector3.right * 200;
                 Call(gameplay, "UpdateFieldMonsters", 1f / 60);
                 Assert.That(movement.IsMovementInProgress(), Is.True, "The original authored route resumes after field ownership ends.");
+
+                // A temporary movement can replace the patrol without a script waiter.
+                movement.CancelMovement();
+                movement.SetupPath(new[] { home + Vector3.forward }, MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: true);
+                player.Transform.Position = home + Vector3.right;
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60);
+                Assert.That(pursuits.Contains(enemy.Id), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.True);
+                Assert.That(movement.IsFollowingAuthoredPatrol, Is.False);
 
                 Call(movement, "BeginScriptedMovement");
                 Assert.That(movement.HasScriptedMovement, Is.True);

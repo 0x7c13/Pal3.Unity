@@ -356,7 +356,7 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-        private bool CanFieldMonsterControlAction()
+        internal bool CanFieldMonsterControlAction()
         {
             if (_currentActionWaiter?.ShouldWait() == true || _isScriptOwnedAction)
                 return false;

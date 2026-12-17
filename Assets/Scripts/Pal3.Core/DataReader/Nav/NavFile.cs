@@ -26,10 +26,11 @@ namespace Pal3.Core.DataReader.Nav
 
         public bool IsObstacle;                  // 是否为障碍物
 
-        public bool IsWalkable()
-        {
-            return !IsObstacle && DistanceToNearestObstacle > 0 && FloorType != FloorType.Jumpable;
-        }
+        // The wall margin still supports objects and interaction traces.
+        public bool HasGround() => !IsObstacle && DistanceToNearestObstacle > 0 && FloorType != FloorType.Jumpable;
+
+        // NavTileLayer::CanGoTile reserves the first ring for the actor radius.
+        public bool IsWalkable() => DistanceToNearestObstacle > 1 && HasGround();
     }
 
     public struct NavLayer

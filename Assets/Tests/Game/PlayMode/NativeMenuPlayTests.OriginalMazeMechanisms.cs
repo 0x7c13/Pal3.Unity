@@ -137,7 +137,7 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalMazeMechanismsEveryLinkedBoxReversesAfterSlotReload()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var saves = Get<SaveManager>();
             foreach (var (room, id) in new[] { ("1", 5), ("2", 4), ("3", 4), ("4", 5), ("6", 4) })
             {
@@ -190,13 +190,20 @@ namespace Pal3.Game.Tests
         public IEnumerator SwordTombWesternPileResetsOnReentryAndAllowsWeaponPickup()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "5");
             var player = scene.GetActorGameEntity(0);
             var inventory = Get<GameSystems.Inventory.InventoryManager>();
             const int weapon = 82119;
             int quantity = inventory.GetQuantity(weapon);
             var starts = Enumerable.Range(21, 9).ToDictionary(id => id, id => scene.GetSceneObject(id).GetGameEntity().Transform.Position);
+            var cornerBox = scene.GetSceneObject(24);
+            Vector3 extent = cornerBox.GetPolyModelRenderer().GetMeshBounds().size;
+            float stride = (extent.x + extent.z) * .5f;
+            var destination = starts[24] + Vector3.forward * stride;
+            Assert.That(scene.GetTilemap().TryGetTile(destination, 0, out var ground) && ground.HasGround(), Is.True);
+            Assert.That((bool)Call(cornerBox, "CanPushTo", Vector3.forward, stride), Is.False,
+                "The centre has ground but a corner hangs outside the aisle.");
 
             foreach (int id in new[] { 25, 22 })
             {
@@ -290,7 +297,7 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalMazeMechanismsRoomBoxesKeepPlayerClearAcrossTwoSlotLoads()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var saves = Get<SaveManager>();
             // Both piles in each half of the lower Sword Tomb, and both movable
             // boxes in the short route from the cabin entrance to the rear door.
@@ -346,7 +353,7 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalMazeMechanismsUpperTombBoxesRemainUsableAfterReload()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "3");
             foreach (int id in new[] { 11, 12 })
                 Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
@@ -455,7 +462,7 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalMazeMechanismsSaveOnLastStepBeforeBoxContact()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "6");
             var start = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
             var player = scene.GetActorGameEntity(0);
@@ -487,11 +494,30 @@ namespace Pal3.Game.Tests
             Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position.z, Is.LessThan(start.z - 2f));
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RecoveryRespectsMovedBoxOutsideItsOriginalTrigger()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "6");
+            var box = scene.GetSceneObject(4).GetGameEntity();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var start = player.Transform.Position;
+            box.Transform.Position = start;
+            Assert.That(movement.RecoverStuckPlayer(scene), Is.EqualTo("已移至最近的可通行位置。"));
+            Assert.That(player.Transform.Position, Is.Not.EqualTo(start));
+            var capsule = player.GetComponent<ActorActionController>().GetCollider();
+            var solid = box.GetComponentsInChildren<BoxCollider>().First(c => c.enabled && !c.isTrigger);
+            Physics.SyncTransforms();
+            Assert.That(Physics.ComputePenetration(capsule, capsule.transform.position, capsule.transform.rotation,
+                solid, solid.transform.position, solid.transform.rotation, out _, out _), Is.False);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator OriginalMazeMechanismsUnmovedBoxDoesNotDisplaceNearbyPlayer()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = LoadMazeWithoutCombatNpcs("m24", "6");
             var box = scene.GetSceneObject(4);
             var player = scene.GetActorGameEntity(0);
@@ -510,7 +536,20 @@ namespace Pal3.Game.Tests
             var preview = slots.ReadListPreview(99, null);
             Assert.That(preview.Backup, Is.False);
             Assert.That(preview.Entry.Version, Is.EqualTo(slot.Version));
-            slot.RoomBoxPositions.Add(4, new GameBoxVector3(float.NaN, 0, 0));
+            var map = scene.GetTilemap();
+            int layer = box.ObjectInfo.LayerIndex;
+            var nav = map.GetLayer(layer);
+            foreach (byte clearance in new byte[] { 1, 0 })
+            {
+                int index = Array.FindIndex(nav.Tiles, tile => tile.DistanceToNearestObstacle == clearance &&
+                    !tile.IsObstacle && tile.FloorType != FloorType.Jumpable);
+                Assert.That(index, Is.GreaterThanOrEqualTo(0));
+                var cell = new Vector2Int(index % nav.Width, index / nav.Width);
+                var center = map.GetWorldPosition(cell, layer).ToGameBoxPosition();
+                slot.RoomBoxPositions[4] = new GameBoxVector3(center.X, box.ObjectInfo.GameBoxPosition.Y, center.Z);
+                Assert.That((bool)Call(saves, "ValidateSnapshot", slot), Is.EqualTo(clearance == 1));
+            }
+            slot.RoomBoxPositions[4] = new GameBoxVector3(float.NaN, 0, 0);
             Assert.That((bool)Call(saves, "ValidateSnapshot", slot), Is.False);
             slot.RoomBoxPositions.Clear();
             slot.RoomBoxPositions.Add(999, position.ToGameBoxPosition());

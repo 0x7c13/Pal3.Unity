@@ -39,6 +39,73 @@ namespace Pal3.Game.Tests
             return (CancellationTokenSource)Field(renderer, "_animationCts");
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StationaryMonsterWithWaypointsDoesNotStartAnEndlessWalk()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "1");
+#elif PAL3A
+            var scene = SceneStorageLoad("m11", "4");
+#endif
+            var guard = scene.GetAllActors().Values.First(actor => actor.IsActive &&
+                actor.Info.InitBehaviour == ActorBehaviourType.PathFollow &&
+                actor.Info.Path.NumberOfWaypoints > 0 && actor.PatrolSpeed == 0f);
+            var entity = scene.GetActorGameEntity(guard.Id);
+            var movement = entity.GetComponent<ActorMovementController>();
+            Assert.That(guard.FieldMonsterId, Is.Not.Zero);
+            Assert.That(movement.IsMovementInProgress(), Is.False);
+            entity.GetComponent<ActorController>().ResumeAuthoredPatrol();
+            Assert.That(movement.IsMovementInProgress(), Is.False);
+            Assert.That(entity.GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo(guard.GetIdleAction()));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterPatrolRejectsUnusableWaypoints()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m17", "7");
+            const int id = 16;
+#elif PAL3A
+            var scene = SceneStorageLoad("m12", "1");
+            const int id = 22;
+#endif
+            var enemy = scene.GetActorGameEntity(id);
+            Assert.That(scene.GetActor(id).IsActive, Is.True);
+            Assert.That(scene.GetActor(id).Info.Path.NumberOfWaypoints, Is.GreaterThan(0));
+            Assert.That(enemy.GetComponent<ActorMovementController>().IsMovementInProgress(), Is.False);
+#if PAL3A
+            var guard = SceneStorageLoad("m11", "6").GetActor(12);
+            Assert.That(guard.PatrolSpeed, Is.Zero);
+#endif
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterPatrolWalksAroundTheCliffBetweenWaypoints()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m03", "1");
+            var map = scene.GetTilemap();
+            var enemy = scene.GetActorGameEntity(36);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var start = new Vector2Int(225, 303);
+            var end = new Vector2Int(200, 311);
+            movement.CancelMovement();
+            enemy.Transform.Position = map.GetWorldPosition(start, 0);
+            movement.StartAuthoredPatrol();
+            for (int frame = 0; frame < 600 && movement.GetTilePosition() != end; frame++)
+            {
+                float y = enemy.Transform.Position.y;
+                Call(movement, "OnUpdateGameEntity", .05f);
+                Assert.That(map.IsMonsterTileWalkable(movement.GetTilePosition(), 0), Is.True);
+                Assert.That(Mathf.Abs(enemy.Transform.Position.y - y), Is.LessThanOrEqualTo(scene.MaxWalkingStep));
+            }
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(end));
+        }
+#endif
+
         private static GameScene PatrolOwnershipLoadMazeScene()
         {
 #if PAL3
@@ -210,6 +277,11 @@ namespace Pal3.Game.Tests
                     "Claiming ownership must not restart the already-playing walk animation.");
                 Assert.That(patrolToken.IsCancellationRequested, Is.False);
 
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Assert.That(movement.IsMovementInProgress(), Is.False, "Reactivation must not start a patrol during pursuit.");
+                Assert.That(pursuits.Contains(enemy.Id), Is.True);
+                Assert.That(PatrolOwnershipAnimationToken(animation), Is.SameAs(patrolToken));
+
                 // Moving the chasing monster out of camera view must stop walking and switch to idle.
                 camera.transform.Rotate(0f, 180f, 0f);
                 Call(gameplay, "UpdateFieldMonsters", 1f / 60f);
@@ -253,6 +325,10 @@ namespace Pal3.Game.Tests
                 Assert.That(pursuits.Contains(enemy.Id), Is.False);
                 Assert.That(returns.Contains(enemy.Id), Is.True);
 
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Assert.That(movement.IsMovementInProgress(), Is.False, "The queued return still owns this patrol.");
+                Assert.That(returns.Contains(enemy.Id), Is.True);
+
                 Pal3.Instance.Execute(new ToggleMainMenuRequest());
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 player.Transform.Position = home + Vector3.right * 200f;
@@ -267,6 +343,15 @@ namespace Pal3.Game.Tests
                 Assert.That(returns.Contains(enemy.Id), Is.False);
                 Assert.That(animation.GetCurrentAction(), Is.EqualTo(walking).IgnoreCase);
                 Assert.That(PatrolOwnershipOwnsWalk(animation), Is.False);
+
+                // A cutscene can hide and restore the same monster without an intervening AI tick.
+                player.Transform.Position = entity.Transform.Position;
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60f);
+                Assert.That(pursuits.Contains(enemy.Id), Is.True);
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 0));
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Assert.That(gameplay.HasPendingMonsterReturn(enemy.Id), Is.False);
+                Assert.That(movement.IsFollowingAuthoredPatrol, Is.True);
             }
             finally
             {
@@ -312,6 +397,18 @@ namespace Pal3.Game.Tests
             bool suspended = false;
             try
             {
+                // A loop can take over a moving monster without replacing its SCN path.
+                Pal3.Instance.Execute(new ActorPerformActionCommand(enemy.Id, walking, -1));
+                var scripted = PatrolOwnershipAnimationToken(animation);
+                Call(movement, "OnUpdateGameEntity", .1f);
+                movement.PauseMovement();
+                movement.ResumeMovement();
+                Assert.That(entity.Transform.Position, Is.EqualTo(home));
+                Assert.That(PatrolOwnershipAnimationToken(animation), Is.SameAs(scripted));
+                Assert.That(movement.IsFollowingAuthoredPatrol, Is.True);
+                Pal3.Instance.Execute(new ActorPerformActionCommand(enemy.Id, idle, -1));
+                Call(movement, "OnUpdateGameEntity", .01f);
+
                 // Patrol walking -> chase takeover -> battle pause -> post-battle cutscene restores idle.
                 Assert.That(movement.IsMovementInProgress(), Is.True);
                 Assert.That(animation.GetCurrentAction(), Is.EqualTo(walking).IgnoreCase);
@@ -394,6 +491,8 @@ namespace Pal3.Game.Tests
                 returns.Clear();
                 Pal3.Instance.Execute(new ActorPerformActionCommand(enemy.Id, walking, 1));
                 CancellationTokenSource finiteWalkToken = PatrolOwnershipAnimationToken(animation);
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                Assert.That(movement.IsMovementInProgress(), Is.False, "Activation cannot take over a finite script action.");
                 Assert.That(animation.GetCurrentAction(), Is.EqualTo(walking).IgnoreCase);
                 Assert.That(animation.CurrentActionLoopCount, Is.EqualTo(1));
                 Assert.That(PatrolOwnershipOwnsWalk(animation), Is.False);
@@ -444,6 +543,12 @@ namespace Pal3.Game.Tests
                 // Script-commanded infinite walking action stays script-owned; script-commanded idle still yields.
                 Pal3.Instance.Execute(new ActorPerformActionCommand(enemy.Id, walking, -1));
                 CancellationTokenSource scriptLoopToken = PatrolOwnershipAnimationToken(animation);
+                Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+                player.Transform.Position = home + Vector3.right * 200f;
+                camera.transform.LookAt(entity.Transform.Position);
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60f);
+                Assert.That(movement.IsMovementInProgress(), Is.False,
+                    "A fixed patrol must not restart over a script-owned looping action.");
                 animation.StartFieldMonsterWalk();
                 Assert.That(PatrolOwnershipOwnsWalk(animation), Is.False,
                     "StartFieldMonsterWalk must not steal a script-commanded infinite walking action.");

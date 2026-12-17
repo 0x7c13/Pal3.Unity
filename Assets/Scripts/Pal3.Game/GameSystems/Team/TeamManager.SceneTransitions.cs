@@ -31,6 +31,16 @@ namespace Pal3.Game.GameSystems.Team
             internal Action RestoreDistance;
             internal readonly WaitUntilCanceled Waiter = new();
             internal readonly List<(ActorMovementController Controller, int Generation)> Movements = new();
+
+            internal bool IsMoving()
+            {
+                foreach (var (controller, generation) in Movements)
+                {
+                    if (controller != null && !controller.GameEntity.IsNullOrDisposed() && controller.IsSpaceMovement(generation))
+                        return true;
+                }
+                return false;
+            }
         }
 
         private SceneTransition _sceneTransition;
@@ -106,9 +116,7 @@ namespace Pal3.Game.GameSystems.Team
 
         private IEnumerator WaitForSceneTransition(SceneTransition transition)
         {
-            while (ReferenceEquals(_sceneTransition, transition) &&
-                transition.Movements.Any(movement => !movement.Controller.GameEntity.IsNullOrDisposed() &&
-                    movement.Controller.IsSpaceMovement(movement.Generation)))
+            while (ReferenceEquals(_sceneTransition, transition) && transition.IsMoving())
                 yield return null;
             if (ReferenceEquals(_sceneTransition, transition))
                 EndSceneTransition(cancel: false);
@@ -126,7 +134,7 @@ namespace Pal3.Game.GameSystems.Team
                 {
                     foreach (var movement in transition.Movements)
                     {
-                        if (!movement.Controller.GameEntity.IsNullOrDisposed())
+                        if (movement.Controller != null && !movement.Controller.GameEntity.IsNullOrDisposed())
                             movement.Controller.CancelSpaceMovement(movement.Generation);
                     }
                 }

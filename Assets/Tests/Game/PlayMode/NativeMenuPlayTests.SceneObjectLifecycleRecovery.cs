@@ -35,7 +35,7 @@ namespace Pal3.Game.Tests
             using var random = new Native17ProcessScope();
             yield return BootAndEnter();
             using var errors = new RareChestUnexpectedErrors();
-            using var slots = new SceneStorageSlotScope();
+            using var slots = new SceneStorageSlotScope(allowMazeSaving: true);
 
             // Leg 1: Leave the room during SubState4 (including the queued-reward window) and re-enter.
             using (var world = new RareChestWorldScope())

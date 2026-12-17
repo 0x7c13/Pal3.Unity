@@ -105,6 +105,7 @@ namespace Pal3.Game.GameSystems.Minimap
             _miniMapTextureCreator.ObjectMap = new NativeMinimapObjectMap(scene, _resources,
                 NativeMinimapObjectMap.ResolveRuntimeInteractionCount,
                 NativeMinimapObjectMap.ResolveRuntimeNonBlocking);
+            scene.GetTilemap().GroundOwners = _miniMapTextureCreator.ObjectMap;
 #endif
         }
 

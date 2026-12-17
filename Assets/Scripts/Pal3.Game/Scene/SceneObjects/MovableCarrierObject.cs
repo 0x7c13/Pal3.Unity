@@ -224,15 +224,49 @@ namespace Pal3.Game.Scene.SceneObjects
                 bool ignoreObstacle = !SceneInfo.Is("m17", "7");
 #elif PAL3A
                 bool ignoreObstacle = !SceneInfo.Is("m11", "4");
-                if (SceneInfo.Is("m10", "2") && ObjectInfo.Id == 19 && isNearFirstWaypoint)
-                {
-                    // The rotated deck's world AABB overshoots this bend into
-                    // the cliff at (139,62). Land on the path beside switch 12.
-                    actorFinalPosition = ctx.CurrentScene.GetTilemap().GetWorldPosition(new UnityEngine.Vector2Int(137, 65), 0);
-                }
 #else
                 bool ignoreObstacle = true;
 #endif
+
+                // A rotated deck's world AABB can overshoot the bank. If
+                // the usual dismount is off the road, measure the real edge
+                // along the departure direction and keep the same clearance.
+                int layer = actorMovementController.GetCurrentLayerIndex();
+                var map = ctx.CurrentScene.GetTilemap();
+                if (ignoreObstacle && (!map.TryGetTile(actorFinalPosition, layer, out var floor) || !floor.IsWalkable()))
+                {
+                    Vector3 direction = lastSectionForwardVector.normalized;
+                    Vector3 origin = actorFinalPosition;
+                    origin.y = bounds.center.y;
+                    if (_platformController.GetCollider().Raycast(new UnityEngine.Ray(origin, -direction),
+                        out var edge, bounds.size.magnitude))
+                    {
+                        Vector3 bank = edge.point + direction * 1.5f;
+                        if (map.TryGetTile(bank, layer, out var tile) && tile.HasGround())
+                        {
+                            // A one-cell wall margin still belongs to this bank.
+                            // Stay ahead of the deck, on the same height and side.
+                            var center = map.GetTilePosition(bank, layer);
+                            float best = float.PositiveInfinity;
+                            for (int y = -1; y <= 1; y++)
+                            {
+                                for (int x = -1; x <= 1; x++)
+                                {
+                                    var cell = center + new UnityEngine.Vector2Int(x, y);
+                                    if (!map.TryGetTile(cell, layer, out var candidate) || !candidate.IsWalkable())
+                                        continue;
+                                    var point = map.GetWorldPosition(cell, layer);
+                                    float distance = (point - bank).sqrMagnitude;
+                                    if (distance >= best || Vector3.Dot(point - edge.point, direction) < .6f ||
+                                        MathF.Abs(point.y - actorPositionOnCarrier.y) > ctx.CurrentScene.MaxWalkingStep)
+                                        continue;
+                                    actorFinalPosition = point;
+                                    best = distance;
+                                }
+                            }
+                        }
+                    }
+                }
 
                 yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, ignoreObstacle);
 

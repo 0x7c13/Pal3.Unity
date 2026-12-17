@@ -184,8 +184,13 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => scene.GetSceneObject(6).IsActivated == (state == 0) &&
                     scene.GetSceneObject(27).IsActivated == (state == 1), "second floor flower selection");
 
-                Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 186)), Is.EqualTo(state == 1),
+                var chest = map.GetWorldPosition(new Vector2Int(51, 181), 0);
+                Assert.That(map.AppendStairRoute(0, actor.Transform.Position, chest, scene.MaxWalkingStep,
+                    new List<Vector3>()), Is.EqualTo(state == 1), $"Route to chest with fourth floor switch {state}");
+                Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 188), (42, 187), (44, 186)), Is.EqualTo(state == 1),
                     $"Fourth floor switch {state}");
+                if (state == 1)
+                    Assert.That(WalkFromPetalsToChest(scene), Is.True);
             }
         }
 
@@ -193,7 +198,7 @@ namespace Pal3.Game.Tests
         public IEnumerator DivineTreeSecondFloorOldSaveCanReturnWithoutOpeningTheShortcut()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = SceneStorageLoad("m16", "2");
             // Recreate the position a pre-fix save could contain on the chest side.
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 51, 181));
@@ -208,25 +213,37 @@ namespace Pal3.Game.Tests
             yield return Wait(() => !saves.IsRestoring, "restore the chest-side save");
             scene = Get<SceneManager>().GetCurrentScene();
             var moves = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(scene.GetSceneObject(6).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(27).IsActivated, Is.False);
             Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(51, 181)));
-            Assert.That(WalkDivineTreeBranch(scene, (46, 186), (42, 186)), Is.True);
-            Assert.That(WalkDivineTreeBranch(scene, (46, 186), (51, 181)), Is.False,
+            Assert.That(WalkDivineTreeBranch(scene, (48, 183), (46, 184), (46, 185), (44, 186)), Is.True);
+            Assert.That(WalkFromPetalsToChest(scene), Is.False,
                 "A save under the petals must not allow walking back to the chest.");
-            Assert.That(WalkDivineTreeBranch(scene, (42, 186), (42, 192), (52, 207)), Is.True);
+            Assert.That(WalkDivineTreeBranch(scene, (44, 186), (42, 187), (42, 188), (42, 192), (52, 207)), Is.True);
             Assert.That(scene.GetScriptSwitchState("4", 22), Is.Zero);
-            Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 186)), Is.False);
+            Assert.That(WalkDivineTreeBranch(scene, (42, 192), (42, 188), (42, 187), (44, 186)), Is.False);
         }
+
+        private static bool WalkFromPetalsToChest(GameScene scene) =>
+            WalkDivineTreeBranch(scene, (46, 185), (46, 184), (48, 183), (51, 181));
 
         private static bool WalkDivineTreeBranch(GameScene scene, params (int x, int y)[] path)
         {
-            var moves = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            var actor = scene.GetActorGameEntity(0);
+            var moves = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
             foreach (var (x, y) in path)
             {
-                Vector3 target = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0);
+                Vector3 target = map.GetWorldPosition(new Vector2Int(x, y), 0);
+                // Follow the bends of the branch. Cutting a wall corner would make a
+                // closed-flower assertion pass even if the petals did not block it.
+                Assert.That(map.HasDirectWalkingRoute(0, actor.Transform.Position, target), Is.True,
+                    $"Invalid branch segment from {moves.GetTilePosition()} to ({x}, {y})");
                 MovementResult result = MovementResult.InProgress;
                 for (int step = 0; step < 150 && result == MovementResult.InProgress; step++)
                     result = moves.MoveTowards(target, MovementMode.Run, false, .12f, Mathf.PI);
-                if (result != MovementResult.Completed)
+                Assert.That(result, Is.Not.EqualTo(MovementResult.InProgress), $"Timed out approaching ({x}, {y})");
+                if (result == MovementResult.Blocked)
                     return false;
             }
             return true;

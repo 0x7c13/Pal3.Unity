@@ -208,12 +208,11 @@ namespace Pal3.Game.Dev
                     else if (!_isInInitView && _saveManager.CanUseNativeSaveShortcut())
                     {
                         PlayNativeUiFeedbackSfx(NativeSfxPage);
-                        _saveManager.NativeSaveShortcutEnabled = true;
                         ShowNativeSaveSlots(NativeSaveMode.Save);
                     }
                 };
 #endif
-            bool canSaveButton = !_isInInitView && _saveManager.CanSaveWithoutShortcut();
+            bool canSaveButton = !_isInInitView && _saveManager.CanSave();
             if (_isInInitView)
             {
                 NativeTitleBackground();

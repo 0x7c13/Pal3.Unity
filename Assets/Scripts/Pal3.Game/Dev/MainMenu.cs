@@ -299,7 +299,6 @@ namespace Pal3.Game.Dev
             _nativeSettingsReturn = null;
             _settingsSaveBrowser = false;
             _settingsReadReturn = null;
-            _saveManager.NativeSaveShortcutEnabled = false;
             if (IsServiceMenuOpen)
             {
                 CloseServiceMenu();

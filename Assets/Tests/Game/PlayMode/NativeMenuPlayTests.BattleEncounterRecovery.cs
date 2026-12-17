@@ -40,8 +40,8 @@ namespace Pal3.Game.Tests
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                Vector3 edge = map.GetWorldPosition(new Vector2Int(185, 219), 0);
-                Vector3 inward = (map.GetWorldPosition(new Vector2Int(186, 219), 0) - edge).normalized;
+                Vector3 edge = map.GetWorldPosition(new Vector2Int(186, 219), 0);
+                Vector3 inward = (map.GetWorldPosition(new Vector2Int(187, 219), 0) - edge).normalized;
                 Vector3 start = edge - inward * 0.295f;
                 Assert.That(map.TryGetTile(start, 0, out var tile) && tile.IsWalkable(), Is.True);
 
@@ -84,15 +84,15 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator PilitangWallSaveCanWalkBackIntoTheCorridorAfterReload()
+        public IEnumerator PilitangWallSaveCanReturnToTheCorridorWithManualRecovery()
         {
             yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
             var scene = SceneStorageLoad("m09", "1");
             var saves = Get<SaveManager>();
             var map = scene.GetTilemap();
-            Vector3 edge = map.GetWorldPosition(new Vector2Int(185, 219), 0);
-            Vector3 inward = (map.GetWorldPosition(new Vector2Int(186, 219), 0) - edge).normalized;
+            Vector3 edge = map.GetWorldPosition(new Vector2Int(186, 219), 0);
+            Vector3 inward = (map.GetWorldPosition(new Vector2Int(187, 219), 0) - edge).normalized;
             Vector3 stuck = edge - inward * 0.495f;
             Assert.That(map.TryGetTile(stuck, 0, out var tile) && !tile.IsWalkable(), Is.True);
             scene.GetActorGameEntity(0).Transform.Position = stuck;
@@ -102,18 +102,20 @@ namespace Pal3.Game.Tests
             scene = Get<SceneManager>().GetCurrentScene();
             var player = scene.GetActorGameEntity(0);
             var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(movement.RecoverStuckPlayer(scene), Does.Contain("已移至"));
             Call(Get<PlayerGamePlayManager>(), "PlayerActorMoveTowards", inward, MovementMode.Run, 1f / 60f);
             Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
-            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(185, 219)));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(186, 219)));
             Assert.That(player.Transform.Position.y, Is.EqualTo(edge.y).Within(0.01f));
 
             player.Transform.Position = stuck;
+            Assert.That(movement.RecoverStuckPlayer(scene), Does.Contain("已移至"));
             movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
             {
                 [0] = (edge + inward, false)
             }, false);
             Call(movement, "OnUpdateGameEntity", 1f / 60f);
-            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(185, 219)));
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(186, 219)));
         }
 #endif
 
@@ -134,7 +136,7 @@ namespace Pal3.Game.Tests
                     Vector2Int edge = new(x, y);
                     Vector2Int wall = edge + Vector2Int.right;
                     if (!map.TryGetTile(edge, 0, out var tile) || !tile.IsWalkable() ||
-                        !map.TryGetTile(wall, 0, out var obstacle) || obstacle.DistanceToNearestObstacle != 0 ||
+                        !map.TryGetTile(wall, 0, out var obstacle) || obstacle.DistanceToNearestObstacle > 1 ||
                         obstacle.IsObstacle || obstacle.FloorType == FloorType.Jumpable)
                         continue;
 
@@ -146,6 +148,11 @@ namespace Pal3.Game.Tests
                         (map.GetLayerCount() > 1 && map.IsPositionInsidePortalArea(displaced, 1)))
                         continue;
 
+                    // Simulate a solid edge even in rooms with a continuous one-tile margin.
+                    int index = wall.y * layer.Width + wall.x;
+                    layer.Tiles[index].DistanceToNearestObstacle = 0;
+                    try
+                    {
                     player.Transform.Position = displaced;
                     movement.RecoverPlayerAtNavEdge();
                     Assert.That(movement.GetTilePosition(), Is.EqualTo(edge));
@@ -156,6 +163,11 @@ namespace Pal3.Game.Tests
                         Assert.That(player.Transform.Position, Is.EqualTo(unchanged));
                     }
 
+                    }
+                    finally
+                    {
+                        layer.Tiles[index] = obstacle;
+                    }
                     yield break;
                 }
             }
