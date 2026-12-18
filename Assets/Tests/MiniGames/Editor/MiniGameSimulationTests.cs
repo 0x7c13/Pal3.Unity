@@ -50,10 +50,67 @@ namespace Pal3.MiniGames.Tests
             Assert.Throws<ArgumentOutOfRangeException>(copy.Validate);
         }
 
+        [TestCase(.28f)]
+        [TestCase(.68f)]
+        [TestCase(1.26f)]
+        [TestCase(1.6f)]
+        [TestCase(2.26f)]
+        public void SailingShortRudderPressLeavesRoomForAHeldTurnAtEverySpeed(float speed)
+        {
+            var map = new Map();
+            var random = new MiniGameRandom(77);
+            var state = new SailingState { Speed = speed, TargetSpeed = speed, Health = 1000 };
+            void Hold(float turn, int ticks)
+            {
+                for (int i = 0; i < ticks; i++)
+                    SailingSimulation.Step(ref state, turn, 1, 2, 1, map, random);
+            }
+
+            Hold(1, 3);
+            float correction = -state.SideSpeed;
+            Assert.That(correction, Is.GreaterThan(0).And.LessThanOrEqualTo(speed * .301f));
+            Assert.That(correction, Is.LessThan(.24f));
+            Hold(0, 4);
+            Assert.That(state.SideSpeed, Is.EqualTo(-correction));
+            Hold(-1, 6);
+            Assert.That(state.SideSpeed, Is.EqualTo(correction).Within(.00001f));
+            Hold(-1, 30);
+            Assert.That(state.SideSpeed, Is.EqualTo(speed));
+            Hold(1, 60);
+            Assert.That(state.SideSpeed, Is.EqualTo(-speed));
+            Assert.That(state.Speed, Is.EqualTo(speed));
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void SailingHeldRudderRecoversNativeRateAndResetsOnReleaseOrReversal(int direction)
+        {
+            var map = new Map();
+            var random = new MiniGameRandom(77);
+            var state = new SailingState { Speed = 2.26f, TargetSpeed = 2.26f, Health = 1000 };
+            float Step(int turn)
+            {
+                float previous = state.SideSpeed;
+                SailingSimulation.Step(ref state, turn, 1, 2, 1, map, random);
+                return (previous - state.SideSpeed) * direction;
+            }
+
+            const float native = .058f * 1.96f;
+            const float correction = native * .7f;
+            for (int tick = 0; tick < 6; tick++)
+                Assert.That(Step(direction), Is.EqualTo(correction).Within(.00001f));
+            Assert.That(Step(direction), Is.EqualTo(native).Within(.00001f));
+            Assert.That(Step(0), Is.Zero);
+            Assert.That(Step(direction), Is.EqualTo(correction).Within(.00001f));
+            for (int tick = 0; tick < 6; tick++)
+                Step(direction);
+            Assert.That(Step(-direction), Is.EqualTo(-correction).Within(.00001f));
+        }
+
         [Test]
         public void SailingSixtyNativeStepsTravelAndSteeringIsDeterministic()
         {
-            var a = new SailingState { Health = 1000, Speed = 2.26f, TargetSpeed = 2.26f };
+            var a = new SailingState { Y = 58f / 20, Health = 1000, Speed = 2.26f, TargetSpeed = 2.26f };
             var b = a;
             var map = new Map();
             var randomA = new MiniGameRandom(77);
@@ -70,6 +127,33 @@ namespace Pal3.MiniGames.Tests
             Assert.That(a.Y, Is.EqualTo(2.9f).Within(.001f));
         }
 
+        [TestCase(1)]
+        [TestCase(-1)]
+        public void SailingWaterMotionUsesNativeDeadZoneAccelerationAndPitchLimits(int direction)
+        {
+            var state = new SailingState { Y = 2.9f, Health = 1000, Speed = 1, TargetSpeed = 1 };
+            var map = new Map { WaterLevel = direction * .15f };
+            var random = new MiniGameRandom(4);
+            void Step() => SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Step();
+            Assert.That(state.Y, Is.EqualTo(2.9f));
+            Assert.That(state.Motion.Pitch, Is.Zero);
+            map.WaterLevel = direction * 4;
+            Step();
+            Assert.That(state.Y, Is.EqualTo(2.9f + direction * .026f / 20).Within(.00001f));
+            Assert.That(state.Motion.Pitch, Is.EqualTo(direction * 1.48935f).Within(.001f));
+            for (int i = 1; i < 40; i++)
+                Step();
+            Assert.That(state.Motion.Pitch, Is.EqualTo(direction * 36));
+            float previous = state.Y;
+            Step();
+            Assert.That(state.Y, Is.EqualTo(previous + direction * .05f).Within(.00001f));
+            map.Clear = false;
+            previous = state.Y;
+            Step();
+            Assert.That(state.Y, Is.EqualTo(previous));
+        }
+
         [Test]
         public void SailingContinuousBankContactAwardsOneImpactUntilTheBoatSeparates()
         {
@@ -78,17 +162,21 @@ namespace Pal3.MiniGames.Tests
             var random = new MiniGameRandom(4);
             SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
             int afterImpact = state.Health;
+            Assert.That(state.Motion.ImpactFrames, Is.EqualTo(60));
             Assert.That(afterImpact, Is.InRange(884, 917));
             for (int frame = 1; frame < 60; frame++)
                 SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.Motion.ImpactFrames, Is.EqualTo(1));
             Assert.That(state.Health, Is.EqualTo(afterImpact), "A one-second scrape must not settle the same impact sixty times.");
             Assert.That(state.X, Is.Zero, "Neither rebound is clear. Repeated collisions must not push the boat off the map.");
             Assert.That(state.Z, Is.Zero);
             map.Clear = true;
             SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.Motion.ImpactFrames, Is.Zero);
             Assert.That(state.TouchingBank, Is.False);
             map.Clear = false;
             SailingSimulation.Step(ref state, 0, 1, 2, 1, map, random);
+            Assert.That(state.Motion.ImpactFrames, Is.EqualTo(60));
             Assert.That(afterImpact - state.Health, Is.InRange(83, 116), "A separated boat can take a fresh impact.");
         }
 
@@ -272,6 +360,7 @@ namespace Pal3.MiniGames.Tests
             internal int BlockedCorner = -1;
             internal readonly List<(float X, float Z)> Corners = new();
             internal SailingStepResult Result;
+            internal float WaterLevel;
 
             public bool IsClear(float x, float z)
             {
@@ -279,7 +368,7 @@ namespace Pal3.MiniGames.Tests
                 return Clear && Corners.Count - 1 != BlockedCorner;
             }
 
-            public float Height(float x, float z) => 0;
+            public float Height(float x, float z) => WaterLevel;
 
             public SailingStepResult Destination(float x, float z) => Result;
         }

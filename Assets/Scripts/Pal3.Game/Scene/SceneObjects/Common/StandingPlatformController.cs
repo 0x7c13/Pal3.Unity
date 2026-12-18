@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.SceneObjects.Common
 {
     using System;
+    using System.Collections.Generic;
     using Actor.Controllers;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -19,6 +20,11 @@ namespace Pal3.Game.Scene.SceneObjects.Common
     {
         public event EventHandler<IGameEntity> OnPlayerActorEntered;
         public event EventHandler<IGameEntity> OnPlayerActorExited;
+
+        internal MovableCarrierObject Carrier
+        {
+            get; set;
+        }
 
         public int LayerIndex { get; private set; }
 
@@ -52,9 +58,44 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             get; set;
         }
 
-        internal bool AllowsStandingAt(Vector3 position, int layerIndex) =>
-            StandablePositionPredicate == null ||
-            (LayerIndex == layerIndex && StandablePositionPredicate(position));
+#if PAL3A
+        internal Action<Vector3, Vector3, List<Vector3>> AppendTapWayPoints
+        {
+            get; set;
+        }
+
+        internal Func<Vector3, float> DeckOverhang
+        {
+            get; set;
+        }
+
+        internal bool CanStepOnDeck(Vector3 from, Vector3 to, int layerIndex)
+        {
+            if (DeckOverhang == null)
+                return AllowsStandingAt(to, layerIndex);
+            if (LayerIndex != layerIndex)
+                return false;
+
+            // Older saves can place the rider on the padded edge. Always
+            // allow a step back towards the deck, never further into space.
+            float overhang = DeckOverhang(to);
+            return overhang <= 0f || overhang < DeckOverhang(from);
+        }
+#endif
+
+        internal bool AllowsStandingAt(Vector3 position, int layerIndex)
+        {
+#if PAL3
+            // Brushing a carrier must not lift a runner off the bank.
+            if (Carrier?.RequiresFootContact == true)
+                return ReachedDeck(position);
+#elif PAL3A
+            if (DeckOverhang != null)
+                return LayerIndex == layerIndex && DeckOverhang(position) <= 0f;
+#endif
+            return StandablePositionPredicate == null ||
+                (LayerIndex == layerIndex && StandablePositionPredicate(position));
+        }
 
         internal bool HasGroundHeightOverride => _groundHeightOverride != null || GroundHeightAtPosition != null;
 
@@ -130,11 +171,42 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             return _collider.bounds.max.y + _platformHeightOffset - 0.05f;
         }
 
+#if PAL3
+        private ActorController _approachingLeader;
+
+        // Running animations shift the capsule sideways. A leader passing
+        // along the bank can touch the trigger before their feet reach it.
+        private bool ReachedDeck(Vector3 position)
+        {
+            position.y = _collider.bounds.center.y;
+            return UnityEngineUtility.IsPointInsideCollider(_collider, position, 0.35f);
+        }
+
+        private void OnTriggerStay(Collider other)
+        {
+            if (_approachingLeader == null || other.gameObject != _approachingLeader.gameObject ||
+                !ReachedDeck(_approachingLeader.Transform.Position))
+                return;
+
+            var leader = _approachingLeader;
+            _approachingLeader = null;
+            if (leader.GetActor().Id == _playerActorManager.GetPlayerActorId())
+                OnPlayerActorEntered?.Invoke(this, leader.GameEntity);
+        }
+#endif
+
         protected override void OnTriggerEnterGameEntity(IGameEntity otherGameEntity)
         {
             if (otherGameEntity.GetComponent<ActorController>() is { } actorController &&
                 actorController.GetActor().Id == _playerActorManager.GetPlayerActorId())
             {
+#if PAL3
+                if (Carrier?.RequiresFootContact == true && !ReachedDeck(otherGameEntity.Transform.Position))
+                {
+                    _approachingLeader = actorController;
+                    return;
+                }
+#endif
                 OnPlayerActorEntered?.Invoke(this, otherGameEntity);
             }
         }
@@ -144,6 +216,9 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             if (otherGameEntity.GetComponent<ActorController>() is { } actorController &&
                 actorController.GetActor().Id == _playerActorManager.GetPlayerActorId())
             {
+#if PAL3
+                _approachingLeader = null;
+#endif
                 OnPlayerActorExited?.Invoke(this, otherGameEntity);
             }
         }

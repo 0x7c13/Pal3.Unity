@@ -77,8 +77,8 @@ namespace Pal3.Game.Dev
 
         private NativeInventorySortMode _nativeEquipSort = NativeInventorySortMode.Default;
 
-        internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int page = 0, int? selected = null,
-            bool inspectEquipped = false)
+        internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int fallbackRow = 0, int? selected = null,
+            bool inspectEquipped = false, float scrollY = 0f)
         {
             if (!CheckPartyMember(actor))
             {
@@ -139,11 +139,7 @@ namespace Pal3.Game.Dev
 
             List<KeyValuePair<int, int>> candidates = CollectNativeEquipmentCandidates(actorId, activeSlot);
             int equippedId = _progress.GetEquipment(actorId, activeSlot);
-#if PAL3
-            bool canUnequip = equippedId != 0 && activeSlot != EquipmentSlot.Weapon;
-#elif PAL3A
-            bool canUnequip = equippedId != 0;
-#endif
+            bool canUnequip = equippedId != 0 && PlayerProgressManager.CanManuallyUnequip(activeSlot);
             int[] baseCurrent = _progress.GetCurrentAttributes(actorId);
 
             int? selectedCandidate = null;
@@ -153,8 +149,7 @@ namespace Pal3.Game.Dev
             }
             else if (!inspectEquipped && candidates.Count > 0)
             {
-                int pageIndex = Math.Clamp(page, 0, Math.Max(0, (candidates.Count - 1) / 10));
-                selectedCandidate = candidates[Math.Clamp(pageIndex * 10, 0, candidates.Count - 1)].Key;
+                selectedCandidate = candidates[Math.Clamp(fallbackRow, 0, candidates.Count - 1)].Key;
             }
 
             // Left detail & live stat comparison panel.
@@ -293,6 +288,17 @@ namespace Pal3.Game.Dev
                 }
             }
 
+            float contentHeight = Math.Max(scrollRect.height,
+                candidates.Count > 0 ? (candidates.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
+            ScrollRect scroll = view.Scroll("EquipScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
+
+            void RefreshEquipment(int? candidate)
+            {
+                // MainEquipUI::FillEquipList keeps the row when the last copy leaves the bag.
+                int row = candidates.FindIndex(pair => pair.Key == candidate);
+                ShowNativeEquipment(actor, activeSlot, row, candidate, scrollY: scroll.content.anchoredPosition.y);
+            }
+
             void PerformEquip(int itemId)
             {
                 if (!CheckPartyMember(actor))
@@ -314,7 +320,7 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                if (_progress.TryEquip(actorId, activeSlot, itemId))
+                if (_progress.TryEquipFromMenu(actorId, activeSlot, itemId))
                 {
                     PlayNativeSfx(NativeSfxEquip);
                     Pal3.Instance.Execute(new UIDisplayNoteCommand(itemId == 0
@@ -327,7 +333,7 @@ namespace Pal3.Game.Dev
                     Pal3.Instance.Execute(new UIDisplayNoteCommand("未能更换装备"));
                 }
 
-                ShowNativeEquipment(actor, activeSlot, page, null);
+                RefreshEquipment(itemId == 0 ? selectedCandidate : itemId);
             }
 
             float btnHalfW = (innerW - 8f) * 0.5f;
@@ -406,7 +412,7 @@ namespace Pal3.Game.Dev
                         Pal3.Instance.Execute(new UIDisplayNoteCommand($"已填补 {filled} 个装备栏"));
                     }
 
-                    ShowNativeEquipment(actor, activeSlot, page, null);
+                    RefreshEquipment(selectedCandidate);
                 });
 
             // Optional X / Gamepad West unequip shortcut.
@@ -423,9 +429,6 @@ namespace Pal3.Game.Dev
             });
 
             const string gridArtPath = @"ui\GameMainUI\Equip\List_Grid.tga";
-            float contentHeight = Math.Max(scrollRect.height,
-                candidates.Count > 0 ? (candidates.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
-            ScrollRect scroll = view.Scroll("EquipScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
 
             TextMeshProUGUI colName = view.Text("EquipColName", $"候选 · {EquipmentLabels[(int)activeSlot]}",
                 new Rect(scrollRect.x + listLayout.NameRect.x, scrollRect.y - 20f, listLayout.NameRect.width, 18f), 14, NativeInk);
@@ -497,14 +500,13 @@ namespace Pal3.Game.Dev
                 DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, candidates.Count);
             }
 
-            if (candidates.Count > 10 && page > 0)
-            {
-                float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 10 * listLayout.RowStride, 0f, maxScroll);
-                scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
-            }
+            scroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(scrollY, 0f, contentHeight - scrollRect.height));
 
-            DrawNativeEquipSortButtons(view, sortY, actor, activeSlot, page, () => selectedCandidate);
+            DrawNativeBagSortButtons(sortY, _nativeEquipSort, equipment: true, mode =>
+            {
+                _nativeEquipSort = mode;
+                ShowNativeEquipment(actor, activeSlot, selected: selectedCandidate);
+            });
             ApplyPreview(selectedCandidate, lockSelection: false);
 
             DrawNativePartySidebar(view, team, actor, nextActor =>
@@ -575,30 +577,6 @@ namespace Pal3.Game.Dev
             return activeButton;
         }
 
-        private void DrawNativeEquipSortButtons(NativeMenuView view, float sortY, PlayerActorId actor,
-            EquipmentSlot activeSlot, int page, Func<int?> currentSelected)
-        {
-            var sortSpecs = new[]
-            {
-                (NativeInventorySortMode.Default, "默认排序", @"ui\GameMainUI\Communal\SortUse", 269f),
-                (NativeInventorySortMode.Price, "价格排序", @"ui\GameMainUI\Communal\SortPrice", 374f),
-                (NativeInventorySortMode.Function, "属性排序", @"ui\GameMainUI\Communal\SortFunc", 479f),
-            };
-
-            foreach ((NativeInventorySortMode mode, string label, string art, float x) in sortSpecs)
-            {
-                NativeInventorySortMode targetMode = mode;
-                string artPath = _nativeEquipSort == mode ? art + "2.tga" : art;
-                Button btn = NativeButton(label, new Rect(x, sortY, 93f, 20f), () =>
-                {
-                    PlayNativeSfx(NativeSfxOk);
-                    _nativeEquipSort = targetMode;
-                    ShowNativeEquipment(actor, activeSlot, page, currentSelected());
-                }, artPath);
-                btn.gameObject.name = "EquipSort " + label;
-            }
-        }
-
         internal static bool MatchesNativeEquipmentSlot(EquipmentSlot slot, GameItemInfo item)
         {
             ItemType slotType = slot.ItemTypeForSlot();
@@ -615,19 +593,13 @@ namespace Pal3.Game.Dev
                     MatchesNativeEquipmentSlot(slot, item))
                 .ToList();
 
-            return _nativeEquipSort switch
-            {
-                NativeInventorySortMode.Price => list
-                    .OrderByDescending(pair => _inventory.TryGetItemInfo(pair.Key, out GameItemInfo info) ? info.Price : 0)
-                    .ThenBy(pair => pair.Key)
-                    .ToList(),
-                NativeInventorySortMode.Function => list
+            return _nativeEquipSort == NativeInventorySortMode.Priority
+                ? list
                     .OrderByDescending(pair => _progress.CanEquip(actorId, slot, pair.Key) ? 1 : 0)
                     .ThenByDescending(pair => ScoreNativeEquipment(actorId, slot, pair.Key))
                     .ThenBy(pair => pair.Key)
-                    .ToList(),
-                _ => list,
-            };
+                    .ToList()
+                : SortNativeBagItems(list, _nativeEquipSort);
         }
 
         private int ScoreNativeEquipment(int actorId, EquipmentSlot slot, int itemId)

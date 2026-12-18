@@ -53,6 +53,111 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator StarForestOtherActorsContinueTheirTimersWhileReading()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var previous = crafting.Capture();
+            try
+            {
+                crafting.Restore(new SpecialGameplayState());
+                var scene = SceneStorageLoad("m26", "1");
+                var runner = scene.GetAllActors().Values.Single(actor => actor.Name == "415");
+                var sleeper = scene.GetAllActors().Values.Single(actor => actor.Name == "416");
+                var escaping = scene.GetActorGameEntity(runner.Id).GetComponent<StarForestController>();
+                var waiting = scene.GetActorGameEntity(sleeper.Id).GetComponent<StarForestController>();
+                scene.GetActorGameEntity(0).Transform.Position = waiting.Transform.Position + Vector3.right * 25;
+                typeof(StarForestController).GetField("_phase", Members).SetValue(escaping, 3);
+                typeof(StarForestController).GetField("_elapsed", Members).SetValue(escaping, 29.9f);
+                typeof(StarForestController).GetField("_phase", Members).SetValue(waiting, 2);
+                typeof(StarForestController).GetField("_delay", Members).SetValue(waiting, .1f);
+                var dialogue = Get<DialogueManager>();
+                Assert.That(dialogue.TryQueueStarForestDialogue("星森"), Is.True);
+                yield return Wait(() => !runner.IsActive && (int)Field(waiting, "_phase") == 3,
+                    "Reading another star's message must not freeze a timeout or a wakeup.");
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(dialogue.HasStarForestDialogue, Is.True);
+                Assert.That(crafting.Capture().StarForest.Captures[0], Is.Zero);
+            }
+            finally
+            {
+                Get<DialogueManager>().Execute(new ResetGameStateCommand());
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                crafting.Restore(previous);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StarForestContactDuringDialogueSurvivesTimeoutAndSettlesOnlyOnce()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var inventory = Get<InventoryManager>();
+            var dialogue = Get<DialogueManager>();
+            var previous = crafting.Capture();
+            var items = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            Mouse previousMouse = Mouse.current;
+            Mouse mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                var state = new SpecialGameplayState();
+                state.StarForest.Captures[4] = StarForestState.Threshold(4);
+                crafting.Restore(state);
+                foreach (string outcome in new[] { "leave", "full", "reward" })
+                {
+                    var scene = SceneStorageLoad("m26", "1");
+                    var star = scene.GetAllActors().Values.Single(actor => actor.Name == "419");
+                    foreach (var other in scene.GetAllActors().Values.Where(actor =>
+                        int.TryParse(actor.Name, out int name) && name is >= 415 and <= 424 && name != 419))
+                        Pal3.Instance.Execute(new ActorActivateCommand(other.Id, 0));
+                    var runner = scene.GetActorGameEntity(star.Id).GetComponent<StarForestController>();
+                    var player = scene.GetActorGameEntity(0);
+                    typeof(StarForestController).GetField("_phase", Members).SetValue(runner, 3);
+                    typeof(StarForestController).GetField("_elapsed", Members).SetValue(runner, 29.9f);
+                    int quantity = outcome == "full" ? int.MaxValue : 0;
+                    inventory.RestoreInventory(money, new System.Collections.Generic.Dictionary<int, int> { [6701] = quantity });
+                    Assert.That(dialogue.TryQueueStarForestDialogue("星森"), Is.True);
+                    player.Transform.Position = runner.Transform.Position;
+                    Call(runner, "OnUpdateGameEntity", .01f);
+                    player.Transform.Position += Vector3.right * 8f;
+                    Call(runner, "OnUpdateGameEntity", .2f);
+                    Assert.That(star.IsActive, Is.True, "Contact during another dialogue must survive the timeout.");
+                    Assert.That(inventory.GetQuantity(6701), Is.EqualTo(quantity));
+                    Assert.That(crafting.Capture().StarForest.Completed[4], Is.False);
+                    if (outcome == "leave")
+                    {
+                        SceneStorageLoad("m26", "1");
+                        yield return null;
+                        Assert.That(inventory.GetQuantity(6701), Is.Zero);
+                        Assert.That(crafting.Capture().StarForest.Completed[4], Is.False);
+                        continue;
+                    }
+
+                    yield return StarForestDismissDialogue(mouse);
+                    yield return Wait(() => !star.IsActive, "Deferred catch must settle or resume the escape timer.");
+                    Assert.That(crafting.Capture().StarForest.Completed[4], Is.EqualTo(outcome == "reward"));
+                    Assert.That(inventory.GetQuantity(6701), Is.EqualTo(outcome == "reward" ? 1 : quantity));
+                    yield return StarForestDismissDialogue(mouse);
+                    if (outcome == "reward")
+                    {
+                        yield return null;
+                        Assert.That(inventory.GetQuantity(6701), Is.EqualTo(1));
+                    }
+                }
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                inventory.RestoreInventory(money, items);
+                crafting.Restore(previous);
+                InputSystem.RemoveDevice(mouse);
+                previousMouse?.MakeCurrent();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator StarForestShort422FallHoldsTheLastPoseOffCameraWithoutWrappingToStanding()
         {
             yield return BootAndEnter();
@@ -206,6 +311,7 @@ namespace Pal3.Game.Tests
 
                 player.Transform.Position = entity.Transform.Position + Vector3.right * 10f;
                 yield return Wait(() => (int)Field(controller, "_phase") == 3, "Leaving for native 10-19.9 seconds starts escape.");
+                Assert.That(((Vector3)Field(controller, "_escapeVelocity")).magnitude, Is.InRange(0f, 14f));
                 Assert.That(entity.GetComponent<ActorActionController>().GetCurrentAction(), Is.EqualTo(star.GetMovementAction(Core.Contract.Enums.MovementMode.Run)));
                 player.Transform.Position = entity.Transform.Position + Vector3.right * .8f;
                 Physics.SyncTransforms();

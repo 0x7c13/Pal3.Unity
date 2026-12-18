@@ -42,6 +42,7 @@ namespace Pal3.Game.GameSystems.Special
         private readonly Func<MainMenu> _menu;
         private SpecialGameplayState _state = new();
 #if PAL3A
+        private readonly Dictionary<(int Actor, string Key), string> _craftingLines = new();
         private readonly int[] _donateFavor = new int[5];
         private readonly int[] _composeFavor = new int[5];
 #endif
@@ -62,10 +63,19 @@ namespace Pal3.Game.GameSystems.Special
             foreach (string raw in resources.ReadBaseDataText(@"datascript\CompDonate.txt").Split('\n'))
             {
                 string line = raw.Split(';')[0].Trim();
+                int start = line.IndexOf('$');
                 if (System.Text.RegularExpressions.Regex.Match(line, @"^(?:Begin,\s*)?sec([1-4])$") is { Success: true } section)
                     actor = int.Parse(section.Groups[1].Value);
-                else if (System.Text.RegularExpressions.Regex.Match(line, @"^ADDINTIMACY_(DONATE|COMPOSE)\s*\$(\d+)&") is { Success: true } value)
-                    (value.Groups[1].Value == "DONATE" ? _donateFavor : _composeFavor)[actor] = int.Parse(value.Groups[2].Value);
+                else if (actor != 0 && start > 0 && line.EndsWith("&", StringComparison.Ordinal))
+                {
+                    string key = line[..start].Trim();
+                    string content = line[(start + 1)..^1].Trim();
+                    _craftingLines[(actor, key)] = content;
+                    if (key == "ADDINTIMACY_DONATE" && int.TryParse(content, out int donation))
+                        _donateFavor[actor] = donation;
+                    if (key == "ADDINTIMACY_COMPOSE" && int.TryParse(content, out int composition))
+                        _composeFavor[actor] = composition;
+                }
             }
 #endif
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
@@ -490,7 +500,7 @@ namespace Pal3.Game.GameSystems.Special
                 _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) &&
                 learned.ContainsKey(recipe.Product);
 #elif PAL3A
-            return !isSmeltingEntry && recipe.Blueprint != 0;
+            return !isSmeltingEntry && recipe.Blueprint != 0 && recipe.Actor is >= 1 and <= 4;
 #endif
         }
 
@@ -500,7 +510,7 @@ namespace Pal3.Game.GameSystems.Special
             succeeded = false;
             if (!CheckCraftingRequirements(recipe, isSmeltingEntry, out bool full))
             {
-                feedback = full ? "该药品持有数量已达上限。" : isSmeltingEntry
+                feedback = full ? "该物品持有数量已达上限。" : isSmeltingEntry
                     ? "冶炼未完成：请核对材料和持有数量。"
                     : "制作未完成：请核对材料、队友和持有数量。";
                 return false;
@@ -617,13 +627,16 @@ namespace Pal3.Game.GameSystems.Special
                             _inventory.HaveItem(recipe.Blueprint))
                         {
                             _state.KnownBlueprints.Add(recipe.Blueprint);
-                            if (_favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                            nextFeedback = $"已赠予{_items[recipe.Blueprint].Name}";
+                            if (_favor != null && _favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                            {
                                 _favor.Execute(new FavorAddCommand(recipe.Actor, _donateFavor[recipe.Actor]));
-                            nextFeedback = $"已向{_actors.GetName(recipe.Actor)}赠予图谱，习得{_items[recipe.Product].Name}的制作方法！";
+                                nextFeedback += $"，{_actors.GetName(recipe.Actor)}好感 +{_donateFavor[recipe.Actor]}";
+                            }
                         }
                         else
                         {
-                            nextFeedback = "无法学习该图谱，请核对队友是否在队及图谱数量。";
+                            nextFeedback = "无法赠送，请核对队友是否在队及物品数量。";
                         }
 
                         ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
@@ -656,6 +669,10 @@ namespace Pal3.Game.GameSystems.Special
                         Pal3.Instance.Execute(new PlaySfxCommand(succeeded ? "wa026" : "wa004", 1));
                     }
 #endif
+#if PAL3A
+                    if (succeeded && _favor != null && _favor.GetAllActorFavorInfo().ContainsKey(recipe.Actor))
+                        nextFeedback += $"　{_actors.GetName(recipe.Actor)}好感 +{_composeFavor[recipe.Actor]}";
+#endif
                     ShowCraftingView(filter, entryIndex, nextFeedback, isSmeltingEntry, talk, back);
                 };
 
@@ -686,6 +703,13 @@ namespace Pal3.Game.GameSystems.Special
                 });
             }
 
+#if PAL3A
+            if (entries.Count > 0)
+            {
+                var selected = entries[Math.Clamp(selectedIndex, 0, entries.Count - 1)];
+                SetCraftingDialogue(selected);
+            }
+#endif
             _menu().NativeRenderCraftingView(new MainMenu.NativeCraftingViewModel
             {
                 IsSmeltingEntry = isSmeltingEntry,
@@ -700,6 +724,36 @@ namespace Pal3.Game.GameSystems.Special
                 Back = back,
             });
         }
+
+#if PAL3A
+        private void SetCraftingDialogue(MainMenu.NativeCraftingEntry entry)
+        {
+            if (!_team.IsActorInTeam((PlayerActorId)entry.ActorId))
+            {
+                entry.Speech = $"{entry.ActorName}不在队中。";
+                return;
+            }
+
+            string Line(string key) => _craftingLines.GetValueOrDefault((entry.ActorId, key), string.Empty);
+            string state = entry.MissingBlueprint ? "NONE" :
+                entry.NeedsLearning ? "HASKEY" :
+                entry.AlreadyCrafted ? "COMPOSED" :
+                entry.Materials.Any(m => m.Owned < m.Required) ? "NOSOURCE" :
+                entry.CanCraft || entry.ProductFull ? "CANCOMPOSE" : "NOINTIMACY";
+            entry.Portrait = Line(state + "_PIC");
+            entry.Speech = entry.ProductFull
+                ? $"{entry.ProductName}持有数量已达上限。"
+                : FormatCraftingLine(Line(state), entry);
+            entry.Accept = Dialogue.DialogueTextProcessor.GetSelectionDisplayText(Line(state + "_YES"));
+            entry.Decline = Dialogue.DialogueTextProcessor.GetSelectionDisplayText(Line(state + "_NO"));
+            entry.Chat = () => FormatCraftingLine(Line("LANG" + UnityEngine.Random.Range(1, 5)), entry);
+        }
+
+        private static string FormatCraftingLine(string line, MainMenu.NativeCraftingEntry entry) =>
+            line.Replace(@"\k", entry.BlueprintName).Replace(@"\c", entry.ProductName)
+                .Replace(@"\m", string.Join("、", entry.Materials.Select(m => m.Name)))
+                .Replace(@"\n", "\n").Replace(@"\i", "").Replace(@"\r", "");
+#endif
 
         internal bool CanCraft(CraftingRecipe recipe, bool isSmeltingEntry) =>
             CheckCraftingRequirements(recipe, isSmeltingEntry, out _);
@@ -716,9 +770,15 @@ namespace Pal3.Game.GameSystems.Special
                 (recipe.Actor < 3 && _state.CraftedBlueprints.Contains(recipe.Blueprint)))
                 return false;
 #endif
-            return !full && (recipe.Actor < 0 || _team.IsActorInTeam((PlayerActorId)recipe.Actor)) &&
-                CraftingRules.HasMaterials(_inventory, recipe) &&
-                (recipe.Favor == 0 || (_favor != null && _favor.GetFavorByActor(recipe.Actor) >= recipe.Favor));
+            if (full || (recipe.Actor >= 0 && !_team.IsActorInTeam((PlayerActorId)recipe.Actor)) ||
+                !CraftingRules.HasMaterials(_inventory, recipe) ||
+                (recipe.Favor > 0 && (_favor == null || _favor.GetFavorByActor(recipe.Actor) < recipe.Favor)))
+                return false;
+#if PAL3A
+            // Keep the maker's dialogue state until capacity is the only blocker.
+            full = _inventory.GetGrantCapacity(recipe.Product) == 0 && !recipe.Materials.ContainsKey(recipe.Product);
+#endif
+            return !full;
         }
     }
 }

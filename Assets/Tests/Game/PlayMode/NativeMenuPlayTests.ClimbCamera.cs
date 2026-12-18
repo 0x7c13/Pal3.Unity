@@ -16,6 +16,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Dev;
     using Engine.Core.Abstraction;
+    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
     using GameSystems.WorldMap;
@@ -88,6 +89,154 @@ namespace Pal3.Game.Tests
                 _input.Dispose();
                 InputSystem.Update();
             }
+        }
+
+        private static (GameScene Scene, SceneObject Carrier) LoadCarrierForOrbit()
+        {
+#if PAL3
+            var scene = LoadMazeWithoutCombatNpcs("m17", "6");
+            var carrier = scene.GetSceneObject(7);
+#elif PAL3A
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            var carrier = scene.GetSceneObject(19);
+#endif
+            return (scene, carrier);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator CarrierRideAllowsOrbitWithoutUnlockingMovementOrMenus()
+        {
+            yield return BootAndEnter();
+            using var devices = new ClimbCameraInputDevices();
+            var states = Get<GameStateManager>();
+            var inputs = Get<InputManager>();
+            var camera = Get<CameraManager>();
+            float previousCapture = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / 60f;
+                var (scene, carrier) = LoadCarrierForOrbit();
+                var actor = scene.GetActorGameEntity(0);
+                var deck = carrier.GetGameEntity().Transform;
+                Vector3 start = deck.Position;
+                actor.Transform.Position = start;
+                Physics.SyncTransforms();
+                camera.ReturnToPlayer();
+                camera.SynchronizeAfterGameplayResume();
+                yield return Wait(() => Vector3.Distance(deck.Position, start) > .2f, "carrier departure");
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.True);
+                Assert.That(Get<PlayerInputActions>().Gameplay.Get().enabled, Is.False);
+                yield return AssertRealOrbitMovesYaw(camera,
+                    () => InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.A, Key.UpArrow, Key.Space, Key.Escape)),
+                    () => InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState()),
+                    frames: 5, expectedPositiveSign: true, label: "platform keyboard");
+                yield return AssertRealOrbitMovesYaw(camera,
+                    () => InputSystem.QueueStateEvent(devices.Gamepad, new GamepadState { rightStick = Vector2.left, leftStick = Vector2.up }),
+                    () => InputSystem.QueueStateEvent(devices.Gamepad, new GamepadState()),
+                    frames: 5, expectedPositiveSign: false, label: "platform gamepad");
+                Vector3 beforeTouch = GetCameraOffset(camera);
+                yield return DragTouchDuringClimb(devices.Touch, 1, new Vector2(Screen.width * .75f, Screen.height * .5f), 40f, 4);
+                Assert.That(Mathf.Abs(SignedHorizontalAngleDelta(beforeTouch, GetCameraOffset(camera))), Is.GreaterThan(3f));
+                Assert.That(Get<MainMenu>().IsOpen, Is.False);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(Vector3.ProjectOnPlane(actor.Transform.Position - deck.Position, Vector3.up).magnitude, Is.LessThan(.3f));
+                Vector3 orbit = GetCameraOffset(camera);
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "carrier arrival");
+                Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.False);
+                Assert.That(Mathf.Abs(SignedHorizontalAngleDelta(orbit, GetCameraOffset(camera))), Is.LessThan(.1f));
+                states.TryGoToState(GameState.Cutscene);
+                yield return AssertRealOrbitBlocked(camera, devices.Keyboard, "ordinary cutscene after carrier");
+                states.TryGoToState(GameState.Gameplay);
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RideCameraStopsImmediatelyWhenCarrierIsHidden() => HideMovingCarrier(false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RideCameraInterruptionPreservesAScriptTeleport() => HideMovingCarrier(true);
+
+        private static IEnumerator HideMovingCarrier(bool teleport)
+        {
+            yield return BootAndEnter();
+            var (scene, carrier) = LoadCarrierForOrbit();
+            var deck = carrier.GetGameEntity().Transform;
+            var passenger = scene.GetActorGameEntity(0).Transform;
+            Vector3 bank = passenger.Position;
+            Vector3 start = deck.Position;
+            passenger.Position = start;
+            Physics.SyncTransforms();
+            var camera = Get<CameraManager>();
+            camera.ReturnToPlayer();
+            camera.SynchronizeAfterGameplayResume();
+            var inputs = Get<InputManager>();
+            yield return Wait(() => Vector3.Distance(deck.Position, start) > 2f, "under way");
+            Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.True);
+            // The contact list still refers to the old deck until the next physics tick.
+            if (teleport)
+                passenger.Position = bank;
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(carrier.ObjectInfo.Id, 0));
+            Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.False);
+            if (teleport)
+                Assert.That(passenger.Position, Is.EqualTo(bank));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "hidden carrier releases control");
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(carrier.ObjectInfo.Id, 1));
+            Assert.That(Vector3.Distance(carrier.GetGameEntity().Transform.Position, start), Is.LessThan(.01f), "restore the departure dock");
+            Vector3 expected = teleport ? bank : start;
+            Assert.That(Vector3.ProjectOnPlane(passenger.Position - expected, Vector3.up).magnitude, Is.LessThan(.3f), "passenger stranded in transit");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RideCameraYieldsToScriptEvenAtTheSameLiftFocus()
+        {
+            yield return BootAndEnter();
+            using var devices = new ClimbCameraInputDevices();
+#if PAL3
+            var scene = LoadMazeMechanismScene("m17", "7");
+            const int id = 3;
+            yield return StandOnMazePlatform(scene, id);
+#elif PAL3A
+            var scene = ObjectMovementLoad("m11", "4");
+            const int id = 8;
+            var deck = scene.GetSceneObject(id).GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var position = scene.GetTilemap().GetWorldPosition(new Vector2Int(318, 265), 0);
+            position.y = deck.GetPlatformHeight();
+            scene.GetActorGameEntity(0).Transform.Position = position;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+#endif
+            var camera = Get<CameraManager>();
+            camera.ReturnToPlayer();
+            camera.SynchronizeAfterGameplayResume();
+            float previousCapture = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / 60f;
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                yield return Wait(() => Field(camera, "_fixedLookAtPoint") != null, "lift focus");
+                var point = ((Vector3)Field(camera, "_fixedLookAtPoint")).ToGameBoxPosition();
+                var inputs = Get<InputManager>();
+                Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.True);
+                yield return AssertRealOrbitMovesYaw(camera,
+                    () => InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState(Key.A)),
+                    () => InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState()),
+                    frames: 3, expectedPositiveSign: true, label: "lift passenger");
+                Pal3.Instance.Execute(new CameraFocusOnPositionCommand(point.X, point.Y, point.Z));
+                yield return null;
+                Assert.That(inputs.IsClimbCameraOrbitMapEnabled, Is.False);
+                yield return AssertRealOrbitBlocked(camera, devices.Keyboard, "script focus during lift");
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift arrival");
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]

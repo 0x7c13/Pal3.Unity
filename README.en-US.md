@@ -52,6 +52,10 @@ Open the project with the Unity version specified in [ProjectVersion.txt](Projec
   - Open `Scenes/Game` and press Play to run the game. Use `PAL3 / PAL3A → Resource Browser` to browse resources in Edit Mode.
   - The first time you open it, a folder selection window will automatically pop up. Please select the installation folder for The Legend of Sword and Fairy 3 (or The Legend of Sword and Fairy 3 Gaiden: Wenqing Pian) on your computer.
 
+### Custom cutscenes
+
+Both games prefer the original BIK for story playback and the movie gallery, including movies in `movie.cpk` and `movie_end.cpk`. If a BIK is missing, place a video with the same base name in the game data folder under `movie/` or any of its subfolders. For example, if `Pal3op.bik` is missing, the game tries `Pal3op.webm` first, then `Pal3op.mp4`. File names are matched case-insensitively. WebM (VP8) and MP4 (H.264) are recommended. Playback depends on the device and decoder. Battle videos still use BIK.
+
 ## Display settings
 
 The default frame-rate preference follows the display. The menu offers 30/60 fps and additional rates supported by the current device. Mobile high-refresh options must match the platform's presentation intervals: an Android device exposing only 60/120 Hz modes does not offer 90 fps. The base 30/60 options are caps and can adapt downward: on a device exposing only 90 Hz, the 60-fps cap adapts to 45 fps. Display changes and foreground recovery re-evaluate the runtime target without overwriting the saved preference. Unavailable saved targets show their adapted target. These are rendering targets, not guaranteed measured frame rates; system power and thermal limits still apply.

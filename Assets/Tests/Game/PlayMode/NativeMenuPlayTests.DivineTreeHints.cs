@@ -185,28 +185,27 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             GameScene scene = SceneStorageLoad("m16", "1");
             var portal = scene.GetAllSceneObjects().Values.OfType<DivineTreePortalObject>().First(obj => obj.IsActivated);
-            var player = scene.GetActorGameEntity(0);
             var information = Get<InformationManager>();
             var native = (NativeInformationView)Field(information, "_nativeInformation");
             var note = (RectTransform)Field(native, "_note");
             var text = (TextMeshProUGUI)Field(native, "_noteText");
             native.Clear();
-            Call(portal, "OnPlayerActorEntered", null, player);
+            portal.EnterPlatform();
             object countdown = Field(portal, "_cancellationTokenSource");
             native.Update(1f);
-            Call(portal, "OnPlayerActorEntered", null, player);
-            Assert.That(Field(portal, "_cancellationTokenSource"), Is.SameAs(countdown), "Duplicate physics entries must not restart the three-second countdown.");
+            portal.EnterPlatform();
+            Assert.That(Field(portal, "_cancellationTokenSource"), Is.SameAs(countdown), "Duplicate physics entries must not restart the four-second countdown.");
             Assert.That((float)Field(native, "_noteAge"), Is.EqualTo(1f));
-            Call(portal, "OnPlayerActorExited", null, player);
+            portal.CancelCountdown();
             Assert.That(note.gameObject.activeSelf, Is.False, "Leaving early dismisses only the portal hint.");
             Assert.That(((System.Threading.CancellationTokenSource)countdown).IsCancellationRequested, Is.True);
 
-            Call(portal, "OnPlayerActorEntered", null, player);
+            portal.EnterPlatform();
             information.Execute(new UIDisplayNoteCommand("神树壹层"));
-            Call(portal, "OnPlayerActorExited", null, player);
+            portal.CancelCountdown();
             Assert.That(note.gameObject.activeSelf, Is.True);
             Assert.That(text.text, Is.EqualTo("神树壹层"));
-            Call(portal, "OnPlayerActorEntered", null, player);
+            portal.EnterPlatform();
             Pal3.Instance.Execute(new SceneActivateObjectCommand(portal.ObjectInfo.Id, 0));
             Assert.That(note.gameObject.activeSelf, Is.True);
             Assert.That(text.text, Is.EqualTo("神树壹层"), "Deactivation must preserve a newer general message.");
@@ -246,7 +245,7 @@ namespace Pal3.Game.Tests
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
             yield return null;
-            Assert.That((bool)Field(destinationPortal, "_isCountdownPending"), Is.True,
+            yield return Wait(() => (bool)Field(destinationPortal, "_isCountdownPending"),
                 "The real destination lotus trigger must have entered its countdown while the arrival name is visible.");
             Assert.That(note.gameObject.activeSelf, Is.True, "Destination platform entry must preserve the visible arrival note.");
             Assert.That(text.text, Is.EqualTo("神树叁层"));
@@ -272,6 +271,33 @@ namespace Pal3.Game.Tests
                 }
             }
             SceneStorageLoad("q01", "b");
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator DivineTreePortalQ02StillUsesThreeSecondPlatformEntry()
+        {
+            yield return BootAndEnter();
+            float previousCapture = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / 30f;
+                GameScene scene = SceneStorageLoad("q02", "x");
+                var portal = (DivineTreePortalObject)scene.GetSceneObject(14);
+                var platform = portal.GetGameEntity().GetComponent<StandingPlatformController>();
+                Vector3 center = portal.GetGameEntity().Transform.Position;
+                scene.GetActorGameEntity(0).Transform.Position = new Vector3(center.x, platform.GetPlatformHeight(), center.z);
+                Physics.SyncTransforms();
+                yield return Wait(() => (bool)Field(portal, "_isCountdownPending"), "Q02 automatic trigger");
+                var clock = Engine.Services.GameTimeProvider.Instance;
+                double entered = clock.TimeSinceStartup;
+                yield return Wait(() => (bool)Field(portal, "_isInteractionInProgress"), "Q02 automatic transport");
+                Assert.That(clock.TimeSinceStartup - entered, Is.EqualTo(3d).Within(.1d));
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+                Pal3.Instance.Execute(new ResetGameStateCommand());
+            }
         }
 #endif
     }

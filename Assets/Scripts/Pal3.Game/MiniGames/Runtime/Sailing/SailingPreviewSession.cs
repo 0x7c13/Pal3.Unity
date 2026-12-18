@@ -63,13 +63,16 @@ namespace Pal3.Game.MiniGames
                 screen.Cancel = () => screen.Close();
                 screen.Button("继续 · 确认", new Vector2(0, -210), () => screen.Primary(), 180);
                 screen.Button("结束", new Vector2(270, -210), () => screen.Close(), 110);
-                screen.DirectionButton("左舵", new Vector2(-300, -210), Vector2.left, 90);
-                screen.DirectionButton("右舵", new Vector2(-190, -210), Vector2.right, 90);
+                var left = screen.DirectionButton("左舵", new Vector2(-300, -210), Vector2.left, 90);
+                var right = screen.DirectionButton("右舵", new Vector2(-190, -210), Vector2.right, 90);
+                left.GetComponent<MiniGamePointer>().Released += ReleaseRudder;
+                right.GetComponent<MiniGamePointer>().Released += ReleaseRudder;
                 for (int gear = 0; gear < 4; gear++)
                 {
                     int selected = gear;
                     screen.Button(new[] { "低速", "中速", "高速", "全速" }[gear], new Vector2(-165 + gear * 110, -266), () => SetGear(selected), 100);
                 }
+                screen.HeldInputCleared += ReleaseRudder;
                 screen.Tick = Tick;
                 Render(0);
             }
@@ -143,10 +146,13 @@ namespace Pal3.Game.MiniGames
             }
         }
 
+        private void ReleaseRudder() => State.Motion.ObserveRudder(0);
+
         private void Signal(string message)
         {
             LastEvent = message;
             Events.Add(message);
+            ReleaseRudder();
             _paused = true;
         }
 
@@ -158,11 +164,13 @@ namespace Pal3.Game.MiniGames
                 ShiftGear(1);
             if (!_paused && !_finished)
             {
+                float turn = _screen.Direction.x;
+                State.Motion.ObserveRudder(turn);
                 _accumulator += delta;
                 while (_accumulator >= 1f / 60 && !_paused && !_finished)
                 {
                     _accumulator -= 1f / 60;
-                    var result = SailingSimulation.Step(ref State, _screen.Direction.x, _size.x, _size.z,
+                    var result = SailingSimulation.Step(ref State, turn, _size.x, _size.z,
                         _screen.Options.SailingSpeedScale, _map, _screen.Random);
                     if (result == SailingStepResult.Sunk)
                     {
@@ -216,18 +224,20 @@ namespace Pal3.Game.MiniGames
         {
             Vector3 position = new(State.X, State.Y, State.Z);
             _ship.transform.position = position;
-            _ship.transform.rotation = Quaternion.Euler(0, 180 - Mathf.Atan2(State.SideSpeed, State.Speed) * Mathf.Rad2Deg, 0);
+            _ship.transform.rotation = SailingView.Rotation(State.SideSpeed, State.Speed, State.Motion);
             foreach (var enemy in _enemies)
                 enemy.Actor.Sample(delta);
-            Vector3 direction = new Vector3(-State.SideSpeed, 0, State.Speed).normalized;
-            if (direction == Vector3.zero)
-                direction = Vector3.forward;
-            _stage.Render(position - direction * 13 + Vector3.up * 8.4f, position + Vector3.up * 2, 45);
+            Vector3 eye = SailingView.Eye(position, State.SideSpeed, State.Speed, State.Motion);
+            _stage.Render(eye, position + Vector3.up * 2, 45);
             string speedLabel = _gear is int gear ? $"挡位 {gear + 1}" : "原速";
             _screen.Status.text = _paused || _finished ? LastEvent : $"航段 {Section + 1}/5 · 船体 {State.Health}/{_screen.Options.SailingHealth} · {speedLabel}";
         }
 
-        public void Dispose() => _stage?.Dispose();
+        public void Dispose()
+        {
+            _screen.HeldInputCleared -= ReleaseRudder;
+            _stage?.Dispose();
+        }
     }
 }
 #endif

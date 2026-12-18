@@ -153,7 +153,18 @@ namespace Pal3.Game.State
         private NativeArchiveQuerySnapshot _snapshot = Empty(knownAbsent: true);
         private object _revision = new();
 
-        internal NativeArchiveQuerySnapshot Capture() => _snapshot.Copy();
+        // An asynchronous save may have opened its primary since the last
+        // update. Observe that publication before consuming or replacing history.
+        internal Action FinishPendingSave
+        {
+            get; set;
+        }
+
+        internal NativeArchiveQuerySnapshot Capture()
+        {
+            FinishPendingSave?.Invoke();
+            return _snapshot.Copy();
+        }
 
         internal void Reset() => Replace(Empty(knownAbsent: true));
 
@@ -174,6 +185,7 @@ namespace Pal3.Game.State
             if (records == null)
                 throw new ArgumentNullException(nameof(records));
 
+            FinishPendingSave?.Invoke();
             object revision = _revision;
             // Build and validate before replacing anything. An unsuccessful
             // producer must not publish a partial scene or keep its old tail.
@@ -204,6 +216,7 @@ namespace Pal3.Game.State
 
         internal NativeArchiveQueryResult Lookup(string city, string room, int objectId)
         {
+            FinishPendingSave?.Invoke();
             // Archive.FindObj and163 compare the complete int32 against the
             // zero-extended byte ID. Only live126 uses a low-WORD argument.
             // No possible archived byte ID matches an out-of-range request,
@@ -230,6 +243,7 @@ namespace Pal3.Game.State
 
         private void Replace(NativeArchiveQuerySnapshot snapshot)
         {
+            FinishPendingSave?.Invoke();
             _revision = new object();
             _snapshot = snapshot;
         }

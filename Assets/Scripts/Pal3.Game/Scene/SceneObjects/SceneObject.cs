@@ -9,10 +9,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Threading;
+    using Actor.Controllers;
     using Camera;
     using Command;
     using Command.Extensions;
+    using Common;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -26,13 +27,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Dev.Presenters;
     using Effect;
-    using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Coroutine;
     using Engine.Extensions;
     using Engine.Logging;
-    using Engine.Renderer;
     using Engine.Services;
     using Rendering.Material;
     using Rendering.Renderer;
@@ -179,11 +178,6 @@ namespace Pal3.Game.Scene.SceneObjects
         private PolyModelRenderer _polyModelRenderer;
         private CvdModelRenderer _cvdModelRenderer;
 
-        private readonly Lazy<ITransform> _cameraTransformLazy =
-            new(() => ServiceLocator.Instance.Get<CameraManager>().GetCameraTransform());
-
-        private ITransform CameraTransform => _cameraTransformLazy.Value;
-
         protected SceneObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo, bool hasModel = true)
         {
             ObjectInfo = objectInfo;
@@ -233,6 +227,28 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             return EffectTypeResolver.GetEffectByNameAndType(objectInfo.Name, objectInfo.EffectModelType);
+        }
+
+        private bool UsesItemLighting(PolFile model, GameResourceProvider resources)
+        {
+            if (ObjectInfo.Type == SceneObjectType.Collectable)
+                return true;
+
+            string name = ObjectInfo.Name;
+            if (name.StartsWith('_') || name.Contains('.'))
+                return false;
+
+            // General objects include both story props and scenery such as signs.
+            // Preserve the fill on actual items even when their normals were authored.
+            bool missingNormals = model.Meshes.Any(mesh => (mesh.VertexFvfFlag & GameBoxVertexType.Normal) == 0);
+            bool IsItemModel() => resources.GetGameItemInfos().Values.Any(item =>
+                string.Equals(item.ModelName, name, StringComparison.OrdinalIgnoreCase));
+
+            if (ObjectInfo.Type == SceneObjectType.General)
+                return missingNormals || IsItemModel();
+
+            // Triggers and switches also use this directory for scenery such as boats.
+            return missingNormals && IsItemModel();
         }
 
         private string GetModelFilePath(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
@@ -309,7 +325,8 @@ namespace Pal3.Game.Scene.SceneObjects
                     textureProvider,
                     materialManager,
                     isStaticObject: false,
-                    tintColor);
+                    tintColor,
+                    characterAttachment: materialManager.UsesToonRendering && UsesItemLighting(polFile, resourceProvider));
             }
             else if (ModelType == SceneObjectModelType.CvdModel)
             {
@@ -435,7 +452,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
             // A display toggle retains the last settled pose. A half-finished
             // animation is not the starting point of the next interaction.
-            _pendingMotion?.Dispose();
+            CancelPendingMotion();
+            _rideCameraOrbit?.Dispose();
+            _rideCameraOrbit = null;
             if (!_sceneObjectGameEntity.IsNullOrDisposed())
             {
                 RetainedRuntimePose = new RuntimePose(_sceneObjectGameEntity.Transform.Position,
@@ -481,10 +500,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IGameEntity _interactionOwner;
         private PendingMotion _pendingMotion;
+        private IDisposable _rideCameraOrbit;
 
         // Hide/show captures the pose before the suspended coroutine can
         // unwind. Roll back here as well as on ordinary iterator disposal.
         internal bool HasPendingMotion => _pendingMotion != null;
+
+        // A passenger rollback needs the live deck collider. Carriers call
+        // this before destroying their platform component.
+        protected void CancelPendingMotion() => _pendingMotion?.Dispose();
 
         internal sealed class PendingMotion : IDisposable
         {
@@ -492,6 +516,7 @@ namespace Pal3.Game.Scene.SceneObjects
             private readonly IGameEntity _owner;
             private readonly Vector3 _position;
             private readonly Quaternion _rotation;
+            private IGameEntity _passenger;
 
             internal PendingMotion(SceneObject target, Vector3? settledPosition = null)
             {
@@ -501,6 +526,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 _rotation = _owner.Transform.Rotation;
                 target._pendingMotion = this;
             }
+
+            internal void TrackPassenger(IGameEntity passenger) => _passenger = passenger;
 
             internal bool IsCurrent => _target._pendingMotion == this &&
                 ReferenceEquals(_owner, _target.GetGameEntity()) && !_owner.IsNullOrDisposed();
@@ -514,7 +541,12 @@ namespace Pal3.Game.Scene.SceneObjects
             public void Dispose()
             {
                 if (IsCurrent)
+                {
+                    if (!_passenger.IsNullOrDisposed())
+                        _passenger.GetComponent<ActorMovementController>()?.CancelPlatformRide(
+                            _owner.GetComponent<StandingPlatformController>(), _position);
                     _owner.Transform.SetPositionAndRotation(_position, _rotation);
+                }
                 Commit();
             }
         }
@@ -522,6 +554,19 @@ namespace Pal3.Game.Scene.SceneObjects
         protected static bool IsCurrentRoom(InteractionContext ctx) =>
             !ctx.PlayerActorGameEntity.IsNullOrDisposed() &&
             ctx.CurrentScene != null && ReferenceEquals(ctx.CurrentScene, ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene());
+
+        // The interaction keeps its normal cutscene lock. Only the live passenger
+        // may use the separate camera input map, never a linked empty platform.
+        protected IDisposable BeginRideCameraOrbit(InteractionContext ctx, IDisposable focus = null)
+        {
+            var owner = GetGameEntity();
+            var players = ServiceLocator.GetExisting<GamePlay.PlayerActorManager>();
+            bool IsCurrentPassenger() => IsActivated && !owner.IsNullOrDisposed() && ReferenceEquals(owner, GetGameEntity()) &&
+                IsCurrentRoom(ctx) && players != null &&
+                ReferenceEquals(ctx.PlayerActorGameEntity, ctx.CurrentScene.GetActorGameEntity(players.GetPlayerActorId()));
+            _rideCameraOrbit = ServiceLocator.GetExisting<CameraManager>()?.BeginClimbCameraOrbitLease(IsCurrentPassenger, focus);
+            return _rideCameraOrbit;
+        }
 
         protected IEnumerator RunExclusiveInteraction(IEnumerator interaction)
         {
@@ -756,9 +801,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (target is LiftingPlatformObject)
                     yield break;
 #if PAL3
-                // An active sword bridge extends and dispatches its own next link.
-                // Hidden bridges and rotating bridges still need the traversal below.
-                if (target is SwordBridgeObject)
+                // Active bridges dispatch their own next span before releasing control.
+                if (target is SwordBridgeObject or RotatingBridgeObject)
                     yield break;
 #endif
             }
@@ -789,18 +833,14 @@ namespace Pal3.Game.Scene.SceneObjects
                     if (linkedObject.ObjectInfo.Type != nextLinkedObject.ObjectInfo.Type)
                     {
                         yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
-                        ResetCamera(); // Make sure camera is looking at the player before moving
-                        yield return null; // Wait for one frame to make sure camera is reset
-
-                        yield return MoveCameraToLookAtPointAsync(
-                            nextLinkedObject.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                            ctx.PlayerActorGameEntity.Transform);
-
+                        if (!IsCurrentRoom(ctx))
+                            yield break;
+                        using var focus = BeginObjectFocus(nextLinkedObject.ObjectInfo.GameBoxPosition);
+                        yield return CoroutineYieldInstruction.WaitForGameSeconds(2f);
+                        if (!IsCurrentRoom(ctx))
+                            yield break;
                         yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextLinkedObjectId);
                         yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
-
-                        ResetCamera(); // Reset again
-                        yield return null; // Wait for one frame to make sure camera is reset
                     }
                     else
                     {
@@ -855,44 +895,16 @@ namespace Pal3.Game.Scene.SceneObjects
                 SceneInfo.SceneName, info.Id, gameBoxAngle));
         }
 
-        internal IEnumerator MoveCameraToLookAtPointAsync(
-            Vector3 position,
-            ITransform playerActorTransform,
-            CancellationToken cancellationToken = default)
-        {
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
-            Vector3 offset = position - playerActorTransform.Position;
-            Vector3 cameraCurrentPosition = CameraTransform.Position;
-            Vector3 targetPosition = cameraCurrentPosition + offset;
-            yield return CameraTransform.MoveAsync(targetPosition, 2f, AnimationCurveType.Sine, cancellationToken);
-        }
-
-        internal void CameraFocusOnObject(int objectId)
-        {
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
-            Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(objectId));
-        }
+#if PAL3A
+        // 0x4395C8 locks a world point. Using a player-relative displacement
+        // would retain any offset from a previous pan or a lagging follow camera.
+        protected static IDisposable BeginObjectFocus(GameBoxVector3 point) =>
+            ServiceLocator.GetExisting<CameraManager>()?.BeginMechanismFocus(point.ToUnityPosition());
+#endif
 
         internal void ResetCamera()
         {
             ServiceLocator.Instance.Get<CameraManager>().ReturnToPlayer();
-        }
-
-        internal bool IsFullyVisibleToCamera()
-        {
-            if (!_sceneObjectGameEntity.IsNullOrDisposed())
-            {
-                foreach (StaticMeshRenderer renderer in
-                         _sceneObjectGameEntity.GetComponentsInChildren<StaticMeshRenderer>())
-                {
-                    if (!renderer.IsVisible)
-                        return false;
-                }
-
-                return true;
-            }
-
-            return false;
         }
 
         #endregion

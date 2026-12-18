@@ -147,6 +147,7 @@ namespace Pal3.Game.GamePlay
                     _validTapPoints[layer] = (point, false);
             }
 
+            StandingPlatformController tappedPlatform = null;
             for (int i = 0; i < hitCount; i++)
             {
                 var (point, entity) = _hitResults[i];
@@ -156,15 +157,20 @@ namespace Pal3.Game.GamePlay
                 int layer = platform.LayerIndex;
                 if (!_validTapPoints.TryGetValue(layer, out var existing) ||
                     (ray.origin - point).sqrMagnitude < (ray.origin - existing.point).sqrMagnitude)
+                {
                     _validTapPoints[layer] = (point, true);
+                    if (layer == _playerActorMovementController.GetCurrentLayerIndex())
+                        tappedPlatform = platform;
+                }
             }
 
-            StartTapMovement(isDoubleTap);
+            StartTapMovement(isDoubleTap, tappedPlatform);
         }
 
-        private void StartTapMovement(bool isDoubleTap)
+        private void StartTapMovement(bool isDoubleTap, StandingPlatformController tappedPlatform = null)
         {
-            if (_validTapPoints.Count > 0 && !_playerActorMovementController.MoveToTapPoint(_validTapPoints, isDoubleTap))
+            if (_validTapPoints.Count > 0 &&
+                !_playerActorMovementController.MoveToTapPoint(_validTapPoints, isDoubleTap, tappedPlatform))
                 _validTapPoints.Clear();
         }
 

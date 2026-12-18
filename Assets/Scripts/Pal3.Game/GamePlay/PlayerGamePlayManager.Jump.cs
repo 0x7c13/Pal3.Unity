@@ -16,6 +16,14 @@ namespace Pal3.Game.GamePlay
     using Engine.Extensions;
     using Engine.Renderer;
     using Scene;
+#if PAL3
+    using Actor.Controllers;
+    using Engine.Services;
+    using GameSystems.Minimap;
+    using Scene.SceneObjects.Common;
+    using Script.Waiter;
+    using Scene.SceneObjects;
+#endif
     using State;
 
     using Vector2Int = UnityEngine.Vector2Int;
@@ -26,21 +34,146 @@ namespace Pal3.Game.GamePlay
         private const float MIN_JUMP_DISTANCE = 1.2f;
         private const float MAX_JUMP_DISTANCE = 8f;
         private const float MAX_JUMP_Y_DIFFERENTIAL = 3.5f;
+#if PAL3A
         private const float JUMP_HEIGHT = 6f;
+#endif
 
         private int _jumpableAreaEnterCount;
 
         private IGameEntity _jumpIndicatorGameEntity;
         private AnimatedBillboardRenderer _jumpIndicatorRenderer;
 
+#if PAL3
+        private DivineTreePortalObject _lotus;
+        private IGameEntity _lotusEntity;
+        private bool _sceneHasLotus;
+
+        // Type 38 occupies a circle of original NAV cells. The standing platform
+        // collider carries the rider, but its square corners do not allow jumping.
+        private DivineTreePortalObject LotusAt(GameScene scene, int layer, Vector2Int tile)
+        {
+            if (!_sceneHasLotus || scene == null)
+                return null;
+            var map = ServiceLocator.Instance.Get<MinimapManager>().GetInteractionNavigationMap(scene, refresh: false);
+            if (map == null || !map.TryGetObjectOwnerId(layer, tile.x, tile.y, out int id))
+                return null;
+            return scene.GetSceneObject(id) is DivineTreePortalObject { IsActivated: true } lotus ? lotus : null;
+        }
+
+        private void UpdateLotusContact(float deltaTime)
+        {
+            var scene = _sceneManager.GetCurrentScene();
+            var lotus = LotusAt(scene, _playerActorMovementController.GetCurrentLayerIndex(),
+                _playerActorMovementController.GetTilePosition());
+            // Reactivation can replace the platform between field updates
+            // while the scene keeps the same DivineTreePortalObject.
+            if (ReferenceEquals(_lotus, lotus) && ReferenceEquals(_lotusEntity, lotus?.GetGameEntity()))
+            {
+                // Only advance after rechecking the actual tile. Battle suspension
+                // and scripts can relocate the player before field control resumes.
+                if (lotus != null && lotus.TryAdvanceCountdown(deltaTime))
+                {
+                    LeaveLotus();
+                    StartInteraction(InteractWithSceneObjectAsync(lotus, startedByPlayer: false));
+                }
+                return;
+            }
+
+            LeaveLotus();
+            if (lotus != null)
+            {
+                _lotus = lotus;
+                _lotusEntity = lotus.GetGameEntity();
+                PlayerActorEnteredJumpableArea();
+                lotus.EnterPlatform();
+            }
+        }
+
+        private static Vector3 FindTargetedJumpLanding(GameScene scene, int layer, Vector3 start, Vector3 target)
+        {
+            var navigation = ServiceLocator.Instance.Get<MinimapManager>().GetInteractionNavigationMap(scene);
+            if (navigation == null)
+                return start;
+            Tilemap map = scene.GetTilemap();
+            // Role::JumpTo measures the full offset before replacing its height.
+            Vector3 destination = Vector3.MoveTowards(start, target, 168f.ToUnityDistance());
+            Vector2Int from = map.GetTilePosition(start, layer);
+            Vector2Int to = map.GetTilePosition(destination, layer);
+            Vector2Int nearest = navigation.FindReachableJumpTile(layer, from, to);
+            if (nearest != to)
+                destination = map.GetWorldPosition(nearest, layer);
+            destination.y = navigation.GetGroundHeight(layer, destination);
+            // A lotus can support a rider over blocked NAV. Ordinary landings
+            // retain the walk-off check for isolated one- and two-cell islands.
+            if (!navigation.CanGoTile(layer, nearest.x, nearest.y) || !map.TryGetTile(nearest, layer, out var tile))
+                return start;
+            if (navigation.TryGetObjectOwnerId(layer, nearest.x, nearest.y, out int id) &&
+                scene.GetSceneObject(id) is { IsActivated: true } owner)
+            {
+                if (owner is DivineTreePortalObject)
+                    return destination;
+                if (!tile.IsWalkable() && owner.GetGameEntity()?.GetComponent<StandingPlatformController>() is { } platform &&
+                    platform.LayerIndex == layer && platform.ContainsStandingPoint(destination) &&
+                    platform.AllowsStandingAt(destination, layer))
+                    return destination;
+            }
+            if (!tile.IsWalkable() || !HasWalkingExit(scene, layer, nearest, destination.y))
+                return start;
+            if (scene.IsPositionInsideJumpableArea(layer, nearest) ||
+                map.HasDirectWalkingRoute(layer, destination, start))
+                return destination;
+
+            // On the far bank the tap can be just beyond the trigger (M01/1).
+            // Require a walk back into the same jump area, not across the gap.
+            var trace = map.TraceTiles(layer, destination, start);
+            while (trace.Cell != trace.Target)
+            {
+                trace.Advance(out _);
+                var cell = trace.Cell;
+                if (!navigation.CanGoTile(layer, cell.x, cell.y))
+                    break;
+                if (scene.IsPositionInsideJumpableArea(layer, cell, from) &&
+                    map.HasDirectWalkingRoute(layer, destination, map.GetWorldPosition(cell, layer)))
+                    return destination;
+            }
+            return start;
+        }
+
+        private void LeaveLotus()
+        {
+            if (_lotus == null)
+                return;
+            _lotus.CancelCountdown();
+            _lotus = null;
+            _lotusEntity = null;
+            PlayerActorExitedJumpableArea();
+        }
+#endif
+
         private void JumpToTapPosition()
         {
-            if (!_lastInputTapPosition.HasValue) return;
+            if (!_lastInputTapPosition.HasValue)
+                return;
 
             if (!_physicsManager.TryCameraRaycastFromScreenPoint(_lastInputTapPosition.Value,
-                    out (Vector3 hitPoint, IGameEntity colliderGameEntity) hitResult)) return;
+                    out (Vector3 hitPoint, IGameEntity colliderGameEntity) hitResult))
+                return;
 
+#if PAL3
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+            var scene = _sceneManager.GetCurrentScene();
+            if (_sceneHasLotus && scene != null &&
+                LotusAt(scene, layer, scene.GetTilemap().GetTilePosition(hitResult.hitPoint, layer)) is { } lotus &&
+                ReferenceEquals(hitResult.colliderGameEntity.NativeObject, lotus.GetGameEntity().NativeObject))
+            {
+                StartInteraction(JumpAsync(hitResult.hitPoint));
+                return;
+            }
+            if (hitResult.colliderGameEntity.GetComponent<NavMesh>() is { } mesh &&
+                mesh.NavLayerIndex == layer)
+#elif PAL3A
             if (hitResult.colliderGameEntity.GetComponent<NavMesh>() != null)
+#endif
             {
                 StartInteraction(JumpAsync(hitResult.hitPoint));
             }
@@ -259,7 +392,13 @@ namespace Pal3.Game.GamePlay
         {
             Tilemap map = scene.GetTilemap();
             Vector2Int from = map.GetTilePosition(start, layer);
-#if PAL3A
+#if PAL3
+            // The two damaged NAV areas need their existing rim and takeoff-only
+            // handling, including old saves on the M10 wall margin. Unaimed
+            // controller jumps still choose a reachable bank along the facing.
+            if (target.HasValue && !scene.GetSceneInfo().Is("m10", "2") && !scene.GetSceneInfo().Is("m15", "b1"))
+                return (FindTargetedJumpLanding(scene, layer, start, target.Value), layer);
+#elif PAL3A
             bool branches = IsShaoyangBranch(scene);
             bool atRim = branches && map.TryGetTile(from, layer, out var origin) && origin.DistanceToNearestObstacle == 2;
 
@@ -315,6 +454,10 @@ namespace Pal3.Game.GamePlay
             int steps = (int)MathF.Ceiling(limit * 10f);
             for (int index = 0; index < map.GetLayerCount(); index++)
             {
+#if PAL3
+                if (target.HasValue && index != layer)
+                    continue;
+#endif
                 bool crossedNotch = false;
                 bool crossedFalseFloor = false;
                 bool crossedGap = false;
@@ -434,6 +577,94 @@ namespace Pal3.Game.GamePlay
             return (best, bestLayer);
         }
 
+#if PAL3
+        // Integrate Role::JumpTo's constant gravity analytically so the apex and
+        // exact landing are independent of the host's render frame rate.
+        internal readonly struct JumpFlight
+        {
+            private const float Gravity = 9.8f * 50f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            private const float Height = 50f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            private readonly Vector3 _start;
+            private readonly Vector3 _end;
+            internal readonly float Duration;
+
+            internal JumpFlight(Vector3 start, Vector3 end)
+            {
+                _start = start;
+                _end = end;
+                Duration = MathF.Sqrt(2f * Height / Gravity) +
+                    MathF.Sqrt(2f * (Height + MathF.Abs(end.y - start.y)) / Gravity);
+            }
+
+            internal Vector3 Position(float progress)
+            {
+                Vector3 point = Vector3.Lerp(_start, _end, progress);
+                point.y += .5f * Gravity * Duration * Duration * progress * (1f - progress);
+                return point;
+            }
+        }
+
+        private static IEnumerator PlayJumpAsync(IGameEntity entity, ActorActionController action, JumpFlight flight, Func<bool> isCurrent)
+        {
+            var animation = action as VertexAnimationActorActionController;
+            var waiter = new WaitUntilCanceled();
+            bool takeoff = false;
+            bool landed = false;
+            void AnimationEvent(object sender, string name)
+            {
+                if (!isCurrent() || landed || !waiter.ShouldWait())
+                    return;
+                if (name.Equals("holds", StringComparison.OrdinalIgnoreCase))
+                {
+                    takeoff = true;
+                    action.SetOwnedActionTimeScale(waiter, 1);
+                }
+                else if (name.Equals("hold", StringComparison.OrdinalIgnoreCase))
+                    action.SetOwnedActionTimeScale(waiter, 0);
+            }
+
+            if (animation != null)
+                animation.AnimationEventTriggered += AnimationEvent;
+            try
+            {
+                action.PerformAction(ActorActionType.Jump, overwrite: true, loopCount: 1, waiter: waiter);
+                action.SetOwnedActionTimeScale(waiter, 4);
+                float elapsed = 0;
+                while (isCurrent() && !takeoff && elapsed <= .5f)
+                {
+                    yield return null;
+                    elapsed += GameTimeProvider.Instance.DeltaTime;
+                }
+                if (!isCurrent())
+                    yield break;
+                if (!takeoff)
+                    action.SetOwnedActionTimeScale(waiter, 1);
+                elapsed = 0;
+                while (isCurrent() && elapsed < flight.Duration)
+                {
+                    elapsed += GameTimeProvider.Instance.DeltaTime;
+                    entity.Transform.Position = flight.Position(MathF.Min(1, elapsed / flight.Duration));
+                    yield return null;
+                }
+                if (!isCurrent())
+                    yield break;
+
+                landed = true;
+                action.SetOwnedActionTimeScale(waiter, 2);
+                while (isCurrent() && waiter.ShouldWait())
+                    yield return null;
+            }
+            finally
+            {
+                if (animation != null)
+                    animation.AnimationEventTriggered -= AnimationEvent;
+                // Never reset the model if a replacement action now owns it.
+                if (action != null)
+                    action.SetOwnedActionTimeScale(waiter, 1);
+            }
+        }
+#endif
+
         private IEnumerator JumpAsync(Vector3? jumpTargetPosition = null)
         {
             // Capture at routine creation, before a caller can enqueue it and
@@ -471,8 +702,18 @@ namespace Pal3.Game.GamePlay
                 Tilemap tilemap = currentScene.GetTilemap();
 
                 int startLayer = jumpMovement.GetCurrentLayerIndex();
+#if PAL3
+                // A controller or touch interaction has no picked point. Jump in
+                // place on a lotus so any leader can request the lower floor.
+                var takeoff = LotusAt(currentScene, startLayer, tilemap.GetTilePosition(currentPosition, startLayer));
+                LeaveLotus();
+                var (landing, jumpTargetLayer) = takeoff != null && !jumpTargetPosition.HasValue
+                    ? (currentPosition, startLayer)
+                    : FindJumpLanding(currentScene, startLayer, currentPosition, jumpEntity.Transform.Forward, jumpTargetPosition);
+#elif PAL3A
                 var (landing, jumpTargetLayer) = FindJumpLanding(currentScene, startLayer,
                     currentPosition, jumpEntity.Transform.Forward, jumpTargetPosition);
+#endif
 #if PAL3A
                 bool branchJump = jumpTargetLayer == startLayer && landing != currentPosition && IsShaoyangBranch(currentScene);
 #endif
@@ -482,6 +723,11 @@ namespace Pal3.Game.GamePlay
                 if (jumpDirection.magnitude >= .0001f)
                     jumpEntity.Transform.Forward = jumpDirection.normalized;
 
+#if PAL3
+                yield return PlayJumpAsync(jumpEntity, jumpAction, new JumpFlight(currentPosition, landing), IsCurrentJump);
+                if (!IsCurrentJump())
+                    yield break;
+#elif PAL3A
                 jumpAction.PerformAction(ActorConstants.ActionToNameMap[ActorActionType.Jump],
                      overwrite: true, loopCount: 1);
                 yield return CoroutineYieldInstruction.WaitForGameSeconds(0.7f);
@@ -493,23 +739,19 @@ namespace Pal3.Game.GamePlay
                     {
                         if (!IsCurrentJump())
                             return;
-#if PAL3A
                         if (branchJump)
                         {
                             jumpEntity.Transform.Position = BranchJumpPosition(currentPosition, landing, value);
                         }
                         else
-#endif
                         {
                             Vector3 calculatedPosition = Vector3.Lerp(currentPosition, landing, value);
                             calculatedPosition.y += (0.5f - MathF.Abs(value - 0.5f)) * JUMP_HEIGHT;
                             jumpEntity.Transform.Position = calculatedPosition;
                         }
-#if PAL3A
                         // Native special0 flight (and its landing position) writes
                         // logicalY0; crouch/setup above must retain the prior value.
                         NativeMainActorPoseState.Process.SetLogicalY(jumpActorId, 0f);
-#endif
                     }), () => !IsCurrentJump());
                 if (!IsCurrentJump())
                     yield break;
@@ -517,7 +759,6 @@ namespace Pal3.Game.GamePlay
                 if (!IsCurrentJump())
                     yield break;
 
-#if PAL3A
                 // Native flag3 IsOver writes logicalY0 again after landing hold;
                 // this is separate from the final flight callback.
                 NativeMainActorPoseState.Process.SetLogicalY(jumpActorId, 0f);
@@ -527,6 +768,15 @@ namespace Pal3.Game.GamePlay
                 PlayerActorTilePositionChanged(jumpTargetLayer,
                     tilemap.GetTilePosition(landing, jumpTargetLayer), false);
 
+#if PAL3
+                if (IsCurrentJump() &&
+                    LotusAt(currentScene, jumpTargetLayer, jumpMovement.GetTilePosition()) is { } lotus &&
+                    lotus.TryBeginDescent())
+                {
+                    yield return InteractWithSceneObjectAsync(lotus, startedByPlayer: false);
+                    yield break;
+                }
+#endif
                 if (IsCurrentJump())
                     _gameStateManager.TryGoToState(GameState.Gameplay);
             }

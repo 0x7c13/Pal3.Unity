@@ -83,7 +83,7 @@ namespace Pal3.Game.Scene.SceneObjects
             bool Current() => IsCurrentRoom(ctx) && IsActivated && ReferenceEquals(entity, GetGameEntity()) &&
                 ReferenceEquals(ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId), linked);
             bool animated = false;
-            bool cameraMoved = false;
+            System.IDisposable focus = null;
             bool committed = false;
             try
             {
@@ -101,12 +101,13 @@ namespace Pal3.Game.Scene.SceneObjects
                         yield break;
                 }
 
-                cameraMoved = true;
-                yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
-                    MoveCameraToLookAtPointAsync(linked.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                        ctx.PlayerActorGameEntity.Transform), () => !Current());
-                if (!Current())
-                    yield break;
+                if (ElementMechanismRules.ShowsLinkedObject(this, linked))
+                {
+                    focus = BeginObjectFocus(linked.ObjectInfo.GameBoxPosition);
+                    yield return CoroutineYieldInstruction.WaitForGameSeconds(linked is ClimbableObject ? 1.5f : 2f);
+                    if (!Current())
+                        yield break;
+                }
 
                 // The attempt and parity were recorded on approach. Spend the
                 // one use and award XP only when its destination can be published
@@ -129,7 +130,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 // presentation when the room itself is gone.
                 var presentation = CommitLink(ctx, linked);
                 yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
-                    FinishLinkAsync(presentation), () => !IsCurrentRoom(ctx));
+                    FinishLinkAsync(presentation, linked is ClimbableObject ? focus : null), () => !IsCurrentRoom(ctx));
             }
             finally
             {
@@ -139,8 +140,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     if (!committed && animated && Current())
                         GetCvdModelRenderer().SetCurrentTime(0);
                 }
-                if (cameraMoved && IsCurrentRoom(ctx))
-                    ResetCamera();
+                focus?.Dispose();
             }
         }
 
@@ -178,16 +178,28 @@ namespace Pal3.Game.Scene.SceneObjects
         private IEnumerator ShowLadderAsync(InteractionContext ctx, SceneObject ladder)
         {
             yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
-            ResetCamera();
-            yield return null;
-            yield return MoveCameraToLookAtPointAsync(ladder.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                ctx.PlayerActorGameEntity.Transform);
+            if (!IsCurrentRoom(ctx))
+                yield break;
+            using var focus = BeginObjectFocus(ladder.ObjectInfo.GameBoxPosition);
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(2f);
         }
 
-        private IEnumerator FinishLinkAsync(IEnumerator presentation)
+        private IEnumerator FinishLinkAsync(IEnumerator presentation, System.IDisposable ladderFocus)
         {
             if (presentation != null)
                 yield return presentation;
+            if (ladderFocus != null)
+            {
+                // M01/2 starts the ladder dialogue during the second 1.5s
+                // hold (0x4259B5, 0x4259F9). Reading it must not pin the view.
+                using var dialogue = ObjectInfo.ScriptId == ScriptConstants.InvalidScriptId
+                    ? null : Engine.Services.ServiceLocator.Instance.Get<Script.ScriptManager>().StartInteractionScript(ObjectInfo.ScriptId);
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(1.5f);
+                ladderFocus.Dispose();
+                if (dialogue != null)
+                    yield return dialogue;
+                yield break;
+            }
             yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
             yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
         }

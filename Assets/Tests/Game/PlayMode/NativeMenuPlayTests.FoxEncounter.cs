@@ -119,6 +119,69 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FoxContactDuringCutsceneRequiresContinuedContactWhenPlayerControlResumes()
+        {
+            yield return BootAndEnter();
+            GameScene scene = SceneStorageLoad("m10", "5");
+            var settings = Get<GameSettings>();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            var coordinator = Get<BattleCoordinator>();
+            var states = Get<GameStateManager>();
+            int playerId = Get<PlayerActorManager>().GetPlayerActorId();
+            var player = scene.GetActorGameEntity(playerId);
+            var fox = scene.GetActorGameEntity(25).GetComponent<ActorController>();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(playerId, 1));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(playerId));
+                Rigidbody body = player.GetComponent<ActorActionController>().GetRigidBody();
+                Assert.That(body.isKinematic, Is.False);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+
+                foreach (bool separate in new[] { true, false })
+                {
+                    player.Transform.Position = fox.Transform.Position + Vector3.right * .1f;
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                    Assert.That(coordinator.HasActiveBattle, Is.False);
+                    Assert.That(Field(fox, "_deferredEncounterPlayer"), Is.SameAs(player.GetComponent<ActorController>()));
+                    if (separate)
+                    {
+                        // Use the walkable trunk. A blind offset can land outside NAV
+                        // and be corrected back into contact before the physics step.
+                        Pal3.Instance.Execute(new ActorSetTilePositionCommand(playerId, 49, 129));
+                        Physics.SyncTransforms();
+                        yield return new WaitForFixedUpdate();
+                        Assert.That(Vector3.Distance(player.Transform.Position, fox.Transform.Position), Is.GreaterThan(2));
+                        Assert.That(Field(fox, "_deferredEncounterPlayer"), Is.Null);
+                    }
+                }
+
+                body.Sleep();
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                yield return new WaitForFixedUpdate();
+                Assert.That(coordinator.HasActiveBattle, Is.True);
+                Assert.That(((BattleContext)Field(coordinator, "_activeBattle")).MazeActorId, Is.EqualTo(25));
+                Assert.That(Field(fox, "_deferredEncounterPlayer"), Is.Null);
+                AssertQaAudioMuted();
+            }
+            finally
+            {
+                if (coordinator.HasActiveBattle)
+                    Call(coordinator, "CancelActiveBattle", true, false);
+                // Manual cancellation leaves the encounter alive. Move out of the
+                // capsule before restoring physics, or teardown itself starts a new fight.
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(playerId, 49, 129));
+                Physics.SyncTransforms();
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FaultedContactEncounterDoesNotRestartBeforePlayerSeparates()
         {
             yield return BootAndEnter();

@@ -17,6 +17,7 @@ namespace Pal3.Game.Tests
     using Input;
     using NUnit.Framework;
     using Scene;
+    using State;
     using UI;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -881,9 +882,15 @@ namespace Pal3.Game.Tests
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorDescendsFromLiftRim() => RunFieldCursorLift(true, atRim: true);
 
-        private IEnumerator RunFieldCursorLift(bool descendBesideSwitch, bool fromCorridor = false, bool atRim = false)
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorDescendsAfterRestoringLegacyLiftRim() =>
+            RunFieldCursorLift(true, atRim: true, restoreLegacyRim: true);
+
+        private IEnumerator RunFieldCursorLift(bool descendBesideSwitch, bool fromCorridor = false, bool atRim = false,
+            bool restoreLegacyRim = false)
         {
             yield return BootAndEnter();
+            using var storage = restoreLegacyRim ? new SceneStorageSlotScope() : null;
             var scene = ObjectMovementLoad("m11", "4");
             var rider = scene.GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId());
             var movement = rider.GetComponent<ActorMovementController>();
@@ -916,10 +923,50 @@ namespace Pal3.Game.Tests
                     }
                     var map = Get<GameSystems.Minimap.MinimapManager>().GetInteractionObjectMap(scene);
                     var at = movement.GetTilePosition();
-                    Assert.That(at, Is.EqualTo(end));
-                    Assert.That(map.TryGetObjectOwnerId(layer, at.x, at.y, out int owner), Is.EqualTo(!atRim));
-                    if (!atRim)
-                        Assert.That(owner, Is.EqualTo(14));
+                    if (atRim)
+                    {
+                        // The old padded trigger reaches row 262 over the shaft.
+                        // Walk towards it but operate the switch from the last supported row.
+                        Assert.That(deck.AllowsStandingAt(scene.GetTilemap().GetWorldPosition(end, layer), layer), Is.False);
+                        Assert.That(deck.AllowsStandingAt(movement.GetWorldPosition(), layer), Is.True);
+                        Assert.That(map.TryGetObjectOwnerId(layer, end.x, end.y, out _), Is.False);
+                        Assert.That(at, Is.EqualTo(new Vector2Int(316, 263)));
+                    }
+                    else
+                    {
+                        Assert.That(at, Is.EqualTo(end));
+                    }
+                    Assert.That(map.TryGetObjectOwnerId(layer, at.x, at.y, out int owner), Is.True);
+                    Assert.That(owner, Is.EqualTo(atRim ? 8 : 14));
+
+                    if (restoreLegacyRim)
+                    {
+                        // Earlier versions let the player save in the unsupported part of row 262.
+                        Vector3 old = scene.GetTilemap().GetWorldPosition(end, layer);
+                        old.y = deck.GetPlatformHeight();
+                        old.z += .18f;
+                        Assert.That(deck.ContainsStandingPoint(old), Is.True);
+                        Assert.That(deck.AllowsStandingAt(old, layer), Is.False);
+                        var saves = Get<SaveManager>();
+                        var slots = (SaveSlotStore)Field(saves, "_slots");
+                        var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                        var actor = snapshot.Actors[snapshot.Player];
+                        actor.X = old.x;
+                        actor.Y = old.y;
+                        actor.Z = old.z;
+                        Assert.That(slots.Write(99, snapshot, s => (bool)Call(saves, "ValidateSnapshot", s)), Is.True);
+                        Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision, () => { }, out _), Is.True);
+                        yield return Wait(() => !saves.IsRestoring, "legacy lift edge restore");
+
+                        scene = Get<SceneManager>().GetCurrentScene();
+                        rider = scene.GetActorGameEntity(snapshot.Player);
+                        movement = rider.GetComponent<ActorMovementController>();
+                        deck = scene.GetSceneObject(8).GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+                        carried = scene.GetSceneObject(14);
+                        Assert.That(movement.GetTilePosition(), Is.EqualTo(at));
+                        Assert.That(deck.AllowsStandingAt(rider.Transform.Position, layer), Is.True);
+                        Assert.That(rider.Transform.Position.x, Is.EqualTo(old.x).Within(.001f));
+                    }
                 }
                 else
                 {

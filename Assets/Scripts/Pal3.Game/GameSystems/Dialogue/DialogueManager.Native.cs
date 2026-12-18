@@ -213,10 +213,11 @@ namespace Pal3.Game.GameSystems.Dialogue
                 return;
 
             double elapsed = _reactionElapsed;
-            float remaining = Mathf.Max(0, LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS - (float)elapsed);
+            bool expired = ReactionExpired(elapsed);
+            int seconds = Mathf.Max(1, Mathf.CeilToInt(LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS - (float)elapsed));
             _timedDialogueProgress.fillAmount = Mathf.Clamp01((float)elapsed / LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS);
-            _timedDialogueLabel.text = remaining > 0 ? $"限时 {Mathf.CeilToInt(remaining)}秒" : "已超时";
-            if (remaining <= 0)
+            _timedDialogueLabel.text = expired ? "已超时" : $"限时 {seconds}秒";
+            if (expired)
             {
                 _flashingAnimationCts.Cancel();
                 _nativeDialogueBackground.alpha = 1;

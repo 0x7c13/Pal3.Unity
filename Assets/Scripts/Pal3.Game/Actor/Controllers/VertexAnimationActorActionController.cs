@@ -42,7 +42,7 @@ namespace Pal3.Game.Actor.Controllers
                     _mv3ModelRenderer.AnimationEventTriggered -= value;
             }
         }
-        
+
         private GameResourceProvider _resourceProvider;
         private IMaterialManager _materialManager;
         private ActorBase _actor;
@@ -63,6 +63,12 @@ namespace Pal3.Game.Actor.Controllers
 #if PAL3
         private VertexAnimationActorActionController _skillCompanion;
         private int _presentationSuppressions;
+        private WaitUntilCanceled _completedActionWaiter;
+
+        // Replacing an action also releases its waiter. Only the final animation
+        // loop authorizes a mechanism to consume its use.
+        internal bool DidFinishAction(WaitUntilCanceled waiter) =>
+            waiter != null && ReferenceEquals(waiter, _completedActionWaiter);
 #endif
 
         protected override void OnEnableGameEntity()
@@ -176,7 +182,7 @@ namespace Pal3.Game.Actor.Controllers
                 ActorConstants.NameToActionMap[actionName.ToLower()] : null;
 
             if (actionType.HasValue &&
-                mv3File.TagNodes is {Length: > 0} &&
+                mv3File.TagNodes is { Length: > 0 } &&
                 _actor.GetWeaponPresentation() is ({ } weaponName, var weaponTexture) &&
                 ActorConstants.ActionNameToWeaponArmTypeMap[actionType.Value] != WeaponArmType.None)
             {
@@ -297,6 +303,8 @@ namespace Pal3.Game.Actor.Controllers
         private void AnimationLoopPointReached(object mv3ModelRenderer, int loopCount)
         {
 #if PAL3
+            if (loopCount == 0)
+                _completedActionWaiter = _animationLoopPointWaiter;
             if (loopCount == 0 || loopCount == -2 && !_mv3ModelRenderer.IsActionInHoldState())
                 RestoreSkillCompanion();
 #endif
@@ -336,14 +344,16 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorAutoStandCommand command)
         {
-            if (command.ActorId == _actor.Id) _autoStand = (command.AutoStand == 1);
+            if (command.ActorId == _actor.Id)
+                _autoStand = (command.AutoStand == 1);
         }
 
         public void Execute(ActorStopActionCommand command)
         {
             if (command.ActorId != _actor.Id ||
                 _mv3ModelRenderer == null ||
-                !_mv3ModelRenderer.IsInitialized) return;
+                !_mv3ModelRenderer.IsInitialized)
+                return;
 
             if (_mv3ModelRenderer.IsActionInHoldState())
             {

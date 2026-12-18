@@ -251,7 +251,7 @@ namespace Pal3.ResourceBrowser
                 _vertexBuffers?.Take(renderer, model.Meshes.Length, _materials.UsesToonRendering);
                 renderer.Init(model, _materials, new ModelTextures(this, DirectoryOf(resourcePath)),
                     tagNodePolFile: weapon, tagNodeTextureProvider: weaponPath == null ? null : new ModelTextures(this, DirectoryOf(weaponPath), weaponTexture),
-                    textureFactory: new UnityTextureFactory(), animateTagWater: false, normalizedTextureOrigin: true);
+                    textureFactory: new UnityTextureFactory(), animateTagWater: false);
                 renderer.SampleAnimation(0);
                 if (preserveWeaponPresentation && previous != null)
                     renderer.MoveWeaponPresentationFrom(previous);
@@ -484,7 +484,7 @@ namespace Pal3.ResourceBrowser
                     case Mv3File mv3:
                         var mv3Renderer = go.AddComponent<Mv3ModelRenderer>();
                         _renderers.Add(mv3Renderer);
-                        mv3Renderer.Init(mv3, _materials, textures, normalizedTextureOrigin: true);
+                        mv3Renderer.Init(mv3, _materials, textures);
                         if (!mv3Renderer.IsInitialized)
                         {
                             throw new InvalidOperationException("MV3 model renderer was not initialized after Init.");
@@ -597,10 +597,7 @@ namespace Pal3.ResourceBrowser
                 try
                 {
                     int length = catalog.FileSystem.ReadInto(entry.Path, input);
-                    byte[] pixels = ResourceImageData.PrepareTga(input, length);
-                    // The decoder copies into a separate RGBA buffer. Only that
-                    // buffer may outlive the input, including for normalized TGAs.
-                    return new TgaTextureLoader().Load(pixels, pixels == input ? length : pixels.Length, out alpha);
+                    return new TgaTextureLoader().Load(input, length, out alpha);
                 }
                 finally
                 {

@@ -44,6 +44,32 @@ namespace Pal3.Game.Tests
                 task.GetAwaiter().GetResult();
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SaveEditorDrainsAutoSaveBeforeListingAndOpeningSlots()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            string path = store.GetSlotPath(99);
+            File.Move(path, path + ".bak");
+            File.SetLastWriteTimeUtc(path + ".bak", DateTime.UtcNow.AddDays(-1));
+
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+            var listing = saves.ListEditorSlotsAsync();
+            Assert.That(Field(saves, "_autoSave"), Is.Null, "Finish validation before dispatching the scan.");
+            yield return EditorTask(listing);
+            Assert.That(listing.Result.Where(slot => slot is 0 or 99), Is.EqualTo(new[] { 0, 99 }));
+
+            var previous = saves.GetSlotCardData(0).Revision;
+            Pal3.Instance.Execute(new InventoryAddMoneyCommand(3));
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+            var stale = saves.OpenEditorSlotAsync(0, previous, () => true);
+            Assert.That(Field(saves, "_autoSave"), Is.Null);
+            yield return EditorTask(stale, invalid: true);
+        }
+
 #if PAL3A
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator SaveEditorRejectsTheOriginalCompletionFileBeforeCreatingADraft()

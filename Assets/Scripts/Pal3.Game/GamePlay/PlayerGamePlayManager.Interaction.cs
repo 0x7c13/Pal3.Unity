@@ -284,6 +284,11 @@ namespace Pal3.Game.GamePlay
         /// </summary>
         private void InteractWithFacingInteractable(bool preferNearbySavingPoint = false)
         {
+            // Input can still arrive between a world reset and the next scene binding.
+            if (_playerActorMovementController == null || _playerActorActionController == null ||
+                _sceneManager.GetCurrentScene() == null)
+                return;
+
             bool canJump = IsPlayerActorInsideJumpableArea();
 #if PAL3A
             if (canJump)

@@ -160,10 +160,12 @@ namespace Pal3.Core.Contract.Constants
 
         public static readonly string WorldMapSceFileVirtualPath = $"{UIFolderVirtualPath}{WORLD_MAP_FOLDER_NAME}{DIR_SEPARATOR}BigMap.sce";
 
+        public static readonly string WeaponFolderVirtualPath =
+            $"{BASE_DATA_CPK_FILE_NAME}{DIR_SEPARATOR}{WEAPON_FOLDER_NAME}{DIR_SEPARATOR}";
+
         public static string GetWeaponModelFileVirtualPath(string weaponName)
         {
-            return $"{BASE_DATA_CPK_FILE_NAME}{DIR_SEPARATOR}" +
-                   $"{WEAPON_FOLDER_NAME}{DIR_SEPARATOR}{weaponName}{DIR_SEPARATOR}{weaponName}.pol";
+            return $"{WeaponFolderVirtualPath}{weaponName}{DIR_SEPARATOR}{weaponName}.pol";
         }
 
         public static string GetGameItemModelFileVirtualPath(string itemName)

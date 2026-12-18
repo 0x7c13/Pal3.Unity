@@ -13,6 +13,7 @@ namespace Pal3.Game.GameSystems.MiniGames
     using Core.Command.SceCommands;
     using Script;
     using UnityEngine;
+    using UnityEngine.EventSystems;
     using UnityEngine.UI;
     using global::Pal3.Game.MiniGames;
 
@@ -49,40 +50,80 @@ namespace Pal3.Game.GameSystems.MiniGames
                     _result = result;
                     screen.Close();
                 }
-                Button first = Choice(screen, command.Symbol1, 1, Choose);
-                Button second = Choice(screen, command.Symbol2, 2, Choose);
+                int preview = 0;
+                int shown = 0;
+                var first = Choice(screen, command.Symbol1, 1, Choose);
+                var second = Choice(screen, command.Symbol2, 2, Choose);
                 void Highlight()
                 {
-                    screen.Status.text = $"左右选择 · 已选第{selected}项 · 确认继续";
-                    first.image.color = selected == 1 ? new Color(.5f, .3f, .4f) : new Color(.23f, .31f, .37f);
-                    second.image.color = selected == 2 ? new Color(.5f, .3f, .4f) : new Color(.23f, .31f, .37f);
+                    int active = preview == 0 ? selected : preview;
+                    if (active == shown)
+                        return;
+
+                    shown = active;
+                    screen.Status.text = $"左右选择 · 已选第{shown}项 · 确认继续";
+                    first.Focus(shown == 1);
+                    second.Focus(shown == 2);
                 }
+                void Preview(int choice, bool inside)
+                {
+                    if (!screen.CanAcceptInput)
+                        return;
+                    if (inside)
+                        preview = choice;
+                    else if (preview == choice)
+                        preview = 0;
+                    Highlight();
+                }
+                first.Hover = inside => Preview(1, inside);
+                second.Hover = inside => Preview(2, inside);
+                screen.HeldInputCleared += () =>
+                {
+                    // Pointer exits can be swallowed while the game is paused.
+                    preview = 0;
+                    Highlight();
+                };
+
                 void Select()
                 {
-                    if (screen.Direction.x < -.4f || screen.Input.Previous)
-                        selected = 1;
-                    if (screen.Direction.x > .4f || screen.Input.Next)
-                        selected = 2;
+                    bool left = screen.Direction.x < -.4f || screen.Input.Previous;
+                    bool right = screen.Direction.x > .4f || screen.Input.Next;
+                    if (left || right)
+                    {
+                        preview = 0;
+                        selected = right ? 2 : 1;
+                    }
                     Highlight();
                 }
                 screen.Primary = () =>
                 {
                     Select();
-                    Choose(selected);
+                    Choose(shown);
                 };
                 screen.Tick = _ => Select();
                 Highlight();
             });
         }
 
-        private static Button Choice(MiniGameScreen screen, int symbol, int result, Action<int> choose)
+        private static FortuneSymbol Choice(MiniGameScreen screen, int symbol, int result, Action<int> choose)
         {
             symbol = Mathf.Clamp(symbol, 0, Symbols.Length - 1);
             Button button = screen.Button("", new Vector2(result == 1 ? -135 : 135, 0), () => choose(result), 230);
             button.name = "Choice" + result;
             ((RectTransform)button.transform).sizeDelta = new Vector2(230, 230);
-            screen.Picture($"ui\\scene\\XZ_{Symbols[symbol]}0.tga", button.transform, new Vector2(184, 184), Vector2.zero);
-            return button;
+            // PAL3A 0x4430F8 loads the three states used by 0x4431AA and drawn at 0x443489.
+            string path = $"ui\\scene\\XZ_{Symbols[symbol]}";
+            Image icon = MiniGameScreen.Rect("Symbol", button.transform, new Vector2(184, 184), Vector2.zero)
+                .gameObject.AddComponent<Image>();
+            icon.raycastTarget = false;
+            button.targetGraphic = icon;
+            button.transition = Selectable.Transition.SpriteSwap;
+            Sprite normal = screen.Art.Get(path + "0.tga");
+            Sprite focused = screen.Art.Get(path + "1.tga") ?? normal;
+            button.spriteState = new SpriteState { pressedSprite = screen.Art.Get(path + "2.tga") ?? focused };
+            var choice = button.gameObject.AddComponent<FortuneSymbol>();
+            choice.Focus = active => icon.sprite = active ? focused : normal;
+            return choice;
         }
 
         public void Execute(ScriptVarSetFortuneTellingResultCommand command) => _variables.Set(command.Variable, _result);
@@ -101,6 +142,22 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
             finally { CommandExecutorRegistry<ICommand>.Instance.UnRegister(this); }
         }
+    }
+
+    internal sealed class FortuneSymbol : MonoBehaviour, IPointerEnterHandler, IPointerMoveHandler, IPointerExitHandler
+    {
+        internal Action<bool> Focus;
+        internal Action<bool> Hover;
+
+        public void OnPointerEnter(PointerEventData data) => Hover?.Invoke(true);
+
+        public void OnPointerMove(PointerEventData data)
+        {
+            if (data.delta != Vector2.zero)
+                Hover?.Invoke(true);
+        }
+
+        public void OnPointerExit(PointerEventData data) => Hover?.Invoke(false);
     }
 }
 #endif

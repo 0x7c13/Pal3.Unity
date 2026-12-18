@@ -33,6 +33,89 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapDialogTimingAndRepeatedRegionFlagsRespectVariant()
+        {
+            yield return BootAndEnter();
+            using var fixture = new WorldMapNativeFixture();
+            fixture.Open(2);
+            WorldMapView view = fixture.View;
+            var regions = (HashSet<int>)Field(fixture.Map, "_newRegions");
+            view.Tick(2);
+            Assert.That(regions, Is.Empty);
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(fixture.Current, 2));
+#if PAL3
+            Assert.That(regions, Does.Contain(fixture.Current));
+            Button region = ((Dictionary<int, Button>)Field(view, "_buttons"))[fixture.Current];
+            view.Tick(.2f);
+            float before = region.targetGraphic.canvasRenderer.GetAlpha();
+            Assert.That(before, Is.EqualTo(120f / 255).Within(.01f));
+            Call(fixture.Map, "SelectRegion", fixture.Current);
+            Assert.That(WorldMapNativeButton(view, "确定").IsInteractable(), Is.True);
+            view.Tick(2);
+            Assert.That(region.targetGraphic.canvasRenderer.GetAlpha(), Is.EqualTo(before).Within(.01f));
+            Assert.That(regions, Does.Contain(fixture.Current));
+            Assert.That(view.CancelDialog(), Is.True);
+            view.Tick(.3f);
+            Assert.That(regions, Does.Contain(fixture.Current));
+            view.Tick(1);
+            Assert.That(regions, Is.Empty);
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(fixture.Current, 1));
+            Assert.That(regions, Does.Contain(fixture.Current));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(fixture.Current, 0));
+            Assert.That(regions, Is.Empty);
+#elif PAL3A
+            Assert.That(regions, Is.Empty);
+            int other = fixture.OtherRegion();
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(other, 1));
+            view.Tick(.2f);
+            Button region = ((Dictionary<int, Button>)Field(view, "_buttons"))[other];
+            Assert.That(region.targetGraphic.canvasRenderer.GetAlpha(), Is.EqualTo(120f / 255).Within(.01f));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(other, 0));
+            Assert.That(regions, Is.Empty);
+
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            Assert.That(fixture.Map.TryOpenForPlayer(), Is.True);
+            view = fixture.View;
+            Assert.That(regions, Is.EquivalentTo(new[] { fixture.Current }));
+            foreach (int state in new[] { 2, 1 })
+            {
+                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(fixture.Current, state));
+                Call(fixture.Map, "SelectRegion", fixture.Current);
+                Button answer = WorldMapNativeButton(view, "确定");
+                Assert.That(answer.IsInteractable(), Is.False);
+                answer.onClick.Invoke();
+                Assert.That(view.CancelDialog(), Is.True);
+                Assert.That(view.HasDialog, Is.True);
+                view.Tick(0);
+                if (state == 2)
+                    view.Tick(.6f);
+                else
+                    for (int frame = 0; frame < 60; frame++)
+                        view.Tick(.01f);
+                Pal3.Instance.Execute(new ToggleWorldMapRequest());
+                Assert.That(fixture.Map.IsVisible(), Is.True);
+                Assert.That(view.HasDialog, Is.True);
+                Assert.That(answer.IsInteractable(), Is.False);
+                ExecuteEvents.Execute(answer.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+                Assert.That(view.HasDialog, Is.True);
+                Assert.That(view.IsFlying, Is.False);
+                view.Tick(.001f);
+                Assert.That(answer.IsInteractable(), Is.True);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(answer.gameObject));
+                Assert.That(((Image)answer.targetGraphic).overrideSprite, Is.SameAs(answer.spriteState.selectedSprite));
+                if (state == 2)
+                    WorldMapNativeButton(view, "取消").onClick.Invoke();
+                else
+                    answer.onClick.Invoke();
+                Assert.That(view.HasDialog || view.IsFlying, Is.False);
+            }
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            Assert.That(fixture.Map.IsVisible(), Is.False);
+#endif
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator WorldMapNativeDialogUsesIndependentOriginalAtlasGeometryAtThreeActualRatios()
         {
 #if PAL3A
@@ -543,6 +626,13 @@ namespace Pal3.Game.Tests
         {
             yield return null;
             yield return null;
+#if PAL3A
+            if (Field(Get<WorldMapManager>(), "_view") is WorldMapView { HasDialog: true } view)
+            {
+                Button answer = WorldMapNativeButton(view, "确定");
+                yield return Wait(() => answer.IsInteractable(), "PAL3A world map dialog input delay");
+            }
+#endif
             Canvas.ForceUpdateCanvases();
         }
 

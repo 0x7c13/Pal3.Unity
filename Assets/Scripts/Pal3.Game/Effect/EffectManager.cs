@@ -183,39 +183,36 @@ namespace Pal3.Game.Effect
             _transformAura = null;
         }
 
-        private void HandleNanGongHuangTransformEffect(EffectAttachToActorCommand effectAttachToActorCommand,
-            EffectPlayCommand effectPlayCommand,
-            GameScene currentScene)
+        internal void SelectNanGongHuangForm(bool wolf)
         {
-            int actorId = effectAttachToActorCommand.ActorId;
-            switch (effectPlayCommand.EffectGroupId)
+            const int actorId = (int)PlayerActorId.NanGongHuang;
+            if (_sceneManager.GetCurrentScene() is not { } scene ||
+                scene.GetActorGameEntity(actorId).IsNullOrDisposed())
+                return;
+
+            string model = wolf ? ActorConstants.NanGongHuangWolfModeActorName : ActorConstants.NanGongHuangHumanModeActorName;
+            if (scene.GetActor(actorId).Name != model)
+                ChangeActorModel(scene, actorId, model);
+        }
+
+        private static void HandleNanGongHuangTransformEffect(EffectAttachToActorCommand attachment,
+            EffectPlayCommand effect, GameScene scene)
+        {
+            // Other scenes also change form with the effect alone.
+            if (effect.EffectGroupId == 164)
+                ChangeActorModel(scene, attachment.ActorId, ActorConstants.NanGongHuangWolfModeActorName);
+            else if (effect.EffectGroupId == 315)
+                ChangeActorModel(scene, attachment.ActorId, ActorConstants.NanGongHuangHumanModeActorName);
+        }
+
+        private static void ChangeActorModel(GameScene scene, int actorId, string model)
+        {
+            GameActor actor = scene.GetActor(actorId);
+            actor.ChangeName(model);
+            if (actor.IsActive)
             {
-                // 南宫煌切换为狼妖形态特效
-                case 164:
-                {
-                    GameActor actor = currentScene.GetActor(actorId);
-                    actor.ChangeName(ActorConstants.NanGongHuangWolfModeActorName);
-                    if (actor.IsActive)
-                    {
-                        ActorActionController actorActionController = currentScene.GetActorGameEntity(actorId)
-                            .GetComponent<ActorActionController>();
-                        actorActionController.PerformAction(actor.GetIdleAction(), overwrite: true);
-                    }
-                    break;
-                }
-                // 南宫煌切换为人形态特效
-                case 315:
-                {
-                    GameActor actor = currentScene.GetActor(actorId);
-                    actor.ChangeName(ActorConstants.NanGongHuangHumanModeActorName);
-                    if (actor.IsActive)
-                    {
-                        ActorActionController actorActionController = currentScene.GetActorGameEntity(actorId)
-                            .GetComponent<ActorActionController>();
-                        actorActionController.PerformAction(actor.GetIdleAction(), overwrite: true);
-                    }
-                    break;
-                }
+                scene.GetActorGameEntity(actorId).GetComponent<ActorActionController>()
+                    .PerformAction(actor.GetIdleAction(), overwrite: true);
             }
         }
 #endif

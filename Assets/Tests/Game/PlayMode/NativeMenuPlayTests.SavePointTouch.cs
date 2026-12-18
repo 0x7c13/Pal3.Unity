@@ -135,7 +135,8 @@ namespace Pal3.Game.Tests
             var movement = player.GetComponent<Actor.Controllers.ActorMovementController>();
             var tilePosition = new Vector2Int(239, 119);
             Assert.That(scene.GetTilemap().TryGetTile(tilePosition, 0, out var tile), Is.True);
-            Assert.That(tile.IsWalkable(), Is.True);
+            Assert.That(tile.HasGround(), Is.True);
+            Assert.That(tile.IsWalkable(), Is.False, "A boundary tile can support interaction but not a new walking step.");
             Assert.That(tile.DistanceToNearestObstacle, Is.EqualTo(1));
             movement.CancelMovement();
             player.Transform.Position = scene.GetTilemap().GetWorldPosition(tilePosition, 0) + Vector3.up / 20;

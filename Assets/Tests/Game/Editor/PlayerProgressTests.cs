@@ -530,8 +530,7 @@ namespace Pal3.Game.Tests
             Assert.That(restored.FieldPoisonDistance, Is.EqualTo(1199f));
         }
 
-        [Test, Category("LocalGameData")]
-        public void RealDatabaseSupportsAllPlayerDefaultsAndEquipmentTransactions()
+        private static CpkFileSystem OpenBaseData()
         {
             string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -541,9 +540,93 @@ namespace Pal3.Game.Tests
             crc.Init();
             var fs = new CpkFileSystem(root, crc, 936);
             fs.Mount(FileConstants.BaseDataCpkFileRelativePath, 936);
+            return fs;
+        }
+
+        private static GdbFile ReadDatabase(CpkFileSystem fs)
+        {
             using var gdbData = new SafeBinaryReader(fs.ReadAllBytes(
                 FileConstants.CombatDataFolderVirtualPath + $"{GameConstants.AppName}_Softstar.gdb"));
-            GdbFile gdb = new GdbFileReader().Read(gdbData, 936);
+            return new GdbFileReader().Read(gdbData, 936);
+        }
+
+        [Test, Category("LocalGameData")]
+        public void FieldMoneyRecoveryChecksSparkEligibilityAfterHealing()
+        {
+#if PAL3
+            const int spell = 4102;
+#elif PAL3A
+            const int spell = 4106;
+#endif
+            GdbFile gdb = ReadDatabase(OpenBaseData());
+            using var inventory = new InventoryManager(gdb.GameItemInfos);
+            inventory.RestoreInventory(5000, new Dictionary<int, int>());
+            using var progress = new PlayerProgressManager(gdb.CombatActorInfos, gdb.GameItemInfos, TestTeam.Create(0, 1),
+                inventory, gdb.SkillInfos);
+            progress.Execute(new PlayerSetProgressCommand(0, 32, 0));
+            progress.Execute(new PlayerSetProgressCommand(1, 32, 0));
+            progress.Execute(new TeamSetAttributeToFullCommand());
+            progress.Execute(new ActorAddSkillCommand(0, spell));
+            int hp = (int)ActorAttributeType.Hp;
+            int maximum = progress.GetMaximumAttributes(0)[hp];
+            progress.Execute(new ActorSetAttributeValueCommand(0, hp, maximum - 1));
+            progress.Execute(new ActorSetAttributeValueCommand(1, hp, 1));
+            Assert.That(progress.TryUseFieldSkill(0, spell, null, out _, out _, out var effectTargets), Is.True);
+            Assert.That(progress.GetCurrentAttributes(0)[hp], Is.EqualTo(maximum));
+            Assert.That(progress.GetCurrentAttributes(1)[hp], Is.EqualTo(105));
+            Assert.That(effectTargets, Is.EqualTo(new[] { (PlayerActorId)1 }));
+        }
+
+        [TestCase(324, 31, false, false)]
+        [TestCase(324, 32, false, false)]
+        [TestCase(324, 32, true, true)]
+        [TestCase(302, 32, false, true)]
+        [Category("LocalGameData")]
+        public void FieldSpellUsesNativeTierAndPreservesKnownSkillsIntoBattle(int spell, int level, bool alreadyKnown, bool expectedKnown)
+        {
+            GdbFile gdb = ReadDatabase(OpenBaseData());
+            using var inventory = new InventoryManager(gdb.GameItemInfos);
+            using var progress = new PlayerProgressManager(gdb.CombatActorInfos, gdb.GameItemInfos, TestTeam.Create(0),
+                inventory, gdb.SkillInfos);
+            SkillInfo info = gdb.SkillInfos[spell];
+            int nextId = (int)info.NextSkillId;
+            int threshold = info.CumulativeUseThresholds[3];
+            Assert.That(nextId, Is.EqualTo(spell + 1));
+            Assert.That(info.NextSkillRequiredProficiency, Is.EqualTo(spell == 324 ? 4 : 2));
+            Assert.That(gdb.SkillInfos[nextId].ApplicableActors, Does.Contain((PlayerActorId)0));
+            progress.Execute(new PlayerSetProgressCommand(0, level, 0));
+            progress.Execute(new ActorAddSkillCommand(0, spell));
+            Assert.That(progress.TrySetSkillUses(0, spell, threshold - 1), Is.True);
+            if (alreadyKnown)
+            {
+                progress.Execute(new ActorAddSkillCommand(0, nextId));
+                Assert.That(progress.TrySetSkillUses(0, nextId, 7), Is.True);
+            }
+            progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+            PlayerActorId? target = info.TargetRangeType == TargetRangeType.FirstPartySingle ? (PlayerActorId)0 : null;
+            Assert.That(progress.TryUseFieldSkill(0, spell, target, out int rank, out string learnedSkill,
+                out var effectTargets), Is.True);
+            Assert.That(effectTargets, Is.EqualTo(new[] { (PlayerActorId)0 }));
+            Assert.That(rank, Is.EqualTo(4));
+            Assert.That(learnedSkill, Is.EqualTo(expectedKnown && !alreadyKnown ? gdb.SkillInfos[nextId].Name : null));
+            var saved = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<int, PlayerProgressManager.ActorProgress>>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(progress.CaptureProgress()));
+            progress.Execute(new ResetGameStateCommand());
+            progress.RestoreProgress(saved);
+            var skills = progress.CaptureBattleSkills(0);
+            var current = skills.Single(skill => skill.Id == spell);
+            Assert.That(current.Uses, Is.EqualTo(threshold));
+            Assert.That(current.Level, Is.EqualTo(4));
+            Assert.That(skills.Any(skill => skill.Id == nextId && skill.Mastered), Is.EqualTo(expectedKnown));
+            if (expectedKnown)
+                Assert.That(skills.Single(skill => skill.Id == nextId).Uses, Is.EqualTo(alreadyKnown ? 7 : 0));
+        }
+
+        [Test, Category("LocalGameData")]
+        public void RealDatabaseSupportsAllPlayerDefaultsAndEquipmentTransactions()
+        {
+            CpkFileSystem fs = OpenBaseData();
+            GdbFile gdb = ReadDatabase(fs);
             byte[] layout = fs.ReadAllBytes(FileConstants.DataScriptFolderVirtualPath + "combat.ini");
             var thresholds = new CombatConfigFileReader().Read(layout, 936).LevelExperienceTable;
 
@@ -559,11 +642,26 @@ namespace Pal3.Game.Tests
                 int replacement = gdb.GameItemInfos.Keys.OrderBy(id => id).First(id => id != defaultWeapon &&
                     progress.CanEquip(actorId, EquipmentSlot.Weapon, id));
                 inventory.Execute(new InventoryAddItemCommand(replacement, 1));
-                Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, replacement), Is.True, actor.ToString());
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, replacement), Is.True, actor.ToString());
+                int notifications = 0;
+                progress.WeaponChanged += CountChange;
+                void CountChange(int id) => notifications++;
+
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, 0), Is.False, actor.ToString());
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(replacement));
+                Assert.That(inventory.GetQuantity(replacement), Is.Zero);
+                Assert.That(notifications, Is.Zero);
+                progress.WeaponChanged -= CountChange;
                 Assert.That(progress.GetCurrentAttributes(actorId)[0], Is.Positive);
                 Assert.That(progress.GetWeaponType(actorId), Is.EqualTo((int)gdb.GameItemInfos[replacement].WeaponType));
                 Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, 0), Is.True);
                 Assert.That(inventory.GetQuantity(replacement), Is.EqualTo(1));
+                var emptySlot = progress.CaptureProgress();
+                progress.RestoreProgress(emptySlot);
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.Zero);
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, replacement), Is.True);
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(replacement));
+                Assert.That(inventory.GetQuantity(replacement), Is.Zero);
             }
         }
 

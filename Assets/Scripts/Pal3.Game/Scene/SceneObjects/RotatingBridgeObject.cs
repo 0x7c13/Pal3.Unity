@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.SceneObjects
 {
     using System;
     using System.Collections;
+    using Camera;
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -16,7 +17,9 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
+    using Engine.Coroutine;
     using Engine.Extensions;
+    using Engine.Services;
 
     using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
@@ -82,38 +85,41 @@ namespace Pal3.Game.Scene.SceneObjects
             ITransform bridgeObjectTransform = entity.Transform;
 
             using var motion = new PendingMotion(this);
-            try
+            using var focus = ServiceLocator.GetExisting<CameraManager>()?.BeginMechanismFocus(bridgeObjectTransform.Position);
+
+            // SceneObj type 7 adds 90 in GameBox space, which reverses Unity yaw.
+            float angle = ObjectInfo.GameBoxYRotation + 90f;
+            var targetRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, angle, 0f).ToUnityQuaternion();
+
+            PlaySfx("wg004");
+
+            yield return bridgeObjectTransform.RotateAsync(targetRotation,
+                ROTATION_ANIMATION_DURATION, AnimationCurveType.Sine);
+
+            if (!motion.IsCurrent)
+                yield break;
+            if (IsInteractableBasedOnTimesCount())
             {
-                yield return MoveCameraToLookAtPointAsync(
-                    bridgeObjectTransform.Position,
-                    ctx.PlayerActorGameEntity.Transform);
-
-                if (!motion.IsCurrent)
-                    yield break;
-                CameraFocusOnObject(ObjectInfo.Id);
-
-                // SceneObj type 7 adds 90 in GameBox space, which reverses Unity yaw.
-                float angle = ObjectInfo.GameBoxYRotation + 90f;
-                var targetRotation = new GameBoxVector3(ObjectInfo.GameBoxXRotation, angle, 0f).ToUnityQuaternion();
-
-                PlaySfx("wg004");
-
-                yield return bridgeObjectTransform.RotateAsync(targetRotation,
-                    ROTATION_ANIMATION_DURATION, AnimationCurveType.Sine);
-
-                if (!motion.IsCurrent)
-                    yield break;
-                if (IsInteractableBasedOnTimesCount())
-                {
-                    motion.Commit();
-                    SaveYRotation(angle);
-                }
+                motion.Commit();
+                SaveYRotation(angle);
             }
-            finally
+
+            if (!IsCurrentRoom(ctx))
+                yield break;
+
+            // SceneObj type 7 hands off to the next span without looking back
+            // at the player. Keep the final span in view for the native delay.
+            ushort nextId = ObjectInfo.LinkedObjectId;
+            var next = nextId == INVALID_SCENE_OBJECT_ID ? null : ctx.CurrentScene.GetSceneObject(nextId);
+            if (next is RotatingBridgeObject { IsActivated: true, ObjectInfo: { Times: > 0 } })
             {
-                if (IsCurrentRoom(ctx))
-                    ResetCamera();
+                yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextId);
+                yield break;
             }
+
+            yield return CoroutineYieldInstruction.WaitForGameSeconds(2f);
+            if (next != null && IsCurrentRoom(ctx))
+                yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextId);
         }
 
         public override void Deactivate()

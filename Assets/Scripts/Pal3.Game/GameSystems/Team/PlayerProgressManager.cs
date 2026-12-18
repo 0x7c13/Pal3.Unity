@@ -419,6 +419,13 @@ namespace Pal3.Game.GameSystems.Team
                 item.Type == type && item.ApplicableActors?.Contains((PlayerActorId)actorId) == true;
         }
 
+        // The original menus have no selectable empty weapon row (PAL3 MainEquipUI,
+        // PAL3A 0x48F3E9 / 0x48F420). Script and restore paths can still use empty slots.
+        internal static bool CanManuallyUnequip(EquipmentSlot slot) => slot != EquipmentSlot.Weapon;
+
+        internal bool TryEquipFromMenu(int actorId, EquipmentSlot slot, int itemId) =>
+            (itemId != 0 || CanManuallyUnequip(slot)) && TryEquip(actorId, slot, itemId);
+
         public bool TryEquip(int actorId, EquipmentSlot slot, int itemId)
         {
             if (_inventory == null || !TryGetActor(actorId, out _) || slot.ItemTypeForSlot() == ItemType.None ||
@@ -567,16 +574,102 @@ namespace Pal3.Game.GameSystems.Team
             // Keep the current vitals on a gear swap, clamped to the new maxima.
             int[] before = GetCurrentAttributes(actorId);
             progress.Equipment[(int)slot] = itemId;
-            InvalidateAttributes(progress);
-            int[] maxima = MaximumAttributes(actorId, progress);
-            for (int i = 0; i < 3; i++)
-                progress.AttributeOverrides[i] = Math.Clamp(before[i], 0, Math.Max(0, maxima[i]));
+            RefreshAfterEquipmentChange(actorId, progress, before);
 
             if (slot == EquipmentSlot.Weapon)
                 WeaponChanged?.Invoke(actorId);
         }
 
+        private void RefreshAfterEquipmentChange(int actorId, ActorProgress progress, int[] before)
+        {
+            InvalidateAttributes(progress);
+            int[] maxima = MaximumAttributes(actorId, progress);
+            for (int i = 0; i < 3; i++)
+                progress.AttributeOverrides[i] = Math.Clamp(before[i], 0, Math.Max(0, maxima[i]));
+        }
+
 #if PAL3
+        internal bool CanTryOn(int actorId, EquipmentSlot slot, int itemId) =>
+            _team.IsActorInTeam((PlayerActorId)actorId) && TryGetActor(actorId, out _) && CanEquip(actorId, slot, itemId);
+
+        // EquipUI::EquipThis compares against the current trial outfit. Keep that outfit out of saved progress.
+        internal int[] PreviewFittedEquipmentDeltas(int actorId, EquipmentSlot slot, int candidate,
+            IReadOnlyList<(int ActorId, EquipmentSlot Slot, int ItemId)> fittings)
+        {
+            ActorProgress progress = Get(actorId);
+            var outfit = new ActorProgress
+            {
+                Level = progress.Level,
+                Equipment = progress.Equipment.ToArray(),
+                BaseAttributeAdjustments = progress.BaseAttributeAdjustments,
+            };
+            foreach (var (actor, target, item) in fittings)
+                if (actor == actorId)
+                    outfit.Equipment[(int)target] = item;
+
+            if (outfit.Equipment[(int)slot] == candidate)
+                return new int[12];
+
+            int[] before = CalculateMaximumAttributes(actorId, outfit);
+            outfit.Equipment[(int)slot] = candidate;
+            int[] after = CalculateMaximumAttributes(actorId, outfit);
+            for (int i = 0; i < after.Length; i++)
+                after[i] -= before[i];
+            return after;
+        }
+
+        internal bool TryBuyFittedShopOrder(InventoryManager inventory, IReadOnlyDictionary<int, int> order, long price,
+            IReadOnlyList<(int ActorId, EquipmentSlot Slot, int ItemId)> fittings)
+        {
+            if (inventory != _inventory || !inventory.TryPrepareShopOrder(order, price, out var changes))
+                return false;
+
+            // Reserve only purchased copies. A returned item cannot fund a second fitting.
+            var occupied = new HashSet<(int, EquipmentSlot)>();
+            foreach (var (actorId, slot, itemId) in fittings)
+            {
+                if (!occupied.Add((actorId, slot)) || !CanTryOn(actorId, slot, itemId) ||
+                    changes.GetValueOrDefault(itemId) <= 0)
+                    return false;
+
+                changes[itemId]--;
+            }
+
+            var loadouts = new Dictionary<int, int[]>();
+            foreach (var (actorId, slot, itemId) in fittings)
+            {
+                int previous = GetEquipment(actorId, slot);
+                if (previous != 0)
+                    changes[previous] = changes.GetValueOrDefault(previous) + 1;
+                if (itemId == previous)
+                    continue;
+
+                if (!loadouts.TryGetValue(actorId, out int[] equipment))
+                    loadouts[actorId] = equipment = Get(actorId).Equipment.ToArray();
+                equipment[(int)slot] = itemId;
+            }
+
+            // Original Inventory::AddItem caps returns at 99. Refuse before payment instead of losing old gear.
+            if (changes.Any(pair => pair.Value > inventory.GetShopPurchaseCapacity(pair.Key)) ||
+                !inventory.TryApplyInventoryChanges(changes, -price))
+                return false;
+
+            // Clamp vitals once against the final outfit, then notify weapon observers.
+            var weapons = new List<int>();
+            foreach (var (actorId, equipment) in loadouts)
+            {
+                ActorProgress progress = Get(actorId);
+                int[] before = GetCurrentAttributes(actorId);
+                if (progress.Equipment[(int)EquipmentSlot.Weapon] != equipment[(int)EquipmentSlot.Weapon])
+                    weapons.Add(actorId);
+                progress.Equipment = equipment;
+                RefreshAfterEquipmentChange(actorId, progress, before);
+            }
+            foreach (int actorId in weapons)
+                WeaponChanged?.Invoke(actorId);
+            return true;
+        }
+
         internal void SetMagicSwordCultivation(BattleMagicSwordSnapshot cultivation, bool recalculate = true)
         {
             _progress.TryGetValue(0, out ActorProgress jingtian);

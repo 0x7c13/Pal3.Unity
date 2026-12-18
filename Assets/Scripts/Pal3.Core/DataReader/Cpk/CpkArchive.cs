@@ -39,6 +39,10 @@ namespace Pal3.Core.DataReader.Cpk
         // Each reader keeps its own snapshot even if memory pressure evicts the archive mid-read.
         private volatile byte[] _inMemoryArchiveData;
 
+        // A reader or the runtime may still hold the previous buffer after eviction.
+        // Never pin it just to accelerate another visit to the same city.
+        private WeakReference<byte[]> _previousPreload;
+
         public CpkArchive(string cpkFilePath, Crc32Hash crcHash, int codepage)
         {
             _filePath = cpkFilePath;
@@ -307,7 +311,19 @@ namespace Pal3.Core.DataReader.Cpk
                     FileShare.ReadWrite,
                     bufferSize: 65536,
                     FileOptions.RandomAccess);
-                return new CpkSubStream(fileStream, entity.StartPos, entity.PackedSize, leaveOpen: false);
+                try
+                {
+                    // A mounted optional archive can be truncated after its index was read.
+                    // Seek alone succeeds past EOF and would hide the next movie candidate.
+                    if ((long)entity.StartPos + entity.PackedSize > fileStream.Length)
+                        throw new EndOfStreamException("Truncated archive entry.");
+                    return new CpkSubStream(fileStream, entity.StartPos, entity.PackedSize, leaveOpen: false);
+                }
+                catch
+                {
+                    fileStream.Dispose();
+                    throw;
+                }
             }
 
             return new MemoryStream(ReadAllBytes(fileVirtualPathCrcHash), writable: false);
@@ -343,7 +359,42 @@ namespace Pal3.Core.DataReader.Cpk
         {
             if (_inMemoryArchiveData != null)
                 return;
-            _inMemoryArchiveData = File.ReadAllBytes(_filePath);
+            if (_previousPreload != null && _previousPreload.TryGetTarget(out byte[] previous) &&
+                MatchesFile(previous))
+            {
+                _inMemoryArchiveData = previous;
+                return;
+            }
+
+            byte[] data = File.ReadAllBytes(_filePath);
+            _previousPreload = new WeakReference<byte[]>(data);
+            _inMemoryArchiveData = data;
+        }
+
+        private bool MatchesFile(byte[] previous)
+        {
+            // Mods can replace an archive without changing its length or timestamp.
+            // Compare in chunks instead of allocating another archive-sized array.
+            using var stream = File.OpenRead(_filePath);
+            if (stream.Length != previous.Length)
+                return false;
+
+            byte[] chunk = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
+            {
+                for (int offset = 0; offset < previous.Length;)
+                {
+                    int count = stream.Read(chunk, 0, Math.Min(chunk.Length, previous.Length - offset));
+                    if (count == 0 || !chunk.AsSpan(0, count).SequenceEqual(previous.AsSpan(offset, count)))
+                        return false;
+                    offset += count;
+                }
+                return true;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(chunk);
+            }
         }
 
         /// <summary>

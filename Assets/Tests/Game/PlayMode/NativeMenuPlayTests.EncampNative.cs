@@ -319,6 +319,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             LogAssert.ignoreFailingMessages = false; // Existing Boot helper is the only relaxed boot boundary.
             using var scope = new EncampNativeScope();
+            using var scriptedSounds = new OperationFeedbackSoundProbe();
             var host = Get<MiniGameHost>();
             var progress = Get<PlayerProgressManager>();
             var favor = Get<FavorManager>();
@@ -371,6 +372,8 @@ namespace Pal3.Game.Tests
                     Assert.That(progress.GetCurrentAttributes(1)[0], Is.EqualTo(Math.Min(maxima[1][0], before[1][0] + 2 * healing)));
                     CollectionAssert.AreEqual(before[1].Skip(1), progress.GetCurrentAttributes(1).Skip(1));
                     Assert.That(favor.GetFavorByActor(1), Is.EqualTo(favorBefore + 10));
+                    CollectionAssert.DoesNotContain(scriptedSounds.Names(), "wa010",
+                        "The four-portrait bonus must not layer the script's +10 favor cue over wa009.");
                 }
                 foreach (int outside in Enumerable.Range(0, 5).Where(value => value != actor))
                     CollectionAssert.AreEqual(before[outside], progress.GetCurrentAttributes(outside), "Nonparty actor " + outside);

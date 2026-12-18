@@ -89,7 +89,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private double _totalTimeUsedBeforeSkippingTheLastDialogue;
         private double _reactionElapsed;
         private bool _trackingReactionTime;
-        private CancellationTokenSource _flashingAnimationCts = new ();
+        private CancellationTokenSource _flashingAnimationCts = new();
 
         private (PalScriptRunner Owner, DialogueRenderActorAvatarCommand Command) _pendingAvatar;
         private readonly Queue<(PalScriptRunner Owner, IEnumerator Routine)> _dialogueRenderQueue = new();
@@ -176,7 +176,20 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public bool PlayerReactedInTimeForLimitTimeDialogue()
         {
-            return _totalTimeUsedBeforeSkippingTheLastDialogue < LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS;
+            return !ReactionExpired(_totalTimeUsedBeforeSkippingTheLastDialogue);
+        }
+
+        internal static bool ReactionExpired(double elapsed)
+        {
+            // Compare the accumulated time at microsecond precision. Summing 240 float
+            // frame deltas at 60 Hz overshoots four seconds by about 0.21 microseconds.
+            elapsed = Math.Round(elapsed, 6);
+#if PAL3
+            // UIRoleDialog accepts a response on the exact four-second boundary.
+            return elapsed > LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS;
+#elif PAL3A
+            return elapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS;
+#endif
         }
 
         private IEnumerator TypeSentenceAsync(TextMeshProUGUI textUI, string sentence, float waitSecondsBeforeRenderingChar)
@@ -304,8 +317,10 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private TextMeshProUGUI GetRenderingTextUI(bool isAvatarPresented, bool isRightAligned)
         {
-            if (!isAvatarPresented) return _dialogueTextDefault;
-            else return isRightAligned ? _dialogueTextRight : _dialogueTextLeft;
+            if (!isAvatarPresented)
+                return _dialogueTextDefault;
+            else
+                return isRightAligned ? _dialogueTextRight : _dialogueTextLeft;
         }
 
         private IEnumerator RenderDialogueTextWithAnimationAsync(TextMeshProUGUI dialogueTextUI,
@@ -360,7 +375,13 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
 
             TextMeshProUGUI dialogueTextUI = GetRenderingTextUI(isAvatarPresented, isRightAligned);
-            string[] pages = DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
+#if PAL3
+            // Native timed prompts have a single response, independent of paging and typing.
+            bool immediateResponse = trackReactionTime;
+#elif PAL3A
+            bool immediateResponse = false;
+#endif
+            string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
             SetDialoguePage(dialogueTextUI, pages[0]);
 
             _dialogueBackgroundImage.enabled = true;
@@ -368,8 +389,16 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialogueCanvasGroup.enabled = true;
             _isSkipDialogueRequested = false;
 
-            yield return PlayDialogueBackgroundPopAnimationAsync(true);
-            _isSkipDialogueRequested = false; // Ignore skip request during dialogue rendering animation
+            if (immediateResponse)
+            {
+                _dialogueCanvasGroup.alpha = 1f;
+                RevealAllDialogueText(dialogueTextUI, text);
+            }
+            else
+            {
+                yield return PlayDialogueBackgroundPopAnimationAsync(true);
+                _isSkipDialogueRequested = false;
+            }
 
             if (trackReactionTime) // Setup timer and start flashing animation
             {
@@ -387,16 +416,21 @@ namespace Pal3.Game.GameSystems.Dialogue
                 Pal3.Instance.StartCoroutine(_flashingRoutine);
             }
 
-            // Render dialogue text typing animation
             foreach (string dialogue in pages)
             {
+                if (immediateResponse)
+                {
+                    yield return SkipDialogueRequestedAsync(true);
+                    break;
+                }
+
                 SetDialoguePage(dialogueTextUI, dialogue);
                 _typingRoutine = RenderDialogueTextWithAnimationAsync(dialogueTextUI, dialogue);
                 Pal3.Instance.StartCoroutine(_typingRoutine);
 
                 yield return SkipDialogueRequestedAsync(trackReactionTime);
 
-                if (trackReactionTime && _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)
+                if (trackReactionTime && ReactionExpired(_reactionElapsed))
                     break;
 
                 if (_isDialogueRenderingAnimationInProgress)
@@ -405,7 +439,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                     Pal3.Instance.StopCoroutine(_typingRoutine);
                     RevealAllDialogueText(dialogueTextUI, dialogue);
                     yield return SkipDialogueRequestedAsync(trackReactionTime);
-                    if (trackReactionTime && _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)
+                    if (trackReactionTime && ReactionExpired(_reactionElapsed))
                         break;
                 }
                 _typingRoutine = null;
@@ -449,7 +483,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                         _nativeDialogueBackground.alpha = value;
                     }, cancellationToken);
 
-                if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration) break;
+                if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration)
+                    break;
 
                 yield return CoreAnimation.EnumerateValueAsync(minThresholdPercentage, 1f, DIALOGUE_FLASHING_ANIMATION_DURATION / 2f,
                     AnimationCurveType.Linear, value =>
@@ -457,7 +492,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                         _nativeDialogueBackground.alpha = value;
                     }, cancellationToken);
 
-                if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration) break;
+                if (GameTimeProvider.Instance.TimeSinceStartup - startTime >= duration)
+                    break;
             }
 
             _nativeDialogueBackground.alpha = 1;
@@ -541,13 +577,13 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             yield return CoroutineYieldInstruction.WaitUntil(() => !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused &&
                 (_isSkipDialogueRequested || (trackReactionTime &&
-                    _reactionElapsed >= LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS)));
+                    ReactionExpired(_reactionElapsed))));
             _isSkipDialogueRequested = false;
         }
 
         private void SkipDialoguePerformed(InputAction.CallbackContext context)
         {
-            if (_gameStateManager.IsDebugging)
+            if (_gameStateManager.IsDebugging || (_trackingReactionTime && GameTimeProvider.Instance.IsPaused))
                 return;
             if (_heads.Count > 0)
             {
@@ -566,7 +602,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 CloseHeadDialogue(_heads.Keys.Last());
                 return;
             }
-            if (_dialogueSelectionButtonsCanvas.enabled) return;
+            if (_dialogueSelectionButtonsCanvas.enabled)
+                return;
             _isSkipDialogueRequested = true;
         }
 
@@ -607,7 +644,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             GameState returnState = _gameStateManager.PreviousState;
             _selectionOwner = _scriptManager.ExecutingScript;
 
-            WaitUntilCanceled waiter = new ();
+            WaitUntilCanceled waiter = new();
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
 
             Transform canvasTransform = _dialogueSelectionButtonsCanvas.transform;

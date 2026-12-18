@@ -192,6 +192,11 @@ namespace Pal3.Game.Tests
             yield return Pal3MiniGameSoundsFrame(screen);
             AppraisalZoomAssertProjection(preview, camera, view);
             yield return AppraisalNativeUiReady();
+            // The projection checks above run for every pose. Only the overlay
+            // capture needs the visible Game view's end-of-frame callback.
+            if (Application.isBatchMode)
+                yield break;
+
             yield return new WaitForEndOfFrame();
             Texture2D image = ScreenCapture.CaptureScreenshotAsTexture();
             try

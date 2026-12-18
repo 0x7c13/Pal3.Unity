@@ -36,6 +36,7 @@ namespace Pal3.Game.Tests
 
             internal SceneStorageSlotScope(bool allowMazeSaving = false)
             {
+                Get<SaveManager>().FlushAutoSave();
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
 #if PAL3
                 const string variant = "PAL3";
@@ -58,6 +59,7 @@ namespace Pal3.Game.Tests
             {
                 _permission?.Dispose();
                 Get<MainMenu>().HideMenu();
+                Get<SaveManager>().FlushAutoSave();
                 foreach (string path in Directory.GetFiles(_directory).Where(path =>
                     Path.GetFileName(path).StartsWith("slot_99.save", StringComparison.Ordinal) ||
                     Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal)))
@@ -214,6 +216,31 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneStorageAutoSaveFreezesTheTriggerFrameAndDrainsBeforeAnImmediateRead()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            saves.IsAutoSaveEnabled = false;
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int before = inventory.GetTotalMoney();
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+            Assert.That(Field(saves, "_autoSave"), Is.Not.Null);
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.False, "Cannot enqueue a stale second writer");
+            Pal3.Instance.Execute(new InventoryAddMoneyCommand(3));
+            Assert.That(saves.GetSlotCardData(0).Money, Is.EqualTo(before));
+            Assert.That(Field(saves, "_autoSave"), Is.Null);
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+            Call(Pal3.Instance, "OnApplicationPause", true);
+            Call(Pal3.Instance, "OnApplicationPause", false);
+            Assert.That(Field(saves, "_autoSave"), Is.Null);
+            bool Validate(GameSaveSnapshot value) => (bool)Call(saves, "ValidateSnapshot", value);
+            Assert.That(slots.Read(0, Validate).Snapshot.Money, Is.EqualTo(before + 3));
+            Assert.That(slots.ReadBackup(0, Validate).Money, Is.EqualTo(before));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneStorageMazeAutomaticSaveStillWritesOnlyItsInternalSlot()
         {
             yield return BootAndEnter();
@@ -231,6 +258,7 @@ namespace Pal3.Game.Tests
             saves.IsAutoSaveEnabled = true;
             saves.Execute(new GameStateChangedNotification(GameState.Cutscene, GameState.Gameplay));
             var slots = (SaveSlotStore)Field(saves, "_slots");
+            yield return Wait(() => Field(saves, "_autoSave") == null, "automatic save publication");
             var snapshot = slots.Read(SaveManager.AutoSaveSlotIndex,
                 save => (bool)Call(saves, "ValidateSnapshot", save)).Snapshot;
             Assert.That(snapshot, Is.Not.Null);
@@ -306,6 +334,7 @@ namespace Pal3.Game.Tests
             saves.GetType().GetField("_lastAutoSaveTime", Members).SetValue(saves, -120d);
             saves.IsAutoSaveEnabled = true;
             menu.CloseServiceMenu();
+            saves.FlushAutoSave();
             Assert.That(slots.Read(0, save => (bool)Call(saves, "ValidateSnapshot", save)).Snapshot.Money,
                 Is.EqualTo(expectedMoney + 1), "Ordinary service-menu close still permits its normal autosave.");
         }

@@ -129,6 +129,8 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!CanContinueRide())
                 yield break;
 
+            motion.TrackPassenger(ctx.PlayerActorGameEntity);
+            using var orbit = BeginRideCameraOrbit(ctx);
             float duration = Vector3.Distance(positions[fromLayer], positions[toLayer]) / ELEVATOR_SPPED;
             yield return elevatorEntity.Transform.MoveAsync(platformFinalPosition,
                 duration, AnimationCurveType.Sine);
@@ -147,6 +149,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            CancelPendingMotion();
             if (_platformController != null)
             {
                 _platformController.OnPlayerActorEntered -= OnPlayerActorEntered;

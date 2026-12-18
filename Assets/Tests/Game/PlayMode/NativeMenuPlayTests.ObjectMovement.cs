@@ -529,6 +529,13 @@ namespace Pal3.Game.Tests
 #endif
             var scene = ObjectMovementLoad(city, room);
             var trigger = scene.GetSceneObject(id);
+#if PAL3A
+            // Ordinary arrival discards the legacy transient activation. Reopen
+            // the trigger with command 85 before spending its live use.
+            Assert.That(trigger.IsActivated, Is.False);
+            Assert.That(state.TryGetSceneObjectStateOverride(city, room, id, out _), Is.False);
+            scene.Execute(new SceneActivateObjectCommand(id, 1));
+#endif
             Assert.That(trigger.IsActivated, Is.True);
             Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.True);
             Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.False);
@@ -938,6 +945,66 @@ namespace Pal3.Game.Tests
             Assert.That(platform.ScriptMovementPosition.y, Is.EqualTo(lower).Within(.001f));
             Assert.That(platform.ObjectInfo.LayerIndex, Is.EqualTo(0));
             Assert.That(platform.RuntimeNonBlocking, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ObjectMovementHiddenTowerLiftRetiresItsStandingAreaImmediately()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "4");
+            var lift = scene.GetSceneObject(8);
+            var oldDeck = lift.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var bounds = oldDeck.GetCollider().bounds;
+            Assert.That(oldDeck.AllowsStandingAt(bounds.center, 0), Is.True);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 0));
+            // Destroy is deferred. LateUpdate may still query this contact at the padded edge.
+            Assert.That(oldDeck.AllowsStandingAt(bounds.max, 0), Is.False);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 1));
+            Assert.That(oldDeck.AllowsStandingAt(bounds.center, 0), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ObjectMovementResumedTowerLiftTransfersOnlyItsCurrentRider()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "4");
+            var lift = (LiftingPlatformObject)scene.GetSceneObject(8);
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<Actor.Controllers.ActorMovementController>();
+            var bank = player.Transform.Position;
+            foreach (int layer in new[] { 0, 1 })
+            {
+                var deck = lift.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+                var standing = scene.GetTilemap().GetWorldPosition(new Vector2Int(318, 265), layer);
+                standing.y = deck.GetPlatformHeight();
+                movement.SetNavLayer(layer);
+                player.Transform.Position = standing;
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                yield return null;
+                Assert.That(movement.IsRidingPlatform(deck), Is.True);
+
+                float start = lift.ScriptMovementPosition.y;
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(8));
+                yield return Wait(() => Mathf.Abs(lift.ScriptMovementPosition.y - start) > .2f, "tower lift departure");
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 0));
+                player.Transform.Position = bank;
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "interrupted lift releases input");
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 1));
+                if (layer == 1)
+                {
+                    // Reboard the replacement deck for the return trip.
+                    deck = lift.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+                    Physics.SyncTransforms();
+                    standing.y = deck.GetPlatformHeight();
+                    player.Transform.Position = standing;
+                    Physics.SyncTransforms();
+                }
+                yield return Wait(() => lift.ScriptMovementSpecialState == (layer == 0 ? 2 : 0) &&
+                    !lift.HasPendingScriptMovement, "resumed lift endpoint");
+                Assert.That(lift.ObjectInfo.LayerIndex, Is.EqualTo(1 - layer));
+                Assert.That(movement.GetCurrentLayerIndex(), Is.Zero, layer == 0 ? "left behind" : "reboarded");
+            }
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]

@@ -16,6 +16,8 @@ namespace Pal3.Game.GameSystems.Dialogue
     {
         private IEnumerator _starForestDialogue;
 
+        internal bool HasStarForestDialogue => _starForestDialogue != null;
+
         private void CancelStarForestDialogue(bool restoreGameplay = false)
         {
             if (_starForestDialogue == null)

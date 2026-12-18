@@ -10,8 +10,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using System;
     using System.Collections;
     using System.Linq;
-    using System.Threading;
-    using Camera;
     using Command.Extensions;
     using Common;
     using Core.Command.SceCommands;
@@ -20,7 +18,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.DataReader.Scn;
     using Core.Primitives;
     using Data;
-    using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Services;
@@ -59,6 +56,12 @@ namespace Pal3.Game.Scene.SceneObjects
             // Add collider to block player
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
+#if PAL3A
+            // The tower's broad Bagua panels are solid across the whole
+            // base. Fitting them to nearby NAV rows leaves only a thin post.
+            if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "5") || SceneInfo.Is("m11", "7"))
+                return sceneObjectGameEntity;
+#endif
             if (ModelType == SceneObjectModelType.CvdModel)
                 _meshCollider.FitSwitchBase(ObjectInfo.LayerIndex);
             return sceneObjectGameEntity;
@@ -119,9 +122,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 // Hidden CVD doors still accept native touch2. Their clock
                 // cannot advance until shown, so use the non-waiting link
                 // path below just like script 124 (M19/2 #30 -> #12).
-                if (door is { IsActivated: true, ModelType: SceneObjectModelType.CvdModel } || scriptOnly)
+                bool platformRoute = oneShotTarget is MovableCarrierObject or LiftingPlatformObject &&
+                    ElementMechanismRules.ShowsLinkedObject(this, oneShotTarget);
+                if (door is { IsActivated: true, ModelType: SceneObjectModelType.CvdModel } || scriptOnly || platformRoute)
                 {
-                    yield return OpenOneShotRouteAsync(ctx, door, reward.Value, interactionVersion, sceneGeneration);
+                    yield return OpenOneShotRouteAsync(ctx, oneShotTarget, reward.Value, interactionVersion, sceneGeneration);
                     yield break;
                 }
             }
@@ -133,6 +138,9 @@ namespace Pal3.Game.Scene.SceneObjects
             ElementMechanismRules.HideSpentEffect(ctx.CurrentScene, this);
             // Type 27 counts failures too, but flips only after a successful roll.
             FlipAndSaveSwitchState();
+            // 0x429254 copies Info.pos before LinkObject. Committing a one-shot
+            // trip below publishes its destination before it starts moving.
+            var originalTarget = oneShotTarget?.ObjectInfo.GameBoxPosition;
             using var trip = blocker?.CommitLinkedTrip();
             using var extension = bridge?.CommitLinkedExtension(ctx.CurrentScene);
             if (trip != null || extension != null)
@@ -166,91 +174,72 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield break;
             }
 
-            GameBoxVector3 linkedObjectGameBoxPosition = linkedObject.ObjectInfo.GameBoxPosition;
-            bool resetCamera = false;
-            try
+            using var focus = ElementMechanismRules.ShowsLinkedObject(this, linkedObject)
+                ? BeginObjectFocus(originalTarget ?? linkedObject.ObjectInfo.GameBoxPosition)
+                : null;
+            if (focus != null)
             {
-                if (!SceneInfo.Is("m06", "2") &&
-                    linkedObject.ObjectInfo.Type
-                        is not SceneObjectType.LiftingPlatform
-                        and not SceneObjectType.MovableCarrier
-                        and not SceneObjectType.WaterSurface)
-                {
-                    resetCamera = true;
-                    yield return MoveCameraToLinkedObjectIfCurrentAsync(
-                        ctx,
-                        linkedObjectGameBoxPosition.ToUnityPosition(),
-                        interactionVersion,
-                        sceneGeneration);
-                    if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                        yield break;
-                }
-
-                if (linkedObject is DoorObject linkedDoor)
-                {
-                    yield return InteractWithLinkedDoorSequenceAsync(
-                        ctx,
-                        linkedDoor,
-                        interactionVersion,
-                        sceneGeneration);
-                    if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                        yield break;
-                    ResetCamera();
-                    resetCamera = false;
-                    yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-                    yield break;
-                }
-
-                if (ObjectInfo.Parameters[1] == 1)
-                {
-                    yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
-                    if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                        yield break;
-                    yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
-                }
-                else
-                {
-                    ExecuteScriptIfAny();
-                    if (SceneInfo.Is("m06", "2"))
-                    {
-                        yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
-                        if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                            yield break;
-                    }
-
-                    if (trip != null)
-                        yield return blocker.ShowLinkedTripAsync(trip);
-                    else
-                        yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
-                }
-
+                yield return WaitForGameSecondsIfCurrentAsync(ctx, 2f, interactionVersion, sceneGeneration);
                 if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
                     yield break;
+            }
 
-                yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
-                resetCamera = true;
-            }
-            finally
+            if (linkedObject is DoorObject linkedDoor)
             {
-                // Disposing a nested pan must not leave a saved camera detached.
-                // Never reset the camera of a newer interaction or another room.
-                if (resetCamera && IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                    ResetCamera();
+                yield return InteractWithLinkedDoorSequenceAsync(
+                    ctx,
+                    linkedDoor,
+                    interactionVersion,
+                    sceneGeneration);
+                if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
+                    yield break;
+                focus?.Dispose();
+                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+                yield break;
             }
+
+            if (ObjectInfo.Parameters[1] == 1)
+            {
+                yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+                if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
+                    yield break;
+                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+            }
+            else
+            {
+                ExecuteScriptIfAny();
+                if (SceneInfo.Is("m06", "2"))
+                {
+                    yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
+                    if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
+                        yield break;
+                }
+
+                if (trip != null)
+                    yield return blocker.ShowLinkedTripAsync(trip);
+                else
+                    yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId);
+            }
+
+            if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
+                yield break;
+
+            yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
         }
 
-        private IEnumerator OpenOneShotRouteAsync(InteractionContext ctx, DoorObject door,
+        private IEnumerator OpenOneShotRouteAsync(InteractionContext ctx, SceneObject target,
             (int Actor, int Percent) reward, int interactionVersion, int sceneGeneration)
         {
             // M13/5 and M18/4 need the switch script to enable the exit even
             // after the door has opened. Reserve the handle locally during the
             // cutscene, but publish neither use nor XP until that script can run.
             var owner = GetGameEntity();
-            var doorOwner = door?.GetGameEntity();
+            var door = target as DoorObject;
+            var targetOwner = target?.GetGameEntity();
             bool Current() => IsInteractionCurrent(ctx, interactionVersion, sceneGeneration) &&
                 IsActivated && ReferenceEquals(owner, GetGameEntity()) &&
-                (door == null || (door.IsActivated && ReferenceEquals(doorOwner, door.GetGameEntity()) &&
-                    ReferenceEquals(ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId), door)));
+                (target == null || (target.IsActivated && ReferenceEquals(targetOwner, target.GetGameEntity()) &&
+                    ReferenceEquals(ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId), target)));
             if (!Current() || door?.HasNativeDoorAction == true || HasPendingMotion)
                 yield break;
 
@@ -260,7 +249,7 @@ namespace Pal3.Game.Scene.SceneObjects
             info.Times = 0;
             ObjectInfo = info;
             bool committed = false;
-            bool cameraMoved = false;
+            IDisposable focus = null;
             try
             {
                 PlaySfxIfAny();
@@ -272,7 +261,29 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (!Current())
                     yield break;
 
-                if (door == null)
+                // Never consume an M11/5 or M14/3 handle during the camera pan.
+                // Commit it in the same frame as the linked stop or lift state.
+                IEnumerator arrival = null;
+                if (target != null && ElementMechanismRules.ShowsLinkedObject(this, target))
+                {
+                    focus = BeginObjectFocus(target.ObjectInfo.GameBoxPosition);
+                    yield return WaitForGameSecondsIfCurrentAsync(ctx, 1.5f, interactionVersion, sceneGeneration);
+                    if (!Current())
+                        yield break;
+                }
+
+                if (target is MovableCarrierObject carrier)
+                {
+                    if (!carrier.TryEnableLinkedCarrier(ctx.CurrentScene))
+                        yield break;
+                }
+                else if (target is LiftingPlatformObject lift)
+                {
+                    arrival = lift.BeginNativeLift(ctx);
+                    if (arrival == null)
+                        yield break;
+                }
+                else if (door == null)
                 {
                     // M12/2 and M20/1 have no direct link. The script itself
                     // opens the route after one or more camera waits.
@@ -282,12 +293,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
                 else
                 {
-                    cameraMoved = true;
-                    yield return MoveCameraToLinkedObjectIfCurrentAsync(ctx, door.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                        interactionVersion, sceneGeneration);
-                    if (!Current())
-                        yield break;
-
                     // A previous attempt may have finished the door before the
                     // camera hold was canceled. Replaying it would toggle collision.
                     if (!door.NativeDoorCompleted)
@@ -299,7 +304,7 @@ namespace Pal3.Game.Scene.SceneObjects
                             yield break;
                     }
 
-                    yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
+                    yield return WaitForGameSecondsIfCurrentAsync(ctx, focus != null ? 1.5f : 1f, interactionVersion, sceneGeneration);
                     if (!Current())
                         yield break;
 
@@ -315,10 +320,13 @@ namespace Pal3.Game.Scene.SceneObjects
                 motion.Commit();
                 committed = true;
                 ElementMechanismRules.HideSpentEffect(ctx.CurrentScene, this);
-                if (door != null)
+                if (arrival != null)
+                    yield return arrival;
+                else if (target is MovableCarrierObject)
+                    yield return WaitForGameSecondsIfCurrentAsync(ctx, 1.5f, interactionVersion, sceneGeneration);
+                else if (door != null)
                 {
-                    ResetCamera();
-                    cameraMoved = false;
+                    focus?.Dispose();
                     yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
                 }
             }
@@ -332,8 +340,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     if (ModelType == SceneObjectModelType.CvdModel && motion.IsCurrent && IsCurrentRoom(ctx))
                         GetCvdModelRenderer().SetCurrentTime(0);
                 }
-                if (cameraMoved && IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                    ResetCamera();
+                focus?.Dispose();
             }
         }
 
@@ -391,52 +398,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 return false;
 
             return true;
-        }
-
-        private IEnumerator MoveCameraToLinkedObjectIfCurrentAsync(
-            InteractionContext ctx,
-            Vector3 linkedObjectPosition,
-            int interactionVersion,
-            int sceneGeneration)
-        {
-            if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration) ||
-                ctx.PlayerActorGameEntity.IsNullOrDisposed())
-            {
-                yield break;
-            }
-
-            CameraManager cameraManager = ServiceLocator.GetExisting<CameraManager>();
-            ITransform cameraTransform = cameraManager?.GetCameraTransform();
-            if (cameraTransform == null || cameraTransform.IsNativeObjectDisposed)
-                yield break;
-
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
-            Vector3 offset = linkedObjectPosition - ctx.PlayerActorGameEntity.Transform.Position;
-            Vector3 targetPosition = cameraTransform.Position + offset;
-
-            using CancellationTokenSource cts = new();
-            IEnumerator move = cameraTransform.MoveAsync(targetPosition, 2f, AnimationCurveType.Sine, cts.Token);
-            try
-            {
-                while (true)
-                {
-                    if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
-                    {
-                        cts.Cancel();
-                        yield break;
-                    }
-
-                    if (!move.MoveNext())
-                        break;
-
-                    yield return move.Current;
-                }
-            }
-            finally
-            {
-                cts.Cancel();
-                (move as IDisposable)?.Dispose();
-            }
         }
 
         private IEnumerator WaitForGameSecondsIfCurrentAsync(

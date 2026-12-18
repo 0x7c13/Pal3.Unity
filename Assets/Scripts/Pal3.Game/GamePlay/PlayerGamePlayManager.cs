@@ -167,6 +167,12 @@ namespace Pal3.Game.GamePlay
                 StandDownFieldMonsters(overworldHidden: state == GameState.Combat);
             }
 
+#if PAL3
+            if (_sceneHasLotus && isPlayerInControl && !IsTitleReplay && !_sceneManager.IsOverworldSuspendedForBattle &&
+                _gameStateManager.GetCurrentState() == GameState.Gameplay)
+                UpdateLotusContact(deltaTime);
+#endif
+
             bool shouldUpdatePlayerActorMovementSfx = false;
 
             Vector3 position = _playerActorGameEntity.Transform.Position;
@@ -513,6 +519,10 @@ namespace Pal3.Game.GamePlay
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+#if PAL3
+            LeaveLotus();
+            _sceneHasLotus = false;
+#endif
             _progress.ClearFieldPoisonPosition(_playerActorManager.GetPlayerActorId());
             AdvanceSpecialActionGeneration();
             CancelPointerApproach();
@@ -577,6 +587,7 @@ namespace Pal3.Game.GamePlay
             }
 
 #if PAL3
+            _sceneHasLotus = _sceneManager.GetCurrentScene().GetSceneObjects().Any(item => item is DivineTreePortalObject);
             Pal3.Instance.Execute(new LongKuiSwitchModeCommand(_longKuiLastKnownMode));
 #endif
 
@@ -590,6 +601,10 @@ namespace Pal3.Game.GamePlay
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _interactionGeneration++;
+#if PAL3
+            LeaveLotus();
+            _sceneHasLotus = false;
+#endif
             ResetAndDisposeJumpIndicators();
 
             _playerActorLastKnownSceneState.Clear();

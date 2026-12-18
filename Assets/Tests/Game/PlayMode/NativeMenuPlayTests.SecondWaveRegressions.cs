@@ -40,6 +40,49 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator RecipeSelectionKeepsThePressedRowInPlace()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+#if PAL3
+            var recipe = CraftingRules.ReadRecipes(Get<GameResourceProvider>().GetGameItemInfos()).OrderBy(r => r.Id).ToArray()[^5];
+            var inventory = Get<InventoryManager>();
+            inventory.RestoreInventory(0, recipe.Materials.ToDictionary(m => m.Key, m => m.Value * 2));
+            Pal3.Instance.Execute(new UIShowSmeltingMenuCommand(0));
+            yield return null;
+            ButtonFor("冶炼").onClick.Invoke();
+#elif PAL3A
+            var crafting = Get<CraftingManager>();
+            var recipe = crafting.GetRecipesForEntry(false)[^5];
+            Get<TeamManager>().AddActor((PlayerActorId)recipe.Actor);
+            Get<InventoryManager>().TryAdd(recipe.Blueprint, 1);
+            Assert.That(menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu()), false), Is.True);
+#endif
+            yield return null;
+            ScrollRect List() => View().Scrolls.Single(s => s.name == "Craft list");
+            Button Recipe() => List().content.GetComponentsInChildren<Button>()[^5];
+            List().verticalNormalizedPosition = 0f;
+            yield return null;
+            // Changing maker in PAL3A can resize the list to fit a different dialogue box.
+            yield return Activate(Recipe(), "touch");
+            Assert.That(List().verticalNormalizedPosition, Is.LessThan(.01f));
+            float y = Recipe().transform.position.y;
+            yield return Activate(Recipe(), "mouse");
+            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
+#if PAL3
+            yield return Activate(ButtonFor("开始冶炼"), "touch");
+            Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(1));
+            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
+#elif PAL3A
+            var blueprint = Get<GameResourceProvider>().GetGameItemInfos()[recipe.Blueprint];
+            yield return Activate(ButtonFor("赠予" + blueprint.Name), "touch");
+            yield return Activate(ButtonFor("不行"), "touch");
+            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
+#endif
+            menu.CloseServiceMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SecondWaveMinimapRestorePreservesUnvisitedMazeBitsetAndAvoidsActorInitOrEntryReveal()
         {
             yield return BootAndEnter();

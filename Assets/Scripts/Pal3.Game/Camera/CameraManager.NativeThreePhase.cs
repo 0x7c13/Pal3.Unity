@@ -34,6 +34,7 @@ namespace Pal3.Game.Camera
 
         private void BeginNativeThreePhaseSpring()
         {
+            _mechanismFocus = null;
             if (!_nativeThreePhaseSpring)
                 _nativeThreePhaseLookAt = _actualLookAtPoint;
             _nativeThreePhaseSpring = true;

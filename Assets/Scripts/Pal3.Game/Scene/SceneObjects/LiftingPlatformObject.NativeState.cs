@@ -28,6 +28,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private bool _nativePoseObserved;
         private SceneObject _nativeObservedCarried;
         private bool _nativeLiftPlayer;
+        private IDisposable _nativeLiftFocus;
         private InteractionContext? _nativeInteractionContext;
 
         private void SetNativePlatformState(byte state)
@@ -38,19 +39,29 @@ namespace Pal3.Game.Scene.SceneObjects
             states.SetLiftingPlatformNonBlocking(SceneInfo, ObjectInfo.Id, RuntimeNonBlocking);
         }
 
-        private IEnumerator InteractNativePlatformAsync(InteractionContext context)
+        internal IEnumerator BeginNativeLift(InteractionContext context)
         {
             var platform = _platformController;
             if (platform == null || ScriptMovementSpecialState is not (0 or 2) || !IsInteractableBasedOnTimesCount())
-                yield break;
+                return null;
             _nativeLiftPlayer = IsPlayerOnNativePlatform(context.CurrentScene, context.PlayerActorGameEntity);
             _nativeInteractionContext = context;
             SetNativePlatformState(ScriptMovementSpecialState == 0 ? (byte)1 : (byte)3);
             PlaySfxIfAny();
-            CameraFocusOnObject(ObjectInfo.Id);
-            // An unloaded room no longer ticks this platform.
-            while (ReferenceEquals(platform, _platformController) && (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement))
-                yield return null;
+            _nativeLiftFocus = FocusOnLift(ScriptMovementSpecialState == 1);
+            return WaitForArrival();
+
+            IEnumerator WaitForArrival()
+            {
+                // An unloaded room no longer ticks this platform.
+                using (_nativeLiftPlayer ? BeginRideCameraOrbit(context, _nativeLiftFocus) : null)
+                {
+                    while (ReferenceEquals(platform, _platformController) && ScriptMovementSpecialState is 1 or 3)
+                        yield return null;
+                }
+                while (ReferenceEquals(platform, _platformController) && HasPendingScriptMovement)
+                    yield return null;
+            }
         }
 
         private bool IsPlayerOnNativePlatform(GameScene scene, Engine.Core.Abstraction.IGameEntity player)
@@ -85,16 +96,37 @@ namespace Pal3.Game.Scene.SceneObjects
 
             var player = scene.GetActorGameEntity(playerId);
             var movement = player.GetComponent<ActorMovementController>();
-            if (movement.GetCurrentLayerIndex() == ObjectInfo.LayerIndex)
+            bool wrongLayer = movement.GetCurrentLayerIndex() != ObjectInfo.LayerIndex;
+            bool towerLift = SceneInfo.Is("m11", "4");
+            if (!wrongLayer && !towerLift)
                 return;
 
             // Native replay may have just moved the collider to the upper stop.
             // Its bounds can still describe the lower stop until the next physics tick.
             Physics.SyncTransforms();
             var position = player.Transform.Position;
-            if (_platformController.IsPlayerOnDeck(playerId, position) &&
-                _platformController.ContainsStandingPoint(position))
+            if (!_platformController.IsPlayerOnDeck(playerId, position) ||
+                !_platformController.ContainsStandingPoint(position))
+                return;
+
+            if (wrongLayer)
                 movement.SetNavLayer(ObjectInfo.LayerIndex);
+
+            // Older saves could leave the rider on the padded trigger over the
+            // shaft. From there the switch still works but the lift leaves alone.
+            if (!towerLift || _platformController.AllowsStandingAt(position, ObjectInfo.LayerIndex) ||
+                (scene.GetTilemap().TryGetTile(position, ObjectInfo.LayerIndex, out var floor) && floor.IsWalkable() &&
+                 MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - position.y) <= scene.MaxWalkingStep))
+                return;
+
+            var pose = _platformController.GetCollider().transform;
+            Bounds deck = GetMeshBounds();
+            // Stay just inside the edge after converting back to world space.
+            deck.Expand(new Vector3(-.02f, 0f, -.02f));
+            Vector3 restored = pose.TransformPoint(deck.ClosestPoint(pose.InverseTransformPoint(position)));
+            restored.y = _platformController.GetPlatformHeight();
+            if (_platformController.AllowsStandingAt(restored, ObjectInfo.LayerIndex))
+                player.Transform.Position = restored;
         }
 
         internal void TickNativePlatform(GameScene scene, float deltaTime)
@@ -116,7 +148,19 @@ namespace Pal3.Game.Scene.SceneObjects
             position.y += (up ? 1f : -1f) * (30f / 20f) * deltaTime;
             bool complete = up ? position.y >= target : position.y <= target;
             if (complete)
+            {
                 position.y = target;
+                // Hiding a moving lift ends the original interaction. A resumed
+                // lift transfers only a rider on the replacement deck, checked
+                // before the final step changes the deck height and layer.
+                if (!_nativeInteractionContext.HasValue && ObjectInfo.Parameters[1] != 0)
+                {
+                    int playerId = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
+                    var player = scene.GetActorGameEntity(playerId);
+                    _nativeLiftPlayer = !player.IsNullOrDisposed() &&
+                        player.GetComponent<ActorMovementController>().IsRidingPlatform(_platformController);
+                }
+            }
             GetGameEntity().Transform.Position = position;
             if (complete)
             {
@@ -133,7 +177,12 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 _nativeLiftPlayer = false;
                 if (complete)
-                    EnqueueScriptMovementDelay(2f, ResetCamera);
+                {
+                    var focus = _nativeLiftFocus;
+                    EnqueueScriptMovementDelay(2f, () => focus?.Dispose());
+                }
+                else
+                    _nativeLiftFocus?.Dispose();
                 EndNativePoseObservation(scene, ownership);
                 InteractionContext context = _nativeInteractionContext ?? new InteractionContext
                 {

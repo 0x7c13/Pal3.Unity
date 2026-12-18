@@ -197,8 +197,20 @@ namespace Pal3.Game.Script
             if (command is InventoryRemoveItemCommand removal &&
                 ServiceLocator.Instance.Get<InventoryManager>().TryHandleScriptRemoval(removal.ItemId))
                 return;
+#elif PAL3A
+            // PAL3A SetCtrl (0x40d3cf) reads the raw operand of opcode 204.
+            // Here -1 selects role 0 in wolf form, even if another role leads.
+            // Resolve it before the general virtual actor substitution. Apply
+            // the model after binding, since activation resets it to human.
+            if (command is ActorEnablePlayerControlCommand { ActorId: -1 or 0 } role && role.CopiesNativePose())
+            {
+                bool wolf = role.ActorId == -1;
+                role.ActorId = (int)Core.Contract.Enums.PlayerActorId.NanGongHuang;
+                Pal3.Instance.Execute(role);
+                ServiceLocator.GetExisting<Effect.EffectManager>()?.SelectNanGongHuangForm(wolf);
+                return;
+            }
 #endif
-
             Pal3.Instance.Execute(command);
         }
 

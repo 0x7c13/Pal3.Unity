@@ -11,6 +11,7 @@ namespace Pal3.Game.State
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
+    using System.Threading.Tasks;
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;
 
@@ -281,6 +282,131 @@ namespace Pal3.Game.State
                 return ReadValidated(GetSlotPath(slot) + ".bak", validate, out _, out _);
         }
 
+        // Only immutable snapshot data and file operations cross the thread
+        // boundary. The game validates the previous world between these jobs.
+        internal sealed class AutoSaveWrite
+        {
+            private const int Slot = SaveManager.AutoSaveSlotIndex;
+            private readonly SaveSlotStore _store;
+            private readonly GameSaveSnapshot _snapshot;
+            private SlotRevision _revision;
+            private (byte[] Header, byte[] Payload, string Checksum) _encoded;
+            private readonly Task<GameSaveSnapshot> _prepare;
+            private Task _publish;
+            private IEnumerator<bool> _validation;
+            private bool _snapshotValidated;
+
+            internal bool PrimaryOpened
+            {
+                get; private set;
+            }
+
+            internal AutoSaveWrite(SaveSlotStore store, GameSaveSnapshot snapshot)
+            {
+                _store = store;
+                _snapshot = snapshot;
+                _prepare = Task.Run(Prepare);
+            }
+
+            private GameSaveSnapshot Prepare()
+            {
+                string path = _store.GetSlotPath(Slot);
+                SlotBytes primary;
+                SlotBytes backup;
+                lock (SlotLock)
+                {
+                    primary = ReadSlotBytes(path);
+                    backup = ReadSlotBytes(path + ".bak");
+                }
+                _revision = new SlotRevision(primary.Revision, backup.Revision);
+                if (!_revision.CanVerify)
+                    throw new IOException("Cannot verify the automatic save slot.");
+
+                var previous = ReadValidated(DecodePayload(primary.Bytes), _ => true, out bool newer);
+                if (newer || HasNewerVersion(DecodePayload(backup.Bytes)))
+                    throw new InvalidDataException("Cannot replace a save written by a newer version.");
+
+                _encoded = EncodeRecord(_snapshot);
+                return previous;
+            }
+
+            // Poll from Update. A reader or shutdown can instead finish both
+            // stages immediately. Neither worker waits for the Unity thread.
+            internal bool Finish(Func<GameSaveSnapshot, IEnumerable<bool>> validate, bool wait)
+            {
+                if (_publish == null)
+                {
+                    if (!wait && !_prepare.IsCompleted)
+                        return false;
+
+                    var previous = _prepare.GetAwaiter().GetResult();
+                    if (!_snapshotValidated)
+                    {
+                        bool? valid = AdvanceValidation(_snapshot, validate, wait);
+                        if (!valid.HasValue)
+                            return false;
+                        if (!valid.Value)
+                            throw new InvalidDataException("Cannot write an invalid save snapshot.");
+                        _snapshotValidated = true;
+                        // Each validation starts its own frame budget. Do not spend both
+                        // in one Update. A synchronous flush still drains both stages.
+                        if (!wait && previous != null)
+                            return false;
+                    }
+
+                    bool? rotateBackup = previous == null ? false : AdvanceValidation(previous, validate, wait);
+                    if (!rotateBackup.HasValue)
+                        return false;
+                    _publish = Task.Run(() => PublishPrepared(rotateBackup.Value));
+                }
+
+                if (!wait && !_publish.IsCompleted)
+                    return false;
+                _publish.GetAwaiter().GetResult();
+                return true;
+            }
+
+            // Null means the current batch exhausted its frame budget.
+            private bool? AdvanceValidation(GameSaveSnapshot snapshot, Func<GameSaveSnapshot, IEnumerable<bool>> validate, bool wait)
+            {
+                _validation ??= validate(snapshot).GetEnumerator();
+                bool valid = true;
+                while (_validation.MoveNext())
+                {
+                    valid = _validation.Current;
+                    if (!valid)
+                        break;
+                    if (!wait)
+                        return null;
+                }
+
+                _validation.Dispose();
+                _validation = null;
+                return valid;
+            }
+
+            private void PublishPrepared(bool primaryValid)
+            {
+                lock (SlotLock)
+                {
+                    string path = _store.GetSlotPath(Slot);
+                    Directory.CreateDirectory(_store._variantRoot);
+                    using var writer = OpenWriterLock(path);
+                    var primary = ReadSlotBytes(path);
+                    var backup = ReadSlotBytes(path + ".bak");
+                    if (!_revision.Matches(primary.Revision, backup.Revision))
+                        throw new IOException("Automatic save slot changed during preparation.");
+
+                    if (primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes))
+                        Publish(path + ".bak", primary.Bytes, Array.Empty<byte>());
+
+                    Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true);
+                    _store.RememberIdentity(_encoded.Checksum, _snapshot);
+                    _store._unsavedRestoreFailures.Remove(Slot);
+                }
+            }
+        }
+
         internal bool Write(int slot, GameSaveSnapshot snapshot, Func<GameSaveSnapshot, bool> validate,
             bool replaceExisting = true, SlotRevision expectedRevision = null, bool allowOverwriteCorrupt = true,
             Action onPrimaryOpened = null)
@@ -326,7 +452,18 @@ namespace Pal3.Game.State
                 string backupPayload = DecodePayload(secondary.Bytes);
                 GameSaveSnapshot primarySnapshot = ReadValidated(primaryPayload, validate, out bool newerPrimary);
                 bool primaryValid = primarySnapshot != null;
-                bool backupValid = ReadValidated(backupPayload, validate, out bool newerBackup) != null;
+                // A valid primary already determines the selected source and
+                // backup rotation. Still protect future versions in either file.
+                bool needBackup = !primaryValid;
+#if PAL3A
+                needBackup |= slot == SaveManager.CompletionSaveSlotIndex;
+#endif
+                bool backupValid = false;
+                bool newerBackup;
+                if (needBackup)
+                    backupValid = ReadValidated(backupPayload, validate, out newerBackup) != null;
+                else
+                    newerBackup = HasNewerVersion(backupPayload);
 #if PAL3A
                 if (slot == SaveManager.CompletionSaveSlotIndex)
                 {

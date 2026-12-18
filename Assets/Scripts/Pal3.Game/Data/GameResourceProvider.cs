@@ -475,58 +475,127 @@ namespace Pal3.Game.Data
 
         public bool TryGetVideoFilePath(string videoName, out string videoFilePath)
         {
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-            if (!Directory.Exists(videoFolder))
-            {
-                videoFilePath = null;
-                return false;
-            }
+            videoFilePath = GetVideoFilePaths(videoName).FirstOrDefault();
+            return videoFilePath != null;
+        }
 
-            HashSet<string> supportedVideoFormats = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
-            return TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out videoFilePath);
+        internal static string[] GetMovieFolders(string dataRoot)
+        {
+            if (!Directory.Exists(dataRoot))
+                return Array.Empty<string>();
+
+            // A mod installer may create movie/ alongside the original MOVIE/ on Linux.
+            try
+            {
+                return Directory.EnumerateDirectories(dataRoot)
+                    .Where(path => Path.GetFileName(path).Equals(FileConstants.MovieFolderName, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(path => Path.GetFileName(path) == FileConstants.MovieFolderName)
+                    .ThenBy(path => path, StringComparer.Ordinal)
+                    .ToArray();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                EngineLogger.LogWarning($"Cannot list {dataRoot}: {exception.Message}");
+                return Array.Empty<string>();
+            }
+        }
+
+        // Optional movie packs may be moved or unmounted between resolving
+        // their folder and iterating it. Isolate failures to that folder.
+        internal static IEnumerable<FileInfo> ReadMovieFolder(string folder, EnumerationOptions options)
+        {
+            IEnumerator<FileInfo> files = null;
+            try
+            {
+                while (true)
+                {
+                    try
+                    {
+                        files ??= new DirectoryInfo(folder).EnumerateFiles("*", options).GetEnumerator();
+                        if (!files.MoveNext())
+                            yield break;
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        EngineLogger.LogWarning($"Cannot list {folder}: {exception.Message}");
+                        yield break;
+                    }
+                    yield return files.Current;
+                }
+            }
+            finally
+            {
+                files?.Dispose();
+            }
+        }
+
+        private static IEnumerable<FileInfo> EnumerateMovieFiles(string[] folders, string videoName = null)
+        {
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = 0,
+                IgnoreInaccessible = true,
+            };
+            foreach (string folder in folders)
+            {
+                IEnumerable<FileInfo> files = ReadMovieFolder(folder, options);
+                if (videoName != null)
+                {
+                    // Preserve folder precedence. Only ties within the same root use path order.
+                    files = files.Where(file => Path.GetFileNameWithoutExtension(file.Name)
+                            .Equals(videoName, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(file => file.FullName, StringComparer.Ordinal);
+                }
+                foreach (FileInfo file in files)
+                    yield return file;
+            }
+        }
+
+        internal string[] GetVideoFilePaths(string videoName) =>
+            FindVideoFiles(GetMovieFolders(DataRoot), videoName, Application.platform);
+
+        internal static string[] FindVideoFiles(string[] folders, string videoName, RuntimePlatform platform)
+        {
+            if (string.IsNullOrWhiteSpace(videoName))
+                return Array.Empty<string>();
+
+            var supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(platform);
+            // A directory can contain multiple encodings for different players.
+            // File-system enumeration order varies across platforms.
+            return EnumerateMovieFiles(folders, videoName)
+                .Where(file => supported.Contains(file.Extension))
+                .OrderBy(file => file.Extension.ToLowerInvariant() switch { ".webm" => 0, ".mp4" => 1, _ => 2 })
+                .Select(file => file.FullName)
+                .ToArray();
         }
 
         public bool HasVideo(string videoName)
         {
-            if (string.IsNullOrEmpty(videoName))
-            {
+            if (string.IsNullOrWhiteSpace(videoName))
                 return false;
-            }
-
-            if (TryGetVideoFilePath(videoName, out string videoFilePath) &&
-                !string.IsNullOrEmpty(videoFilePath) &&
-                File.Exists(videoFilePath))
-            {
+            if (FindArchivedBinkMovies(_fileSystem, videoName).Any())
                 return true;
-            }
 
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-            return TryFindLooseBinkVideo(videoFolder, videoName, out _) ||
-                TryFindBinkVideoInArchives(videoName, out _);
+            var supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
+            return EnumerateMovieFiles(GetMovieFolders(DataRoot)).Any(file =>
+                (supported.Contains(file.Extension) || file.Extension.Equals(".bik", StringComparison.OrdinalIgnoreCase)) &&
+                Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase));
         }
 
         public HashSet<string> GetAvailableVideoNames(IEnumerable<string> archiveCandidates = null)
         {
             HashSet<string> videos = new(StringComparer.OrdinalIgnoreCase);
 
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-            if (Directory.Exists(videoFolder))
+            var supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
+            foreach (FileInfo file in EnumerateMovieFiles(GetMovieFolders(DataRoot)))
             {
-                HashSet<string> supported = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
-                foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
-                {
-                    string ext = Path.GetExtension(file.Name).ToLowerInvariant();
-                    if (!supported.Contains(ext) && !ext.Equals(".bik", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
+                if (!supported.Contains(file.Extension) && !file.Extension.Equals(".bik", StringComparison.OrdinalIgnoreCase))
+                    continue;
 
-                    string stem = Path.GetFileNameWithoutExtension(file.Name);
-                    if (!string.IsNullOrEmpty(stem))
-                    {
-                        videos.Add(stem);
-                    }
-                }
+                string stem = Path.GetFileNameWithoutExtension(file.Name);
+                if (!string.IsNullOrEmpty(stem))
+                    videos.Add(stem);
             }
 
             // The gallery knows its complete movie list. Resolve those paths via the CPK
@@ -535,7 +604,7 @@ namespace Pal3.Game.Data
             {
                 foreach (string stem in archiveCandidates)
                 {
-                    if (!string.IsNullOrEmpty(stem) && !videos.Contains(stem) && TryFindBinkVideoInArchives(stem, out _))
+                    if (!string.IsNullOrEmpty(stem) && !videos.Contains(stem) && FindArchivedBinkMovies(_fileSystem, stem).Any())
                         videos.Add(stem);
                 }
 
@@ -574,7 +643,7 @@ namespace Pal3.Game.Data
 
                 string fileName = CoreUtility.GetFileName(virtualPath, DIR_SEPARATOR);
                 string stem = Path.GetFileNameWithoutExtension(fileName);
-                if (!string.IsNullOrEmpty(stem) && TryFindBinkVideoInArchives(stem, out _))
+                if (!string.IsNullOrEmpty(stem) && FindArchivedBinkMovies(_fileSystem, stem).Any())
                 {
                     videos.Add(stem);
                 }
@@ -585,51 +654,63 @@ namespace Pal3.Game.Data
 
         public bool TryOpenBinkVideoStream(string videoName, out Stream binkStream)
         {
-            if (string.IsNullOrEmpty(videoName))
-            {
-                binkStream = null;
-                return false;
-            }
-
-            // 1. Check loose .bik files under the movie directory first
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-            if (TryFindLooseBinkVideo(videoFolder, videoName, out string looseFilePath))
-            {
-                binkStream = File.OpenRead(looseFilePath);
-                return true;
-            }
-
-            // 2. Fall back to mounted movie.cpk / movie_end.cpk archives
-            if (TryFindBinkVideoInArchives(videoName, out string virtualPath))
-            {
-                binkStream = _fileSystem.OpenRead(virtualPath);
-                return true;
-            }
-
-            binkStream = null;
-            return false;
+            binkStream = OpenBinkVideoStreams(videoName).FirstOrDefault().Stream;
+            return binkStream != null;
         }
 
-        private static bool TryFindLooseBinkVideo(string videoFolder, string videoName, out string filePath)
+        // Open only the next candidate. The caller owns each stream it receives,
+        // including a candidate whose decoder rejects the header or first frame.
+        internal IEnumerable<(string Path, Stream Stream)> OpenBinkVideoStreams(string videoName)
         {
-            if (Directory.Exists(videoFolder))
-            {
-                foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles("*.*", SearchOption.AllDirectories))
-                {
-                    if (Path.GetExtension(file.Name).Equals(".bik", StringComparison.OrdinalIgnoreCase) &&
-                        Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        filePath = file.FullName;
-                        return true;
-                    }
-                }
-            }
+            if (string.IsNullOrEmpty(videoName))
+                yield break;
 
-            filePath = null;
-            return false;
+            foreach (var movie in OpenLooseBinkVideos(GetMovieFolders(DataRoot), videoName))
+                yield return movie;
+            foreach (var movie in OpenArchivedBinkVideos(_fileSystem, videoName))
+                yield return movie;
         }
 
-        private bool TryFindBinkVideoInArchives(string videoName, out string matchedVirtualPath)
+        internal static IEnumerable<(string Path, Stream Stream)> OpenArchivedBinkVideos(ICpkFileSystem files, string videoName)
+        {
+            foreach (string path in FindArchivedBinkMovies(files, videoName))
+            {
+                Stream stream;
+                try
+                {
+                    stream = files.OpenRead(path);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException)
+                {
+                    // MiniLzo reports invalid compressed data as OverflowException.
+                    EngineLogger.LogWarning($"Cannot open {path}: {exception.Message}");
+                    continue;
+                }
+                yield return (path, stream);
+            }
+        }
+
+        internal static IEnumerable<(string Path, Stream Stream)> OpenLooseBinkVideos(string[] folders, string videoName)
+        {
+            var candidates = EnumerateMovieFiles(folders, videoName)
+                .Where(file => file.Extension.Equals(".bik", StringComparison.OrdinalIgnoreCase));
+            foreach (FileInfo file in candidates)
+            {
+                Stream stream;
+                try
+                {
+                    stream = file.OpenRead();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    EngineLogger.LogWarning($"Cannot open {file.FullName}: {exception.Message}");
+                    continue;
+                }
+                yield return (file.FullName, stream);
+            }
+        }
+
+        private static IEnumerable<string> FindArchivedBinkMovies(ICpkFileSystem files, string videoName)
         {
             foreach (string movieCpkName in FileConstants.MovieCpkFileNames)
             {
@@ -642,37 +723,10 @@ namespace Pal3.Game.Data
 
                 foreach (string virtualPath in candidatePaths)
                 {
-                    if (_fileSystem.FileExists(virtualPath))
-                    {
-                        matchedVirtualPath = virtualPath;
-                        return true;
-                    }
+                    if (files.FileExists(virtualPath))
+                        yield return virtualPath;
                 }
             }
-
-            matchedVirtualPath = null;
-            return false;
-        }
-
-        private static bool TryGetVideoFilePathInternal(
-            string videoFolder,
-            string videoName,
-            HashSet<string> supportedVideoFormats,
-            out string videoFilePath)
-        {
-            foreach (FileInfo file in new DirectoryInfo(videoFolder).GetFiles($"*.*", SearchOption.AllDirectories))
-            {
-                string fileExtension = Path.GetExtension(file.Name).ToLower();
-                if (supportedVideoFormats.Contains(fileExtension) &&
-                    Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase))
-                {
-                    videoFilePath = file.FullName;
-                    return true;
-                }
-            }
-
-            videoFilePath = null;
-            return false;
         }
 
         public (ITexture2D texture, bool hasAlphaChannel)[] GetEffectTextures(GraphicsEffectType effect, string texturePathFormat)
@@ -724,6 +778,13 @@ namespace Pal3.Game.Data
         }
 
         internal void CancelUploadObservation() => _uploadPolicy?.Cancel();
+
+        internal void CollectManagedMemory()
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
+            GC.Collect();
+            _uploadPolicy?.ExcludeCollectionTime(Time.realtimeSinceStartupAsDouble - start);
+        }
 
         internal void UpdateSceneUploads()
         {

@@ -239,8 +239,7 @@ namespace Pal3.Game.Tests
                     }
                     foreach (var range in new[] { TargetRangeType.FirstPartySingle, TargetRangeType.FirstPartyAll })
                     {
-                        Call(menu, "ShowRecoveryTargets", "紫菁玉蓉膏", range, noop,
-                            (Func<PlayerActorId?, bool>)(_ => true), (Func<PlayerActorId?, bool>)(_ => true), (PlayerActorId?)null);
+                        menu.DrawRecoveryTargets("紫菁玉蓉膏", range, noop, _ => true, _ => (true, null, null));
                         yield return Shot("Recovery-targets-" + range);
                     }
                     Call(menu, "ShowNativeSystem");

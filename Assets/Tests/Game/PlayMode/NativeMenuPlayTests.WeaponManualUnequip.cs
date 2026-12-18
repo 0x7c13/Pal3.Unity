@@ -3,7 +3,6 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-#if PAL3
 namespace Pal3.Game.Tests
 {
     using System.Collections;
@@ -40,7 +39,11 @@ namespace Pal3.Game.Tests
             var savedProgress = progress.CaptureProgress();
             var savedItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
             int savedMoney = inventory.GetTotalMoney();
+#if PAL3
             const PlayerActorId actor = PlayerActorId.XueJian;
+#elif PAL3A
+            const PlayerActorId actor = PlayerActorId.WenHui;
+#endif
             const int actorId = (int)actor;
             bool addedActor = !team.IsActorInTeam(actor);
             Keyboard keyboard = null;
@@ -51,7 +54,7 @@ namespace Pal3.Game.Tests
                     team.AddActor(actor);
                 Assert.That(team.IsActorInTeam(actor), Is.True);
                 int[] weapons = infos.Keys.Where(id => progress.CanEquip(actorId, EquipmentSlot.Weapon, id)).OrderBy(id => id).Take(2).ToArray();
-                Assert.That(weapons.Length, Is.EqualTo(2), "Use two real weapons applicable to XueJian, not a magic-sword substitute.");
+                Assert.That(weapons.Length, Is.EqualTo(2), "The fixture needs two compatible weapons from the current game.");
                 foreach (int id in weapons)
                     Assert.That(inventory.TryAdd(id, 2), Is.True);
                 Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, weapons[0]), Is.True);
@@ -63,6 +66,11 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(weapons[0]));
                 if (shortcuts)
                 {
+                    // Return from a removable slot via the real tab before using the shortcuts.
+                    menu.ShowNativeEquipment(actor, EquipmentSlot.Clothing);
+                    yield return null;
+                    yield return Activate(View().Selectables.OfType<UnityEngine.UI.Button>().Single(b => b.name == "EquipTab 武器"), "mouse");
+                    Assert.That(EquipmentActionButton("卸下").interactable, Is.False);
                     keyboard = CreateTestDevice<Keyboard>();
                     pad = CreateTestDevice<Gamepad>();
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -83,7 +91,7 @@ namespace Pal3.Game.Tests
                 else
                 {
                     var unequip = EquipmentActionButton("卸下");
-                    Assert.That(unequip.interactable, Is.False, "The actual XueJian weapon menu must disable manual removal.");
+                    Assert.That(unequip.interactable, Is.False, "The weapon menu must disable manual removal.");
                     string badge = NativeLabel("EquipDetailBadge");
                     foreach (bool pointer in new[] { true, false })
                     {
@@ -156,4 +164,3 @@ namespace Pal3.Game.Tests
         }
     }
 }
-#endif

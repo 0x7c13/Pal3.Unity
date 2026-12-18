@@ -72,12 +72,14 @@ namespace Pal3.Game.GameSystems.Special
             }
 
             int total = offerings.Sum(pair => _items[pair.Key].AncientValue * pair.Value);
-            var candidates = _inventory.GetAllItems()
+            var candidates = _inventory.GetItemsInBagOrder()
                 .Where(pair => IsSwordOffering(_items[pair.Key]))
                 .Select(pair => new MainMenu.NativeSwordOfferingItem
                 {
                     ItemId = pair.Key,
                     Name = _items[pair.Key].Name,
+                    Type = _items[pair.Key].Type,
+                    Price = _items[pair.Key].Price,
                     AncientValue = _items[pair.Key].AncientValue,
                     Owned = pair.Value,
                     Selected = offerings.GetValueOrDefault(pair.Key),

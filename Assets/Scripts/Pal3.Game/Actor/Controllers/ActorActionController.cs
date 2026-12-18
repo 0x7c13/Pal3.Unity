@@ -76,7 +76,15 @@ namespace Pal3.Game.Actor.Controllers
 
         public float CurrentActionTimeScale => _actionTimeScale;
 
-#if PAL3A
+#if PAL3
+        internal void SetOwnedActionTimeScale(WaitUntilCanceled owner, float scale)
+        {
+            if (owner == null || !ReferenceEquals(_currentActionWaiter, owner))
+                return;
+            _actionTimeScale = scale;
+            ApplyAnimationTimeScale(scale);
+        }
+#elif PAL3A
         internal bool NativeActionIsWaiting => _currentActionWaiter?.ShouldWait() == true;
 #endif
 
@@ -319,7 +327,18 @@ namespace Pal3.Game.Actor.Controllers
             int loopCount = -1,
             WaitUntilCanceled waiter = null)
         {
-            PerformAction(ActorConstants.ActionToNameMap[actorActionType], overwrite, loopCount, waiter);
+            string actionName = ActorConstants.ActionToNameMap[actorActionType];
+#if PAL3
+            // A save can restore red Long Kui after leader binding. Model 106 lacks
+            // c04 and c07. Use the normal player form only when that action is needed.
+            if (actorActionType is ActorActionType.Jump or ActorActionType.Skill &&
+                _actor.Id == (int)PlayerActorId.LongKui && _actor.Name == ActorConstants.LongKuiRedModeActorName &&
+                !_actor.HasAction(actionName) && ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == _actor.Id)
+            {
+                Pal3.Instance.Execute(new LongKuiSwitchModeCommand(0));
+            }
+#endif
+            PerformAction(actionName, overwrite, loopCount, waiter);
         }
 
         /// <summary>
@@ -760,7 +779,15 @@ namespace Pal3.Game.Actor.Controllers
             }
 
             if (GetRigidBody() is { } rigidbody)
+            {
                 rigidbody.isKinematic = _isKinematic;
+#if PAL3
+                // A contact deferred during a long cutscene needs a fresh physics
+                // update. Sleeping bodies do not receive OnCollisionStay.
+                if (!_isKinematic && rigidbody.IsSleeping())
+                    rigidbody.WakeUp();
+#endif
+            }
         }
 
         public void Execute(ActorShowEmojiCommand command)

@@ -6,6 +6,7 @@
 #if PAL3
 namespace Pal3.Game.Actor.Controllers
 {
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using System.Collections.Generic;
     using Core.Command.SceCommands;
@@ -29,15 +30,18 @@ namespace Pal3.Game.Actor.Controllers
         private ActorMovementController _movement;
         private Vector3 _origin;
         private Vector3 _target;
+        private Vector3 _escapeVelocity;
         private int _phase;
         private float _elapsed;
         private float _delay;
         private WaitUntilCanceled _falling;
+        private int? _pendingCatchPlayer;
         private readonly HashSet<int> _contactActors = new();
 
         protected override void OnDisableGameEntity()
         {
             _contactActors.Clear();
+            _pendingCatchPlayer = null;
         }
 
         protected override void OnCollisionEnterGameEntity(IGameEntity other)
@@ -67,20 +71,26 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnUpdateGameEntity(float deltaTime)
         {
-            if (_actor == null || !_actor.IsActive ||
-                ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState() != GameState.Gameplay)
+            if (_actor == null || !_actor.IsActive)
+            {
+                _pendingCatchPlayer = null;
+                return;
+            }
+            var dialogue = ServiceLocator.Instance.Get<DialogueManager>();
+            GameState state = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
+            bool reading = state == GameState.Cutscene && dialogue.HasStarForestDialogue;
+            if (state != GameState.Gameplay && !reading)
                 return;
             var players = ServiceLocator.Instance.Get<PlayerActorManager>();
             int playerId = players.GetPlayerActorId();
             var player = _scene.GetActorGameEntity(playerId);
-            if (player == null || !players.IsPlayerActorControlEnabled())
+            if (player == null || (!reading && !players.IsPlayerActorControlEnabled()))
                 return;
             Vector3 position = Transform.Position;
             Vector3 separation = position - player.Transform.Position;
             separation.y = 0;
             float distance = separation.magnitude;
             var crafting = ServiceLocator.Instance.Get<CraftingManager>();
-            var dialogue = ServiceLocator.Instance.Get<DialogueManager>();
             switch (_phase)
             {
                 case 0:
@@ -125,9 +135,17 @@ namespace Pal3.Game.Actor.Controllers
                     _elapsed = 0;
                     _action.PerformActionWithTimeScale(_actor.GetMovementAction(MovementMode.Run),
                         _actor.GetMovementAnimationTimeScale(MovementMode.Run), overwrite: true);
+                    float heading = Random.Range(0, 360) * Mathf.Deg2Rad;
+                    _escapeVelocity = new Vector3(-Mathf.Sin(heading), 0, Mathf.Cos(heading)) *
+                        (ActorConstants.PlayerActorRunSpeed * .4f);
+                    SceneChallengeManager.MoveEscape(_movement, _escapeVelocity, deltaTime);
                     break;
                 case 3:
-                    _elapsed += deltaTime;
+                    // Another star can own the dialogue when contact occurs. Keep
+                    // that catch even if the cutscene releases the physics contact.
+                    bool pending = _pendingCatchPlayer == playerId;
+                    if (!pending)
+                        _elapsed += deltaTime;
                     if (_elapsed > 30f)
                     {
                         GetComponent<ActorController>().IsActive = false;
@@ -135,22 +153,23 @@ namespace Pal3.Game.Actor.Controllers
                     }
                     float radius = GetComponent<CapsuleCollider>()?.radius ?? .6f;
                     float playerRadius = player.GetComponent<CapsuleCollider>()?.radius ?? .6f;
-                    if ((distance < radius + playerRadius || _contactActors.Contains(playerId)) &&
+                    bool caught = pending || distance < radius + playerRadius || _contactActors.Contains(playerId);
+                    if (reading && caught)
+                    {
+                        _pendingCatchPlayer = playerId;
+                        return;
+                    }
+                    // A failed grant (e.g. a full bag) resumes normal evasion.
+                    _pendingCatchPlayer = null;
+                    if (caught &&
                         dialogue.TryQueueStarForestDialogue(crafting.StarDialogue(_index, true),
                             () => crafting.CatchStar(_index, playerId)))
                     {
                         GetComponent<ActorController>().IsActive = false;
                         return;
                     }
-                    Vector3 away = position - player.Transform.Position;
-                    away.y = 0;
-                    var destination = SceneChallengeManager.FindWolfEscape(position, player.Transform.Position, Transform.Forward,
-                        point => SceneChallengeManager.HasClearSight(_scene.GetTilemap(), _movement, point));
-                    float speed = _actor.GetMovementSpeed(MovementMode.Run) * 1.4f * Mathf.Clamp01(2f - distance / 7.2f);
-                    if (destination.HasValue)
-                        _movement.MoveTowardsOnCurrentLayer(destination.Value, MovementMode.Run, speed * deltaTime, float.MaxValue);
-                    if (speed == 0 && away.sqrMagnitude > 0)
-                        Transform.Forward = -away.normalized;
+                    SceneChallengeManager.EvadePlayer(_scene, _movement, player.Transform.Position,
+                        ref _escapeVelocity, deltaTime, star: true);
                     break;
             }
         }

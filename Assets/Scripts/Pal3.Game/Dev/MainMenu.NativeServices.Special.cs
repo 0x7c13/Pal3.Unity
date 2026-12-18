@@ -29,6 +29,11 @@ namespace Pal3.Game.Dev
 #if PAL3A
             internal string BlueprintName;
             internal bool MissingBlueprint;
+            internal string Portrait;
+            internal string Speech;
+            internal string Accept;
+            internal string Decline;
+            internal Func<string> Chat;
 #endif
             internal bool IsMedicine;
             internal bool NeedsLearning;
@@ -70,7 +75,29 @@ namespace Pal3.Game.Dev
 
 #if PAL3
         private int _nativeSwordPurifyFace = -1;
-        private int _nativeSwordPurifyFocusedItemId;
+        private (int Row, bool Decrease, float ScrollY)? _swordOfferingFocus;
+
+        private enum SwordOfferingSort
+        {
+            Default,
+            Price,
+            AncientValue
+        }
+
+        private static readonly (string Label, ItemType Type)[] SwordOfferingTabs =
+        {
+            ("全部", ItemType.None),
+            ("武器", ItemType.Weapon),
+            ("衣服", ItemType.Cloth),
+            ("帽子", ItemType.Hat),
+            ("鞋子", ItemType.Shoes),
+            ("饰品", ItemType.Wearable),
+        };
+
+        private ItemType _swordOfferingType;
+        private bool _showSelectedOfferings;
+        private SwordOfferingSort _swordEquipmentSort;
+        private SwordOfferingSort _swordSelectedSort;
 
         internal sealed class NativeSwordOverviewModel
         {
@@ -96,6 +123,8 @@ namespace Pal3.Game.Dev
         {
             internal int ItemId;
             internal string Name;
+            internal ItemType Type;
+            internal int Price;
             internal int AncientValue;
             internal int Owned;
             internal int Selected;
@@ -169,6 +198,8 @@ namespace Pal3.Game.Dev
             NativeServiceExitButton(leaveAction);
             NativeComplete(preferred);
         }
+
+        private float _craftListScrollY;
 
         internal void NativeRenderCraftingView(NativeCraftingViewModel model)
         {
@@ -252,6 +283,7 @@ namespace Pal3.Game.Dev
             Color bottomGood = hasInfoArt ? NativeInkGood : NativeAccentCyan;
             Color bottomDanger = hasInfoArt ? NativeInkDanger : new Color(1f, 0.56f, 0.48f);
 
+            ScrollRect listScroll = null;
             Button actionPreferred = null;
             if (selected != null)
             {
@@ -352,14 +384,34 @@ namespace Pal3.Game.Dev
                 }
 
                 // Primary action button.
+#if PAL3A
+                void ConfirmCraft(Action commit)
+                {
+                    float scrollY = listScroll.content.anchoredPosition.y;
+                    bool finished = false;
+                    void Finish(Action action)
+                    {
+                        if (finished)
+                            return;
+                        finished = true;
+                        _craftListScrollY = scrollY;
+                        action();
+                    }
+
+                    NativeConfirm(selected.Speech, string.IsNullOrEmpty(selected.Accept) ? "确认" : selected.Accept,
+                        () => Finish(() => model.SelectEntry(selIndex)), () => Finish(commit),
+                        string.IsNullOrEmpty(selected.Decline) ? "取消" : selected.Decline, false);
+                }
+
                 if (selected.NeedsLearning && selected.Learn != null)
                 {
-                    actionPreferred = NativeArtLabelButton("学习制作（赠予图谱）",
+                    actionPreferred = NativeArtLabelButton($"赠予{selected.BlueprintName}",
                         new Rect(infoFrame.x + 24f, btnY, infoFrame.width - 48f, 34f),
-                        selected.Learn, selected.CanLearn ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+                        () => ConfirmCraft(selected.Learn), selected.CanLearn ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                         selected.CanLearn ? NativeInk : NativeInkMuted, 16, enabled: selected.CanLearn);
                 }
                 else
+#endif
                 {
                     string craftLabel = selected.ProductFull ? "持有已满" : selected.IsMedicine
                         ? "开始制药"
@@ -368,7 +420,16 @@ namespace Pal3.Game.Dev
                             : "确认制作";
                     actionPreferred = NativeArtLabelButton(craftLabel,
                         new Rect(infoFrame.x + 24f, btnY, infoFrame.width - 48f, 34f),
-                        selected.Craft, selected.CanCraft ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+#if PAL3
+                        () =>
+                        {
+                            _craftListScrollY = listScroll.content.anchoredPosition.y;
+                            selected.Craft();
+                        },
+#elif PAL3A
+                        () => ConfirmCraft(selected.Craft),
+#endif
+                        selected.CanCraft ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                         selected.CanCraft ? NativeInk : NativeInkMuted, 17, enabled: selected.CanCraft);
                 }
             }
@@ -394,7 +455,20 @@ namespace Pal3.Game.Dev
 
             // Right recipe list frame.
             const float listTop = 44f;
-            float rightBottom = string.IsNullOrWhiteSpace(model.Feedback) ? maxY - 8f : maxY - 86f;
+            string feedback = model.Feedback;
+            float feedbackHeight = 70f;
+            float portraitWidth = 0f;
+#if PAL3A
+            if (!string.IsNullOrEmpty(selected?.Speech) && string.IsNullOrEmpty(feedback))
+                feedback = selected.Speech;
+            // A completed recipe may disappear from the filter and leave another actor selected.
+            if (string.IsNullOrEmpty(model.Feedback) && !string.IsNullOrEmpty(selected?.Portrait))
+            {
+                portraitWidth = 82f;
+                feedbackHeight = 112f;
+            }
+#endif
+            float rightBottom = string.IsNullOrWhiteSpace(feedback) ? maxY - 8f : maxY - feedbackHeight - 16f;
             Rect listFrame = new(330, listTop, 450, rightBottom - listTop);
             if (_nativeView.Picture(listArt, listFrame) == null)
                 NativePanel(listFrame);
@@ -413,7 +487,9 @@ namespace Pal3.Game.Dev
             const float rowStep = 36f;
             listScrollRect.height = Mathf.Floor(listScrollRect.height / rowStep) * rowStep;
             float contentH = Mathf.Max(listScrollRect.height, model.Entries.Count * rowStep);
-            ScrollRect listScroll = _nativeView.Scroll("Craft list", listScrollRect, contentH);
+            listScroll = _nativeView.Scroll("Craft list", listScrollRect, contentH);
+            listScroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(_craftListScrollY, 0f, contentH - listScrollRect.height));
+            _craftListScrollY = 0f;
             float rowWidth = listScroll.content.sizeDelta.x - 2f;
 #if PAL3
             float statusDivider = rowWidth * 277.5f / 332f;
@@ -455,8 +531,11 @@ namespace Pal3.Game.Dev
                     icon = entry.BlueprintId;
                 }
 #endif
-                Button btn = NativeButton(name, row, NativeClick(() => model.SelectEntry(idx), NativeSfxSelect),
-                    rowArt, parent: listScroll.content);
+                Button btn = NativeButton(name, row, NativeClick(() =>
+                {
+                    _craftListScrollY = listScroll.content.anchoredPosition.y;
+                    model.SelectEntry(idx);
+                }, NativeSfxSelect), rowArt, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
                 if (isSelected)
                     DrawNativeSolidBox(_nativeView, "Recipe selection", new Rect(0, 0, row.width, row.height), NativeRowHighlight, btn.transform);
@@ -484,18 +563,35 @@ namespace Pal3.Game.Dev
                     listPreferred = btn;
             }
 
-            if (!string.IsNullOrWhiteSpace(model.Feedback))
+            if (!string.IsNullOrWhiteSpace(feedback))
             {
-                Rect fbRect = new(330, rightBottom + 8, 450, 70);
+                Rect fbRect = new(330, rightBottom + 8, 450, feedbackHeight);
                 NativePanel(fbRect);
-                string fbClean = CleanServiceText(model.Feedback);
+                string fbClean = CleanServiceText(feedback);
                 float fbInnerH = fbRect.height - 22f;
-                float fbTextW = fbRect.width - 66f;
-                float fbContentH = Mathf.Max(fbInnerH, EstimateWrappedHeight(fbClean, fbTextW, 16) + 8f);
+                float fbTextW = fbRect.width - 66f - portraitWidth;
                 ScrollRect fbScroll = _nativeView.Scroll("Craft feedback scroll",
-                    new Rect(fbRect.x + 18, fbRect.y + 11, fbRect.width - 36, fbInnerH), fbContentH);
-                _nativeView.Text("Craft feedback", fbClean,
-                    new Rect(2, 2, fbTextW, fbContentH), 16, NativeLight, fbScroll.content);
+                    new Rect(fbRect.x + 18 + portraitWidth, fbRect.y + 11, fbRect.width - 36 - portraitWidth, fbInnerH),
+                    fbInnerH, focusScrollbar: true);
+                var speech = _nativeView.Text("Craft feedback", fbClean,
+                    new Rect(2, 2, fbTextW, fbInnerH - 8f), 16, NativeLight, fbScroll.content);
+                ResizeNativeDescription(speech, fbScroll);
+#if PAL3A
+                if (portraitWidth > 0f)
+                {
+                    Image portrait = _nativeView.Picture(selected.Portrait, new Rect(342, fbRect.y + 4, 72, 74));
+                    if (portrait != null)
+                    {
+                        portrait.name = "Craft portrait";
+                        portrait.preserveAspect = true;
+                    }
+                    NativeArtLabelButton("闲聊", new Rect(340, fbRect.y + 79, 76, 27), NativeClick(() =>
+                    {
+                        speech.text = CleanServiceText(selected.Chat());
+                        ResizeNativeDescription(speech, fbScroll);
+                    }), NativeRawBtnPrefix, NativeInk, 15);
+                }
+#endif
             }
 
             if (!showToolbar)
@@ -588,7 +684,6 @@ namespace Pal3.Game.Dev
         {
             _nativeServicePage = NativeMenuPage.Sword;
             _nativeSwordPurifyFace = -1;
-            _nativeSwordPurifyFocusedItemId = 0;
             bool showToolbar = ShouldShowServiceToolbar(model.Back);
             NativeBegin(NativeMenuPage.Sword, "魔剑养成", model.Back, navigation: showToolbar);
 
@@ -760,13 +855,75 @@ namespace Pal3.Game.Dev
             NativeComplete(preferred);
         }
 
+        private NativeSwordOfferingItem[] DrawSwordOfferingFilters(NativeSwordPurifyModel model, Rect frame)
+        {
+            void Refresh() => NativeRenderSwordPurify(model);
+
+            void Option(string label, bool active, int index, int count, float y, Action click)
+            {
+                float step = (frame.width - 28f) / count;
+                NativeArtLabelButton(label, new Rect(frame.x + 16f + index * step, frame.y + y, step - 4f, 32),
+                    NativeClick(click), active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 14);
+            }
+
+            int tabCount = SwordOfferingTabs.Length + 1;
+            for (int i = 0; i < SwordOfferingTabs.Length; i++)
+            {
+                (string label, ItemType type) = SwordOfferingTabs[i];
+                Option(label, !_showSelectedOfferings && _swordOfferingType == type, i, tabCount, 12, () =>
+                {
+                    _swordOfferingType = type;
+                    _showSelectedOfferings = false;
+                    Refresh();
+                });
+            }
+            Option("已选", _showSelectedOfferings, tabCount - 1, tabCount, 12, () =>
+            {
+                _showSelectedOfferings = true;
+                Refresh();
+            });
+
+            SwordOfferingSort sort = _showSelectedOfferings ? _swordSelectedSort : _swordEquipmentSort;
+            void Order(string label, SwordOfferingSort value)
+            {
+                Option(label, sort == value, (int)value, 3, 50, () =>
+                {
+                    if (_showSelectedOfferings)
+                        _swordSelectedSort = value;
+                    else
+                        _swordEquipmentSort = value;
+                    Refresh();
+                });
+            }
+            Order("默认顺序", SwordOfferingSort.Default);
+            Order("按价格", SwordOfferingSort.Price);
+            Order("按古值", SwordOfferingSort.AncientValue);
+
+            IEnumerable<NativeSwordOfferingItem> items = model.Candidates;
+            if (_showSelectedOfferings)
+                items = items.Where(item => item.Selected > 0);
+            else if (_swordOfferingType != ItemType.None)
+                items = items.Where(item => item.Type == _swordOfferingType);
+
+            // Both native lists sort by full price but show half the price.
+            return sort switch
+            {
+                SwordOfferingSort.Price => items.OrderBy(item => item.Price).ToArray(),
+                SwordOfferingSort.AncientValue => items.OrderBy(item => item.AncientValue).ToArray(),
+                _ => items.ToArray(),
+            };
+        }
+
         internal void NativeRenderSwordPurify(NativeSwordPurifyModel model)
         {
             _nativeServicePage = NativeMenuPage.Sword;
             if (_nativeSwordPurifyFace != model.Face)
             {
                 _nativeSwordPurifyFace = model.Face;
-                _nativeSwordPurifyFocusedItemId = 0;
+                _showSelectedOfferings = false;
+                _swordOfferingType = ItemType.None;
+                _swordEquipmentSort = SwordOfferingSort.Default;
+                _swordSelectedSort = SwordOfferingSort.Default;
             }
 
             bool showToolbar = ShouldShowServiceToolbar(model.Back);
@@ -777,48 +934,61 @@ namespace Pal3.Game.Dev
                 new Rect(368, 18, 220, 30), 20, NativeAccentGold);
 
             // Left candidate equipment list (SwordUI::CreatePurge style).
-            Rect listFrame = new(36, 62, 360, 464);
+            Rect listFrame = new(24, 62, 384, 464);
             if (_nativeView.Picture(NativeListFramePath, listFrame) == null)
                 NativePanel(listFrame);
 
-            // Sword List_Grid has dividers at native x=131,168,205. The original
-            // price column is omitted here; reserve a separate, non-overlapping arrow pair.
+            NativeSwordOfferingItem[] offerings = DrawSwordOfferingFilters(model, listFrame);
             const float rowH = 36f;
             const float rowStep = 38f;
-            Rect scrollRect = new(listFrame.x + 16, listFrame.y + 42, listFrame.width - 32, 10 * rowStep);
-            float contentH = Mathf.Max(scrollRect.height, model.Candidates.Count * rowStep);
+            Rect scrollRect = new(listFrame.x + 16, listFrame.y + 112, listFrame.width - 32, listFrame.height - 130);
+            float contentH = Mathf.Max(scrollRect.height, offerings.Length * rowStep);
             ScrollRect scroll = _nativeView.Scroll("Sword offerings", scrollRect, contentH);
+            // Quantity changes keep the same sort order. A removed row in the
+            // selected list hands focus to its neighbour without scrolling back to the top.
+            var focus = _swordOfferingFocus;
+            _swordOfferingFocus = null;
+            int focusedIndex = Mathf.Min(focus?.Row ?? -1, offerings.Length - 1);
+            if (focus.HasValue)
+                scroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(focus.Value.ScrollY, 0f, contentH - scrollRect.height));
             float rowWidth = scroll.content.sizeDelta.x;
             float gridWidth = rowWidth - 68f;
-            float nameDivider = gridWidth * 131f / 205f;
-            float countDivider = gridWidth * 168f / 205f;
-            float nameX = 34f;
-            float nameWidth = nameDivider - nameX - 4f;
-            float ancientX = nameDivider + 3f;
-            float ancientWidth = countDivider - ancientX - 3f;
-            float countX = countDivider + 3f;
-            float countWidth = gridWidth - countX - 3f;
+            // Match SwordUI's four native grid columns, with room outside for the +/- controls.
+            float nameDivider = gridWidth * 131f / 256f;
+            float countDivider = gridWidth * 168f / 256f;
+            float ancientDivider = gridWidth * 205f / 256f;
+            float nameX = 32f;
+            float nameWidth = nameDivider - nameX - 3f;
+            float countX = nameDivider + 2f;
+            float countWidth = countDivider - countX - 2f;
+            float ancientX = countDivider + 2f;
+            float ancientWidth = ancientDivider - ancientX - 2f;
+            float priceX = ancientDivider + 2f;
+            float priceWidth = gridWidth - priceX - 2f;
 
-            _nativeView.Text("Offer hdr name", "祭品名称", new Rect(scrollRect.x + 4, listFrame.y + 13, nameDivider - 8f, 24), 15, NativeInk);
-            TextMeshProUGUI ancientHeader = _nativeView.Text("Offer hdr gu", "古值",
-                new Rect(scrollRect.x + ancientX, listFrame.y + 13, ancientWidth, 24), 14, NativeInk);
-            ConfigureTradeCellLabel(ancientHeader, TextAlignmentOptions.Midline, 14f, 12f, TextOverflowModes.Truncate);
-            TextMeshProUGUI countHeader = _nativeView.Text("Offer hdr sel", "数量",
-                new Rect(scrollRect.x + countX, listFrame.y + 13, countWidth, 24), 14, NativeInk);
-            ConfigureTradeCellLabel(countHeader, TextAlignmentOptions.Midline, 14f, 12f, TextOverflowModes.Truncate);
+            void Column(string key, string label, float x, float width)
+            {
+                TextMeshProUGUI header = _nativeView.Text("Offer hdr " + key, label,
+                    new Rect(scrollRect.x + x, listFrame.y + 85, width, 24), 14, NativeInk);
+                ConfigureTradeCellLabel(header, TextAlignmentOptions.Midline, 14f, 12f, TextOverflowModes.Truncate);
+            }
+            Column("name", "祭品名称", 4f, nameDivider - 8f);
+            Column("sel", "数量", countX, countWidth);
+            Column("gu", "古值", ancientX, ancientWidth);
+            Column("price", "卖价", priceX, priceWidth);
 
             Button focusedRowBtn = null;
             Button selectedRowBtn = null;
             Button firstRowBtn = null;
-            for (int i = 0; i < model.Candidates.Count; i++)
+            for (int i = 0; i < offerings.Length; i++)
             {
-                NativeSwordOfferingItem item = model.Candidates[i];
+                NativeSwordOfferingItem item = offerings[i];
                 Rect row = new(0, 1 + i * rowStep, rowWidth, rowH);
                 if (item.Selected > 0)
                     DrawNativeSolidBox(_nativeView, "Offering selection " + i, new Rect(0, row.y, gridWidth, rowH),
                         NativeRowHighlight, scroll.content);
                 _nativeView.Picture(@"ui\GameMainUI\Sword\List_Grid.tga",
-                    new Rect(0, row.y, gridWidth, rowH), scroll.content, crop: new Rect(0, 0, 205, 24));
+                    new Rect(0, row.y, gridWidth, rowH), scroll.content, crop: new Rect(0, 0, 256, 24));
                 NativeItemIcon(item.ItemId, new Rect(4, row.y + 6, 24, 24), scroll.content);
                 TextMeshProUGUI itemName = _nativeView.Text("Offer name " + i, item.Name,
                     new Rect(nameX, row.y, nameWidth, rowH), 15, NativeInk, scroll.content);
@@ -830,13 +1000,18 @@ namespace Pal3.Game.Dev
                     new Rect(countX, row.y, countWidth, rowH), 14, NativeInk, scroll.content);
                 ConfigureTradeCellLabel(count, TextAlignmentOptions.MidlineRight, 14f, 10f, TextOverflowModes.Truncate);
 
+                TextMeshProUGUI price = _nativeView.Text("Offer price " + i, (item.Price / 2).ToString(),
+                    new Rect(priceX, row.y, priceWidth, rowH), 14, NativeInk, scroll.content);
+                ConfigureTradeCellLabel(price, TextAlignmentOptions.MidlineRight, 14f, 11f, TextOverflowModes.Truncate);
+
                 bool canSub = item.Selected > 0;
                 bool canAdd = item.Selected < item.Owned && model.AncientTotal + item.AncientValue <= 300;
                 int id = item.ItemId;
+                int index = i;
                 Button subBtn = NativeButton($"减少 {item.Name}", new Rect(gridWidth + 4, row.y + 4, 28, 28),
                     () =>
                     {
-                        _nativeSwordPurifyFocusedItemId = id;
+                        _swordOfferingFocus = (index, true, scroll.content.anchoredPosition.y);
                         PlayNativeUiFeedbackSfx(NativeSfxSelect);
                         model.RemoveOne(id);
                     }, canSub ? NativeAddBtnPrefix : NativeAddBtnDisabled,
@@ -844,29 +1019,30 @@ namespace Pal3.Game.Dev
                 Button addBtn = NativeButton($"增加 {item.Name}", new Rect(gridWidth + 36, row.y + 4, 28, 28),
                     () =>
                     {
-                        _nativeSwordPurifyFocusedItemId = id;
+                        _swordOfferingFocus = (index, false, scroll.content.anchoredPosition.y);
                         PlayNativeUiFeedbackSfx(NativeSfxSelect);
                         model.AddOne(id);
                     }, canAdd ? NativeSubBtnPrefix : NativeSubBtnDisabled,
                     enabled: canAdd, parent: scroll.content);
 
                 Button rowTarget = canAdd ? addBtn : canSub ? subBtn : null;
-                if (id == _nativeSwordPurifyFocusedItemId && rowTarget != null)
-                    focusedRowBtn = rowTarget;
+                if (i == focusedIndex)
+                    focusedRowBtn = focus.Value.Decrease && canSub ? subBtn : rowTarget;
                 if (item.Selected > 0 && rowTarget != null)
                     selectedRowBtn ??= rowTarget;
                 if (rowTarget != null)
                     firstRowBtn ??= rowTarget;
             }
 
-            if (model.Candidates.Count == 0)
+            if (offerings.Length == 0)
             {
-                _nativeView.Text("No offerings", "背包中没有古值大于 0 的装备。",
+                string empty = _showSelectedOfferings ? "尚未选择祭品。" : "本类没有可用的祭品。";
+                _nativeView.Text("No offerings", empty,
                     new Rect(8, 28, scrollRect.width - 42, 48), 16, NativeInkMuted, scroll.content);
             }
 
             // Right live preview & confirmation panel.
-            Rect right = new(412, 62, 356, 464);
+            Rect right = new(420, 62, 356, 464);
             NativePanel(right);
             _nativeView.Picture(@"ui\GameMainUI\Sword\PurgeFlag.tga", new Rect(right.x + 118, right.y + 14, 117, 32));
 
@@ -902,17 +1078,12 @@ namespace Pal3.Game.Dev
 
             Button confirmBtn = NativeArtLabelButton("确认净化",
                 new Rect(right.x + 24, right.y + 372, 148, 34),
-                () =>
-                {
-                    _nativeSwordPurifyFocusedItemId = 0;
-                    model.Confirm?.Invoke();
-                }, model.CanConfirm ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+                () => model.Confirm?.Invoke(), model.CanConfirm ? NativeRawBtnPrefix : NativeRawBtnDisabled,
                 model.CanConfirm ? NativeInk : NativeInkMuted, 17, enabled: model.CanConfirm);
             NativeArtLabelButton("清空祭品",
                 new Rect(right.x + 184, right.y + 372, 148, 34),
                 () =>
                 {
-                    _nativeSwordPurifyFocusedItemId = 0;
                     PlayNativeUiFeedbackSfx(NativeSfxOk);
                     model.ClearAll?.Invoke();
                 }, model.AncientTotal > 0 ? NativeRawBtnPrefix : NativeRawBtnDisabled,
@@ -921,12 +1092,12 @@ namespace Pal3.Game.Dev
                 new Rect(right.x + 104, right.y + 416, 148, 32),
                 () =>
                 {
-                    _nativeSwordPurifyFocusedItemId = 0;
                     PlayNativeUiFeedbackSfx(NativeSfxOk);
                     model.Back?.Invoke();
                 }, NativeRawBtnPrefix, NativeInk, 16);
 
-            NativeComplete(focusedRowBtn ?? selectedRowBtn ?? (model.CanConfirm ? confirmBtn : firstRowBtn) ?? backBtn);
+            NativeComplete(focusedRowBtn ?? selectedRowBtn ?? (model.CanConfirm ? confirmBtn : firstRowBtn) ?? backBtn,
+                revealInitial: !focus.HasValue);
         }
 #endif
 

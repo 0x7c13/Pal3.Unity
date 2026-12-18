@@ -998,7 +998,7 @@ namespace Pal3.Game.Dev
         private void AttachNativeRowHook(GameObject target, Action onHover,
             Action onSelect = null, Action onHoverExit = null, Action onMouseDoubleClick = null,
             Action onDeselect = null, Action onSubmit = null,
-            bool previewOnTouchPress = false, Action onTouchInspect = null)
+            bool previewOnTouchPress = false, Action onTouchInspect = null, Action onSingleClick = null)
         {
             NativeMenuRowHook hook = target.AddComponent<NativeMenuRowHook>();
             hook.Control = target.GetComponent<NativeMenuControl>();
@@ -1018,7 +1018,8 @@ namespace Pal3.Game.Dev
                 hook.PreviewButton.PressCanceled = hook.EndTouchPreview;
             }
             hook.OnTouchInspect = onTouchInspect;
-            if (onMouseDoubleClick != null || onTouchInspect != null)
+            hook.OnSingleClick = onSingleClick;
+            if (onMouseDoubleClick != null || onTouchInspect != null || onSingleClick != null)
                 target.GetComponent<NativeMenuButton>().RowAction = hook.GetClickAction;
         }
 
@@ -1060,6 +1061,7 @@ namespace Pal3.Game.Dev
             public Action OnHoverExit;
             public Action OnFocusExit;
             public Action OnMouseDoubleClick;
+            public Action OnSingleClick;
             public Action SubmitAction;
             public Func<bool> CanActivate;
             public MenuHighlight PreviewButton;
@@ -1158,7 +1160,7 @@ namespace Pal3.Game.Dev
                     return Inspect;
                 if (OnMouseDoubleClick != null && data is ExtendedPointerEventData { device: Mouse, clickCount: >= 2 })
                     return DoubleClick;
-                return null;
+                return OnSingleClick;
             }
 
             private void DoubleClick() => Activate(OnMouseDoubleClick);

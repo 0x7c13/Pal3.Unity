@@ -44,8 +44,10 @@ namespace Pal3.Game.Tests
             var camera = Get<CameraManager>();
             var map = Get<MinimapManager>();
             var native = (NativeMinimapView)Field(map, "_view");
-            Vector3 origin = tiles.GetWorldPosition(new Vector2Int(211, 88), 1);
-            Vector3 target = tiles.GetWorldPosition(new Vector2Int(305, 88), 1);
+            // Walk down the middle of the causeway. Row 88 skirts blocked
+            // tiles and cannot accommodate the player's collision radius.
+            Vector3 origin = tiles.GetWorldPosition(new Vector2Int(211, 86), 1);
+            Vector3 target = tiles.GetWorldPosition(new Vector2Int(303, 86), 1);
             movement.PortalToPosition(origin, 1, false);
             camera.ReturnToPlayer();
             camera.SynchronizeAfterGameplayResume();

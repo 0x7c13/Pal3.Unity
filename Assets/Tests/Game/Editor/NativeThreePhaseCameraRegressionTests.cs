@@ -101,116 +101,62 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void BridgeCameraSelectorPicksMinimumNativeYAcrossPositiveNegativeMixedAndAllEnumerationOrders()
+        public void BridgeCameraUsesSceneOrderAndUpdatesTheThresholdFromNativeYw()
         {
-            var datasets = new (GameBoxVector3[] Centers, GameBoxVector3 ExpectedMin)[]
+            static NativeMinimapObjectMap.NativeObb Box(float y, float yw = 0f)
             {
-                (
-                    new[]
-                    {
-                        new GameBoxVector3(10f, 120f, 30f),
-                        new GameBoxVector3(40f, 45f, 60f),
-                        new GameBoxVector3(70f, 300f, 90f),
-                    },
-                    new GameBoxVector3(40f, 45f, 60f)
-                ),
-                (
-                    new[]
-                    {
-                        new GameBoxVector3(-20f, -10f, 15f),
-                        new GameBoxVector3(80f, -250f, -35f),
-                        new GameBoxVector3(12f, -80f, 44f),
-                    },
-                    new GameBoxVector3(80f, -250f, -35f)
-                ),
-                (
-                    new[]
-                    {
-                        new GameBoxVector3(5f, 50f, -10f),
-                        new GameBoxVector3(15f, 0f, 25f),
-                        new GameBoxVector3(-30f, -40f, 60f),
-                    },
-                    new GameBoxVector3(-30f, -40f, 60f)
-                ),
-            };
-
-            int[][] permutations =
-            {
-                new[] { 0, 1, 2 },
-                new[] { 0, 2, 1 },
-                new[] { 1, 0, 2 },
-                new[] { 1, 2, 0 },
-                new[] { 2, 0, 1 },
-                new[] { 2, 1, 0 },
-            };
-
-            foreach ((GameBoxVector3[] centers, GameBoxVector3 expectedMin) in datasets)
-            {
-                NativeMinimapObjectMap.NativeObb[] boxes = centers
-                    .Select(center => new NativeMinimapObjectMap.NativeObb(
-                        new Vector3(40f, 20f, 40f),
-                        Matrix4x4.Translate(new Vector3(center.X, center.Y, center.Z))))
-                    .ToArray();
-
-                foreach (NativeMinimapObjectMap.NativeObb box in boxes)
-                    Assert.That(box.Transform.m31, Is.Zero, "Affine translation Matrix4x4 has m31 == 0 while Y is m13.");
-
-                Vector3 expectedUnity = expectedMin.ToUnityPosition();
-                foreach (int[] perm in permutations)
-                {
-                    NativeMinimapObjectMap.NativeObb[] ordered = perm.Select(index => boxes[index]).ToArray();
-                    Vector3 selected = ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(ordered);
-                    Assert.That(Vector3.Distance(selected, expectedUnity), Is.LessThan(1e-5f),
-                        $"Permutation [{string.Join(",", perm)}] selected {selected} instead of {expectedUnity}.");
-                }
+                var matrix = Matrix4x4.Translate(new Vector3(40f, y, 60f));
+                matrix.m31 = yw;
+                return new NativeMinimapObjectMap.NativeObb(Vector3.one, matrix);
             }
+
+            static Vector3 Select(params NativeMinimapObjectMap.NativeObb[] boxes) =>
+                ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(boxes);
+
+            var deck = new GameBoxVector3(40f, 1800f, 60f).ToUnityPosition();
+            var side = new GameBoxVector3(40f, 900f, 60f).ToUnityPosition();
+            Assert.That(Select(), Is.EqualTo(Vector3.zero));
+            Assert.That(Select(Box(100000f)), Is.EqualTo(Vector3.zero));
+            Assert.That(Select(Box(1800f), Box(900f), Box(0f)), Is.EqualTo(deck));
+            Assert.That(Select(Box(900f), Box(1800f)), Is.EqualTo(side));
+            Assert.That(Select(Box(1800f, 900f), Box(900f)), Is.EqualTo(deck));
+            Assert.That(Select(Box(1800f, 901f), Box(900f)), Is.EqualTo(side));
+            Assert.That(Select(Box(1800f), Box(-40f), Box(-10f)),
+                Is.EqualTo(new GameBoxVector3(40f, -10f, 60f).ToUnityPosition()));
         }
 
-        [Test]
+        [TestCase("1", 2, 8)]
+        [TestCase("2", 3, 8)]
+        [TestCase("3", 4, 12)]
+        [TestCase("4", 5, 13)]
         [Category("LocalGameData")]
-        public void ActualPal3aM13PolBridgesSelectTheSameMinimumYCameraTargetRegardlessOfEnumerationOrder()
+        public void ActualPal3aM13CameraShowsTheBridgeOnThePlayableFace(string room, int group, int expectedId)
         {
             CpkFileSystem files = OpenFiles();
             try
             {
-                using var scnReader = new SafeBinaryReader(files.ReadAllBytes(FileConstants.GetScnFileVirtualPath("m13", "1")));
+                using var scnReader = new SafeBinaryReader(files.ReadAllBytes(FileConstants.GetScnFileVirtualPath("m13", room)));
                 ScnFile scn = new ScnFileReader().Read(scnReader, 936);
-
-                int groupsTested = 0;
-                foreach (IGrouping<byte, ScnObjectInfo> group in scn.ObjectInfos
-                    .Where(info => info.Type == SceneObjectType.ThreePhaseBridge)
-                    .GroupBy(info => info.LinkedObjectGroupId)
-                    .Where(grouping => grouping.Count() >= 2))
+                var boxes = new List<NativeMinimapObjectMap.NativeObb>();
+                Vector3? expected = null;
+                foreach (ScnObjectInfo info in scn.ObjectInfos.Where(info =>
+                    info.Type == SceneObjectType.ThreePhaseBridge && info.LinkedObjectGroupId == group))
                 {
-                    var boxes = new List<NativeMinimapObjectMap.NativeObb>();
-                    foreach (ScnObjectInfo info in group)
+                    var bridge = new ThreePhaseBridgeObject(info, scn.SceneInfo);
+                    using var modelReader = new SafeBinaryReader(files.ReadAllBytes(bridge.ModelFileVirtualPath));
+                    var raw = NativeMinimapObjectMap.FromPol(new PolFileReader().Read(modelReader, 936));
+                    Assert.That(raw.HasValue, Is.True);
+                    boxes.Add(raw.Value);
+                    if (info.Id == expectedId)
                     {
-                        var bridge = new ThreePhaseBridgeObject(info, scn.SceneInfo);
-                        using var modelReader = new SafeBinaryReader(files.ReadAllBytes(bridge.ModelFileVirtualPath));
-                        NativeMinimapObjectMap.NativeObb? raw = NativeMinimapObjectMap.FromPol(new PolFileReader().Read(modelReader, 936));
-                        Assert.That(raw.HasValue, Is.True);
-                        Assert.That(raw.Value.Transform.m31, Is.Zero);
-                        boxes.Add(raw.Value);
+                        var matrix = raw.Value.Transform;
+                        expected = new GameBoxVector3(matrix.m03, matrix.m13, matrix.m23).ToUnityPosition();
                     }
-
-                    NativeMinimapObjectMap.NativeObb expectedBox = boxes.OrderBy(box => box.Transform.m13).First();
-                    Vector3 expected = new GameBoxVector3(
-                        expectedBox.Transform.m03,
-                        expectedBox.Transform.m13,
-                        expectedBox.Transform.m23).ToUnityPosition();
-
-                    Vector3 forward = ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(boxes);
-                    Vector3 reversed = ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(boxes.AsEnumerable().Reverse());
-                    Vector3 descendingY = ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(
-                        boxes.OrderByDescending(box => box.Transform.m13));
-
-                    Assert.That(Vector3.Distance(forward, expected), Is.LessThan(1e-5f));
-                    Assert.That(Vector3.Distance(reversed, expected), Is.LessThan(1e-5f));
-                    Assert.That(Vector3.Distance(descendingY, expected), Is.LessThan(1e-5f));
-                    groupsTested++;
                 }
 
-                Assert.That(groupsTested, Is.GreaterThan(0));
+                Assert.That(expected.HasValue, Is.True);
+                Assert.That(boxes.Count, Is.GreaterThan(1));
+                Assert.That(ThreePhaseSwitchObject.SelectNativeBridgeCameraTarget(boxes), Is.EqualTo(expected.Value));
             }
             finally
             {

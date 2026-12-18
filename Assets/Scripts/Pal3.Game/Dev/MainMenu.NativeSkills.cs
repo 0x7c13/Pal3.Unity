@@ -109,7 +109,7 @@ namespace Pal3.Game.Dev
 
         private NativeSkillFilter _nativeSkillFilter = NativeSkillFilter.All;
 
-        internal void ShowNativeSkills(PlayerActorId actor, int page = 0, int? selected = null)
+        internal void ShowNativeSkills(PlayerActorId actor, int page = 0, int? selected = null, float? scrollY = null)
         {
             if (!CheckPartyMember(actor))
             {
@@ -460,10 +460,25 @@ namespace Pal3.Game.Dev
                 }
 
                 PlayNativeSfx(NativeSfxOk);
-                ShowRecoveryTargets(info.Name, info.TargetRangeType,
-                    () => ShowNativeSkills(actor, page, skillId.Value),
+                float position = scroll.content.anchoredPosition.y;
+                DrawRecoveryTargets(info.Name, info.TargetRangeType,
+                    () => ShowNativeSkills(actor, page, skillId.Value, position),
                     target => _progress.CanUseFieldSkill(actor, skillId.Value, target),
-                    target => _progress.TryUseFieldSkill(actor, skillId.Value, target));
+                    Cast);
+
+                (bool Used, string Upgrade, PlayerActorId[] EffectTargets) Cast(PlayerActorId? target)
+                {
+                    if (!_progress.TryUseFieldSkill(actor, skillId.Value, target, out int rank, out string learned,
+                        out var effectTargets))
+                        return (false, null, null);
+                    if (rank == 0)
+                        return (true, null, effectTargets);
+
+                    string message = $"{_progress.GetName(actorId)}的「{info.Name}」升至 {rank} 级";
+                    if (!string.IsNullOrEmpty(learned))
+                        message += $"\n学会了「{learned}」";
+                    return (true, message, effectTargets);
+                }
             }
 
             castButton = NativeButton("施放", castButtonRect, () => CastSkill(activeSkillId));
@@ -570,12 +585,8 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            if (filtered.Count > 8 && page > 0)
-            {
-                float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 8 * rowStride, 0f, maxScroll);
-                scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
-            }
+            float offset = scrollY ?? page * 8 * rowStride;
+            scroll.content.anchoredPosition = new Vector2(0f, Mathf.Clamp(offset, 0f, contentHeight - scrollRect.height));
 
             UpdateSkillDetail(activeSkillId, lockSelection: true);
 

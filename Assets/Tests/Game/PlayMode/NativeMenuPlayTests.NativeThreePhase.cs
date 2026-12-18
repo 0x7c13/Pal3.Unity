@@ -130,10 +130,8 @@ namespace Pal3.Game.Tests
             Assert.That(rawBoxField, Is.Not.Null, "NativeThreePhaseObject._nativeRawBox cache field must exist.");
 
             int group = (int)source.ObjectInfo.GetParameterValue(0);
-            int matchedBridges = 0;
-            bool selected = false;
-            float minRawBoxY = 100000f;
-            GameBoxVector3 selectedOrigin = default;
+            var room = ThreePhaseRooms.Single(entry => scene.GetSceneInfo().Is("m13", entry.Room));
+            NativeMinimapObjectMap.NativeObb? target = null;
 
             foreach (SceneObject sceneObject in scene.GetSceneObjects())
             {
@@ -144,7 +142,6 @@ namespace Pal3.Game.Tests
                     continue;
                 }
 
-                matchedBridges++;
                 var cachedBox = (NativeMinimapObjectMap.NativeObb?)rawBoxField.GetValue(bridge);
                 if (bridge.ModelType == SceneObjectModelType.PolModel && !string.IsNullOrEmpty(bridge.ModelFileVirtualPath))
                 {
@@ -152,23 +149,15 @@ namespace Pal3.Game.Tests
                         $"Native raw OBB cache must already be initialized for bridge {bridge.ObjectInfo.Id}.");
                 }
 
-                if (!cachedBox.HasValue)
+                if (bridge.ObjectInfo.Id == room.FirstBridge)
                 {
-                    continue;
-                }
-
-                NativeMinimapObjectMap.NativeObb box = cachedBox.Value;
-                if (box.Transform.m13 < minRawBoxY)
-                {
-                    minRawBoxY = box.Transform.m13;
-                    selectedOrigin = new GameBoxVector3(box.Transform.m03, box.Transform.m13, box.Transform.m23);
-                    selected = true;
+                    target = cachedBox;
                 }
             }
 
-            Assert.That(matchedBridges, Is.GreaterThan(0), "At least one native matching-group bridge must exist.");
-            Assert.That(selected, Is.True, "At least one cached matching-group raw box must have m13 < 100000.");
-            return selectedOrigin.ToUnityPosition();
+            Assert.That(target.HasValue, Is.True, $"Missing camera bridge {room.FirstBridge} in M13/{room.Room} group {group}.");
+            var matrix = target.Value.Transform;
+            return new GameBoxVector3(matrix.m03, matrix.m13, matrix.m23).ToUnityPosition();
         }
 
         private static void ThreePhasePositionPlayer(GameScene scene, ThreePhaseSwitchObject source)
@@ -236,13 +225,11 @@ namespace Pal3.Game.Tests
                 for (int phase = 0; phase < 4; phase++)
                 {
                     ThreePhaseTouch(scene, source);
-                    if (phase == 0)
-                    {
-                        yield return Wait(() => Field(Get<CameraManager>(), "_fixedLookAtPoint") != null, "native fixed raw-OBB camera target");
-                        var expectedPoint = ThreePhaseExpectedCameraTarget(scene, source);
-                        Assert.That((Vector3?)Field(Get<CameraManager>(), "_fixedLookAtPoint"), Is.EqualTo(expectedPoint));
-                    }
+                    var camera = Get<CameraManager>();
+                    yield return Wait(() => Field(camera, "_fixedLookAtPoint") != null, "native fixed raw-OBB camera target");
+                    Assert.That((Vector3?)Field(camera, "_fixedLookAtPoint"), Is.EqualTo(ThreePhaseExpectedCameraTarget(scene, source)));
                     yield return ThreePhaseFinish(source);
+                    Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
                     float expected = phase == 0 ? sign * 74.6f : phase == 2 ? -sign * 74.6f : 0f;
                     foreach (var bridge in bridges)
                     {

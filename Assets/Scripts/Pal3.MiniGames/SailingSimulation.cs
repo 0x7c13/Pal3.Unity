@@ -21,11 +21,54 @@ namespace Pal3.MiniGames
         SailingStepResult Destination(float x, float z);
     }
 
+    public struct SailingMotion
+    {
+        internal float VerticalControl;
+        private int _rudderDirection;
+        private int _rudderTicks;
+
+        public float Pitch
+        {
+            get; internal set;
+        }
+
+        public int ImpactFrames
+        {
+            get; internal set;
+        }
+
+        // Input can change between two 60 Hz steps. Observe edges immediately,
+        // but only spend a tick of the gentle turn when the ship advances.
+        public void ObserveRudder(float turn)
+        {
+            int direction = Math.Sign(turn);
+            if (direction != _rudderDirection)
+            {
+                _rudderDirection = direction;
+                _rudderTicks = 0;
+            }
+        }
+
+        internal float StepRudder(float turn, float speed)
+        {
+            ObserveRudder(turn);
+            const int correctionTicks = 6;
+            float step = .058f * 1.96f;
+            if (_rudderDirection != 0 && _rudderTicks < correctionTicks)
+            {
+                _rudderTicks++;
+                step *= .7f;
+            }
+            return Math.Min(step, speed / 10f);
+        }
+    }
+
     public struct SailingState
     {
         public float X, Y, Z, Speed, SideSpeed, TargetSpeed;
         public int Health;
         public int BankReboundDirection;
+        public SailingMotion Motion;
 
         public bool TouchingBank => BankReboundDirection != 0;
     }
@@ -33,6 +76,7 @@ namespace Pal3.MiniGames
     // One native 60 Hz step, shared by live scenes and the detached workbench.
     public static class SailingSimulation
     {
+        public const int ImpactDuration = 60;
         private const float BankReboundDistance = 1.58f / 20;
         private const float BankReleaseMargin = BankReboundDistance * 2;
 
@@ -41,8 +85,13 @@ namespace Pal3.MiniGames
         public static SailingStepResult Step(ref SailingState state, float turn, float width, float length,
             float speedScale, ISailingMap map, MiniGameRandom random)
         {
+            if (state.Motion.ImpactFrames > 0)
+                state.Motion.ImpactFrames--;
             state.Speed = MoveTowards(state.Speed, state.TargetSpeed, .018f);
-            state.SideSpeed = Math.Clamp(state.SideSpeed - Math.Clamp(turn, -1, 1) * .058f * 1.96f, -state.Speed, state.Speed);
+            // Soften the first 100 ms of each press. A sustained turn needs the
+            // native rate to clear the island in the last sea section.
+            float rudderStep = state.Motion.StepRudder(turn, state.Speed);
+            state.SideSpeed = Math.Clamp(state.SideSpeed - Math.Clamp(turn, -1, 1) * rudderStep, -state.Speed, state.Speed);
             float x = state.X - state.SideSpeed / 20 * speedScale, z = state.Z + state.Speed / 20 * speedScale;
             int preferred = state.TouchingBank ? state.BankReboundDirection :
                 Math.Sign(turn != 0 ? turn : -state.SideSpeed);
@@ -51,7 +100,11 @@ namespace Pal3.MiniGames
             {
                 // A continuous scrape is one impact, not sixty damage awards per second.
                 if (!state.TouchingBank)
+                {
                     state.Health = Math.Max(0, state.Health - random.Range(83, 117));
+                    if (state.Motion.ImpactFrames == 0)
+                        state.Motion.ImpactFrames = ImpactDuration;
+                }
 
                 // At a bend the first blocked corner can push the hull through the bank.
                 // Slide the other way if possible, otherwise keep the last safe position.
@@ -75,11 +128,26 @@ namespace Pal3.MiniGames
                     state.BankReboundDirection = 0;
                 state.X = x;
                 state.Z = z;
+                FollowWater(ref state, map.Height(x, z), speedScale);
             }
-            float height = map.Height(state.X, state.Z);
-            if (float.IsFinite(height))
-                state.Y = MoveTowards(state.Y, height + 58f / 20, .16f);
             return map.Destination(state.X, state.Z);
+        }
+
+        private static void FollowWater(ref SailingState state, float height, float speedScale)
+        {
+            if (!float.IsFinite(height))
+                return;
+
+            // Row_Arithmetic keeps vertical control in native units, independently of
+            // the displacement capped by the current gear. A rebound skips this step.
+            float delta = (height - state.Y) * 20 + 58;
+            // Use an explicit zero inside the dead zone. Mono can keep delta in
+            // extended precision across a subtraction from a rounded Clamp result.
+            float target = delta > 3.2f ? delta - 3.2f : delta < -3.2f ? delta + 3.2f : 0f;
+            state.Motion.VerticalControl = MoveTowards(state.Motion.VerticalControl, target, .026f);
+            float rise = Math.Clamp(state.Motion.VerticalControl, -state.Speed, state.Speed);
+            state.Motion.Pitch = Math.Clamp(MathF.Atan(rise) * (180 / MathF.PI), -36, 36);
+            state.Y += rise / 20 * speedScale;
         }
 
         private static bool HasBankClearance(ISailingMap map, float x, float z, float width, float length)

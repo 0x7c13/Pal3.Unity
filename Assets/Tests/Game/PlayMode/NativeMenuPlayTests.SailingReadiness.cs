@@ -24,6 +24,68 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingShortPressRestartsAfterReleaseBetweenTicksOrMenu()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            const float tick = 1f / 60;
+            const float correction = .058f * 1.96f * .7f;
+            float SideSpeed() => (float)Field(sailing, "_sideSpeed");
+            try
+            {
+                sailing.Execute(new MiniGameStartSailingCommand(0, 0));
+                Call(scripts, "ClearScripts");
+                sailing.Update(0f);
+                var hud = (GameObject)Field(sailing, "_hud");
+                var left = hud.GetComponentsInChildren<MiniGamePointer>().Single(pointer => pointer.name == "左舵");
+                left.Pressed(Vector2.zero);
+                for (int i = 0; i < 7; i++)
+                    sailing.Update(tick);
+                float held = SideSpeed();
+                Assert.That(held, Is.EqualTo(6 * correction + .058f * 1.96f).Within(.00001f));
+
+                left.Released();
+                left.Pressed(Vector2.zero);
+                sailing.Update(tick);
+                Assert.That(SideSpeed() - held, Is.EqualTo(correction).Within(.00001f));
+
+                for (int i = 0; i < 6; i++)
+                    sailing.Update(tick);
+                float drift = SideSpeed();
+                Assert.That(states.TryGoToState(GameState.UI), Is.True);
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+                left.Pressed(Vector2.zero);
+                sailing.Update(tick);
+                Assert.That(SideSpeed() - drift, Is.EqualTo(correction).Within(.00001f));
+
+                left.Released();
+                var right = hud.GetComponentsInChildren<MiniGamePointer>().Single(pointer => pointer.name == "右舵");
+                foreach (var (callback, value) in new[] { ("OnApplicationPause", true), ("OnApplicationFocus", false) })
+                {
+                    right.Pressed(Vector2.zero);
+                    for (int i = 0; i < 7; i++)
+                        sailing.Update(tick);
+                    float speed = SideSpeed();
+                    Call(Pal3.Instance, callback, value);
+                    Call(Pal3.Instance, callback, !value);
+                    Assert.That((float)Field(sailing, "_heldTurn"), Is.Zero);
+                    right.Pressed(Vector2.zero);
+                    sailing.Update(tick);
+                    Assert.That(speed - SideSpeed(), Is.EqualTo(correction).Within(.00001f));
+                    right.Released();
+                }
+            }
+            finally
+            {
+                Call(sailing, "Stop");
+                Call(scripts, "ClearScripts");
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SailingControlsWaitForReadinessAndHideAgainOnSegmentLoad()
         {
             yield return BootAndEnter();
@@ -106,6 +168,7 @@ namespace Pal3.Game.Tests
                 Button high = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "高速");
                 Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "全速");
 
+                Assert.That(status.text, Does.Contain("航段 1/5"));
                 // Unshifted initial state keeps native 2.26 speed and original-speed label.
                 Assert.That(Field(sailing, "_gear"), Is.Null);
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
@@ -139,6 +202,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
                 Assert.That(status.text, Does.Contain("原速"));
 
+                Assert.That(status.text, Does.Contain("航段 2/5"));
                 medium.onClick.Invoke();
                 sailing.Update(0f);
                 Assert.That(Field(sailing, "_gear"), Is.EqualTo(1));
@@ -159,6 +223,16 @@ namespace Pal3.Game.Tests
                 sailing.Update(0f);
                 Assert.That(Field(sailing, "_gear"), Is.EqualTo(3));
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(1.6f));
+
+                // Steer into the riverbank. Damage must update the HUD even without another gear change.
+                var left = hud.GetComponentsInChildren<MiniGamePointer>().Single(pointer => pointer.name == "左舵");
+                left.Pressed(Vector2.zero);
+                for (int i = 0; i < 600 && sailing.ShipHealth == 1000; i++)
+                    sailing.Update(1f / 60f);
+                left.Released();
+                Assert.That(sailing.ShipHealth, Is.LessThan(1000));
+                Assert.That(status.text, Does.Contain($"船体 {sailing.ShipHealth}/1000"));
+                Assert.That(status.text, Does.Contain("全速"));
             }
             finally
             {

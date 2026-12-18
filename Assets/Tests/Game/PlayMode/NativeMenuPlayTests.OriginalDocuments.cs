@@ -123,6 +123,9 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             var inventory = Get<InventoryManager>();
             inventory.Execute(new InventoryAddMoneyCommand(17));
+#if PAL3A
+            using var permission = new MazeSavingScope(true);
+#endif
             Assert.That(saves.SaveGameStateToSlot(2), Is.True);
             var store = new SaveSlotStore(Path.Combine(Application.persistentDataPath, "Saves"));
             string shared = Path.Combine(Path.GetDirectoryName(pair[0]), "friend.save");
@@ -384,6 +387,10 @@ namespace Pal3.Game.Tests
             yield return OriginalDocumentsPressFiles(fixture);
             request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, paths);
             yield return OriginalDocumentsImported(fixture, request, 1, null);
+#if PAL3A
+            // The imported PAL3A slot is inside the M04 maze.
+            using var permission = new MazeSavingScope(true);
+#endif
             var menu = Get<MainMenu>();
             menu.ShowMenu();
             Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Save);

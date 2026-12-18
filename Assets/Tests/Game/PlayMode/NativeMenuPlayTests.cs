@@ -48,6 +48,31 @@ namespace Pal3.Game.Tests
         private uint _battleRandomBeforeTest;
         private uint _battleRandomCallsBeforeTest;
 
+        private bool _startedWithoutHost;
+
+        [OneTimeSetUp]
+        public void RecordGameHostOwnership()
+        {
+            _startedWithoutHost = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include) == null &&
+                UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include) == null;
+        }
+
+        [OneTimeTearDown]
+        public void ReleaseGameHost()
+        {
+            // The menu cases share a persistent game. Its animated room must not
+            // keep rendering into subsequent preview or local clock tests.
+            if (!_startedWithoutHost || !Application.companyName.StartsWith("Pal3 Native Menus QA", StringComparison.Ordinal))
+                return;
+
+            var host = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include);
+            var locator = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include);
+            if (host != null)
+                UnityEngine.Object.Destroy(host.gameObject);
+            if (locator != null && (host == null || locator.gameObject != host.gameObject))
+                UnityEngine.Object.Destroy(locator.gameObject);
+        }
+
         [SetUp]
         public void CollectMenuExceptions()
         {
@@ -620,13 +645,8 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
-#if PAL3
             const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
             const ItemType equipmentType = ItemType.Cloth;
-#elif PAL3A
-            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
-            const ItemType equipmentType = ItemType.Weapon;
-#endif
             int equipment = Get<GameResourceProvider>().GetGameItemInfos().Values
                 .Where(item => item.Type == equipmentType)
                 .Select(item => (int)item.Id).First(id =>
@@ -723,21 +743,14 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
-#if PAL3
             const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
             const ItemType equipmentType = ItemType.Cloth;
-#elif PAL3A
-            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
-            const ItemType equipmentType = ItemType.Weapon;
-#endif
             var resources = Get<GameResourceProvider>();
             PlayerActorId actor = (PlayerActorId)0;
-            int[] medicines = resources.GetGameItemInfos().Values
-                .Where(item => item.Type == ItemType.Healing && item.TargetRangeType == TargetRangeType.FirstPartySingle)
-                .Select(item => (int)item.Id).Where(id => progress.TryGetFieldItem(id, out _)).Take(2).ToArray();
+            progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+            int[] medicines = { 6201, 6202 };
             int[] equipmentCandidates = resources.GetGameItemInfos().Values.Where(item => item.Type == equipmentType)
                 .Select(item => (int)item.Id).Where(id => progress.CanEquip(0, equipmentSlot, id)).Take(2).ToArray();
-            Assert.That(medicines.Length, Is.EqualTo(2));
             Assert.That(equipmentCandidates.Length, Is.EqualTo(2));
             foreach (int id in medicines.Concat(equipmentCandidates))
                 Assert.That(inventory.TryAdd(id, 3), Is.True);
@@ -3097,6 +3110,18 @@ namespace Pal3.Game.Tests
             Assert.That(notice.text, Does.StartWith("抵制不良游戏").And.EndWith("享受健康生活。"));
             yield return NaturalOpeningKey(Key.Space);
             Assert.That(notice == null || !notice.isActiveAndEnabled, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LeaderSwitchAfterResetIgnoresInputUntilTheNextScene()
+        {
+            yield return BootAndEnter();
+            var gameplay = Get<GamePlay.PlayerGamePlayManager>();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null);
+            Assert.DoesNotThrow(() => gameplay.Execute(new SwitchPlayerActorRequest()));
+            Assert.DoesNotThrow(() => gameplay.Execute(new PlayerInteractionRequest()));
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null);
         }
 
         private static IEnumerator BootAndEnter()

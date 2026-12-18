@@ -20,10 +20,7 @@ namespace Pal3.Game.GamePlay
     {
         public void Execute(SwitchPlayerActorRequest command)
         {
-            if (_sceneManager.GetCurrentScene().GetSceneInfo().SceneType == SceneType.Maze)
-            {
-                SwitchPlayerActorInCurrentTeam(true);
-            }
+            SwitchPlayerActorInCurrentTeam(true);
         }
 
         private void SwitchToNextPlayerActorPerformed(InputAction.CallbackContext _)
@@ -38,9 +35,9 @@ namespace Pal3.Game.GamePlay
 
         private void SwitchPlayerActorInCurrentTeam(bool next)
         {
-            if (!_playerActorManager.IsPlayerActorControlEnabled() ||
+            if (_playerActor == null || !_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled() ||
-                _sceneManager.GetCurrentScene().GetSceneInfo().SceneType != SceneType.Maze)
+                _sceneManager.GetCurrentScene()?.GetSceneInfo().SceneType != SceneType.Maze)
             {
                 return;
             }

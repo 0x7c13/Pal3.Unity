@@ -674,17 +674,30 @@ namespace Pal3.Game
         private void OnApplicationPause(bool paused)
         {
             if (paused)
-                _videoManager?.CancelSkipHold();
+            {
+                _saveManager?.FlushAutoSave();
+                CancelHeldInput();
+            }
             _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
             _gamepadFeedback?.SetPaused(paused);
         }
 
+        private void CancelHeldInput()
+        {
+            _videoManager?.CancelSkipHold();
+#if PAL3
+            _sailingMiniGame?.ClearHeldInputs();
+#endif
+        }
+
+        private void OnApplicationQuit() => _saveManager?.FlushAutoSave();
+
         private void OnApplicationFocus(bool focused)
         {
             if (!focused)
             {
-                _videoManager?.CancelSkipHold();
+                CancelHeldInput();
                 _gameResourceProvider?.CancelUploadObservation();
                 _gamepadFeedback?.Disable();
             }
@@ -729,6 +742,11 @@ namespace Pal3.Game
         {
             var deltaTime = Time.deltaTime;
             _gameTimeProvider.Tick(deltaTime);
+            // Unity has processed the previous frame's Destroy calls. Collect before
+            // scene scripts and fade coroutines can uncover the new scene.
+            if (_sceneManager.CollectionPending)
+                _sceneManager.CollectRetiredScene(_cameraManager.IsCurtainOpaque);
+
             _gameResourceProvider.UpdateSceneUploads();
 
             GameState currentState = _gameStateManager.GetCurrentState();
@@ -955,6 +973,7 @@ namespace Pal3.Game
             _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
             _battleManager?.ReleaseScenePreloads();
             _gameResourceProvider?.ReleaseReloadableCaches();
+            _sceneManager?.RequestMemoryPressureCollection();
         }
 
         private void OnDisable()
@@ -989,6 +1008,9 @@ namespace Pal3.Game
                     console.OnLogWindowShown -= OnDebugWindowShown;
                     console.OnLogWindowHidden -= OnDebugWindowHidden;
                 }
+
+                // Pending validation still needs the scene and resource services.
+                _saveManager?.FlushAutoSave();
 
                 // Initialization can fail before the normal service snapshot is created.
                 IDisposable[] services = _allDisposableServices ??

@@ -65,6 +65,15 @@ namespace Pal3.Game.Tests
                 AssertLoadedView();
                 Call(scripts, "ClearScripts");
                 sailing.Update(0);
+                // An oversized hull forces a stationary scrape at the real M04 spawn.
+                typeof(SailingMiniGame).GetField("_shipSize", Members).SetValue(sailing, Vector3.one * 10000);
+                Vector3 anchor = (Vector3)Field(sailing, "_position");
+                Call(sailing, "Step", 0f);
+                Call(sailing, "Step", 0f);
+                Call(sailing, "UpdateCamera");
+                Vector3 shaken = anchor + new Vector3(-.08f, 8.48f, -13.08f);
+                Assert.That(Vector3.Distance(camera.GetCameraTransform().Position, shaken), Is.LessThan(.001f));
+                Assert.That(Vector3.Angle(camera.GetCameraTransform().Forward, anchor - shaken), Is.LessThan(.03f));
                 foreach (int segment in new[] { 1, 0 })
                 {
                     // Exercise the same load path used by a transfer and checkpoint restart.

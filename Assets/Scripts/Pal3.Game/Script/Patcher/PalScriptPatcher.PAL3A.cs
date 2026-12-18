@@ -52,6 +52,19 @@ namespace Pal3.Game.Script.Patcher
         public bool TryPatchCommandInScript(PalScriptType scriptType, uint scriptId, string scriptDescription,
             long positionInScript, int codepage, ICommand command, out ICommand fixedCommand, string scriptFile = null)
         {
+            // M11/6: Lei Yuange waits off the left of the shot after picking up
+            // the mirror. The original stop is visible beyond 16:10. At this
+            // camera angle each extra unit of aspect exposes about 12 tiles.
+            if (scriptType == PalScriptType.Scene && scriptId == 2001 && scriptDescription == "失足" &&
+                positionInScript == 2724 && command is ActorPathToCommand
+                { ActorId: 4, TileXPosition: 85, TileYPosition: 170, Mode: 1 } &&
+                GameCamera.main is { } towerCamera && towerCamera.aspect > 16f / 10f)
+            {
+                int extraTiles = Mathf.CeilToInt((towerCamera.aspect - 16f / 10f) * 12f);
+                fixedCommand = new ActorPathToCommand(4, Mathf.Max(65, 85 - extraTiles), 170, 1);
+                return true;
+            }
+
             // M08: Wen Hui is staged just outside the right edge while the
             // banana tree moves. Extend this shot to the left on wide displays.
             if (scriptType == PalScriptType.Scene && scriptId == 2002 && scriptDescription == "出浴" &&

@@ -659,29 +659,36 @@ namespace Pal3.Game
             return cpkFileSystem;
         }
 
-        private static void MountOptionalMovieCpks(ICpkFileSystem cpkFileSystem, string gameRootPath, int codepage)
+        internal static IEnumerable<string> FindMovieArchiveCandidates(string gameRootPath)
         {
-            string movieDirectory = Path.Combine(gameRootPath, FileConstants.MovieFolderName);
-            if (!Directory.Exists(movieDirectory))
-            {
-                return;
-            }
-
+            var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+            string[] files = GameResourceProvider.GetMovieFolders(gameRootPath)
+                .SelectMany(folder => GameResourceProvider.ReadMovieFolder(folder, options)
+                    .Select(file => file.FullName)
+                    .OrderByDescending(path => FileConstants.MovieCpkFileNames.Contains(Path.GetFileName(path), StringComparer.Ordinal))
+                    .ThenBy(path => path, StringComparer.Ordinal))
+                .ToArray();
             foreach (string cpkFileName in FileConstants.MovieCpkFileNames)
             {
-                string matchedFile = Directory.EnumerateFiles(movieDirectory)
-                    .FirstOrDefault(path => Path.GetFileName(path).Equals(cpkFileName, StringComparison.OrdinalIgnoreCase));
+                foreach (string path in files)
+                    if (Path.GetFileName(path).Equals(cpkFileName, StringComparison.OrdinalIgnoreCase))
+                        yield return Path.GetRelativePath(gameRootPath, path);
+            }
+        }
 
-                if (matchedFile == null)
-                {
+        private static void MountOptionalMovieCpks(ICpkFileSystem cpkFileSystem, string gameRootPath, int codepage)
+        {
+            var mounted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string relativePath in FindMovieArchiveCandidates(gameRootPath))
+            {
+                string name = Path.GetFileName(relativePath);
+                if (mounted.Contains(name))
                     continue;
-                }
-
-                string relativePath = FileConstants.GetMovieCpkFileRelativePath(Path.GetFileName(matchedFile));
                 try
                 {
                     EngineLogger.Log($"Mounting optional movie CPK file: <{relativePath}>");
                     cpkFileSystem.Mount(relativePath, codepage);
+                    mounted.Add(name);
                 }
                 catch (Exception ex)
                 {

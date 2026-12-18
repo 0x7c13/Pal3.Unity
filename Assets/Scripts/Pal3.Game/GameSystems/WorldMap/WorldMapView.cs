@@ -58,10 +58,18 @@ namespace Pal3.Game.GameSystems.WorldMap
         private Vector2 _offset;
         private (int Region, int Frame)? _revealedRegion;
         private float _elapsed;
+        private float _blinkElapsed;
+#if PAL3A
+        private CanvasGroup _dialogInputLock;
+        private double _dialogElapsed;
+#endif
         private bool _disposed;
 
         internal bool IsFlying => _flight.IsFlying;
         internal bool HasDialog => _dialog != null;
+#if PAL3A
+        internal bool IsDialogInputLocked => _dialogInputLock != null;
+#endif
 
         internal WorldMapView(GameResourceProvider resources, TMP_FontAsset font, EventSystem events,
             Dictionary<int, int> states, HashSet<int> newRegions, string city,
@@ -288,6 +296,9 @@ namespace Pal3.Game.GameSystems.WorldMap
             _dialog.SetActive(false);
             Object.Destroy(_dialog);
             _dialog = null;
+#if PAL3A
+            _dialogInputLock = null;
+#endif
             _dialogDefaultButton = null;
             _selectionBeforeDialog = null;
             _dialogAnswerAccepted = null;
@@ -304,6 +315,11 @@ namespace Pal3.Game.GameSystems.WorldMap
         {
             if (_disposed || _dialog == null)
                 return false;
+#if PAL3A
+            // Consume early Back presses as well, so the map underneath cannot close.
+            if (IsDialogInputLocked)
+                return true;
+#endif
             _dialogAnswerAccepted?.Invoke();
             return DismissDialog();
         }
@@ -340,6 +356,11 @@ namespace Pal3.Game.GameSystems.WorldMap
                 _dialog = blocker.gameObject;
                 _dialogDefaultButton = first;
                 _dialogAnswerAccepted = confirm != null ? answerAccepted : null;
+#if PAL3A
+                _dialogInputLock = blocker.gameObject.AddComponent<CanvasGroup>();
+                _dialogInputLock.interactable = false;
+                _dialogElapsed = -1;
+#endif
                 blocker.gameObject.SetActive(true);
                 Refresh();
                 _events.SetSelectedGameObject(first.gameObject);
@@ -349,6 +370,9 @@ namespace Pal3.Game.GameSystems.WorldMap
                 blocker.gameObject.SetActive(false);
                 Object.Destroy(blocker.gameObject);
                 _dialog = null;
+#if PAL3A
+                _dialogInputLock = null;
+#endif
                 _dialogDefaultButton = null;
                 _selectionBeforeDialog = null;
                 _dialogAnswerAccepted = null;
@@ -507,6 +531,20 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
             Fit();
             _elapsed += delta;
+#if PAL3A
+            if (_dialogInputLock != null)
+            {
+                // 0x49BE69 -> 0x4509E8 samples GetTickCount on the first update,
+                // then requires a whole-millisecond difference strictly greater than 600.
+                _dialogElapsed = _dialogElapsed < 0 ? 0 : _dialogElapsed + delta;
+                // Compare at the precision of the supplied deltas (e.g. 60 x .01f + .001f).
+                if ((float)_dialogElapsed >= .601f)
+                {
+                    _dialogInputLock.interactable = true;
+                    _dialogInputLock = null;
+                }
+            }
+#endif
             if (!CanAcceptInput())
             {
                 _regions.Presses.CancelPress();
@@ -533,14 +571,21 @@ namespace Pal3.Game.GameSystems.WorldMap
             bool arrived = _flight.Step(delta);
             _spirit.texture = _frames[_flight.Direction][(int)(_elapsed * WorldMapFlight.FramesPerSecond) % 2].NativeObject as Texture;
             ApplyPositions();
-            float blink = _elapsed < 1.7f ? Mathf.PingPong(_elapsed * 600, 255) / 255 : 1;
+            // UIBigMap::UpdateAlpha (PAL3A 0x44F21C) runs two rises and one fall, ten alpha units
+            // per update. Keep the existing 60 Hz UI rate independent of rendering.
+            if (!HasDialog)
+                _blinkElapsed += delta;
+            int step = Mathf.FloorToInt(_blinkElapsed * 60);
+            if (step >= 78)
+                _newRegions.Clear();
+            float blink = Mathf.Clamp01((step is >= 26 and < 52 ? 255 - (step - 26) * 10 : step % 52 * 10) / 255f);
             foreach ((int id, Button button) in _buttons)
                 button.targetGraphic.canvasRenderer.SetAlpha(_newRegions.Contains(id) ? blink : 1);
-            if (_elapsed >= 1.7f)
-                _newRegions.Clear();
             if (arrived)
                 _arrive(_flight.Destination);
         }
+
+        internal void RestartRegionBlink() => _blinkElapsed = 0;
 
         private void Fit()
         {
@@ -618,6 +663,9 @@ namespace Pal3.Game.GameSystems.WorldMap
                 Object.Destroy(_root);
             }
             _dialog = null;
+#if PAL3A
+            _dialogInputLock = null;
+#endif
             _dialogDefaultButton = null;
             _selectionBeforeDialog = null;
             _dialogAnswerAccepted = null;

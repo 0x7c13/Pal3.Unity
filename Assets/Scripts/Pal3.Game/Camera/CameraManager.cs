@@ -103,6 +103,10 @@ namespace Pal3.Game.Camera
 
         internal bool IsScreenFadedOut => _isScreenFadedOut;
 
+        // The fade command changes its logical flag before the animation runs.
+        internal bool IsCurtainOpaque => _curtainImage != null && _curtainImage.isActiveAndEnabled &&
+            _curtainImage.color.a >= 1f;
+
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
         private int _manualViewDepth;
@@ -166,14 +170,20 @@ namespace Pal3.Game.Camera
         private readonly TouchControlUIManager _touchControls;
         private readonly bool _isTouchEnabled;
 
-        private sealed class ClimbCameraLease
+        private sealed class ClimbCameraLease : IDisposable
         {
+            private readonly CameraManager _camera;
             internal readonly Func<bool> IsOwnerCurrent;
+            internal readonly IDisposable RideFocus;
 
-            internal ClimbCameraLease(Func<bool> isOwnerCurrent)
+            internal ClimbCameraLease(CameraManager camera, Func<bool> isOwnerCurrent, IDisposable rideFocus)
             {
+                _camera = camera;
                 IsOwnerCurrent = isOwnerCurrent;
+                RideFocus = rideFocus;
             }
+
+            public void Dispose() => _camera.EndClimbCameraOrbitLease(this);
         }
 
         private ClimbCameraLease _climbCameraLease;
@@ -268,12 +278,12 @@ namespace Pal3.Game.Camera
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        internal object BeginClimbCameraOrbitLease(Func<bool> isOwnerCurrent)
+        internal IDisposable BeginClimbCameraOrbitLease(Func<bool> isOwnerCurrent, IDisposable rideFocus = null)
         {
             if (isOwnerCurrent == null || !isOwnerCurrent())
                 return null;
 
-            ClimbCameraLease lease = new(isOwnerCurrent);
+            ClimbCameraLease lease = new(this, isOwnerCurrent, rideFocus);
             _climbCameraLease = lease;
             SyncClimbCameraOrbitInput();
             return lease;
@@ -293,17 +303,21 @@ namespace Pal3.Game.Camera
             _inputManager?.SetClimbCameraOrbitRequested(false);
         }
 
-        private bool CanCameraAllowClimbOrbit(bool checkDebugging)
+        // A passenger can orbit the lift's own display point. A later camera
+        // command owns the view even if it targets exactly the same position.
+        private bool OwnsRideFocus => _mechanismFocus != null &&
+            ReferenceEquals(_mechanismFocus, _climbCameraLease?.RideFocus);
+
+        private bool CanCameraAllowClimbOrbit()
         {
             if (_inputManager == null ||
                 _manualViewDepth != 0 ||
                 !_cameraFollowPlayer ||
                 _cameraAnimationsInProgress > 0 ||
                 !_lookAtGameEntity.IsNullOrDisposed() ||
-                _fixedLookAtPoint.HasValue ||
+                (_fixedLookAtPoint.HasValue && !OwnsRideFocus) ||
                 !_freeToRotate ||
                 _gameStateManager.GetCurrentState() != GameState.Cutscene ||
-                (checkDebugging && _gameStateManager.IsDebugging) ||
                 !_playerActorManager.IsPlayerInputEnabled() ||
                 !_playerActorManager.IsPlayerActorControlEnabled() ||
                 (_scripts != null && _scripts.GetNumberOfRunningScripts() > 0))
@@ -330,24 +344,13 @@ namespace Pal3.Game.Camera
                 return;
             }
 
-            _inputManager?.SetClimbCameraOrbitRequested(CanCameraAllowClimbOrbit(checkDebugging: false));
+            _inputManager?.SetClimbCameraOrbitRequested(CanCameraAllowClimbOrbit());
         }
 
-        private bool CanUseClimbCameraOrbit()
-        {
-            if (_climbCameraLease == null)
-                return false;
-
-            if (!_climbCameraLease.IsOwnerCurrent())
-            {
-                ClearClimbCameraLease();
-                return false;
-            }
-
-            bool requestAllowed = CanCameraAllowClimbOrbit(checkDebugging: false);
-            _inputManager?.SetClimbCameraOrbitRequested(requestAllowed);
-            return requestAllowed && !_gameStateManager.IsDebugging && _inputManager.IsClimbCameraOrbitMapEnabled;
-        }
+        // LateUpdate synchronizes the owner and input map before either follow
+        // path processes rotation. Reading the result must not request input again.
+        private bool CanUseClimbCameraOrbit() => _climbCameraLease != null &&
+            !_gameStateManager.IsDebugging && _inputManager?.IsClimbCameraOrbitMapEnabled == true;
 
         public void LateUpdate(float deltaTime)
         {
@@ -516,8 +519,9 @@ namespace Pal3.Game.Camera
 
             Vector3 previousLookAtPoint = _lastLookAtPoint + (currentPosition - targetPosition);
 
-            if (Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE ||
-                _shouldResetVelocity)
+            // A distant mechanism is a continuous pan, not a player teleport.
+            if (_shouldResetVelocity ||
+                (_mechanismFocus == null && Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE))
             {
                 _actualPosition = targetPosition;
                 _actualLookAtPoint = _lastLookAtPoint;
@@ -552,7 +556,8 @@ namespace Pal3.Game.Camera
             }
 #endif
 
-            if (!_lookAtGameEntity.IsNullOrDisposed() || _fixedLookAtPoint.HasValue)
+            if (!_lookAtGameEntity.IsNullOrDisposed() ||
+                (_fixedLookAtPoint.HasValue && (!OwnsRideFocus || !CanUseClimbCameraOrbit())))
                 return;
 
             if (!_freeToRotate
@@ -1115,6 +1120,36 @@ namespace Pal3.Game.Camera
             _cameraFollowPlayer = command.Follow != 0;
         }
 
+        // A later lock (including a script targeting the same coordinates) owns
+        // the view even if the previous mechanism's delayed release is still queued.
+        private MechanismFocus _mechanismFocus;
+
+        private sealed class MechanismFocus : IDisposable
+        {
+            private readonly CameraManager _camera;
+
+            internal MechanismFocus(CameraManager camera) => _camera = camera;
+
+            public void Dispose()
+            {
+                if (ReferenceEquals(_camera._mechanismFocus, this))
+                    _camera.FocusOnPlayer();
+            }
+        }
+
+        internal IDisposable BeginMechanismFocus(Vector3 point)
+        {
+            if (!_cameraFollowPlayer || _manualViewDepth != 0 || _cameraAnimationsInProgress > 0 ||
+                !_lookAtGameEntity.IsNullOrDisposed() || (_fixedLookAtPoint.HasValue && _mechanismFocus == null))
+                return null;
+
+            _checkpointFocusPending = false;
+            _fixedLookAtPoint = point;
+            _cameraMoveVelocity = Vector3.zero;
+            _mechanismFocus = new MechanismFocus(this);
+            return _mechanismFocus;
+        }
+
         internal void ReturnToPlayer()
         {
             CancelScriptCameraMotion();
@@ -1124,13 +1159,16 @@ namespace Pal3.Game.Camera
 
         private void FocusOnPlayer()
         {
+            _mechanismFocus = null;
             _lookAtGameEntity = null;
             _fixedLookAtPoint = null;
             _shouldResetVelocity = true;
         }
 
-        private void CancelScriptCameraMotion()
+        private void CancelScriptCameraMotion(bool preserveMechanismFocus = false)
         {
+            if (!preserveMechanismFocus)
+                _mechanismFocus?.Dispose();
             _checkpointFocusPending = false;
 #if PAL3A
             // An explicit camera command takes ownership of its normal path.
@@ -1146,10 +1184,10 @@ namespace Pal3.Game.Camera
             _cameraPositionBeforeShake = null;
         }
 
-        private CancellationToken StartScriptCameraMotion(bool synchronous)
+        private CancellationToken StartScriptCameraMotion(bool synchronous, bool preserveMechanismFocus = false)
         {
             // Native scripts share the controller's wait object when one motion replaces another.
-            CancelScriptCameraMotion();
+            CancelScriptCameraMotion(preserveMechanismFocus);
             CancellationToken token = _scriptCameraAnimationCts.Token;
             if (synchronous)
             {
@@ -1178,7 +1216,7 @@ namespace Pal3.Game.Camera
             Rotation = _cameraTransform.Rotation,
             LookAt = _lastLookAtPoint,
             Offset = _cameraOffset,
-            FixedPoint = _fixedLookAtPoint,
+            FixedPoint = _mechanismFocus == null ? _fixedLookAtPoint : null,
             Target = _lookAtGameEntity,
             Angles = _scriptAngles,
             FieldOfView = _camera.fieldOfView,
@@ -1297,7 +1335,8 @@ namespace Pal3.Game.Camera
 
         public void Execute(CameraShakeEffectCommand command)
         {
-            CancellationToken token = StartScriptCameraMotion(synchronous: true);
+            // A shake offsets the current view. M24/2 runs it during the lift's arrival hold.
+            CancellationToken token = StartScriptCameraMotion(synchronous: true, preserveMechanismFocus: true);
             Pal3.Instance.StartCoroutine(ShakeAsync(command.Duration,
                 command.Amplitude.ToUnityDistance(), token));
         }

@@ -7,6 +7,7 @@ namespace Pal3.Game.State
 {
     using System;
     using System.IO;
+    using System.Linq;
     using System.Threading.Tasks;
 
     internal sealed partial class SaveSlotStore
@@ -29,12 +30,26 @@ namespace Pal3.Game.State
 
     public sealed partial class SaveManager
     {
+        internal Task<int[]> ListEditorSlotsAsync()
+        {
+            // Slot zero may still require Unity-side validation. Only file metadata
+            // is safe to inspect on the worker, including for backup-only slots.
+            var store = SlotsForRead(AutoSaveSlotIndex);
+            return Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + 1)
+                .Select(slot => (Slot: slot, Path: store.GetVisibleSlotPath(slot)))
+                .Where(entry => entry.Path != null)
+                .OrderByDescending(entry => File.GetLastWriteTime(entry.Path))
+                .Select(entry => entry.Slot)
+                .ToArray());
+        }
+
         internal async Task<GameSaveSnapshot> OpenEditorSlotAsync(int slot, SaveSlotStore.SlotRevision revision, Func<bool> active)
         {
             if (revision == null || !revision.CanVerify)
                 throw new InvalidDataException("无法核对存档。");
 
-            var files = await Task.Run(() => _slots.ReadEditorFiles(slot, revision));
+            var store = SlotsForRead(slot);
+            var files = await Task.Run(() => store.ReadEditorFiles(slot, revision));
             var save = await DecodeEditorSaveAsync(files.Primary, active);
             bool backup = false;
             if (save == null && files.Backup != null)

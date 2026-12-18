@@ -28,6 +28,58 @@ namespace Pal3.Game.Tests
 
     public sealed class Pal3SceneNavigationMapTests
     {
+        [TestCase(0f)]
+        [TestCase(-2f)]
+        [TestCase(2f)]
+        public void JumpFlightClearsTheHigherBankByFiftyNativeUnits(float rise)
+        {
+            var start = new Vector3(0, 5, 0);
+            var end = new Vector3(8, 5 + rise, 0);
+            var flight = new PlayerGamePlayManager.JumpFlight(start, end);
+            float apex = Mathf.Sqrt(2 * (2.5f + Mathf.Max(0, rise)) / 24.5f);
+            float descent = Mathf.Sqrt(2 * (2.5f + Mathf.Max(0, -rise)) / 24.5f);
+            Assert.That(flight.Duration, Is.EqualTo(apex + descent).Within(.00001f));
+            Assert.That(flight.Position(apex / flight.Duration).y, Is.EqualTo(Mathf.Max(start.y, end.y) + 2.5f).Within(.0001f));
+            Assert.That(flight.Position(.5f).x, Is.EqualTo(4f));
+            Assert.That(flight.Position(0), Is.EqualTo(start));
+            Assert.That(flight.Position(1), Is.EqualTo(end));
+        }
+
+        [TestCase(107, 102, false, 107)]
+        [TestCase(107, 102, true, 102)]
+        [TestCase(0, 106, false, 0)]
+        [TestCase(0, 108, true, 108)]
+        [TestCase(101, 0, true, 0)]
+        public void DivineTreePortalChoosesOnlyTheRequestedDirection(int upper, int lower, bool jumped, int expected)
+        {
+            Assert.That(Scene.SceneObjects.DivineTreePortalObject.SelectScript(upper, lower, jumped), Is.EqualTo(expected));
+        }
+
+        [TestCase(false, 4)]
+        [TestCase(true, 7)]
+        public void DivineTreePortalJumpRayUsesLastFloorBeforeBlockedCell(bool jumpable, int expectedX)
+        {
+            var map = Map(Array.Empty<ScnObjectInfo>(), Array.Empty<ObjectSnapshot>(), tile: (_, x, _) =>
+                new NavTile
+                {
+                    DistanceToNearestObstacle = (byte)(x == 5 ? 1 : 3),
+                    FloorType = jumpable && x == 5 ? FloorType.Jumpable : FloorType.Default,
+                });
+            Assert.That(map.FindReachableJumpTile(0, new Vector2Int(3, 4), new Vector2Int(7, 4)),
+                Is.EqualTo(new Vector2Int(expectedX, 4)));
+        }
+
+        [Test]
+        public void DivineTreePortalGroundDoesNotOverrideNativeJumpObstacles()
+        {
+            ScnObjectInfo lotus = Info(38);
+            var map = Map(new[] { lotus }, new[] { Snapshot(lotus, nonBlocking: true) }, distance: 0);
+            var start = new Vector2Int(30, 30);
+            Assert.That(map.CanGoTile(0, 30, 30), Is.True);
+            Assert.That(map.CanGoTile(0, 31, 30), Is.True);
+            Assert.That(map.FindReachableJumpTile(0, start, start + Vector2Int.right), Is.EqualTo(start));
+        }
+
         [TestCase(5)]
         [TestCase(7)]
         [TestCase(19)]

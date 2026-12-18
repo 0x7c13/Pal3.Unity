@@ -589,6 +589,38 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void WolfSteeringAcceleratesAndKeepsMomentumWhenTheTargetReverses()
+        {
+            var direction = UnityEngine.Vector3.right;
+            var first = SceneChallengeManager.SteerEscape(UnityEngine.Vector3.zero, direction, .025f);
+            Assert.That(first.x, Is.EqualTo(1f).Within(.00001f));
+            var second = SceneChallengeManager.SteerEscape(first, direction, .025f);
+            Assert.That(second.x, Is.EqualTo(1.9f).Within(.00001f));
+            var reversed = SceneChallengeManager.SteerEscape(second, -direction, .025f);
+            Assert.That(reversed.x, Is.EqualTo(.71f).Within(.00001f));
+            Assert.That(SceneChallengeManager.SteerEscape(reversed, -direction, 1f).x, Is.EqualTo(-14f).Within(.00001f));
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void StarForestDistanceSlowdownRetainsTheSameMomentumAcrossFrameRates(int fps)
+        {
+            var direction = UnityEngine.Vector3.right;
+            var velocity = direction * 4;
+            for (int frame = 0; frame < fps / 10; frame++)
+                velocity = SceneChallengeManager.SteerStarEscape(velocity, direction, 10.8f, 1f / fps);
+
+            // 10.8 is 1.5 times the evasion radius. At the reference rate
+            // UpdateStar halves the post-steering velocity on each step.
+            float expected = 4;
+            for (int frame = 0; frame < 6; frame++)
+                expected = .5f * (expected + (10 - expected) * (4f / 60));
+            Assert.That(velocity.x, Is.EqualTo(expected).Within(.00001f));
+            Assert.That(SceneChallengeManager.SteerStarEscape(velocity, direction, 15, 1f / fps), Is.EqualTo(UnityEngine.Vector3.zero));
+        }
+
+        [Test]
         public void WolfKeepsNativeDistanceHysteresisAndChoosesAnUnblockedEscapeDirection()
         {
             Assert.That(SceneChallengeManager.ShouldWolfRun(7, false), Is.True);

@@ -155,7 +155,7 @@ namespace Pal3.Game.Tests
 
         private static bool NativeRoadCanGo(ActorMovementController movement, Vector3 from, Vector3 to, out float y)
         {
-            object[] args = { from, to, false, 0f };
+            object[] args = { from, to, false, 0f, false };
             bool result = (bool)typeof(ActorMovementController).GetMethod("CanGotoPosition", Members).Invoke(movement, args);
             y = (float)args[3];
             return result;

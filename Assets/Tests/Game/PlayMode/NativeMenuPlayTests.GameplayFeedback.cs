@@ -29,6 +29,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+    using Engine.Extensions;
     using Engine.Navigation;
     using GamePlay;
     using GameSystems.Battle;
@@ -311,6 +312,39 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MechanismElementLadderReturnsCameraWhileDialogueIsStillOpen()
+        {
+            yield return BootAndEnter();
+            var camera = Get<CameraManager>();
+            var scene = ObjectMovementLoad("m01", "2");
+            var source = scene.GetSceneObject(12);
+            var ladder = scene.GetSceneObject(13);
+            var routine = source.InteractAsync(MechanismContact(scene, 12, true));
+            yield return SuccessfulMechanismRoll(routine);
+            yield return routine.Current;
+            var run = PlayerGamePlayManager.RunInteractionAsync(routine, () => false);
+            try
+            {
+                while (!ladder.IsActivated && run.MoveNext())
+                    yield return run.Current;
+                Assert.That(ladder.IsActivated, Is.True);
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(ladder.ObjectInfo.GameBoxPosition.ToUnityPosition()));
+                double start = Engine.Services.GameTimeProvider.Instance.TimeSinceStartup;
+                while (Field(camera, "_fixedLookAtPoint") != null &&
+                    Engine.Services.GameTimeProvider.Instance.TimeSinceStartup - start < 3 && run.MoveNext())
+                    yield return run.Current;
+                Assert.That(Engine.Services.GameTimeProvider.Instance.TimeSinceStartup - start, Is.InRange(1.35d, 2.3d));
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+                Assert.That(run.MoveNext(), Is.True, "The dialogue still owns input");
+                Assert.That(source.ObjectInfo.Times, Is.Zero);
+            }
+            finally
+            {
+                ((IDisposable)run).Dispose();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator MechanismElementRetrySpendsRewardWithTheLadderAndSurvivesSlotLoad()
         {
             yield return BootAndEnter();
@@ -365,7 +399,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator MechanismElementLastLightRevealsLadderBeforeSecondCameraPan()
+        public IEnumerator MechanismElementLastLightRevealsLadderWithoutPanningToTheTrigger()
         {
             yield return BootAndEnter();
             var scene = ObjectMovementLoad("m05", "1");
@@ -377,12 +411,15 @@ namespace Pal3.Game.Tests
             yield return SuccessfulMechanismRoll(routine);
             var run = PlayerGamePlayManager.RunInteractionAsync(routine, () => false);
             yield return routine.Current;
-            while (source.ObjectInfo.Times != 0 && run.MoveNext())
+            var camera = Get<CameraManager>();
+            while (Field(camera, "_fixedLookAtPoint") == null && run.MoveNext())
                 yield return run.Current;
-            ((IDisposable)run).Dispose();
-            Assert.That((bool)Field(Get<CameraManager>(), "_cameraFollowPlayer"), Is.True);
-            Assert.That(source.ObjectInfo.Times, Is.Zero);
             Assert.That(scene.GetSceneObject(2).IsActivated, Is.True);
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(scene.GetSceneObject(2).ObjectInfo.GameBoxPosition.ToUnityPosition()));
+            ((IDisposable)run).Dispose();
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+            Assert.That((bool)Field(camera, "_cameraFollowPlayer"), Is.True);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
             scene = ObjectMovementLoad("m05", "1");
             foreach (int id in new[] { 2, 24, 25, 26, 27, 28 })
             {
@@ -455,7 +492,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator MechanismLinkedSuspensionBridgeIsWalkableWhenTheCameraPanIsCanceled()
+        public IEnumerator MechanismLinkedSuspensionBridgeKeepsPlayerViewAndIsWalkableAfterCancellation()
         {
             yield return BootAndEnter();
             var scene = ObjectMovementLoad("m01", "1");
@@ -463,6 +500,9 @@ namespace Pal3.Game.Tests
             var run = PlayerGamePlayManager.RunInteractionAsync(bridge.InteractAsync(MechanismContact(scene, 10)), () => false);
             Assert.That(run.MoveNext(), Is.True);
             Assert.That(bridge.ObjectInfo.Times, Is.Zero);
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            Assert.That(Field(camera, "_cameraFollowPlayer"), Is.True);
+            Assert.That(Field(camera, "_lookAtGameEntity"), Is.Null);
             ((IDisposable)run).Dispose();
             Assert.That(bridge.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>() != null, Is.True);
             Assert.That(ObjectMovementLoad("m01", "1").GetSceneObject(11).ObjectInfo.Times, Is.Zero);
@@ -677,6 +717,129 @@ namespace Pal3.Game.Tests
         }
 #elif PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismTowerEmptyTripDoesNotCarryAnExistingTriggerContact()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "5");
+            var source = scene.GetSceneObject(7);
+            var carrier = (MovableCarrierObject)scene.GetSceneObject(source.ObjectInfo.LinkedObjectId);
+            var deck = carrier.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(carrier.CanBoard(), Is.False);
+            var start = deck.GetCollider().bounds.center;
+            start.y = deck.GetPlatformHeight();
+            movement.SetNavLayer(deck.LayerIndex);
+            player.Transform.Position = start;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.True, "The locked deck must overlap the player before departure.");
+            var position = player.Transform.Position;
+            Assert.That(carrier.TryEnableLinkedCarrier(scene), Is.True);
+            Assert.That(movement.IsRidingPlatform(deck), Is.False);
+            carrier.TickEmptyTrip(.2f);
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.False);
+            Assert.That(Vector2.Distance(new Vector2(player.Transform.Position.x, player.Transform.Position.z),
+                new Vector2(position.x, position.z)), Is.LessThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismTowerEmptyCarriersMoveWithoutBoardingOrHoldingTheCameraUntilArrival()
+        {
+            yield return BootAndEnter();
+            var camera = Get<CameraManager>();
+            foreach (int id in new[] { 7, 8, 10 })
+            {
+                var scene = ObjectMovementLoad("m11", "5");
+                var source = scene.GetSceneObject(id);
+                int targetId = source.ObjectInfo.LinkedObjectId;
+                var carrier = (MovableCarrierObject)scene.GetSceneObject(targetId);
+                var deck = carrier.GetGameEntity().Transform;
+                var start = deck.Position;
+                var path = carrier.ObjectInfo.Path;
+                var end = path.GameBoxWaypoints[path.NumberOfWaypoints - 1].ToUnityPosition();
+                var routine = source.InteractAsync(MechanismContact(scene, id, true));
+                yield return SuccessfulMechanismRoll(routine);
+                var run = PlayerGamePlayManager.RunInteractionAsync((IEnumerator)routine.Current, () => false);
+                while (!carrier.HasPendingMotion && run.MoveNext())
+                    yield return run.Current;
+                Assert.That(carrier.HasPendingMotion, Is.True);
+                Assert.That(carrier.CanBoard(), Is.False);
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(start));
+                yield return new WaitForSeconds(.5f);
+                Assert.That(Vector3.Distance(deck.Position, start), Is.InRange(.5f, 6f));
+                Assert.That(Vector3.Distance(deck.Position, end), Is.GreaterThan(1f));
+                while (run.MoveNext())
+                    yield return run.Current;
+                yield return routine;
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+                Assert.That(carrier.CanBoard(), Is.False);
+                if (id == 7)
+                {
+                    yield return Wait(() => carrier.CanBoard(), "empty carrier reached its stop");
+                    Assert.That(Vector3.Distance(deck.Position, end), Is.LessThan(.01f));
+                }
+                scene = ObjectMovementLoad("m11", "5");
+                var restored = (MovableCarrierObject)scene.GetSceneObject(targetId);
+                Assert.That(restored.CanBoard(), Is.True);
+                Assert.That(Vector3.Distance(restored.GetGameEntity().Transform.Position, end), Is.LessThan(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismPlatformSwitchCanRetryAfterCameraPanIsCancelled()
+        {
+            yield return BootAndEnter();
+            var camera = Get<CameraManager>();
+            foreach (var (city, room, id) in new[] { ("m11", "5", 7), ("m14", "3", 6) })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var source = scene.GetSceneObject(id);
+                int targetId = source.ObjectInfo.LinkedObjectId;
+                var target = scene.GetSceneObject(targetId);
+                var start = target.GetGameEntity().Transform.Position;
+                if (target is MovableCarrierObject carrier)
+                    Assert.That(carrier.CanBoard(), Is.False);
+                var routine = source.InteractAsync(MechanismContact(scene, id, true));
+                yield return SuccessfulMechanismRoll(routine);
+                var run = PlayerGamePlayManager.RunInteractionAsync((IEnumerator)routine.Current, () => false);
+                while (Field(camera, "_fixedLookAtPoint") == null && run.MoveNext())
+                    yield return run.Current;
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(start));
+                ((IDisposable)run).Dispose();
+                ((IDisposable)routine).Dispose();
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+                Assert.That(source.ObjectInfo.Times, Is.GreaterThan(0));
+
+                scene = ObjectMovementLoad(city, room);
+                source = scene.GetSceneObject(id);
+                Assert.That(source.ObjectInfo.SwitchState, Is.Zero);
+                Assert.That(scene.GetSceneObject(targetId).GetGameEntity().Transform.Position, Is.EqualTo(start));
+                var retry = source.InteractAsync(MechanismContact(scene, id, true));
+                yield return SuccessfulMechanismRoll(retry);
+                yield return retry.Current;
+                yield return retry;
+                Assert.That(source.ObjectInfo.Times, Is.Zero);
+                Assert.That(source.ObjectInfo.SwitchState, Is.EqualTo(1));
+                scene = ObjectMovementLoad(city, room);
+                target = scene.GetSceneObject(targetId);
+                Assert.That(Vector3.Distance(start, target.GetGameEntity().Transform.Position), Is.GreaterThan(.1f));
+                if (target is MovableCarrierObject moved)
+                {
+                    Assert.That(moved.ObjectInfo.SwitchState, Is.EqualTo(1));
+                    Assert.That(moved.CanBoard(), Is.True);
+                    // Legacy saves only set the source switch.
+                    moved.FlipAndSaveSwitchState();
+                    scene = ObjectMovementLoad(city, room);
+                    Assert.That(((MovableCarrierObject)scene.GetSceneObject(targetId)).CanBoard(), Is.True);
+                    Assert.That(((MovableCarrierObject)scene.GetSceneObject(4)).CanBoard(), Is.True);
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MechanismBlockerOneShotCommitsWithTheSwitchBeforeTheCameraPan()
         {
             yield return BootAndEnter();
@@ -693,7 +856,18 @@ namespace Pal3.Game.Tests
             Assert.That(parent.InteractionAnimationCompleted, Is.True);
             Assert.That(child.InteractionCount, Is.EqualTo(1));
             Assert.That(child.GameBoxPosition, Is.Not.Null);
+            var camera = Get<CameraManager>();
+            camera.GetCameraTransform().Position += new Vector3(7f, 1f, 3f);
+            var run = PlayerGamePlayManager.RunInteractionAsync(routine, () => false);
+            yield return routine.Current;
+            while (Field(camera, "_fixedLookAtPoint") == null && run.MoveNext())
+                yield return run.Current;
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(start));
+            yield return new WaitForSeconds(1.5f);
+            Assert.That(Vector3.Distance((Vector3)Field(camera, "_actualLookAtPoint"), start), Is.LessThan(.1f));
+            ((IDisposable)run).Dispose();
             ((IDisposable)routine).Dispose();
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
             var end = blocker.GetGameEntity().Transform.Position;
             Assert.That(Vector3.Distance(start, end), Is.GreaterThan(1f));
             Get<SceneStateManager>().RestoreOverrides(save.World);
