@@ -105,9 +105,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
             Bounds meshBounds = GetMeshBounds();
             Bounds bounds = meshBounds;
-            // Some tweaks to the bounds to make sure actor won't stuck
-            // near the edge of the platform
             bounds.size += new Vector3(0.6f, 0.2f, 0.6f);
+#if PAL3
+            // Bridge ends fall between the last walkable tile and the mesh.
+            // Extend each end by half a tile along the local span only.
+            if (SceneInfo.Is("m19", "2"))
+                bounds.size += new Vector3(0.6f, 0f, 0f);
+            if (SceneInfo.Is("m24", "3") && ObjectInfo.Id == 18)
+                bounds.size += new Vector3(0f, 0f, 0.6f);
+#endif
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);

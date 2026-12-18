@@ -246,6 +246,43 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRaisedBridgeConnectsBothBanksInLingshanCave() =>
+            CrossRaisedBridge("m19", "2", 8, 4, new Vector2Int(103, 7), new Vector2Int(140, 7));
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRaisedBridgeConnectsBothBanksInSwordTomb() =>
+            CrossRaisedBridge("m24", "3", 6, 18, new Vector2Int(79, 114), new Vector2Int(84, 133));
+
+        private static IEnumerator CrossRaisedBridge(string city, string room, int switchId, int bridgeId,
+            Vector2Int start, Vector2Int end)
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs(city, room);
+            var bridge = scene.GetSceneObject(bridgeId);
+            yield return StandOnMazePlatform(scene, switchId);
+            yield return Wait(() => bridge.ObjectInfo.SwitchState == 1 && !bridge.HasPendingMotion &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "bridge raised");
+
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            actor.Transform.Position = map.GetWorldPosition(start, 0);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+
+            foreach (var bank in new[] { end, start })
+            {
+                var goal = map.GetWorldPosition(bank, 0);
+                for (int i = 0; i < 240 && movement.GetTilePosition() != bank; i++)
+                {
+                    movement.MoveTowards(goal, MovementMode.Run, false, .125f, 1f);
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(bank));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerCarrierReturnsToTheNorthBank()
         {
             yield return BootAndEnter();
