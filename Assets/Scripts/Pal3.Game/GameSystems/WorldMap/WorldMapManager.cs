@@ -179,6 +179,13 @@ namespace Pal3.Game.GameSystems.WorldMap
             {
 #if PAL3
                 _restoreMapNavigation = _inputManager.ReserveUiRightStick(_eventSystem);
+#elif PAL3A
+                // 0x44F2E4 resets the blink on open. 0x44F2A1 tests each enabled region,
+                // independently of whether it was marked new by a script.
+                _newRegions.Clear();
+                foreach ((int region, int state) in _regionEnablementInfo)
+                    if (state > 0)
+                        _newRegions.Add(region);
 #endif
                 _view = new WorldMapView(_resources, _font, _eventSystem, _regionEnablementInfo, _newRegions,
                     _sceneManager.GetCurrentScene()?.GetSceneInfo().CityName,
@@ -235,6 +242,11 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         private void CloseForPlayer()
         {
+#if PAL3A
+            // The map shortcut can still fire while the dialog owns input.
+            if (_view?.IsDialogInputLocked == true)
+                return;
+#endif
             Hide();
             RestoreGameState();
         }
@@ -267,8 +279,19 @@ namespace Pal3.Game.GameSystems.WorldMap
         {
             if (command.Region < 0 || command.Region >= WorldMapDefinition.Regions.Length || command.EnablementFlag < 0 || command.EnablementFlag > 2)
                 return;
-            if (command.EnablementFlag > _regionEnablementInfo.GetValueOrDefault(command.Region))
+#if PAL3
+            // UIGameFrm::SetBigMapElement marks every positive assignment, including repeated values.
+            bool blink = command.EnablementFlag > 0;
+#elif PAL3A
+            bool blink = command.EnablementFlag > _regionEnablementInfo.GetValueOrDefault(command.Region);
+#endif
+            if (blink)
+            {
                 _newRegions.Add(command.Region);
+                _view?.RestartRegionBlink();
+            }
+            else if (command.EnablementFlag == 0)
+                _newRegions.Remove(command.Region);
             _regionEnablementInfo[command.Region] = command.EnablementFlag;
             _view?.Refresh();
         }
