@@ -147,6 +147,68 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LooseItemsWithMissingNormalsHaveLitFacesAndKeepTheirSceneAnchors()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            Check("q09", "c", 30, itemLighting: false); // Boat stored alongside item models.
+            Check("q01", "x", 13, itemLighting: false);
+            Check("q13", "q13", 37, itemLighting: false); // Same sign, classified as General here.
+            Check("q05", "n10", 3); // An actual item with authored normals.
+            Check("q01", "x", 6);
+            Check("m10", "5", 16);
+            Check("q01", "yn09", 5);
+            Check("m01", "1", 15);
+            Check("m17", "7", 28);
+#elif PAL3A
+            Check("q01", "q01", 62);
+            Check("q09", "s", 7);
+            Check("q10", "q10", 33);
+            Check("q09", "bn08", 3);
+            Check("q09", "x", 27);
+            var mouse = Check("q09", "sn01c", 2);
+            var bounds = mouse.GetRendererBounds();
+            Assert.That(bounds.center.z, Is.EqualTo(-4.72f).Within(.02f));
+            Assert.That(bounds.min.y, Is.EqualTo(.87f).Within(.02f));
+            var inventory = Get<InventoryManager>();
+            var scene = Get<SceneManager>().GetCurrentScene();
+            int item = mouse.ObjectInfo.Parameters[0];
+            int quantity = inventory.GetQuantity(item);
+            yield return mouse.InteractAsync(new InteractionContext
+            {
+                StartedByPlayer = true,
+                CurrentScene = scene,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+                InitObjectId = mouse.ObjectInfo.Id
+            });
+            Assert.That(inventory.GetQuantity(item), Is.EqualTo(quantity + 1));
+#endif
+
+            SceneObject Check(string city, string room, int id, bool itemLighting = true)
+            {
+                var scene = LoadMazeMechanismScene(city, room);
+                var obj = scene.GetSceneObject(id);
+                if (!obj.IsActivated)
+                    Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                var entity = obj.GetGameEntity();
+                Assert.That(entity.Transform.Position, Is.EqualTo(obj.ObjectInfo.GameBoxPosition.ToUnityPosition()));
+                var meshes = entity.GetComponentsInChildren<MeshFilter>();
+                Assert.That(meshes, Is.Not.Empty);
+                foreach (var filter in meshes)
+                {
+                    var material = filter.GetComponent<MeshRenderer>().sharedMaterial;
+                    if (!material.HasProperty("_IsCharacter"))
+                        continue;
+                    Assert.That(material.GetFloat("_IsCharacter"), Is.EqualTo(itemLighting ? 1f : 0f), $"{city}/{room} #{id}");
+                    if (itemLighting)
+                        Assert.That(filter.sharedMesh.normals.Distinct().Count(), Is.GreaterThan(1));
+                }
+
+                return obj;
+            }
+        }
+
         private static GameScene LoadMazeMechanismScene(string city, string room)
         {
             GameScene scene = Get<SceneManager>().LoadScene(city, room);

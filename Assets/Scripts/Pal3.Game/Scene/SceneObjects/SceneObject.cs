@@ -235,6 +235,28 @@ namespace Pal3.Game.Scene.SceneObjects
             return EffectTypeResolver.GetEffectByNameAndType(objectInfo.Name, objectInfo.EffectModelType);
         }
 
+        private bool UsesItemLighting(PolFile model, GameResourceProvider resources)
+        {
+            if (ObjectInfo.Type == SceneObjectType.Collectable)
+                return true;
+
+            string name = ObjectInfo.Name;
+            if (name.StartsWith('_') || name.Contains('.'))
+                return false;
+
+            // General objects include both story props and scenery such as signs.
+            // Preserve the fill on actual items even when their normals were authored.
+            bool missingNormals = model.Meshes.Any(mesh => (mesh.VertexFvfFlag & GameBoxVertexType.Normal) == 0);
+            bool IsItemModel() => resources.GetGameItemInfos().Values.Any(item =>
+                string.Equals(item.ModelName, name, StringComparison.OrdinalIgnoreCase));
+
+            if (ObjectInfo.Type == SceneObjectType.General)
+                return missingNormals || IsItemModel();
+
+            // Triggers and switches also use this directory for scenery such as boats.
+            return missingNormals && IsItemModel();
+        }
+
         private string GetModelFilePath(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
         {
             string modelFilePath = string.Empty;
@@ -309,7 +331,8 @@ namespace Pal3.Game.Scene.SceneObjects
                     textureProvider,
                     materialManager,
                     isStaticObject: false,
-                    tintColor);
+                    tintColor,
+                    characterAttachment: materialManager.UsesToonRendering && UsesItemLighting(polFile, resourceProvider));
             }
             else if (ModelType == SceneObjectModelType.CvdModel)
             {
