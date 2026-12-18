@@ -13,6 +13,7 @@ namespace Engine.Utilities
     {
         public static readonly HashSet<string> WindowsSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
+            ".webm",
             ".asf",
             ".avi",
             ".dv",
@@ -28,6 +29,7 @@ namespace Engine.Utilities
 
         public static readonly HashSet<string> MacOSSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
+            ".webm",
             ".dv",
             ".m4v",
             ".mov",
@@ -40,17 +42,21 @@ namespace Engine.Utilities
 
         public static readonly HashSet<string> LinuxSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
+            ".webm",
+            ".mp4",
             ".ogv",
             ".vp8",
         };
 
         public static readonly HashSet<string> AndroidSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
+            ".webm",
             ".mp4",
         };
 
         public static readonly HashSet<string> iOSSupportedVideoFormats = new (StringComparer.OrdinalIgnoreCase)
         {
+            ".webm",
             ".mp4",
         };
 
@@ -63,7 +69,7 @@ namespace Engine.Utilities
                 RuntimePlatform.LinuxPlayer or  RuntimePlatform.LinuxEditor => LinuxSupportedVideoFormats,
                 RuntimePlatform.IPhonePlayer => iOSSupportedVideoFormats,
                 RuntimePlatform.Android => AndroidSupportedVideoFormats,
-                _ => new HashSet<string> (StringComparer.OrdinalIgnoreCase) {".mp4" }
+                _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".webm", ".mp4" }
             };
         }
     }

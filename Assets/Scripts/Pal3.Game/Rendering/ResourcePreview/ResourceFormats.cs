@@ -61,7 +61,7 @@ namespace Pal3.ResourceBrowser
             ".lgt" => "Lights",
             ".ini" or ".txt" or ".gbf" or ".cfg" or ".csv" or ".xml" or ".json" or ".log" => "Text",
             ".wav" or ".mp3" or ".ogg" => "Audio",
-            ".mp4" or ".bik" or ".avi" => "Video",
+            ".webm" or ".mp4" or ".bik" or ".avi" => "Video",
             _ => "Other",
         };
     }

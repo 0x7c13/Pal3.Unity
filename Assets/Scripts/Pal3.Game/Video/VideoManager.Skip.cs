@@ -51,7 +51,7 @@ namespace Pal3.Game.Video
 
             // Each physical finger or key owns its own press. Never accumulate
             // time by alternating keys or handing off the primary touch.
-            if (!_playback.Started || !button.wasPressedThisFrame)
+            if (!button.wasPressedThisFrame)
                 return;
             foreach (var hold in _skipHolds)
             {
@@ -76,7 +76,7 @@ namespace Pal3.Game.Video
 
         internal void UpdateSkip()
         {
-            if (!Owns(_playback) || !_playback.Started)
+            if (!Owns(_playback))
                 return;
             if (!_inputActions.VideoPlaying.SkipVideo.enabled)
                 CancelSkipHold();

@@ -128,55 +128,96 @@ namespace Pal3.Game.Video
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("\u8fc7\u573a\u52a8\u753b\u65e0\u6cd5\u64ad\u653e\uff0c\u5df2\u8df3\u8fc7"));
         }
 
-        private bool Prepare(Playback playback, string path)
+        private IEnumerator PlayAsync(Playback playback, string[] paths)
         {
             try
             {
-                VideoPlayer player = playback.Player;
-                player.waitForFirstFrame = true;
-                player.source = VideoSource.Url;
-                player.url = path;
-                player.isLooping = false;
-                if (player.targetTexture != null && !player.targetTexture.IsCreated())
-                    player.targetTexture.Create();
-                player.Prepare();
-                return Owns(playback);
-            }
-            catch (Exception exception)
-            {
-                Fail(playback, exception.Message, stopRoutine: false);
-                return false;
-            }
-        }
+                foreach (string path in paths)
+                {
+                    if (!Owns(playback))
+                        yield break;
 
-        private IEnumerator PlayAsync(Playback playback, string path)
-        {
-            try
-            {
-                if (!Prepare(playback, path))
-                    yield break;
-                double deadline = Time.realtimeSinceStartupAsDouble + 30;
-                while (Owns(playback) && playback.Player != null && !playback.Player.isPrepared &&
-                    Time.realtimeSinceStartupAsDouble < deadline)
-                    yield return null;
-                if (!Owns(playback) || playback.Player == null)
-                    yield break;
-                if (!playback.Player.isPrepared)
-                {
-                    Fail(playback, "Media preparation timed out.", stopRoutine: false);
-                    yield break;
+                    // A decoder may reject a container or codec on this platform.
+                    // Try the next file without releasing the script or publishing another unlock.
+                    string failure = null;
+                    VideoPlayer player = null;
+                    try
+                    {
+                        player = UnityEngine.Object.Instantiate(_videoPlayerTemplate, _videoPlayerTemplate.transform.parent);
+                        playback.Player = player;
+                        player.gameObject.name = "Owned video playback";
+                        player.playOnAwake = false;
+                        player.targetTexture = null;
+                        player.renderMode = VideoRenderMode.APIOnly;
+                        player.waitForFirstFrame = true;
+                        player.source = VideoSource.Url;
+                        player.url = new Uri(path).AbsoluteUri;
+                        player.isLooping = false;
+                        if (!AudioPlaybackEnabled)
+                            player.audioOutputMode = VideoAudioOutputMode.None;
+                        playback.Completed = source =>
+                        {
+                            if (!Owns(playback) || !ReferenceEquals(source, playback.Player))
+                                return;
+                            if (playback.Started)
+                                Finish(playback, restoreState: true);
+                            else
+                                failure = "Video ended before the first frame.";
+                        };
+                        playback.Failed = (source, message) =>
+                        {
+                            if (!Owns(playback) || !ReferenceEquals(source, playback.Player))
+                                return;
+                            if (playback.Started)
+                                Fail(playback, message);
+                            else
+                                failure = message ?? "Video decoder failed.";
+                        };
+                        player.loopPointReached += playback.Completed;
+                        player.errorReceived += playback.Failed;
+                        player.enabled = true;
+                        player.Prepare();
+                    }
+                    catch (Exception exception)
+                    {
+                        failure = exception.Message;
+                    }
+
+                    double deadline = Time.realtimeSinceStartupAsDouble + 30;
+                    while (Owns(playback) && failure == null && player != null && !player.isPrepared &&
+                        Time.realtimeSinceStartupAsDouble < deadline)
+                        yield return null;
+                    if (!Owns(playback))
+                        yield break;
+
+                    if (failure == null && player != null && player.isPrepared)
+                    {
+                        try
+                        {
+                            player.Play();
+                        }
+                        catch (Exception exception)
+                        {
+                            failure = exception.Message;
+                        }
+
+                        while (Owns(playback) && player != null && failure == null && (player.texture == null || player.frame < 0) &&
+                            Time.realtimeSinceStartupAsDouble < deadline)
+                            yield return null;
+                        if (!Owns(playback))
+                            yield break;
+                        if (failure == null && player != null && player.texture != null && player.frame >= 0)
+                        {
+                            BindVideoTexture(playback, player.texture);
+                            playback.Started = true;
+                            yield break;
+                        }
+                    }
+
+                    EngineLogger.LogWarning($"Cannot play {path}: {failure ?? "Video preparation timed out."}");
+                    ReleasePlayer(playback);
                 }
-                playback.Started = true;
-                try
-                {
-                    playback.Player.Play();
-                    if (Owns(playback))
-                        _videoPlayerUI.enabled = true;
-                }
-                catch (Exception exception)
-                {
-                    Fail(playback, exception.Message, stopRoutine: false);
-                }
+                Fail(playback, "No playable version of the movie was found.", stopRoutine: false);
             }
             finally
             {
@@ -186,11 +227,11 @@ namespace Pal3.Game.Video
             }
         }
 
-        private void StartBinkPlayback(Playback playback, Stream binkStream)
+        private void StartBinkPlayback(Playback playback, string path, Stream binkStream)
         {
             try
             {
-                StartOwnedBinkPlayback(playback, binkStream);
+                StartOwnedBinkPlayback(playback, path, binkStream);
             }
             catch
             {
@@ -199,7 +240,7 @@ namespace Pal3.Game.Video
             }
         }
 
-        private void StartOwnedBinkPlayback(Playback playback, Stream binkStream)
+        private void StartOwnedBinkPlayback(Playback playback, string path, Stream binkStream)
         {
             RenderTexture templateTexture = _videoPlayerTemplate.targetTexture;
             if (templateTexture == null)
@@ -211,10 +252,8 @@ namespace Pal3.Game.Video
             host.transform.SetParent(_videoPlayerTemplate.transform.parent, false);
             BinkVideoPlayer binkPlayer = host.AddComponent<BinkVideoPlayer>();
             playback.BinkPlayer = binkPlayer;
-            playback.Started = true;
 
-            if (Owns(playback))
-                _videoPlayerUI.enabled = true;
+            bool IsCurrent() => Owns(playback) && ReferenceEquals(binkPlayer, playback.BinkPlayer);
 
             binkPlayer.Play(
                 binkStream,
@@ -222,65 +261,72 @@ namespace Pal3.Game.Video
                 volume: 1.0f,
                 onCompleted: () =>
                 {
-                    if (Owns(playback))
+                    if (IsCurrent())
                         Finish(playback, restoreState: true);
                 },
-                onError: exception => Fail(playback, exception.Message),
+                onError: exception =>
+                {
+                    if (!IsCurrent())
+                        return;
+                    if (playback.Started)
+                        Fail(playback, exception.Message);
+                    else
+                        EngineLogger.LogWarning($"Cannot start {path}: {exception.Message}");
+                },
                 onVideoSize: (width, height) =>
                 {
+                    if (!IsCurrent() || width <= 0 || height <= 0)
+                        return;
                     if (targetTexture.IsCreated())
                         targetTexture.Release();
                     targetTexture.width = width;
                     targetTexture.height = height;
                     targetTexture.Create();
-                    if (playback.Image == null)
-                    {
-                        foreach (RawImage image in _videoPlayerUI.GetComponentsInChildren<RawImage>(true))
-                        {
-                            if (image.texture != templateTexture)
-                                continue;
-                            playback.Image = image;
-                            playback.PreviousTexture = image.texture;
-                            image.texture = targetTexture;
-                            playback.Fitter = image.GetComponent<AspectRatioFitter>();
-                            if (playback.Fitter != null)
-                            {
-                                playback.PreviousAspect = playback.Fitter.aspectRatio;
-                                playback.PreviousAspectMode = playback.Fitter.aspectMode;
-                            }
-                            break;
-                        }
-                    }
-                    if (playback.Fitter != null)
-                    {
-                        playback.Fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-                        playback.Fitter.aspectRatio = (float)width / height;
-                    }
+                    BindVideoTexture(playback, targetTexture);
                 },
                 audioEnabled: AudioPlaybackEnabled);
+
+            // Play decodes frame zero synchronously. Only commit to this source
+            // after it succeeds, so a bad loose replacement cannot mask the CPK.
+            if (IsCurrent() && binkPlayer.IsPlaying)
+            {
+                playback.Started = true;
+                _videoPlayerUI.enabled = true;
+            }
         }
 
-        private void Finish(Playback playback, bool restoreState, bool stopRoutine = true)
+        private void BindVideoTexture(Playback playback, Texture targetTexture)
         {
-            if (playback == null || !ReferenceEquals(playback, _playback))
-                return;
-            // Retire ownership before Stop/state notifications can re-enter.
-            _playback = null;
-            CancelSkipHold();
-            if (_videoPlayerUI != null)
-                _videoPlayerUI.enabled = false;
+            if (playback.Image == null)
+            {
+                foreach (RawImage image in _videoPlayerUI.GetComponentsInChildren<RawImage>(true))
+                {
+                    if (image.texture != _videoPlayerTemplate.targetTexture)
+                        continue;
+                    playback.Image = image;
+                    playback.PreviousTexture = image.texture;
+                    playback.Fitter = image.GetComponent<AspectRatioFitter>();
+                    if (playback.Fitter != null)
+                    {
+                        playback.PreviousAspect = playback.Fitter.aspectRatio;
+                        playback.PreviousAspectMode = playback.Fitter.aspectMode;
+                    }
+                    break;
+                }
+            }
             if (playback.Image != null)
-                playback.Image.texture = playback.PreviousTexture;
+                playback.Image.texture = targetTexture;
             if (playback.Fitter != null)
             {
-                playback.Fitter.aspectRatio = playback.PreviousAspect;
-                playback.Fitter.aspectMode = playback.PreviousAspectMode;
+                playback.Fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                playback.Fitter.aspectRatio = (float)targetTexture.width / targetTexture.height;
             }
-            playback.Waiter.CancelWait();
-            if (stopRoutine && playback.Routine != null && Pal3.Instance != null)
-                Pal3.Instance.StopCoroutine(playback.Routine);
-            playback.Routine = null;
+        }
+
+        private static void ReleaseBinkPlayer(Playback playback)
+        {
             BinkVideoPlayer binkPlayer = playback.BinkPlayer;
+            playback.BinkPlayer = null;
             if (binkPlayer != null)
             {
                 try
@@ -303,12 +349,16 @@ namespace Pal3.Game.Video
                 binkTexture.Release();
                 UnityEngine.Object.Destroy(binkTexture);
             }
+        }
+
+        private static void ReleasePlayer(Playback playback)
+        {
             VideoPlayer player = playback.Player;
+            playback.Player = null;
             if (player != null)
             {
                 player.loopPointReached -= playback.Completed;
                 player.errorReceived -= playback.Failed;
-                RenderTexture texture = player.targetTexture;
                 try
                 {
                     player.Stop();
@@ -320,10 +370,32 @@ namespace Pal3.Game.Video
                 finally
                 {
                     UnityEngine.Object.Destroy(player.gameObject);
-                    if (texture != null)
-                        texture.Release();
                 }
             }
+        }
+
+        private void Finish(Playback playback, bool restoreState, bool stopRoutine = true)
+        {
+            if (playback == null || !ReferenceEquals(playback, _playback))
+                return;
+            // Retire ownership before Stop/state notifications can re-enter.
+            _playback = null;
+            CancelSkipHold();
+            if (_videoPlayerUI != null)
+                _videoPlayerUI.enabled = false;
+            if (playback.Image != null)
+                playback.Image.texture = playback.PreviousTexture;
+            if (playback.Fitter != null)
+            {
+                playback.Fitter.aspectRatio = playback.PreviousAspect;
+                playback.Fitter.aspectMode = playback.PreviousAspectMode;
+            }
+            playback.Waiter.CancelWait();
+            if (stopRoutine && playback.Routine != null && Pal3.Instance != null)
+                Pal3.Instance.StopCoroutine(playback.Routine);
+            playback.Routine = null;
+            ReleaseBinkPlayer(playback);
+            ReleasePlayer(playback);
             if (restoreState && !_disposed && _gameStateManager.GetCurrentState() == GameState.VideoPlaying &&
                 !_gameStateManager.TryGoToState(playback.ReturnState))
             {
@@ -375,42 +447,28 @@ namespace Pal3.Game.Video
                     return;
 
                 // Prefer the original movie even if the directory contains a converted copy.
-                if (_resourceProvider.TryOpenBinkVideoStream(command.Name, out Stream binkStream))
+                foreach (var (path, binkStream) in _resourceProvider.OpenBinkVideoStreams(command.Name))
                 {
                     if (!Owns(playback))
                     {
                         binkStream.Dispose();
                         return;
                     }
-                    StartBinkPlayback(playback, binkStream);
-                    return;
+                    StartBinkPlayback(playback, path, binkStream);
+                    if (!Owns(playback) || playback.Started)
+                        return;
+                    ReleaseBinkPlayer(playback);
                 }
 
-                if (!_resourceProvider.TryGetVideoFilePath(command.Name, out string path))
+                string[] paths = _resourceProvider.GetVideoFilePaths(command.Name);
+                if (paths.Length == 0)
                     throw new FileNotFoundException($"Cannot find a movie for: {command.Name}");
                 if (!Owns(playback))
                     return;
-                // Native events carry only a VideoPlayer, not a request ID.
-                // Each session gets a distinct component, so a retired native
-                // callback can never be mistaken for the new preparation.
-                VideoPlayer player = UnityEngine.Object.Instantiate(_videoPlayerTemplate, _videoPlayerTemplate.transform.parent);
-                playback.Player = player;
-                player.gameObject.name = "Owned video playback";
-                player.playOnAwake = false;
-                playback.Completed = source =>
-                {
-                    if (Owns(playback) && playback.Started && ReferenceEquals(source, playback.Player))
-                        Finish(playback, restoreState: true);
-                };
-                playback.Failed = (source, message) =>
-                {
-                    if (Owns(playback) && ReferenceEquals(source, playback.Player))
-                        Fail(playback, message);
-                };
-                player.loopPointReached += playback.Completed;
-                player.errorReceived += playback.Failed;
-                player.enabled = true;
-                Coroutine routine = Pal3.Instance.StartCoroutine(PlayAsync(playback, path));
+                // Keep the skip indicator visible during preparation without showing the last movie's frame.
+                BindVideoTexture(playback, Texture2D.blackTexture);
+                _videoPlayerUI.enabled = true;
+                Coroutine routine = Pal3.Instance.StartCoroutine(PlayAsync(playback, paths));
                 if (Owns(playback) && !playback.Started)
                     playback.Routine = routine;
             }

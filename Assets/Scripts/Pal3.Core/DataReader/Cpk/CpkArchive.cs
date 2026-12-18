@@ -311,7 +311,19 @@ namespace Pal3.Core.DataReader.Cpk
                     FileShare.ReadWrite,
                     bufferSize: 65536,
                     FileOptions.RandomAccess);
-                return new CpkSubStream(fileStream, entity.StartPos, entity.PackedSize, leaveOpen: false);
+                try
+                {
+                    // A mounted optional archive can be truncated after its index was read.
+                    // Seek alone succeeds past EOF and would hide the next movie candidate.
+                    if ((long)entity.StartPos + entity.PackedSize > fileStream.Length)
+                        throw new EndOfStreamException("Truncated archive entry.");
+                    return new CpkSubStream(fileStream, entity.StartPos, entity.PackedSize, leaveOpen: false);
+                }
+                catch
+                {
+                    fileStream.Dispose();
+                    throw;
+                }
             }
 
             return new MemoryStream(ReadAllBytes(fileVirtualPathCrcHash), writable: false);

@@ -1061,6 +1061,40 @@ namespace Pal3.Game.Tests
             public void Dispose() => Interlocked.Increment(ref _disposals);
         }
 
+        internal static void WriteSyntheticCpk(string directory, string value, string archive = "proof.cpk", string entry = "proof.bin")
+        {
+            Directory.CreateDirectory(directory);
+            var crc = new Crc32Hash();
+            crc.Init();
+            byte[] payload = Encoding.ASCII.GetBytes(value);
+            byte[] name = Encoding.ASCII.GetBytes(entry + "\0");
+            using var file = File.Create(Path.Combine(directory, archive));
+            using var writer = new BinaryWriter(file);
+            writer.Write(0x1a545352u);
+            writer.Write(1u);
+            writer.Write(128u);
+            writer.Write(256u);
+            writer.Write(1u);
+            writer.Write(1u);
+            writer.Write(0u);
+            writer.Write(128u);
+            writer.Write(1u);
+            writer.Write(1u);
+            writer.Write(0u);
+            writer.Write((uint)(256 + payload.Length + name.Length));
+            writer.Write(new byte[80]);
+            writer.Write(crc.Compute(entry, 936));
+            writer.Write(0x10001u);
+            writer.Write(0u);
+            writer.Write(256u);
+            writer.Write((uint)payload.Length);
+            writer.Write((uint)payload.Length);
+            writer.Write((uint)name.Length);
+            writer.Write(new byte[256 - 128 - 28]);
+            writer.Write(payload);
+            writer.Write(name);
+        }
+
         private sealed class SyntheticResourceFixture : IDisposable
         {
             internal readonly string Root;
@@ -1123,40 +1157,6 @@ namespace Pal3.Game.Tests
 
             internal static string ReadPayload(ICpkFileSystem fs) =>
                 Encoding.ASCII.GetString(fs.ReadAllBytes("proof.cpk\\proof.bin"));
-
-            private static void WriteSyntheticCpk(string directory, string value)
-            {
-                Directory.CreateDirectory(directory);
-                var crc = new Crc32Hash();
-                crc.Init();
-                byte[] payload = Encoding.ASCII.GetBytes(value);
-                byte[] name = Encoding.ASCII.GetBytes("proof.bin\0");
-                using var file = File.Create(Path.Combine(directory, "proof.cpk"));
-                using var writer = new BinaryWriter(file);
-                writer.Write(0x1a545352u);
-                writer.Write(1u);
-                writer.Write(128u);
-                writer.Write(256u);
-                writer.Write(1u);
-                writer.Write(1u);
-                writer.Write(0u);
-                writer.Write(128u);
-                writer.Write(1u);
-                writer.Write(1u);
-                writer.Write(0u);
-                writer.Write((uint)(256 + payload.Length + name.Length));
-                writer.Write(new byte[80]);
-                writer.Write(crc.Compute("proof.bin", 936));
-                writer.Write(0x10001u);
-                writer.Write(0u);
-                writer.Write(256u);
-                writer.Write((uint)payload.Length);
-                writer.Write((uint)payload.Length);
-                writer.Write((uint)name.Length);
-                writer.Write(new byte[256 - 128 - 28]);
-                writer.Write(payload);
-                writer.Write(name);
-            }
 
             private static Dictionary<string, string> CaptureTree(string path)
             {

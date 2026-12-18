@@ -254,6 +254,49 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator VideoLifecycleBrokenLooseBinkFallsBackToArchiveWithoutReleasingTheScript()
+        {
+            yield return BootAndEnter();
+            using var errors = new VideoLifecycleErrors();
+            using var scope = new VideoLifecycleHostScope();
+            var resources = Get<GameResourceProvider>();
+            // Redirect loose-file discovery only. Mounted archives keep their real
+            // absolute paths, and the player's original data stays untouched.
+            var files = Field(resources, "_fileSystem");
+            var rootField = files.GetType().GetField("_rootPath", Members);
+            string original = resources.DataRoot;
+            string root = Path.Combine(Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            string movie = Directory.CreateDirectory(Path.Combine(root, "movie")).FullName;
+            try
+            {
+                string broken = Path.Combine(movie, OriginalMovie + ".bik");
+                File.WriteAllBytes(broken, Array.Empty<byte>());
+                rootField.SetValue(files, root + Path.DirectorySeparatorChar);
+                Assert.That(resources.TryOpenBinkVideoStream(OriginalMovie, out Stream first), Is.True);
+                using (first)
+                    Assert.That(first.Length, Is.Zero, "The loose override is the first candidate.");
+
+                using var script = new VideoLifecycleScript(OriginalMovie);
+                yield return Wait(() => script.Waiter != null, "video command started");
+                Assert.That(BinkHasFrame(scope.Current), Is.True, "the installed CPK delivered frame zero");
+                Assert.That(script.Runner.IsWaitingFor(script.Waiter), Is.True);
+                Assert.That(script.Marker, Is.False);
+                Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(OriginalMovie), Is.True);
+                using (var reopened = File.Open(broken, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert.That(reopened.Length, Is.Zero, "The failed decoder released the loose file.");
+                yield return NaturalOpeningKey(Key.Escape);
+                yield return Wait(() => script.Marker && script.Finished == 1, "skip releases the original waiter once");
+                Assert.That(script.Waiter.ShouldWait(), Is.False);
+                Assert.That(scope.Canvas.enabled, Is.False);
+            }
+            finally
+            {
+                rootField.SetValue(files, original);
+                Directory.Delete(root, true);
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator VideoLifecycleReplacingAndResettingBinkReleasesOnlyTheOwnedPlayer()
         {
