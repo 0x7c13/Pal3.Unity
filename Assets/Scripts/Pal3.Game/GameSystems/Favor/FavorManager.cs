@@ -86,11 +86,22 @@ namespace Pal3.Game.GameSystems.Favor
             _actorFavor[actorId] = ToOffset(value);
         }
 
+        internal bool AddFavor(int actor, int change)
+        {
+            if (!_actorFavor.ContainsKey(actor))
+            {
+                EngineLogger.LogError($"Actor ID {actor} is not supported for favor system. " +
+                               $"Valid IDs are: {string.Join(", ", _actorFavor.Keys)}");
+                return false;
+            }
+            _actorFavor[actor] += change;
+            return true;
+        }
+
         public void Execute(FavorAddCommand command)
         {
-            if (_actorFavor.ContainsKey(command.ActorId))
+            if (AddFavor(command.ActorId, command.ChangeAmount))
             {
-                _actorFavor[command.ActorId] += command.ChangeAmount;
                 string sound = FavorSound(command.ChangeAmount);
                 if (sound != null)
                 {
@@ -98,11 +109,6 @@ namespace Pal3.Game.GameSystems.Favor
                     foreach (var executor in CommandExecutorRegistry<ICommand>.Instance.GetRegisteredExecutors<PlaySfxCommand>().ToArray())
                         executor.Execute(request);
                 }
-            }
-            else
-            {
-                EngineLogger.LogError($"Actor ID {command.ActorId} is not supported for favor system. " +
-                               $"Valid IDs are: {string.Join(", ", _actorFavor.Keys)}");
             }
         }
 

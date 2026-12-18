@@ -120,6 +120,43 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FlySwatterStopsBuzzingAtLastHitBeforeSettlement()
+        {
+            yield return BootAndEnter();
+            using var world = new EncampM06WorldScope();
+            using var scope = new EncampNativeScope();
+            var inventory = Get<InventoryManager>();
+            int triple = Enumerable.Range(0, 200).First(seed => new System.Random(seed).NextDouble() < .1);
+            foreach (int seed in new[] { 1, triple })
+            {
+                bool overflow = seed == triple;
+                inventory.RestoreInventory(overflow ? int.MaxValue : 0, inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value));
+                scope.Events.Clear();
+                MiniGameScreen screen = FlyNativeOpen(seed);
+                yield return FlyNativeReady(screen);
+                var flies = screen.Board.GetComponentsInChildren<RawImage>().Where(image =>
+                    image.name.EndsWith("Flyer_nor.tga", StringComparison.OrdinalIgnoreCase) ||
+                    image.name.EndsWith("Flyer_gold.tga", StringComparison.OrdinalIgnoreCase)).ToArray();
+                Assert.That(flies.Length, Is.EqualTo(overflow ? 3 : 1));
+                screen.Point(new Vector2(200, 0));
+                CollectionAssert.DoesNotContain(scope.Events, "loop.end:wa039");
+                screen.Point(new Vector2(10, -7));
+                foreach (RawImage fly in flies)
+                    FlyFullAssertDead(screen, fly);
+                Assert.That(FlyNativeView(screen).State.IsFinished, Is.False);
+                Assert.That(scope.Events.Count(item => item == "loop.end:wa039"), Is.EqualTo(1));
+                for (int frame = 0; frame < 24 && !FlyNativeView(screen).State.IsFinished; frame++)
+                    yield return Pal3MiniGameSoundsFrame(screen, .25f);
+                Assert.That(FlyNativeView(screen).State.IsFinished, Is.True);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(overflow ? int.MaxValue : FlyNativeReward()));
+                screen.Cancel();
+                Assert.That(screen.IsOpen, Is.False);
+                Assert.That(scope.Events.Count(item => item == "loop.end:wa039"), Is.EqualTo(1));
+            }
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FlySwatterHostUsesRealPointerEdgesRapidPressAndOnceOnlyEconomyIncludingOverflow()
         {
             yield return BootAndEnter();
@@ -149,6 +186,7 @@ namespace Pal3.Game.Tests
             yield return FlyNativeMouse(devices.Mouse, screen, new Vector2(-35, 0), true);
             yield return FlyNativeMouse(devices.Mouse, screen, new Vector2(-35, 0), false);
             Assert.That(view.State.IsPressed, Is.True);
+            CollectionAssert.DoesNotContain(scope.Events, "loop.end:wa039");
             Assert.That(fly.texture, Is.SameAs(live), "Fly relative to aim=(+35,0): native offset face misses; old centered38.5 would hit.");
             Assert.That(fly.uvRect, Is.EqualTo(liveUv));
             yield return Pal3MiniGameSoundsFrame(screen, 1f / 16);
@@ -157,13 +195,15 @@ namespace Pal3.Game.Tests
             Assert.That(scope.Events.Count(item => item == "sound:wa040"), Is.EqualTo(2),
                 "62.5ms of controlled UI time; the previous 180ms veto must not survive.");
             FlyFullAssertDead(screen, fly);
+            Assert.That(scope.Events.Count(item => item == "loop.end:wa039"), Is.EqualTo(1),
+                "The last hit must silence the loop while the dead fly is still falling.");
             Assert.That(fly.uvRect, Is.Not.EqualTo(liveUv), "Fly relative to aim=(-45,0): actual dead atlas slice changes on the real second press; same Lib1 texture is valid.");
             int killedSounds = scope.Events.Count;
             yield return FlyNativeDrop(screen);
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(FlyNativeReward()));
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(FlyNativeHealthAfter(health)));
             yield return Pal3MiniGameSoundsFrame(screen, 1);
-            Assert.That(scope.Events.Count, Is.EqualTo(killedSounds + 1), "Only loop retirement, no replayed swat/reward.");
+            Assert.That(scope.Events.Count, Is.EqualTo(killedSounds), "Settlement must not stop the retired loop twice or replay the swat.");
             Action oldPrimary = screen.Primary, oldCancel = screen.Cancel;
             Action<Vector2> oldPoint = screen.Point;
             yield return FlyFullResultReady(screen); // New native Note completion/fresh-frame gate.

@@ -52,6 +52,7 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         public void SetAttribute(int actor, int attribute, int value) => _actors.Execute(new ActorSetAttributeValueCommand(actor, attribute, value));
 
-        public void AddFavor(int actor, int amount) => _favor.Execute(new FavorAddCommand(actor, amount));
+        // Encampment owns the reward cue independently of the script's favor threshold.
+        public void AddFavor(int actor, int amount) => _favor.AddFavor(actor, amount);
     }
 }

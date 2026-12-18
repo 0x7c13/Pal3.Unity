@@ -89,6 +89,11 @@ namespace Pal3.Game.MiniGames
             int money = 0, killed = 0;
             bool finished = false, settled = false, overflow = false;
             Button abandon = null, primary = null;
+            void StopBuzzing()
+            {
+                buzzing?.Dispose();
+                buzzing = null;
+            }
             void BeginResult()
             {
                 view.BeginResult(killed, money);
@@ -98,6 +103,7 @@ namespace Pal3.Game.MiniGames
             {
                 if (!screen.IsOpen || settled)
                     return;
+                StopBuzzing();
                 if (!discard && !_inventory.TryApplyInventoryChanges(new System.Collections.Generic.Dictionary<int, long>(), money))
                 {
                     overflow = true;
@@ -106,7 +112,6 @@ namespace Pal3.Game.MiniGames
                     return;
                 }
                 settled = true;
-                buzzing?.Dispose();
                 int health = _actors.GetCurrentAttributes(0)[0];
                 _actors.SetAttribute(0, 0, health <= 0 ? 0 : Math.Max(1, health - healthCost));
                 view.SetMessage(null);
@@ -135,6 +140,8 @@ namespace Pal3.Game.MiniGames
                     fly.Speed = .3f;
                     view.MarkDead(fly.Image);
                 }
+                if (flies.All(fly => fly.Dead || fly.Gone))
+                    StopBuzzing();
             }
             screen.Primary = () => Swat(swatter.State.Aim);
             view.Confirm = () => Swat(swatter.State.Aim);
@@ -182,6 +189,7 @@ namespace Pal3.Game.MiniGames
                     swatter.MovePointer(new Vector2(Mathf.Clamp(aim.x, -400, 400), Mathf.Clamp(aim.y, -300, 300)));
                 }
                 swatter.Advance(delta);
+                bool escaped = false;
                 foreach (Fly fly in flies)
                 {
                     if (fly.Gone)
@@ -202,12 +210,15 @@ namespace Pal3.Game.MiniGames
                         Vector2 motion = StepLiveFly(ref fly.Position, ref fly.Target, fly.Speed, delta,
                             ref fly.Edges, ref fly.Gone,
                             () => new Vector2(screen.Random.Range(-400f, 400f), screen.Random.Range(-300f, 300f)));
+                        escaped |= fly.Gone;
                         if (motion.sqrMagnitude > 0)
                             fly.Image.rectTransform.localRotation = Quaternion.Euler(0, 0, FlyPresentationState.Heading(motion));
                     }
                     fly.Image.rectTransform.anchoredPosition = fly.Position;
                     fly.Image.gameObject.SetActive(!fly.Gone);
                 }
+                if (escaped && flies.All(fly => fly.Dead || fly.Gone))
+                    StopBuzzing();
                 if (flies.All(fly => fly.Gone))
                 {
                     finished = true;
