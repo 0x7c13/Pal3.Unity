@@ -16,6 +16,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Dev;
     using GameSystems.Dialogue;
+    using GameSystems.Favor;
     using GameSystems.Inventory;
     using GameSystems.Special;
     using GameSystems.Team;
@@ -27,6 +28,7 @@ namespace Pal3.Game.Tests
     using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
 
     public sealed partial class NativeMenuPlayTests
@@ -130,6 +132,176 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator CraftingAllFourMakersUseOwnLinesAndRetainBlueprintsAcrossRestore()
+        {
+            yield return BootAndEnter();
+            var team = Get<TeamManager>();
+            var inventory = Get<InventoryManager>();
+            var favor = Get<FavorManager>();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            string[] names = { "", "温慧", "王蓬絮", "星璇", "雷元戈" };
+            string Speech() => View().Content.GetComponentsInChildren<TMP_Text>().Single(t => t.name == "Craft feedback").text;
+            string Name(int id) => inventory.TryGetItemInfo(id, out var item) ? item.Name : throw new System.InvalidOperationException();
+
+            foreach (int actor in Enumerable.Range(1, 4))
+            {
+                var recipe = crafting.GetRecipesForEntry(false).First(r => r.Actor == actor);
+                int material = recipe.Materials.Keys.Single();
+                team.AddActor((PlayerActorId)actor);
+                inventory.RestoreInventory(0, new System.Collections.Generic.Dictionary<int, int> { [recipe.Blueprint] = 1 });
+                favor.AddFavor(actor, 100);
+                int initial = favor.GetFavorByActor(actor);
+                Assert.That(menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu()), false), Is.True);
+                yield return null;
+                yield return Activate(ButtonFor("待赠送"), "mouse");
+                Assert.That(Speech(), Does.Contain(names[actor]).And.Contain(Name(recipe.Blueprint)));
+                yield return Activate(ButtonFor("闲聊"), "mouse");
+                Assert.That(Speech(), Does.Contain(names[actor]));
+                yield return Activate(ButtonFor("赠予" + Name(recipe.Blueprint)), "mouse");
+                yield return Activate(ButtonFor("是的"), "mouse");
+                Assert.That(favor.GetFavorByActor(actor), Is.EqualTo(initial + 5));
+                Assert.That(inventory.TryAdd(material, 1), Is.True);
+                yield return Activate(ButtonFor("可制作"), "mouse");
+                Assert.That(Speech(), Does.Contain(names[actor]).And.Contain(Name(material)).And.Contain(Name(recipe.Product)));
+                yield return Activate(ButtonFor("确认制作"), "mouse");
+                yield return Activate(ButtonFor("不行"), "mouse");
+                Assert.That(inventory.GetQuantity(material), Is.EqualTo(1));
+                yield return Activate(ButtonFor("确认制作"), "mouse");
+                yield return Activate(ButtonFor("是的"), "mouse");
+                Assert.That(Speech(), Does.Contain("+5"));
+                Assert.That(inventory.GetQuantity(material), Is.Zero);
+                Assert.That(inventory.GetQuantity(recipe.Blueprint), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(1));
+                Assert.That(favor.GetFavorByActor(actor), Is.EqualTo(initial + 10));
+                yield return Activate(ButtonFor("返回"), "mouse");
+
+                var state = crafting.Capture();
+                crafting.Restore(new SpecialGameplayState());
+                crafting.Restore(state);
+                Assert.That(crafting.Capture().KnownBlueprints, Does.Contain(recipe.Blueprint));
+                Assert.That(crafting.Capture().CraftedBlueprints, Does.Contain(recipe.Blueprint));
+                Assert.That(inventory.TryAdd(material, 1), Is.True);
+                Assert.That(crafting.CanCraft(recipe, false), Is.EqualTo(actor >= 3));
+                team.RemoveActor((PlayerActorId)actor);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CraftingChatLongAndShortLinesRefreshGamepadScrollingWithoutMovingRecipes()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var pad = Gamepad.current;
+            if (pad == null || pad.native)
+                pad = CreateTestDevice<Gamepad>();
+
+            const string greeting = "温慧：你好。";
+            string longLine = string.Join("\n", Enumerable.Repeat("温慧：我最擅长锻造兵器。", 7));
+            string reply = longLine;
+            var model = new MainMenu.NativeCraftingViewModel
+            {
+                Entries = Get<CraftingManager>().GetRecipesForEntry(false).Take(12).Select(recipe =>
+                    new MainMenu.NativeCraftingEntry
+                    {
+                        ActorName = "温慧",
+                        ProductName = recipe.Product.ToString(),
+                        ProductId = recipe.Product,
+                        BlueprintId = recipe.Blueprint,
+                        Materials = System.Array.Empty<(int, string, int, int)>(),
+                        Portrait = @"role\102\102B.TGA",
+                        Speech = greeting,
+                        Chat = () => reply,
+                    }).ToArray(),
+                SelectEntry = _ => { },
+                Back = () => menu.CloseServiceMenu(),
+            };
+
+            try
+            {
+                Assert.That(menu.TryOpenServiceMenu(() => menu.NativeRenderCraftingView(model), false), Is.True);
+                yield return null;
+                var lines = View().Scrolls.Single(scroll => scroll.name == "Craft feedback scroll");
+                var list = View().Scrolls.Single(scroll => scroll.name == "Craft list");
+                var bar = lines.verticalScrollbar;
+                Assert.That(list.content.rect.height, Is.GreaterThan(list.viewport.rect.height));
+                Assert.That(bar.gameObject.activeInHierarchy, Is.False);
+
+                yield return Activate(ButtonFor("闲聊"), "mouse");
+                Assert.That(bar.gameObject.activeInHierarchy && bar.interactable, Is.True);
+                Assert.That(lines.content.GetComponentInChildren<TMP_Text>().isTextTruncated, Is.False);
+                yield return NavigateTo(bar, pad);
+                float before = list.content.anchoredPosition.y;
+                InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = Vector2.down });
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(lines.content.anchoredPosition.y, Is.GreaterThan(0f));
+                Assert.That(list.content.anchoredPosition.y, Is.EqualTo(before).Within(.1f));
+
+                reply = greeting;
+                yield return Activate(ButtonFor("闲聊"), "touch");
+                Assert.That(bar.gameObject.activeInHierarchy, Is.False);
+                Assert.That(lines.content.anchoredPosition.y, Is.EqualTo(0f).Within(.1f));
+                reply = longLine;
+                yield return Activate(ButtonFor("闲聊"), "mouse");
+                Assert.That(bar.gameObject.activeInHierarchy && bar.interactable, Is.True);
+                Assert.That(lines.content.anchoredPosition.y, Is.EqualTo(0f).Within(.1f));
+            }
+            finally
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                menu.CloseServiceMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CraftingFullProductKeepsMakerAndEarlierDialogueStates()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var inventory = Get<InventoryManager>();
+            var menu = Get<MainMenu>();
+            var recipe = crafting.GetRecipesForEntry(false).First();
+            Assert.That(recipe.Actor, Is.EqualTo((int)PlayerActorId.WenHui));
+            Get<TeamManager>().AddActor(PlayerActorId.WenHui);
+            Get<FavorManager>().AddFavor(recipe.Actor, 100);
+            int material = recipe.Materials.Keys.Single();
+            inventory.RestoreInventory(0, new System.Collections.Generic.Dictionary<int, int>
+            {
+                [recipe.Product] = int.MaxValue,
+                [recipe.Blueprint] = 1,
+            });
+            Assert.That(crafting.TryCraftForEntry(recipe, false, null, out _, out string feedback), Is.False);
+            Assert.That(feedback, Does.Not.Contain("上限"));
+            string Speech() => View().Content.GetComponentsInChildren<TMP_Text>().Single(t => t.name == "Craft feedback").text;
+            var state = crafting.Capture();
+            state.KnownBlueprints.Add(recipe.Blueprint);
+            crafting.Restore(state);
+            Assert.That(menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu()), false), Is.True);
+            yield return null;
+            Assert.That(Speech(), Does.Contain("缺少"));
+            Assert.That(inventory.TryAdd(material, 1), Is.True);
+            yield return Activate(ButtonFor("全部"), "mouse");
+            Assert.That(Speech(), Does.Contain("上限"));
+            Assert.That(View().Content.GetComponentsInChildren<UnityEngine.UI.Image>().Any(image =>
+                image.name == "Craft portrait" && image.sprite != null), Is.True);
+            yield return Activate(ButtonFor("闲聊"), "mouse");
+            Assert.That(Speech(), Does.Contain("温慧"));
+            Assert.That(crafting.TryCraftForEntry(recipe, false, null, out _, out feedback), Is.False);
+            Assert.That(feedback, Does.Contain("上限"));
+            Assert.That(inventory.GetQuantity(material), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(int.MaxValue));
+            state.CraftedBlueprints.Add(recipe.Blueprint);
+            crafting.Restore(state);
+            yield return Activate(ButtonFor("全部"), "mouse");
+            Assert.That(Speech(), Does.Contain("很不错"));
+            yield return Activate(ButtonFor("返回"), "mouse");
+            AssertQaAudioMuted();
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator InnStayOpensCraftingOnlyAfterWaterQuestWithCompanionAndResumesOnce()
         {
@@ -187,7 +359,22 @@ namespace Pal3.Game.Tests
                         text.name == "Blueprint" && text.text.Contains("未收集")), Is.True);
                     Assert.That(inventory.TryAdd(6301, 1), Is.True);
                     yield return Activate(ButtonFor("待赠送"), "mouse");
-                    yield return Activate(ButtonFor("学习制作（赠予图谱）"), "mouse");
+                    var favor = Get<FavorManager>();
+                    int before = favor.GetFavorByActor((int)PlayerActorId.WenHui);
+                    string Speech() => View().Content.GetComponentsInChildren<TMP_Text>().Single(t => t.name == "Craft feedback").text;
+                    Assert.That(Speech(), Does.Contain("伏羲八卦图"));
+                    Assert.That(View().Content.GetComponentsInChildren<UnityEngine.UI.Image>().Any(image =>
+                        image.name == "Craft portrait" && image.sprite != null), Is.True);
+                    yield return Activate(ButtonFor("闲聊"), "mouse");
+                    Assert.That(Speech(), Does.Contain("温慧"));
+                    yield return Activate(ButtonFor("赠予伏羲八卦图"), "mouse");
+                    yield return Activate(ButtonFor("不行"), "mouse");
+                    Assert.That(crafting.Capture().KnownBlueprints.Contains(6301), Is.False);
+                    Assert.That(favor.GetFavorByActor((int)PlayerActorId.WenHui), Is.EqualTo(before));
+                    yield return Activate(ButtonFor("赠予伏羲八卦图"), "mouse");
+                    yield return Activate(ButtonFor("是的"), "mouse");
+                    Assert.That(favor.GetFavorByActor((int)PlayerActorId.WenHui), Is.EqualTo(before + 5));
+                    Assert.That(Speech(), Does.Contain("+5"));
                     Assert.That(inventory.GetQuantity(6301), Is.EqualTo(1));
                     Assert.That(crafting.Capture().KnownBlueprints, Does.Contain(6301));
                     yield return Activate(ButtonFor("返回"), "mouse");

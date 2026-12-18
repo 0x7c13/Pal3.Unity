@@ -121,7 +121,7 @@ namespace Pal3.Game.GameSystems.Special
                     Investment = _state.Investment,
                     ModeName = Modes[_state.Manage],
                     Money = _inventory.GetTotalMoney(),
-                    PeriodLabel = Adjustment(_state.Period),
+                    PeriodLabel = MainMenu.PawnshopPeriods[_state.Period],
                     AccrualLabel = Adjustment(_state.Accrual),
                     UnhockLabel = Adjustment(_state.Unhock),
                     Invest = _rules.Get(_state.Level, "Invest") != 0 ? () => Invest(1) : null,
@@ -226,7 +226,8 @@ namespace Pal3.Game.GameSystems.Special
 
             void Stock(int selectedId, int fallbackIndex = 0)
             {
-                EnsureStock();
+                // Old saves can omit policies that the player never opened.
+                EnsureStock(_state.Manage);
                 EnsureVisible();
                 HashSet<int> purchased = _state.Purchased[_state.Manage];
                 int[] stock = _state.Visible[_state.Manage].Where(id => !purchased.Contains(id)).ToArray();
@@ -402,6 +403,10 @@ namespace Pal3.Game.GameSystems.Special
                 _state.Stock.Clear();
                 _state.Purchased.Clear();
                 _state.Visible.Clear();
+                // HS_Control::MakeData excludes antiques owned at upgrade time,
+                // before any policy is selected or the player leaves the shop.
+                for (int mode = 0; mode < Modes.Length; mode++)
+                    EnsureStock(mode);
             }
             return true;
         }
@@ -413,9 +418,9 @@ namespace Pal3.Game.GameSystems.Special
         internal static bool IsAllowedStock(int id) => id is not (>= 6119 and <= 6125) &&
             id is not (>= 6408 and <= 6413) && id is not (6427 or 6001 or 6010 or 6021 or 6023 or 6025 or 6026);
 
-        private void EnsureStock()
+        private void EnsureStock(int mode)
         {
-            if (_state.Stock.ContainsKey(_state.Manage))
+            if (_state.Stock.ContainsKey(mode))
                 return;
             var pools = new[]
             {
@@ -424,10 +429,10 @@ namespace Pal3.Game.GameSystems.Special
                 _items.Where(pair => IsAllowedStock(pair.Key) && pair.Value.Type == ItemType.Antique && !_inventory.HaveItem(pair.Key)).Select(pair => pair.Key).ToList(),
             };
             int count = Math.Clamp((int)_rules.Get(_state.Level, "PropNum"), 0, 50);
-            double resume = _rules.Proportion(_state.Level, _state.Manage, 0);
-            double attack = (1 - resume) * _rules.Proportion(_state.Level, _state.Manage, 1);
-            double antique = (1 - resume) * (1 - _rules.Proportion(_state.Level, _state.Manage, 1)) *
-                _rules.Proportion(_state.Level, _state.Manage, 2);
+            double resume = _rules.Proportion(_state.Level, mode, 0);
+            double attack = (1 - resume) * _rules.Proportion(_state.Level, mode, 1);
+            double antique = (1 - resume) * (1 - _rules.Proportion(_state.Level, mode, 1)) *
+                _rules.Proportion(_state.Level, mode, 2);
             double total = resume + attack + antique;
             int[] quotas = new int[3];
             if (total > 0)
@@ -447,8 +452,8 @@ namespace Pal3.Game.GameSystems.Special
                     pools[kind].RemoveAt(index);
                 }
             }
-            _state.Stock[_state.Manage] = stock;
-            _state.Purchased[_state.Manage] = new HashSet<int>();
+            _state.Stock[mode] = stock;
+            _state.Purchased[mode] = new HashSet<int>();
         }
 
         private void EnsureVisible()

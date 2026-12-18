@@ -279,6 +279,8 @@ namespace Pal3.Game.Dev
         }
 
 #if PAL3
+        internal static readonly string[] PawnshopPeriods = { "长", "普通", "短" };
+
         internal sealed class NativePawnshopHomeModel
         {
             internal int Level;
@@ -656,10 +658,10 @@ namespace Pal3.Game.Dev
 
             _nativeView.Text("Policy params heading", "分红与营业策略",
                 new Rect(right.x + 24, right.y + 20, right.width - 48, 30), 21, NativeAccentGold);
-            _nativeView.Text("Policy params sub", "各项设为高、中、低三档，影响定期分红收益",
+            _nativeView.Text("Policy params sub", "当期长短、利息和赎当比例会影响分红",
                 new Rect(right.x + 24, right.y + 52, right.width - 48, 24), 15, NativeLight);
 
-            RenderPawnshopPolicyRow("当期", period, levels, setPeriod, right.x + 24, right.y + 106, right.width - 48);
+            RenderPawnshopPolicyRow("当期", period, PawnshopPeriods, setPeriod, right.x + 24, right.y + 106, right.width - 48);
             RenderPawnshopPolicyRow("利息", accrual, levels, setAccrual, right.x + 24, right.y + 184, right.width - 48);
             RenderPawnshopPolicyRow("赎当", unhock, levels, setUnhock, right.x + 24, right.y + 262, right.width - 48);
 
