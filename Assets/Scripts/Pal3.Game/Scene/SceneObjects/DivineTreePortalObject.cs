@@ -30,7 +30,45 @@ namespace Pal3.Game.Scene.SceneObjects
     [ScnSceneObject(SceneObjectType.DivineTreePortal)]
     public sealed class DivineTreePortalObject : SceneObject
     {
-        private float MOVEMENT_ANIMATION_DURATION = 3f;
+        private const float MOVEMENT_ANIMATION_DURATION = 3f;
+#if PAL3
+        private const float CountdownSeconds = 4f;
+        private bool _descending;
+        private float _elapsed;
+
+        internal static int SelectScript(int upper, int lower, bool landedFromJump) =>
+            landedFromJump ? lower : upper;
+
+        private int Destination(bool landedFromJump) =>
+            SelectScript(ObjectInfo.Parameters[0], ObjectInfo.Parameters[1], landedFromJump);
+
+        internal bool TryAdvanceCountdown(float deltaTime)
+        {
+            if (!_isCountdownPending || _isInteractionInProgress || !IsActivated)
+                return false;
+            _elapsed += deltaTime;
+            if (_elapsed < CountdownSeconds)
+                return false;
+            _isCountdownPending = false;
+            ServiceLocator.GetExisting<InformationManager>()?.ClearContextNote(this);
+            _isInteractionInProgress = true;
+            return true;
+        }
+
+        internal bool TryBeginDescent()
+        {
+            if (!IsActivated || _isInteractionInProgress || Destination(true) == ScriptConstants.InvalidScriptId)
+                return false;
+
+            CancelCountdown();
+            _cancellationTokenSource = new CancellationTokenSource();
+            _descending = true;
+            _isInteractionInProgress = true;
+            return true;
+        }
+#elif PAL3A
+        private const float CountdownSeconds = 3f;
+#endif
 
         private StandingPlatformController _platformController;
         private CancellationTokenSource _cancellationTokenSource = new ();
@@ -58,30 +96,50 @@ namespace Pal3.Game.Scene.SceneObjects
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
 
+#if PAL3A
             _platformController.OnPlayerActorEntered += OnPlayerActorEntered;
             _platformController.OnPlayerActorExited += OnPlayerActorExited;
+#endif
 
             return sceneObjectGameEntity;
         }
 
-        private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
+#if PAL3A
+        private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity) => EnterPlatform();
+
+        private void OnPlayerActorExited(object sender, IGameEntity playerActorGameEntity) => CancelCountdown();
+#endif
+
+        internal void EnterPlatform()
         {
             if (_isInteractionInProgress || _isCountdownPending)
                 return;
 
-            _isCountdownPending = true;
             var information = ServiceLocator.GetExisting<InformationManager>();
             #if PAL3
-            information?.ShowContextNote(this, "等待三秒后，根据当前人物，会向上或向下传送哦。");
+            bool canAscend = Destination(false) != ScriptConstants.InvalidScriptId;
+            bool canDescend = Destination(true) != ScriptConstants.InvalidScriptId;
+            if (!canAscend && !canDescend)
+                return;
+
+            information?.ShowContextNote(this, !canAscend ? "在莲台上原地跳跃可降至下层。" :
+                canDescend ? "站立四秒上升，原地跳跃下降。" : "站立四秒后，莲台将带你上升。");
+            if (!canAscend)
+                return;
+            _descending = false;
+            _elapsed = 0;
             #elif PAL3A
             information?.ShowContextNote(this, "等待三秒后，会开始传送哦。");
             #endif
+            _isCountdownPending = true;
             _cancellationTokenSource.Cancel();
             _cancellationTokenSource = new CancellationTokenSource();
+#if PAL3A
             Pal3.Instance.StartCoroutine(CountDownForInteractionAsync(_cancellationTokenSource.Token));
+#endif
         }
 
-        private void OnPlayerActorExited(object sender, IGameEntity playerActorGameEntity)
+        internal void CancelCountdown()
         {
             if (_isInteractionInProgress) return;
             _isCountdownPending = false;
@@ -89,12 +147,13 @@ namespace Pal3.Game.Scene.SceneObjects
             _cancellationTokenSource.Cancel();
         }
 
+#if PAL3A
         private IEnumerator CountDownForInteractionAsync(CancellationToken cancellationToken)
         {
             var scenes = ServiceLocator.Instance.Get<SceneManager>();
             var states = ServiceLocator.Instance.Get<GameStateManager>();
             float elapsed = 0f;
-            while (elapsed < 3f)
+            while (elapsed < CountdownSeconds)
             {
                 yield return null;
                 if (cancellationToken.IsCancellationRequested)
@@ -109,6 +168,7 @@ namespace Pal3.Game.Scene.SceneObjects
             _isInteractionInProgress = true;
             RequestForInteraction();
         }
+#endif
 
         public override bool IsDirectlyInteractable(float distance) => false;
 
@@ -117,64 +177,55 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
             #if PAL3
-            int upperLevelScriptId = ObjectInfo.Parameters[0];
-            int lowerLevelScriptId = ObjectInfo.Parameters[1];
-
-            bool? shouldGoUp = null;
-
-            if (upperLevelScriptId == ScriptConstants.InvalidScriptId)
-            {
-                shouldGoUp = false;
-            }
-            if (lowerLevelScriptId == ScriptConstants.InvalidScriptId)
-            {
-                shouldGoUp = true;
-            }
-
-            if (!shouldGoUp.HasValue)
-            {
-                shouldGoUp = (PlayerActorId) ctx.PlayerActorGameEntity.GetComponent<ActorController>().GetActor().Id is
-                    PlayerActorId.JingTian or PlayerActorId.XueJian;
-            }
+            if (!_isInteractionInProgress)
+                yield break;
+            bool shouldGoUp = !_descending;
+            int destination = Destination(_descending);
             #elif PAL3A
-            bool? shouldGoUp = ObjectInfo.Parameters[0] == 1;
+            bool shouldGoUp = ObjectInfo.Parameters[0] == 1;
             #endif
 
             IGameEntity portalEntity = GetGameEntity();
             CancellationToken lifetime = _cancellationTokenSource.Token;
             bool IsCurrent() => !lifetime.IsCancellationRequested && IsActivated && !portalEntity.IsNullOrDisposed();
-            if (!IsCurrent())
-                yield break;
-            Vector3 platformPosition = _platformController.Transform.Position;
-            Vector3 actorStandingPosition = new(
-                platformPosition.x,
-                _platformController.GetPlatformHeight(),
-                platformPosition.z);
+            try
+            {
+                if (!IsCurrent())
+                    yield break;
+                Vector3 platformPosition = _platformController.Transform.Position;
+                Vector3 actorStandingPosition = new(
+                    platformPosition.x,
+                    _platformController.GetPlatformHeight(),
+                    platformPosition.z);
 
-            ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
+                ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
 
-            yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
+                yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
 
-            if (!IsCurrent())
-                yield break;
-            Vector3 finalPosition = portalEntity.Transform.Position;
-            finalPosition.y += shouldGoUp.Value ? 10f : -10f;
+                if (!IsCurrent())
+                    yield break;
+                Vector3 finalPosition = portalEntity.Transform.Position;
+                finalPosition.y += shouldGoUp ? 10f : -10f;
 
-            yield return portalEntity.Transform.MoveAsync(finalPosition,
-                MOVEMENT_ANIMATION_DURATION,
-                AnimationCurveType.Sine, lifetime);
+                yield return portalEntity.Transform.MoveAsync(finalPosition,
+                    MOVEMENT_ANIMATION_DURATION,
+                    AnimationCurveType.Sine, lifetime);
 
-            yield return null;
-            if (!IsCurrent())
-                yield break;
+                yield return null;
+                if (!IsCurrent())
+                    yield break;
 
-            #if PAL3
-            Pal3.Instance.Execute(new ScriptExecuteCommand(shouldGoUp.Value ? upperLevelScriptId : lowerLevelScriptId));
-            #elif PAL3A
-            ExecuteScriptIfAny();
-            #endif
-
-            _isInteractionInProgress = false;
+#if PAL3
+                Pal3.Instance.Execute(new ScriptExecuteCommand(destination));
+#elif PAL3A
+                ExecuteScriptIfAny();
+#endif
+            }
+            finally
+            {
+                if (lifetime == _cancellationTokenSource.Token)
+                    _isInteractionInProgress = false;
+            }
         }
 
         public override void Deactivate()
@@ -190,8 +241,10 @@ namespace Pal3.Game.Scene.SceneObjects
 
             if (_platformController != null)
             {
+#if PAL3A
                 _platformController.OnPlayerActorEntered -= OnPlayerActorEntered;
                 _platformController.OnPlayerActorExited -= OnPlayerActorExited;
+#endif
                 _platformController.Destroy();
                 _platformController = null;
             }

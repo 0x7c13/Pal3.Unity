@@ -169,6 +169,53 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCompletionWishPoolExplainsUnchargedDonationWhenMedicineIsFull()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<CraftingManager>();
+            var inventory = Get<InventoryManager>();
+            var native = (UI.NativeInformationView)Field(Get<UI.InformationManager>(), "_nativeInformation");
+            var note = (TMPro.TextMeshProUGUI)Field(native, "_noteText");
+            var random = Random.state;
+            try
+            {
+                crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4800 });
+                inventory.RestoreInventory(100, new()
+                {
+                    [6201] = 99
+                });
+                native.Clear();
+                crafting.OpenWishPool();
+                yield return null;
+                int seed = Enumerable.Range(0, 1000).First(value =>
+                {
+                    Random.InitState(value);
+                    return CraftingManager.WishPoolAward(100, Random.Range(0, 100)) == 6201;
+                });
+                Random.InitState(seed);
+                ButtonFor("投入 100 文").onClick.Invoke();
+                Assert.That(note.text, Does.Contain("未扣钱").And.Contain("许愿池金额不变"));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(100));
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
+                Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(4800));
+
+                Assert.That(inventory.TryTake(6201, 1), Is.True);
+                crafting.OpenWishPool();
+                yield return null;
+                Random.InitState(seed);
+                ButtonFor("投入 100 文").onClick.Invoke();
+                Assert.That(inventory.GetTotalMoney(), Is.Zero);
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
+                Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(4900));
+            }
+            finally
+            {
+                Get<MainMenu>().CloseServiceMenu();
+                Random.state = random;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionWishPoolChargesOnceAndPermanentlyRewardsJingTian()
         {
             yield return BootAndEnter();
@@ -363,6 +410,95 @@ namespace Pal3.Game.Tests
                 Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(reset ? 0 : 5000));
                 Assert.That(Field(crafting, "_wishPresentation"), Is.Null);
                 Assert.That(Field(crafting, "_wishPool"), Is.Null);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SpecialSwitchInterruptedSkillPreservesTheMechanismForRetry()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m23", "3");
+            var mechanism = (SpecialSwitchObject)scene.GetSceneObject(16);
+            var uses = mechanism.ObjectInfo.Times;
+            using var sounds = new OperationFeedbackSoundProbe();
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(16));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(0));
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "interrupted skill");
+            CollectionAssert.DoesNotContain(sounds.Names(), "we026");
+            Assert.That(mechanism.IsActivated, Is.True);
+            Assert.That(mechanism.ObjectInfo.Times, Is.EqualTo(uses));
+
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(16));
+            yield return Wait(() => !mechanism.IsActivated, "the next skill can still clear the mechanism");
+            Assert.That(sounds.Names().Count(name => name == "we026"), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SpecialSwitchAndJumpRecoverMissingActionsForRestoredRedLongKui()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m20", "3");
+            const int role = (int)PlayerActorId.LongKui;
+            Pal3.Instance.Execute(new ActorActivateCommand(role, 1));
+            Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(role));
+            var entity = scene.GetActorGameEntity(role);
+            var form = entity.GetComponent<LongKuiController>();
+            var action = entity.GetComponent<VertexAnimationActorActionController>();
+            var mechanism = (SpecialSwitchObject)scene.GetSceneObject(17);
+
+            // A restored snapshot can apply the red form after binding the leader.
+            Pal3.Instance.Execute(new LongKuiSwitchModeCommand(1));
+            Assert.That(form.GetCurrentMode(), Is.EqualTo(1));
+            Assert.That(scene.GetActor(role).HasAction("c07"), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(17));
+            yield return Wait(() => !mechanism.IsActivated, "Long Kui must be able to finish the M20 mechanism");
+            Assert.That(form.GetCurrentMode(), Is.Zero);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "mechanism releases control");
+
+            Pal3.Instance.Execute(new LongKuiSwitchModeCommand(1));
+            Assert.That(scene.GetActor(role).HasAction("c04"), Is.False);
+            action.PerformAction(ActorActionType.Jump, overwrite: true, loopCount: 1);
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c04").IgnoreCase);
+            Assert.That(form.GetCurrentMode(), Is.Zero);
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(role));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator SpecialSwitchWaitsForActualSkillCompletionBeforePlayingItsCue()
+        {
+            yield return BootAndEnter();
+            using var sounds = new OperationFeedbackSoundProbe();
+            foreach (var (city, room, id, role, cue) in new[]
+            {
+                ("m23", "3", 16, 0, "we026"), ("m09", "2", 29, 1, "we027"),
+                ("m20", "3", 17, 2, "we028"), ("m20", "2", 12, 3, "we029"),
+                ("m03", "1", 5, 4, "we030"),
+            })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var mechanism = (SpecialSwitchObject)scene.GetSceneObject(id);
+                Assert.That(mechanism.IsActivated, Is.True);
+                Assert.That(mechanism.ObjectInfo.Parameters[0], Is.EqualTo(role));
+                Pal3.Instance.Execute(new ActorActivateCommand(role, 1));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(role));
+                sounds.Commands.Clear();
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                var model = scene.GetActorGameEntity(role).GetComponent<Rendering.Renderer.Mv3ModelRenderer>();
+                model.SetAnimationTimeScale(0);
+                try
+                {
+                    yield return new WaitForSeconds(1.5f);
+                    CollectionAssert.DoesNotContain(sounds.Names(), cue);
+                    Assert.That(mechanism.IsActivated, Is.True);
+                }
+                finally
+                {
+                    model.SetAnimationTimeScale(1);
+                }
+                yield return Wait(() => !mechanism.IsActivated, $"Actor {role} should clear {city}/{room} after the skill finishes");
+                Assert.That(sounds.Names().Count(name => name == cue), Is.EqualTo(1));
             }
         }
 

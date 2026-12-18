@@ -20,7 +20,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.DataReader.Scn;
     using Data;
     using Engine.Core.Abstraction;
-    using Engine.Coroutine;
+    using Script.Waiter;
     using Engine.Extensions;
 
     using Color = Core.Primitives.Color;
@@ -81,8 +81,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
             var owner = GetGameEntity();
             bool IsCurrent() => IsCurrentRoom(ctx) && IsActivated && ReferenceEquals(owner, GetGameEntity());
-            PlayerActorId actorId = (PlayerActorId)ctx.PlayerActorGameEntity
-                .GetComponent<ActorController>().GetActor().Id;
+            var actor = ctx.PlayerActorGameEntity.GetComponent<ActorController>();
+            PlayerActorId actorId = (PlayerActorId)actor.GetActor().Id;
 
             if (!Enum.IsDefined(typeof(PlayerActorId), actorId))
                 yield break;
@@ -96,12 +96,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
             Pal3.Instance.Execute(new PlayerActorLookAtSceneObjectCommand(ObjectInfo.Id));
-            Pal3.Instance.Execute(new ActorPerformActionCommand(ActorConstants.PlayerActorVirtualID,
-                    ActorConstants.ActionToNameMap[ActorActionType.Skill], 1));
+            var action = ctx.PlayerActorGameEntity.GetComponent<VertexAnimationActorActionController>();
+            if (action == null)
+                yield break;
+            var skill = new WaitUntilCanceled();
+            action.PerformAction(ActorActionType.Skill, overwrite: true, loopCount: 1, waiter: skill);
+            while (IsCurrent() && actor != null && actor.IsActive && skill.ShouldWait())
+                yield return null;
 
-            yield return CoroutineYieldInstruction.WaitForGameSeconds(1.2f); // Wait for actor animation to finish
-
-            if (!IsCurrent())
+            if (!IsCurrent() || actor == null || !actor.IsActive || action == null || !action.DidFinishAction(skill))
                 yield break;
 
             string sfxName = actorId switch

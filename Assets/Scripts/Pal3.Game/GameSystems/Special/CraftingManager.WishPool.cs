@@ -96,7 +96,7 @@ namespace Pal3.Game.GameSystems.Special
                 return;
             if (!TryDonateWishPool(_state, _inventory, amount, UnityEngine.Random.Range(0, 100), out int item))
             {
-                string message = _inventory.GetTotalMoney() < amount ? "金钱不足。" : "奖励物品持有已达上限。";
+                string message = _inventory.GetTotalMoney() < amount ? "金钱不足。" : "奖励物品持有已达上限，本次未扣钱，许愿池金额不变。";
                 _menu().CloseServiceMenu();
                 Pal3.Instance.Execute(new UIDisplayNoteCommand(message));
                 return;

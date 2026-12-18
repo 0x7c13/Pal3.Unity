@@ -13,6 +13,7 @@ namespace Pal3.Game.GameSystems.Special
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
@@ -49,7 +50,7 @@ namespace Pal3.Game.GameSystems.Special
         private SceneChallengeState _state = new();
         private readonly Guid _callbackLock = Guid.NewGuid();
         private PalScriptRunner _callback;
-        private readonly HashSet<int> _wolfRunners = new();
+        private readonly Dictionary<int, Vector3> _wolfRunners = new();
         private readonly TextMeshProUGUI _hud;
         private readonly Color _hudColor;
         private int _hudKind, _hudSeconds = -1;
@@ -300,6 +301,7 @@ namespace Pal3.Game.GameSystems.Special
                 if (entity.IsNullOrDisposed() || !entity.GetComponent<ActorController>().IsActive)
                     continue;
                 Vector3 away = entity.Transform.Position - player.Transform.Position;
+                away.y = 0;
                 if (away.magnitude < 24f.ToUnityDistance())
                 {
                     if (_replayCompleted == null)
@@ -315,31 +317,85 @@ namespace Pal3.Game.GameSystems.Special
                 var movement = entity.GetComponent<ActorMovementController>();
                 var animation = entity.GetComponent<ActorActionController>();
                 movement.CancelMovement();
-                bool running = ShouldWolfRun(away.magnitude, _wolfRunners.Contains(actor.Id));
-                if (!running)
+                bool running = _wolfRunners.TryGetValue(actor.Id, out Vector3 velocity);
+                if (!ShouldWolfRun(away.magnitude, running))
                 {
                     _wolfRunners.Remove(actor.Id);
                     if (animation.GetCurrentAction() != actor.GetIdleAction())
                         animation.PerformAction(actor.GetIdleAction());
                     continue;
                 }
-                _wolfRunners.Add(actor.Id);
-                Vector3 position = entity.Transform.Position;
-                Vector3? destination = FindWolfEscape(position, player.Transform.Position, entity.Transform.Forward,
-                    point => HasClearSight(scene.GetTilemap(), movement, point));
-                if (!destination.HasValue)
-                    continue;
                 string run = actor.GetMovementAction(MovementMode.Run);
                 float runTimeScale = actor.GetMovementAnimationTimeScale(MovementMode.Run);
                 if (animation.GetCurrentAction() != run ||
                     !Mathf.Approximately(animation.CurrentActionTimeScale, runTimeScale))
                     animation.PerformActionWithTimeScale(run, runTimeScale);
-                movement.MoveTowardsOnCurrentLayer(destination.Value, MovementMode.Run,
-                    actor.GetMovementSpeed(MovementMode.Run) * 1.4f * deltaTime, float.MaxValue);
+
+                // UpdateWolf switches to ACT_RUN first. EvasionPlayer begins on
+                // the next update, with the zero velocity established by standing.
+                if (running)
+                    EvadePlayer(scene, movement, player.Transform.Position, ref velocity, deltaTime);
+                _wolfRunners[actor.Id] = velocity;
             }
         }
 
         private static readonly float WolfEvasionDistance = (12f * 12).ToUnityDistance();
+        private static readonly float RunForce = 1200f.ToUnityDistance(); // datascript/scene.txt
+
+        internal static Vector3 SteerEscape(Vector3 velocity, Vector3 direction, float deltaTime)
+        {
+            // Role::UpdateSeek -> Velocity2Steer -> EvasionPlayer. 1.4 is a cap,
+            // while the desired velocity is the ordinary player run speed.
+            const float speed = ActorConstants.PlayerActorRunSpeed;
+            direction.y = 0;
+            Vector3 force = Vector3.ClampMagnitude(direction.normalized * speed - velocity, RunForce);
+            return Vector3.ClampMagnitude(velocity + force * (deltaTime * 4f), speed * 1.4f);
+        }
+
+        internal static Vector3 SteerStarEscape(Vector3 velocity, Vector3 direction, float distance, float deltaTime)
+        {
+            float factor = Mathf.Clamp01(2f - distance / WolfEvasionDistance);
+            if (factor == 0)
+                return Vector3.zero;
+            if (factor == 1)
+                return SteerEscape(velocity, direction, deltaTime);
+
+            // UpdateStar scales the velocity itself after steering. Integrate the
+            // same recurrence at a 60 Hz reference rate so a 120 Hz display does
+            // not apply the slowdown twice for the same travel time.
+            const float rate = 60f;
+            Vector3 next = SteerEscape(velocity, direction, 1f / rate) * factor;
+            float retained = (1f - 4f / rate) * factor;
+            float steps = (1f - Mathf.Pow(retained, deltaTime * rate)) / (1f - retained);
+            return velocity + (next - velocity) * steps;
+        }
+
+        internal static void EvadePlayer(GameScene scene, ActorMovementController movement,
+            Vector3 player, ref Vector3 velocity, float deltaTime, bool star = false)
+        {
+            Vector3 position = movement.Transform.Position;
+            Vector3? destination = FindWolfEscape(position, player, movement.Transform.Forward,
+                point => HasClearSight(scene.GetTilemap(), movement, point));
+            Vector3 offset = player - position;
+            offset.y = 0;
+            if (!destination.HasValue)
+                velocity = Vector3.zero;
+            else if (star)
+                velocity = SteerStarEscape(velocity, destination.Value - position, offset.magnitude, deltaTime);
+            else
+                velocity = SteerEscape(velocity, destination.Value - position, deltaTime);
+            if (star && offset.magnitude >= 2 * WolfEvasionDistance)
+                movement.Transform.Forward = offset.normalized;
+            MoveEscape(movement, velocity, deltaTime);
+        }
+
+        internal static void MoveEscape(ActorMovementController movement, Vector3 velocity, float deltaTime)
+        {
+            float step = Mathf.Min(velocity.magnitude * deltaTime, ActorMovementController.MaxGroundStep);
+            if (step > 0)
+                movement.MoveTowardsOnCurrentLayer(movement.Transform.Position + velocity,
+                    MovementMode.Run, step, float.MaxValue);
+        }
 
         internal static bool ShouldWolfRun(float distance, bool running) =>
             running ? distance <= WolfEvasionDistance * 1.4f : distance < WolfEvasionDistance;
@@ -353,7 +409,8 @@ namespace Pal3.Game.GameSystems.Special
                 forward = Vector3.forward;
             for (int angle = 0; angle < 360; angle += 30)
             {
-                Vector3 point = position + Quaternion.AngleAxis(angle, Vector3.up) * forward.normalized * WolfEvasionDistance;
+                // GlobalizePosition starts at the side axis, then turns toward forward.
+                Vector3 point = position + Quaternion.AngleAxis(90 - angle, Vector3.up) * forward.normalized * WolfEvasionDistance;
                 float distance = (point - player).sqrMagnitude;
                 if (distance > farthest && reachable(point))
                 {

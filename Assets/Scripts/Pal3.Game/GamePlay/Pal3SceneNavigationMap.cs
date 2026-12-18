@@ -180,6 +180,51 @@ namespace Pal3.Game.GamePlay
                 : passable && state.NonBlocking;
         }
 
+        // Scene::CanJump checks each crossed cell but tests the destination
+        // separately with CanGoTile. A blocked ray falls back to its last floor.
+        internal Vector2Int FindReachableJumpTile(int layer, Vector2Int from, Vector2Int to)
+        {
+            int dx = Math.Abs(to.x - from.x);
+            int dy = Math.Abs(to.y - from.y);
+            int sx = Math.Sign(to.x - from.x);
+            int sy = Math.Sign(to.y - from.y);
+            int major = Math.Max(dx, dy);
+            int minor = Math.Min(dx, dy);
+            int error = 2 * minor - major;
+            Vector2Int current = from;
+            Vector2Int nearest = from;
+            for (int step = 0; step < major; step++)
+            {
+                if (!Inside(layer, current.x, current.y) ||
+                    _tile(layer, current.x, current.y) is not { } tile)
+                    return nearest;
+
+                // Type 38 can grant takeoff and ground but only type 44 bypasses
+                // the native obstacle test along the ray (Scene::CanJump).
+                int owner = GetOwner(layer, current.x, current.y);
+                if (tile.DistanceToNearestObstacle <= 1 && tile.FloorType != Core.Contract.Enums.FloorType.Jumpable &&
+                    (owner == EmptyOwner || (int)_authored[owner].Type != 44))
+                    return nearest;
+                if (CanGoTile(layer, current.x, current.y))
+                    nearest = current;
+                if (error >= 0)
+                {
+                    if (dy > dx)
+                        current.x += sx;
+                    else
+                        current.y += sy;
+                    error -= 2 * major;
+                }
+                if (dy > dx)
+                    current.y += sy;
+                else
+                    current.x += sx;
+                error += 2 * minor;
+            }
+
+            return CanGoTile(layer, from.x, from.y) && CanGoTile(layer, to.x, to.y) ? to : nearest;
+        }
+
         internal bool CanGoInteractionTile(int layer, int x, int y, int allowedSceneObjectId)
         {
             if (!Inside(layer, x, y) || _tile(layer, x, y) is not { } tile)

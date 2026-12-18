@@ -66,6 +66,7 @@ namespace Pal3.Game.Tests
                     Pal3.Instance.Execute(new PlayerInteractionRequest());
                     Assert.That(action.GetCurrentAction(), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Jump]));
                     Assert.That(action.GetCurrentAction(), Is.EqualTo("c04"), "Actual PAL3 mapping, not A c05.");
+                    Assert.That(action.CurrentActionTimeScale, Is.EqualTo(4f));
                     yield return null;
                     Assert.That(entity.Transform.Position, Is.EqualTo(start));
                     if (phase != "reset-crouch")
@@ -76,6 +77,7 @@ namespace Pal3.Game.Tests
                     if (phase == "normal")
                     {
                         yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "PAL3 normal jump landing completes");
+                        Assert.That(action.CurrentActionTimeScale, Is.EqualTo(1f));
                         Assert.That(Vector2.Distance(new Vector2(start.x, start.z),
                             new Vector2(entity.Transform.Position.x, entity.Transform.Position.z)), Is.GreaterThan(1f));
                         continue;

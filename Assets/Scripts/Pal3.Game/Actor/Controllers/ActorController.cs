@@ -21,6 +21,9 @@ namespace Pal3.Game.Actor.Controllers
     using Input;
     using GamePlay;
     using Script.Waiter;
+#if PAL3
+    using State;
+#endif
 
     using Quaternion = UnityEngine.Quaternion;
     using Vector3 = UnityEngine.Vector3;
@@ -219,6 +222,17 @@ namespace Pal3.Game.Actor.Controllers
 
         private void TryStartContactEncounter(ActorController player)
         {
+#if PAL3
+            // Script command 204 can restore the player's dynamic body before input
+            // resumes. Role::UpdateMonster tests for combat again on the next scene update.
+            GameState state = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
+            if (state != GameState.Gameplay)
+            {
+                // Do not queue a second encounter against an active battle.
+                _deferredEncounterPlayer = state == GameState.Combat ? null : player;
+                return;
+            }
+#endif
             // Role::UpdateMonster checks foot height. The tall collision capsules
             // can touch across a ledge before the player reaches the same level.
             if (MathF.Abs(Transform.Position.y - player.Transform.Position.y) >= 2f * ActorConstants.RoleRadius.ToUnityDistance())
@@ -233,7 +247,7 @@ namespace Pal3.Game.Actor.Controllers
 
         private void OnCollisionStay(UnityEngine.Collision collision)
         {
-            // Only retry contacts rejected for height, never a dispatched encounter.
+            // Only retry deferred contacts, never a dispatched encounter.
             var player = _deferredEncounterPlayer;
             if (player != null && collision.gameObject == player.gameObject &&
                 ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == player.GetActor().Id)

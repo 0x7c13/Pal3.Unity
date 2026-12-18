@@ -1750,6 +1750,37 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpTapCanLandOnTheAdjacentM01Tile()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "2");
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(new Vector2Int(64, 113), 0);
+            var near = map.GetWorldPosition(new Vector2Int(64, 114), 0);
+            var aimed = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.forward, near);
+            Assert.That(aimed.layer, Is.Zero);
+            Assert.That(aimed.position, Is.EqualTo(near));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpTapJustBeyondTheFarBankTriggerCanWalkBackToJumpAgain()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "1");
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(new Vector2Int(240, 114), 0);
+            var edge = new Vector2Int(240, 123);
+            var target = new Vector2Int(240, 124);
+            var landing = map.GetWorldPosition(target, 0);
+            Assert.That(scene.IsPositionInsideJumpableArea(0, target), Is.False);
+            Assert.That(scene.IsPositionInsideJumpableArea(0, edge), Is.True);
+            Assert.That(map.HasDirectWalkingRoute(0, landing, start), Is.False);
+            Assert.That(map.HasDirectWalkingRoute(0, landing, map.GetWorldPosition(edge, 0)), Is.True);
+            Assert.That(PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.forward, landing).position,
+                Is.EqualTo(landing));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator JumpPrefersFirstBankAcrossTheGapUnlessAimingAtThisBank()
         {
             yield return BootAndEnter();
