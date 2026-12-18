@@ -76,6 +76,27 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator TimedDialogueIndicatorUsesTheSameDeadlineAsTheResponse()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<DialogueManager>();
+            Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("请及时回应。"));
+            yield return Wait(() => Field(dialogue, "_timedDialogueIndicator") is RectTransform timer && timer.gameObject.activeSelf,
+                "timed dialogue indicator appears");
+            var label = (TextMeshProUGUI)Field(dialogue, "_timedDialogueLabel");
+            double elapsed = (double)Field(dialogue, "_reactionElapsed");
+            dialogue.Update((float)(4 - elapsed));
+#if PAL3
+            Assert.That(label.text, Is.EqualTo("限时 1秒"));
+#elif PAL3A
+            Assert.That(label.text, Is.EqualTo("已超时"));
+#endif
+            dialogue.Update(.001f);
+            Assert.That(label.text, Is.EqualTo("已超时"));
+            dialogue.Execute(new ResetGameStateCommand());
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator TimedDialogueFooterStaysBelowTheBodyAtFourNativeScreenSizes()
         {
             yield return BootAndEnter();
