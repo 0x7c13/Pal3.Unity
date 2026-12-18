@@ -7,6 +7,7 @@ namespace Pal3.ResourceBrowser
 {
     using System;
     using System.IO;
+    using Core.DataReader.Tga;
 
     // Validate dimensions before legacy decoders allocate buffers or access unsafe pixel data.
     public static class ResourceImageData
@@ -51,25 +52,15 @@ namespace Pal3.ResourceBrowser
             return data;
         }
 
-        // A pooled input can have spare capacity after the last byte in the entry.
+        // Byte-oriented preview clients require a standard bottom-left TGA.
+        // Runtime texture loaders decode the source orientation directly.
         internal static byte[] PrepareTga(byte[] data, int length)
         {
-            if (length < 18 || length > data.Length)
-                throw new InvalidDataException("Truncated image data.");
-            if (data[1] != 0 || data[2] != 2 || data[16] is not (24 or 32))
-                throw new InvalidDataException("Only uncompressed true-color 24/32-bit TGA images are supported.");
-            int width = Little16(data, 12);
-            int height = Little16(data, 14);
-            CheckSize(width, height);
-            int stride = data[16] / 8;
-            int offset = 18 + data[0];
-            if (length < offset + width * height * stride)
-                throw new InvalidDataException("Truncated image data.");
+            var (width, height, stride, offset) = TgaDecoder.ReadHeader(data, length);
             // The decoder reads exactly width * height pixels and ignores any TGA footer.
             if (data[0] == 0 && (data[17] & 0xf0) == 0)
                 return data;
 
-            // The runtime decoder expects a bottom-left origin and no image ID.
             var normalized = new byte[checked(18 + width * height * stride)];
             Array.Copy(data, normalized, 18);
             normalized[0] = 0;
@@ -77,9 +68,14 @@ namespace Pal3.ResourceBrowser
             for (int y = 0; y < height; y++)
             {
                 int sourceY = (data[17] & 32) != 0 ? height - y - 1 : y;
+                if ((data[17] & 16) == 0)
+                {
+                    Array.Copy(data, offset + sourceY * width * stride, normalized, 18 + y * width * stride, width * stride);
+                    continue;
+                }
                 for (int x = 0; x < width; x++)
                 {
-                    int sourceX = (data[17] & 16) != 0 ? width - x - 1 : x;
+                    int sourceX = width - x - 1;
                     Array.Copy(data, offset + (sourceY * width + sourceX) * stride,
                         normalized, 18 + (y * width + x) * stride, stride);
                 }
@@ -132,8 +128,6 @@ namespace Pal3.ResourceBrowser
             if (data.Length < length)
                 throw new InvalidDataException("Truncated image data.");
         }
-
-        private static int Little16(byte[] data, int at) => data[at] | data[at + 1] << 8;
 
         private static uint Little32(byte[] data, int at) => (uint)(data[at] | data[at + 1] << 8 | data[at + 2] << 16 | data[at + 3] << 24);
 

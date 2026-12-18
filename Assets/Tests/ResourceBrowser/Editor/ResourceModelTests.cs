@@ -10,6 +10,11 @@ namespace Pal3.ResourceBrowser.Tests
     using System.IO;
     using System.Linq;
     using System.Reflection;
+    using Engine.Core.Implementation;
+    using Engine.Services;
+    using Game.Data;
+    using Game.Rendering.Material;
+    using Game.Rendering.Renderer;
     using NUnit.Framework;
     using UnityEditor;
     using UnityEditor.SceneManagement;
@@ -36,6 +41,37 @@ namespace Pal3.ResourceBrowser.Tests
         [OneTimeTearDown]
         public void Cleanup() => _catalog?.Dispose();
 
+#if PAL3
+        [TestCase(@"item\EX01\EX011.tga")]
+        [TestCase(@"item\EX03\EX031.tga")]
+#elif PAL3A
+        [TestCase(@"item\DCA\DCA1.tga")]
+        [TestCase(@"role\102\102.tga")]
+        [TestCase(@"role\102\WWA2.tga")]
+        [TestCase(@"role\B13\B1302.tga")]
+        [TestCase(@"effect\fengchao\fengchao.tga")]
+        [TestCase(@"effectscn\skybox\10\10_FR.tga")]
+#endif
+        public void FieldTexturesMatchModelPreviewOrientation(string relative)
+        {
+            string path = @"basedata.cpk\" + relative;
+            using var preview = new ResourceModelPreview(_catalog, true);
+            var provider = new TextureProvider(_catalog.FileSystem, new TextureLoaderFactory(), new UnityTextureFactory(),
+                ResourceModelPreview.DirectoryOf(path));
+            var texture = provider.GetTexture(ResourceModelPreview.FileName(path));
+            Assert.That(texture, Is.Not.Null, path);
+            try
+            {
+                var actual = (Texture2D)texture.NativeObject;
+                var expected = preview.GetTexture(path);
+                Assert.That(actual.GetRawTextureData().AsSpan().SequenceEqual(expected.GetRawTextureData()), Is.True, path);
+            }
+            finally
+            {
+                texture.Destroy();
+            }
+        }
+
 #if PAL3A
         [TestCase(false)]
         [TestCase(true)]
@@ -57,10 +93,35 @@ namespace Pal3.ResourceBrowser.Tests
             body.SetOpacity(1f);
             CheckScale(target);
 
-            static void CheckScale(GameObject root)
+            // The field used to negate V for this actor, including its faded materials.
+            var cache = new TextureCache();
+            var factory = new UnityTextureFactory();
+            var provider = new TextureProvider(_catalog.FileSystem, new TextureLoaderFactory(), factory, folder, cache);
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), toon);
+            var field = preview.CreateObject("Field actor");
+            var renderer = field.AddComponent<Mv3ModelRenderer>();
+            try
+            {
+                renderer.Init(model, manager, provider, textureFactory: factory, animateTagWater: false);
+                var skin = (Texture2D)provider.GetTexture("b03.tga").NativeObject;
+                CheckScale(field, skin);
+                renderer.SetOpacity(.5f);
+                renderer.ChangeTexture("b03.tga");
+                CheckScale(field, skin);
+                renderer.SetOpacity(1f);
+                CheckScale(field, skin);
+            }
+            finally
+            {
+                renderer.Dispose();
+                cache.DisposeAll();
+            }
+
+            static void CheckScale(GameObject root, Texture skin = null)
             {
                 var passes = root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials)
-                    .Where(m => m.mainTexture != null && m.mainTexture.name.EndsWith("b03.tga", StringComparison.OrdinalIgnoreCase)).ToArray();
+                    .Where(m => skin != null ? m.mainTexture == skin :
+                        m.mainTexture != null && m.mainTexture.name.EndsWith("b03.tga", StringComparison.OrdinalIgnoreCase)).ToArray();
                 Assert.That(passes, Is.Not.Empty);
                 foreach (var pass in passes)
                     Assert.That(pass.mainTextureScale.y, Is.EqualTo(1f), pass.shader.name);

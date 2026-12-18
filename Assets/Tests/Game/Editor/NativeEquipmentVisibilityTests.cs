@@ -17,10 +17,13 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Gdb;
     using Core.DataReader.Ini;
     using Core.FileSystem;
+    using Data;
     using Dev;
+    using Engine.Core.Implementation;
     using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
+    using ResourceBrowser;
 
     public sealed class NativeEquipmentVisibilityTests
     {
@@ -71,6 +74,46 @@ namespace Pal3.Game.Tests
                         Assert.That(matchingInventoryCategories, Has.Length.EqualTo(1),
                             $"Regular ItemType.{itemType} must match exactly one regular inventory category.");
                         break;
+                }
+            }
+        }
+
+        [Test, Category("LocalGameData")]
+        public void SceneWeaponTexturesMatchBattlePixels()
+        {
+            string root = Environment.GetEnvironmentVariable(GameConstants.AppName + "_TEST_DATA_ROOT");
+            if (!Directory.Exists(root))
+                Assert.Ignore("Set the variant test data root to validate weapon textures.");
+
+            using var catalog = ResourceCatalog.OpenBattleRuntimeData(root, 936);
+            using var battle = new ResourceModelPreview(catalog, true);
+            var loaders = new TextureLoaderFactory();
+            var factory = new UnityTextureFactory();
+            string[] paths = catalog.FileSystem.Search("weapon")
+                .Where(path => path.StartsWith(FileConstants.WeaponFolderVirtualPath, StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetExtension(path).ToLowerInvariant() is ".tga" or ".dds")
+                .ToArray();
+            Assert.That(paths, Is.Not.Empty);
+            foreach (string path in paths)
+            {
+                // Request the original TGA name even on PAL3, where the archive supplies DDS instead.
+                string name = Path.ChangeExtension(ResourceModelPreview.FileName(path), ".tga");
+                // Keep DDS readable for the pixel comparison. World TGA uploads already are.
+                var usage = path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) ? TextureUsage.Sprite : TextureUsage.World;
+                var provider = new TextureProvider(catalog.FileSystem, loaders, factory,
+                    ResourceModelPreview.DirectoryOf(path), usage: usage, textureOverride: name);
+                var scene = provider.GetTexture(name);
+                Assert.That(scene, Is.Not.Null, path);
+                try
+                {
+                    var actual = (UnityEngine.Texture2D)scene.NativeObject;
+                    var expected = battle.GetTexture(path);
+                    Assert.That((actual.width, actual.height), Is.EqualTo((expected.width, expected.height)), path);
+                    Assert.That(actual.GetRawTextureData().AsSpan().SequenceEqual(expected.GetRawTextureData()), Is.True, path);
+                }
+                finally
+                {
+                    scene.Destroy();
                 }
             }
         }

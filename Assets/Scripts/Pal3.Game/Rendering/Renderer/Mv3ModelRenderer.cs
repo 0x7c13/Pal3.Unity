@@ -36,7 +36,6 @@ namespace Pal3.Game.Rendering.Renderer
         private const string MV3_MODEL_DEFAULT_TEXTURE_EXTENSION = ".tga";
 
         private ITextureResourceProvider _textureProvider;
-        private bool _normalizedTextureOrigin;
         private IMaterialManager _materialManager;
         private Color _tintColor;
 
@@ -151,8 +150,7 @@ namespace Pal3.Game.Rendering.Renderer
             ITextureFactory textureFactory = null,
             bool animateTagWater = true,
             bool attachLeft = true,
-            bool attachRight = true,
-            bool normalizedTextureOrigin = false)
+            bool attachRight = true)
         {
             Dispose();
 
@@ -161,7 +159,6 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 _materialManager = materialManager;
                 _textureProvider = textureProvider;
-                _normalizedTextureOrigin = normalizedTextureOrigin;
                 _tintColor = tintColor ?? Color.White;
                 _tagNodePolFile = tagNodePolFile;
 
@@ -388,10 +385,7 @@ namespace Pal3.Game.Rendering.Renderer
         {
             return new RenderModelOpacity(_materialManager, RendererType.Mv3, (texturePath, texture), default,
                 _tintColor, hasAlphaChannel ? GameBoxBlendFlag.AlphaBlend : GameBoxBlendFlag.Opaque,
-                // Resource previews and battles already normalize top-origin TGA
-                // pixels. Only the raw field loader needs the legacy UV correction.
-                configure: _normalizedTextureOrigin ? null : ApplyTextureScale,
-                returnMaterials: ReturnMaterials, sourceMaterial: sourceMaterial);
+                sourceMaterial: sourceMaterial);
         }
 
         // Body materials can be replaced when the hit animation starts.
@@ -416,17 +410,6 @@ namespace Pal3.Game.Rendering.Renderer
             if (_tagNodeRenderers != null)
                 foreach (PolyModelRenderer renderer in _tagNodeRenderers)
                     renderer?.SetOpacity(_opacity);
-        }
-
-        private static void ApplyTextureScale(IMaterial[] materials, string texturePath)
-        {
-#if PAL3A
-            float scaleY = Dev.TexturePatcher.TextureFileHasWrongTiling(texturePath) ? -1f : 1f;
-            foreach (IMaterial material in materials)
-            {
-                material.SetMainTextureScale(1f, scaleY);
-            }
-#endif
         }
 
         public void ChangeTexture(string textureName)
@@ -461,18 +444,6 @@ namespace Pal3.Game.Rendering.Renderer
 
             _textures[0] = texture;
             _textureHasAlphaChannel[0] = hasAlphaChannel;
-        }
-
-        private void ReturnMaterials(IMaterial[] materials)
-        {
-#if PAL3A
-            foreach (IMaterial material in materials)
-            {
-                material.SetMainTextureScale(1f, 1f);
-            }
-#endif
-
-            _materialManager.ReturnToPool(materials);
         }
 
         public void PauseAnimation()

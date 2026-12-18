@@ -31,8 +31,6 @@ namespace Pal3.Game.Rendering.Renderer
         private readonly Color _tint;
         private readonly GameBoxBlendFlag _blend;
         private readonly float? _waterAlpha;
-        private readonly Action<IMaterial[], string> _configure;
-        private readonly Action<IMaterial[]> _returnMaterials;
         private readonly List<StaticMeshRenderer> _renderers = new();
         private readonly float[] _thresholds;
         private (string name, ITexture2D texture) _texture;
@@ -50,7 +48,6 @@ namespace Pal3.Game.Rendering.Renderer
         public RenderModelOpacity(IMaterialManager manager, RendererType rendererType,
             (string name, ITexture2D texture) texture, (string name, ITexture2D texture) lightmap,
             Color tint, GameBoxBlendFlag blend, float? waterAlpha = null,
-            Action<IMaterial[], string> configure = null, Action<IMaterial[]> returnMaterials = null,
             GameBoxMaterial? sourceMaterial = null, bool allowOpaqueAlphaOptimization = false)
         {
             _manager = manager;
@@ -62,15 +59,12 @@ namespace Pal3.Game.Rendering.Renderer
             _tint = tint;
             _blend = blend;
             _waterAlpha = waterAlpha;
-            _configure = configure;
-            _returnMaterials = returnMaterials ?? manager.ReturnToPool;
             _normal = waterAlpha.HasValue
                 ? new[] { manager.CreateWaterMaterial(texture, lightmap, waterAlpha.Value) }
                 : manager.CreateStandardMaterials(rendererType, texture, lightmap, tint, blend, sourceMaterial);
             Materials = _normal;
             if (allowOpaqueAlphaOptimization && blend == GameBoxBlendFlag.AlphaBlend && _normal.Length == 2)
                 _opaqueOnly = new[] { _normal[0] };
-            _configure?.Invoke(_normal, texture.name);
             if (!waterAlpha.HasValue && blend != GameBoxBlendFlag.Opaque)
             {
                 _thresholds = new float[_normal.Length];
@@ -111,11 +105,7 @@ namespace Pal3.Game.Rendering.Renderer
             _opacity = opacity;
             if (!_waterAlpha.HasValue && _blend == GameBoxBlendFlag.Opaque && opacity < 1f)
             {
-                if (_faded == null)
-                {
-                    _faded = _manager.CreateStandardMaterials(_rendererType, _texture, _lightmap, _tint, GameBoxBlendFlag.AlphaBlend, _sourceMaterial);
-                    _configure?.Invoke(_faded, _texture.name);
-                }
+                _faded ??= _manager.CreateStandardMaterials(_rendererType, _texture, _lightmap, _tint, GameBoxBlendFlag.AlphaBlend, _sourceMaterial);
                 Materials = _faded;
             }
             else
@@ -176,7 +166,6 @@ namespace Pal3.Game.Rendering.Renderer
         {
             foreach (IMaterial material in materials)
                 material.SetMainTexture(_texture.texture);
-            _configure?.Invoke(materials, _texture.name);
         }
 
         public void Dispose()
@@ -186,9 +175,9 @@ namespace Pal3.Game.Rendering.Renderer
             _lightingBindings.Clear();
             _renderers.Clear();
             if (_normal != null)
-                _returnMaterials(_normal);
+                _manager.ReturnToPool(_normal);
             if (_faded != null)
-                _returnMaterials(_faded);
+                _manager.ReturnToPool(_faded);
             _normal = _faded = _opaqueOnly = Materials = null;
         }
     }

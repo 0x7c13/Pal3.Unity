@@ -49,6 +49,8 @@ namespace Pal3.Game.Tests
         [TestCase("PAL3", @"effect\dian.0.tga")]
         [TestCase("PAL3A", @"effect\dian.0.tga")]
         [TestCase("PAL3A", @"effect\b21del.1.tga")]
+        [TestCase("PAL3A", @"effect\fengchao\fengchao.tga")]
+        [TestCase("PAL3A", @"effect\t058\58.tga")]
         public void EffectPixelsMatchTheOriginalTextureProvider(string variant, string path)
         {
             CpkFileSystem fs = OpenFileSystem(variant);
@@ -87,10 +89,51 @@ namespace Pal3.Game.Tests
             Assert.That(input.GetScratch(size), Is.Not.SameAs(larger));
         }
 
+        [TestCase(0, "1234")]
+        [TestCase(16, "2143")]
+        [TestCase(32, "3412")]
+        [TestCase(48, "4321")]
+        public void TgaDecoderReadsBothAxesAndSkipsTheImageId(byte origin, string order)
+        {
+            var loader = new Engine.DataLoader.TgaTextureLoader();
+            foreach (int stride in new[] { 3, 4 })
+            {
+                byte[] input = new byte[64];
+                input[0] = 1;
+                input[2] = 2;
+                input[12] = 2;
+                input[14] = 2;
+                input[16] = (byte)(stride * 8);
+                input[17] = origin;
+                input[18] = 99;
+                int end = 19;
+                for (int i = 1; i <= 4; i++)
+                {
+                    input[end++] = (byte)(i + 20);
+                    input[end++] = (byte)(i + 10);
+                    input[end++] = (byte)i;
+                    if (stride == 4)
+                        input[end++] = (byte)(i + 30);
+                }
+
+                Assert.Throws<InvalidDataException>(() => loader.Load(input, end - 1, out _));
+                using var source = loader.Load(input, end, out bool alpha);
+                Assert.That(alpha, Is.EqualTo(stride == 4));
+                var expected = new List<byte>();
+                foreach (char c in order)
+                {
+                    int i = c - '0';
+                    expected.AddRange(new byte[] { (byte)i, (byte)(i + 10), (byte)(i + 20), stride == 4 ? (byte)(i + 30) : (byte)255 });
+                }
+                Assert.That(source.GetMipData(0).AsSpan().SequenceEqual(expected.ToArray()), Is.True);
+            }
+        }
+
         [Test]
         public void TgaDecoderRejectsPixelsBeyondTheValidPartOfARental()
         {
             byte[] data = new byte[64];
+            data[2] = 2;
             data[12] = 1;
             data[14] = 1;
             data[16] = 32;
