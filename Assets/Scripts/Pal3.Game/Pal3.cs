@@ -734,6 +734,11 @@ namespace Pal3.Game
         {
             var deltaTime = Time.deltaTime;
             _gameTimeProvider.Tick(deltaTime);
+            // Unity has processed the previous frame's Destroy calls. Collect before
+            // scene scripts and fade coroutines can uncover the new scene.
+            if (_sceneManager.CollectionPending)
+                _sceneManager.CollectRetiredScene(_cameraManager.IsCurtainOpaque);
+
             _gameResourceProvider.UpdateSceneUploads();
 
             GameState currentState = _gameStateManager.GetCurrentState();
@@ -960,6 +965,7 @@ namespace Pal3.Game
             _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
             _battleManager?.ReleaseScenePreloads();
             _gameResourceProvider?.ReleaseReloadableCaches();
+            _sceneManager?.RequestMemoryPressureCollection();
         }
 
         private void OnDisable()

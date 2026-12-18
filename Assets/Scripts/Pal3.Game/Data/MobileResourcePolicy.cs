@@ -7,8 +7,8 @@ namespace Pal3.Game.Data
 {
     using System;
 
-    // Calibrate on actual GLES uploads. Loading and the explicit collection are over
-    // before sampling, but the render thread can still be draining the upload queue.
+    // Calibrate on actual GLES uploads. The render thread can still be draining
+    // the upload queue after loading has finished.
     internal sealed class MobileResourcePolicy
     {
         private const int MinimumBatch = 64;
@@ -51,6 +51,12 @@ namespace Pal3.Game.Data
                 return;
             _last = now;
             _remaining = 2;
+        }
+
+        internal void ExcludeCollectionTime(double seconds)
+        {
+            if (Observing)
+                _last += seconds;
         }
 
         internal void Sample(double now)

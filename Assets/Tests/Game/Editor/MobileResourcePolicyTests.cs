@@ -5,7 +5,10 @@
 
 namespace Pal3.Game.Tests
 {
+    using Core.Contract.Enums;
+    using Core.DataReader.Scn;
     using Data;
+    using Scene;
     using Engine.Core.Implementation;
     using Engine.Services;
     using NUnit.Framework;
@@ -13,6 +16,34 @@ namespace Pal3.Game.Tests
 
     public sealed class MobileResourcePolicyTests
     {
+        [TestCase("Q01", SceneType.OutDoor, SceneType.InDoor, "room", false)]
+        [TestCase("q01", SceneType.InDoor, SceneType.OutDoor, "street", false)]
+        [TestCase("q01", SceneType.InDoor, SceneType.InDoor, "room", false)]
+        [TestCase("q01", SceneType.OutDoor, SceneType.OutDoor, "street", true)]
+        [TestCase("q01", SceneType.Maze, SceneType.Maze, "SAME", false)]
+        [TestCase("q01", SceneType.Maze, SceneType.Maze, "other", true)]
+        [TestCase("q02", SceneType.InDoor, SceneType.InDoor, "same", true)]
+        public void SceneCollectionAccountsForModelReuseAndCityChanges(
+            string city, SceneType from, SceneType to, string model, bool full)
+        {
+            var previous = new ScnSceneInfo { CityName = "q01", SceneType = from, Model = "same" };
+            var next = new ScnSceneInfo { CityName = city, SceneType = to, Model = model };
+            Assert.That(SceneManager.RequiresFullCollection(previous, next), Is.EqualTo(full));
+        }
+
+        [Test]
+        public void SceneCollectionIsExcludedOnlyFromTheCurrentUploadSample()
+        {
+            var policy = new MobileResourcePolicy(8192);
+            policy.BeginLoad(0);
+            policy.EndLoad(1000, 1);
+            policy.ExcludeCollectionTime(.02);
+            policy.Sample(1.16);
+            Assert.That(policy.Observing, Is.True);
+            policy.Sample(1.67);
+            Assert.That(policy.BudgetBytes, Is.GreaterThan(0));
+        }
+
         [Test]
         public void FastUploadsSmallLoadsAndInterruptedSamplesKeepOriginalBehavior()
         {

@@ -46,6 +46,11 @@ namespace Pal3.Game.Scene
         private IGameEntity _currentSceneRoot;
         private IGameEntity _currentBattleSceneRoot;
 
+        private GameObject _retiringRoot;
+        private bool _fullCollection;
+
+        internal bool CollectionPending => _fullCollection || !ReferenceEquals(_retiringRoot, null);
+
         private GameScene _currentGameScene;
         private BattleScene _currentBattleScene;
         private UnityEngine.Camera _battleSuspendedCamera;
@@ -109,6 +114,8 @@ namespace Pal3.Game.Scene
         public void Dispose()
         {
             IsDisposing = true;
+            _retiringRoot = null;
+            _fullCollection = false;
             DisposeCurrentScene();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
@@ -456,6 +463,29 @@ namespace Pal3.Game.Scene
             _temporarilyDisabledGameObjects.Clear();
         }
 
+        internal static bool RequiresFullCollection(ScnSceneInfo previous, ScnSceneInfo next)
+        {
+            // Room transitions keep the outdoor model or its materials for a quick return.
+            return !previous.IsCity(next.CityName) ||
+                (previous.SceneType != SceneType.InDoor && next.SceneType != SceneType.InDoor &&
+                    !string.Equals(previous.Model, next.Model, StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal void RequestMemoryPressureCollection() => _fullCollection = true;
+
+        internal void CollectRetiredScene(bool covered)
+        {
+            // Unity's null comparison becomes true only after deferred Destroy has run.
+            if (!CollectionPending || IsLoadingScene || _retiringRoot != null)
+                return;
+
+            bool collect = _fullCollection || covered;
+            _retiringRoot = null;
+            _fullCollection = false;
+            if (collect)
+                _resourceProvider.CollectManagedMemory();
+        }
+
         private void DisposeCurrentScene(ScnSceneInfo? next = null)
         {
             if (next == null)
@@ -464,6 +494,8 @@ namespace Pal3.Game.Scene
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
 
+            bool fullCollection = next == null || _currentGameScene == null ||
+                RequiresFullCollection(_currentGameScene.GetSceneInfo(), next.Value);
             if (_currentGameScene != null)
             {
                 Pal3.Instance.Execute(new SceneLeavingCurrentSceneNotification());
@@ -484,6 +516,13 @@ namespace Pal3.Game.Scene
                 finally
                 {
                     _resourceProvider.RoomCache.EndUnload();
+                }
+                if (!IsDisposing)
+                {
+                    // Keep only the native lifetime guard, never the outgoing GameScene.
+                    // Several scripted loads in one frame share one collection.
+                    _retiringRoot = root;
+                    _fullCollection |= fullCollection;
                 }
                 _currentSceneRoot.Destroy();
             }

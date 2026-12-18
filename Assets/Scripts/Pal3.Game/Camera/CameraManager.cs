@@ -103,6 +103,10 @@ namespace Pal3.Game.Camera
 
         internal bool IsScreenFadedOut => _isScreenFadedOut;
 
+        // The fade command changes its logical flag before the animation runs.
+        internal bool IsCurtainOpaque => _curtainImage != null && _curtainImage.isActiveAndEnabled &&
+            _curtainImage.color.a >= 1f;
+
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
         private int _manualViewDepth;

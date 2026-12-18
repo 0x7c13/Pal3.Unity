@@ -779,6 +779,13 @@ namespace Pal3.Game.Data
 
         internal void CancelUploadObservation() => _uploadPolicy?.Cancel();
 
+        internal void CollectManagedMemory()
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
+            GC.Collect();
+            _uploadPolicy?.ExcludeCollectionTime(Time.realtimeSinceStartupAsDouble - start);
+        }
+
         internal void UpdateSceneUploads()
         {
             if (_uploadPolicy is { Observing: true })

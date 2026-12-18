@@ -55,6 +55,58 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneCollectionWaitsForDestroyAndCombinesSameFrameTransitions()
+        {
+            yield return BootAndEnter();
+            var scenes = Get<SceneManager>();
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            var curtain = (UnityEngine.UI.Image)Field(camera, "_curtainImage");
+            var original = curtain.color;
+#if PAL3
+            const string street = "b";
+            const string room = "1n01";
+#elif PAL3A
+            const string street = "q01";
+            const string room = "n04";
+#endif
+            try
+            {
+                var previous = SceneStorageLoad("m02", "1");
+                yield return null;
+                Assert.That(scenes.CollectionPending, Is.False);
+                curtain.color = UnityEngine.Color.clear;
+                var intermediate = SceneStorageLoad("q01", street);
+                SceneStorageLoad("q01", room);
+                Assert.That(previous != null && intermediate != null, Is.True);
+                scenes.CollectRetiredScene(covered: true);
+                Assert.That(scenes.CollectionPending, Is.True, "Destroy has not finished");
+                int before = GC.CollectionCount(0);
+                yield return null;
+                Assert.That(previous == null && intermediate == null, Is.True);
+                Assert.That(scenes.CollectionPending, Is.False);
+                Assert.That(GC.CollectionCount(0), Is.GreaterThan(before), "The small room must not cancel the city change");
+
+                curtain.color = new UnityEngine.Color(0, 0, 0, .5f);
+                Assert.That(camera.IsCurtainOpaque, Is.False);
+                SceneStorageLoad("q01", street);
+                curtain.color = UnityEngine.Color.black;
+                Assert.That(camera.IsCurtainOpaque, Is.True);
+                before = GC.CollectionCount(0);
+                yield return null;
+                Assert.That(scenes.CollectionPending, Is.False);
+                Assert.That(GC.CollectionCount(0), Is.GreaterThan(before), "Covered return to the street");
+
+                before = GC.CollectionCount(0);
+                scenes.CollectRetiredScene(covered: true);
+                Assert.That(GC.CollectionCount(0), Is.EqualTo(before), "A drained request cannot trigger another collection");
+            }
+            finally
+            {
+                curtain.color = original;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator RoomReturnRestoresOnlyTheStaticModelAndReleasesItOnMemoryPressure()
         {
             yield return BootAndEnter();
@@ -324,6 +376,7 @@ namespace Pal3.Game.Tests
                         Assert.That(view.PreparedEnvironment, Is.Not.Null);
                         Call(Pal3.Instance, "OnLowMemory");
                         Call(Pal3.Instance, "OnLowMemory");
+                        Assert.That(Get<SceneManager>().CollectionPending, Is.True);
                         Assert.That(Field(data, "_environment"), Is.Null);
                     }
                     Assert.That(view.PreparedEnvironment, Is.Null);
