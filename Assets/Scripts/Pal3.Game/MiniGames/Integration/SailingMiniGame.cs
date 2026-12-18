@@ -47,6 +47,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         ICommandExecutor<SceneLeavingCurrentSceneNotification>, ICommandExecutor<GameStateChangedNotification>
     {
         private static readonly (string City, string Room)[] Segments = { ("m04", "1"), ("m04", "2"), ("m05", "1"), ("m05", "2"), ("m05", "3") };
+        private static readonly string[] GearLabels = { "低速", "中速", "高速", "全速" };
         private readonly GameResourceProvider _resources;
         private readonly SceneManager _scenes;
         private readonly GameStateManager _states;
@@ -67,6 +68,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         private NativeMenuArt _art;
         private Vector3 _position;
         private Vector3 _shipSize;
+        private SailingMotion _motion;
         private int _segment, _checkpoint, _hp;
         private int? _gear;
         private uint _callback;
@@ -155,7 +157,9 @@ namespace Pal3.Game.GameSystems.MiniGames
                 if (_segment == _checkpoint)
                     _hp = 1000;
                 _gear = null;
+                UpdateStatus();
                 _speed = _targetSpeed = 2.26f;
+                _motion = default;
                 _sideSpeed = _accumulator = _heldTurn = 0;
                 _bankReboundDirection = 0;
                 _ship.Transform.Rotation = Quaternion.Euler(0, 180, 0);
@@ -203,16 +207,14 @@ namespace Pal3.Game.GameSystems.MiniGames
             if (_states.IsDebugging)
             {
                 _wasDebugging = true;
-                _heldTurn = 0;
-                _accumulator = 0;
+                ClearHeldInputs();
                 UpdateHudVisibility();
                 return;
             }
             if (_wasDebugging)
             {
                 _wasDebugging = false;
-                _heldTurn = 0;
-                _accumulator = 0;
+                ClearHeldInputs();
                 UpdateHudVisibility();
                 return;
             }
@@ -226,6 +228,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 ShiftGear(1);
             if (Keyboard.current?.downArrowKey.wasPressedThisFrame == true || Gamepad.current?.leftShoulder.wasPressedThisFrame == true)
                 ShiftGear(-1);
+            _motion.ObserveRudder(turn);
             _accumulator += Math.Max(0, delta);
             // Advance native drift at 60 Hz; continuous bank contact settles one impact.
             while (_accumulator >= 1f / 60 && _running && _ready && _states.GetCurrentState() == GameState.Gameplay)
@@ -235,10 +238,8 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
             if (!_running || !_ready || _states.GetCurrentState() != GameState.Gameplay)
                 return;
-            string speedLabel = _gear is int gear ? $"{new[] { "低", "中", "高", "全" }[gear]}速" : "原速";
-            _status.text = $"{(_segment < 2 ? "船·长江" : "船·海")} · 航段 {_segment + 1}/5 · 船体 {_hp}/1000 · {speedLabel}";
             _ship.Transform.Position = _position;
-            _ship.Transform.Rotation = Quaternion.Euler(0, 180 - Mathf.Atan2(_sideSpeed, _speed) * Mathf.Rad2Deg, 0);
+            _ship.Transform.Rotation = SailingView.Rotation(_sideSpeed, _speed, _motion);
             var actor = _scenes.GetCurrentScene().GetActorGameEntity(0);
             actor.Transform.Position = _position;
             actor.GetComponent<ActorMovementController>().CancelMovement();
@@ -248,10 +249,7 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         private void UpdateCamera()
         {
-            Vector3 direction = new Vector3(-_sideSpeed, 0, _speed).normalized;
-            if (direction == Vector3.zero)
-                direction = Vector3.forward;
-            Vector3 eye = _position - direction * 13 + Vector3.up * 8.4f;
+            Vector3 eye = SailingView.Eye(_position, _sideSpeed, _speed, _motion);
             // Row_Camera uses a horizontal 50-degree lens and locks to the ship
             // anchor. Apply this immediately after loading, before entry scripts
             // complete, as well as after each ordinary movement update.
@@ -275,13 +273,19 @@ namespace Pal3.Game.GameSystems.MiniGames
                 SideSpeed = _sideSpeed,
                 TargetSpeed = _targetSpeed,
                 BankReboundDirection = _bankReboundDirection,
+                Motion = _motion,
             };
             SailingStepResult result = SailingSimulation.Step(ref motion, turn, _shipSize.x, _shipSize.z, 1, _navigation, _random);
             _position = new Vector3(motion.X, motion.Y, motion.Z);
-            _hp = motion.Health;
+            if (_hp != motion.Health)
+            {
+                _hp = motion.Health;
+                UpdateStatus();
+            }
             _speed = motion.Speed;
             _sideSpeed = motion.SideSpeed;
             _bankReboundDirection = motion.BankReboundDirection;
+            _motion = motion.Motion;
             if (result == SailingStepResult.Sunk)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("船体损坏，返回本次航行起点。"));
@@ -367,6 +371,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 return;
             _gear = gear;
             _targetSpeed = SailingSimulation.GearSpeed(gear);
+            UpdateStatus();
         }
 
         private void ShiftGear(int delta)
@@ -380,6 +385,12 @@ namespace Pal3.Game.GameSystems.MiniGames
                 return;
             }
             SetGear(Math.Clamp(current + delta, 0, 3));
+        }
+
+        private void UpdateStatus()
+        {
+            string speedLabel = _gear is int gear ? GearLabels[gear] : "原速";
+            _status.text = $"{(_segment < 2 ? "船·长江" : "船·海")} · 航段 {_segment + 1}/{Segments.Length} · 船体 {_hp}/1000 · {speedLabel}";
         }
 
         private void CreateHud()
@@ -405,7 +416,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                 if (CanControl)
                     _heldTurn = -1;
             };
-            left.Released = () => _heldTurn = 0;
+            left.Released = ReleaseRudder;
             var right = turnRight.gameObject.AddComponent<MiniGamePointer>();
             right.Directions = rudders;
             right.IsInputBlocked = () => !CanControl;
@@ -414,11 +425,11 @@ namespace Pal3.Game.GameSystems.MiniGames
                 if (CanControl)
                     _heldTurn = 1;
             };
-            right.Released = () => _heldTurn = 0;
-            for (int gear = 0; gear < 4; gear++)
+            right.Released = ReleaseRudder;
+            for (int gear = 0; gear < GearLabels.Length; gear++)
             {
                 int selected = gear;
-                Button(new[] { "低速", "中速", "高速", "全速" }[gear], new Vector2(-150 + gear * 100, -245), () => SetGear(selected));
+                Button(GearLabels[gear], new Vector2(-150 + gear * 100, -245), () => SetGear(selected));
             }
             UpdateHudVisibility();
         }
@@ -518,17 +529,27 @@ namespace Pal3.Game.GameSystems.MiniGames
             _art = null;
         }
 
+        private void ReleaseRudder()
+        {
+            _heldTurn = 0;
+            _motion.ObserveRudder(0);
+        }
+
         private void UpdateHudVisibility()
         {
             if (_hud != null)
                 _hud.SetActive(CanControl);
         }
 
+        internal void ClearHeldInputs()
+        {
+            ReleaseRudder();
+            _accumulator = 0;
+        }
+
         public void Execute(GameStateChangedNotification command)
         {
-            // A held touch must not keep steering after opening and closing inventory.
-            _heldTurn = 0;
-            _accumulator = 0;
+            ClearHeldInputs();
             UpdateHudVisibility();
         }
 

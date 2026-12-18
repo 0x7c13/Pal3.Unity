@@ -29,6 +29,25 @@ namespace Pal3.MiniGameEditor.Tests
         }
 
         [Test, Category("LocalGameData")]
+        public void SailingPreviewRestartsGentleSteeringAfterInputIsCleared()
+        {
+            using var session = new MiniGameEditorSession(DataRoot, 936, MiniGameKind.Sailing,
+                new MiniGameOptions { UseFixedSeed = true });
+            var round = (SailingPreviewSession)session.Screen.Tick.Target;
+            session.Advance(0f, default);
+            session.Advance(0f, default);
+
+            var turn = new MiniGameInput { Direction = UnityEngine.Vector2.left };
+            for (int i = 0; i < 7; i++)
+                session.Advance(1f / 60f, turn);
+            float before = round.State.SideSpeed;
+            Assert.That(before, Is.GreaterThan(.5f));
+            session.Screen.ClearHeldInputs();
+            session.Advance(1f / 60f, turn);
+            Assert.That(round.State.SideSpeed - before, Is.EqualTo(.058f * 1.96f * .7f).Within(.0001f));
+        }
+
+        [Test, Category("LocalGameData")]
         public void SailingPreviewSeparatesUnshiftedNativeSpeedFromManualGears()
         {
             const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;

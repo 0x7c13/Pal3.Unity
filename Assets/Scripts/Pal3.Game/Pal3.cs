@@ -676,11 +676,19 @@ namespace Pal3.Game
             if (paused)
             {
                 _saveManager?.FlushAutoSave();
-                _videoManager?.CancelSkipHold();
+                CancelHeldInput();
             }
             _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
             _gamepadFeedback?.SetPaused(paused);
+        }
+
+        private void CancelHeldInput()
+        {
+            _videoManager?.CancelSkipHold();
+#if PAL3
+            _sailingMiniGame?.ClearHeldInputs();
+#endif
         }
 
         private void OnApplicationQuit() => _saveManager?.FlushAutoSave();
@@ -689,7 +697,7 @@ namespace Pal3.Game
         {
             if (!focused)
             {
-                _videoManager?.CancelSkipHold();
+                CancelHeldInput();
                 _gameResourceProvider?.CancelUploadObservation();
                 _gamepadFeedback?.Disable();
             }

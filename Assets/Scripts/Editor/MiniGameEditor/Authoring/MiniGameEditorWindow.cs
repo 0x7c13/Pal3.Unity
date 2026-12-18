@@ -79,6 +79,7 @@ namespace Pal3.MiniGameEditor
         private void OnLostFocus()
         {
             _input.Reset();
+            _session?.Screen?.ClearHeldInputs();
             _session?.Pointer(new Vector2(-1, -1), false, true);
             if (_session?.Running == true)
                 _paused = true;
@@ -152,6 +153,7 @@ namespace Pal3.MiniGameEditor
                     {
                         _paused = pause;
                         _input.Reset();
+                        _session?.Screen?.ClearHeldInputs();
                     }
                     if (GUILayout.Button("单步 1/60 秒", EditorStyles.toolbarButton, GUILayout.Width(110)))
                     {
