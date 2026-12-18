@@ -620,13 +620,8 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
-#if PAL3
             const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
             const ItemType equipmentType = ItemType.Cloth;
-#elif PAL3A
-            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
-            const ItemType equipmentType = ItemType.Weapon;
-#endif
             int equipment = Get<GameResourceProvider>().GetGameItemInfos().Values
                 .Where(item => item.Type == equipmentType)
                 .Select(item => (int)item.Id).First(id =>
@@ -723,21 +718,14 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var progress = Get<PlayerProgressManager>();
             var inventory = Get<InventoryManager>();
-#if PAL3
             const EquipmentSlot equipmentSlot = EquipmentSlot.Clothing;
             const ItemType equipmentType = ItemType.Cloth;
-#elif PAL3A
-            const EquipmentSlot equipmentSlot = EquipmentSlot.Weapon;
-            const ItemType equipmentType = ItemType.Weapon;
-#endif
             var resources = Get<GameResourceProvider>();
             PlayerActorId actor = (PlayerActorId)0;
-            int[] medicines = resources.GetGameItemInfos().Values
-                .Where(item => item.Type == ItemType.Healing && item.TargetRangeType == TargetRangeType.FirstPartySingle)
-                .Select(item => (int)item.Id).Where(id => progress.TryGetFieldItem(id, out _)).Take(2).ToArray();
+            progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+            int[] medicines = { 6201, 6202 };
             int[] equipmentCandidates = resources.GetGameItemInfos().Values.Where(item => item.Type == equipmentType)
                 .Select(item => (int)item.Id).Where(id => progress.CanEquip(0, equipmentSlot, id)).Take(2).ToArray();
-            Assert.That(medicines.Length, Is.EqualTo(2));
             Assert.That(equipmentCandidates.Length, Is.EqualTo(2));
             foreach (int id in medicines.Concat(equipmentCandidates))
                 Assert.That(inventory.TryAdd(id, 3), Is.True);

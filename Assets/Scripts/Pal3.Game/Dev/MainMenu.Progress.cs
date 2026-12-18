@@ -109,14 +109,10 @@ namespace Pal3.Game.Dev
             return true;
         }
 
-        private void ShowRecoveryTargets(string title, TargetRangeType range, Action back,
-            Func<PlayerActorId?, bool> canUse, Func<PlayerActorId?, bool> use, PlayerActorId? previousTarget = null) =>
-            DrawRecoveryTargets(title, range, back, canUse, target => (use(target), null, null), previousTarget);
-
-        private void DrawRecoveryTargets(string title, TargetRangeType range, Action back,
+        internal void DrawRecoveryTargets(string title, TargetRangeType range, Action back,
             Func<PlayerActorId?, bool> canUse,
             Func<PlayerActorId?, (bool Used, string Upgrade, PlayerActorId[] EffectTargets)> use,
-            PlayerActorId? previousTarget = null, PlayerActorId[] effectTargets = null, string upgrade = null)
+            Color32? itemTint = null, PlayerActorId? previousTarget = null, PlayerActorId[] effectTargets = null, string upgrade = null)
         {
             NativeBegin(UI.NativeMenus.NativeMenuPage.Dialog, title, back, navigation: false);
             NativePanel(new Rect(60, 120, 680, 370));
@@ -139,7 +135,7 @@ namespace Pal3.Game.Dev
                 else
                     AddTarget(_progress.GetName((int)actor), actor, bounds, portrait);
                 if (effectTargets != null && Array.IndexOf(effectTargets, actor) >= 0)
-                    UI.NativeMenus.NativeRecoverySparks.Play(_nativeView, bounds, (int)actor);
+                    UI.NativeMenus.NativeRecoverySparks.Play(_nativeView, bounds, (int)actor, itemTint);
                 if (upgrade != null)
                     continue;
                 _nativeView.Text("Target vitals", $"精 {current[0]}/{maximum[0]}\n气 {current[1]}/{maximum[1]}\n神 {current[2]}/{maximum[2]}",
@@ -164,7 +160,7 @@ namespace Pal3.Game.Dev
                 {
                     var result = use(target);
                     PlayNativeSfx(result.Used ? NativeSfxOk : NativeSfxError);
-                    DrawRecoveryTargets(title, range, back, canUse, use, target, result.EffectTargets, result.Upgrade);
+                    DrawRecoveryTargets(title, range, back, canUse, use, itemTint, target, result.EffectTargets, result.Upgrade);
                 }, art, enabled: usable);
                 if (usable && (preferred == null || target == previousTarget))
                     preferred = button;

@@ -419,6 +419,13 @@ namespace Pal3.Game.GameSystems.Team
                 item.Type == type && item.ApplicableActors?.Contains((PlayerActorId)actorId) == true;
         }
 
+        // The original menus have no selectable empty weapon row (PAL3 MainEquipUI,
+        // PAL3A 0x48F3E9 / 0x48F420). Script and restore paths can still use empty slots.
+        internal static bool CanManuallyUnequip(EquipmentSlot slot) => slot != EquipmentSlot.Weapon;
+
+        internal bool TryEquipFromMenu(int actorId, EquipmentSlot slot, int itemId) =>
+            (itemId != 0 || CanManuallyUnequip(slot)) && TryEquip(actorId, slot, itemId);
+
         public bool TryEquip(int actorId, EquipmentSlot slot, int itemId)
         {
             if (_inventory == null || !TryGetActor(actorId, out _) || slot.ItemTypeForSlot() == ItemType.None ||

@@ -23,7 +23,10 @@ namespace Pal3.Game.Dev
         {
             Default = 0,
             Price = 1,
-            Function = 2,
+            Priority = 2,
+#if PAL3
+            ById = 3,
+#endif
         }
 
         private readonly struct NativeInventoryTabSpec
@@ -69,7 +72,8 @@ namespace Pal3.Game.Dev
 
         private NativeInventorySortMode _nativeInventorySort = NativeInventorySortMode.Default;
 
-        internal void ShowNativeInventory(int category = 0, int page = 0, int? selected = null)
+        internal void ShowNativeInventory(int category = 0, int page = 0, int? selected = null,
+            (int Row, float ScrollY)? resume = null)
         {
             category = Math.Clamp(category, 0, NativeInventoryTabs.Length - 1);
             IReadOnlyList<PlayerActorId> team = _teamManager.GetActorsInMenuOrder();
@@ -97,8 +101,8 @@ namespace Pal3.Game.Dev
             }
             else if (items.Count > 0)
             {
-                int pageIndex = Math.Clamp(page, 0, Math.Max(0, (items.Count - 1) / 10));
-                int itemIndex = Math.Clamp(pageIndex * 10, 0, items.Count - 1);
+                // MainPropUI::FillList keeps the same row after the last unit is consumed.
+                int itemIndex = Math.Clamp(resume?.Row ?? page * 10, 0, items.Count - 1);
                 initialItemId = items[itemIndex].Key;
             }
 
@@ -267,6 +271,13 @@ namespace Pal3.Game.Dev
                 }
             }
 
+            float contentHeight = Math.Max(scrollRect.height,
+                items.Count > 0 ? (items.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
+            ScrollRect scroll = view.Scroll("ItemScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
+
+            (int Row, float ScrollY) BagPosition(int? id) =>
+                (items.FindIndex(pair => pair.Key == id), scroll.content.anchoredPosition.y);
+
             void TriggerInventoryUse(int? targetItemId)
             {
 #if PAL3A
@@ -280,19 +291,20 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                ExecuteNativeInventoryItem(targetItemId.Value, category, page);
+                int id = targetItemId.Value;
+                var position = BagPosition(id);
+                ExecuteNativeInventoryItem(id, category, () => ShowNativeInventory(category, page, id, position));
             }
 
             useButton = NativeButton("使用",
                 new Rect(infoRect.x + (infoRect.width - 144f) * 0.5f, infoRect.yMax - 39f, 144f, 32f),
                 () => TriggerInventoryUse(activeItemId));
+#if PAL3
+            BindNativeDisabledSound(useButton);
+#endif
             useButtonLabel = useButton.GetComponentInChildren<TextMeshProUGUI>();
 
             const string gridArtPath = @"ui\GameMainUI\Prop\List_Grid.tga";
-            float contentHeight = Math.Max(scrollRect.height,
-                items.Count > 0 ? (items.Count - 1) * listLayout.RowStride + listLayout.RowHeight : scrollRect.height);
-            ScrollRect scroll = view.Scroll("ItemScroll", scrollRect, contentHeight, alwaysShowScrollbarTrack: true);
-
             TextMeshProUGUI colName = view.Text("ColName", "名称",
                 new Rect(scrollRect.x + listLayout.NameRect.x, scrollRect.y - 20f, listLayout.NameRect.width, 18f), 14, NativeInk);
             colName.alignment = TextAlignmentOptions.MidlineLeft;
@@ -317,6 +329,7 @@ namespace Pal3.Game.Dev
                 {
                     int itemId = items[i].Key;
                     int count = items[i].Value;
+                    bool unavailableMedicine = IsUnavailableMedicine(itemId);
                     float rowY = i * listLayout.RowStride;
 
                     Button row = CreateNativeListRow(
@@ -331,10 +344,13 @@ namespace Pal3.Game.Dev
                         activeItemId == itemId,
                         () =>
                         {
-                            PlayNativeSfx(NativeSfxSelect);
+                            // Submit also clicks the row. For unusable medicine only inspection plays Select.
+                            if (!unavailableMedicine)
+                                PlayNativeSfx(NativeSfxSelect);
                             UpdateInventoryDetail(itemId, lockSelection: true);
                         },
-                        out Image highlight);
+                        out Image highlight,
+                        dimmed: unavailableMedicine);
                     rowHighlights[itemId] = highlight;
                     row.GetComponent<NativeMenuControl>().CommittedSelection = () => activeItemId.HasValue
                         ? rowHighlights[activeItemId.Value].GetComponentInParent<Button>() : useButton;
@@ -343,6 +359,7 @@ namespace Pal3.Game.Dev
                         () => UpdateInventoryDetail(itemId, lockSelection: false),
                         onSelect: () => UpdateInventoryDetail(itemId, lockSelection: true),
                         onHoverExit: () => UpdateInventoryDetail(null, lockSelection: false),
+                        onSingleClick: unavailableMedicine ? () => PlayNativeSfx(NativeSfxSelect) : null,
                         onMouseDoubleClick: () =>
                         {
                             UpdateInventoryDetail(itemId, lockSelection: true);
@@ -355,7 +372,7 @@ namespace Pal3.Game.Dev
                             if (category == 4 && paperweightSelection != null)
                                 return;
 #endif
-                            if (CanUseNativeInventoryItem(itemId, out _))
+                            if (unavailableMedicine || CanUseNativeInventoryItem(itemId, out _))
                                 TriggerInventoryUse(itemId);
                         });
 
@@ -368,29 +385,30 @@ namespace Pal3.Game.Dev
                 DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, items.Count);
             }
 
-            if (items.Count > 10 && page > 0)
-            {
-                float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 10 * listLayout.RowStride, 0f, maxScroll);
-                scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
-            }
+            float offset = resume?.ScrollY ?? page * 10 * listLayout.RowStride;
+            scroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(offset, 0f, contentHeight - scrollRect.height));
 
-            DrawNativeInventorySortButtons(view, sortY, category, page, () => activeItemId);
+            DrawNativeBagSortButtons(sortY, _nativeInventorySort, equipment: false, mode =>
+            {
+                _nativeInventorySort = mode;
+                ShowNativeInventory(category, page, activeItemId);
+            });
             UpdateInventoryDetail(activeItemId, lockSelection: true);
+
+            void InspectActor(PlayerActorId selectedActor)
+            {
+                _nativeActor = (int)selectedActor;
+                ShowNativeInventory(category, page, activeItemId, BagPosition(activeItemId));
+            }
 
             DrawNativePartySidebar(view, team, inspected, selectedActor =>
             {
                 PlayNativeSfx(NativeSfxOk);
-                _nativeActor = (int)selectedActor;
-                ShowNativeInventory(category, page, activeItemId);
+                InspectActor(selectedActor);
             });
-            WireNativeActorCycle(team, inspected, selectedActor =>
-            {
-                _nativeActor = (int)selectedActor;
-                ShowNativeInventory(category, page, activeItemId);
-            });
+            WireNativeActorCycle(team, inspected, InspectActor);
 
-            NativeComplete(preferred ?? useButton);
+            NativeComplete(preferred ?? useButton, revealInitial: !resume.HasValue);
         }
 
         private void DrawNativeInventoryHeaderSummary(NativeMenuView view, string categoryLabel, int count)
@@ -409,7 +427,12 @@ namespace Pal3.Game.Dev
             string sortName = _nativeInventorySort switch
             {
                 NativeInventorySortMode.Price => "按价格排序",
-                NativeInventorySortMode.Function => "按功能排序",
+#if PAL3
+                NativeInventorySortMode.ById => "按编号排序",
+                NativeInventorySortMode.Priority => "可用优先",
+#elif PAL3A
+                NativeInventorySortMode.Priority => "按功能排序",
+#endif
                 _ => "默认排序",
             };
             TextMeshProUGUI sub = view.Text("InvSummaryMeta", $"共 {count} 种物品  ·  {sortName}",
@@ -421,28 +444,57 @@ namespace Pal3.Game.Dev
                 NativeClick(() => ShowNativeSpecial(NativeMenuPage.Crafting)));
         }
 
-        private void DrawNativeInventorySortButtons(NativeMenuView view, float sortY,
-            int category, int page, Func<int?> currentSelected)
+        private void DrawNativeBagSortButtons(float sortY, NativeInventorySortMode current, bool equipment,
+            Action<NativeInventorySortMode> select)
         {
-            var sortSpecs = new[]
+            // Keep the same 303-pixel strip for both pages. PAL3 retains the remake's
+            // usability/attribute ranking alongside the original three controls.
+#if PAL3
+            const float width = 72f;
+            const float stride = 77f;
+#elif PAL3A
+            const float width = 93f;
+            const float stride = 105f;
+#endif
+            float x = 269f;
+            void AddSort(NativeInventorySortMode mode, string label, string art = null)
             {
-                (NativeInventorySortMode.Default, "默认排序", @"ui\GameMainUI\Communal\SortUse", 269f),
-                (NativeInventorySortMode.Price, "价格排序", @"ui\GameMainUI\Communal\SortPrice", 374f),
-                (NativeInventorySortMode.Function, "功能排序", @"ui\GameMainUI\Communal\SortFunc", 479f),
-            };
-
-            foreach ((NativeInventorySortMode mode, string label, string art, float x) in sortSpecs)
-            {
-                NativeInventorySortMode targetMode = mode;
-                string artPath = _nativeInventorySort == mode ? art + "2.tga" : art;
-                Button btn = NativeButton(label, new Rect(x, sortY, 93f, 20f), () =>
-                {
-                    PlayNativeSfx(NativeSfxOk);
-                    _nativeInventorySort = targetMode;
-                    ShowNativeInventory(category, page, currentSelected());
-                }, artPath);
-                btn.gameObject.name = "Sort " + label;
+                bool selected = mode == current;
+                string artPath = selected && art != null ? art + "2.tga" : art;
+                Button button = NativeButton(label, new Rect(x, sortY, width, 20f), NativeClick(() => select(mode)), artPath);
+                button.gameObject.name = (equipment ? "EquipSort " : "Sort ") + label;
+                if (selected && art == null)
+                    button.GetComponentInChildren<TextMeshProUGUI>().color = NativeStatUp;
+                x += stride;
             }
+
+            AddSort(NativeInventorySortMode.Default, "默认排序", @"ui\GameMainUI\Communal\SortUse");
+            AddSort(NativeInventorySortMode.Price, "价格排序", @"ui\GameMainUI\Communal\SortPrice");
+#if PAL3
+            AddSort(NativeInventorySortMode.ById, "功能排序", @"ui\GameMainUI\Communal\SortFunc");
+            AddSort(NativeInventorySortMode.Priority, equipment ? "属性排序" : "可用优先");
+#elif PAL3A
+            AddSort(NativeInventorySortMode.Priority, equipment ? "属性排序" : "功能排序", @"ui\GameMainUI\Communal\SortFunc");
+#endif
+        }
+
+        private List<KeyValuePair<int, int>> SortNativeBagItems(List<KeyValuePair<int, int>> items,
+            NativeInventorySortMode mode)
+        {
+            int Price(KeyValuePair<int, int> pair) =>
+                _inventory.TryGetItemInfo(pair.Key, out GameItemInfo info) ? info.Price : 0;
+
+            return mode switch
+            {
+#if PAL3
+                // Original PlayerMgr SORT_FUNC compares item IDs. SORT_PRICE is ascending.
+                NativeInventorySortMode.ById => items.OrderBy(pair => pair.Key).ToList(),
+                NativeInventorySortMode.Price => items.OrderBy(Price).ThenBy(pair => pair.Key).ToList(),
+#elif PAL3A
+                NativeInventorySortMode.Price => items.OrderByDescending(Price).ThenBy(pair => pair.Key).ToList(),
+#endif
+                _ => items,
+            };
         }
 
         private List<KeyValuePair<int, int>> CollectNativeInventoryItems(int category)
@@ -461,19 +513,13 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            return _nativeInventorySort switch
-            {
-                NativeInventorySortMode.Price => list
-                    .OrderByDescending(pair => _inventory.TryGetItemInfo(pair.Key, out GameItemInfo info) ? info.Price : 0)
-                    .ThenBy(pair => pair.Key)
-                    .ToList(),
-                NativeInventorySortMode.Function => list
+            return _nativeInventorySort == NativeInventorySortMode.Priority
+                ? list
                     .OrderByDescending(pair => CanUseNativeInventoryItem(pair.Key, out _) ? 1 : 0)
                     .ThenByDescending(pair => pair.Value)
                     .ThenBy(pair => pair.Key)
-                    .ToList(),
-                _ => list,
-            };
+                    .ToList()
+                : SortNativeBagItems(list, _nativeInventorySort);
         }
 
         internal static bool MatchesNativeInventoryCategory(GameItemInfo item, int category)
@@ -502,6 +548,21 @@ namespace Pal3.Game.Dev
                 3 => item.Type is ItemType.Corpse or ItemType.Ore or ItemType.Blueprint,
                 _ => item.Type is ItemType.Plot or ItemType.Antique or ItemType.None,
             };
+#endif
+        }
+
+        private bool IsUnavailableMedicine(int itemId)
+        {
+#if PAL3
+            if (!_inventory.TryGetItemInfo(itemId, out GameItemInfo item) || item.Type != ItemType.Healing)
+                return false;
+
+            // Use the same target eligibility as the confirmation page (including revival and poison).
+            return item.TargetRangeType == TargetRangeType.FirstPartyAll
+                ? !_progress.CanUseFieldItem(itemId, null)
+                : !_teamManager.GetActorsInMenuOrder().Any(actor => _progress.CanUseFieldItem(itemId, actor));
+#elif PAL3A
+            return false;
 #endif
         }
 
@@ -551,14 +612,14 @@ namespace Pal3.Game.Dev
                 }
 
                 label = "使用";
-                return true;
+                return !IsUnavailableMedicine(itemId);
             }
 
             label = item.PlaceOfUseType == PlaceOfUseType.Combat ? "仅限战斗" : "不可使用";
             return false;
         }
 
-        private void ExecuteNativeInventoryItem(int itemId, int category, int page)
+        private void ExecuteNativeInventoryItem(int itemId, int category, Action back)
         {
 #if PAL3A
             if (category == 4 && _nativePaperweightMenuSelection != null)
@@ -571,7 +632,7 @@ namespace Pal3.Game.Dev
             if (!_inventory.TryGetItemInfo(itemId, out GameItemInfo item) || _inventory.GetQuantity(itemId) <= 0)
             {
                 PlayNativeSfx(NativeSfxError);
-                ShowNativeInventory(category, page, null);
+                back();
                 return;
             }
 
@@ -581,7 +642,7 @@ namespace Pal3.Game.Dev
                 {
                     PlayNativeSfx(NativeSfxError);
                     string message = IsInMaze() ? "此处无法使用引路蜂。" : "引路蜂只能在迷宫中使用。";
-                    NativeMessage(item.Name, message, () => ShowNativeInventory(category, page, itemId));
+                    NativeMessage(item.Name, message, back);
                     return;
                 }
 
@@ -594,7 +655,7 @@ namespace Pal3.Game.Dev
                 if (!CanUseEarthOrb())
                 {
                     PlayNativeSfx(NativeSfxError);
-                    NativeMessage(item.Name, "当前场景无法使用土灵珠。", () => ShowNativeInventory(category, page, itemId));
+                    NativeMessage(item.Name, "当前场景无法使用土灵珠。", back);
                     return;
                 }
 
@@ -614,6 +675,12 @@ namespace Pal3.Game.Dev
 
             if (_progress.TryGetFieldItem(itemId, out _))
             {
+                if (IsUnavailableMedicine(itemId))
+                {
+                    PlayNativeSfx(NativeSfxError);
+                    return;
+                }
+
                 bool IsAvailable()
                 {
                     return itemId != PlayerProgressManager.LuringPowderItemId || IsInMaze();
@@ -622,20 +689,39 @@ namespace Pal3.Game.Dev
                 if (!IsAvailable())
                 {
                     PlayNativeSfx(NativeSfxError);
-                    NativeMessage(item.Name, "此物品只能在迷宫中使用。", () => ShowNativeInventory(category, page, itemId));
+                    NativeMessage(item.Name, "此物品只能在迷宫中使用。", back);
                     return;
                 }
 
                 PlayNativeSfx(NativeSfxOk);
-                ShowRecoveryTargets(item.Name, item.TargetRangeType,
-                    () => ShowNativeInventory(category, page, itemId),
-                    target => IsAvailable() && _progress.CanUseFieldItem(itemId, target),
-                    target => IsAvailable() && _progress.TryUseFieldItem(itemId, target));
+                DrawRecoveryTargets(item.Name, item.TargetRangeType, back,
+                    target => IsAvailable() && _progress.CanUseFieldItem(itemId, target), Use, ItemSparkColor(item));
+
+                (bool Used, string Upgrade, PlayerActorId[] EffectTargets) Use(PlayerActorId? target)
+                {
+                    if (!IsAvailable() || !_progress.TryUseFieldItem(itemId, target))
+                        return (false, null, null);
+
+                    // The original menu flashes just the invoking portrait even for party buffs.
+                    return (true, null, new[] { target ?? (PlayerActorId)_nativeActor });
+                }
                 return;
             }
 
             PlayNativeSfx(NativeSfxError);
-            NativeMessage(item.Name, "此物品无法在战斗外直接使用。", () => ShowNativeInventory(category, page, itemId));
+            NativeMessage(item.Name, "此物品无法在战斗外直接使用。", back);
+        }
+
+        private static Color32 ItemSparkColor(GameItemInfo item)
+        {
+            bool Affects(ActorAttributeType type) => item.AttributeImpacts.TryGetValue(type, out var impact) && impact.Value != 0;
+            if (Affects(ActorAttributeType.Hp))
+                return new Color32(168, 168, 28, 255);
+            if (Affects(ActorAttributeType.Sp))
+                return new Color32(88, 168, 28, 255);
+            if (Affects(ActorAttributeType.Mp))
+                return new Color32(28, 88, 168, 255);
+            return new Color32(138, 84, 224, 255);
         }
 
         private static string BuildNativeItemEffectSummary(int itemId, GameItemInfo item)

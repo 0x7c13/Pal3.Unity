@@ -109,7 +109,7 @@ namespace Pal3.Game.Dev
 
         private NativeSkillFilter _nativeSkillFilter = NativeSkillFilter.All;
 
-        internal void ShowNativeSkills(PlayerActorId actor, int page = 0, int? selected = null)
+        internal void ShowNativeSkills(PlayerActorId actor, int page = 0, int? selected = null, float? scrollY = null)
         {
             if (!CheckPartyMember(actor))
             {
@@ -460,8 +460,9 @@ namespace Pal3.Game.Dev
                 }
 
                 PlayNativeSfx(NativeSfxOk);
+                float position = scroll.content.anchoredPosition.y;
                 DrawRecoveryTargets(info.Name, info.TargetRangeType,
-                    () => ShowNativeSkills(actor, page, skillId.Value),
+                    () => ShowNativeSkills(actor, page, skillId.Value, position),
                     target => _progress.CanUseFieldSkill(actor, skillId.Value, target),
                     Cast);
 
@@ -584,12 +585,8 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            if (filtered.Count > 8 && page > 0)
-            {
-                float maxScroll = Math.Max(1f, contentHeight - scrollRect.height);
-                float offset = Math.Clamp(page * 8 * rowStride, 0f, maxScroll);
-                scroll.verticalNormalizedPosition = 1f - offset / maxScroll;
-            }
+            float offset = scrollY ?? page * 8 * rowStride;
+            scroll.content.anchoredPosition = new Vector2(0f, Mathf.Clamp(offset, 0f, contentHeight - scrollRect.height));
 
             UpdateSkillDetail(activeSkillId, lockSelection: true);
 

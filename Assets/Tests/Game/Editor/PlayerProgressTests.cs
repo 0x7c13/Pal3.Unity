@@ -642,11 +642,26 @@ namespace Pal3.Game.Tests
                 int replacement = gdb.GameItemInfos.Keys.OrderBy(id => id).First(id => id != defaultWeapon &&
                     progress.CanEquip(actorId, EquipmentSlot.Weapon, id));
                 inventory.Execute(new InventoryAddItemCommand(replacement, 1));
-                Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, replacement), Is.True, actor.ToString());
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, replacement), Is.True, actor.ToString());
+                int notifications = 0;
+                progress.WeaponChanged += CountChange;
+                void CountChange(int id) => notifications++;
+
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, 0), Is.False, actor.ToString());
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(replacement));
+                Assert.That(inventory.GetQuantity(replacement), Is.Zero);
+                Assert.That(notifications, Is.Zero);
+                progress.WeaponChanged -= CountChange;
                 Assert.That(progress.GetCurrentAttributes(actorId)[0], Is.Positive);
                 Assert.That(progress.GetWeaponType(actorId), Is.EqualTo((int)gdb.GameItemInfos[replacement].WeaponType));
                 Assert.That(progress.TryEquip(actorId, EquipmentSlot.Weapon, 0), Is.True);
                 Assert.That(inventory.GetQuantity(replacement), Is.EqualTo(1));
+                var emptySlot = progress.CaptureProgress();
+                progress.RestoreProgress(emptySlot);
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.Zero);
+                Assert.That(progress.TryEquipFromMenu(actorId, EquipmentSlot.Weapon, replacement), Is.True);
+                Assert.That(progress.GetEquipment(actorId, EquipmentSlot.Weapon), Is.EqualTo(replacement));
+                Assert.That(inventory.GetQuantity(replacement), Is.Zero);
             }
         }
 

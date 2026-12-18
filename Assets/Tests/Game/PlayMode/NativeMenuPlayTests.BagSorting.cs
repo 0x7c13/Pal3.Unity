@@ -1,0 +1,248 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Core.Command.SceCommands;
+    using Core.Contract.Enums;
+    using Data;
+    using Dev;
+    using GameSystems.Inventory;
+    using GameSystems.Team;
+    using NUnit.Framework;
+    using TMPro;
+    using UnityEngine;
+    using UnityEngine.TestTools;
+    using UnityEngine.UI;
+
+    public sealed partial class NativeMenuPlayTests
+    {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SwappingWeaponsKeepsTheCurrentPartOfTheEquipmentList()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            int worn = progress.GetEquipment(0, EquipmentSlot.Weapon);
+            int[] weapons = Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Weapon && item.Id != worn)
+                .Select(item => (int)item.Id).ToArray();
+            int weapon = weapons.First(id => progress.CanEquip(0, EquipmentSlot.Weapon, id));
+            var bag = weapons.Where(id => id != weapon).Take(15).ToDictionary(id => id, _ => 1);
+            bag.Add(weapon, 1);
+            inventory.RestoreInventory(0, bag);
+            menu.ShowMenu();
+            menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Weapon, selected: weapon);
+            yield return null;
+            yield return Activate(NamedRow("EquipSort 默认排序"), "mouse");
+            ScrollRect List() => View().Scrolls.Single(s => s.name == "EquipScroll");
+            Assert.That(List().verticalNormalizedPosition, Is.LessThan(.01f));
+            yield return Activate(NamedRow("EquipRow " + weapon), "pad");
+            Assert.That(progress.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
+            Assert.That(List().verticalNormalizedPosition, Is.LessThan(.01f));
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject,
+                Is.EqualTo(NamedRow("EquipRow " + inventory.GetItemsInBagOrder().Last().Key).gameObject));
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InspectingAnotherPartyMemberKeepsTheSelectedMedicineInPlace()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            Get<TeamManager>().AddActor((PlayerActorId)1);
+            var bag = Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Healing)
+                .Take(20).ToDictionary(item => (int)item.Id, _ => 1);
+            Get<InventoryManager>().RestoreInventory(0, bag);
+            menu.ShowMenu();
+            menu.ShowNativeInventory();
+            yield return null;
+            ScrollRect list = View().Scrolls.Single(s => s.name == "ItemScroll");
+            list.verticalNormalizedPosition = 0f;
+            yield return null;
+            Button medicine = list.content.GetComponentsInChildren<Button>()[^5];
+            string rowName = medicine.name;
+            yield return Activate(medicine, "touch");
+            float y = medicine.transform.position.y;
+            yield return Activate(NamedRow("SidebarRole 1"), "touch");
+            Assert.That(NamedRow(rowName).transform.position.y, Is.EqualTo(y).Within(1f));
+            Assert.That(NamedRow(rowName).transform.Find("SelectHighlight").GetComponent<Image>().enabled, Is.True);
+            View().ActorRequested(-1);
+            yield return null;
+            Assert.That(NamedRow(rowName).transform.position.y, Is.EqualTo(y).Within(1f));
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReturningFromSpellTargetsKeepsTheSelectedSpellInPlace()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            foreach (int id in new[] { 301, 302, 303, 304, 305, 321, 322, 323, 324, 325, 4101, 4102, 4103, 4104 })
+                progress.Execute(new ActorAddSkillCommand(0, id));
+            progress.Execute(new TeamSetAttributeToFullCommand());
+            progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+            menu.ShowMenu();
+            menu.ShowNativeSkills(0, selected: 324);
+            yield return null;
+            yield return Activate(ButtonFor("全部"), "mouse");
+            View().Scrolls.Single(s => s.name == "SkillScroll").verticalNormalizedPosition = 0f;
+            yield return null;
+            yield return Activate(NamedRow("SkillRow 324"), "touch");
+            float y = NamedRow("SkillRow 324").transform.position.y;
+            yield return Activate(ButtonFor("施放"), "touch");
+            yield return Activate(ButtonFor("返回"), "touch");
+            Assert.That(NamedRow("SkillRow 324").transform.position.y, Is.EqualTo(y).Within(1f));
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LastMedicineReturnsToTheSamePartOfTheBag()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var inventory = Get<InventoryManager>();
+            int medicine = SingleTargetHealingMedicine(progress);
+            var bag = Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Healing && item.Id != medicine)
+                .Take(15).ToDictionary(item => (int)item.Id, _ => 1);
+            int neighbour = bag.Keys.Last();
+            bag.Add(medicine, 1);
+            inventory.RestoreInventory(0, bag);
+            progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+            menu.ShowMenu();
+            menu.ShowNativeInventory(selected: medicine);
+            yield return null;
+            yield return Activate(NamedRow("Sort 默认排序"), "mouse");
+            ScrollRect Bag() => View().Scrolls.Single(s => s.name == "ItemScroll");
+            Assert.That(Bag().verticalNormalizedPosition, Is.LessThan(.01f));
+            yield return Activate(ButtonFor("使用"), "touch");
+            yield return Activate(ButtonFor(progress.GetName(0)), "touch");
+            Assert.That(inventory.GetQuantity(medicine), Is.Zero);
+            yield return Activate(ButtonFor("返回"), "pad");
+            Assert.That(Bag().verticalNormalizedPosition, Is.LessThan(.01f));
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject,
+                Is.EqualTo(NamedRow("ItemRow " + neighbour).gameObject));
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InventoryAndEquipmentRespectVariantSortingAndMedicineAvailability()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            inventory.RestoreInventory(0, new Dictionary<int, int>
+            {
+                [6205] = 3,
+                [6201] = 1,
+                [6202] = 2,
+                [82112] = 1,
+                [82102] = 1,
+                [82111] = 1,
+            });
+            progress.Execute(new TeamSetAttributeToFullCommand());
+            menu.ShowMenu();
+            menu.ShowNativeInventory(selected: 6201);
+            yield return null;
+
+            void CheckSortStrip(string prefix)
+            {
+                RectTransform[] buttons = View().Content.GetComponentsInChildren<Button>()
+                    .Where(b => b.name.StartsWith(prefix, StringComparison.Ordinal))
+                    .Select(b => (RectTransform)b.transform).OrderBy(b => b.anchoredPosition.x).ToArray();
+#if PAL3
+                Assert.That(buttons.Length, Is.EqualTo(4));
+#elif PAL3A
+                Assert.That(buttons.Length, Is.EqualTo(3));
+#endif
+                for (int i = 1; i < buttons.Length; i++)
+                {
+                    RectTransform previous = buttons[i - 1];
+                    Assert.That(buttons[i].anchoredPosition.x + buttons[i].rect.xMin,
+                        Is.GreaterThan(previous.anchoredPosition.x + previous.rect.xMax));
+                }
+            }
+
+            void CheckOrder(string prefix, params int[] ids)
+            {
+                string[] rows = View().Content.GetComponentsInChildren<Button>()
+                    .Where(b => b.name.StartsWith(prefix, StringComparison.Ordinal))
+                    .Select(b => b.name).ToArray();
+                Assert.That(rows, Is.EqualTo(ids.Select(id => prefix + id).ToArray()));
+            }
+
+            Color NameColor() => NamedRow("ItemRow 6201").transform.Find("Name").GetComponent<TextMeshProUGUI>().color;
+            CheckSortStrip("Sort ");
+#if PAL3
+            Assert.That(NamedRow("使用").interactable, Is.False);
+            Assert.That(NameColor(), Is.EqualTo(MainMenu.NativeDisabledRowInk));
+            using (var sounds = new OperationFeedbackSoundProbe())
+            {
+                yield return ActivatePointer((RectTransform)NamedRow("ItemRow 6201").transform, "touch");
+                sounds.ExpectOnce("wa002");
+                yield return ActivatePointer((RectTransform)NamedRow("ItemRow 6201").transform, "mouse");
+                sounds.ExpectOnce("wa002");
+                yield return ActivatePointer((RectTransform)NamedRow("使用").transform, "touch");
+                sounds.ExpectOnce("wa004");
+                yield return Activate(NamedRow("ItemRow 6201"), "pad");
+                sounds.ExpectOnce("wa004");
+            }
+            Assert.That(View().Title, Is.EqualTo("物品"));
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(1));
+#elif PAL3A
+            Assert.That(NamedRow("使用").interactable, Is.True);
+            Assert.That(NameColor(), Is.EqualTo(MainMenu.NativeInk));
+#endif
+            int wounded = (int)Get<TeamManager>().GetActorsInMenuOrder().Last();
+            progress.Execute(new ActorSetAttributeValueCommand(wounded, (int)ActorAttributeType.Hp, 1));
+            menu.ShowNativeInventory(selected: 6201);
+            yield return null;
+            Assert.That(NamedRow("使用").interactable, Is.True);
+            Assert.That(NameColor(), Is.EqualTo(MainMenu.NativeInk));
+            yield return Activate(NamedRow("Sort 价格排序"), "mouse");
+#if PAL3
+            CheckOrder("ItemRow ", 6201, 6205, 6202);
+            yield return Activate(NamedRow("Sort 功能排序"), "mouse");
+            CheckOrder("ItemRow ", 6201, 6202, 6205);
+            yield return Activate(NamedRow("Sort 可用优先"), "mouse");
+            CheckOrder("ItemRow ", 6202, 6201, 6205);
+#elif PAL3A
+            CheckOrder("ItemRow ", 6202, 6205, 6201);
+            yield return Activate(NamedRow("Sort 功能排序"), "mouse");
+            CheckOrder("ItemRow ", 6205, 6202, 6201);
+#endif
+            menu.ShowNativeEquipment(0, EquipmentSlot.Weapon);
+            yield return null;
+            CheckSortStrip("EquipSort ");
+            yield return Activate(NamedRow("EquipSort 价格排序"), "mouse");
+#if PAL3
+            CheckOrder("EquipRow ", 82111, 82102, 82112);
+            yield return Activate(NamedRow("EquipSort 功能排序"), "mouse");
+            CheckOrder("EquipRow ", 82102, 82111, 82112);
+#elif PAL3A
+            CheckOrder("EquipRow ", 82112, 82111, 82102);
+#endif
+            yield return Activate(NamedRow("EquipSort 属性排序"), "mouse");
+#if PAL3
+            // Long Kui's two 20-attack weapons tie ahead of the 10-attack blade.
+            CheckOrder("EquipRow ", 82102, 82112, 82111);
+#elif PAL3A
+            CheckOrder("EquipRow ", 82112, 82111, 82102);
+#endif
+            menu.HideMenu();
+            AssertQaAudioMuted();
+        }
+    }
+}

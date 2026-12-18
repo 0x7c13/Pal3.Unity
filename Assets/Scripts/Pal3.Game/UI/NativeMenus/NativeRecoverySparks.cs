@@ -9,7 +9,7 @@ namespace Pal3.Game.UI.NativeMenus
     using UnityEngine;
     using UnityEngine.UI;
 
-    // MagicUI::SetParEffect (PAL3A 0x48A949) seeds eight pairs of rising and falling sparks.
+    // MagicUI and MainPropUI seed eight and twelve pairs respectively (PAL3A 0x48A949 and 0x499A3B).
     // One non-interactive mesh per portrait keeps the effect tied to the current target page.
     [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class NativeRecoverySparks : MaskableGraphic
@@ -20,7 +20,9 @@ namespace Pal3.Game.UI.NativeMenus
             internal Color32 Tint;
         }
 
-        private readonly Spark[] _sparks = new Spark[16];
+        private Spark[] _sparks;
+        private float _speed;
+        private int _fade;
         private System.Random _random;
         private Texture _texture;
         private Vector4 _uv;
@@ -29,7 +31,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         public override Texture mainTexture => _texture;
 
-        internal static void Play(NativeMenuView view, Rect bounds, int actor)
+        internal static void Play(NativeMenuView view, Rect bounds, int actor, Color32? itemTint)
         {
             Sprite sprite = view.Art.Get(@"ui\GameMainUI\Par_Effect\spark.tga");
             Material additive = Resources.Load<Material>("UI/Pal3NativeUiAdditive");
@@ -39,13 +41,21 @@ namespace Pal3.Game.UI.NativeMenus
             var effect = view.Rect("Recovery sparks " + actor, bounds).gameObject.AddComponent<NativeRecoverySparks>();
             effect.raycastTarget = false;
             effect._texture = sprite.texture;
-            effect._uv = UnityEngine.Sprites.DataUtility.GetOuterUV(sprite);
+            // Bilinear sampling past the atlas cell leaves a bright box when sparks overlap.
+            Vector2 halfTexel = effect._texture.texelSize * .5f;
+            effect._uv = UnityEngine.Sprites.DataUtility.GetOuterUV(sprite) +
+                new Vector4(halfTexel.x, halfTexel.y, -halfTexel.x, -halfTexel.y);
             effect.material = additive;
-            effect.Initialize(unchecked(Environment.TickCount * 31 + actor));
+            effect.Initialize(unchecked(Environment.TickCount * 31 + actor), itemTint);
         }
 
-        private void Initialize(int seed)
+        private void Initialize(int seed, Color32? itemTint)
         {
+            bool item = itemTint.HasValue;
+            Color32 tint = itemTint ?? new Color32(219, 36, 252, 255);
+            _sparks = new Spark[item ? 24 : 16];
+            _speed = item ? .8f : .5f;
+            _fade = item ? 1 : 2;
             _start = Time.unscaledTimeAsDouble;
             _random = new System.Random(seed);
             for (int i = 0; i < _sparks.Length; i += 2)
@@ -57,11 +67,12 @@ namespace Pal3.Game.UI.NativeMenus
                     Dy = _random.Next(1, 3),
                     Gx = _random.Next(2, 4),
                     Gy = _random.Next(2, 4),
-                    Tint = new Color32((byte)_random.Next(219, 229), (byte)_random.Next(36, 46),
-                        unchecked((byte)_random.Next(252, 262)), 255)
+                    Tint = new Color32(Vary(tint.r), Vary(tint.g), Vary(tint.b), item ? (byte)_random.Next(120, 255) : (byte)255)
                 };
                 _sparks[i + 1] = _sparks[i];
             }
+
+            byte Vary(byte channel) => unchecked((byte)(channel + _random.Next(10)));
         }
 
         private void Update()
@@ -82,13 +93,13 @@ namespace Pal3.Game.UI.NativeMenus
                         continue;
                     bool rising = (i & 1) == 0;
                     spark.X += rising ? spark.Dx : _random.Next(-(int)spark.Dx, (int)spark.Dx);
-                    spark.Dx += rising ? spark.Gx * .5f : spark.Gx;
+                    spark.Dx += rising ? spark.Gx * _speed : spark.Gx;
                     if (spark.X < bounds.xMin || spark.X > bounds.xMax)
                         spark.X = bounds.xMin + _random.Next((int)bounds.width);
                     spark.Y = rising ? bounds.height - spark.Dy : spark.Y + spark.Dy;
-                    spark.Dy = rising ? spark.Dy + spark.Gy * .5f : (spark.Dy + spark.Gy) * .5f;
+                    spark.Dy = rising ? spark.Dy + spark.Gy * _speed : (spark.Dy + spark.Gy) * _speed;
                     bool finished = rising ? spark.Y <= 16 : spark.Y >= bounds.height - 16;
-                    spark.Tint.a = finished ? (byte)0 : (byte)Math.Max(0, spark.Tint.a - 2);
+                    spark.Tint.a = finished ? (byte)0 : (byte)Math.Max(0, spark.Tint.a - _fade);
                     active |= spark.Tint.a != 0;
                 }
                 if (!active)
