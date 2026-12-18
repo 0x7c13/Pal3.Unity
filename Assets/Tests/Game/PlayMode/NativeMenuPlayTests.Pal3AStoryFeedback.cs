@@ -82,6 +82,124 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetHp(1).Current, Is.EqualTo(other));
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator DemonWaterSwitchesNangongBetweenHumanAndWolfTwice()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("q02", "hn01");
+            var scripts = Get<ScriptManager>();
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 20, 16));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 2));
+            yield return null;
+            Vector3 position = player.Transform.Position;
+            Quaternion facing = player.Transform.Rotation;
+            int Vertices() => player.GetComponentsInChildren<MeshFilter>().Sum(mesh => mesh.sharedMesh.vertexCount);
+            int human = Vertices();
+            Assert.That(human, Is.Positive);
+            // Q02 script 1049, after Xu Changqing administers the water.
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                if (cycle == 0)
+                {
+                    Pal3.Instance.Execute(new EffectAttachToActorCommand(-1));
+                    Pal3.Instance.Execute(new EffectPlayCommand(315));
+                }
+                scripts.ExecuteDerivedCommand(null, new ActorEnablePlayerControlCommand(-1));
+                yield return null;
+                Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangWolfModeActorName));
+                Assert.That(Vertices(), Is.Positive.And.Not.EqualTo(human));
+                Assert.That(Vector3.Distance(player.Transform.Position, position), Is.LessThan(.001f));
+                Assert.That(Quaternion.Angle(player.Transform.Rotation, facing), Is.LessThan(.1f));
+                yield return new WaitForSeconds(.8f);
+                Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangWolfModeActorName));
+                if (cycle == 1)
+                {
+                    Pal3.Instance.Execute(new EffectAttachToActorCommand(-1));
+                    Pal3.Instance.Execute(new EffectPlayCommand(315));
+                }
+
+                scripts.ExecuteDerivedCommand(null, new ActorEnablePlayerControlCommand(0));
+                yield return null;
+                Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangHumanModeActorName));
+                Assert.That(Vertices(), Is.EqualTo(human));
+                Assert.That(Vector3.Distance(player.Transform.Position, position), Is.LessThan(.001f));
+                if (cycle == 0)
+                    yield return new WaitForSeconds(.8f);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator WolfRoleSurvivesBindingAndSlotRestoreUntilScriptSelectsHuman()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = LoadMazeMechanismScene("q02", "hn01");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 20, 16));
+            var scripts = Get<ScriptManager>();
+            scripts.ExecuteDerivedCommand(null, new ActorEnablePlayerControlCommand(-1));
+            Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(0));
+            yield return null;
+            Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangWolfModeActorName));
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<Scene.SceneManager>().GetCurrentScene();
+            Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangWolfModeActorName));
+            Get<ScriptManager>().ExecuteDerivedCommand(null, new ActorEnablePlayerControlCommand(0));
+            yield return null;
+            Assert.That(scene.GetActor(0).Name, Is.EqualTo(ActorConstants.NanGongHuangHumanModeActorName));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TowerMirrorShotKeepsLeiYuangeOffscreenUntilHisReturn()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m11", "6");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(4, 98, 170));
+            Pal3.Instance.Execute(new ActorActivateCommand(4, 1));
+            var actor = scene.GetActorGameEntity(4);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var camera = UnityEngine.Camera.main;
+            IPalScriptPatcher patcher = new PalScriptPatcher();
+            var run = new ActorPathToCommand(4, 85, 170, 1);
+            var enter = new ActorPathToCommand(4, 101, 172, 0);
+            try
+            {
+                foreach (float aspect in new[] { 4f / 3f, 16f / 9f, 2640f / 1216f, 2.4f })
+                {
+                    camera.aspect = aspect;
+                    bool changed = patcher.TryPatchCommandInScript(PalScriptType.Scene, 2001, "失足", 2724,
+                        936, run, out var exit, "m11.sce");
+                    Assert.That(changed, Is.EqualTo(aspect > 16f / 10f));
+                    Pal3.Instance.Execute(new ActorSetTilePositionCommand(4, 98, 170));
+                    Pal3.Instance.Execute((ActorPathToCommand)exit);
+                    yield return null;
+                    yield return Wait(() => !movement.HasScriptedMovement, "leave with the mirror");
+                    Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(((ActorPathToCommand)exit).TileXPosition, 170)));
+                    Pal3.Instance.Execute(new CameraSetTransformCommand(-14.25f, -39.52f, 1024, -27.05f, 346.65f, 1119.2f));
+                    var model = actor.GetComponent<Mv3ModelRenderer>();
+                    foreach (float seconds in new[] { 0f, 1.03f })
+                    {
+                        model.SampleAnimation(seconds);
+                        float right = actor.GetComponentsInChildren<MeshFilter>().Max(mesh => mesh.sharedMesh.vertices.Max(vertex =>
+                            camera.WorldToViewportPoint(mesh.transform.TransformPoint(vertex)).x));
+                        Assert.That(right, Is.LessThan(0f), $"aspect {aspect}, pose {seconds}s");
+                    }
+                }
+
+                Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 2001, "失足", 5347,
+                    936, enter, out _, "m11.sce"), Is.False);
+                Pal3.Instance.Execute(enter);
+                yield return null;
+                yield return Wait(() => !movement.HasScriptedMovement, "return to the party");
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(101, 172)));
+            }
+            finally
+            {
+                camera.ResetAspect();
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator ShuangxiBananaTreeShotKeepsWenHuiOffscreenUntilCameraCuts()
         {
