@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Linq;
     using Actor.Controllers;
+    using Camera;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
@@ -208,6 +209,114 @@ namespace Pal3.Game.Tests
                 return obj;
             }
         }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionLiftKeepsUpperStopInViewBothWays()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadMazeMechanismScene("m17", "7");
+            const int id = 3;
+#elif PAL3A
+            var scene = ObjectMovementLoad("m11", "8");
+            const int id = 5;
+#endif
+            var camera = Get<CameraManager>();
+            var lift = scene.GetSceneObject(id);
+            var deck = lift.GetGameEntity().Transform;
+            Vector3 upper = deck.Position;
+            upper.y = lift.ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+            float lower = deck.Position.y;
+            foreach (float destination in new[] { upper.y, lower })
+            {
+                float start = deck.Position.y;
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                yield return Wait(() => Mathf.Abs(deck.Position.y - start) > .1f, "platform started moving");
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(upper));
+                Assert.That(Field(camera, "_lookAtGameEntity"), Is.Null);
+                yield return Wait(() => Mathf.Abs(deck.Position.y - destination) < .001f, "platform arrived");
+                yield return new WaitForSeconds(.5f);
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(upper));
+                Assert.That(Vector3.Distance((Vector3)Field(camera, "_actualLookAtPoint"), upper), Is.LessThan(.1f));
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "control restored");
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeRegressionDelayedCameraReleaseRespectsNewerAndScriptedViews()
+        {
+            yield return BootAndEnter();
+            var camera = Get<CameraManager>();
+            var point = new Vector3(10f, 2f, 3f);
+            using var first = camera.BeginMechanismFocus(point);
+            using var next = camera.BeginMechanismFocus(point);
+            first.Dispose();
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
+            var scripted = point.ToGameBoxPosition();
+            Pal3.Instance.Execute(new CameraFocusOnPositionCommand(scripted.X, scripted.Y, scripted.Z));
+            next.Dispose();
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
+            Assert.That(camera.BeginMechanismFocus(Vector3.zero), Is.Null);
+            camera.ReturnToPlayer();
+#if PAL3A
+            using var beforeSpring = camera.BeginMechanismFocus(point);
+            Assert.That(beforeSpring, Is.Not.Null);
+            camera.BindNativeThreePhasePoint(Vector3.up);
+            beforeSpring.Dispose();
+            Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(Vector3.up));
+            camera.ReturnToPlayer();
+            using var beforeGhost = camera.BeginMechanismFocus(point);
+            Assert.That(beforeGhost, Is.Not.Null);
+            camera.BindGhostNativePlayer();
+            Assert.That(Field(camera, "_mechanismFocus"), Is.Null);
+#endif
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            Assert.That(camera.BeginMechanismFocus(point), Is.Null);
+            camera.ReturnToPlayer();
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionRotatingBridgesPassFocusDirectlyToNextSpan()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m19", "3");
+            var camera = Get<CameraManager>();
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(5));
+            for (int id = 2; id <= 4; id++)
+            {
+                var bridge = scene.GetSceneObject(id);
+                var pivot = bridge.GetGameEntity().Transform.Position;
+                float initial = bridge.ObjectInfo.GameBoxYRotation;
+                yield return Wait(() => Field(camera, "_fixedLookAtPoint") is Vector3 point && point == pivot, "focus bridge " + id);
+                yield return Wait(() => bridge.ObjectInfo.GameBoxYRotation != initial, "rotate bridge " + id);
+                Assert.That(bridge.ObjectInfo.GameBoxYRotation, Is.EqualTo(initial + 90f));
+                yield return new WaitForSeconds(.25f);
+                var expected = scene.GetSceneObject(Mathf.Min(id + 1, 4)).GetGameEntity().Transform.Position;
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(expected));
+            }
+            yield return Wait(() => Field(camera, "_fixedLookAtPoint") == null, "final bridge released camera");
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeRegressionLinkedCameraUsesNativeRoomAndTargetPairs()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, sourceId, expected) in new[]
+            {
+                ("m05", "1", 20, false), ("m05", "4", 1, true), ("m06", "2", 35, false),
+                ("m09", "2", 14, false), ("m10", "2", 9, true), ("m11", "4", 9, false),
+                ("m11", "5", 7, true), ("m14", "3", 6, true), ("m17", "2", 4, false),
+            })
+            {
+                var scene = ObjectMovementLoad(city, room);
+                var source = scene.GetSceneObject(sourceId);
+                var target = scene.GetSceneObject(source.ObjectInfo.LinkedObjectId);
+                Assert.That(ElementMechanismRules.ShowsLinkedObject(source, target), Is.EqualTo(expected), $"{city}/{room} #{sourceId}");
+            }
+        }
+#endif
 
         private static GameScene LoadMazeMechanismScene(string city, string room)
         {
@@ -1409,7 +1518,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator MazeRegressionLinkedGateSurvivesLeavingDuringCameraMove()
+        public IEnumerator MazeRegressionLinkedGateKeepsPlayerViewAndSurvivesLeavingDuringAnimation()
         {
             yield return BootAndEnter();
             LogAssert.ignoreFailingMessages = false;
@@ -1423,11 +1532,12 @@ namespace Pal3.Game.Tests
             Assert.That(scene.GetSceneObject(10).ObjectInfo.Times, Is.EqualTo(1));
             Assert.That(scene.GetSceneObject(10).ObjectInfo.SwitchState, Is.Zero);
 
-            // The gate is out of sight. Leave after its camera pan has begun.
+            // The gate is out of sight. Type 23 leaves the camera under player control.
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 193, 18));
             var gate = scene.GetSceneObject(10);
             Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(11));
             yield return Wait(() => gate.ObjectInfo.Times == 0, "gate started moving");
+            Assert.That(Field(Get<CameraManager>(), "_cameraFollowPlayer"), Is.True);
             LoadMazeMechanismScene("m15", "a");
             yield return new WaitForSecondsRealtime(3f);
             scene = LoadMazeWithoutCombatNpcs("m15", "2");
@@ -1476,6 +1586,29 @@ namespace Pal3.Game.Tests
                     Get<ScriptManager>().GetNumberOfRunningScripts() == 0, "island switch " + id);
                 Assert.That(scene.GetSceneObject(id).ObjectInfo.Times, Is.Zero);
                 Assert.That(scene.GetSceneObject(13).ObjectInfo.SwitchState, Is.EqualTo(id == 12 ? 1 : 0));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionSwordTombLiftArrivalPlaysShakeAndOnlyHoldsOnce()
+        {
+            yield return BootAndEnter();
+            var camera = Get<CameraManager>();
+            foreach (string room in new[] { "2", "3" })
+            {
+                var scene = LoadMazeWithoutCombatNpcs("m24", room);
+                var lift = (LiftingPlatformObject)scene.GetSceneObject(4);
+                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(3));
+                yield return Wait(() => lift.RuntimeNonBlocking, "last lift reached the upper stop");
+                double arrival = Engine.Services.GameTimeProvider.Instance.TimeSinceStartup;
+                if (room == "2")
+                {
+                    yield return Wait(() => Field(camera, "_cameraPositionBeforeShake") != null, "arrival script 507");
+                    Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Not.Null);
+                }
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift released input");
+                Assert.That(Engine.Services.GameTimeProvider.Instance.TimeSinceStartup - arrival, Is.InRange(1.8d, 3d));
+                Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
             }
         }
 
@@ -1691,7 +1824,7 @@ namespace Pal3.Game.Tests
 
                 // Keep the real mouse click out of the right-half touch interaction area.
                 Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
-                var camera = Camera.main;
+                var camera = UnityEngine.Camera.main;
                 Vector3 center = carried.GetRendererBounds().center;
                 camera.transform.position = center + new Vector3(6, 7, -9);
                 camera.transform.LookAt(center);

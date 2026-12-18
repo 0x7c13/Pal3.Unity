@@ -28,6 +28,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private bool _nativePoseObserved;
         private SceneObject _nativeObservedCarried;
         private bool _nativeLiftPlayer;
+        private IDisposable _nativeLiftFocus;
         private InteractionContext? _nativeInteractionContext;
 
         private void SetNativePlatformState(byte state)
@@ -38,19 +39,24 @@ namespace Pal3.Game.Scene.SceneObjects
             states.SetLiftingPlatformNonBlocking(SceneInfo, ObjectInfo.Id, RuntimeNonBlocking);
         }
 
-        private IEnumerator InteractNativePlatformAsync(InteractionContext context)
+        internal IEnumerator BeginNativeLift(InteractionContext context)
         {
             var platform = _platformController;
             if (platform == null || ScriptMovementSpecialState is not (0 or 2) || !IsInteractableBasedOnTimesCount())
-                yield break;
+                return null;
             _nativeLiftPlayer = IsPlayerOnNativePlatform(context.CurrentScene, context.PlayerActorGameEntity);
             _nativeInteractionContext = context;
             SetNativePlatformState(ScriptMovementSpecialState == 0 ? (byte)1 : (byte)3);
             PlaySfxIfAny();
-            CameraFocusOnObject(ObjectInfo.Id);
-            // An unloaded room no longer ticks this platform.
-            while (ReferenceEquals(platform, _platformController) && (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement))
-                yield return null;
+            _nativeLiftFocus = FocusOnLift(ScriptMovementSpecialState == 1);
+            return WaitForArrival();
+
+            IEnumerator WaitForArrival()
+            {
+                // An unloaded room no longer ticks this platform.
+                while (ReferenceEquals(platform, _platformController) && (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement))
+                    yield return null;
+            }
         }
 
         private bool IsPlayerOnNativePlatform(GameScene scene, Engine.Core.Abstraction.IGameEntity player)
@@ -133,7 +139,12 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 _nativeLiftPlayer = false;
                 if (complete)
-                    EnqueueScriptMovementDelay(2f, ResetCamera);
+                {
+                    var focus = _nativeLiftFocus;
+                    EnqueueScriptMovementDelay(2f, () => focus?.Dispose());
+                }
+                else
+                    _nativeLiftFocus?.Dispose();
                 EndNativePoseObservation(scene, ownership);
                 InteractionContext context = _nativeInteractionContext ?? new InteractionContext
                 {

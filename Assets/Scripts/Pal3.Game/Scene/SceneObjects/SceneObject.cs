@@ -9,7 +9,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Threading;
     using Camera;
     using Command;
     using Command.Extensions;
@@ -26,13 +25,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Dev.Presenters;
     using Effect;
-    using Engine.Animation;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Coroutine;
     using Engine.Extensions;
     using Engine.Logging;
-    using Engine.Renderer;
     using Engine.Services;
     using Rendering.Material;
     using Rendering.Renderer;
@@ -178,11 +175,6 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private PolyModelRenderer _polyModelRenderer;
         private CvdModelRenderer _cvdModelRenderer;
-
-        private readonly Lazy<ITransform> _cameraTransformLazy =
-            new(() => ServiceLocator.Instance.Get<CameraManager>().GetCameraTransform());
-
-        private ITransform CameraTransform => _cameraTransformLazy.Value;
 
         protected SceneObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo, bool hasModel = true)
         {
@@ -779,9 +771,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 if (target is LiftingPlatformObject)
                     yield break;
 #if PAL3
-                // An active sword bridge extends and dispatches its own next link.
-                // Hidden bridges and rotating bridges still need the traversal below.
-                if (target is SwordBridgeObject)
+                // Active bridges dispatch their own next span before releasing control.
+                if (target is SwordBridgeObject or RotatingBridgeObject)
                     yield break;
 #endif
             }
@@ -812,18 +803,14 @@ namespace Pal3.Game.Scene.SceneObjects
                     if (linkedObject.ObjectInfo.Type != nextLinkedObject.ObjectInfo.Type)
                     {
                         yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
-                        ResetCamera(); // Make sure camera is looking at the player before moving
-                        yield return null; // Wait for one frame to make sure camera is reset
-
-                        yield return MoveCameraToLookAtPointAsync(
-                            nextLinkedObject.ObjectInfo.GameBoxPosition.ToUnityPosition(),
-                            ctx.PlayerActorGameEntity.Transform);
-
+                        if (!IsCurrentRoom(ctx))
+                            yield break;
+                        using var focus = BeginObjectFocus(nextLinkedObject.ObjectInfo.GameBoxPosition);
+                        yield return CoroutineYieldInstruction.WaitForGameSeconds(2f);
+                        if (!IsCurrentRoom(ctx))
+                            yield break;
                         yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextLinkedObjectId);
                         yield return CoroutineYieldInstruction.WaitForGameSeconds(1);
-
-                        ResetCamera(); // Reset again
-                        yield return null; // Wait for one frame to make sure camera is reset
                     }
                     else
                     {
@@ -878,44 +865,16 @@ namespace Pal3.Game.Scene.SceneObjects
                 SceneInfo.SceneName, info.Id, gameBoxAngle));
         }
 
-        internal IEnumerator MoveCameraToLookAtPointAsync(
-            Vector3 position,
-            ITransform playerActorTransform,
-            CancellationToken cancellationToken = default)
-        {
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
-            Vector3 offset = position - playerActorTransform.Position;
-            Vector3 cameraCurrentPosition = CameraTransform.Position;
-            Vector3 targetPosition = cameraCurrentPosition + offset;
-            yield return CameraTransform.MoveAsync(targetPosition, 2f, AnimationCurveType.Sine, cancellationToken);
-        }
-
-        internal void CameraFocusOnObject(int objectId)
-        {
-            Pal3.Instance.Execute(new CameraFollowPlayerCommand(1));
-            Pal3.Instance.Execute(new CameraFocusOnSceneObjectCommand(objectId));
-        }
+#if PAL3A
+        // 0x4395C8 locks a world point. Using a player-relative displacement
+        // would retain any offset from a previous pan or a lagging follow camera.
+        protected static IDisposable BeginObjectFocus(GameBoxVector3 point) =>
+            ServiceLocator.GetExisting<CameraManager>()?.BeginMechanismFocus(point.ToUnityPosition());
+#endif
 
         internal void ResetCamera()
         {
             ServiceLocator.Instance.Get<CameraManager>().ReturnToPlayer();
-        }
-
-        internal bool IsFullyVisibleToCamera()
-        {
-            if (!_sceneObjectGameEntity.IsNullOrDisposed())
-            {
-                foreach (StaticMeshRenderer renderer in
-                         _sceneObjectGameEntity.GetComponentsInChildren<StaticMeshRenderer>())
-                {
-                    if (!renderer.IsVisible)
-                        return false;
-                }
-
-                return true;
-            }
-
-            return false;
         }
 
         #endregion

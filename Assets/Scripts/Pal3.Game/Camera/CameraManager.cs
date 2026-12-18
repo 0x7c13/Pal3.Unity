@@ -520,8 +520,9 @@ namespace Pal3.Game.Camera
 
             Vector3 previousLookAtPoint = _lastLookAtPoint + (currentPosition - targetPosition);
 
-            if (Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE ||
-                _shouldResetVelocity)
+            // A distant mechanism is a continuous pan, not a player teleport.
+            if (_shouldResetVelocity ||
+                (_mechanismFocus == null && Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE))
             {
                 _actualPosition = targetPosition;
                 _actualLookAtPoint = _lastLookAtPoint;
@@ -1119,6 +1120,36 @@ namespace Pal3.Game.Camera
             _cameraFollowPlayer = command.Follow != 0;
         }
 
+        // A later lock (including a script targeting the same coordinates) owns
+        // the view even if the previous mechanism's delayed release is still queued.
+        private MechanismFocus _mechanismFocus;
+
+        private sealed class MechanismFocus : IDisposable
+        {
+            private readonly CameraManager _camera;
+
+            internal MechanismFocus(CameraManager camera) => _camera = camera;
+
+            public void Dispose()
+            {
+                if (ReferenceEquals(_camera._mechanismFocus, this))
+                    _camera.FocusOnPlayer();
+            }
+        }
+
+        internal IDisposable BeginMechanismFocus(Vector3 point)
+        {
+            if (!_cameraFollowPlayer || _manualViewDepth != 0 || _cameraAnimationsInProgress > 0 ||
+                !_lookAtGameEntity.IsNullOrDisposed() || (_fixedLookAtPoint.HasValue && _mechanismFocus == null))
+                return null;
+
+            _checkpointFocusPending = false;
+            _fixedLookAtPoint = point;
+            _cameraMoveVelocity = Vector3.zero;
+            _mechanismFocus = new MechanismFocus(this);
+            return _mechanismFocus;
+        }
+
         internal void ReturnToPlayer()
         {
             CancelScriptCameraMotion();
@@ -1128,13 +1159,16 @@ namespace Pal3.Game.Camera
 
         private void FocusOnPlayer()
         {
+            _mechanismFocus = null;
             _lookAtGameEntity = null;
             _fixedLookAtPoint = null;
             _shouldResetVelocity = true;
         }
 
-        private void CancelScriptCameraMotion()
+        private void CancelScriptCameraMotion(bool preserveMechanismFocus = false)
         {
+            if (!preserveMechanismFocus)
+                _mechanismFocus?.Dispose();
             _checkpointFocusPending = false;
 #if PAL3A
             // An explicit camera command takes ownership of its normal path.
@@ -1150,10 +1184,10 @@ namespace Pal3.Game.Camera
             _cameraPositionBeforeShake = null;
         }
 
-        private CancellationToken StartScriptCameraMotion(bool synchronous)
+        private CancellationToken StartScriptCameraMotion(bool synchronous, bool preserveMechanismFocus = false)
         {
             // Native scripts share the controller's wait object when one motion replaces another.
-            CancelScriptCameraMotion();
+            CancelScriptCameraMotion(preserveMechanismFocus);
             CancellationToken token = _scriptCameraAnimationCts.Token;
             if (synchronous)
             {
@@ -1182,7 +1216,7 @@ namespace Pal3.Game.Camera
             Rotation = _cameraTransform.Rotation,
             LookAt = _lastLookAtPoint,
             Offset = _cameraOffset,
-            FixedPoint = _fixedLookAtPoint,
+            FixedPoint = _mechanismFocus == null ? _fixedLookAtPoint : null,
             Target = _lookAtGameEntity,
             Angles = _scriptAngles,
             FieldOfView = _camera.fieldOfView,
@@ -1301,7 +1335,8 @@ namespace Pal3.Game.Camera
 
         public void Execute(CameraShakeEffectCommand command)
         {
-            CancellationToken token = StartScriptCameraMotion(synchronous: true);
+            // A shake offsets the current view. M24/2 runs it during the lift's arrival hold.
+            CancellationToken token = StartScriptCameraMotion(synchronous: true, preserveMechanismFocus: true);
             Pal3.Instance.StartCoroutine(ShakeAsync(command.Duration,
                 command.Amplitude.ToUnityDistance(), token));
         }

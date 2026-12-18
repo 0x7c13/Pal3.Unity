@@ -29,6 +29,41 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         private static readonly int[] Experience = { 10, 5, 0 }, WenHuiExperience = { 10, 5, 3 };
         private static readonly int[] Failure = { 5, 10, 20 }, WenHuiFailure = { 2, 5, 10 };
 
+        // PAL3A queues a point lock only for specific source/target pairs
+        // (type 2 at 0x42581B and type 27 at 0x429030). The target can still
+        // run its own camera action, e.g. the ordinary lifts in M11/4.
+        internal static bool ShowsLinkedObject(SceneObject source, SceneObject target)
+        {
+            var scene = source.SceneInfo;
+            if (source is ElementSwitchObject)
+            {
+                if (source.ObjectInfo.GetParameterValue(1) != 0)
+                    return false;
+                return target.ObjectInfo.Type switch
+                {
+                    SceneObjectType.Climbable => scene.Is("m01", "2"),
+                    SceneObjectType.Door => scene.Is("m04", "1") || scene.Is("m18", "2"),
+                    SceneObjectType.LiftingPlatform => scene.Is("m05", "4") || scene.Is("m19", "4"),
+                    SceneObjectType.General => scene.Is("m18", "2"),
+                    _ => false,
+                };
+            }
+
+            return target.ObjectInfo.Type switch
+            {
+                SceneObjectType.Door => scene.Is("m02", "1") || scene.Is("m06", "1") ||
+                    scene.Is("m11", "7") || scene.Is("m13", "5") || scene.Is("m18", "4") ||
+                    scene.Is("m19", "2") || scene.Is("m20", "1"),
+                SceneObjectType.RoadElevatorOrBlocker => scene.Is("m05", "3") || scene.Is("m21", "1"),
+                SceneObjectType.RetractableBlocker => scene.Is("m10", "2"),
+                SceneObjectType.MovableCarrier => scene.Is("m11", "5"),
+                SceneObjectType.LiftingPlatform => scene.Is("m11", "6") || scene.Is("m14", "3"),
+                SceneObjectType.MushroomBridge => scene.Is("m15", "1"),
+                SceneObjectType.SectorBridge => scene.Is("m15", "2"),
+                _ => false,
+            };
+        }
+
         internal static (int Success, int Experience, int Failure) Rates(int actor, ObjectElementType element)
         {
             if (actor is < 0 or > 4 || (int)element is < 0 or > 4)

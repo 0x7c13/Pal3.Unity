@@ -18,6 +18,7 @@ namespace Pal3.Game.Camera
         {
             var player = _sceneManager.GetCurrentScene()?.GetActorGameEntity(
                 _playerActorManager.GetPlayerActorId());
+            _mechanismFocus = null;
             _lookAtGameEntity = null;
             _fixedLookAtPoint = null;
             if (!player.IsNullOrDisposed())

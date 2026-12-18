@@ -179,8 +179,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     yield break;
             }
 
-            // A linked bridge may still be moving the camera or animating when
-            // its room unloads. Stop the nested interaction before its next tick.
+            // Stop a linked bridge animation before its next tick if the room unloads.
             yield return GamePlay.PlayerGamePlayManager.RunInteractionAsync(
                 ActivateOrInteractWithObjectIfAnyAsync(ctx, ObjectInfo.LinkedObjectId),
                 () => !ReferenceEquals(gravityTriggerEntity, GetGameEntity()));

@@ -53,47 +53,23 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!IsInteractableBasedOnTimesCount())
                 yield break;
 
-            // The gravity plate has already spent its use. If the plate
-            // disappears during the camera pan, the saved bridge must still
-            // be walkable in this room without forcing a reload.
+            // Native type 19 animates under the player's current view. A spent
+            // plate must still leave the bridge walkable if the animation stops.
             var owner = GetGameEntity();
-            bool shouldResetCamera = !IsFullyVisibleToCamera();
             try
             {
-                yield return LowerAsync(ctx, owner, shouldResetCamera);
+                PlaySfxIfAny();
+                if (ModelType == SceneObjectModelType.CvdModel)
+                    yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+
+                if (ObjectInfo.Times != 0 && ReferenceEquals(owner, GetGameEntity()))
+                    EnableStandingPlatform();
             }
             finally
             {
                 if (ReferenceEquals(owner, GetGameEntity()) && IsActivated && ObjectInfo.Times == 0)
-                {
                     RestoreLoweredBridge();
-                }
-                if (shouldResetCamera && IsCurrentRoom(ctx))
-                    ResetCamera();
             }
-        }
-
-        private IEnumerator LowerAsync(InteractionContext ctx, IGameEntity owner, bool shouldResetCamera)
-        {
-            if (shouldResetCamera)
-            {
-                yield return MoveCameraToLookAtPointAsync(
-                    GetGameEntity().Transform.Position,
-                    ctx.PlayerActorGameEntity.Transform);
-                if (!ReferenceEquals(owner, GetGameEntity()))
-                    yield break;
-                CameraFocusOnObject(ObjectInfo.Id);
-            }
-
-            PlaySfxIfAny();
-
-            if (ModelType == SceneObjectModelType.CvdModel)
-            {
-                yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
-            }
-
-            if (ObjectInfo.Times != 0 && ReferenceEquals(owner, GetGameEntity()))
-                EnableStandingPlatform();
         }
 
         private void RestoreLoweredBridge()

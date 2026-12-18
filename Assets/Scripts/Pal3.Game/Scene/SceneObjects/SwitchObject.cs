@@ -142,8 +142,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 ctx.CurrentScene.GetSceneObject(ObjectInfo.LinkedObjectId) is LiftingPlatformObject lift &&
                 lift.IsControlledBy(this);
 
-            bool shouldResetCamera = false;
-
             if (ObjectInfo.Parameters[1] == 2) // 2 means interactable but executing script only
             {
                 ExecuteScriptIfAny();
@@ -153,7 +151,7 @@ namespace Pal3.Game.Scene.SceneObjects
             _linkPending = deferLink || liftControl;
 
             // A remote gate must open in the same frame its parent is spent,
-            // before the camera can yield control to a different room.
+            // before its animation can yield control to a different room.
             byte switchStateBeforeInteraction = ObjectInfo.SwitchState;
             bool linkedGate = ctx.InitObjectId != ObjectInfo.Id && ObjectInfo.Parameters[0] == 1 &&
                 ObjectInfo.Parameters[1] == 1 && ObjectInfo.Times == 0;
@@ -162,17 +160,6 @@ namespace Pal3.Game.Scene.SceneObjects
 
             try
             {
-                if (ctx.InitObjectId != ObjectInfo.Id && !IsFullyVisibleToCamera())
-                {
-                    shouldResetCamera = true;
-                    yield return MoveCameraToLookAtPointAsync(
-                        GetGameEntity().Transform.Position,
-                        ctx.PlayerActorGameEntity.Transform);
-                    if (!ReferenceEquals(owner, GetGameEntity()))
-                        yield break;
-                    CameraFocusOnObject(ObjectInfo.Id);
-                }
-
                 if (!deferLink && !linkedGate && !liftControl)
                     CommitSwitch();
 
@@ -226,7 +213,7 @@ namespace Pal3.Game.Scene.SceneObjects
             finally
             {
                 // An unspent handle can be retried after disposal. A remote
-                // gate, however, was already committed before the camera pan.
+                // gate, however, was already committed before the animation.
                 if (ReferenceEquals(owner, GetGameEntity()))
                 {
                     _linkPending = false;
@@ -245,8 +232,6 @@ namespace Pal3.Game.Scene.SceneObjects
                         }
                     }
                 }
-                if (shouldResetCamera && IsCurrentRoom(ctx))
-                    ResetCamera();
             }
         }
 

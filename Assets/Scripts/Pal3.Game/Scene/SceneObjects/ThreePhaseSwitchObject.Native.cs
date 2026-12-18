@@ -306,7 +306,10 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 if (threshold > box.Transform.m13)
                 {
-                    threshold = box.Transform.m13;
+                    // PAL3A 0x433EAD compares ty, but 0x433EB5 loads yw for the next comparison.
+                    // In Unity's transposed matrix this is m31, zero for the affine M13 boxes.
+                    // Their positive heights therefore keep the first match in scene order.
+                    threshold = box.Transform.m31;
                     camera = new GameBoxVector3(box.Transform.m03, box.Transform.m13, box.Transform.m23).ToUnityPosition();
                 }
             }

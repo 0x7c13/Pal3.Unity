@@ -7,6 +7,7 @@ namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
     using System.Threading;
+    using Camera;
     using Command;
     using Command.Extensions;
     using Common;
@@ -16,6 +17,7 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Primitives;
     using Data;
     using Engine.Animation;
+    using Engine.Coroutine;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Services;
@@ -252,7 +254,8 @@ namespace Pal3.Game.Scene.SceneObjects
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
 #if PAL3A
-            yield return InteractNativePlatformAsync(ctx);
+            if (BeginNativeLift(ctx) is { } arrival)
+                yield return arrival;
 #elif PAL3
             // Fix a bug in m22-4 where the script can interact with the platform
             // even though the platform is already activated with correct height.
@@ -301,16 +304,8 @@ namespace Pal3.Game.Scene.SceneObjects
             ITransform liftingMechanismTransform = GetGameEntity().Transform;
             Vector3 position = liftingMechanismTransform.Position;
 
-            yield return MoveCameraToLookAtPointAsync(
-                position,
-                ctx.PlayerActorGameEntity.Transform,
-                cancellationToken);
-            if (cancellationToken.IsCancellationRequested)
-                yield break;
-
-            CameraFocusOnObject(ObjectInfo.Id);
-
-            float gameBoxYPosition = ObjectInfo.Parameters[0];
+            using var focus = FocusOnLift(raise);
+            float gameBoxYPosition = ObjectInfo.GetParameterValue(0);
 
             float finalYPosition = (raise ?
                 gameBoxYPosition : ObjectInfo.GameBoxPosition.Y).ToUnityYPosition();
@@ -355,13 +350,31 @@ namespace Pal3.Game.Scene.SceneObjects
                         objectGameBoxPosition.Z));
             }
 
+            if (cancellationToken.IsCancellationRequested || !IsCurrentRoom(ctx))
+                yield break;
+
+            // The two-second hold starts at arrival. Linked lifts and the
+            // arrival script run during it, so a chain only holds at its end.
+            double releaseAt = GameTimeProvider.Instance.TimeSinceStartup + 2d;
+            ExecuteScriptIfAny();
             if (linked != null)
                 yield return linked;
 
-            if (!cancellationToken.IsCancellationRequested)
-                ResetCamera();
+            float remaining = (float)(releaseAt - GameTimeProvider.Instance.TimeSinceStartup);
+            if (remaining > 0f && !cancellationToken.IsCancellationRequested && IsCurrentRoom(ctx))
+                yield return CoroutineYieldInstruction.WaitForGameSeconds(remaining);
         }
 #endif
+
+        private System.IDisposable FocusOnLift(bool raise)
+        {
+            // SceneObj type 22 (PAL3A 0x42845F..0x4284B9) locks a copy of
+            // renderpos, replacing only Y on ascent. Never follow the moving deck.
+            Vector3 point = GetGameEntity().Transform.Position;
+            if (raise)
+                point.y = ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+            return ServiceLocator.GetExisting<CameraManager>()?.BeginMechanismFocus(point);
+        }
 
         public override void Deactivate()
         {
@@ -370,6 +383,9 @@ namespace Pal3.Game.Scene.SceneObjects
             _liftLifetime?.Cancel();
             _liftLifetime?.Dispose();
             _liftLifetime = null;
+#elif PAL3A
+            _nativeLiftFocus?.Dispose();
+            _nativeLiftFocus = null;
 #endif
             if (_platformController != null)
             {

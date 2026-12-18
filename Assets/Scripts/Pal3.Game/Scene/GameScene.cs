@@ -1689,6 +1689,8 @@ namespace Pal3.Game.Scene
                 sceneObject.TickNativeChestBody();
                 if (sceneObject is LiftingPlatformObject platform)
                     platform.TickNativePlatform(this, deltaTime);
+                else if (sceneObject is MovableCarrierObject carrier)
+                    carrier.TickEmptyTrip(deltaTime);
 #endif
             }
         }

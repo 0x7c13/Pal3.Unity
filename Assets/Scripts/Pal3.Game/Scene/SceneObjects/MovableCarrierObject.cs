@@ -84,8 +84,88 @@ namespace Pal3.Game.Scene.SceneObjects
             return sceneObjectGameEntity;
         }
 
+#if PAL3A
+        private PendingMotion _emptyTrip;
+        private int _nextWaypoint;
+        private int _travelDirection;
+
+        internal bool CanBoard()
+        {
+            // M11/5 checks the carrier switch at touch time (0x425F65).
+            // Earlier remake saves only recorded the linked switch.
+            if (HasPendingMotion)
+                return false;
+            if (ObjectInfo.SwitchState != 0 || !SceneInfo.Is("m11", "5"))
+                return true;
+            var scene = Engine.Services.ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene();
+            return scene?.GetSceneObject(ObjectInfo.DependentObjectId)?.ObjectInfo.SwitchState > 0;
+        }
+
+        internal bool TryEnableLinkedCarrier()
+        {
+            var path = ObjectInfo.Path;
+            if (HasPendingMotion || _isInteractionInProgress || _platformController == null ||
+                path.NumberOfWaypoints < 2 || path.GameBoxWaypoints == null || path.NumberOfWaypoints > path.GameBoxWaypoints.Length)
+                return false;
+
+            // M11/5 sends an empty carrier along the route (0x43741E).
+            // Reserve its stop with the one-use switch even if the room is
+            // unloaded during travel. Only the model moves after this point.
+            bool forward = IsNearFirstWaypoint();
+            int stop = forward ? path.NumberOfWaypoints - 1 : 0;
+            Vector3 destination = path.GameBoxWaypoints[stop].ToUnityPosition();
+            if (ObjectInfo.SwitchState == 0)
+                FlipAndSaveSwitchState();
+            NativeCarrierAtEnd = null;
+            SavePosition(destination, updateAnchor: true);
+            _emptyTrip = new PendingMotion(this, destination);
+            _travelDirection = forward ? 1 : -1;
+            _nextWaypoint = forward ? 1 : path.NumberOfWaypoints - 2;
+            _platformController.GetCollider().enabled = false;
+            return true;
+        }
+
+        internal void TickEmptyTrip(float deltaTime)
+        {
+            if (_emptyTrip?.IsCurrent != true)
+                return;
+
+            var deck = GetGameEntity().Transform;
+            var path = ObjectInfo.Path;
+            float remaining = MOVE_SPEED * deltaTime;
+            while (remaining > 0f)
+            {
+                Vector3 target = path.GameBoxWaypoints[_nextWaypoint].ToUnityPosition();
+                float distance = Vector3.Distance(deck.Position, target);
+                deck.Position = Vector3.MoveTowards(deck.Position, target, remaining);
+                if (distance > remaining)
+                    return;
+                remaining -= distance;
+                _nextWaypoint += _travelDirection;
+                if (_nextWaypoint < 0 || _nextWaypoint >= path.NumberOfWaypoints)
+                {
+                    _emptyTrip.Commit();
+                    _emptyTrip = null;
+                    _platformController.GetCollider().enabled = true;
+                    return;
+                }
+            }
+        }
+#endif
+
+        private void MoveToOppositeStop(bool nearFirst)
+        {
+            int stop = nearFirst ? ObjectInfo.Path.NumberOfWaypoints - 1 : 0;
+            GetGameEntity().Transform.Position = ObjectInfo.Path.GameBoxWaypoints[stop].ToUnityPosition();
+            SaveArrival();
+        }
+
         private void OnPlayerActorEntered(object sender, IGameEntity playerActorGameEntity)
         {
+#if PAL3A
+            if (!CanBoard())
+                return;
+#endif
             if (_isInteractionInProgress)
                 return;
 
@@ -114,7 +194,10 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator TravelAsync(InteractionContext ctx)
         {
-#if PAL3
+#if PAL3A
+            if (HasPendingMotion)
+                yield break;
+#elif PAL3
             if (SceneInfo.Is("m23", "5") &&
                 ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
             {
@@ -136,11 +219,7 @@ namespace Pal3.Game.Scene.SceneObjects
             // Triggered by other objects
             if (ctx.InitObjectId != ObjectInfo.Id)
             {
-                carrierEntity.Transform.Position = (isNearFirstWaypoint ?
-                    ObjectInfo.Path.GameBoxWaypoints[ObjectInfo.Path.NumberOfWaypoints - 1] :
-                    ObjectInfo.Path.GameBoxWaypoints[0]).ToUnityPosition();
-
-                SaveArrival();
+                MoveToOppositeStop(isNearFirstWaypoint);
                 yield break;
             }
             else
@@ -409,6 +488,9 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 
             base.Deactivate();
+#if PAL3A
+            _emptyTrip = null;
+#endif
         }
     }
 }
