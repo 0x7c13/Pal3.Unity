@@ -268,7 +268,9 @@ namespace Pal3.Game.Scene.SceneObjects
                     }
                 }
 
-                yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, ignoreObstacle);
+                yield return ignoreObstacle
+                    ? actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, true)
+                    : actorMovementController.MoveOffCarrierAsync(actorFinalPosition);
 
                 // Verify if actor is able to move to final position,
                 // if so, end the interaction

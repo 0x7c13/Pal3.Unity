@@ -52,9 +52,35 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             get; set;
         }
 
-        internal bool AllowsStandingAt(Vector3 position, int layerIndex) =>
-            StandablePositionPredicate == null ||
-            (LayerIndex == layerIndex && StandablePositionPredicate(position));
+#if PAL3A
+        internal Func<Vector3, float> DeckOverhang
+        {
+            get; set;
+        }
+
+        internal bool CanStepOnDeck(Vector3 from, Vector3 to, int layerIndex)
+        {
+            if (DeckOverhang == null)
+                return AllowsStandingAt(to, layerIndex);
+            if (LayerIndex != layerIndex)
+                return false;
+
+            // Older saves can place the rider on the padded edge. Always
+            // allow a step back towards the deck, never further into space.
+            float overhang = DeckOverhang(to);
+            return overhang <= 0f || overhang < DeckOverhang(from);
+        }
+#endif
+
+        internal bool AllowsStandingAt(Vector3 position, int layerIndex)
+        {
+#if PAL3A
+            if (DeckOverhang != null)
+                return LayerIndex == layerIndex && DeckOverhang(position) <= 0f;
+#endif
+            return StandablePositionPredicate == null ||
+                (LayerIndex == layerIndex && StandablePositionPredicate(position));
+        }
 
         internal bool HasGroundHeightOverride => _groundHeightOverride != null || GroundHeightAtPosition != null;
 

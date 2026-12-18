@@ -59,6 +59,12 @@ namespace Pal3.Game.Scene.SceneObjects
             // Add collider to block player
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
+#if PAL3A
+            // The tower's broad Bagua panels are solid across the whole
+            // base. Fitting them to nearby NAV rows leaves only a thin post.
+            if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "5") || SceneInfo.Is("m11", "7"))
+                return sceneObjectGameEntity;
+#endif
             if (ModelType == SceneObjectModelType.CvdModel)
                 _meshCollider.FitSwitchBase(ObjectInfo.LayerIndex);
             return sceneObjectGameEntity;

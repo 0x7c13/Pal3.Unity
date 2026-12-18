@@ -52,6 +52,26 @@ namespace Pal3.Game.Scene
         private readonly Dictionary<int, HashSet<Vector2Int>> _monsterObstacles = new();
 
 #if PAL3
+        // On the Tang Manor side of Bishan these jump markers span the only
+        // flat approach to the lotus path. There is no jump trigger here.
+        internal void RestoreBishanLotusBank()
+        {
+            if (_layers.Length == 0 || _layers[0].Width <= 226 || _layers[0].Height <= 238)
+                return;
+
+            ref NavLayer layer = ref _layers[0];
+            layer.Tiles = (NavTile[])layer.Tiles.Clone();
+            for (int y = 235; y <= 238; y++)
+            {
+                for (int x = 223; x <= 226; x++)
+                {
+                    ref NavTile tile = ref layer.Tiles[x + y * layer.Width];
+                    if (tile.FloorType == FloorType.Jumpable && tile.DistanceToNearestObstacle > 1)
+                        tile.FloorType = FloorType.Grass;
+                }
+            }
+        }
+
         private readonly HashSet<SceneObjects.SceneObject> _monsterBarriers = new();
 
         internal void SetMonsterBarrier(SceneObjects.SceneObject obstacle, bool active)

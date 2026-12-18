@@ -1061,7 +1061,8 @@ namespace Pal3.Game.Actor.Controllers
             Func<Vector3, float> navigationHeight,
             bool nativeQueuedPathPositionWrite,
             Action onAcceptedPositionWrite,
-            bool preserveFacing = false)
+            bool preserveFacing = false,
+            bool crossingBank = false)
         {
             Vector3 currentPosition = Transform.Position;
 #if PAL3A
@@ -1170,7 +1171,7 @@ namespace Pal3.Game.Actor.Controllers
             }
             else
                 canGotoPosition = ResolveGroundStep(currentPosition, ref newPosition, allowLayerChange, ignoreObstacle,
-                    maxDistanceDelta, out newYPosition);
+                    maxDistanceDelta, out newYPosition, crossingBank);
 
             if (!float.IsFinite(newYPosition))
                 return MovementResult.Blocked;
@@ -1365,7 +1366,7 @@ namespace Pal3.Game.Actor.Controllers
 #endif
 
         private bool ResolveGroundStep(Vector3 current, ref Vector3 next, bool allowLayerChange,
-            bool ignoreObstacle, float maxDistanceDelta, out float height)
+            bool ignoreObstacle, float maxDistanceDelta, out float height, bool crossingBank)
         {
             // A queued pursuit or return step can outlive a floor change.
             // Recheck it from the feet, just like a player step. Scripted
@@ -1373,7 +1374,7 @@ namespace Pal3.Game.Actor.Controllers
             bool fieldMonster = _actor.Info.Type == ActorType.CombatNpc && !allowLayerChange;
             if (ignoreObstacle || _teamMovement || _isMovingBackwards || HasScriptedMovement ||
                 _actor.Info.Type != ActorType.MainActor && !fieldMonster)
-                return CanGotoPosition(current, next, allowLayerChange, out height);
+                return CanGotoPosition(current, next, allowLayerChange, out height, crossingBank);
 
             // The 18-unit step cap is larger than a 12-unit cell. A slow
             // frame can skip a one-cell stair or wall completely.
@@ -1403,7 +1404,7 @@ namespace Pal3.Game.Actor.Controllers
             // edge on longer steps as well as total rise from the feet.
             if (delta.sqrMagnitude <= 1)
             {
-                if (!CanGotoPosition(current, next, false, out height) ||
+                if (!CanGotoPosition(current, next, false, out height, crossingBank) ||
                     MathF.Abs(height - current.y) > _movementMaxYDifferential)
                     return false;
             }
@@ -1417,14 +1418,16 @@ namespace Pal3.Game.Actor.Controllers
                     trace.Advance(out var corner);
                     bool last = trace.Cell == trace.Target;
                     Vector3 point = last ? next : Vector3.Lerp(current, next, trace.Midpoint);
-                    if (!CanGotoPosition(current, point, false, out height) ||
+                    if (!CanGotoPosition(current, point, false, out height, crossingBank) ||
                         MathF.Abs(height - previous.y) > _movementMaxYDifferential)
                         return false;
                     // A long stride can reach a narrow vertex after an open
                     // one. Test the actual edge just as the route planner does.
+                    // The two side cells use the same bank margin as the step
+                    // itself. Height limits and missing ground still block it.
                     if (corner is { } sides &&
-                        (!CanGotoPosition(current, _tilemap.GetWorldPosition(sides.A, layer), false, out float a) ||
-                         !CanGotoPosition(current, _tilemap.GetWorldPosition(sides.B, layer), false, out float b) ||
+                        (!CanGotoPosition(current, _tilemap.GetWorldPosition(sides.A, layer), false, out float a, crossingBank) ||
+                         !CanGotoPosition(current, _tilemap.GetWorldPosition(sides.B, layer), false, out float b, crossingBank) ||
                          !Tilemap.CanCrossCorner(previous.y, height, a, b, _movementMaxYDifferential)) &&
                         !CanUseNarrowStep(layer, from, trace.Cell))
                         return false;
@@ -1526,7 +1529,7 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         private bool CanGotoPosition(Vector3 currentPosition, Vector3 newPosition, bool allowLayerChange,
-            out float newYPosition)
+            out float newYPosition, bool crossingBank = false)
         {
             newYPosition = float.MinValue;
             bool isNewPositionValid = false;
@@ -1554,9 +1557,12 @@ namespace Pal3.Game.Actor.Controllers
 #if PAL3A
                     if (platformInfo.Platform.HasGroundHeightOverride)
                         continue; // The actual native owner was resolved above.
-#endif
+                    if (!platformInfo.Platform.CanStepOnDeck(currentPosition, newPosition, _currentLayerIndex))
+                        continue;
+#elif PAL3
                     if (!platformInfo.Platform.AllowsStandingAt(newPosition, _currentLayerIndex))
                         continue;
+#endif
                     float targetYPosition = platformInfo.Platform.GetPlatformHeight(Transform.Position);
 
                     if ((platformInfo.Platform.StandablePositionPredicate != null ||
@@ -1572,7 +1578,7 @@ namespace Pal3.Game.Actor.Controllers
 
             // New position is not blocked at current layer
             if (!nativeRoadCell && _tilemap.TryGetTile(newPosition, _currentLayerIndex, out NavTile tileAtCurrentLayer) &&
-                tileAtCurrentLayer.IsWalkable())
+                (crossingBank ? tileAtCurrentLayer.HasGround() : tileAtCurrentLayer.IsWalkable()))
             {
                 float tileYPosition = tileAtCurrentLayer.GameBoxYPosition.ToUnityYPosition();
 
@@ -1999,9 +2005,24 @@ namespace Pal3.Game.Actor.Controllers
 
         public IEnumerator MoveDirectlyToAsync(Vector3 position, MovementMode movementMode, bool ignoreObstacle)
         {
+            return MoveDirectlyAsync(position, movementMode, ignoreObstacle, crossingBank: false);
+        }
+
+        // The tower carrier stops against the bank's one-cell NAV margin.
+        // Cross that margin only on a scripted exit to a walkable destination.
+        // Keep testing empty cells, height changes, gates and lifted platforms.
+        internal IEnumerator MoveOffCarrierAsync(Vector3 position)
+        {
+            bool crossingBank = _tilemap.TryGetTile(position, _currentLayerIndex, out var bank) && bank.IsWalkable();
+            return MoveDirectlyAsync(position, MovementMode.Walk, ignoreObstacle: false, crossingBank);
+        }
+
+        private IEnumerator MoveDirectlyAsync(Vector3 position, MovementMode movementMode, bool ignoreObstacle,
+            bool crossingBank)
+        {
 #if PAL3A
             return MoveDirectlyWithPositionWriteAsync(position, movementMode, ignoreObstacle,
-                onAcceptedPositionWrite: null, onUnqualifiedCompletion: null, isCurrent: null);
+                onAcceptedPositionWrite: null, onUnqualifiedCompletion: null, isCurrent: null, crossingBank: crossingBank);
 #elif PAL3
             CancelMovement();
             CancellationToken cancellationToken = MovementToken;
@@ -2016,11 +2037,13 @@ namespace Pal3.Game.Actor.Controllers
                 }
 
                 Vector3 currentPosition = Transform.Position;
-                MovementResult result = MoveTowards(position,
+                MovementResult result = MoveTowardsPositionWriteCore(position,
                     movementMode,
                     ignoreObstacle,
                     _actor.GetMovementSpeed(movementMode) * deltaTime,
-                    _actor.GetRotationSpeed() * deltaTime);
+                    _actor.GetRotationSpeed() * deltaTime,
+                    allowLayerChange: true, navigationCheck: null, navigationHeight: null,
+                    nativeQueuedPathPositionWrite: false, onAcceptedPositionWrite: null, crossingBank: crossingBank);
                 bool advanced = Transform.Position != currentPosition;
 
                 yield return null;
@@ -2049,7 +2072,7 @@ namespace Pal3.Game.Actor.Controllers
 
         private IEnumerator MoveDirectlyWithPositionWriteAsync(Vector3 position, MovementMode movementMode,
             bool ignoreObstacle, Action onAcceptedPositionWrite, Action onUnqualifiedCompletion,
-            Func<bool> isCurrent)
+            Func<bool> isCurrent, bool crossingBank = false)
         {
             if (isCurrent != null && !isCurrent())
                 yield break;
@@ -2083,7 +2106,7 @@ namespace Pal3.Game.Actor.Controllers
                     navigationCheck: null,
                     navigationHeight: null,
                     nativeQueuedPathPositionWrite: false,
-                    onAcceptedPositionWrite: AcceptedPositionWrite);
+                    onAcceptedPositionWrite: AcceptedPositionWrite, crossingBank: crossingBank);
                 bool advanced = Transform.Position != currentPosition;
 
                 yield return null;

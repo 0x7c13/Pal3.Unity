@@ -518,6 +518,29 @@ namespace Pal3.Game.PlayMode.Tests
             Assert.That(_errorLogs, Is.Empty, "Captured expected invalid-action error must not leak into Unity's raw error log.");
         }
 
+        [TestCase(1, true, 1, 0f, true)]
+        [TestCase(2, true, 1, 0f, true)]
+        [TestCase(1, false, 1, 0f, false)]
+        [TestCase(1, true, 0, 0f, false)]
+        [TestCase(2, true, 1, 20f, false)]
+        public void CarrierDiagonalUsesBankClearanceOnlyOnSupportedLevelGround(
+            int cells, bool crossingBank, int clearance, float height, bool expected)
+        {
+            var map = CreateWalkableTilemap(corner: new NavTile
+            {
+                FloorType = FloorType.Default,
+                GameBoxYPosition = height,
+                DistanceToNearestObstacle = (byte)clearance,
+            });
+            var actor = CreateMainActor(1, "102", new[] { "c01", "c02", "c03", "z03" });
+            var (_, movement, _) = CreateRecordingActor(actor, map, "z03", 0f);
+            var from = map.GetWorldPosition(new Vector2Int(10, 10), 0);
+            var to = map.GetWorldPosition(new Vector2Int(10 + cells, 10 + cells), 0);
+            var resolve = typeof(ActorMovementController).GetMethod("ResolveGroundStep", BindingFlags.Instance | BindingFlags.NonPublic);
+            var args = new object[] { from, to, true, false, Vector3.Distance(from, to), 0f, crossingBank };
+            Assert.That(resolve.Invoke(movement, args), Is.EqualTo(expected));
+        }
+
         [Test]
         public void MoveBackwards_BlockedOnFirstFrame_PreservesPoseAndFacingAndResetsState()
         {
@@ -896,7 +919,7 @@ namespace Pal3.Game.PlayMode.Tests
             return Encoding.ASCII.GetBytes(sb.ToString());
         }
 
-        private static Tilemap CreateWalkableTilemap(Vector2Int? blockedTile = null)
+        private static Tilemap CreateWalkableTilemap(Vector2Int? blockedTile = null, NavTile? corner = null)
         {
             NavTile[] tiles = new NavTile[GridWidth * GridHeight];
             for (int y = 0; y < GridHeight; y++)
@@ -914,6 +937,8 @@ namespace Pal3.Game.PlayMode.Tests
                 }
             }
 
+            if (corner.HasValue)
+                tiles[11 + 10 * GridWidth] = corner.Value;
             NavLayer layer = new()
             {
                 Portals = Array.Empty<GameBoxRect>(),

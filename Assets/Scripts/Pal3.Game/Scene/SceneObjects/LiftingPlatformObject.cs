@@ -99,7 +99,8 @@ namespace Pal3.Game.Scene.SceneObjects
 #endif
             }
 
-            Bounds bounds = GetMeshBounds();
+            Bounds meshBounds = GetMeshBounds();
+            Bounds bounds = meshBounds;
             // Some tweaks to the bounds to make sure actor won't stuck
             // near the edge of the platform
             bounds.size += new Vector3(0.6f, 0.2f, 0.6f);
@@ -111,6 +112,21 @@ namespace Pal3.Game.Scene.SceneObjects
 #if PAL3
             _platformController.CarriesAcrossLayers = ObjectInfo.Parameters[1] != 0;
 #elif PAL3A
+            // Keep the generous trigger for boarding. Its padding and the
+            // general edge tolerance are not part of the tower's deck.
+            if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "8"))
+            {
+                bool steppingStones = SceneInfo.Is("m11", "8");
+                var pose = _platformController.GetCollider().transform;
+                _platformController.DeckOverhang = point =>
+                {
+                    Vector3 local = pose.InverseTransformPoint(point);
+                    return steppingStones
+                        ? SteppingStoneOverhang(local)
+                        : TowerLiftOverhang(local, meshBounds, pose);
+                };
+            }
+
             if (bounds.size.y > 1f)
             {
                 // Add a mesh collider to block the player from walking into the object
@@ -121,6 +137,46 @@ namespace Pal3.Game.Scene.SceneObjects
 
             return sceneObjectGameEntity;
         }
+
+#if PAL3A
+        private float TowerLiftOverhang(Vector3 local, Bounds mesh, UnityEngine.Transform pose)
+        {
+            local.y = mesh.max.y;
+            Vector3 edge = mesh.ClosestPoint(local);
+            Vector3 outward = local - edge;
+            float distance = outward.magnitude;
+            if (distance <= 0f || _platformController.LayerIndex != 1)
+                return distance;
+
+            // The upper bridges at stops 3 and 8 end less than one tile
+            // short. Keep those connections only where a level bank exists.
+            float tileSize = 12f.ToUnityDistance();
+            if (distance > tileSize || (outward.x != 0f && outward.z != 0f))
+                return distance;
+
+            var scene = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene();
+            Vector3 bank = pose.TransformPoint(edge + outward.normalized * tileSize);
+            if (scene != null && scene.GetTilemap().TryGetTile(bank, 1, out var tile) && tile.IsWalkable() &&
+                System.MathF.Abs(tile.GameBoxYPosition.ToUnityYPosition() - bank.y) <= scene.MaxWalkingStep)
+                return 0f;
+            return distance;
+        }
+
+        private static float SteppingStoneOverhang(Vector3 local)
+        {
+            // _k.pol has five regular decagonal tops. Connect the short gaps
+            // along the centre line without extending the outer corners.
+            const float pitch = 3.603f;
+            float x = System.MathF.Abs(local.x);
+            float z = System.MathF.Abs(local.z);
+            float gap = System.MathF.Max(x - .49f, z - 2 * pitch);
+            z = System.MathF.Abs(z - System.MathF.Min(2f, System.MathF.Round(z / pitch)) * pitch);
+            // Signed distances to the three distinct edge normals in one quadrant.
+            float rim = System.MathF.Max(z - 1.51f, System.MathF.Max(
+                .95106f * x + .30902f * z - 1.51f, .58779f * x + .80902f * z - 1.51f));
+            return System.MathF.Min(gap, rim);
+        }
+#endif
 
 #if PAL3
         private CancellationTokenSource _liftLifetime;
