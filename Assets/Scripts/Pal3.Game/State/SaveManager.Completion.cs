@@ -28,10 +28,8 @@ namespace Pal3.Game.State
 
             try
             {
-                GameSaveSnapshot snapshot = CaptureSnapshot();
+                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
                 snapshot.CompletionSave = true;
-                NativeArchiveQueryLedger.PreparedPublication publication = PrepareNativeArchiveSave(snapshot);
-                snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
                 return WriteCompletionSnapshot(_slots, snapshot, ValidateSnapshot, revision,
                     ServiceLocator.Instance.Get<GameSettings>().Progress, out slotChanged,
                     onPrimaryOpened: publication == null ? null : publication.Commit);

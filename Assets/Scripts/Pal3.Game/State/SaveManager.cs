@@ -110,6 +110,7 @@ namespace Pal3.Game.State
 
         public void Dispose()
         {
+            FlushAutoSave();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -125,16 +126,13 @@ namespace Pal3.Game.State
                 _playerActorManager.IsPlayerActorControlEnabled() &&
                 GameTimeProvider.Instance.RealTimeSinceStartup - _lastAutoSaveTime > AUTO_SAVE_MIN_DURATION)
             {
-                if (TryAutoSave())
-                {
-                    _lastAutoSaveTime = GameTimeProvider.Instance.RealTimeSinceStartup;
-                    EngineLogger.Log($"Game state auto-saved to slot {AutoSaveSlotIndex}");
-                }
+                TryAutoSave();
             }
         }
 
         public void Execute(GameSwitchToMainMenuCommand command)
         {
+            FlushAutoSave();
             IsAutoSaveEnabled = false;
             _playTime.Reset();
         }

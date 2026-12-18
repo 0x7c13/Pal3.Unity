@@ -674,11 +674,16 @@ namespace Pal3.Game
         private void OnApplicationPause(bool paused)
         {
             if (paused)
+            {
+                _saveManager?.FlushAutoSave();
                 _videoManager?.CancelSkipHold();
+            }
             _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
             _gamepadFeedback?.SetPaused(paused);
         }
+
+        private void OnApplicationQuit() => _saveManager?.FlushAutoSave();
 
         private void OnApplicationFocus(bool focused)
         {
@@ -989,6 +994,9 @@ namespace Pal3.Game
                     console.OnLogWindowShown -= OnDebugWindowShown;
                     console.OnLogWindowHidden -= OnDebugWindowHidden;
                 }
+
+                // Pending validation still needs the scene and resource services.
+                _saveManager?.FlushAutoSave();
 
                 // Initialization can fail before the normal service snapshot is created.
                 IDisposable[] services = _allDisposableServices ??

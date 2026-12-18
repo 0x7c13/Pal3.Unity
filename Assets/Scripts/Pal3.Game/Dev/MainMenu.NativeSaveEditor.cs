@@ -82,8 +82,7 @@ namespace Pal3.Game.Dev
             }
             try
             {
-                int[] slots = await Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + 1)
-                    .Where(_saveManager.SaveSlotExists).OrderByDescending(_saveManager.GetSaveSlotLastWriteTime).ToArray());
+                int[] slots = await _saveManager.ListEditorSlotsAsync();
                 if (!OwnsEditorPage(owner))
                     return;
                 DrawEditorSources(slots);

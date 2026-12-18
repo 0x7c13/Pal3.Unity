@@ -60,13 +60,21 @@ namespace Pal3.Game.State
 
         internal void TickPlayTime(float deltaTime, bool isActivePlay)
         {
+            FinishAutoSave(wait: false);
             _playTime.Tick(deltaTime, isActivePlay);
         }
 
-        public bool SaveSlotExists(int slotIndex) => _slots.GetVisibleSlotPath(slotIndex) != null;
+        private SaveSlotStore SlotsForRead(int slot)
+        {
+            if (slot == AutoSaveSlotIndex)
+                FlushAutoSave();
+            return _slots;
+        }
+
+        public bool SaveSlotExists(int slotIndex) => SlotsForRead(slotIndex).GetVisibleSlotPath(slotIndex) != null;
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
-            File.GetLastWriteTime(_slots.GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
+            File.GetLastWriteTime(SlotsForRead(slotIndex).GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
 
         internal readonly struct SavedPartyMemberPreview
         {
@@ -136,6 +144,8 @@ namespace Pal3.Game.State
 
         private SaveSlotCardData ReadValidatedCard(int slot)
         {
+            if (slot == AutoSaveSlotIndex)
+                FlushAutoSave();
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
             {
@@ -165,6 +175,8 @@ namespace Pal3.Game.State
 
         internal Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
         {
+            if (slot == AutoSaveSlotIndex)
+                FlushAutoSave();
             var revision = _listCards[slot].Revision;
             HashSet<int> itemIds = null;
 #if PAL3A
@@ -564,11 +576,62 @@ namespace Pal3.Game.State
             return CaptureAndWriteSlot(slotIndex, expectedRevision, out slotChanged);
         }
 
+        private SaveSlotStore.AutoSaveWrite _autoSave;
+        private NativeArchiveQueryLedger.PreparedPublication _autoPublication;
+        private double _autoSaveStarted;
+
         private bool TryAutoSave()
         {
-            if (_gameStateManager.GetCurrentState() != GameState.Gameplay || !CanCaptureSnapshot())
+            if (_autoSave != null || _gameStateManager.GetCurrentState() != GameState.Gameplay || !CanCaptureSnapshot())
                 return false;
-            return CaptureAndWriteSlot(AutoSaveSlotIndex, null, out _);
+
+            try
+            {
+                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
+
+                _autoSaveStarted = GameTimeProvider.Instance.RealTimeSinceStartup;
+                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot);
+                _autoPublication = publication;
+                _sceneStateManager.NativeArchiveQueries.FinishPendingSave = FlushAutoSave;
+                return true;
+            }
+            catch (Exception exception) when (IsSaveException(exception))
+            {
+                EngineLogger.LogWarning($"Unable to prepare automatic save: {exception.Message}");
+                return false;
+            }
+        }
+
+        internal void FlushAutoSave() => FinishAutoSave(wait: true);
+
+        internal void FinishAutoSave(bool wait)
+        {
+            if (_autoSave == null)
+                return;
+
+            try
+            {
+                if (!_autoSave.Finish(ValidateSnapshotBatches, wait))
+                    return;
+
+                _lastAutoSaveTime = _autoSaveStarted;
+                EngineLogger.Log($"Game state auto-saved to slot {AutoSaveSlotIndex}");
+            }
+            catch (Exception exception)
+            {
+                // A failed worker must not break gameplay or consume the cooldown.
+                EngineLogger.LogWarning($"Unable to save automatic slot: {exception.Message}");
+            }
+
+            // Opening the primary publishes native history even if a later
+            // write fails. Keep that side effect and all Unity state on main.
+            var write = _autoSave;
+            var publication = _autoPublication;
+            _autoSave = null;
+            _autoPublication = null;
+            _sceneStateManager.NativeArchiveQueries.FinishPendingSave = null;
+            if (write.PrimaryOpened)
+                publication?.Commit();
         }
 
         private bool CaptureAndWriteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
@@ -576,9 +639,7 @@ namespace Pal3.Game.State
             slotChanged = false;
             try
             {
-                GameSaveSnapshot snapshot = CaptureSnapshot();
-                NativeArchiveQueryLedger.PreparedPublication publication = PrepareNativeArchiveSave(snapshot);
-                snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
                 return WriteSlotSnapshot(_slots, slotIndex, snapshot, ValidateSnapshot, expectedRevision, out slotChanged,
                     onPrimaryOpened: publication == null ? null : publication.Commit);
             }
@@ -610,17 +671,23 @@ namespace Pal3.Game.State
             return saved;
         }
 
-        private NativeArchiveQueryLedger.PreparedPublication PrepareNativeArchiveSave(GameSaveSnapshot snapshot)
+        private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication)
         {
-            NativeArchiveQueryLedger.PreparedPublication publication = _sceneManager.PrepareNativeArchiveQueryPublication();
-            if (publication != null)
-                snapshot.NativeArchiveQueries = publication.Capture();
-            return publication;
+            // Finish any earlier publication before sampling the current room.
+            // Only copy the history that will actually be written.
+            FlushAutoSave();
+            GameSaveSnapshot snapshot = CaptureSnapshotCore();
+            publication = _sceneManager.PrepareNativeArchiveQueryPublication();
+            snapshot.NativeArchiveQueries = publication?.Capture() ?? _sceneStateManager.NativeArchiveQueries.Capture();
+            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+            return snapshot;
         }
 
         internal bool TryDeleteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision,
             out SaveSlotStore.DeleteOutcome outcome)
         {
+            if (slotIndex == AutoSaveSlotIndex)
+                FlushAutoSave();
             outcome = SaveSlotStore.DeleteOutcome.NotOccupied;
             if (_isRestoring || expectedRevision == null)
                 return false;
@@ -652,6 +719,7 @@ namespace Pal3.Game.State
         internal bool TryLoadSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, Action onValidated,
             out bool slotChanged)
         {
+            FlushAutoSave();
             slotChanged = false;
             if (_isRestoring || expectedRevision == null || !CanLoadFromCurrentLocation)
                 return false;
@@ -818,12 +886,20 @@ namespace Pal3.Game.State
 
         private GameSaveSnapshot CaptureSnapshot()
         {
+            // A rollback snapshot preserves the last published history as-is.
+            GameSaveSnapshot snapshot = CaptureSnapshotCore();
+            snapshot.NativeArchiveQueries = _sceneStateManager.NativeArchiveQueries.Capture();
+            return snapshot;
+        }
+
+        private GameSaveSnapshot CaptureSnapshotCore()
+        {
             GameScene scene = _sceneManager.GetCurrentScene();
             scene?.CaptureNativeType17States();
 #if PAL3A
             scene?.CaptureNativeChestStates();
             scene?.CaptureNativeWaterStates();
-            // The cutscene exit can auto-save synchronously, before this frame's LateUpdate.
+            // Cutscene exit can capture a snapshot before this frame's LateUpdate.
             if (scene != null)
                 _taskManager.CapturePendingPictures(UnityEngine.Camera.main);
 #endif
@@ -892,7 +968,6 @@ namespace Pal3.Game.State
 #endif
             };
 
-            result.NativeArchiveQueries = _sceneStateManager.NativeArchiveQueries.Capture();
             Vector3 rotation = _cameraManager.GetCameraTransform().EulerAngles;
 #if PAL3A
             result.NativeThreePhaseCycle = _sceneStateManager.NativeThreePhase.CaptureCycle();
@@ -1003,46 +1078,53 @@ namespace Pal3.Game.State
 #endif
         }
 
-        private bool ValidateSnapshot(GameSaveSnapshot save)
+        private bool ValidateSnapshot(GameSaveSnapshot save) => ValidateSnapshotBatches(save).All(valid => valid);
+
+        // Reading SCN/NAV files stays on the resource thread. A late save can
+        // span hundreds of rooms. Yield between batches for imports and auto saves,
+        // while synchronous readers can drain the same iterator without waiting.
+        private IEnumerable<bool> ValidateSnapshotBatches(GameSaveSnapshot save)
         {
-            try
+            using var entries = ValidateSceneEntries(save).GetEnumerator();
+            var budget = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
             {
-                return ValidateSnapshotState(save) && ValidateSceneEntries(save).All(valid => valid);
-            }
-            catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
-            {
-                EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
-                return false;
+                bool valid;
+                try
+                {
+                    if (!entries.MoveNext())
+                        yield break;
+                    valid = entries.Current;
+                }
+                catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
+                {
+                    EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
+                    valid = false;
+                }
+
+                if (!valid)
+                {
+                    yield return false;
+                    yield break;
+                }
+                if (budget.ElapsedMilliseconds < 4)
+                    continue;
+                yield return true;
+                budget.Restart();
             }
         }
 
-        // A late save can reference hundreds of maps. Loading the first NAV for
-        // each map is expensive and must stay on Unity's resource context.
         private async Task<bool> ValidateImportSnapshotAsync(GameSaveSnapshot save, Func<bool> canImport)
         {
-            try
+            foreach (bool valid in ValidateSnapshotBatches(save))
             {
-                var budget = System.Diagnostics.Stopwatch.StartNew();
-                if (!ValidateSnapshotState(save))
+                if (!valid)
                     return false;
-                foreach (bool valid in ValidateSceneEntries(save))
-                {
-                    if (!valid)
-                        return false;
-                    if (budget.ElapsedMilliseconds < 4)
-                        continue;
-                    await Task.Yield();
-                    if (!canImport())
-                        return false;
-                    budget.Restart();
-                }
-                return true;
+                await Task.Yield();
+                if (!canImport())
+                    return false;
             }
-            catch (Exception exception) when (IsSaveException(exception) || exception is KeyNotFoundException)
-            {
-                EngineLogger.LogWarning($"Invalid saved scene: {exception.Message}");
-                return false;
-            }
+            return true;
         }
 
         private bool ValidateSnapshotState(GameSaveSnapshot save)
@@ -1169,10 +1251,9 @@ namespace Pal3.Game.State
             return save.World != null && save.Monsters != null;
         }
 
-        // Shared by synchronous load validation and frame-budgeted folder imports.
-        // Both consumers stop on the first invalid record.
         private IEnumerable<bool> ValidateSceneEntries(GameSaveSnapshot save)
         {
+            yield return ValidateSnapshotState(save);
             bool nativeType17 = save.NativeType17Semantics == true;
             var ids = new HashSet<(string, string, int)>();
             foreach (SavedSceneObject item in save.World)
@@ -2015,6 +2096,7 @@ namespace Pal3.Game.State
 
         public void Execute(ResetGameStateCommand command)
         {
+            FlushAutoSave();
             EndRestore(_loadGeneration);
             _loadGeneration++;
             _keepSceneEntryObjectChanges = true;

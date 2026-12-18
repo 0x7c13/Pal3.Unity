@@ -312,9 +312,6 @@ namespace Pal3.Game.Scene
 
             EngineLogger.Log($"Scene loaded in {timer.ElapsedMilliseconds} ms");
 
-            // Also a good time to collect garbage
-            System.GC.Collect();
-
             return _currentGameScene;
         }
 
@@ -343,9 +340,6 @@ namespace Pal3.Game.Scene
             }
 
             EngineLogger.Log($"BattleScene loaded in {timer.ElapsedMilliseconds} ms");
-
-            // Also a good time to collect garbage
-            System.GC.Collect();
 
             return _currentBattleScene;
         }

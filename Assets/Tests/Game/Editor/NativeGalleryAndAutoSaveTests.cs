@@ -6,6 +6,7 @@
 namespace Pal3.Game.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
@@ -143,6 +144,61 @@ namespace Pal3.Game.Tests
             Assert.That(File.ReadAllBytes(autoPath), Is.EqualTo(corruptBytes));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BackgroundSaveProtectsNewerFilesBeforeOpeningThePrimary(bool backup)
+        {
+            var store = new SaveSlotStore(_root);
+            string path = store.GetSlotPath(0) + (backup ? ".bak" : "");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string future = BuildChecksummedSaveFile($"{{\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}");
+            File.WriteAllText(path, future);
+            var write = new SaveSlotStore.AutoSaveWrite(store, new GameSaveSnapshot { City = "q01", Scene = "yn09a" });
+            Assert.Throws<InvalidDataException>(() => write.Finish(ValidateVariant, wait: true));
+            Assert.That(write.PrimaryOpened, Is.False);
+            Assert.That(File.ReadAllText(path), Is.EqualTo(future));
+        }
+
+        [Test]
+        public void BackgroundSaveRejectsChangesDuringWorldValidation()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            int caller = Environment.CurrentManagedThreadId;
+            IEnumerable<bool> Validate(GameSaveSnapshot previous)
+            {
+                Assert.That(Environment.CurrentManagedThreadId, Is.EqualTo(caller));
+                if (ReferenceEquals(previous, snapshot))
+                    yield break;
+                previous.Money = 20;
+                Assert.That(store.Write(0, previous, IsCurrentVariant), Is.True);
+            }
+
+            Assert.Throws<IOException>(() => write.Finish(Validate, wait: true));
+            Assert.That(write.PrimaryOpened, Is.False);
+            Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(20));
+            Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void BackgroundSaveKeepsRecoveryCopyWhenPrimaryIsCorrupt()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            string path = store.GetSlotPath(0);
+            File.Move(path, path + ".bak");
+            File.WriteAllText(path, "incomplete");
+            snapshot.Money = 30;
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            Assert.That(write.Finish(ValidateVariant, wait: true), Is.True);
+            Assert.That(write.PrimaryOpened, Is.True);
+            Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(30));
+            Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(10));
+        }
+
         [Test]
         public void NewerVersionProtectionRemainsEnforcedEvenForAutomaticAutoSave()
         {
@@ -244,6 +300,70 @@ namespace Pal3.Game.Tests
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(payload)))
                 .Replace("-", string.Empty);
             return $"PAL3SAVE {digest}\n{payload}";
+        }
+
+        private static IEnumerable<bool> ValidateVariant(GameSaveSnapshot snapshot)
+        {
+            yield return IsCurrentVariant(snapshot);
+        }
+
+        [Test]
+        public void BackgroundSaveResumesBothValidationsAndFlushesWithoutAnotherFrame()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            snapshot.Money = 20;
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var seen = new List<int>();
+            IEnumerable<bool> Validate(GameSaveSnapshot save)
+            {
+                seen.Add(save.Money);
+                yield return true;
+                seen.Add(save.Money);
+            }
+
+            Assert.That(System.Threading.SpinWait.SpinUntil(() =>
+            {
+                Assert.That(write.Finish(Validate, wait: false), Is.False);
+                return seen.Count != 0;
+            }, 5000), Is.True);
+            Assert.That(seen, Is.EqualTo(new[] { 20 }));
+            Assert.That(write.Finish(Validate, wait: false), Is.False);
+            Assert.That(seen, Is.EqualTo(new[] { 20, 20 }), "The previous world must start on a later frame.");
+            Assert.That(write.Finish(Validate, wait: false), Is.False);
+            Assert.That(seen, Is.EqualTo(new[] { 20, 20, 10 }));
+            Assert.That(write.PrimaryOpened, Is.False);
+            Assert.That(write.Finish(Validate, wait: true), Is.True);
+            Assert.That(seen, Is.EqualTo(new[] { 20, 20, 10, 10 }));
+            Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(20));
+            Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void BackgroundSaveKeepsTheBackupWhenThePreviousWorldFailsLateValidation()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            snapshot.Money = 20;
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            snapshot.Money = 30;
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            Assert.That(write.Finish(save => new[] { true, save.Money != 20 }, wait: true), Is.True);
+            Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(30));
+            Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void BackgroundSaveNeverPublishesAnInvalidNewWorld()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a" };
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            Assert.Throws<InvalidDataException>(() => write.Finish(_ => new[] { true, false }, wait: true));
+            Assert.That(write.PrimaryOpened, Is.False);
+            Assert.That(File.Exists(store.GetSlotPath(0)), Is.False);
         }
 
         private static bool IsCurrentVariant(GameSaveSnapshot snapshot)
