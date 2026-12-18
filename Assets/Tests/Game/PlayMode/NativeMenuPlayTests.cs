@@ -3087,6 +3087,18 @@ namespace Pal3.Game.Tests
             Assert.That(notice == null || !notice.isActiveAndEnabled, Is.True);
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LeaderSwitchAfterResetIgnoresInputUntilTheNextScene()
+        {
+            yield return BootAndEnter();
+            var gameplay = Get<GamePlay.PlayerGamePlayManager>();
+            Pal3.Instance.Execute(new ResetGameStateCommand());
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null);
+            Assert.DoesNotThrow(() => gameplay.Execute(new SwitchPlayerActorRequest()));
+            Assert.DoesNotThrow(() => gameplay.Execute(new PlayerInteractionRequest()));
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null);
+        }
+
         private static IEnumerator BootAndEnter()
         {
             Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"), "Run only in the isolated QA project");
