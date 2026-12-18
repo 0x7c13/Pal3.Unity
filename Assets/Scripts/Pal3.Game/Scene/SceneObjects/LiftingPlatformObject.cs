@@ -7,6 +7,7 @@ namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
     using System.Threading;
+    using Actor.Controllers;
     using Camera;
     using Command;
     using Command.Extensions;
@@ -119,9 +120,13 @@ namespace Pal3.Game.Scene.SceneObjects
             if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "8"))
             {
                 bool steppingStones = SceneInfo.Is("m11", "8");
-                var pose = _platformController.GetCollider().transform;
-                _platformController.DeckOverhang = point =>
+                var deck = _platformController;
+                var pose = deck.GetCollider().transform;
+                deck.DeckOverhang = point =>
                 {
+                    // The actor can still hold a trigger contact until Unity's deferred Destroy.
+                    if (!ReferenceEquals(deck, _platformController))
+                        return float.PositiveInfinity;
                     Vector3 local = pose.InverseTransformPoint(point);
                     return steppingStones
                         ? SteppingStoneOverhang(local)
@@ -318,13 +323,18 @@ namespace Pal3.Game.Scene.SceneObjects
             bool HasPassenger() => !passenger.IsNullOrDisposed() && ReferenceEquals(passenger, carried.GetGameEntity());
             Vector3 passengerStart = HasPassenger() ? passenger.Transform.Position : Vector3.zero;
 
-            yield return CoreAnimation.EnumerateValueAsync(0f, yOffset, LIFTING_ANIMATION_DURATION,
-                AnimationCurveType.Sine, offset =>
-                {
-                    liftingMechanismTransform.Position = position + Vector3.up * offset;
-                    if (HasPassenger())
-                        passenger.Transform.Position = passengerStart + Vector3.up * offset;
-                }, cancellationToken);
+            bool riding = !ctx.PlayerActorGameEntity.IsNullOrDisposed() &&
+                ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>().IsRidingPlatform(_platformController);
+            using (riding ? BeginRideCameraOrbit(ctx, focus) : null)
+            {
+                yield return CoreAnimation.EnumerateValueAsync(0f, yOffset, LIFTING_ANIMATION_DURATION,
+                    AnimationCurveType.Sine, offset =>
+                    {
+                        liftingMechanismTransform.Position = position + Vector3.up * offset;
+                        if (HasPassenger())
+                            passenger.Transform.Position = passengerStart + Vector3.up * offset;
+                    }, cancellationToken);
+            }
             if (cancellationToken.IsCancellationRequested)
                 yield break;
 
@@ -386,6 +396,8 @@ namespace Pal3.Game.Scene.SceneObjects
 #elif PAL3A
             _nativeLiftFocus?.Dispose();
             _nativeLiftFocus = null;
+            _nativeLiftPlayer = false;
+            _nativeInteractionContext = null;
 #endif
             if (_platformController != null)
             {

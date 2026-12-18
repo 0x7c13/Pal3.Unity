@@ -9,9 +9,11 @@ namespace Pal3.Game.Scene.SceneObjects
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using Actor.Controllers;
     using Camera;
     using Command;
     using Command.Extensions;
+    using Common;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -450,7 +452,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
             // A display toggle retains the last settled pose. A half-finished
             // animation is not the starting point of the next interaction.
-            _pendingMotion?.Dispose();
+            CancelPendingMotion();
+            _rideCameraOrbit?.Dispose();
+            _rideCameraOrbit = null;
             if (!_sceneObjectGameEntity.IsNullOrDisposed())
             {
                 RetainedRuntimePose = new RuntimePose(_sceneObjectGameEntity.Transform.Position,
@@ -496,10 +500,15 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IGameEntity _interactionOwner;
         private PendingMotion _pendingMotion;
+        private IDisposable _rideCameraOrbit;
 
         // Hide/show captures the pose before the suspended coroutine can
         // unwind. Roll back here as well as on ordinary iterator disposal.
         internal bool HasPendingMotion => _pendingMotion != null;
+
+        // A passenger rollback needs the live deck collider. Carriers call
+        // this before destroying their platform component.
+        protected void CancelPendingMotion() => _pendingMotion?.Dispose();
 
         internal sealed class PendingMotion : IDisposable
         {
@@ -507,6 +516,7 @@ namespace Pal3.Game.Scene.SceneObjects
             private readonly IGameEntity _owner;
             private readonly Vector3 _position;
             private readonly Quaternion _rotation;
+            private IGameEntity _passenger;
 
             internal PendingMotion(SceneObject target, Vector3? settledPosition = null)
             {
@@ -516,6 +526,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 _rotation = _owner.Transform.Rotation;
                 target._pendingMotion = this;
             }
+
+            internal void TrackPassenger(IGameEntity passenger) => _passenger = passenger;
 
             internal bool IsCurrent => _target._pendingMotion == this &&
                 ReferenceEquals(_owner, _target.GetGameEntity()) && !_owner.IsNullOrDisposed();
@@ -529,7 +541,12 @@ namespace Pal3.Game.Scene.SceneObjects
             public void Dispose()
             {
                 if (IsCurrent)
+                {
+                    if (!_passenger.IsNullOrDisposed())
+                        _passenger.GetComponent<ActorMovementController>()?.CancelPlatformRide(
+                            _owner.GetComponent<StandingPlatformController>(), _position);
                     _owner.Transform.SetPositionAndRotation(_position, _rotation);
+                }
                 Commit();
             }
         }
@@ -537,6 +554,19 @@ namespace Pal3.Game.Scene.SceneObjects
         protected static bool IsCurrentRoom(InteractionContext ctx) =>
             !ctx.PlayerActorGameEntity.IsNullOrDisposed() &&
             ctx.CurrentScene != null && ReferenceEquals(ctx.CurrentScene, ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene());
+
+        // The interaction keeps its normal cutscene lock. Only the live passenger
+        // may use the separate camera input map, never a linked empty platform.
+        protected IDisposable BeginRideCameraOrbit(InteractionContext ctx, IDisposable focus = null)
+        {
+            var owner = GetGameEntity();
+            var players = ServiceLocator.GetExisting<GamePlay.PlayerActorManager>();
+            bool IsCurrentPassenger() => IsActivated && !owner.IsNullOrDisposed() && ReferenceEquals(owner, GetGameEntity()) &&
+                IsCurrentRoom(ctx) && players != null &&
+                ReferenceEquals(ctx.PlayerActorGameEntity, ctx.CurrentScene.GetActorGameEntity(players.GetPlayerActorId()));
+            _rideCameraOrbit = ServiceLocator.GetExisting<CameraManager>()?.BeginClimbCameraOrbitLease(IsCurrentPassenger, focus);
+            return _rideCameraOrbit;
+        }
 
         protected IEnumerator RunExclusiveInteraction(IEnumerator interaction)
         {

@@ -101,7 +101,7 @@ namespace Pal3.Game.Scene.SceneObjects
             return scene?.GetSceneObject(ObjectInfo.DependentObjectId)?.ObjectInfo.SwitchState > 0;
         }
 
-        internal bool TryEnableLinkedCarrier()
+        internal bool TryEnableLinkedCarrier(GameScene scene)
         {
             var path = ObjectInfo.Path;
             if (HasPendingMotion || _isInteractionInProgress || _platformController == null ||
@@ -122,6 +122,10 @@ namespace Pal3.Game.Scene.SceneObjects
             _travelDirection = forward ? 1 : -1;
             _nextWaypoint = forward ? 1 : path.NumberOfWaypoints - 2;
             _platformController.GetCollider().enabled = false;
+            // Disabling a trigger does not guarantee OnTriggerExit. Drop existing
+            // riders before the first empty step, even if the trip finishes this frame.
+            foreach (var actor in scene.GetAllActorGameEntities().Values)
+                actor.GetComponent<ActorMovementController>()?.LeaveStandingPlatform(_platformController);
             return true;
         }
 
@@ -194,10 +198,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private IEnumerator TravelAsync(InteractionContext ctx)
         {
-#if PAL3A
             if (HasPendingMotion)
                 yield break;
-#elif PAL3
+#if PAL3
             if (SceneInfo.Is("m23", "5") &&
                 ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
             {
@@ -260,6 +263,9 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return actorMovementController.MoveDirectlyToAsync(actorStandingPosition, 0, true);
             }
 
+            using var orbit = BeginRideCameraOrbit(ctx);
+            using var motion = new PendingMotion(this);
+            motion.TrackPassenger(ctx.PlayerActorGameEntity);
             // Move carrier to final waypoint
             {
                 for (int i = 0; i < ObjectInfo.Path.NumberOfWaypoints; i++)
@@ -358,6 +364,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         new Vector2(ctx.PlayerActorGameEntity.Transform.Position.x,
                             ctx.PlayerActorGameEntity.Transform.Position.z)) < 0.1f)
                 {
+                    motion.Commit();
                     SaveArrival();
                     _isInteractionInProgress = false;
                     yield break;
@@ -389,6 +396,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 yield return actorMovementController.MoveDirectlyToAsync(actorFinalPosition, 0, true);
             }
 
+            motion.Commit();
             SaveArrival();
             _isInteractionInProgress = false;
         }
@@ -432,12 +440,16 @@ namespace Pal3.Game.Scene.SceneObjects
             var movement = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
             yield return movement.MoveDirectlyToAsync(new Vector3(carrier.Position.x,
                 _platformController.GetPlatformHeight(), carrier.Position.z), 0, true);
+            using var orbit = BeginRideCameraOrbit(ctx);
             // Reboarding at a middle dock selects the route by the player's approach.
             while (current + direction >= 0 && current + direction < points.Count)
             {
                 int next = current + direction;
                 Vector3 heading = points[next] - carrier.Position;
+                using var leg = new PendingMotion(this);
+                leg.TrackPassenger(ctx.PlayerActorGameEntity);
                 yield return carrier.MoveAsync(points[next], heading.magnitude / 4.5f);
+                leg.Commit();
                 current = next;
                 SaveCurrentPosition();
                 heading.y = 0f;
@@ -479,6 +491,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            CancelPendingMotion();
             _isInteractionInProgress = false;
             if (_platformController != null)
             {

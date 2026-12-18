@@ -170,14 +170,20 @@ namespace Pal3.Game.Camera
         private readonly TouchControlUIManager _touchControls;
         private readonly bool _isTouchEnabled;
 
-        private sealed class ClimbCameraLease
+        private sealed class ClimbCameraLease : IDisposable
         {
+            private readonly CameraManager _camera;
             internal readonly Func<bool> IsOwnerCurrent;
+            internal readonly IDisposable RideFocus;
 
-            internal ClimbCameraLease(Func<bool> isOwnerCurrent)
+            internal ClimbCameraLease(CameraManager camera, Func<bool> isOwnerCurrent, IDisposable rideFocus)
             {
+                _camera = camera;
                 IsOwnerCurrent = isOwnerCurrent;
+                RideFocus = rideFocus;
             }
+
+            public void Dispose() => _camera.EndClimbCameraOrbitLease(this);
         }
 
         private ClimbCameraLease _climbCameraLease;
@@ -272,12 +278,12 @@ namespace Pal3.Game.Camera
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
-        internal object BeginClimbCameraOrbitLease(Func<bool> isOwnerCurrent)
+        internal IDisposable BeginClimbCameraOrbitLease(Func<bool> isOwnerCurrent, IDisposable rideFocus = null)
         {
             if (isOwnerCurrent == null || !isOwnerCurrent())
                 return null;
 
-            ClimbCameraLease lease = new(isOwnerCurrent);
+            ClimbCameraLease lease = new(this, isOwnerCurrent, rideFocus);
             _climbCameraLease = lease;
             SyncClimbCameraOrbitInput();
             return lease;
@@ -297,17 +303,21 @@ namespace Pal3.Game.Camera
             _inputManager?.SetClimbCameraOrbitRequested(false);
         }
 
-        private bool CanCameraAllowClimbOrbit(bool checkDebugging)
+        // A passenger can orbit the lift's own display point. A later camera
+        // command owns the view even if it targets exactly the same position.
+        private bool OwnsRideFocus => _mechanismFocus != null &&
+            ReferenceEquals(_mechanismFocus, _climbCameraLease?.RideFocus);
+
+        private bool CanCameraAllowClimbOrbit()
         {
             if (_inputManager == null ||
                 _manualViewDepth != 0 ||
                 !_cameraFollowPlayer ||
                 _cameraAnimationsInProgress > 0 ||
                 !_lookAtGameEntity.IsNullOrDisposed() ||
-                _fixedLookAtPoint.HasValue ||
+                (_fixedLookAtPoint.HasValue && !OwnsRideFocus) ||
                 !_freeToRotate ||
                 _gameStateManager.GetCurrentState() != GameState.Cutscene ||
-                (checkDebugging && _gameStateManager.IsDebugging) ||
                 !_playerActorManager.IsPlayerInputEnabled() ||
                 !_playerActorManager.IsPlayerActorControlEnabled() ||
                 (_scripts != null && _scripts.GetNumberOfRunningScripts() > 0))
@@ -334,24 +344,13 @@ namespace Pal3.Game.Camera
                 return;
             }
 
-            _inputManager?.SetClimbCameraOrbitRequested(CanCameraAllowClimbOrbit(checkDebugging: false));
+            _inputManager?.SetClimbCameraOrbitRequested(CanCameraAllowClimbOrbit());
         }
 
-        private bool CanUseClimbCameraOrbit()
-        {
-            if (_climbCameraLease == null)
-                return false;
-
-            if (!_climbCameraLease.IsOwnerCurrent())
-            {
-                ClearClimbCameraLease();
-                return false;
-            }
-
-            bool requestAllowed = CanCameraAllowClimbOrbit(checkDebugging: false);
-            _inputManager?.SetClimbCameraOrbitRequested(requestAllowed);
-            return requestAllowed && !_gameStateManager.IsDebugging && _inputManager.IsClimbCameraOrbitMapEnabled;
-        }
+        // LateUpdate synchronizes the owner and input map before either follow
+        // path processes rotation. Reading the result must not request input again.
+        private bool CanUseClimbCameraOrbit() => _climbCameraLease != null &&
+            !_gameStateManager.IsDebugging && _inputManager?.IsClimbCameraOrbitMapEnabled == true;
 
         public void LateUpdate(float deltaTime)
         {
@@ -557,7 +556,8 @@ namespace Pal3.Game.Camera
             }
 #endif
 
-            if (!_lookAtGameEntity.IsNullOrDisposed() || _fixedLookAtPoint.HasValue)
+            if (!_lookAtGameEntity.IsNullOrDisposed() ||
+                (_fixedLookAtPoint.HasValue && (!OwnsRideFocus || !CanUseClimbCameraOrbit())))
                 return;
 
             if (!_freeToRotate

@@ -717,6 +717,35 @@ namespace Pal3.Game.Tests
         }
 #elif PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MechanismTowerEmptyTripDoesNotCarryAnExistingTriggerContact()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m11", "5");
+            var source = scene.GetSceneObject(7);
+            var carrier = (MovableCarrierObject)scene.GetSceneObject(source.ObjectInfo.LinkedObjectId);
+            var deck = carrier.GetGameEntity().GetComponent<Scene.SceneObjects.Common.StandingPlatformController>();
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Assert.That(carrier.CanBoard(), Is.False);
+            var start = deck.GetCollider().bounds.center;
+            start.y = deck.GetPlatformHeight();
+            movement.SetNavLayer(deck.LayerIndex);
+            player.Transform.Position = start;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.True, "The locked deck must overlap the player before departure.");
+            var position = player.Transform.Position;
+            Assert.That(carrier.TryEnableLinkedCarrier(scene), Is.True);
+            Assert.That(movement.IsRidingPlatform(deck), Is.False);
+            carrier.TickEmptyTrip(.2f);
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.False);
+            Assert.That(Vector2.Distance(new Vector2(player.Transform.Position.x, player.Transform.Position.z),
+                new Vector2(position.x, position.z)), Is.LessThan(.01f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MechanismTowerEmptyCarriersMoveWithoutBoardingOrHoldingTheCameraUntilArrival()
         {
             yield return BootAndEnter();

@@ -294,12 +294,10 @@ namespace Pal3.Game.Actor.Controllers
             return false;
         }
 
-#if PAL3A
         internal bool IsRidingPlatform(StandingPlatformController platform) =>
             platform != null && platform.LayerIndex == _currentLayerIndex &&
             TryGetLastEnteredStandingPlatform(out var standing) && standing.Platform == platform &&
             platform.IsPlayerOnDeck(_actor.Id, Transform.Position);
-#endif
 
         private bool TryGetLastEnteredStandingPlatform(out ActiveStandingPlatformInfo platformInfo)
         {
@@ -693,6 +691,8 @@ namespace Pal3.Game.Actor.Controllers
             if (otherGameEntity.GetComponent<StandingPlatformController>() is { } standingPlatformController)
             {
 #if PAL3A
+                if (standingPlatformController.GetCollider() is not { enabled: true })
+                    return;
                 if (standingPlatformController.HasGroundHeightOverride)
                 {
                     var ground = standingPlatformController.QueryNativeGround(Transform.Position);
@@ -725,8 +725,28 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (otherGameEntity.GetComponent<StandingPlatformController>() is { } standingPlatformController)
             {
-                _activeStandingPlatforms.RemoveWhere(_ => _.Platform == standingPlatformController);
+                LeaveStandingPlatform(standingPlatformController);
             }
+        }
+
+        internal void CancelPlatformRide(StandingPlatformController platform, Vector3 departure)
+        {
+            // Physics may still be one step behind the deck. Undo only the delta
+            // already applied to this rider, and respect an intervening teleport.
+            if (platform == null || !TryGetLastEnteredStandingPlatform(out var contact) || contact.Platform != platform)
+                return;
+
+            Vector3 position = Transform.Position;
+            Vector3 offset = position - contact.PlatformLastKnownPosition;
+            if (platform.ContainsStandingPoint(position))
+                Transform.Position = departure + offset;
+            LeaveStandingPlatform(platform);
+        }
+
+        internal void LeaveStandingPlatform(StandingPlatformController platform)
+        {
+            if (_activeStandingPlatforms.Count > 0)
+                _activeStandingPlatforms.RemoveWhere(contact => contact.Platform == platform);
         }
 
         public int GetCurrentLayerIndex()

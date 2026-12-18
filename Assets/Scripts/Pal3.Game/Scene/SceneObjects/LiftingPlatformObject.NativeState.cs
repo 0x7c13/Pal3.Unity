@@ -54,7 +54,12 @@ namespace Pal3.Game.Scene.SceneObjects
             IEnumerator WaitForArrival()
             {
                 // An unloaded room no longer ticks this platform.
-                while (ReferenceEquals(platform, _platformController) && (ScriptMovementSpecialState is 1 or 3 || HasPendingScriptMovement))
+                using (_nativeLiftPlayer ? BeginRideCameraOrbit(context, _nativeLiftFocus) : null)
+                {
+                    while (ReferenceEquals(platform, _platformController) && ScriptMovementSpecialState is 1 or 3)
+                        yield return null;
+                }
+                while (ReferenceEquals(platform, _platformController) && HasPendingScriptMovement)
                     yield return null;
             }
         }
@@ -91,16 +96,37 @@ namespace Pal3.Game.Scene.SceneObjects
 
             var player = scene.GetActorGameEntity(playerId);
             var movement = player.GetComponent<ActorMovementController>();
-            if (movement.GetCurrentLayerIndex() == ObjectInfo.LayerIndex)
+            bool wrongLayer = movement.GetCurrentLayerIndex() != ObjectInfo.LayerIndex;
+            bool towerLift = SceneInfo.Is("m11", "4");
+            if (!wrongLayer && !towerLift)
                 return;
 
             // Native replay may have just moved the collider to the upper stop.
             // Its bounds can still describe the lower stop until the next physics tick.
             Physics.SyncTransforms();
             var position = player.Transform.Position;
-            if (_platformController.IsPlayerOnDeck(playerId, position) &&
-                _platformController.ContainsStandingPoint(position))
+            if (!_platformController.IsPlayerOnDeck(playerId, position) ||
+                !_platformController.ContainsStandingPoint(position))
+                return;
+
+            if (wrongLayer)
                 movement.SetNavLayer(ObjectInfo.LayerIndex);
+
+            // Older saves could leave the rider on the padded trigger over the
+            // shaft. From there the switch still works but the lift leaves alone.
+            if (!towerLift || _platformController.AllowsStandingAt(position, ObjectInfo.LayerIndex) ||
+                (scene.GetTilemap().TryGetTile(position, ObjectInfo.LayerIndex, out var floor) && floor.IsWalkable() &&
+                 MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - position.y) <= scene.MaxWalkingStep))
+                return;
+
+            var pose = _platformController.GetCollider().transform;
+            Bounds deck = GetMeshBounds();
+            // Stay just inside the edge after converting back to world space.
+            deck.Expand(new Vector3(-.02f, 0f, -.02f));
+            Vector3 restored = pose.TransformPoint(deck.ClosestPoint(pose.InverseTransformPoint(position)));
+            restored.y = _platformController.GetPlatformHeight();
+            if (_platformController.AllowsStandingAt(restored, ObjectInfo.LayerIndex))
+                player.Transform.Position = restored;
         }
 
         internal void TickNativePlatform(GameScene scene, float deltaTime)
@@ -122,7 +148,19 @@ namespace Pal3.Game.Scene.SceneObjects
             position.y += (up ? 1f : -1f) * (30f / 20f) * deltaTime;
             bool complete = up ? position.y >= target : position.y <= target;
             if (complete)
+            {
                 position.y = target;
+                // Hiding a moving lift ends the original interaction. A resumed
+                // lift transfers only a rider on the replacement deck, checked
+                // before the final step changes the deck height and layer.
+                if (!_nativeInteractionContext.HasValue && ObjectInfo.Parameters[1] != 0)
+                {
+                    int playerId = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
+                    var player = scene.GetActorGameEntity(playerId);
+                    _nativeLiftPlayer = !player.IsNullOrDisposed() &&
+                        player.GetComponent<ActorMovementController>().IsRidingPlatform(_platformController);
+                }
+            }
             GetGameEntity().Transform.Position = position;
             if (complete)
             {

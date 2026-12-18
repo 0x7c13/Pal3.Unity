@@ -207,14 +207,20 @@ namespace Pal3.Game.Scene.SceneObjects
                 Vector3 finalPosition = portalEntity.Transform.Position;
                 finalPosition.y += shouldGoUp ? 10f : -10f;
 
-                yield return portalEntity.Transform.MoveAsync(finalPosition,
-                    MOVEMENT_ANIMATION_DURATION,
-                    AnimationCurveType.Sine, lifetime);
+                using var motion = new PendingMotion(this);
+                motion.TrackPassenger(ctx.PlayerActorGameEntity);
+                using (BeginRideCameraOrbit(ctx))
+                {
+                    yield return portalEntity.Transform.MoveAsync(finalPosition,
+                        MOVEMENT_ANIMATION_DURATION,
+                        AnimationCurveType.Sine, lifetime);
+                }
 
                 yield return null;
                 if (!IsCurrent())
                     yield break;
 
+                motion.Commit();
 #if PAL3
                 Pal3.Instance.Execute(new ScriptExecuteCommand(destination));
 #elif PAL3A
@@ -230,6 +236,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
+            CancelPendingMotion();
             _isCountdownPending = false;
             ServiceLocator.GetExisting<InformationManager>()?.ClearContextNote(this);
             if (!_cancellationTokenSource.IsCancellationRequested)

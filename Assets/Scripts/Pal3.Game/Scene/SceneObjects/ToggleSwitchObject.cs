@@ -274,7 +274,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
                 if (target is MovableCarrierObject carrier)
                 {
-                    if (!carrier.TryEnableLinkedCarrier())
+                    if (!carrier.TryEnableLinkedCarrier(ctx.CurrentScene))
                         yield break;
                 }
                 else if (target is LiftingPlatformObject lift)
