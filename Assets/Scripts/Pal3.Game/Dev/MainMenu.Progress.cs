@@ -110,11 +110,18 @@ namespace Pal3.Game.Dev
         }
 
         private void ShowRecoveryTargets(string title, TargetRangeType range, Action back,
-            Func<PlayerActorId?, bool> canUse, Func<PlayerActorId?, bool> use, PlayerActorId? previousTarget = null)
+            Func<PlayerActorId?, bool> canUse, Func<PlayerActorId?, bool> use, PlayerActorId? previousTarget = null) =>
+            DrawRecoveryTargets(title, range, back, canUse, target => (use(target), null, null), previousTarget);
+
+        private void DrawRecoveryTargets(string title, TargetRangeType range, Action back,
+            Func<PlayerActorId?, bool> canUse,
+            Func<PlayerActorId?, (bool Used, string Upgrade, PlayerActorId[] EffectTargets)> use,
+            PlayerActorId? previousTarget = null, PlayerActorId[] effectTargets = null, string upgrade = null)
         {
             NativeBegin(UI.NativeMenus.NativeMenuPage.Dialog, title, back, navigation: false);
             NativePanel(new Rect(60, 120, 680, 370));
-            _nativeView.Text("Target title", title + " · 选择使用目标", new Rect(95, 142, 610, 38), 24, NativeLight);
+            _nativeView.Text("Target title", upgrade == null ? title + " · 选择使用目标" : "仙术升级",
+                new Rect(95, 142, 610, 38), 24, NativeLight);
             Button preferred = null;
             var team = _teamManager.GetActorsInMenuOrder();
             float step = 600f / Math.Max(1, team.Count);
@@ -127,12 +134,23 @@ namespace Pal3.Game.Dev
                 int[] maximum = _progress.GetMaximumAttributes((int)actor);
                 string portrait = $@"ui\gamemainui\communal\rolehead{NativePortraitIndex(actor)}";
                 var bounds = new Rect(x + (step - 75) * .5f, 224, 65, 86);
-                if (range == TargetRangeType.FirstPartyAll)
+                if (range == TargetRangeType.FirstPartyAll || upgrade != null)
                     _nativeView.Picture(portrait + "0.tga", bounds);
                 else
                     AddTarget(_progress.GetName((int)actor), actor, bounds, portrait);
+                if (effectTargets != null && Array.IndexOf(effectTargets, actor) >= 0)
+                    UI.NativeMenus.NativeRecoverySparks.Play(_nativeView, bounds, (int)actor);
+                if (upgrade != null)
+                    continue;
                 _nativeView.Text("Target vitals", $"精 {current[0]}/{maximum[0]}\n气 {current[1]}/{maximum[1]}\n神 {current[2]}/{maximum[2]}",
                     new Rect(x, 320, step - 10, 80), 17, NativeLight).alignment = TextAlignmentOptions.Center;
+            }
+            if (upgrade != null)
+            {
+                _nativeView.Text("Skill upgrade", upgrade, new Rect(95, 320, 610, 90), 22, NativeLight)
+                    .alignment = TextAlignmentOptions.Center;
+                NativeComplete(NativeButton("确定", new Rect(310, 426, 180, 40), back));
+                return;
             }
             if (range == TargetRangeType.FirstPartyAll)
                 AddTarget("全队", null, new Rect(155, 426, 180, 40), null);
@@ -144,9 +162,9 @@ namespace Pal3.Game.Dev
                 bool usable = canUse(target);
                 var button = NativeButton(label, bounds, () =>
                 {
-                    bool used = use(target);
-                    PlayNativeSfx(used ? NativeSfxOk : NativeSfxError);
-                    ShowRecoveryTargets(title, range, back, canUse, use, target);
+                    var result = use(target);
+                    PlayNativeSfx(result.Used ? NativeSfxOk : NativeSfxError);
+                    DrawRecoveryTargets(title, range, back, canUse, use, target, result.EffectTargets, result.Upgrade);
                 }, art, enabled: usable);
                 if (usable && (preferred == null || target == previousTarget))
                     preferred = button;

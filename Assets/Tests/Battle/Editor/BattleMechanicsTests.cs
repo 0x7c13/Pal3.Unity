@@ -1070,6 +1070,28 @@ namespace Pal3.BattleEditor.Tests
                 Is.EqualTo(new[] { (1, 0, true), (1, 0, true) }));
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void VictoryUnlocksEarthSpellAfterFieldTrainingReachedFourthRank(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants[0].Level = 32;
+            Learn(scenario.Participants[0], 324, 4, 45);
+            Learn(scenario.Participants[0], 399);
+            BattleAbilityData trained = Magic(324, 100, BattleTargetRange.OwnAll);
+            trained.UsesBeforeLevelUp = new[] { 0, 20, 35, 45 };
+            trained.NextSkillId = 325;
+            trained.NextSkillRequiredProficiency = 4;
+            trained.LearningLevel = 32;
+            BattleSession session = Session(scenario, new[] { trained, Magic(325), Magic(399, -1000) });
+            Assert.That(Actor(session, "A").Skills.Any(skill => skill.Id == 325 && skill.Mastered), Is.False);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 399)), Is.True);
+            Steps(session, 2);
+            Complete(session);
+            Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Completed));
+            Assert.That(Actor(session, "A").Skills.Single(skill => skill.Id == 325).Mastered, Is.True);
+        }
+
         [TestCase(34, 2, true)]
         [TestCase(35, 1, true)]
         [TestCase(35, 2, false)]

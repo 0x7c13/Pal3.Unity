@@ -425,8 +425,12 @@ namespace Pal3.Game.GameSystems.Team
                 PlanFieldSkill(caster, skill, target, out _, out _) != null;
         }
 
-        internal bool TryUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target)
+        internal bool TryUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target,
+            out int improvedRank, out string learnedSkill, out PlayerActorId[] effectTargets)
         {
+            improvedRank = 0;
+            learnedSkill = null;
+            effectTargets = Array.Empty<PlayerActorId>();
 #if PAL3A
             FlushPendingRareChestLevels();
 #endif
@@ -437,6 +441,13 @@ namespace Pal3.Game.GameSystems.Team
                 out PlayerActorId[] poisonTargets, rollPower: true);
             if (changes == null || (moneyCost > 0 && !_inventory.TrySpendMoney(moneyCost)))
                 return false;
+
+            // MagicUI checks recipients before adding the caster's costs. 洒金笺 alone
+            // checks for missing HP after healing (PAL3A 0x486118, 0x486533).
+            effectTargets = moneyCost > 0
+                ? changes.Keys.Where(actor => changes[actor][(int)ActorAttributeType.Hp] <
+                    GetMaximumAttributes((int)actor)[(int)ActorAttributeType.Hp]).ToArray()
+                : changes.Keys.Union(poisonTargets).ToArray();
 
             if (!changes.TryGetValue(caster, out int[] source))
             {
@@ -456,14 +467,19 @@ namespace Pal3.Game.GameSystems.Team
             if (progress.SkillUses[id] < limit)
                 progress.SkillUses[id]++;
             int rank = GetSkillProficiency(progress, id, skill);
-            if (previousRank < finalFieldRank && rank >= finalFieldRank &&
+            if (rank > previousRank)
+                improvedRank = rank;
+
+            // Both field menus compare the zero-based tier. Battle settlement compares the displayed rank.
+            if (improvedRank == finalFieldRank &&
                 skill.NextSkillId is > 0 and <= int.MaxValue &&
                 _skills.TryGetValue((int)skill.NextSkillId, out var next) &&
                 (next.ApplicableActors == null || next.ApplicableActors.Contains(caster)) &&
                 progress.Level >= skill.LearningActorLevel &&
-                rank >= skill.NextSkillRequiredProficiency)
+                rank - 1 >= skill.NextSkillRequiredProficiency &&
+                progress.SkillUses.TryAdd((int)skill.NextSkillId, 0))
             {
-                progress.SkillUses.TryAdd((int)skill.NextSkillId, 0);
+                learnedSkill = next.Name;
             }
             return true;
         }

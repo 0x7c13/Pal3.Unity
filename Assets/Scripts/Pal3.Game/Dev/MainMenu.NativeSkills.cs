@@ -460,10 +460,24 @@ namespace Pal3.Game.Dev
                 }
 
                 PlayNativeSfx(NativeSfxOk);
-                ShowRecoveryTargets(info.Name, info.TargetRangeType,
+                DrawRecoveryTargets(info.Name, info.TargetRangeType,
                     () => ShowNativeSkills(actor, page, skillId.Value),
                     target => _progress.CanUseFieldSkill(actor, skillId.Value, target),
-                    target => _progress.TryUseFieldSkill(actor, skillId.Value, target));
+                    Cast);
+
+                (bool Used, string Upgrade, PlayerActorId[] EffectTargets) Cast(PlayerActorId? target)
+                {
+                    if (!_progress.TryUseFieldSkill(actor, skillId.Value, target, out int rank, out string learned,
+                        out var effectTargets))
+                        return (false, null, null);
+                    if (rank == 0)
+                        return (true, null, effectTargets);
+
+                    string message = $"{_progress.GetName(actorId)}的「{info.Name}」升至 {rank} 级";
+                    if (!string.IsNullOrEmpty(learned))
+                        message += $"\n学会了「{learned}」";
+                    return (true, message, effectTargets);
+                }
             }
 
             castButton = NativeButton("施放", castButtonRect, () => CastSkill(activeSkillId));
