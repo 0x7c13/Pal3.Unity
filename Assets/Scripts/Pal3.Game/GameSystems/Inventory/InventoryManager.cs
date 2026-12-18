@@ -207,12 +207,16 @@ namespace Pal3.Game.GameSystems.Inventory
         }
 
 #if PAL3
-        internal bool TryBuyShopOrder(IReadOnlyDictionary<int, int> items, long totalPrice)
+        internal bool TryBuyShopOrder(IReadOnlyDictionary<int, int> items, long totalPrice) =>
+            TryPrepareShopOrder(items, totalPrice, out var changes) && TryApplyInventoryChanges(changes, -totalPrice);
+
+        internal bool TryPrepareShopOrder(IReadOnlyDictionary<int, int> items, long totalPrice, out Dictionary<int, long> changes)
         {
+            changes = null;
             if (items.Count == 0 || totalPrice <= 0 || totalPrice > _money)
                 return false;
 
-            var changes = new Dictionary<int, long>(items.Count);
+            changes = new Dictionary<int, long>(items.Count);
             foreach ((int itemId, int quantity) in items)
             {
                 if (quantity <= 0 || quantity > GetShopPurchaseCapacity(itemId))
@@ -221,7 +225,7 @@ namespace Pal3.Game.GameSystems.Inventory
                 changes.Add(itemId, quantity);
             }
 
-            return TryApplyInventoryChanges(changes, -totalPrice);
+            return true;
         }
 #endif
 

@@ -84,6 +84,10 @@ namespace Pal3.Game.GameSystems.Trading
             MainMenu menu = _menu();
 #if PAL3
             var order = new Dictionary<int, int>();
+            // Non-negotiable purchases and sales never participate in an equipment bargain.
+            var basket = new Dictionary<int, int>();
+            var fitting = new ShopEquipmentFitting();
+            int saleSort = 0;
             int refusals = 0;
             int minimumFold = ServiceScript.FirstDiscount;
 #endif
@@ -94,6 +98,8 @@ namespace Pal3.Game.GameSystems.Trading
             {
 #if PAL3
                 ClearOrder();
+                basket.Clear();
+                saleSort = 0;
                 bool refused = _refusingDealer != null;
 #elif PAL3A
                 bool refused = false;
@@ -122,7 +128,8 @@ namespace Pal3.Game.GameSystems.Trading
                 Browse(purchase: true, category: 0, selectedId: 0, quantity: 1);
             }
 
-            void Browse(bool purchase, int category, int selectedId, int quantity, string feedback = null, int fallbackIndex = 0)
+            void Browse(bool purchase, int category, int selectedId, int quantity, string feedback = null,
+                int fallbackIndex = 0, bool revealSelection = false)
             {
                 int money = _inventory.GetTotalMoney();
                 IEnumerable<int> sourceIds = purchase
@@ -144,7 +151,7 @@ namespace Pal3.Game.GameSystems.Trading
                     int owned = _inventory.GetQuantity(id);
 #if PAL3
                     bool usesCart = purchase && shop.AllowsBargaining && shop.SellsEquipment(id);
-                    int cartQty = usesCart ? order.GetValueOrDefault(id) : 0;
+                    int cartQty = (usesCart ? order : basket).GetValueOrDefault(id);
 #elif PAL3A
                     bool usesCart = false;
                     int cartQty = 0;
@@ -164,6 +171,15 @@ namespace Pal3.Game.GameSystems.Trading
                         UsesCart = usesCart,
                     });
                 }
+
+#if PAL3
+                if (!purchase && saleSort != 0)
+                {
+                    offers = saleSort == 1
+                        ? offers.OrderBy(offer => _inventory.TryGetItemInfo(offer.ItemId, out var item) ? item.Price : 0).ToList()
+                        : offers.OrderBy(offer => offer.ItemId).ToList();
+                }
+#endif
 
                 int activeIndex = ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
                 MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
@@ -185,8 +201,29 @@ namespace Pal3.Game.GameSystems.Trading
                     Categories = !purchase ? SellCategories : splitStock ? WeaponShopCategories : null,
                     Offers = offers,
                     SelectedItemId = activeId,
+                    RevealSelection = revealSelection,
                     Quantity = activeQty,
 #if PAL3
+                    Fitting = purchase && shop.SellsEquipment(activeId) ? fitting : null,
+                    SaleSortLabel = saleSort switch { 1 => "价格", 2 => "功能", _ => "背包" },
+                    CycleSaleSort = purchase ? null : () =>
+                    {
+                        saleSort = (saleSort + 1) % 3;
+                        Browse(false, category, activeId, activeQty, fallbackIndex: activeIndex, revealSelection: true);
+                    },
+                    BasketCount = basket.Values.Sum(count => (long)count),
+                    ReviewBasket = () => ReviewBasket(purchase, category, activeId, activeQty, activeIndex),
+                    UpdateBasket = (id, qty) =>
+                    {
+                        if (qty == 0)
+                            basket.Remove(id);
+                        else if (qty > 0 && qty <= (purchase ? _inventory.GetShopPurchaseCapacity(id) : _inventory.GetQuantity(id)))
+                            basket[id] = qty;
+
+                        if (purchase && shop.SellsEquipment(id))
+                            fitting.SetQuantity(id, basket.GetValueOrDefault(id));
+                        Browse(purchase, category, id, Math.Max(1, qty), fallbackIndex: activeIndex);
+                    },
                     AllowsBargaining = shop.AllowsBargaining && (!splitStock || category == 0),
                     CartItemCount = order.Values.Sum(),
                     CartSubtotal = order.Count != 0 ? Subtotal() : 0,
@@ -197,6 +234,7 @@ namespace Pal3.Game.GameSystems.Trading
                         if (qty > 0 && qty <= cap)
                         {
                             order[id] = qty;
+                            fitting.SetQuantity(id, qty);
                         }
 
                         Browse(purchase: true, category, id, qty, fallbackIndex: previousIndex);
@@ -205,6 +243,7 @@ namespace Pal3.Game.GameSystems.Trading
                     {
                         int previousIndex = ResolveOfferIndex(offers, id, activeIndex);
                         order.Remove(id);
+                        fitting.SetQuantity(id, 0);
                         if (order.Count == 0)
                         {
                             ClearOrder();
@@ -226,7 +265,7 @@ namespace Pal3.Game.GameSystems.Trading
                         int nextIndex = ResolveOfferIndex(offers, nextId, activeIndex);
                         int initialQty = 1;
 #if PAL3
-                        if (purchase && order.TryGetValue(nextId, out int existing) && existing > 0)
+                        if (order.TryGetValue(nextId, out int existing) || basket.TryGetValue(nextId, out existing))
                         {
                             initialQty = existing;
                         }
@@ -286,8 +325,95 @@ namespace Pal3.Game.GameSystems.Trading
             }
 
 #if PAL3
+            void ReviewBasket(bool purchase, int category, int selectedId, int quantity, int fallbackIndex, string error = null)
+            {
+                void Back() => Browse(purchase, category, selectedId, quantity, fallbackIndex: fallbackIndex);
+                if (basket.Count == 0)
+                {
+                    Back();
+                    return;
+                }
+
+                var lines = new List<MainMenu.NativeTradeCartLine>();
+                foreach ((int id, int count) in basket)
+                {
+                    int? price = GetUnitPrice(id, purchase);
+                    if (!price.HasValue || !_inventory.TryGetItemInfo(id, out var item))
+                    {
+                        Back();
+                        return;
+                    }
+
+                    lines.Add(new MainMenu.NativeTradeCartLine
+                    {
+                        ItemId = id,
+                        Name = item.Name,
+                        UnitPrice = price.Value,
+                        Quantity = count,
+                        Capacity = purchase ? _inventory.GetShopPurchaseCapacity(id) : _inventory.GetQuantity(id),
+                        Fitted = fitting.AssignedCount(id),
+                    });
+                }
+
+                long total = lines.Sum(line => (long)line.UnitPrice * line.Quantity);
+                int money = _inventory.GetTotalMoney();
+                bool enough = purchase ? total <= money : total <= int.MaxValue - money;
+                bool available = lines.All(line => line.Quantity <= line.Capacity);
+                bool canReturn = !purchase || shop.AllowsBargaining || fitting.CanReturnEquipment(_inventory);
+                void ClearBasket()
+                {
+                    basket.Clear();
+                    if (purchase && !shop.AllowsBargaining)
+                        fitting.Clear();
+                }
+
+                menu.NativeRenderTradeBargain(new MainMenu.NativeTradeBargainModel
+                {
+                    ShopName = shop.Name,
+                    FixedPrice = true,
+                    Sale = !purchase,
+                    Lines = lines,
+                    Money = money,
+                    Subtotal = total,
+                    CanSettle = enough && available && canReturn,
+                    Feedback = !canReturn ? "旧装备无法放回背包，请返回调整试穿" : !available ? "请核对背包数量和持有上限" :
+                        !enough ? (purchase ? ShopTalk(shop.Get("NoEnoughMoney"), "钱款不足") : "持有金钱将超出上限") : error,
+                    Back = Back,
+                    ClearCart = () =>
+                    {
+                        ClearBasket();
+                        Browse(purchase, category, selectedId, 1, fallbackIndex: fallbackIndex);
+                    },
+                    BuyFullPrice = () =>
+                    {
+                        // Revalidate the displayed lines before committing any inventory changes.
+                        if (lines.Count != basket.Count || lines.Any(line => basket.GetValueOrDefault(line.ItemId) != line.Quantity))
+                            return;
+
+                        bool completed = purchase
+                            ? shop.AllowsBargaining
+                                ? _inventory.TryBuyShopOrder(basket, total)
+                                : fitting.TryBuy(_inventory, basket, total)
+                            : _inventory.TryApplyInventoryChanges(basket.ToDictionary(line => line.Key, line => -(long)line.Value), total);
+                        if (!completed)
+                        {
+                            ReviewBasket(purchase, category, selectedId, quantity, fallbackIndex, "交易未完成，请核对钱款和数量");
+                            return;
+                        }
+
+                        ClearBasket();
+                        if (!purchase)
+                            _refusingDealer = null;
+                        DispatchTradeSuccessSfx();
+                        Browse(purchase, category, selectedId, 1, purchase ? $"已支付 {total} 文" : $"已收入 {total} 文",
+                            fallbackIndex, revealSelection: !purchase);
+                    },
+                });
+            }
+
             void ClearOrder()
             {
+                fitting.Clear();
                 order.Clear();
                 refusals = 0;
                 minimumFold = ServiceScript.FirstDiscount;
@@ -296,7 +422,7 @@ namespace Pal3.Game.GameSystems.Trading
             long Subtotal() => order.Sum(line => (long)line.Value * GetUnitPrice(line.Key, purchase: true).Value);
 
             bool CanSettleOrder() => order.Count != 0 &&
-                order.All(line => line.Value <= _inventory.GetShopPurchaseCapacity(line.Key));
+                order.All(line => line.Value <= _inventory.GetShopPurchaseCapacity(line.Key)) && fitting.CanReturnEquipment(_inventory);
 
             void Checkout(int category, int selectedId, int quantity, string feedback = null, int fallbackIndex = 0)
             {
@@ -323,11 +449,14 @@ namespace Pal3.Game.GameSystems.Trading
                         UnitPrice = unitPrice,
                         Quantity = qty,
                         Capacity = _inventory.GetShopPurchaseCapacity(id),
+                        Fitted = fitting.AssignedCount(id),
                     });
                 }
 
                 if (!canSettle)
-                    feedback ??= "待购数量超出持有上限，请调整数量";
+                    feedback ??= fitting.CanReturnEquipment(_inventory)
+                        ? "待购数量超出持有上限，请调整数量"
+                        : "旧装备无法放回背包，请返回调整试穿";
 
                 menu.NativeRenderTradeBargain(new MainMenu.NativeTradeBargainModel
                 {
@@ -404,7 +533,7 @@ namespace Pal3.Game.GameSystems.Trading
                         string response = Response(fold, "ForceAcptTalkto");
                         string reply = shop.GetDiscountField(fold, "ForceAcptTalkback");
                         BuyOrder(subtotal, string.Join("\n", new[] { response, reply }.Where(text => text.Length != 0)),
-                            category, selectedId, quantity, fallbackIndex);
+                            category, selectedId, quantity, fallbackIndex, forced: true);
                     }
                     else
                     {
@@ -420,16 +549,28 @@ namespace Pal3.Game.GameSystems.Trading
 
             string Response(int fold, string key) => shop.GetDiscountField(fold, key + UnityEngine.Random.Range(1, 3));
 
-            bool BuyOrder(long amount, string response, int category, int selectedId, int quantity, int fallbackIndex = 0)
+            bool BuyOrder(long amount, string response, int category, int selectedId, int quantity, int fallbackIndex = 0, bool forced = false)
             {
-                if (!_inventory.TryBuyShopOrder(order, amount))
+                // PAL3 equipui: forced full-price purchases go to the bag without applying previews.
+                bool bought = forced ? _inventory.TryBuyShopOrder(order, amount) : fitting.TryBuy(_inventory, order, amount);
+                if (!bought)
                 {
                     Checkout(category, selectedId, quantity, "交易未完成，请核对钱款和数量", fallbackIndex);
                     return false;
                 }
 
+                if (forced && order.Keys.Any(id => fitting.AssignedCount(id) > 0))
+                    response += "\n本次按原价强制成交，试穿的装备已放入背包。";
                 ClearOrder();
-                ShowResult($"已支付 {amount} 文", response);
+                // A mixed shop can still have a separate, unpaid order of throwing items.
+                void ReviewRemainingBasket()
+                {
+                    var first = basket.First();
+                    ReviewBasket(true, splitStock ? 1 : 0, first.Key, first.Value, fallbackIndex: 0);
+                }
+
+                menu.NativeRenderTradeResult(shop.Name, $"已支付 {amount} 文", response, Leave,
+                    basket.Count > 0 ? ReviewRemainingBasket : null);
                 return true;
             }
 

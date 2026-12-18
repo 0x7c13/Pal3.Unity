@@ -23,11 +23,173 @@ namespace Pal3.Game.Tests
     using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
+#if PAL3
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
+#endif
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator TradeLongSaleListCanBeReviewedWithGamepadAndShowsReceiptAfterSellout()
+        {
+            yield return BootAndEnter();
+            var pad = CreateTestDevice<Gamepad>();
+            var inventory = Get<InventoryManager>();
+            var saved = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            var goods = Get<GameResourceProvider>().GetGameItemInfos().Values
+                .Where(item => item.Type == ItemType.Healing && item.Price > 0)
+                .OrderBy(item => item.Id).Take(9).ToArray();
+            var bag = goods.ToDictionary(item => (int)item.Id, _ => 1);
+            int total = goods.Sum(item => item.Price / 2);
+            try
+            {
+                inventory.RestoreInventory(0, bag);
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(@"DealScript\dragShop\q01drag.txt"));
+                yield return null;
+                yield return null;
+                yield return Activate(ButtonFor("出售"), "mouse");
+                yield return Activate(ButtonFor("恢复"), "mouse");
+                Assert.That(TradeScrollRows(), Has.Length.EqualTo(9));
+                for (int i = 0; i < goods.Length; i++)
+                {
+                    TradeScrollRows()[i].onClick.Invoke();
+                    yield return null;
+                    yield return Activate(ButtonFor("加入清单"), "mouse");
+                }
+                yield return Activate(ButtonFor("核对清单（9件）"), "mouse");
+                var list = View().Content.GetComponentsInChildren<ScrollRect>().Single(s => s.name == "Cart lines");
+                Assert.That(View().Selectables, Does.Contain(list.verticalScrollbar));
+                yield return NavigateTo(list.verticalScrollbar, pad);
+                InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = Vector2.down });
+                yield return Wait(() => list.verticalNormalizedPosition < 0.01f, "scroll to last sale line");
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                yield return Activate(ButtonFor("确认整单"), "mouse");
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(total));
+                Assert.That(TradeScrollRows(), Is.Empty);
+                Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Select(text => text.text),
+                    Does.Contain($"已收入 {total} 文"));
+            }
+            finally
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                Get<MainMenu>().CloseServiceMenu();
+                inventory.RestoreInventory(money, saved);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator TradeFixedPriceBasketLongNoticeCanScrollWithoutEnablingCheckout()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            try
+            {
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(@"DealScript\dragShop\q01drag.txt"));
+                yield return null;
+                yield return null;
+                menu.NativeRenderTradeBargain(new MainMenu.NativeTradeBargainModel
+                {
+                    ShopName = "药铺",
+                    FixedPrice = true,
+                    Lines = Array.Empty<MainMenu.NativeTradeCartLine>(),
+                    Feedback = string.Concat(Enumerable.Repeat("钱款不足，请重新核对清单。", 20)),
+                    Back = () => menu.CloseServiceMenu(),
+                });
+                yield return null;
+                var scroll = View().Content.GetComponentsInChildren<ScrollRect>().Single(s => s.name == "Basket notice scroll");
+                Assert.That(scroll.content.rect.height, Is.GreaterThan(scroll.viewport.rect.height));
+                Assert.That(View().Selectables, Does.Contain(scroll.verticalScrollbar));
+                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(b => b.name == "确认整单").interactable, Is.False);
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator TradeDrugStoreAndCrossCategorySaleCommitWholeBasketOrNothing()
+        {
+            yield return BootAndEnter();
+            const string path = @"DealScript\dragShop\q01drag.txt";
+            const int herb = 6201;
+            const int medicine = 6205;
+            const int dart = 6104;
+            var inventory = Get<InventoryManager>();
+            var saved = inventory.GetItemsInBagOrder().ToDictionary(pair => pair.Key, pair => pair.Value);
+            int money = inventory.GetTotalMoney();
+            int Price(int id) => inventory.TryGetItemInfo(id, out var item) ? item.Price : throw new InvalidOperationException();
+
+            try
+            {
+                int bill = Price(herb) * 2 + Price(medicine);
+                var stock = new Dictionary<int, int> { [dart] = 1 };
+                inventory.RestoreInventory(bill - 1, stock);
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(path));
+                yield return null;
+                yield return null;
+                yield return Activate(ButtonFor("购买"), "mouse");
+                yield return Activate(ButtonFor("增加 1"), "touch");
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(TradeScrollRows()[1], "mouse");
+                yield return Activate(ButtonFor("加入清单"), "touch");
+                yield return Activate(ButtonFor("核对清单（3件）"), "mouse");
+                var confirm = View().Content.GetComponentsInChildren<Button>().Single(b => b.name == "确认整单");
+                Assert.That(confirm.interactable, Is.False);
+                using (var sounds = new OperationFeedbackSoundProbe())
+                {
+                    yield return ActivatePointer((RectTransform)confirm.transform, "touch");
+                    sounds.ExpectOnce("wa004");
+                }
+                Assert.That(inventory.GetQuantity(herb), Is.Zero);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(bill - 1));
+                yield return Activate(ButtonFor("返回修改"), "mouse");
+                yield return Activate(ButtonFor("移出清单"), "mouse");
+                inventory.RestoreInventory(bill, stock);
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("核对清单（3件）"), "mouse");
+                yield return Activate(ButtonFor("确认整单"), "mouse");
+                Assert.That(inventory.GetQuantity(herb), Is.EqualTo(2));
+                Assert.That(inventory.GetQuantity(medicine), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.Zero);
+
+                yield return Activate(ButtonFor("返回"), "mouse");
+                yield return Activate(ButtonFor("出售"), "mouse");
+                yield return Activate(ButtonFor("排序：背包"), "mouse");
+                yield return Activate(ButtonFor("排序：价格"), "mouse");
+                yield return Activate(ButtonFor("恢复"), "mouse");
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("投掷"), "mouse");
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("核对清单（2件）"), "mouse");
+                yield return Activate(ButtonFor("清空清单"), "mouse");
+                Assert.That(inventory.GetQuantity(dart), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(herb), Is.EqualTo(2));
+                Assert.That(inventory.GetTotalMoney(), Is.Zero);
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("恢复"), "mouse");
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("核对清单（2件）"), "mouse");
+                yield return Activate(ButtonFor("确认整单"), "mouse");
+                Assert.That(inventory.GetQuantity(dart), Is.Zero);
+                Assert.That(inventory.GetQuantity(herb), Is.EqualTo(1));
+                Assert.That(inventory.GetQuantity(medicine), Is.EqualTo(1));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(Price(herb) / 2 + Price(dart) / 2));
+            }
+            finally
+            {
+                Get<MainMenu>().CloseServiceMenu();
+                inventory.RestoreInventory(money, saved);
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator TradeWeaponShopTabsKeepStockOrderAndSeparatePurchases()
         {
@@ -69,6 +231,31 @@ namespace Pal3.Game.Tests
 #if PAL3
                 Assert.That(View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("数量 2/", StringComparison.Ordinal)), Is.True);
                 Assert.That(View().Selectables.OfType<Button>().Any(b => b.name.StartsWith("结算待购（2件", StringComparison.Ordinal)), Is.True);
+
+                // Both orders may be open at once. Settling either one must leave the other unpaid and editable.
+                yield return Activate(ButtonFor("暗器"), "mouse");
+                yield return Activate(ButtonFor("加入清单"), "touch");
+                yield return Activate(ButtonFor("核对清单（1件）"), "mouse");
+                yield return Activate(ButtonFor("确认整单"), "touch");
+                Assert.That(inventory.GetQuantity(firstProp), Is.EqualTo(2));
+                Assert.That(inventory.GetQuantity(shop.Stock[0]), Is.Zero);
+                yield return Activate(ButtonFor("加入清单"), "mouse");
+                yield return Activate(ButtonFor("结算待购（2件）"), "mouse");
+                int before = inventory.GetTotalMoney();
+                Assert.That(inventory.TryGetItemInfo(shop.Stock[0], out var equipment), Is.True);
+                Assert.That(inventory.TryGetItemInfo(firstProp, out var prop), Is.True);
+                yield return Activate(View().Selectables.OfType<Button>().Single(button =>
+                    button.name.StartsWith("按原价购买", StringComparison.Ordinal)), "mouse");
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before - 2 * equipment.Price));
+                Assert.That(inventory.GetQuantity(shop.Stock[0]), Is.EqualTo(2));
+                Assert.That(inventory.GetQuantity(firstProp), Is.EqualTo(2));
+                yield return Activate(ButtonFor("核对剩余清单"), "touch");
+                yield return Activate(ButtonFor("返回修改"), "mouse");
+                Assert.That(TradeScrollRows()[0].name, Is.EqualTo(Name(firstProp)));
+                yield return Activate(ButtonFor("核对清单（1件）"), "mouse");
+                yield return Activate(ButtonFor("确认整单"), "mouse");
+                Assert.That(inventory.GetQuantity(firstProp), Is.EqualTo(3));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(before - 2 * equipment.Price - prop.Price));
 #endif
             }
             finally
@@ -289,6 +476,14 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("出售"), "mouse");
                 Assert.That(TradeScrollList().content.anchoredPosition.y, Is.EqualTo(0).Within(1));
 #if PAL3
+                // The first bag entry is the highest ID, so sorting moves it to the end.
+                yield return Activate(ButtonFor("排序：背包"), "mouse");
+                yield return Activate(ButtonFor("排序：价格"), "touch");
+                Assert.That(TradeScrollRows().Last().name, Is.EqualTo(goods[0].Name));
+                AssertVisibleTradeSelection(goods[0].Name, controllerFocus: false);
+                yield return Activate(ButtonFor("排序：功能"), "mouse");
+                AssertVisibleTradeSelection(goods[0].Name, controllerFocus: false);
+
                 menu.CloseServiceMenu();
                 var equipShop = shops.Where(shop => shop.Script.AllowsBargaining && shop.Script.Stock.Any(shop.Script.SellsEquipment))
                     .OrderByDescending(shop => shop.Script.Stock.Count).First();

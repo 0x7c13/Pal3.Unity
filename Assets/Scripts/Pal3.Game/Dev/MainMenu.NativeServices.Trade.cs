@@ -9,6 +9,7 @@ namespace Pal3.Game.Dev
     using System.Collections.Generic;
     using System.Linq;
     using Core.Contract.Enums;
+    using GameSystems.Team;
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
@@ -40,6 +41,7 @@ namespace Pal3.Game.Dev
             internal string[] Categories;
             internal IReadOnlyList<NativeTradeOffer> Offers;
             internal int SelectedItemId;
+            internal bool RevealSelection;
             internal int Quantity;
             internal bool AllowsBargaining;
             internal int CartItemCount;
@@ -51,6 +53,14 @@ namespace Pal3.Game.Dev
             internal Action<int> QuantityStepped;
             internal Action<int, int> CommitSingle;
             internal Action ConfirmSale;
+#if PAL3
+            internal GameSystems.Trading.ShopEquipmentFitting Fitting;
+            internal Action<int, int> UpdateBasket;
+            internal Action ReviewBasket;
+            internal long BasketCount;
+            internal string SaleSortLabel;
+            internal Action CycleSaleSort;
+#endif
             internal Action<int, int> UpdateCart;
             internal Action<int> RemoveFromCart;
             internal Action OpenCheckout;
@@ -65,6 +75,7 @@ namespace Pal3.Game.Dev
             internal int UnitPrice;
             internal int Quantity;
             internal int Capacity;
+            internal int Fitted;
         }
 
         internal sealed class NativeTradeBargainModel
@@ -74,6 +85,8 @@ namespace Pal3.Game.Dev
             internal long Subtotal;
             internal int Money;
             internal bool CanSettle;
+            internal bool FixedPrice;
+            internal bool Sale;
             internal bool CanPayFullPrice;
             internal int FirstDiscount;
             internal int LastDiscount;
@@ -113,11 +126,11 @@ namespace Pal3.Game.Dev
             string talk = string.IsNullOrWhiteSpace(greeting) ? "客官请随便看看！" : CleanServiceText(greeting);
             const float talkH = 132f;
             float talkW = card.width - 84f;
-            float talkContentH = Mathf.Max(talkH, EstimateWrappedHeight(talk, talkW, 18) + 10f);
             ScrollRect talkScroll = _nativeView.Scroll("Shop greeting scroll",
-                new Rect(card.x + 28, card.y + 70, card.width - 56, talkH), talkContentH);
-            _nativeView.Text("Shop greeting", talk,
-                new Rect(2, 2, talkW, talkContentH), 18, NativeLight, talkScroll.content);
+                new Rect(card.x + 28, card.y + 70, card.width - 56, talkH), talkH, focusScrollbar: true);
+            var message = _nativeView.Text("Shop greeting", talk,
+                new Rect(2, 2, talkW, talkH), 18, NativeLight, talkScroll.content);
+            ResizeNativeDescription(message, talkScroll);
 
             if (refusedBuying)
             {
@@ -360,7 +373,8 @@ namespace Pal3.Game.Dev
             _nativeTradeScrollY = restoredY;
         }
 
-        internal void NativeRenderTradeBrowser(NativeTradeBrowseModel model)
+        internal void NativeRenderTradeBrowser(NativeTradeBrowseModel model,
+            (int Actor, EquipmentSlot Slot)? trialFocus = null)
         {
             NativeTradeScrollContext context = new(model);
             bool preserveScroll = _nativeView != null &&
@@ -385,7 +399,12 @@ namespace Pal3.Game.Dev
             int selectedId = selected?.ItemId ?? 0;
 
             // Left role portrait & equipment comparison frame (0, 0, 206, 600).
-            NativeRoleEquipStrip(selectedId, new Rect(0, 0, 206, 600));
+            Button preferred = NativeRoleEquipStrip(selectedId, new Rect(0, 0, 206, 600), model, trialFocus);
+#if PAL3
+            if (model.CycleSaleSort != null)
+                NativeArtLabelButton("排序：" + model.SaleSortLabel, new Rect(454, 8, 126, 28),
+                    NativeClick(model.CycleSaleSort), NativeRawBtnPrefix, NativeInk, 15);
+#endif
 
             // Center-top Buy / Sale flag + shop header.
             string flagPath = model.Purchase ? @"ui\assistant\Communal\BuyFlag.tga" : @"ui\assistant\Communal\SaleFlag.tga";
@@ -465,6 +484,10 @@ namespace Pal3.Game.Dev
             string ownedHeader = model.AllowsBargaining && model.Purchase
                 ? (tableLayout.UseCompactOwnedCartHeader ? "持/购" : "持有/待购")
                 : "持有";
+#if PAL3
+            if (model.BasketCount > 0)
+                ownedHeader = model.Purchase ? "持/购" : "持/售";
+#endif
             TextMeshProUGUI colOwned = _nativeView.Text("Col owned", ownedHeader,
                 tableLayout.HeaderCountRect, 15, NativeInk);
             ConfigureTradeCellLabel(colOwned, TextAlignmentOptions.MidlineRight, 15f, 9f, TextOverflowModes.Truncate);
@@ -472,7 +495,6 @@ namespace Pal3.Game.Dev
             float contentH = Mathf.Max(scrollBounds.height, model.Offers.Count * rowStep);
             ScrollRect scroll = _nativeView.Scroll(NativeTradeOffersScrollName, scrollBounds, contentH);
 
-            Button preferred = null;
             // Both purchase and sale render a 3-column table (Name / Price / Owned); Sale_Grid.tga is a 4-column
             // grid (3 vertical dividers), so reuse the original 3-column Buy_Grid.tga artwork for both modes.
             const string rowGrid = NativeBuyGridPath;
@@ -494,16 +516,16 @@ namespace Pal3.Game.Dev
                     tableLayout.RowPriceRect, 14, isSelected ? NativeLight : NativeInk, rowBtn.transform);
                 ConfigureTradeCellLabel(itemPrice, TextAlignmentOptions.MidlineRight, 14f, 6f, TextOverflowModes.Truncate);
 
-                string rightCol = offer.UsesCart && offer.CartQuantity > 0
+                string rightCol = offer.CartQuantity > 0
                     ? $"{offer.Owned}/{offer.CartQuantity}"
                     : offer.Owned.ToString();
                 TextMeshProUGUI itemCount = _nativeView.Text("Count", rightCol,
                     tableLayout.RowCountRect, 14,
-                    isSelected ? NativeLight : offer.UsesCart && offer.CartQuantity > 0 ? NativeInkGood : NativeInkMuted, rowBtn.transform);
+                    isSelected ? NativeLight : offer.CartQuantity > 0 ? NativeInkGood : NativeInkMuted, rowBtn.transform);
                 ConfigureTradeCellLabel(itemCount, TextAlignmentOptions.MidlineRight, 14f, 7f, TextOverflowModes.Truncate);
 
                 if (isSelected)
-                    preferred = rowBtn;
+                    preferred ??= rowBtn;
             }
 
             if (model.Offers.Count == 0)
@@ -524,13 +546,21 @@ namespace Pal3.Game.Dev
             Button actionFocus = RenderTradeActionPanel(model, selected, actionPanel);
 
             // Bottom bar with return button.
+#if PAL3
+            if (model.BasketCount > 0)
+            {
+                NativeArtLabelButton($"核对清单（{model.BasketCount}件）", new Rect(588, 560, 154, 30),
+                    NativeClick(model.ReviewBasket), NativeRawBtnPrefix, NativeInk, 14);
+            }
+            else
+#endif
             if (!model.Purchase && model.ConfirmSale != null)
                 NativeArtLabelButton("确定", new Rect(NativeExitBtnRect.xMin - 124, 560, 108, 30), NativeClick(model.ConfirmSale), NativeRawBtnPrefix, NativeInk, 16);
             Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);
             NativeServiceExitButton(model.Back);
-            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll);
+            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll || model.RevealSelection);
         }
 
         private void ShowNativeQuantityPicker(string itemName, int quantity, int maximum, int unitPrice,
@@ -713,10 +743,29 @@ namespace Pal3.Game.Dev
                 }
                 else
                 {
-                    string confirmLabel = model.Purchase ? "确认购买" : "确认出售";
-                    fallbackFocus = NativeArtLabelButton(confirmLabel,
-                        new Rect(panel.x + 12, panel.y + 84, 146, 32),
-                        () => model.CommitSingle(selected.ItemId, qty), NativeRawBtnPrefix, NativeInk, 16);
+#if PAL3
+                    if (model.UpdateBasket != null)
+                    {
+                        fallbackFocus = NativeArtLabelButton(selected.CartQuantity > 0 ? "更新清单" : "加入清单",
+                            new Rect(panel.x + 122, panel.y + 84, 100, 32),
+                            NativeClick(() => model.UpdateBasket(selected.ItemId, qty)), NativeRawBtnPrefix, NativeInk, 15);
+                        if (selected.CartQuantity > 0)
+                            NativeArtLabelButton("移出清单", new Rect(panel.x + 12, panel.y + 84, 104, 32),
+                                NativeClick(() => model.UpdateBasket(selected.ItemId, 0)), NativeRawBtnPrefix, NativeInk, 15);
+                    }
+                    if (model.BasketCount == 0)
+#endif
+                    {
+                        string confirmLabel = model.Purchase ? "确认购买" : "确认出售";
+                        float width = 146;
+#if PAL3
+                        if (model.UpdateBasket != null)
+                            width = 104;
+#endif
+                        fallbackFocus = NativeArtLabelButton(confirmLabel,
+                            new Rect(panel.x + 12, panel.y + 84, width, 32),
+                            () => model.CommitSingle(selected.ItemId, qty), NativeRawBtnPrefix, NativeInk, 16);
+                    }
 
 #if PAL3
                     if (model.Purchase && model.CartItemCount > 0 && model.OpenCheckout != null)
@@ -744,6 +793,9 @@ namespace Pal3.Game.Dev
                 }
 
 #if PAL3
+                if (!selected.UsesCart && selected.CartQuantity > 0 && model.UpdateBasket != null)
+                    fallbackFocus = NativeArtLabelButton("移出清单", new Rect(panel.x + 12, panel.y + 84, 104, 32),
+                        NativeClick(() => model.UpdateBasket(selected.ItemId, 0)), NativeRawBtnPrefix, NativeInk, 15);
                 if (model.Purchase && model.CartItemCount > 0 && model.OpenCheckout != null)
                 {
                     NativeButton($"结算待购（{model.CartItemCount}件）",
@@ -761,20 +813,21 @@ namespace Pal3.Game.Dev
         {
             CaptureCurrentTradeScrollOffset();
             _nativeServicePage = NativeMenuPage.Trade;
-            NativeBegin(NativeMenuPage.Trade, $"{model.ShopName} · 装备结算与议价", model.Back, navigation: false, preserveTradeScroll: true);
+            string title = model.Sale ? "出售清单" : model.FixedPrice ? "购买清单" : "装备结算与议价";
+            NativeBegin(NativeMenuPage.Trade, $"{model.ShopName} · {title}", model.Back, navigation: false, preserveTradeScroll: true);
 
             // Left: Cart lines & totals.
             Rect cartFrame = new(34, 48, 356, 366);
             if (_nativeView.Picture(NativeListFramePath, cartFrame) == null)
                 NativePanel(cartFrame);
 
-            _nativeView.Text("Cart heading", $"待购清单（共 {model.Lines.Sum(line => line.Quantity)} 件）",
+            _nativeView.Text("Cart heading", $"{(model.Sale ? "待售" : "待购")}清单（共 {model.Lines.Sum(line => (long)line.Quantity)} 件）",
                 new Rect(cartFrame.x + 22, cartFrame.y + 14, cartFrame.width - 44, 26), 17, NativeInk);
 
             Rect scrollRect = new(cartFrame.x + 18, cartFrame.y + 46, cartFrame.width - 36, 240);
             const float rowStep = 30f;
             float contentH = Mathf.Max(scrollRect.height, model.Lines.Count * rowStep);
-            ScrollRect scroll = _nativeView.Scroll("Cart lines", scrollRect, contentH);
+            ScrollRect scroll = _nativeView.Scroll("Cart lines", scrollRect, contentH, focusScrollbar: true);
 
             // Retain just one rule from Buy_Grid so no divider crosses the amount.
             const float cropLeft = 84f;
@@ -787,7 +840,8 @@ namespace Pal3.Game.Dev
                 Rect row = new(0, 2 + i * rowStep, rowWidth, 26);
                 _nativeView.Picture(NativeBuyGridPath, row, scroll.content, crop: gridCrop);
                 NativeItemIcon(line.ItemId, new Rect(row.x + 4, row.y + 2, 22, 22), scroll.content);
-                var lineName = _nativeView.Text("Line name " + i, $"{line.Name} × {line.Quantity}",
+                string quantityLabel = line.Fitted > 0 ? $" × {line.Quantity}（试穿{line.Fitted}）" : $" × {line.Quantity}";
+                var lineName = _nativeView.Text("Line name " + i, line.Name + quantityLabel,
                     new Rect(row.x + 30, row.y + 2, divider - 34, 22), 15, NativeInk, scroll.content);
                 ConfigureTradeCellLabel(lineName, TextAlignmentOptions.MidlineLeft, 15f, 11f, TextOverflowModes.Ellipsis);
                 TextMeshProUGUI lineTotal = _nativeView.Text("Line total " + i, $"{(long)line.UnitPrice * line.Quantity:N0} 文",
@@ -795,10 +849,33 @@ namespace Pal3.Game.Dev
                 ConfigureTradeCellLabel(lineTotal, TextAlignmentOptions.MidlineRight, 14f, 10f, TextOverflowModes.Truncate);
             }
 
-            _nativeView.Text("Cart subtotal", $"原价合计：{model.Subtotal:N0} 文",
+            _nativeView.Text("Cart subtotal", $"{(model.Sale ? "卖价" : "原价")}合计：{model.Subtotal:N0} 文",
                 new Rect(cartFrame.x + 22, cartFrame.yMax - 76, cartFrame.width - 44, 22), 16, NativeInk);
             _nativeView.Text("Cart cash", $"当前持有：{model.Money:N0} 文",
                 new Rect(cartFrame.x + 22, cartFrame.yMax - 52, cartFrame.width - 44, 22), 15, NativeInkMuted);
+
+            if (model.FixedPrice)
+            {
+                NativePanel(new Rect(408, 48, 358, 366));
+                _nativeView.Text("Basket amount", $"{(model.Sale ? "可得" : "应付")} {model.Subtotal:N0} 文",
+                    new Rect(432, 82, 310, 38), 21, NativeAccentGold);
+                ScrollRect noticeScroll = _nativeView.Scroll("Basket notice scroll",
+                    new Rect(432, 144, 310, 112), 112, focusScrollbar: true);
+                var notice = _nativeView.Text("Basket notice", CleanServiceText(model.Feedback ?? "确认后将一次结算清单中的所有物品。"),
+                    new Rect(2, 2, noticeScroll.content.sizeDelta.x - 4, 112), 17, NativeLight, noticeScroll.content);
+                ResizeNativeDescription(notice, noticeScroll);
+                Button confirm = NativeArtLabelButton("确认整单", new Rect(432, 280, 310, 42),
+                    model.BuyFullPrice, NativeRawBtnPrefix, model.CanSettle ? NativeInk : NativeInkMuted, 17, enabled: model.CanSettle);
+                if (!model.CanSettle)
+                    BindNativeDisabledSound(confirm);
+                NativeArtLabelButton("清空清单", new Rect(432, 356, 148, 32),
+                    NativeClick(model.ClearCart), NativeRawBtnPrefix, NativeInk, 15);
+                Button back = NativeArtLabelButton("返回修改", new Rect(594, 356, 148, 32),
+                    NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 15);
+                NativeServiceExitButton(model.Back);
+                NativeComplete(model.CanSettle ? confirm : back);
+                return;
+            }
 
             // Right: Original PAL3 Bargain discount badges (bDK5..bDK9) & checkout actions.
             Rect bargainPanel = new(408, 48, 358, 366);
@@ -850,12 +927,12 @@ namespace Pal3.Game.Dev
                 BindNativeDisabledSound(fullPriceBtn);
             }
 
-            preferred ??= fullPriceBtn;
-
             NativeArtLabelButton("清空待购", new Rect(bargainPanel.x + 24, bargainPanel.y + 316, 148, 32),
                 NativeClick(model.ClearCart), NativeRawBtnPrefix, NativeInk, 15);
-            NativeArtLabelButton("返回选购", new Rect(bargainPanel.x + 186, bargainPanel.y + 316, 148, 32),
+            Button returnToShop = NativeArtLabelButton("返回选购", new Rect(bargainPanel.x + 186, bargainPanel.y + 316, 148, 32),
                 NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 15);
+
+            preferred ??= model.CanPayFullPrice ? fullPriceBtn : returnToShop;
 
             // Bottom dialogue / feedback box.
             Rect talkPanel = new(34, 428, 706, 114);
@@ -867,17 +944,17 @@ namespace Pal3.Game.Dev
                     : CleanServiceText(model.Feedback);
             float fbH = talkPanel.height - 28f;
             float fbW = talkPanel.width - 74f;
-            float fbContentH = Mathf.Max(fbH, EstimateWrappedHeight(feedback, fbW, 17) + 10f);
             ScrollRect fbScroll = _nativeView.Scroll("Bargain feedback scroll",
-                new Rect(talkPanel.x + 22, talkPanel.y + 14, talkPanel.width - 44, fbH), fbContentH);
-            _nativeView.Text("Bargain feedback", feedback,
-                new Rect(2, 2, fbW, fbContentH), 17, NativeLight, fbScroll.content);
+                new Rect(talkPanel.x + 22, talkPanel.y + 14, talkPanel.width - 44, fbH), fbH, focusScrollbar: true);
+            var message = _nativeView.Text("Bargain feedback", feedback,
+                new Rect(2, 2, fbW, fbH), 17, NativeLight, fbScroll.content);
+            ResizeNativeDescription(message, fbScroll);
 
             NativeServiceExitButton(model.Back);
             NativeComplete(preferred);
         }
 
-        internal void NativeRenderTradeResult(string shopName, string heading, string response, Action leave)
+        internal void NativeRenderTradeResult(string shopName, string heading, string response, Action leave, Action reviewRemaining = null)
         {
             _nativeServicePage = NativeMenuPage.Trade;
             NativeBegin(NativeMenuPage.Trade, heading, leave, navigation: false);
@@ -892,18 +969,22 @@ namespace Pal3.Game.Dev
 
             string body = string.IsNullOrWhiteSpace(response) ? heading : CleanServiceText(response);
             float bodyH = 160f;
-            float contentH = Mathf.Max(bodyH, EstimateWrappedHeight(body, panel.width - 84f, 18) + 12f);
             ScrollRect scroll = _nativeView.Scroll("Trade result scroll",
-                new Rect(panel.x + 28, panel.y + 68, panel.width - 56, bodyH), contentH);
-            _nativeView.Text("Trade result body", body,
-                new Rect(4, 4, panel.width - 86f, contentH), 18, NativeLight, scroll.content);
+                new Rect(panel.x + 28, panel.y + 68, panel.width - 56, bodyH), bodyH, focusScrollbar: true);
+            var message = _nativeView.Text("Trade result body", body,
+                new Rect(4, 4, panel.width - 86f, bodyH), 18, NativeLight, scroll.content);
+            ResizeNativeDescription(message, scroll);
 
+            float center = panel.center.x;
+            Button review = reviewRemaining == null ? null : NativeArtLabelButton("核对剩余清单",
+                new Rect(center - 148, panel.yMax - 52, 136, 34),
+                NativeClick(reviewRemaining), NativeRawBtnPrefix, NativeInk, 17);
             Button ok = NativeArtLabelButton("离开",
-                new Rect(panel.x + (panel.width - 136) * 0.5f, panel.yMax - 52, 136, 34),
+                new Rect(center + (reviewRemaining == null ? -68 : 12), panel.yMax - 52, 136, 34),
                 NativeClick(leave), NativeRawBtnPrefix, NativeInk, 17);
 
             NativeServiceExitButton(leave);
-            NativeComplete(ok);
+            NativeComplete(review ?? ok);
         }
 #endif
     }
