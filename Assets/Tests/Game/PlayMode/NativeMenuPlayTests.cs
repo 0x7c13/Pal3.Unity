@@ -48,6 +48,31 @@ namespace Pal3.Game.Tests
         private uint _battleRandomBeforeTest;
         private uint _battleRandomCallsBeforeTest;
 
+        private bool _startedWithoutHost;
+
+        [OneTimeSetUp]
+        public void RecordGameHostOwnership()
+        {
+            _startedWithoutHost = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include) == null &&
+                UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include) == null;
+        }
+
+        [OneTimeTearDown]
+        public void ReleaseGameHost()
+        {
+            // The menu cases share a persistent game. Its animated room must not
+            // keep rendering into subsequent preview or local clock tests.
+            if (!_startedWithoutHost || !Application.companyName.StartsWith("Pal3 Native Menus QA", StringComparison.Ordinal))
+                return;
+
+            var host = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include);
+            var locator = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include);
+            if (host != null)
+                UnityEngine.Object.Destroy(host.gameObject);
+            if (locator != null && (host == null || locator.gameObject != host.gameObject))
+                UnityEngine.Object.Destroy(locator.gameObject);
+        }
+
         [SetUp]
         public void CollectMenuExceptions()
         {

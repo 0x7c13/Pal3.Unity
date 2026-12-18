@@ -254,7 +254,7 @@ namespace Pal3.Game.Tests
             yield return new WaitForSecondsRealtime(.08f);
         }
 
-        private static IEnumerator NaturalOpeningMoveWithKeyboard()
+        private static IEnumerator NaturalOpeningMoveWithKeyboard(bool retrace = false)
         {
             var actor = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId());
             yield return Wait(() => !actor.GetComponent<ActorMovementController>().IsMovementInProgress(), "scripted movement settles before keyboard input");
@@ -262,7 +262,10 @@ namespace Pal3.Game.Tests
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return NaturalOpeningInputUpdate();
             Vector3 start = actor.Transform.Position;
-            foreach (Key key in new[] { Key.UpArrow, Key.RightArrow, Key.DownArrow, Key.LeftArrow })
+            Key[] directions = retrace
+                ? new[] { Key.DownArrow, Key.LeftArrow, Key.UpArrow, Key.RightArrow }
+                : new[] { Key.UpArrow, Key.RightArrow, Key.DownArrow, Key.LeftArrow };
+            foreach (Key key in directions)
             {
                 try
                 {

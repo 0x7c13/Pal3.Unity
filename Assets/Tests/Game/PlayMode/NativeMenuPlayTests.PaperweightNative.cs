@@ -66,6 +66,7 @@ namespace Pal3.Game.Tests
             using var compatibility = new LegacyCompatibilityScope();
             using var progress = new NativeWaterProcessProgressScope();
             using var world = new LegacyCheckpointWorldScope();
+            using var permission = new MazeSavingScope(true);
             using var files = new SceneStorageSlotScope();
             using var source = new PaperweightSource();
             using var probe = new PaperweightProbe();
@@ -149,6 +150,7 @@ namespace Pal3.Game.Tests
             using var compatibility = new LegacyCompatibilityScope();
             using var progress = new NativeWaterProcessProgressScope();
             using var world = new LegacyCheckpointWorldScope();
+            using var permission = new MazeSavingScope(true);
             using var files = new SceneStorageSlotScope();
             using var source = new PaperweightSource();
             using var probe = new PaperweightProbe();
@@ -217,6 +219,7 @@ namespace Pal3.Game.Tests
             using var compatibility = new LegacyCompatibilityScope();
             using var progress = new NativeWaterProcessProgressScope();
             using var world = new LegacyCheckpointWorldScope();
+            using var permission = new MazeSavingScope(true);
             using var source = new PaperweightSource();
             using var probe = new PaperweightProbe();
             using var events = new NaturalOpeningEvents();
@@ -309,6 +312,7 @@ namespace Pal3.Game.Tests
             using var compatibility = new LegacyCompatibilityScope();
             using var progress = new NativeWaterProcessProgressScope();
             using var world = new LegacyCheckpointWorldScope();
+            using var permission = new MazeSavingScope(true);
             using var source = new PaperweightSource();
             using var probe = new PaperweightProbe();
             using var events = new NaturalOpeningEvents();

@@ -68,6 +68,21 @@ namespace Pal3.Game.Tests
         public IEnumerator LeizhouTrainingHallQuiverAllowsRetreatAlongRackAfterFallingAndReload()
         {
             yield return BootAndEnter();
+            // Keep each collision step paired with a rendered animation update.
+            float previousDelta = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = Time.fixedDeltaTime;
+                yield return RunLeizhouQuiverRetreat();
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousDelta;
+            }
+        }
+
+        private IEnumerator RunLeizhouQuiverRetreat()
+        {
             using var files = new SceneStorageSlotScope();
             var saves = Get<State.SaveManager>();
             GameScene scene = SceneStorageLoad("q09", "cn12");

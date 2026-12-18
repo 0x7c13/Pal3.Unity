@@ -189,8 +189,15 @@ namespace Pal3.Game.Tests
             int addedHigh = Math.Max(0, 99 - beforeHigh);
             int addedSecond = beforeSecond > 0 ? 0 : 1;
 
+#if PAL3
+            // The selected medicine must be usable for the normal ink check.
+            int hp = progress.GetCurrentAttributes((int)actor)[(int)ActorAttributeType.Hp];
+#endif
             try
             {
+#if PAL3
+                progress.Execute(new ActorSetAttributeValueCommand((int)actor, (int)ActorAttributeType.Hp, 1));
+#endif
                 if (addedHigh > 0)
                 {
                     inventory.TryAdd(highCountItem, addedHigh);
@@ -238,6 +245,9 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+#if PAL3
+                progress.Execute(new ActorSetAttributeValueCommand((int)actor, (int)ActorAttributeType.Hp, hp));
+#endif
                 if (addedHigh > 0)
                 {
                     inventory.TryTake(highCountItem, addedHigh);

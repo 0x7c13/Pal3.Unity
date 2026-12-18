@@ -119,7 +119,13 @@ namespace Pal3.Game.Tests
             Assert.That(Get<TaskManager>().GetOpenedTaskIds(), Does.Contain("072"));
 #endif
             NaturalOpeningAssertVideoClosed();
+#if PAL3
             yield return NaturalOpeningMoveWithKeyboard();
+#elif PAL3A
+            // Another forward run from this Q01 save hits a collider at (135, 117).
+            // Retrace the approach so collision recovery cannot move the idle player.
+            yield return NaturalOpeningMoveWithKeyboard(retrace: true);
+#endif
             Assert.That(events.Dialogues, Is.EqualTo(dialogueCount), "Reloading the completed story must not play the interaction again.");
             Assert.That(events.Movies.Count, Is.EqualTo(movieCount));
             NaturalOpeningTrace("first-chapter-checkpoint-restored", events);

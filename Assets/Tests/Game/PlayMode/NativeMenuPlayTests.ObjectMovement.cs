@@ -529,6 +529,13 @@ namespace Pal3.Game.Tests
 #endif
             var scene = ObjectMovementLoad(city, room);
             var trigger = scene.GetSceneObject(id);
+#if PAL3A
+            // Ordinary arrival discards the legacy transient activation. Reopen
+            // the trigger with command 85 before spending its live use.
+            Assert.That(trigger.IsActivated, Is.False);
+            Assert.That(state.TryGetSceneObjectStateOverride(city, room, id, out _), Is.False);
+            scene.Execute(new SceneActivateObjectCommand(id, 1));
+#endif
             Assert.That(trigger.IsActivated, Is.True);
             Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.True);
             Assert.That(trigger.IsInteractableBasedOnTimesCount(), Is.False);
