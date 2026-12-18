@@ -924,7 +924,8 @@ namespace Pal3.Game.Actor.Controllers
                 PerformMovementAction(MovementMode.Run);
         }
 
-        public bool MoveToTapPoint(Dictionary<int, (Vector3 point, bool isPlatform)> tapPoints, bool isDoubleTap)
+        public bool MoveToTapPoint(Dictionary<int, (Vector3 point, bool isPlatform)> tapPoints, bool isDoubleTap,
+            StandingPlatformController tappedPlatform = null)
         {
             MovementMode mode = isDoubleTap || _currentPath?.MovementMode == MovementMode.Run
                 ? MovementMode.Run : MovementMode.Walk;
@@ -953,11 +954,21 @@ namespace Pal3.Game.Actor.Controllers
             _tapWayPoints.Clear();
             // Ordinary carriers need contact movement. A native bridge
             // is part of the navigation surface, even for a platform hit.
+#if PAL3
             bool contact = current.isPlatform || IsNearOrOnTopOfPlatform();
-#if PAL3A
+#elif PAL3A
+            bool riding = TryGetLastEnteredStandingPlatform(out var rider) && !rider.Platform.HasGroundHeightOverride;
+            bool contact = riding || current.isPlatform && !TryGetNativeRoadDestination(current.point, layer, out _, out _);
+            // A bank-to-deck tap has no rider yet. On the way back the hit is ordinary ground.
             if (contact)
-                contact = current.isPlatform && !TryGetNativeRoadDestination(current.point, layer, out _, out _) ||
-                    TryGetLastEnteredStandingPlatform(out var rider) && !rider.Platform.HasGroundHeightOverride;
+            {
+                var deck = riding ? rider.Platform : tappedPlatform;
+                // At the end stones the deck overlaps walkable ground. Stay on
+                // the direct bank route unless the tap actually crosses a gap.
+                if (deck?.AppendTapWayPoints is { } append &&
+                    !_tilemap.HasDirectWalkingRoute(layer, Transform.Position, current.point))
+                    append(Transform.Position, current.point, _tapWayPoints);
+            }
 #endif
             if (contact ||
                 !_tilemap.AppendStairRoute(layer, Transform.Position, current.point, _movementMaxYDifferential, _tapWayPoints))

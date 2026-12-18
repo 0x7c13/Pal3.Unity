@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.SceneObjects.Common
 {
     using System;
+    using System.Collections.Generic;
     using Actor.Controllers;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -53,6 +54,11 @@ namespace Pal3.Game.Scene.SceneObjects.Common
         }
 
 #if PAL3A
+        internal Action<Vector3, Vector3, List<Vector3>> AppendTapWayPoints
+        {
+            get; set;
+        }
+
         internal Func<Vector3, float> DeckOverhang
         {
             get; set;

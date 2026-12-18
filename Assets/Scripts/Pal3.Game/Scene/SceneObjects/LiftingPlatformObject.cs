@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
+    using System.Collections.Generic;
     using System.Threading;
     using Actor.Controllers;
     using Camera;
@@ -122,6 +123,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 bool steppingStones = SceneInfo.Is("m11", "8");
                 var deck = _platformController;
                 var pose = deck.GetCollider().transform;
+                if (steppingStones)
+                    deck.AppendTapWayPoints = (from, to, path) => AppendStoneCrossing(pose, from, to, path);
                 deck.DeckOverhang = point =>
                 {
                     // The actor can still hold a trigger contact until Unity's deferred Destroy.
@@ -169,18 +172,97 @@ namespace Pal3.Game.Scene.SceneObjects
             return distance;
         }
 
+        private const float StonePitch = 3.603f;
+        private const float StoneApothem = 1.51f;
+        private const float CrossingHalfWidth = .49f;
+
+        private void AppendStoneCrossing(UnityEngine.Transform pose, Vector3 from, Vector3 to, List<Vector3> path)
+        {
+            Vector3 start = pose.InverseTransformPoint(from);
+            Vector3 end = pose.InverseTransformPoint(to);
+            float dz = end.z - start.z;
+            if (dz == 0f)
+                return;
+
+            // All gaps share the same width. Check the first exit and last
+            // entry, even when the player retargets from inside a gap.
+            float edge = System.MathF.Sign(dz) * StoneApothem;
+            float exit = (CrossingEdge(start, edge) - start.z) / dz;
+            float entry = (CrossingEdge(end, -edge) - start.z) / dz;
+            if (!MissesLink(exit) && !MissesLink(entry))
+                return;
+
+            AddTurn(exit);
+            if (entry != exit)
+                AddTurn(entry);
+
+            float CrossingEdge(Vector3 point, float offset)
+            {
+                // The first walkable bank tile overlaps the corners of the end stone.
+                // A click there needs a turn at the bank's own depth before moving sideways.
+                const float endOfDeck = 2 * StonePitch + StoneApothem;
+                if (System.MathF.Abs(point.z) > endOfDeck)
+                {
+                    // Turn as soon as we enter the last stone. Staying on the
+                    // centre line until its far rim can lead into the stairs.
+                    var map = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene().GetTilemap();
+                    int layer = _platformController.LayerIndex;
+                    float side = System.MathF.Sign(point.z);
+                    float near = side * (2 * StonePitch - StoneApothem);
+                    float rim = side * endOfDeck;
+                    Vector3 bank = pose.TransformPoint(point);
+
+                    // Both banks overlap the outer half of the last stone.
+                    // The stone supports the diagonal up to that overlap.
+                    float overlap = side * (2 * StonePitch + .5f * StoneApothem);
+                    // A straight crossing has no waypoint inset. Check its actual line.
+                    float t = (near - start.z) / dz;
+                    var turn = MissesLink(t) ? LocalTurn(t) : Vector3.Lerp(start, end, t);
+                    var join = Vector3.Lerp(turn, point, (overlap - near) / (point.z - near));
+                    if (SteppingStoneOverhang(join) <= 0f && map.HasDirectWalkingRoute(layer, pose.TransformPoint(join), bank))
+                        return near;
+
+                    var farTurn = LocalTurn((rim - start.z) / dz);
+                    return map.HasDirectWalkingRoute(layer, pose.TransformPoint(farTurn), bank) ? rim : point.z;
+                }
+                if (System.MathF.Abs(point.z) > 2 * StonePitch && SteppingStoneOverhang(point) > 0f)
+                    return point.z;
+                // Inside a gap the exit is already behind us. Rounding to the
+                // nearer stone can send the player across it and back again.
+                float index = (point.z + offset) / StonePitch;
+                float stone = offset > 0f ? System.MathF.Floor(index) : System.MathF.Ceiling(index);
+                return stone * StonePitch + offset;
+            }
+
+            bool MissesLink(float t) => t >= 0f && t <= 1f && System.MathF.Abs(Vector3.Lerp(start, end, t).x) > CrossingHalfWidth;
+
+            void AddTurn(float t)
+            {
+                if (t >= 0f && t <= 1f)
+                    path.Add(pose.TransformPoint(LocalTurn(t)));
+            }
+
+            Vector3 LocalTurn(float t)
+            {
+                // Leave room for the movement controller's waypoint tolerance.
+                const float width = CrossingHalfWidth - ActorMovementController.WaypointArrivalTolerance;
+                Vector3 point = Vector3.Lerp(start, end, t);
+                point.x = System.Math.Clamp(point.x, -width, width);
+                return point;
+            }
+        }
+
         private static float SteppingStoneOverhang(Vector3 local)
         {
             // _k.pol has five regular decagonal tops. Connect the short gaps
             // along the centre line without extending the outer corners.
-            const float pitch = 3.603f;
             float x = System.MathF.Abs(local.x);
             float z = System.MathF.Abs(local.z);
-            float gap = System.MathF.Max(x - .49f, z - 2 * pitch);
-            z = System.MathF.Abs(z - System.MathF.Min(2f, System.MathF.Round(z / pitch)) * pitch);
+            float gap = System.MathF.Max(x - CrossingHalfWidth, z - 2 * StonePitch);
+            z = System.MathF.Abs(z - System.MathF.Min(2f, System.MathF.Round(z / StonePitch)) * StonePitch);
             // Signed distances to the three distinct edge normals in one quadrant.
-            float rim = System.MathF.Max(z - 1.51f, System.MathF.Max(
-                .95106f * x + .30902f * z - 1.51f, .58779f * x + .80902f * z - 1.51f));
+            float rim = System.MathF.Max(z - StoneApothem, System.MathF.Max(
+                .95106f * x + .30902f * z - StoneApothem, .58779f * x + .80902f * z - StoneApothem));
             return System.MathF.Min(gap, rim);
         }
 #endif

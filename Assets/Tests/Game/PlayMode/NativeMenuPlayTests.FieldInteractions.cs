@@ -230,10 +230,10 @@ namespace Pal3.Game.Tests
             var path = (Engine.Navigation.Path)Field(moves, "_currentPath");
             taps.Clear();
             taps[0] = (first, false);
-            Call(gameplay, "StartTapMovement", false);
+            Call(gameplay, "StartTapMovement", false, null);
             taps.Clear();
             taps[1] = (landing, false);
-            Call(gameplay, "StartTapMovement", false);
+            Call(gameplay, "StartTapMovement", false, null);
             Call(gameplay, "OnDoubleTapPerformed", default(InputAction.CallbackContext));
             Assert.That(taps, Is.Empty);
             Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Walk));
@@ -241,7 +241,7 @@ namespace Pal3.Game.Tests
 
             entity.Transform.Position = first;
             taps[1] = (landing, false);
-            Call(gameplay, "StartTapMovement", false);
+            Call(gameplay, "StartTapMovement", false, null);
             var route = path.GetAllWayPoints();
             taps[0] = (first, true);
             Call(gameplay, "OnDoubleTapPerformed", default(InputAction.CallbackContext));

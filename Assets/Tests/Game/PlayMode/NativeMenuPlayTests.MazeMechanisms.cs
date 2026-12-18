@@ -108,6 +108,165 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionTowerTapAroundTheBankCorner()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m11", "8");
+            var lift = scene.GetSceneObject(5);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(5));
+            yield return Wait(() => lift.ScriptMovementSpecialState == 2 && !lift.HasPendingScriptMovement &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "stones raised");
+
+            var deck = lift.GetGameEntity().GetComponent<StandingPlatformController>();
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            var pose = deck.GetCollider().transform;
+            var stone = pose.TransformPoint(.5f, 0f, 3.603f);
+            var lastStone = pose.TransformPoint(.5f, 0f, 7.206f);
+            var corner = pose.TransformPoint(.9f, 0f, 8.1f);
+            stone.y = deck.GetPlatformHeight();
+            lastStone.y = stone.y;
+            corner.y = stone.y;
+            var bank = scene.GetTilemap().GetWorldPosition(new Vector2Int(90, 81), 1);
+            var besideExit = scene.GetTilemap().GetWorldPosition(new Vector2Int(84, 86), 1);
+            var otherSide = scene.GetTilemap().GetWorldPosition(new Vector2Int(89, 88), 1);
+            var oppositeEdge = pose.TransformPoint(-.5f, 0f, 3.603f);
+            oppositeEdge.y = stone.y;
+            var link = pose.TransformPoint(-.44f, 0f, 5.5f);
+            link.y = stone.y;
+            movement.SetNavLayer(1);
+            actor.Transform.Position = stone;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.True);
+            var camera = UnityEngine.Camera.main;
+            var restore = Get<CameraManager>().BeginManualView(55f);
+            try
+            {
+                foreach (var target in new[] { bank, lastStone, bank, corner, bank, stone, besideExit, oppositeEdge, otherSide, link, otherSide })
+                {
+                    camera.transform.position = target + new Vector3(0, 10, -5);
+                    camera.transform.LookAt(target);
+                    Physics.SyncTransforms();
+                    float previous = pose.InverseTransformPoint(actor.Transform.Position).z;
+                    yield return NpcPointerMouseClick(camera.WorldToScreenPoint(target));
+                    yield return Wait(() =>
+                    {
+                        if (target == link || target == otherSide)
+                        {
+                            float z = pose.InverseTransformPoint(actor.Transform.Position).z;
+                            Assert.That(target == link ? previous - z : z - previous, Is.GreaterThanOrEqualTo(-.01f),
+                                $"reversed from {previous} to {z} on the last stone");
+                            previous = z;
+                        }
+                        return !movement.IsMovementInProgress();
+                    }, "crossing the bank corner");
+                    Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene), "stay on floor eight");
+                    Assert.That(Vector3.Distance(actor.Transform.Position, target), Is.LessThan(.2f),
+                        $"stopped at {actor.Transform.Position}, target {target}");
+                }
+            }
+            finally
+            {
+                restore();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeRegressionTowerTapCrossesTheNarrowGapsBetweenStones()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m11", "8");
+            var lift = scene.GetSceneObject(6);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(6));
+            yield return Wait(() => lift.ScriptMovementSpecialState == 2 && !lift.HasPendingScriptMovement &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "stones raised");
+
+            var deck = lift.GetGameEntity().GetComponent<StandingPlatformController>();
+            var pose = deck.GetCollider().transform;
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            Vector3 Top(float x, float z)
+            {
+                var point = pose.TransformPoint(x, 0f, z);
+                point.y = deck.GetPlatformHeight();
+                return point;
+            }
+
+            movement.SetNavLayer(1);
+            actor.Transform.Position = Top(.95f, -7.206f);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.True);
+            foreach (var goal in new[]
+            {
+                Top(.95f, -3.603f), Top(-.95f, 7.206f), Top(.95f, -7.206f),
+                // Turn back from the narrow link to the side of the same stone.
+                Top(.44f, -5.46f), Top(.95f, -6.40f),
+            })
+            {
+                Assert.That(deck.AllowsStandingAt(goal, 1), Is.True);
+                Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                {
+                    [1] = (goal, true)
+                }, true), Is.True);
+                yield return Wait(() => !movement.IsMovementInProgress(), "crossing stones");
+                Assert.That(Vector3.Distance(actor.Transform.Position, goal), Is.LessThan(.2f),
+                    $"stopped at {pose.InverseTransformPoint(actor.Transform.Position)}");
+            }
+
+            var bank = scene.GetTilemap().GetWorldPosition(new Vector2Int(86, 91), 1);
+            actor.Transform.Position = bank;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(movement.IsRidingPlatform(deck), Is.False);
+
+            var camera = UnityEngine.Camera.main;
+            var restore = Get<CameraManager>().BeginManualView(55f);
+            try
+            {
+                // The far bank overlaps the end of the last stone, including ground outside its corners.
+                var farBank = scene.GetTilemap().GetWorldPosition(new Vector2Int(89, 122), 1);
+                farBank.z -= .2f;
+                Assert.That(deck.AllowsStandingAt(farBank, 1), Is.False);
+                var nearEdge = scene.GetTilemap().GetWorldPosition(new Vector2Int(89, 94), 1);
+                var nearBank = scene.GetTilemap().GetWorldPosition(new Vector2Int(89, 93), 1);
+                var besideStairs = scene.GetTilemap().GetWorldPosition(new Vector2Int(89, 84), 1);
+                var lowerBank = Top(1.864f, -11.531f);
+                lowerBank.y = scene.GetTilemap().GetWorldPosition(new Vector2Int(84, 88), 1).y;
+                foreach (Vector3 target in new[]
+                {
+                    Top(.95f, -3.603f), bank, Top(-.95f, 3.603f), farBank, Top(-.95f, 3.603f), nearEdge, nearBank,
+                    // A straight crossing just inside the gap still has to clear the low bank corner.
+                    Top(.205f, -4.518f), lowerBank, Top(-.5f, -3.603f), besideStairs
+                })
+                {
+                    camera.transform.position = target + new Vector3(0, 10, -5);
+                    camera.transform.LookAt(target);
+                    Physics.SyncTransforms();
+                    yield return NpcPointerMouseClick(camera.WorldToScreenPoint(target));
+                    yield return Wait(() =>
+                    {
+                        // A short step along the bank needs no detour towards the centre of the stone.
+                        if (target == nearBank)
+                            Assert.That(actor.Transform.Position.x, Is.EqualTo(nearBank.x).Within(.2f));
+                        return !movement.IsMovementInProgress();
+                    }, "crossing between bank and stones");
+                    Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene), "stay on floor eight");
+                    Assert.That(Vector3.Distance(actor.Transform.Position, target), Is.LessThan(.2f),
+                        $"stopped at {pose.InverseTransformPoint(actor.Transform.Position)}, target {pose.InverseTransformPoint(target)}");
+                }
+            }
+            finally
+            {
+                restore();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerLiftEdgesFollowTheDeck()
         {
             yield return BootAndEnter();
