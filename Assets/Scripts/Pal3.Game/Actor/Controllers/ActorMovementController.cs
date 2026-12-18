@@ -970,6 +970,8 @@ namespace Pal3.Game.Actor.Controllers
                     append(Transform.Position, current.point, _tapWayPoints);
             }
 #endif
+            if (current.isPlatform)
+                tappedPlatform?.Carrier?.AppendBoardingApproach(_tilemap, Transform.Position, _tapWayPoints);
             if (contact ||
                 !_tilemap.AppendStairRoute(layer, Transform.Position, current.point, _movementMaxYDifferential, _tapWayPoints))
                 _tapWayPoints.Add(current.point);

@@ -28,6 +28,224 @@ namespace Pal3.Game.Tests
     {
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapRoundsTheBankCornerAndReturns() =>
+            TapCarrierBothWays("m17", "7", 19, new Vector2Int(108, 138));
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapPassesTheNearRaftAndBoardsTheSelectedOne() =>
+            TapCarrierBothWays("m17", "7", 18, new Vector2Int(123, 138));
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapFromWaterSideWalksPastRaft19() =>
+            TapCarrierBothWays("m17", "7", 18, new Vector2Int(119, 138), Vector3.forward * .2f, run: false);
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapFromWaterSideRunsPastRaft18() =>
+            TapCarrierBothWays("m17", "7", 19, new Vector2Int(86, 138), Vector3.forward * .2f);
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapFromSideBankAtThirtyFps()
+        {
+            float previous = Time.captureDeltaTime;
+            try
+            {
+                Time.captureDeltaTime = 1f / 30f;
+                yield return TapCarrierBothWays("m17", "7", 21, new Vector2Int(180, 217));
+            }
+            finally
+            {
+                Time.captureDeltaTime = previous;
+            }
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTapRoundsTheBankCornerAndReturns() =>
+            TapCarrierBothWays("m07", "3", 3, new Vector2Int(133, 122));
+#endif
+
+        private static IEnumerator TapCarrierBothWays(string city, string room, int id, Vector2Int from,
+            Vector3 offset = default, bool run = true)
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs(city, room);
+            var carrier = scene.GetSceneObject(id);
+            var deck = carrier.GetGameEntity().GetComponent<StandingPlatformController>();
+            var path = carrier.ObjectInfo.Path;
+            var far = path.GameBoxWaypoints[path.NumberOfWaypoints - 1].ToUnityPosition();
+            int layer = carrier.ObjectInfo.LayerIndex;
+            var actor = scene.GetActorGameEntity(0);
+            var movement = actor.GetComponent<ActorMovementController>();
+            movement.SetNavLayer(layer);
+            actor.Transform.Position = scene.GetTilemap().GetWorldPosition(from, layer) + offset;
+            Physics.SyncTransforms();
+            var states = Get<GameStateManager>();
+            foreach (var stop in new[] { far, deck.Transform.Position })
+            {
+                yield return new WaitForFixedUpdate();
+                yield return null;
+                var target = deck.Transform.Position;
+                target.y = deck.GetPlatformHeight();
+                Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                {
+                    [layer] = (target, true),
+                }, run, deck), Is.True);
+                yield return Wait(() => states.GetCurrentState() == GameState.Cutscene ||
+                    !movement.IsMovementInProgress(), "tap to board");
+                yield return new WaitForFixedUpdate();
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"stopped at {actor.Transform.Position}");
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark");
+                Assert.That(Vector3.Distance(deck.Transform.Position, stop), Is.LessThan(.1f));
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LavaCarrierCanBeBoardedFromTheBankOnTheWayToTheFireGhostHall() =>
+            RideCarrierBothWays("m20", "4", 7, new Vector2Int(112, 37));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaCarrierEightLeavesTheThirdFloorBank() =>
+            RideCarrierBothWays("m20", "3", 8, new Vector2Int(172, 23));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaCarrierNineCanBeBoardedOnTheReturnTrip() =>
+            RideCarrierBothWays("m20", "3", 9, new Vector2Int(57, 81));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LavaCarrierThirtyTwoCrossesTheShortGap() =>
+            RideCarrierBothWays("m20", "3", 32, new Vector2Int(218, 37));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeCarrierTowerCrossesFromTheNorthBank() =>
+            RideCarrierBothWays("m17", "7", 21, new Vector2Int(175, 211));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeCarrierTowerLeavesTheCornerBank() =>
+            RideCarrierBothWays("m17", "6", 7, new Vector2Int(220, 90));
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierNewImmortalRealmReturnsOnTheUpperLayer() =>
+            RideCarrierBothWays("m25", "2", 7, new Vector2Int(224, 67), returnTrip: true);
+
+        private static IEnumerator RideCarrierBothWays(string city, string room, int id, Vector2Int from, bool returnTrip = false)
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs(city, room);
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var carrier = scene.GetSceneObject(id);
+            var deck = carrier.GetGameEntity();
+            var path = carrier.ObjectInfo.Path;
+            var start = deck.Transform.Position;
+            var destination = path.GameBoxWaypoints[path.NumberOfWaypoints - 1].ToUnityPosition();
+            if (returnTrip)
+            {
+                (start, destination) = (destination, start);
+                deck.Transform.Position = start;
+            }
+
+            int layer = carrier.ObjectInfo.LayerIndex;
+            actor.GetComponent<ActorMovementController>().SetNavLayer(layer);
+            var states = Get<GameStateManager>();
+            actor.Transform.Position = map.GetWorldPosition(from, layer);
+            Physics.SyncTransforms();
+            _activeFieldInput.AddDevice<UnityEngine.InputSystem.Touchscreen>();
+            yield return null;
+
+            IEnumerator Ride()
+            {
+                var heading = (deck.Transform.Position - actor.Transform.Position).normalized;
+                var joystick = ((UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view")).Joystick;
+                var origin = new Vector2(Screen.width * .25f, Screen.height * .5f);
+                var pointer = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                {
+                    pointerId = 5,
+                    position = origin,
+                };
+                var right = Get<CameraManager>().GetCameraTransform().Right;
+                var forward = Vector3.Cross(right, Vector3.up);
+                joystick.OnPointerDown(pointer);
+                pointer.position += new Vector2(Vector3.Dot(heading, right), Vector3.Dot(heading, forward)) * Screen.width;
+                joystick.OnDrag(pointer);
+                float deadline = Time.realtimeSinceStartup + 3f;
+                while (states.GetCurrentState() == GameState.Gameplay && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                joystick.OnPointerUp(pointer);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"stopped at {actor.Transform.Position}");
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark on the opposite bank");
+                Assert.That(map.TryGetTile(actor.Transform.Position, layer, out var bank) && bank.IsWalkable(), Is.True);
+            }
+
+            yield return Ride();
+            Assert.That(Vector3.Distance(deck.Transform.Position, destination), Is.LessThan(.1f));
+            yield return Ride();
+            Assert.That(Vector3.Distance(deck.Transform.Position, start), Is.LessThan(.1f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierWalkingAlongTheBankDoesNotStartARide()
+        {
+            yield return BootAndEnter();
+            foreach (var (city, room, id, stop, from, to, run) in new[]
+            {
+                ("m17", "7", 25, 0, new Vector2Int(166, 288), new Vector2Int(184, 288), false),
+                ("m17", "7", 21, 3, new Vector2Int(179, 278), new Vector2Int(193, 278), false),
+                ("m25", "2", 8, 7, new Vector2Int(224, 106), new Vector2Int(224, 118), false),
+                ("m17", "7", 21, 3, new Vector2Int(162, 278), new Vector2Int(196, 278), true),
+                ("m17", "7", 19, 1, new Vector2Int(180, 221), new Vector2Int(180, 186), true),
+                ("m25", "2", 7, 7, new Vector2Int(224, 61), new Vector2Int(224, 68), true),
+            })
+            {
+                var scene = LoadMazeWithoutCombatNpcs(city, room);
+                var carrier = scene.GetSceneObject(id);
+                carrier.GetGameEntity().Transform.Position = carrier.ObjectInfo.Path.GameBoxWaypoints[stop].ToUnityPosition();
+                int layer = carrier.ObjectInfo.LayerIndex;
+                var actor = scene.GetActorGameEntity(0);
+                var movement = actor.GetComponent<ActorMovementController>();
+                movement.SetNavLayer(layer);
+                var map = scene.GetTilemap();
+                actor.Transform.Position = map.GetWorldPosition(from, layer);
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                var states = Get<GameStateManager>();
+                Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                {
+                    [layer] = (map.GetWorldPosition(to, layer), false),
+                }, run), Is.True);
+                yield return Wait(() => !movement.IsMovementInProgress() ||
+                    states.GetCurrentState() != GameState.Gameplay, $"walk along {city}/{room} past carrier {id}");
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay), $"carrier {id}");
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(to), $"carrier {id}");
+                Assert.That(actor.Transform.Position.y, Is.EqualTo(map.GetWorldPosition(to, layer).y).Within(.05f),
+                    $"bank height beside carrier {id}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierTowerWaitsForTheSwitchAndRemainsEnabledAfterReload()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m17", "6");
+            var carrier = (MovableCarrierObject)scene.GetSceneObject(10);
+            var actor = scene.GetActorGameEntity(0);
+            actor.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(145, 178), 0);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            yield return null;
+            Assert.That(carrier.CanBoard(), Is.False);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(6));
+            yield return Wait(() => carrier.CanBoard() &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "summon carrier");
+            scene = LoadMazeWithoutCombatNpcs("m17", "6");
+            carrier = (MovableCarrierObject)scene.GetSceneObject(10);
+            Assert.That(carrier.CanBoard(), Is.True);
+            var stop = carrier.ObjectInfo.Path.GameBoxWaypoints[3].ToUnityPosition();
+            Assert.That(Vector3.Distance(carrier.GetGameEntity().Transform.Position, stop), Is.LessThan(.1f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerCarrierReturnsToTheNorthBank()
         {
             yield return BootAndEnter();
@@ -90,6 +308,39 @@ namespace Pal3.Game.Tests
             Assert.That(map.TryGetTile(new Vector2Int(224, 233), 0, out var margin) && margin.IsWalkable(), Is.False);
         }
 #elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeCarrierYangmingCanReboardFromTheUpperLanding()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m07", "3");
+            var carrier = scene.GetSceneObject(7);
+            var deck = carrier.GetGameEntity();
+            var upper = deck.Transform.Position;
+            var lower = carrier.ObjectInfo.Path.GameBoxWaypoints[3].ToUnityPosition();
+            deck.Transform.Position = lower;
+            var actor = scene.GetActorGameEntity(0);
+            actor.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(167, 141), 0);
+            Physics.SyncTransforms();
+            var game = Get<GamePlay.PlayerGamePlayManager>();
+            var states = Get<GameStateManager>();
+            foreach (var stop in new[] { upper, lower })
+            {
+                yield return new WaitForFixedUpdate();
+                // Keep aiming at the deck. A fixed joystick heading can slide around
+                // the blocked corner even when the direct return path is cut off.
+                for (int i = 0; i < 60 && states.GetCurrentState() == GameState.Gameplay; i++)
+                {
+                    var direction = deck.Transform.Position - actor.Transform.Position;
+                    direction.y = 0f;
+                    Call(game, "PlayerActorMoveTowards", direction.normalized, MovementMode.Run, 1f / 60f);
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"stopped at {actor.Transform.Position}");
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark");
+                Assert.That(Vector3.Distance(deck.Transform.Position, stop), Is.LessThan(.1f));
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerBaguaSwitchesBlockTheirWholeBase()
         {
