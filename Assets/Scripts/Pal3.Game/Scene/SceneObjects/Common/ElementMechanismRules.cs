@@ -123,6 +123,8 @@ namespace Pal3.Game.Scene.SceneObjects.Common
                 int remaining = RemainingHp(hp, maximum, rates.Failure);
                 progress.Execute(new ActorSetAttributeValueCommand(actor, 0, remaining));
                 int lost = Math.Max(0, hp - remaining);
+                if (lost > 0)
+                    Pal3.Instance.PlayFieldHurtVoice(actor);
                 Pal3.Instance.ShowFieldDamage(ctx.PlayerActorGameEntity, lost);
                 yield return action.PerformActionAsync(ActorConstants.ActionToNameMap[ActorActionType.BeAttack]);
                 if (!owner.IsActivated || !ReferenceEquals(entity, owner.GetGameEntity()))

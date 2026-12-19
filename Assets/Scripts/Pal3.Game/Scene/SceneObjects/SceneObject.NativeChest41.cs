@@ -28,19 +28,50 @@ namespace Pal3.Game.Scene.SceneObjects
             ObjectInfo.Times != 0 && _nativeChest.InteractionState == 0 && _nativeChest41Owner == null &&
             ModelType == SceneObjectModelType.CvdModel;
 
-        internal bool CanInteractNativeChest41FromPointer(GameScene scene, IGameEntity player)
+        internal bool CanInteractNativeChest41FromPointer(GameScene scene, IGameEntity player) =>
+            CanInteractNativeChest41(scene, player, spaceDistanceSquared: null);
+
+        internal bool CanInteractNativeChest41FromSpace(GameScene scene, IGameEntity player, float distanceSquared) =>
+            CanInteractNativeChest41(scene, player, distanceSquared);
+
+        // Space and pointer have different ranges but both start the reward
+        // in place. The same NAV layer can span two cliffs (M09/1).
+        private bool CanInteractNativeChest41(GameScene scene, IGameEntity player, float? spaceDistanceSquared)
         {
-            if (!CanStartNativeChest41() || player.IsNullOrDisposed() ||
-                !IsDirectlyInteractable(Vector3.Distance(player.Transform.Position, ScriptMovementPosition)) ||
-                _nativeChestBounds is not { } box)
+            if (!CanStartNativeChest41() || !ReferenceEquals(scene, _nativeChestScene) ||
+                player.IsNullOrDisposed() || _nativeChestBounds is not { } box)
                 return false;
+
             int layer = player.GetComponent<ActorMovementController>().GetCurrentLayerIndex();
-            if (layer != ObjectInfo.LayerIndex)
+            Tilemap tiles = scene.GetTilemap();
+            if (layer != ObjectInfo.LayerIndex || layer >= tiles.GetLayerCount())
                 return false;
+
             Vector3 role = player.Transform.Position;
             Vector3 center = ScriptMovementPosition;
+            float distance = Vector3.Distance(role, center);
+            var from = tiles.GetTilePosition(role, layer);
+            // WNN08y has no walkable tile at the computed opening pose.
+            // Its aisle ends 3.054 units from the chest. Check this cell
+            // itself, including its current obstacle owner and floor.
+            bool atCorner = ObjectInfo.Id == 4 && SceneInfo.Is("q04", "wnn08y") &&
+                from == new Vector2Int(30, 9) && distance <= 3.4f;
+            bool inRange = spaceDistanceSquared.HasValue
+                ? PassesNativeChestSpaceRange(spaceDistanceSquared.Value)
+                : IsDirectlyInteractable(distance);
+            if (!inRange && !atCorner)
+                return false;
+
+            // Compare the authored NAV floor beneath the chest with the player.
+            // A41 can block its own tile, making the movement map report zero
+            // (Q02/X), and its model may sit above a flat floor (Q06/N03).
+            if (!tiles.TryGetTile(center, layer, out var tile) ||
+                !float.IsFinite(tile.GameBoxYPosition) ||
+                MathF.Abs(role.y - tile.GameBoxYPosition.ToUnityYPosition()) > NativeChestHeightTolerance)
+                return false;
+
             Vector3 target = role;
-            if (Vector3.Distance(role, center) >= 36f / 20f)
+            if (!atCorner && distance >= NativeChestHeightTolerance)
             {
                 center.y = role.y;
                 Vector3 direction = (role - center).normalized;
@@ -55,17 +86,14 @@ namespace Pal3.Game.Scene.SceneObjects
                     Mathf.Abs(Vector3.Dot(direction, rotation * basisZ)) * box.Size.z) / 40f;
                 target = center + direction * (radius + 36f / 20f);
             }
-            // The existing modern A41 action has no native approach owner.
-            // Pointer selection must honor its authored direct-interaction
-            // range and accessible same-layer stance before starting rewards.
             var owners = ServiceLocator.Instance.Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
             if (owners == null)
                 return false;
             float height = owners.GetGroundHeight(layer, target);
-            if (!float.IsFinite(height) || MathF.Abs(height - role.y) > 36f / 20f)
+            float tolerance = atCorner ? .3f : NativeChestHeightTolerance;
+            if (!float.IsFinite(height) || MathF.Abs(height - role.y) > tolerance)
                 return false;
-            Tilemap tiles = scene.GetTilemap();
-            return SavingPointInteractionRules.IsStraightLineClear(tiles.GetTilePosition(role, layer),
+            return SavingPointInteractionRules.IsStraightLineClear(from,
                 tiles.GetTilePosition(target, layer), (x, y) => tiles.TryGetTile(new Vector2Int(x, y), layer, out var step) &&
                     owners.CanGoTile(layer, x, y, ObjectInfo.Id, step.DistanceToNearestObstacle));
         }

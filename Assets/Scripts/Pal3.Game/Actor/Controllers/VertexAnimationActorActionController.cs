@@ -278,6 +278,17 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+#if PAL3A
+        protected override UnityEngine.Vector3 GetEmojiAnchor()
+        {
+            // Q04/1027 uses J04's fixed head tag while Nangong is lying down.
+            if (string.Equals(GetCurrentAction(), ActorConstants.ActionToNameMap[ActorActionType.Sleep], StringComparison.OrdinalIgnoreCase) &&
+                _mv3ModelRenderer != null && _mv3ModelRenderer.GetInitialTagPosition("tag_headpos") is { } head)
+                return head;
+            return base.GetEmojiAnchor();
+        }
+#endif
+
         public override float GetActorHeight()
         {
             if (_mv3ModelRenderer == null || !_mv3ModelRenderer.IsInitialized)

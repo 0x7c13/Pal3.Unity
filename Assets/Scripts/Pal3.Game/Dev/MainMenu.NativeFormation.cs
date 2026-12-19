@@ -99,11 +99,11 @@ namespace Pal3.Game.Dev
 #elif PAL3A
             DrawNativePicture(view, @"ui\gamemainui\communal\frame1.tga", new Rect(638f, 41f, 162f, 501f));
 
-            DrawNativePicture(view, @"ui\gamemainui\lineup\roleframe.tga", new Rect(6f, 4f, 378f, 96f));
+            DrawNativePicture(view, @"ui\gamemainui\lineup\roleframe.tga", new Rect(0f, 0f, 486f, 108f));
 
             DrawNativePicture(view, @"ui\gamemainui\lineup\zhenlie.tga", new Rect(6f, 110f, 62f, 360f), preserveAspect: true);
-            float[] headX = { 26f, 96f, 166f, 236f, 306f };
-            const float headY = 20f;
+            float[] headX = { 51f, 136f, 216f, 296f };
+            const float headY = 24f;
             float rightPanelX = 642f;
             float rightPanelW = 152f;
 
@@ -332,17 +332,16 @@ namespace Pal3.Game.Dev
             DrawNativeCenteredPicture(view, NativeRoleNameArt[portrait],
                 new Rect(left + 85f, top + 36.5f, 14f, 32f));
 #elif PAL3A
-            DrawNativePicture(view, @"ui\GameMainUI\Lineup\PlankUP.tga",
-                new Rect(panelX + (panelW - 65f) * 0.5f, 68f, 65f, 43f));
-
-            TextMeshProUGUI actorTitle = view.Text("LineupActorName", _progress.GetName(actorId),
-                new Rect(panelX + 8f, 91f, panelW - 16f, 24f), 16, NativeCyan);
-            actorTitle.alignment = TextAlignmentOptions.Center;
-            actorTitle.raycastTarget = false;
-
+            // Use the same bezel as the party sidebar. The portrait artwork
+            // is already clipped at its right edge for the vertical nameplate.
+            float left = Mathf.Round(panelX + (panelW - 114f) * .5f);
+            const float top = 96f;
+            DrawNativePicture(view, @"ui\GameMainUI\Communal\HeadBk.tga", new Rect(left, top, 114f, 97f));
             DrawNativePicture(view, $@"ui\GameMainUI\Communal\RoleHead{portrait}0.tga",
-                new Rect(panelX + (panelW - 65f) * 0.5f, 118f, 65f, 86f),
+                new Rect(left + 29f, top + 3f, 64f, 90f),
                 color: GetNativePoisonTint(_progress.GetRolePoison(actorId)));
+            DrawNativeCenteredPicture(view, NativeRoleNameArt[portrait],
+                new Rect(left + 94f, top + 25f, 16f, 46f));
 #endif
 
             TextMeshProUGUI slotInfo = view.Text("LineupActorSlot",
@@ -512,14 +511,14 @@ namespace Pal3.Game.Dev
         private void DrawNativePal3AFavorPanel(NativeMenuView view)
         {
             FavorManager favorManager = TryGetNativeService<FavorManager>();
-            DrawNativePicture(view, @"ui\gamemainui\lineup\yhdt.tga", new Rect(388f, 2f, 206f, 96f));
+            DrawNativePicture(view, @"ui\gamemainui\lineup\yhdt.tga", new Rect(360f, 0f, 248f, 103f));
 
             int wenHuiFavor = favorManager != null ? favorManager.GetFavorByActor((int)PlayerActorId.WenHui) : 20;
             int pengXuFavor = favorManager != null ? favorManager.GetFavorByActor((int)PlayerActorId.WangPengXu) : 20;
 
-            DrawNativePal3AFavorRow(view, "WenHuiFavor", "温慧", wenHuiFavor, 26f,
+            DrawNativePal3AFavorRow(view, "WenHuiFavor", "温慧", wenHuiFavor, 22f,
                 @"ui\gamemainui\lineup\yhwh");
-            DrawNativePal3AFavorRow(view, "PengXuFavor", "王蓬絮", pengXuFavor, 58f,
+            DrawNativePal3AFavorRow(view, "PengXuFavor", "王蓬絮", pengXuFavor, 60f,
                 @"ui\gamemainui\lineup\yhpx");
         }
 
@@ -527,20 +526,19 @@ namespace Pal3.Game.Dev
             int favor, float y, string iconPrefix)
         {
             int mood = favor >= 60 ? 1 : favor >= 30 ? 2 : 3;
-            DrawNativePicture(view, $"{iconPrefix}{mood}.tga", new Rect(400f, y, 26f, 26f), preserveAspect: true);
+            DrawNativePicture(view, $"{iconPrefix}{mood}.tga", new Rect(432f, y, 32f, 32f), preserveAspect: true);
 
             TextMeshProUGUI label = view.Text(name + "Label", $"{actorLabel} {favor}",
-                new Rect(428f, y - 2f, 68f, 16f), 11, NativeInk);
+                new Rect(474f, y, 122f, 18f), 12, NativeLight);
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.raycastTarget = false;
 
-            DrawNativePicture(view, @"ui\gamemainui\lineup\progressbar.tga", new Rect(428f, y + 12f, 152f, 16f));
-
+            // yhdt already contains both empty tracks at y=43 and y=81.
             float ratio = Mathf.Clamp01(favor / 100f);
             float fillW = 122f * ratio;
             if (fillW > 0.5f)
             {
-                DrawNativePicture(view, @"ui\gamemainui\lineup\progress.tga", new Rect(442f, y + 17f, fillW, 6f));
+                DrawNativePicture(view, @"ui\gamemainui\lineup\progress.tga", new Rect(473f, y + 21f, fillW, 6f));
             }
         }
 #endif

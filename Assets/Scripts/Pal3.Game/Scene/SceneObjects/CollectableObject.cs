@@ -21,15 +21,53 @@ namespace Pal3.Game.Scene.SceneObjects
     {
         private const float MAX_INTERACTION_DISTANCE = 3.8f;
 
+        // Furniture and NPCs block closer approaches. The nearest connected tiles
+        // are about 3.9–4.6 units from the mesh or hidden investigation box.
+        // Keep the longer reach local so nearby pickups cannot steal a jump.
+        private bool IsBehindFurniture => (ObjectInfo.Id, ObjectInfo.Parameters[0]) switch
+        {
+#if PAL3
+            (3, 6005) => SceneInfo.Is("q01", "bn07") && ObjectInfo.Parameters[1] == 1,
+            (1, 6206) => SceneInfo.Is("q05", "n14"),
+            (2, 6212) => SceneInfo.Is("q05", "n14a"),
+            (2, 6231) => SceneInfo.Is("q09", "cn02b"),
+            (2, 6202) => SceneInfo.Is("q16", "n02c"),
+            (4, 6230) => SceneInfo.Is("q16", "n09"),
+            (2, 6211) => SceneInfo.Is("q13", "n01a"),
+#elif PAL3A
+            (2, 6341) => SceneInfo.Is("q01", "n01"),
+            (2, 6331) => SceneInfo.Is("q02", "hn05"),
+            (2, 6406) => SceneInfo.Is("q09", "bn02b"),
+#endif
+            _ => false
+        };
+
+        // PAL3 SceneObj::Common_DistRestrict allows nine 12-GB role radii.
+        internal float InteractionReach => IsBehindFurniture ? 9f * 12f / 20f : MAX_INTERACTION_DISTANCE;
+
+#if PAL3
+        internal bool IsYuzhouJadeCup => IsBehindFurniture && ObjectInfo.Parameters[1] == 1;
+#endif
+
+        internal UnityEngine.Bounds GetInteractionBounds()
+        {
+            var bounds = GetRendererBounds();
+#if PAL3
+            // The guiding bee hangs eight units above its only floor. Let
+            // the player inspect it from below without moving its mesh.
+            if (ObjectInfo.Id == 9 && ObjectInfo.Parameters[0] == 6401 && SceneInfo.Is("q10", "q10"))
+                bounds.Encapsulate(bounds.center - UnityEngine.Vector3.up * 8f);
+#endif
+            return bounds;
+        }
+
         public CollectableObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo, hasModel: objectInfo.Parameters[1] != 1)
         {
         }
 
-        public override bool IsDirectlyInteractable(float distance)
-        {
-            return CanCollectReward && distance < MAX_INTERACTION_DISTANCE && !OwnsHiddenTreasure;
-        }
+        public override bool IsDirectlyInteractable(float distance) =>
+            CanCollectReward && distance < InteractionReach && !OwnsHiddenTreasure;
 
         internal bool IsAvailableHiddenTreasure => ObjectInfo.Parameters[1] == 1 && CanCollectReward && !OwnsHiddenTreasure;
 

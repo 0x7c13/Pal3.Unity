@@ -51,6 +51,9 @@ namespace Pal3.Game.Tests
                 Check(PlayerActorId.WenHui, 82209, (false, true), 82201, (true, true));
                 Check(PlayerActorId.WangPengXu, 82301, (true, false), 82308, (true, true));
                 Check(PlayerActorId.XingXuan, 82402, (false, true), 82409, (true, false));
+
+                scene = LoadMazeWithoutCombatNpcs("m19", "4");
+                Check(PlayerActorId.XingXuan, 82414, (true, false), 82405, (false, true), standIn: 23);
             }
             finally
             {
@@ -58,38 +61,41 @@ namespace Pal3.Game.Tests
                 inventory.RestoreInventory(savedMoney, savedItems);
             }
 
-            void Check(PlayerActorId actor, int first, (bool Left, bool Right) original, int second, (bool Left, bool Right) replacement)
+            void Check(PlayerActorId actor, int first, (bool Left, bool Right) original, int second, (bool Left, bool Right) replacement,
+                int? standIn = null)
             {
-                int id = (int)actor;
+                int id = standIn ?? (int)actor;
                 Pal3.Instance.Execute(new Core.Command.SceCommands.ActorActivateCommand(id, 1));
                 var entity = scene.GetActorGameEntity(id);
                 var action = entity.GetComponent<Actor.Controllers.VertexAnimationActorActionController>();
+                Assert.That(inventory.TryAdd(first, 1), Is.True);
+                Assert.That(inventory.TryAdd(second, 1), Is.True);
+                Assert.That(progress.TryEquip((int)actor, EquipmentSlot.Weapon, first), Is.True);
+                action.PerformAction("z03", overwrite: true);
+                AssertSockets(id, original);
+                Assert.That(progress.TryEquip((int)actor, EquipmentSlot.Weapon, second), Is.True);
+                Assert.That(scene.GetActor(id).GetWeaponPresentation(), Is.EqualTo(scene.GetActor((int)actor).GetWeaponPresentation()));
+                AssertSockets(id, replacement);
+                Assert.That(progress.TryEquip((int)actor, EquipmentSlot.Weapon, first), Is.True);
+                AssertSockets(id, original);
+            }
+
+            void AssertSockets(int id, (bool Left, bool Right) expected)
+            {
+                var entity = scene.GetActorGameEntity(id);
                 var model = Get<GameResourceProvider>().GetGameResourceFile<Core.DataReader.Mv3.Mv3File>(
                     scene.GetActor(id).GetActionFilePath("z03"));
                 var renderer = entity.GetComponent<Rendering.Renderer.Mv3ModelRenderer>();
-                Assert.That(inventory.TryAdd(first, 1), Is.True);
-                Assert.That(inventory.TryAdd(second, 1), Is.True);
-                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, first), Is.True);
-                action.PerformAction("z03", overwrite: true);
-                AssertSockets(original);
-                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, second), Is.True);
-                AssertSockets(replacement);
-                Assert.That(progress.TryEquip(id, EquipmentSlot.Weapon, first), Is.True);
-                AssertSockets(original);
-
-                void AssertSockets((bool Left, bool Right) expected)
+                var nodes = (Engine.Core.Abstraction.IGameEntity[])Field(renderer, "_tagNodes");
+                bool Visible(string name)
                 {
-                    var nodes = (Engine.Core.Abstraction.IGameEntity[])Field(renderer, "_tagNodes");
-                    bool Visible(string name)
-                    {
-                        int index = Array.FindIndex(model.TagNodes, tag => tag.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                        Assert.That(index, Is.GreaterThanOrEqualTo(0));
-                        return nodes[index]?.NativeObject is GameObject root &&
-                            root.GetComponentsInChildren<MeshRenderer>().Any(mesh => mesh.enabled);
-                    }
-                    Assert.That(Visible("tag_weapon2"), Is.EqualTo(expected.Left), actor.ToString());
-                    Assert.That(Visible("tag_weapon1"), Is.EqualTo(expected.Right), actor.ToString());
+                    int index = Array.FindIndex(model.TagNodes, tag => tag.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    Assert.That(index, Is.GreaterThanOrEqualTo(0));
+                    return nodes[index]?.NativeObject is GameObject root &&
+                        root.GetComponentsInChildren<MeshRenderer>().Any(mesh => mesh.enabled);
                 }
+                Assert.That(Visible("tag_weapon2"), Is.EqualTo(expected.Left), id.ToString());
+                Assert.That(Visible("tag_weapon1"), Is.EqualTo(expected.Right), id.ToString());
             }
         }
 #endif

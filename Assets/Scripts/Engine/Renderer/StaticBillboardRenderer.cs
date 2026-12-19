@@ -12,6 +12,11 @@ namespace Engine.Renderer
     {
         private Camera _camera;
 
+        internal bool FollowCameraPitch
+        {
+            get; set;
+        }
+
         protected override void OnEnableGameEntity()
         {
             _camera = Camera.main;
@@ -20,8 +25,7 @@ namespace Engine.Renderer
         protected override void OnLateUpdateGameEntity(float deltaTime)
         {
             Quaternion rotation = _camera.transform.rotation;
-            rotation = Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
-            Transform.Rotation = rotation;
+            Transform.Rotation = FollowCameraPitch ? rotation : Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
         }
     }
 }

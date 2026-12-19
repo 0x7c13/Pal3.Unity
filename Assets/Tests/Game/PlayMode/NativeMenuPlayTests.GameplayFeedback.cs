@@ -42,6 +42,34 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator AnimatedBillboardCanInitializeInactiveAndResumeWithCameraPitch()
+        {
+            yield return BootAndEnter();
+            var host = new GameObject("Inactive billboard");
+            try
+            {
+                host.SetActive(false);
+                var billboard = host.AddComponent<Engine.Renderer.AnimatedBillboardRenderer>();
+                billboard.Init(Get<Data.GameResourceProvider>().GetJumpIndicatorSprites(), 4f, followCameraPitch: true);
+                for (int i = 0; i < 2; i++)
+                {
+                    host.SetActive(true);
+                    billboard.StartAnimation();
+                    yield return null;
+                    yield return null;
+                    Assert.That(host.GetComponent<SpriteRenderer>().sprite, Is.Not.Null);
+                    Assert.That(Vector3.Dot(host.transform.forward, UnityEngine.Camera.main.transform.forward), Is.GreaterThan(.99f));
+                    host.SetActive(false);
+                    yield return null;
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(host);
+            }
+        }
+
         private static InteractionContext MechanismContact(GameScene scene, int id, bool direct = false) => new()
         {
             CurrentScene = scene,
@@ -514,6 +542,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             CheckBank("wb", 7, new Vector2Int(100, 156));
             CheckBank("wn", 25, new Vector2Int(234, 128));
+            CheckBank("wn", 18, new Vector2Int(309, 258));
+            CheckBank("n", 10, new Vector2Int(152, 129));
 
             static void CheckBank(string room, int id, Vector2Int tile)
             {

@@ -95,6 +95,16 @@ namespace Pal3.Game.Script.Patcher
                     positionInScript, codepage, command, out fixedCommand))
                 return true;
 
+            if (scriptType == PalScriptType.Scene && scriptId == 1002 &&
+                string.Equals(scriptFile, "m25.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is DialogueRenderTextCommand line &&
+                line.DialogueText.Contains("选择象现在这样", StringComparison.Ordinal))
+            {
+                fixedCommand = new DialogueRenderTextCommand(
+                    line.DialogueText.Replace("选择象现在这样", "选择像现在这样", StringComparison.Ordinal));
+                return true;
+            }
+
             // M24 first stores the other sword as a plot item. Only the subsequent
             // equipment grant (6602/6603) should announce the player's choice.
             if (scriptType == PalScriptType.Scene &&

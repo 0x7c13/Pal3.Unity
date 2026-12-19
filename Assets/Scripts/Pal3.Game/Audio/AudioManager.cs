@@ -677,8 +677,21 @@ namespace Pal3.Game.Audio
             _sceneAudioCts = new CancellationTokenSource();
         }
 
+#if PAL3A
+        // M17/2001 starts P23 indefinitely. The portal and Pangu use their
+        // own scene music, including when entered through an older save.
+        internal static bool IsStaleWindMusic(string city, string room, string cue, int loop) =>
+            loop == 0 && string.Equals(cue, "P23", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(city, "m18", StringComparison.OrdinalIgnoreCase) ||
+             (string.Equals(city, "m02", StringComparison.OrdinalIgnoreCase) && room == "2"));
+#endif
+
         public void Execute(ScenePostLoadingNotification command)
         {
+#if PAL3A
+            if (IsStaleWindMusic(command.NewSceneInfo.CityName, command.NewSceneInfo.SceneName, _currentScriptMusic, ScriptMusicLoop))
+                StopScriptMusic(resumeSceneMusic: false);
+#endif
             if (string.IsNullOrEmpty(_currentScriptMusic))
             {
                 Pal3.Instance.StartCoroutine(

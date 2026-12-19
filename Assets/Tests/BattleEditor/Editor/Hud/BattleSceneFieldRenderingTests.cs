@@ -53,6 +53,7 @@ namespace Pal3.BattleEditor.Tests
                 if (Editor?.Battle == null)
                     return;
                 EditorGUI.DrawRect(Area, Color.black);
+                Editor.Preview.DrawBattleOverlay(Editor.Battle, Area, wheelControls: false);
                 Hud.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, _ => { });
                 if (Reference != null)
                     using (new BattleHudCanvas(new BattleHudViewport(Area, default)))
@@ -136,6 +137,8 @@ namespace Pal3.BattleEditor.Tests
                 // The tested scales (1 and .75) map this gap to 600/450 points.
                 canvas.ReferenceArea = new Rect(indicator.x - 600, indicator.y, 45, 60);
                 Color32[] neutral = Region(canvas, indicator);
+                Rect wheel = new(viewport.CanvasSize.x - 80, 20, 45, 60);
+                Color32[] hidden = Region(canvas, wheel);
                 foreach (int force in new[] { 1, 2 })
                     foreach (int element in Enumerable.Range(1, 5))
                     {
@@ -149,6 +152,8 @@ namespace Pal3.BattleEditor.Tests
                         FilterMode filter = canvas.Reference.filterMode;
                         canvas.Reference.filterMode = FilterMode.Point;
                         canvas.Paint();
+                        if (force == 2)
+                            Assert.That(Region(canvas, wheel), Is.Not.EqualTo(hidden), "The enemy seal shows the wheel without command input.");
                         Color32[][] regions = Regions(canvas, indicator, canvas.ReferenceArea);
                         Color32[] shown = regions[0], reference = regions[1];
                         Color32[] source = canvas.Reference.GetPixels32();
@@ -171,6 +176,7 @@ namespace Pal3.BattleEditor.Tests
                         Assert.That((editor.Battle.FiveSpiritElement, editor.Battle.FiveSpiritForce), Is.EqualTo((0, 0)));
                         canvas.Reference = null;
                         canvas.Paint();
+                        Assert.That(Region(canvas, wheel), Is.EqualTo(hidden));
                         Assert.That(Region(canvas, indicator), Is.EqualTo(neutral), "Expiry must hide the persistent indicator and restore the underlying HUD.");
                         Assert.That(editor.Battle.ActiveScene, Is.EqualTo(initialScene));
                         Assert.That(editor.Battle.SceneElement, Is.EqualTo(initialElement), "Temporary field UI must not recolor the base scene formation.");

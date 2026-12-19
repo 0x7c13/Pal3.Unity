@@ -58,7 +58,11 @@ namespace Pal3.BattleEditor
             // the full tier uses wtN0. Native core order swaps wind/thunder.
             // Capture also opens the wheel, without registering command buttons
             // or giving focus to Nangong while the player controls another actor.
-            int stage = wheelControls ? 3 : combat.SpiritCaptureWheelStage;
+            // An enemy field can seal magic during another ally's turn.
+            // Show the wheel as a status display without granting controls.
+            bool enemyField = combat.NangongAbilitiesEnabled && combat.FiveSpiritForce == 2 &&
+                combat.FiveSpiritElement is >= 1 and <= 5;
+            int stage = wheelControls || enemyField ? 3 : combat.SpiritCaptureWheelStage;
             if (stage > 0)
             {
                 Sprite("wll", 710, 20, 90, 140);

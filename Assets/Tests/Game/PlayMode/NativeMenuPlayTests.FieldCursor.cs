@@ -608,7 +608,166 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldPickupsCanBeTakenFromTheNearestAisle()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            foreach (var (city, room, id, x, y, item) in new[]
+            {
 #if PAL3
+                ("q05", "n14", 1, 6, 5, 6206),
+                ("q05", "n14a", 2, 6, 5, 6212),
+                ("q13", "n01a", 2, 5, 18, 6211),
+                ("q10", "q10", 9, 116, 131, 6401),
+#elif PAL3A
+                ("q01", "n01", 2, 13, 4, 6341),
+                ("q02", "hn05", 2, 11, 11, 6331),
+                ("q09", "bn02b", 2, 24, 6, 6406),
+                ("q04", "wnn08y", 4, 30, 9, 6422),
+#endif
+            })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                var player = scene.GetActorGameEntity(0);
+                Vector3 origin = target.GetGameEntity().Transform.Position;
+                int before = inventory.GetQuantity(item);
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                player.Transform.LookAt(new Vector3(origin.x, player.Transform.Position.y, origin.z));
+                player.GetComponent<ActorActionController>().PerformAction("c01");
+                Physics.SyncTransforms();
+                yield return null;
+                Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(x, y)));
+                Assert.That(target.IsDirectlyInteractable(5.5f), Is.False);
+#if PAL3A
+                if (item == 6422)
+                {
+                    Assert.That(target.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+                    player.Transform.Position += Vector3.right * 2f;
+                    Assert.That(target.CanInteractNativeChest41FromPointer(scene, player), Is.False);
+                    player.Transform.Position -= Vector3.right * 2f;
+                }
+#endif
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => !target.IsActivated, $"collect {item} in {city}/{room}");
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), room);
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldPickupPointerReachesTheConnectedAisleFromTheDoor()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            foreach (var (city, room, id, x, y, item) in new[]
+            {
+                ("q09", "cn02b", 2, 16, 24, 6231),
+                ("q16", "n02c", 2, 18, 15, 6202),
+                ("q16", "n09", 4, 19, 35, 6230),
+            })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                int before = inventory.GetQuantity(item);
+                FaceFieldObject(scene, id, x, y);
+                yield return null;
+                Vector2 point = FrameCursorObject(scene, id);
+                Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+                yield return NpcPointerMouseClick(point);
+                yield return Wait(() => !Get<PlayerGamePlayManager>().IsApproachingNpcByPointer, room);
+                yield return null;
+                Assert.That(target.IsActivated, Is.False, room);
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), room);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator HeavenGateGuardCanTalkBesideHisSpear()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q10", "q10");
+            var player = scene.GetActorGameEntity(0);
+            var guard = scene.GetActorGameEntity(11);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 92, 220));
+            player.Transform.LookAt(guard.Transform.Position);
+            yield return null;
+            var controller = guard.GetComponent<ActorController>();
+            var center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            Assert.That(controller.IsDirectlyInteractable(Vector3.Distance(center, controller.GetInteractionCenter())), Is.True);
+            Assert.That(controller.IsDirectlyInteractable(4.1f), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(1009), Is.Not.Null);
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator FieldInscriptionUsesTheVisibleBoxOnTheUpperPath()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m18", "2");
+            var player = scene.GetActorGameEntity(0);
+            var stone = scene.GetSceneObject(10);
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 128, 464));
+            Vector3 point = stone.GetRendererBounds().center;
+            player.Transform.LookAt(new Vector3(point.x, player.Transform.Position.y, point.z));
+            yield return null;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(1301), Is.Not.Null);
+        }
+#endif
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator YuzhouJadeCupCanBeCollectedAtTheTableAfterTakingThePill()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "bn07");
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            var cup = scene.GetSceneObject(3);
+            var pill = scene.GetSceneObject(4);
+            Assert.That(inventory.GetQuantity(6005), Is.Zero);
+            Assert.That(pill.IsDirectlyInteractable(4.6f), Is.False);
+            FaceFieldObject(scene, 4, 15, 12);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !pill.IsActivated, "take the nearby pill");
+            Assert.That(cup.IsActivated, Is.True);
+
+            FaceFieldObject(scene, 3, 21, 10);
+            Assert.That(Get<PlayerGamePlayManager>().CanReachFieldObject(cup, 1), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !cup.IsActivated, "take the jade cup from the right chair");
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return null;
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Assert.That(SceneStorageLoad("q01", "bn07").GetSceneObject(3).IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator YuzhouJadeCupPointerApproachesFromAcrossTheRoom()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "bn07");
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            var cup = scene.GetSceneObject(3);
+            FaceFieldObject(scene, 3, 16, 17);
+            yield return null;
+            var player = scene.GetActorGameEntity(0);
+            Vector3 start = player.Transform.Position;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return null;
+            Assert.That(inventory.GetQuantity(6005), Is.Zero);
+            Vector2 point = FrameCursorObject(scene, 3);
+            Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(point);
+            yield return Wait(() => !cup.IsActivated, "click the hidden cup and approach the table");
+            Assert.That(Vector3.Distance(start, player.Transform.Position), Is.GreaterThan(1f));
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(4).IsActivated, Is.True);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorSluiceOnlyRespondsFromTheUpperBank()
         {

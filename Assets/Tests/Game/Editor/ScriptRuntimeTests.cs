@@ -1214,6 +1214,18 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [Test]
+        public void Pal3XueJianLineCorrectsOnlyTheNewImmortalRealmChoice()
+        {
+            var patcher = new PalScriptPatcher();
+            var line = new DialogueRenderTextCommand("可我还是会选择象现在这样");
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1002, "新仙界入口处（雪见）",
+                2701, 936, line, out var corrected, "m25.sce"), Is.True);
+            Assert.That(((DialogueRenderTextCommand)corrected).DialogueText, Is.EqualTo("可我还是会选择像现在这样"));
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1002, "新仙界入口处（雪见）",
+                2701, 936, line, out _, "m24.sce"), Is.False);
+        }
+
+        [Test]
         public void Pal3CompassTutorialPatchUpdatesOnlyExactQ01TargetsAndPreservesFormatting()
         {
             var gbk = System.Text.Encoding.GetEncoding(936);

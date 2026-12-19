@@ -102,6 +102,11 @@ namespace Pal3.Game.GameSystems.Special
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
+#if PAL3A
+        // Native seed entries are filled in gift order, regardless of seed id.
+        internal int ReceivedFlowerSeedCount => _state.KnownBlueprints.Count(id => id is >= 6311 and <= 6320);
+#endif
+
         internal SpecialGameplayState Capture() => _state.Copy();
 
         internal void Restore(SpecialGameplayState state)

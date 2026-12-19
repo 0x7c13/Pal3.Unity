@@ -311,11 +311,25 @@ namespace Pal3.BattleEditor
 
         public static Color FaceTint(BattleActorSnapshot actor, bool darkDead = true)
         {
-            uint value = darkDead && actor.Hp <= 0 ? 0xff505050 : actor.States.Any(state => state.LatentRounds == 0 && state.State == BattleState.PoisonWater) ? 0xff399aad :
-                actor.States.Any(state => state.LatentRounds == 0 && state.State == BattleState.PoisonFire) ? 0xffde7531 :
-                actor.States.Any(state => state.LatentRounds == 0 && state.State == BattleState.PoisonThunder) ? 0xffa466ea :
-                actor.States.Any(state => state.LatentRounds == 0 && state.State == BattleState.PoisonWind) ? 0xff52b66b :
-                actor.States.Any(state => state.LatentRounds == 0 && state.State == BattleState.PoisonEarth) ? 0xffd6ae5a : 0xffffffff;
+            // The portrait indicates poisoning as soon as the status is applied.
+            // Latency delays the damage tick, not the opportunity to cure it.
+            bool Poisoned(BattleState poison)
+            {
+                for (int i = 0; i < actor.States.Count; i++)
+                {
+                    var state = actor.States[i];
+                    if (state.State == poison && (state.Permanent || state.RemainingRounds > 0))
+                        return true;
+                }
+                return false;
+            }
+
+            uint value = darkDead && actor.Hp <= 0 ? 0xff505050 :
+                Poisoned(BattleState.PoisonWater) ? 0xff399aad :
+                Poisoned(BattleState.PoisonFire) ? 0xffde7531 :
+                Poisoned(BattleState.PoisonThunder) ? 0xffa466ea :
+                Poisoned(BattleState.PoisonWind) ? 0xff52b66b :
+                Poisoned(BattleState.PoisonEarth) ? 0xffd6ae5a : 0xffffffff;
             return new Color((value >> 16 & 255) / 255f, (value >> 8 & 255) / 255f, (value & 255) / 255f, 1);
         }
 

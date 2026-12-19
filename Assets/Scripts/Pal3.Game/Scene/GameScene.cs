@@ -107,6 +107,7 @@ namespace Pal3.Game.Scene
         private SceneStateManager _sceneStateManager;
         private bool _usesToonRendering;
 #if PAL3A
+        private bool _pendingWenHuiReveal;
         private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
         private SceneObject _nativeDoorControlSource;
 
@@ -697,23 +698,24 @@ namespace Pal3.Game.Scene
         {
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
+                var info = sceneObject.ObjectInfo;
 #if PAL3A
                 if (sceneObject is TrapObject { HasPersistentTrigger: true } trap &&
-                    ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
+                    ReferenceEquals(GetSceneObject(info.Id), sceneObject))
                     trap.AttachRoomTrigger(this);
 
-                if (TryGetTitleStatueActivation(sceneObject.ObjectInfo.Id, out bool statueActive))
+                if (TryGetProgressActivation(info, out bool progressActive))
                 {
-                    if (statueActive)
+                    if (progressActive)
                         ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                     continue;
                 }
 #endif
-                if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject) &&
-                    !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(sceneObject.ObjectInfo.Id) &&
+                if (ReferenceEquals(GetSceneObject(info.Id), sceneObject) &&
+                    !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(info.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
                         ScnFile.SceneInfo.SceneName,
-                        sceneObject.ObjectInfo.Id,
+                        info.Id,
                         out SceneObjectStateOverride state) && state.IsActivated.HasValue)
                 {
                     if (state.IsActivated.Value)
@@ -721,7 +723,7 @@ namespace Pal3.Game.Scene
                         ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                     }
                 }
-                else if (sceneObject.ObjectInfo.InitActive == 1)
+                else if (info.InitActive == 1)
                 {
                     ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                 }
@@ -729,8 +731,19 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3A
-        private bool TryGetTitleStatueActivation(int id, out bool active)
+        private bool TryGetProgressActivation(in ScnObjectInfo info, out bool active)
         {
+            int id = info.Id;
+            // PAL3A 41ECE9 reads the ten gift flags, independently of crafting
+            // success or the saved room activation, for every Shushan garden.
+            if (id is >= 60 and <= 69 && info.Type == SceneObjectType.General &&
+                string.Equals(info.Name, "jc57.pol", StringComparison.OrdinalIgnoreCase) &&
+                ScnFile.SceneInfo.IsCity("q02"))
+            {
+                active = id - 60 < ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().ReceivedFlowerSeedCount;
+                return true;
+            }
+
             active = false;
             if (id != 163 || !ScnFile.SceneInfo.Is("q01", "q01"))
                 return false;
@@ -825,8 +838,8 @@ namespace Pal3.Game.Scene
                 throw new InvalidOperationException("The scene object allocation changed during restore.");
             bool active = scriptRestore != null ? authored.InitActive == 1 : state?.IsActivated ?? info.InitActive == 1;
 #if PAL3A
-            if (TryGetTitleStatueActivation(id, out bool statueActive))
-                active = statueActive;
+            if (TryGetProgressActivation(authored, out bool progressActive))
+                active = progressActive;
 #endif
             if (active)
                 ActivateSceneObjectAllocation(restored, restoreRuntimePose: false);
@@ -1244,6 +1257,27 @@ namespace Pal3.Game.Scene
                 return;
 
             bool active = command.IsActive == 1;
+#if PAL3A
+            // M14/1006 stages the human behind a shell before the snake
+            // reaches it. Wide screens expose both forms during the dialogue.
+            if (ScnFile.SceneInfo.Is("m14", "4"))
+            {
+                const int snakeId = 15;
+                const int wenHui = (int)PlayerActorId.WenHui;
+                if (command.ActorId == wenHui)
+                {
+                    _pendingWenHuiReveal = active && GetActor(snakeId) is { IsActive: true, Name: "520" } &&
+                        actorGameEntity.GetComponent<ActorMovementController>().GetTilePosition() == new Vector2Int(86, 23);
+                    if (_pendingWenHuiReveal)
+                        return;
+                }
+                else if (command.ActorId == snakeId && !active && _pendingWenHuiReveal)
+                {
+                    _pendingWenHuiReveal = false;
+                    GetActorGameEntity(wenHui).GetComponent<ActorController>().IsActive = true;
+                }
+            }
+#endif
             actorGameEntity.GetComponent<ActorController>().IsActive = active;
             ScnNpcInfo actor = Actors[command.ActorId].Info;
             if (actor.Type == ActorType.CombatNpc && actor.MonsterCanRespawn == 0)

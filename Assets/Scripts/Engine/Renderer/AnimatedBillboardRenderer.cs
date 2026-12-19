@@ -16,23 +16,32 @@ namespace Engine.Renderer
     public class AnimatedBillboardRenderer : GameEntityScript
     {
         private ISprite[] _sprites;
-        private object _spriteAnimationFrameWaiter;
-        private bool _initialized;
+        private float _frameSeconds;
+        private bool _followCameraPitch;
+        private Material _material;
 
         private StaticBillboardRenderer _billboardRenderer;
         private SpriteRenderer _spriteRenderer;
-        private CancellationTokenSource _animationCts = new ();
+        private CancellationTokenSource _animationCts;
 
         protected override void OnEnableGameEntity()
         {
             _spriteRenderer = GameEntity.AddComponent<SpriteRenderer>();
             _billboardRenderer = GameEntity.AddComponent<StaticBillboardRenderer>();
+            ApplySettings();
+        }
+
+        private void ApplySettings()
+        {
+            if (_billboardRenderer != null)
+                _billboardRenderer.FollowCameraPitch = _followCameraPitch;
+            if (_spriteRenderer != null && _material != null)
+                _spriteRenderer.material = _material;
         }
 
         protected override void OnDisableGameEntity()
         {
-            _animationCts.Cancel();
-            _animationCts = null;
+            StopAnimation();
 
             _spriteRenderer.Destroy();
             _spriteRenderer = null;
@@ -43,71 +52,59 @@ namespace Engine.Renderer
 
         public void Init(ISprite[] sprites,
             float fps,
-            IMaterial material = default)
+            IMaterial material = default,
+            bool followCameraPitch = false)
         {
             _sprites = sprites;
+            _followCameraPitch = followCameraPitch;
+            _material = material?.NativeObject as Material;
+            ApplySettings();
 
-            if (material != default)
-            {
-                _spriteRenderer.material = material.NativeObject as Material;
-            }
-
-            _spriteAnimationFrameWaiter = CoroutineYieldInstruction.WaitForGameSeconds(1 / fps);
-
-            _initialized = true;
+            _frameSeconds = 1f / fps;
         }
 
         public void StartAnimation(int loopCount = -1)
         {
-            StartCoroutine(PlayAnimationAsync(loopCount));
+            if (isActiveAndEnabled)
+                StartCoroutine(PlayAnimationAsync(loopCount));
         }
 
         public IEnumerator PlayAnimationAsync(int loopCount)
         {
-            if (!_initialized) yield break;
+            if (_sprites is not { Length: > 0 } || !isActiveAndEnabled)
+                yield break;
 
-            _animationCts.Cancel();
+            StopAnimation();
             _animationCts = new CancellationTokenSource();
             CancellationToken cancellationToken = _animationCts.Token;
 
             _spriteRenderer.enabled = true;
 
-            if (loopCount == -1)
+            // A canceled coroutine can still be waiting on its current frame.
+            // Reuse one timer per playback, never across restarts.
+            object frame = CoroutineYieldInstruction.WaitForGameSeconds(_frameSeconds);
+            while (loopCount == -1 || loopCount > 0)
             {
-                while (!cancellationToken.IsCancellationRequested)
+                foreach (ISprite sprite in _sprites)
                 {
-                    yield return PlaySpriteAnimationInternalAsync(cancellationToken);
+                    if (cancellationToken.IsCancellationRequested)
+                        yield break;
+                    _spriteRenderer.sprite = sprite.NativeObject as Sprite;
+                    yield return frame;
                 }
-            }
-            else
-            {
-                while (--loopCount >= 0 && !cancellationToken.IsCancellationRequested)
-                {
-                    yield return PlaySpriteAnimationInternalAsync(cancellationToken);
-                }
+                if (loopCount > 0)
+                    loopCount--;
             }
         }
 
         public void StopAnimation()
         {
-            if (_initialized && !_animationCts.IsCancellationRequested)
-            {
-                _animationCts.Cancel();
-                _spriteRenderer.enabled = false;
-            }
-        }
-
-        private IEnumerator PlaySpriteAnimationInternalAsync(CancellationToken cancellationToken)
-        {
-            foreach (ISprite sprite in _sprites)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    yield break;
-                }
-                _spriteRenderer.sprite = sprite.NativeObject as Sprite;
-                yield return _spriteAnimationFrameWaiter;
-            }
+            if (_animationCts == null)
+                return;
+            _animationCts.Cancel();
+            _animationCts.Dispose();
+            _animationCts = null;
+            _spriteRenderer.enabled = false;
         }
     }
 }

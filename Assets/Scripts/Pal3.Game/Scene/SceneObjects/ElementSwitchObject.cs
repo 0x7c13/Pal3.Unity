@@ -66,6 +66,16 @@ namespace Pal3.Game.Scene.SceneObjects
                    ObjectInfo.Times > 0;
         }
 
+        internal bool CanReachFrom(UnityEngine.Vector3 player)
+        {
+            // M05/1 has walkable corridors on both sides of the same thin
+            // wall. The lever and its elemental light face local +Z.
+            if (!SceneInfo.Is("m05", "1") || !string.Equals(ObjectInfo.Name, "_b.cvd", System.StringComparison.OrdinalIgnoreCase))
+                return true;
+            var transform = GetGameEntity().Transform;
+            return UnityEngine.Vector3.Dot(player - transform.Position, transform.Forward) > 0f;
+        }
+
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => true;
 
         public override IEnumerator InteractAsync(InteractionContext ctx)

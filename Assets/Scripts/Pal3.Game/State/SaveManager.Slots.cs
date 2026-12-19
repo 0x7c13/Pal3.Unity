@@ -1648,8 +1648,7 @@ namespace Pal3.Game.State
                 RestoreProgressState(snapshot);
                 _sceneStateManager.RestoreOverrides(snapshot.World);
                 _sceneStateManager.RestoreMonsters(snapshot.Monsters);
-                if (!string.IsNullOrEmpty(snapshot.ScriptMusic))
-                    _audioManager.RestoreScriptMusic(snapshot.ScriptMusic, snapshot.ScriptMusicLoop);
+                RestoreCheckpointMusic(snapshot);
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(snapshot.ScreenEffect));
                 Pal3.Instance.Execute(new CameraSetInitialStateOnNextSceneLoadCommand(
                     snapshot.Camera.X, snapshot.Camera.Y, snapshot.Camera.Z, snapshot.Camera.TransformOption));
@@ -1896,14 +1895,23 @@ namespace Pal3.Game.State
             onRestored?.Invoke();
         }
 
+        // Apply the same cue before scene creation and after entry scripts.
+        private void RestoreCheckpointMusic(GameSaveSnapshot snapshot)
+        {
+            string cue = snapshot.ScriptMusic ?? string.Empty;
+            int loop = snapshot.ScriptMusicLoop;
+#if PAL3A
+            if (Audio.AudioManager.IsStaleWindMusic(snapshot.City, snapshot.Scene, cue, loop))
+                cue = string.Empty;
+#endif
+            if (!string.Equals(_audioManager.CheckpointScriptMusic ?? string.Empty, cue, StringComparison.OrdinalIgnoreCase) ||
+                _audioManager.CheckpointScriptMusicLoop != loop)
+                _audioManager.RestoreScriptMusic(cue, loop);
+        }
+
         private void RestorePresentation(GameSaveSnapshot snapshot, GameScene scene)
         {
-            string currentMusic = _audioManager.CheckpointScriptMusic;
-            if (!string.Equals(currentMusic ?? string.Empty, snapshot.ScriptMusic ?? string.Empty,
-                StringComparison.OrdinalIgnoreCase) || _audioManager.CheckpointScriptMusicLoop != snapshot.ScriptMusicLoop)
-            {
-                _audioManager.RestoreScriptMusic(snapshot.ScriptMusic, snapshot.ScriptMusicLoop);
-            }
+            RestoreCheckpointMusic(snapshot);
 
             if (_postProcessManager.GetCurrentAppliedEffectMode() != snapshot.ScreenEffect)
             {

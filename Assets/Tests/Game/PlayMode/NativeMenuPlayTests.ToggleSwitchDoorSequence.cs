@@ -34,6 +34,61 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator FeedbackMazeInteractionsUseTheSelectedDistanceAndTheLeverSide()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m04", "2");
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            var player = scene.GetActorGameEntity(0);
+            var gameplay = Get<PlayerGamePlayManager>();
+            foreach (var (id, x, y) in new[] { (121, 151, 157), (122, 218, 155), (123, 218, 280), (124, 218, 406),
+                         (251, 217, 217), (254, 85, 405) })
+            {
+                var target = scene.GetSceneObject(id);
+                player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0) + Vector3.up * .1f;
+                player.Transform.Forward = (target.GetGameEntity().Transform.Position - player.Transform.Position).normalized;
+                object[] selected = { null };
+                Assert.That(Call(gameplay, "TrySelectNativeSpaceSavingPoint", selected), Is.True, id.ToString());
+                Assert.That(selected[0], Is.SameAs(target), id.ToString());
+            }
+
+            scene = LoadMazeWithoutCombatNpcs("m05", "1");
+            foreach (var (id, x, y, dx, dy) in new[] { (19, 0, 172, 5, 0), (20, 171, 203, 0, 5),
+                         (21, 88, 60, 5, 0), (22, 128, 143, 5, 0), (23, 264, 53, -5, 0) })
+            {
+                var wall = (ElementSwitchObject)scene.GetSceneObject(id);
+                var front = scene.GetTilemap().GetWorldPosition(new Vector2Int(x + dx, y + dy), 0);
+                var back = scene.GetTilemap().GetWorldPosition(new Vector2Int(x - dx, y - dy), 0);
+                Assert.That(wall.CanReachFrom(front), Is.True, id.ToString());
+                Assert.That(wall.CanReachFrom(back), Is.False, id.ToString());
+            }
+
+            // Both corridors are within the renderer's interaction radius.
+            var lever = (ElementSwitchObject)scene.GetSceneObject(22);
+            player = scene.GetActorGameEntity(0);
+            void FaceLever(int x)
+            {
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, 143));
+                player.Transform.Forward = (lever.GetGameEntity().Transform.Position - player.Transform.Position).normalized;
+                Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+                Assert.That(lever.IsDirectlyInteractable(Vector3.Distance(center, lever.GetRendererBounds().ClosestPoint(center))), Is.True);
+            }
+
+            FaceLever(125);
+            Assert.That(Call(gameplay, "CanInvestigateFromPointer", scene, lever), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(Field(lever, "_pendingOwner"), Is.Null);
+            FaceLever(132);
+            Assert.That(Call(gameplay, "CanInvestigateFromPointer", scene, lever), Is.True);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+            Assert.That(Field(lever, "_pendingOwner"), Is.Not.Null);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalMechanismsRestoreAnimationIndependentlyOfSwitchAndUses()
         {
             yield return BootAndEnter();
@@ -180,7 +235,10 @@ namespace Pal3.Game.Tests
                     }
                     while (UnityEngine.Random.Range(0, 1024) < 900);
                     UnityEngine.Random.InitState(seed);
+                    using var sounds = new CallerConfirmationSoundProbe();
                     Assert.That(attempt.MoveNext(), Is.True);
+                    Assert.That(sounds.Commands.FindAll(command => command.SfxName == "we002" && command.LoopCount == 1),
+                        Has.Count.EqualTo(1));
                 }
                 finally
                 {

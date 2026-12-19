@@ -263,12 +263,12 @@ namespace Pal3.Game.Scene.SceneObjects
             AwardNativeRareChest();
         }
 
-        internal bool PassesNativeChestSpaceRange(float lastDistanceSquared)
+        internal bool PassesNativeChestSpaceRange(float distanceSquared)
         {
             float radiusSquared = _nativeChestBounds is { } box
                 ? (box.Size.x * box.Size.x + box.Size.z * box.Size.z) / 1600f : 1f / 400f;
             float threshold = SceneInfo.SceneType == SceneType.InDoor ? 1600f : 10000f;
-            return lastDistanceSquared - radiusSquared < threshold / 400f;
+            return distanceSquared - radiusSquared < threshold / 400f;
         }
 
         internal bool TryFindNativeChestApproach(GameScene scene, IGameEntity player, out Vector3 target) =>
@@ -303,14 +303,80 @@ namespace Pal3.Game.Scene.SceneObjects
             var owners = ServiceLocator.Instance.Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
             if (owners == null)
                 return false;
-            float height = owners.GetGroundHeight(ObjectInfo.LayerIndex, target);
-            if (!float.IsFinite(height) || MathF.Abs(height - player.Transform.Position.y) > 36f / 20f)
-                return false;
+            int layer = ObjectInfo.LayerIndex;
             Tilemap tiles = scene.GetTilemap();
-            return SavingPointInteractionRules.IsStraightLineClear(tiles.GetTilePosition(player.Transform.Position, ObjectInfo.LayerIndex),
-                tiles.GetTilePosition(target, ObjectInfo.LayerIndex), (x, y) =>
-                    tiles.TryGetTile(new Vector2Int(x, y), ObjectInfo.LayerIndex, out var step) &&
-                    owners.CanGoTile(ObjectInfo.LayerIndex, x, y, ObjectInfo.Id, step.DistanceToNearestObstacle));
+            Vector3 start = player.Transform.Position;
+            Vector2Int from = tiles.GetTilePosition(start, layer);
+            Vector2Int front = tiles.GetTilePosition(target, layer);
+            bool CanApproach(int x, int y) =>
+                tiles.TryGetTile(new Vector2Int(x, y), layer, out var step) &&
+                owners.CanGoTile(layer, x, y, ObjectInfo.Id, step.DistanceToNearestObstacle);
+
+            float height = owners.GetGroundHeight(layer, target);
+            if (!float.IsFinite(height))
+                return false;
+            bool heightReachable = MathF.Abs(height - start.y) <= NativeChestHeightTolerance;
+            bool frontClear = CanApproach(front.x, front.y);
+            if (heightReachable && frontClear)
+                return SavingPointInteractionRules.IsStraightLineClear(from, front, CanApproach);
+
+            // M18-1 places the fire chest's front in the NAV clearance margin.
+            // M18-3 slopes up immediately beside the water chest. Keep the
+            // authored front when possible, otherwise walk to nearby ground.
+            bool fireLedge = ObjectInfo.Id == 12 && SceneInfo.Is("m18", "1") &&
+                tiles.TryGetTile(front, layer, out var margin) && margin.DistanceToNearestObstacle == 1;
+            bool waterSlope = ObjectInfo.Id == 9 && SceneInfo.Is("m18", "3") && !heightReachable && frontClear;
+            if (!fireLedge && !waterSlope)
+                return false;
+
+            float reach = (Math.Max(box.Size.x, box.Size.z) * .5f + 108f) / 20f;
+            if (!TryFindPanguChestApproach(tiles, owners, start, target, height, reach, out var nearby))
+                return false;
+            target = nearby;
+            targetGB = nearby.ToGameBoxPosition();
+            return true;
+        }
+
+        private const float NativeChestHeightTolerance = 36f / 20f;
+
+        private bool TryFindPanguChestApproach(Tilemap tiles, NativeMinimapObjectMap owners, Vector3 start,
+            Vector3 target, float height, float reach, out Vector3 best)
+        {
+            const int radius = 3;
+            int layer = ObjectInfo.LayerIndex;
+            int id = ObjectInfo.Id;
+            Vector2Int from = tiles.GetTilePosition(start, layer);
+            Vector2Int front = tiles.GetTilePosition(target, layer);
+            // Unlike the authored approach, a substitute must be reachable
+            // without passing through the chest's own occupied tiles.
+            Func<int, int, bool> canWalk = (x, y) =>
+                tiles.TryGetTile(new Vector2Int(x, y), layer, out var tile) &&
+                owners.CanGoTile(layer, x, y, id, tile.DistanceToNearestObstacle) &&
+                owners.CanGoMovementTile(layer, x, y, tile.DistanceToNearestObstacle);
+
+            best = default;
+            float nearest = float.PositiveInfinity;
+            for (int x = front.x - radius; x <= front.x + radius; x++)
+            {
+                for (int y = front.y - radius; y <= front.y + radius; y++)
+                {
+                    Vector2Int cell = new(x, y);
+                    if ((cell - front).sqrMagnitude > radius * radius || !canWalk(x, y))
+                        continue;
+                    Vector3 candidate = tiles.GetWorldPosition(cell, layer);
+                    candidate.y = owners.GetGroundHeight(layer, candidate);
+                    float distance = (candidate - target).sqrMagnitude;
+                    if (!float.IsFinite(distance) || distance >= nearest ||
+                        MathF.Abs(candidate.y - start.y) > NativeChestHeightTolerance ||
+                        MathF.Abs(candidate.y - height) > NativeChestHeightTolerance ||
+                        (candidate - ScriptMovementPosition).sqrMagnitude > reach * reach ||
+                        !SavingPointInteractionRules.IsStraightLineClear(from, cell, canWalk))
+                        continue;
+                    nearest = distance;
+                    best = candidate;
+                }
+            }
+            return float.IsFinite(nearest);
         }
 
         internal bool EnqueueNativeRareChestInteraction(InteractionContext context)

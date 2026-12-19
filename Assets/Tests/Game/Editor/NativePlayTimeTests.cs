@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using System.Security.Cryptography;
     using System.Text;
     using Engine.Services;
+    using Newtonsoft.Json.Linq;
     using NUnit.Framework;
     using State;
 
@@ -308,20 +309,18 @@ namespace Pal3.Game.Tests
             Assert.That(store.Write(1, second, IsValidSnapshot), Is.True);
 
             string primaryPath = store.GetSlotPath(1);
-            string primaryJson = File.ReadAllText(primaryPath).Split('\n', 2)[1];
-            string negativeJson = primaryJson.Replace("\"PlayTimeSeconds\": 5000.0", "\"PlayTimeSeconds\": -12.5");
-            Assert.That(negativeJson, Is.Not.EqualTo(primaryJson));
-            File.WriteAllText(primaryPath, WrapChecksum(negativeJson));
+            var primary = JObject.Parse(File.ReadAllText(primaryPath).Split('\n', 2)[1]);
+            primary["PlayTimeSeconds"] = -12.5d;
+            File.WriteAllText(primaryPath, WrapChecksum(primary.ToString()));
 
             var fallback = new SaveSlotStore(_root).Read(1, IsValidSnapshot);
             Assert.That(fallback.RecoveredBackup, Is.True);
             Assert.That(fallback.Snapshot.PlayTimeSeconds, Is.EqualTo(4567.25d));
 
             // Simulate a pre-existing v2 save file that omits PlayTimeSeconds completely -> defaults to 0.
-            string legacyJson = RemoveJsonPropertyLine(primaryJson, "\"PlayTimeSeconds\":");
-            Assert.That(legacyJson, Does.Not.Contain("PlayTimeSeconds"));
+            Assert.That(primary.Remove("PlayTimeSeconds"), Is.True);
             string slotTwoPath = store.GetSlotPath(2);
-            File.WriteAllText(slotTwoPath, WrapChecksum(legacyJson));
+            File.WriteAllText(slotTwoPath, WrapChecksum(primary.ToString()));
 
             var legacy = new SaveSlotStore(_root).Read(2, IsValidSnapshot);
             Assert.That(legacy.RecoveredBackup, Is.False);
@@ -395,28 +394,6 @@ namespace Pal3.Game.Tests
             using var sha256 = SHA256.Create();
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(json))).Replace("-", string.Empty);
             return $"PAL3SAVE {digest}\n{json}";
-        }
-
-        private static string RemoveJsonPropertyLine(string json, string propertyToken)
-        {
-            var lines = json.Split('\n');
-            var builder = new StringBuilder(json.Length);
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (lines[i].Contains(propertyToken, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (builder.Length > 0)
-                {
-                    builder.Append('\n');
-                }
-
-                builder.Append(lines[i]);
-            }
-
-            return builder.ToString();
         }
     }
 }

@@ -43,19 +43,24 @@ namespace Pal3.Game.Scene.SceneObjects
             return sceneObjectGameEntity;
         }
 
-#if PAL3
         public override UnityEngine.Bounds GetRendererBounds()
         {
+#if PAL3
             // Xuejian's bed has no mesh. Its origin is across the room from
             // the world-space investigation box used by Q05 script 1405.
             if (!SceneInfo.Is("q05", "n09") || ObjectInfo.Id != 3)
                 return base.GetRendererBounds();
+#elif PAL3A
+            // The M18 stone inscription is over fourteen units from the
+            // nearest floor at its origin. Match its pointer investigation box.
+            if (!SceneInfo.Is("m18", "2") || ObjectInfo.Id != 10)
+                return base.GetRendererBounds();
+#endif
 
             var bounds = new UnityEngine.Bounds(ObjectInfo.GameBoxBoundsMin.ToUnityPosition(), UnityEngine.Vector3.zero);
             bounds.Encapsulate(ObjectInfo.GameBoxBoundsMax.ToUnityPosition());
             return bounds;
         }
-#endif
 
         public override bool IsDirectlyInteractable(float distance)
         {

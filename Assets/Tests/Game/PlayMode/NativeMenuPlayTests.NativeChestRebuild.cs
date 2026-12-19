@@ -31,6 +31,82 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeChest41RaisedAboveTheInnFloorCanBeOpenedFromTheAisle()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q06", "n03");
+            var chest = scene.GetSceneObject(2);
+            var player = scene.GetActorGameEntity(0);
+            var inventory = Get<InventoryManager>();
+            int count = inventory.GetQuantity(6401);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 14, 4));
+            Vector3 center = chest.ScriptMovementPosition;
+            player.Transform.LookAt(new Vector3(center.x, player.Transform.Position.y, center.z));
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(center.y - player.Transform.Position.y, Is.GreaterThan(2f));
+            Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !chest.IsActivated, "open Q06/N03 chest 2 from below");
+            Assert.That(inventory.GetQuantity(6401), Is.EqualTo(count + 1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeChest41DoesNotLoseTheFloorHeightOnItsBlockedTile()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q02", "x");
+            var chest = scene.GetSceneObject(17);
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 53, 48));
+            Assert.That(player.Transform.Position.y, Is.GreaterThan(25f));
+            Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+            Vector3 offset = player.Transform.Position - chest.ScriptMovementPosition;
+            offset.y = 0f;
+            Assert.That(chest.CanInteractNativeChest41FromSpace(scene, player, offset.sqrMagnitude), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator NativeChest41SpaceRejectsTheUpperCliffButOpensFromTheAisle()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m09", "1");
+            var chest = scene.GetSceneObject(8);
+            var player = scene.GetActorGameEntity(0);
+            var inventory = Get<InventoryManager>();
+            int count = inventory.GetQuantity(6406);
+
+            void FaceChest(int x, int y)
+            {
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                Vector3 center = chest.GetGameEntity().Transform.Position;
+                player.Transform.LookAt(new Vector3(center.x, player.Transform.Position.y, center.z));
+                Physics.SyncTransforms();
+            }
+
+            FaceChest(128, 301);
+            yield return null;
+            Assert.That(player.Transform.Position.y - chest.GetGameEntity().Transform.Position.y, Is.GreaterThan(3f));
+            Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.False);
+            Vector3 offset = player.Transform.Position - chest.ScriptMovementPosition;
+            offset.y = 0f;
+            Assert.That(chest.PassesNativeChestSpaceRange(offset.sqrMagnitude), Is.True);
+            Assert.That(chest.CanInteractNativeChest41FromSpace(scene, player, offset.sqrMagnitude), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return null;
+            Assert.That(chest.NativeChestRecord.InteractionState, Is.Zero, "Opening an A41 chest from the upper cliff");
+            Assert.That(chest.IsActivated, Is.True);
+            Assert.That(inventory.GetQuantity(6406), Is.EqualTo(count));
+
+            FaceChest(136, 305);
+            yield return null;
+            Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !chest.IsActivated, "open M09/1 chest 8 from below");
+            Assert.That(inventory.GetQuantity(6406), Is.EqualTo(count + 1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeChest41PointerRejectsRemoteLayerAndBarrierBeforeRewardButAdmitsAnAccessibleNearChest()
         {
             using var poses = new GhostEntryProcessIsolation();
@@ -143,8 +219,16 @@ namespace Pal3.Game.Tests
                 Assert.That(map.TryGetInvestigationRayHit(chest.ObjectInfo.Id, ray, out _), Is.True);
                 Assert.That(Call(gameplay, "SelectNativeInteractionActor", (Ray?)ray), Is.Null);
                 typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)tap);
+                bool CanOpenWithSpace()
+                {
+                    Vector3 offset = player.Transform.Position - chest.ScriptMovementPosition;
+                    offset.y = 0f;
+                    return chest.CanInteractNativeChest41FromSpace(scene, player, offset.sqrMagnitude);
+                }
+
                 void AssertRejected()
                 {
+                    Assert.That(CanOpenWithSpace(), Is.False);
                     Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.False);
                     Assert.That(chest.NativeChestRecord.InteractionState, Is.Zero);
                     Assert.That(chest.NativeChestRecord.SubState, Is.Zero);
@@ -164,6 +248,7 @@ namespace Pal3.Game.Tests
                 chest.ObjectInfo = updatedInfo2;
                 map.Refresh(); // finish restoring the controlled other-floor footprint first
                 Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+                Assert.That(CanOpenWithSpace(), Is.True);
                 Assert.That(blocked, Is.GreaterThanOrEqualTo(0), "A controlled intervening distance barrier must block this nonzero approach line.");
                 bool hadBarrierDistance = distances[layer].TryGetValue(blocked, out byte barrierDistance);
                 try

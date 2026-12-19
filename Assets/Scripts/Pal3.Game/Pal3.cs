@@ -964,8 +964,17 @@ namespace Pal3.Game
 
         private void RefreshSceneWeapon(int actorId)
         {
-            _sceneManager.GetCurrentScene()?.GetActorGameEntity(actorId)?
-                .GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+            var scene = _sceneManager.GetCurrentScene();
+            if (scene == null)
+                return;
+
+            // A story stand-in can be performing a looping weapon pose
+            // while the party member who owns the equipment is hidden.
+            foreach (var actor in scene.GetAllActors().Values)
+            {
+                if (actor.WeaponActorId == actorId)
+                    scene.GetActorGameEntity(actor.Id)?.GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+            }
         }
 
         private void OnLowMemory()

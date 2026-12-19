@@ -20,6 +20,44 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FeedbackPanguChestsOpenFromTheFireLedgeAndWaterSlope()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            using var errors = new RareChestUnexpectedErrors();
+            using var world = new RareChestWorldScope();
+            foreach (var (room, id, role, x, y) in new[] { ("1", 12, 0, 55, 107), ("3", 9, 1, 118, 8) })
+            {
+                var scene = LoadMazeWithoutCombatNpcs("m18", room);
+                var chest = (RareChestObject)scene.GetSceneObject(id);
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(role));
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(role, 0));
+                Pal3.Instance.Execute(new ActorSetYPositionCommand(role, 0));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(role, x, y));
+                var player = scene.GetActorGameEntity(role);
+                var map = Get<MinimapManager>().GetNativeObjectOwnershipMap(scene);
+                map.Refresh();
+                var position = scene.GetTilemap().GetWorldPosition(new Vector2Int(x, y), 0);
+                position.y = map.GetGroundHeight(0, position) + .1f;
+                player.Transform.Position = position + Vector3.up * 5f;
+                Assert.That(chest.TryFindNativeChestApproach(scene, player, out _), Is.False);
+                player.Transform.Position = position;
+                Assert.That(chest.TryFindNativeChestApproach(scene, player, out var target), Is.True, room);
+                var cell = scene.GetTilemap().GetTilePosition(target, 0);
+                Assert.That(GamePlay.SavingPointInteractionRules.IsStraightLineClear(new Vector2Int(x, y), cell,
+                    (tx, ty) => scene.GetTilemap().TryGetTile(new Vector2Int(tx, ty), 0, out var tile) &&
+                        map.CanGoMovementTile(0, tx, ty, tile.DistanceToNearestObstacle)), Is.True);
+                NativeBattleRandom.Restore(0, 31);
+                RareChestRunFormalCoordinator(chest);
+                yield return Native17WaitForRendered(() => chest.NativeChestLastDecision.HasValue && !chest.HasNativeChestAction,
+                    $"M18/{room} chest {id} from {position} via {target}");
+                Assert.That(chest.NativeChestLastDecision.Value.Result, Is.EqualTo(NativeRareChestRules.Outcome.Open));
+            }
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FeedbackShaoyangChestApproachesTheNativeFrontAndAwardsOnce()
         {
             using var poses = new GhostEntryProcessIsolation();

@@ -63,15 +63,14 @@ namespace Pal3.Game.GamePlay
 #endif
         }
 
-        internal static int FindNativeSpaceCandidate(IReadOnlyList<SpaceCandidate> candidates,
-            Vector3 player, Vector3 forward, int layer, out float lastDistanceSquared)
+        // Original SCN order determines the last eligible distance. Keep
+        // it separate from the selected object's horizontal distance.
+        internal static (int Index, float NearestSquared, float LastSquared) FindNativeSpaceCandidate(
+            IReadOnlyList<SpaceCandidate> candidates, Vector3 player, Vector3 forward, int layer)
         {
             int nearest = -1;
             float minimum = float.PositiveInfinity;
-            lastDistanceSquared = float.NaN;
-            // Native Scene enumerates allocations in original SCN order. Its
-            // final range check intentionally uses the last accepted distance,
-            // although its selected object is the nearest allocation.
+            float lastDistanceSquared = float.NaN;
             for (int index = 0; index < candidates.Count; index++)
             {
                 SpaceCandidate candidate = candidates[index];
@@ -87,10 +86,10 @@ namespace Pal3.Game.GamePlay
                     nearest = index;
                 }
             }
-            return nearest;
+            return (nearest, minimum, lastDistanceSquared);
         }
 
-        internal static bool PassesSavingPointSpaceRange(float lastDistanceSquared) => lastDistanceSquared < 10001f / 400f;
+        internal static bool PassesSavingPointSpaceRange(float distanceSquared) => distanceSquared < 10001f / 400f;
 
         internal static Vector3 GetApproachTarget(Vector3 player, Vector3 point)
         {
