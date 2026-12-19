@@ -140,7 +140,8 @@ namespace Pal3.Game.Dev
             List<KeyValuePair<int, int>> candidates = CollectNativeEquipmentCandidates(actorId, activeSlot);
             int equippedId = _progress.GetEquipment(actorId, activeSlot);
             bool canUnequip = equippedId != 0 && PlayerProgressManager.CanManuallyUnequip(activeSlot);
-            int[] baseCurrent = _progress.GetCurrentAttributes(actorId);
+            // A successful swap rebuilds this page. Hover and selection share one baseline.
+            int[] baseline = GetEquipmentComparisonBaseline(actorId);
 
             int? selectedCandidate = null;
             if (!inspectEquipped && selected.HasValue && candidates.Any(pair => pair.Key == selected.Value))
@@ -183,8 +184,6 @@ namespace Pal3.Game.Dev
             TextMeshProUGUI detailDesc = NativeDescription("EquipDetailDesc",
                 new Rect(innerX, infoRect.y + descriptionOffset, innerW, 68), 14, out ScrollRect descriptionScroll);
 
-            string deltaText = string.Empty;
-
             Button equipActionButton = null;
             Button unequipActionButton = null;
             var rowHighlights = new Dictionary<int, Image>();
@@ -213,10 +212,10 @@ namespace Pal3.Game.Dev
                 int compareTargetId = previewUnequip ? 0 : (previewCanEquip ? previewCandidateId.Value : equippedId);
                 bool comparingChange = previewUnequip || previewCanEquip;
                 int[] deltas = comparingChange
-                    ? ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, compareTargetId)
+                    ? ComputeNativeEquipmentDeltas(actorId, activeSlot, compareTargetId, baseline)
                     : new int[12];
 
-                UpdateTopAttributeComparison(topStats, baseCurrent, deltas);
+                UpdateTopAttributeComparison(topStats, baseline, deltas);
 
                 int showItemId = previewUnequip ? equippedId : (previewCandidateId ?? equippedId);
                 if (showItemId != 0 && _inventory.TryGetItemInfo(showItemId, out GameItemInfo item))
@@ -244,17 +243,33 @@ namespace Pal3.Game.Dev
                         detailBadge.text = $"当前已装备 · {EquipmentLabels[(int)activeSlot]}";
                     }
 
-                    detailDesc.text = FormatNativeDescription(item.Description);
-                    if (previewCandidateId.HasValue && !previewCanEquip)
+                    bool unavailable = previewCandidateId.HasValue && !previewCanEquip;
+                    string description = DescribeNativeEquipment(item, actorId, activeSlot, !unavailable);
+                    if (unavailable)
                     {
-                        deltaText = $"{_progress.GetName(actorId)}不可装备此物品";
+                        description += $"\n{_progress.GetName(actorId)}不可装备此物品";
                     }
-                    else
+                    else if (comparingChange)
                     {
-                        int[] displayedBonuses = comparingChange ? deltas
-                            : ComputeNativeEquipmentDeltas(actorId, activeSlot, equippedId, 0).Select(value => -value).ToArray();
-                        deltaText = BuildNativeEquipmentBonusText(item, displayedBonuses);
+                        // The top panel already compares everything except maximum HP, SP and MP.
+#if PAL3A
+                        // The item line already shows its SP cap bonus. Keep the net
+                        // change when taking it off or replacing another SP bonus.
+                        if (deltas[1] > 0 && item.AttributeImpacts.TryGetValue(ActorAttributeType.Sp, out var sp) &&
+                            sp.Type == AttributeImpactType.Absolute && sp.Value == deltas[1])
+                        {
+                            deltas[1] = 0;
+                        }
+#endif
+                        string changes = FormatEquipmentAttributes(deltas, count: 3);
+                        if (changes.Length > 0)
+                        {
+                            string action = previewUnequip ? "卸下" : "换装";
+                            description += $"\n{action}上限变化：{changes}";
+                        }
                     }
+
+                    detailDesc.text = description;
                 }
                 else
                 {
@@ -265,10 +280,8 @@ namespace Pal3.Game.Dev
                     detailDesc.text = candidates.Count > 0
                         ? "悬停或点选右侧列表预览属性变化，点击“装备”按钮穿戴。"
                         : "背包中没有此部位的装备。";
-                    deltaText = string.Empty;
                 }
 
-                detailDesc.text += "\n" + deltaText;
                 ResizeNativeDescription(detailDesc, descriptionScroll);
 
                 if (equipActionButton != null)
@@ -626,15 +639,29 @@ namespace Pal3.Game.Dev
                 GetImpact(ActorAttributeType.Earth);
         }
 
-        private int[] ComputeNativeEquipmentDeltas(int actorId, EquipmentSlot slot, int currentItemId, int candidateItemId)
+        private int[] GetEquipmentComparisonBaseline(int actorId)
         {
+            // Compare vital caps and the currently displayed non-vital attributes.
             int[] current = _progress.GetCurrentAttributes(actorId);
-            int[] preview = _progress.PreviewEquipmentAttributes(actorId, slot, candidateItemId);
-            int[] currentMaximum = _progress.GetMaximumAttributes(actorId);
-            int[] previewMaximum = _progress.PreviewEquipmentMaximumAttributes(actorId, slot, candidateItemId);
-            return preview.Select((value, index) => index < 3
-                ? previewMaximum[index] - currentMaximum[index]
-                : value - current[index]).ToArray();
+            Array.Copy(_progress.GetMaximumAttributes(actorId), current, 3);
+            return current;
+        }
+
+        private int[] ComputeNativeEquipmentDeltas(int actorId, EquipmentSlot slot, int candidateItemId, int[] baseline = null)
+        {
+            if (_progress.GetEquipment(actorId, slot) == candidateItemId)
+            {
+                return new int[12];
+            }
+
+            baseline ??= GetEquipmentComparisonBaseline(actorId);
+            int[] deltas = _progress.PreviewEquipmentMaximumAttributes(actorId, slot, candidateItemId);
+            for (int i = 0; i < deltas.Length; i++)
+            {
+                deltas[i] -= baseline[i];
+            }
+
+            return deltas;
         }
 
         private static void UpdateTopAttributeComparison(TopAttributeLabels labels, int[] current, int[] deltas)
@@ -674,41 +701,139 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private static string BuildNativeEquipmentBonusText(GameItemInfo item, int[] deltas)
+        // A few original GDB stat lines disagree with their equipment effects.
+        // Limit corrections to the affected variant and the original text.
+        private static string NativeEquipmentDescription(GameItemInfo item)
         {
-            var sb = new StringBuilder();
-            string[] names = { "精", "气", "神", "武", "防", "速", "运", "水", "火", "风", "雷", "土" };
-            for (int i = 0; i < 12; i++)
+            string text = item.Description.TrimEnd();
+            string CorrectEnding(string original, string corrected, string traditional = null, string traditionalCorrection = null)
             {
-                if (deltas[i] != 0)
+                if (text.EndsWith(original, StringComparison.Ordinal))
                 {
-                    string sign = deltas[i] > 0 ? "+" : string.Empty;
-                    sb.Append($"{names[i]}{sign}{deltas[i]} ");
+                    return text.Substring(0, text.Length - original.Length) + corrected;
+                }
+
+                return traditional != null && text.EndsWith(traditional, StringComparison.Ordinal)
+                    ? text.Substring(0, text.Length - traditional.Length) + (traditionalCorrection ?? corrected)
+                    : text;
+            }
+
+#if PAL3A
+            // Weapon states are enabled by Flags, not by the probability field.
+            bool WeaponStateDisabled(ActorCombatStateType state) =>
+                item.CombatStates.TryGetValue(state, out var effect) && effect.Flags == 0;
+#endif
+
+            string correctedText = item.Id switch
+            {
+#if PAL3
+                8113 => CorrectEnding("$火 运+1 经验+5%", "$火 经验+5%", "$火 運+1 經驗+5%", "$火 經驗+5%"),
+                8131 => CorrectEnding("$火 武+10 速+1", "$火 武+15 速+1"),
+                82206 => CorrectEnding("$水 武+60", "$火 武+60"),
+                83009 => CorrectEnding("$风 防+40 速+1", "$防+40 速+1", "$風 防+40 速+1"),
+                84122 => CorrectEnding("$雷 防+90 运+1", "$防+90 运+1", "$雷 防+90 運+1", "$防+90 運+1"),
+#elif PAL3A
+                // Passive equipment only grants poison resistance from the state table.
+                8146 => CorrectEnding(" 15%概率隐身", "", " 15%概率隱身"),
+                8148 when item.CriticalAttackAmplifyPercentage == 0 => CorrectEnding(" 爆击+10%", "", " 爆擊+10%"),
+                8156 => CorrectEnding("$回到迷宫入口", "$土 回到迷宫入口", "$回到迷宮入口", "$土 回到迷宮入口"),
+                80005 => CorrectEnding("气恢复2", "气上限+2 每回合气恢复2%", "氣恢復2", "氣上限+2 每回合氣恢復2%"),
+                80012 => CorrectEnding("$防+28 运-1", "$防+28 速-1", "$防+28 運-1"),
+                82104 or 82414 or 82513 when WeaponStateDisabled(ActorCombatStateType.PoisonFire) => CorrectEnding(" 火毒", ""),
+                82204 or 82504 when WeaponStateDisabled(ActorCombatStateType.PoisonThunder) => CorrectEnding(" 雷毒", ""),
+                82213 when WeaponStateDisabled(ActorCombatStateType.PoisonEarth) => CorrectEnding(" 土毒", ""),
+                // Settlement counts experience bonuses from non-weapon slots only.
+                82311 => CorrectEnding(" 经验+5%", "", " 經驗+5%"),
+                82312 => CorrectEnding("$火 武+120", "$火 武+125"),
+                82402 when WeaponStateDisabled(ActorCombatStateType.PoisonWater) => CorrectEnding(" 水毒", ""),
+                82510 when WeaponStateDisabled(ActorCombatStateType.Forbidden) => CorrectEnding(" 禁", ""),
+                83009 or 84024 or 84122 => CorrectEnding("气恢复4", "气上限+4 每回合气恢复4%", "氣恢復4", "氣上限+4 每回合氣恢復4%"),
+#endif
+                // Dying is derived from HP. Normal attacks only roll states before it.
+                _ when item.Type == ItemType.Weapon && item.CombatStates.ContainsKey(ActorCombatStateType.Dying)
+                    => CorrectEnding(" 濒死", "", " 瀕死"),
+                _ => text,
+            };
+
+            string description = FormatNativeDescription(correctedText);
+            if (item.CriticalAttackAmplifyPercentage > 0 &&
+                !description.Contains("暴击") && !description.Contains("爆击") &&
+                !description.Contains("暴擊") && !description.Contains("爆擊"))
+            {
+                description += $"\n暴击伤害+{item.CriticalAttackAmplifyPercentage}%";
+            }
+
+            if (item.AttackHitCount > 1 && !description.Contains("连击") && !description.Contains("連擊"))
+            {
+                description += $"\n连击×{item.AttackHitCount}";
+            }
+
+            if (item.SpecialSkillSuccessRate > 0 && !description.Contains("特技"))
+            {
+                description += $"\n特技成功率+{item.SpecialSkillSuccessRate}%";
+            }
+
+            if (item.CombatStates.TryGetValue(ActorCombatStateType.PoisonResist, out var resist) &&
+                resist.Value != 0 && !description.Contains("避毒"))
+            {
+                description += "\n避毒";
+            }
+
+            // Match the accessory passives in BattleDefinitionCompiler and BattleSession.
+            if (item.Type == ItemType.Wearable)
+            {
+                description += item.Id switch
+                {
+#if PAL3
+                    8110 => "\n受物理攻击时有4%概率反弹",
+                    8114 => "\n战斗开始时有10%概率隐身",
+#elif PAL3A
+                    8108 => "\n受物理攻击时有4%概率反弹",
+                    8159 when !text.Contains('$') => "\n每回合气、神恢复5% 经验+5%",
+#endif
+                    _ when item.ItemSpecialType == ItemSpecialType.ExIncrease15Percent => "\n战后金钱+5% 战斗中使用药品恢复量+10%",
+                    _ when (int)item.ItemSpecialType == 22 => "\n战斗中使用药品恢复量+10%",
+                    _ when (int)item.ItemSpecialType == 23 => "\n普通攻击有5%概率尝试偷窃",
+                    _ => string.Empty,
+                };
+            }
+
+            return description;
+        }
+
+        private string DescribeNativeEquipment(GameItemInfo item, int actorId, EquipmentSlot slot, bool canPreview)
+        {
+            string description = NativeEquipmentDescription(item);
+            if (canPreview && !item.Description.Contains('$'))
+            {
+                // Compare with an empty slot to show the item's own contribution,
+                // including the current purification of Jing Tian's magic sword.
+                int[] empty = _progress.PreviewEquipmentMaximumAttributes(actorId, slot, 0);
+                int[] worn = _progress.PreviewEquipmentMaximumAttributes(actorId, slot, (int)item.Id);
+                string stats = FormatEquipmentAttributes(worn, empty);
+                if (stats.Length > 0)
+                {
+                    description += "\n" + stats;
                 }
             }
 
-            if (item.SpSavingPercentage > 0)
+            return description;
+        }
+
+        private static string FormatEquipmentAttributes(int[] values, int[] baseline = null, int count = 12)
+        {
+            const string names = "精气神武防速运水火风雷土";
+            var sb = new StringBuilder();
+            for (int i = 0; i < count; i++)
             {
-                sb.Append($"气耗-{item.SpSavingPercentage}% ");
+                int delta = values[i] - (baseline?[i] ?? 0);
+                if (delta != 0)
+                {
+                    sb.Append($"{names[i]}{delta:+0;-0} ");
+                }
             }
 
-            if (item.MpSavingPercentage > 0)
-            {
-                sb.Append($"神耗-{item.MpSavingPercentage}% ");
-            }
-
-            if (item.CriticalAttackAmplifyPercentage > 0)
-            {
-                sb.Append($"暴击+{item.CriticalAttackAmplifyPercentage}% ");
-            }
-
-            if (item.AttackHitCount > 1)
-            {
-                sb.Append($"连击×{item.AttackHitCount} ");
-            }
-
-            string result = sb.ToString().Trim();
-            return string.IsNullOrEmpty(result) ? "无属性变化" : result;
+            return sb.ToString().TrimEnd();
         }
 
         private static string GetNativeEquipWordArt(EquipmentSlot slot)

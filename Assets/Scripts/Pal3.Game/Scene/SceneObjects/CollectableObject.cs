@@ -13,6 +13,8 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
+    using Engine.Services;
+    using GameSystems.Inventory;
 
     [ScnSceneObject(SceneObjectType.Collectable)]
     public sealed class CollectableObject : SceneObject
@@ -32,7 +34,7 @@ namespace Pal3.Game.Scene.SceneObjects
         internal bool IsAvailableHiddenTreasure => ObjectInfo.Parameters[1] == 1 && CanCollectReward && !OwnsHiddenTreasure;
 
         private bool OwnsHiddenTreasure => ObjectInfo.Parameters[1] == 1 &&
-            Engine.Services.ServiceLocator.Instance.Get<GameSystems.Inventory.InventoryManager>().GetQuantity(ObjectInfo.Parameters[0]) > 0;
+            ServiceLocator.Instance.Get<InventoryManager>().GetQuantity(ObjectInfo.Parameters[0]) > 0;
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted() => false;
 
@@ -66,12 +68,17 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void Collect()
         {
+#if PAL3
+            if (!CheckPickupCapacity())
+                return;
+#endif
             if (!TryCollectReward())
                 return;
 
-            if (ObjectInfo.Parameters[0] != 0) // Game item
+            int itemId = ObjectInfo.Parameters[0];
+            if (itemId != 0) // Game item
             {
-                Pal3.Instance.Execute(new InventoryAddItemCommand(ObjectInfo.Parameters[0], 1));
+                Pal3.Instance.Execute(new InventoryAddItemCommand(itemId, 1));
             }
 
             // Money is independent of the item (Q09/BN01A #2 grants both).

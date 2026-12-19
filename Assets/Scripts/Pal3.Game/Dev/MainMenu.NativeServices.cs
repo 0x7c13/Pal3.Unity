@@ -877,7 +877,7 @@ namespace Pal3.Game.Dev
             metaText.fontSizeMax = 13f;
 
             float descTop = paperTop;
-            string stats = FormatItemStats(item);
+            var (stats, desc) = NativeServiceItemDetails(item);
             if (!string.IsNullOrEmpty(stats))
             {
                 float statsWidth = frame.width - 36f;
@@ -887,7 +887,6 @@ namespace Pal3.Game.Dev
                 descTop += statsHeight + 4f;
             }
 
-            string desc = CleanServiceText(item.Description);
             if (!string.IsNullOrWhiteSpace(footerNote))
                 desc = string.IsNullOrWhiteSpace(desc) ? footerNote : $"{desc}\n\n{footerNote}";
 
@@ -1012,7 +1011,7 @@ namespace Pal3.Game.Dev
 #if PAL3
                             deltas = fitting?.PreviewDeltas(actorId, target, selectedItemId);
 #endif
-                            deltas ??= ComputeNativeEquipmentDeltas(actorId, target, _progress.GetEquipment(actorId, target), selectedItemId);
+                            deltas ??= ComputeNativeEquipmentDeltas(actorId, target, selectedItemId);
                             RenderEquipDeltaArrows(actorId, deltas, new Rect(infoX, top, infoWidth, 48), primaryText);
                         }
                     }
@@ -1100,8 +1099,16 @@ namespace Pal3.Game.Dev
             _ => null,
         };
 
-        private static string FormatItemStats(GameItemInfo item)
+        private static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
         {
+            // Equipment already lists its bonuses in the description. Only the
+            // ancient value belongs on a separate line in the shop and forge.
+            string ancient = item.AncientValue > 0 ? $"古值{item.AncientValue}" : string.Empty;
+            if (ResolveEquipmentSlot(item.Type).HasValue)
+            {
+                return (ancient, NativeEquipmentDescription(item));
+            }
+
             var parts = new List<string>();
             if (item.AttributeImpacts != null)
             {
@@ -1123,10 +1130,10 @@ namespace Pal3.Game.Dev
                 Append(ActorAttributeType.Mp, "神");
             }
 
-            if (item.AncientValue > 0)
-                parts.Add($"古值{item.AncientValue}");
+            if (ancient.Length > 0)
+                parts.Add(ancient);
 
-            return string.Join(" ", parts);
+            return (string.Join(" ", parts), CleanServiceText(item.Description));
         }
 
         private static string CleanServiceText(string text) =>

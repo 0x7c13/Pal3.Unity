@@ -90,7 +90,8 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!IsActivated || ObjectInfo.Times == 0)
                 yield break;
 #elif PAL3
-            if (!CanCollectReward)
+            // Leave the chest closed so the player can make room and try again.
+            if (!CanCollectReward || !CheckPickupCapacity())
                 yield break;
 #endif
             var entity = GetGameEntity();
@@ -143,7 +144,9 @@ namespace Pal3.Game.Scene.SceneObjects
             if (!TryCollectReward())
                 return;
             ExecuteScriptIfAny();
-            if (ObjectInfo.Parameters[0] != 0)
+            // Boat contact skips OpenChestAsync. Report a full stack only after
+            // the one-shot contact has been consumed, never on every boat step.
+            if (ObjectInfo.Parameters[0] != 0 && CheckPickupCapacity())
                 Pal3.Instance.Execute(new InventoryAddItemCommand(ObjectInfo.Parameters[0], 1));
             if (ObjectInfo.Parameters[2] != 0)
                 Pal3.Instance.Execute(new InventoryAddMoneyCommand(ObjectInfo.Parameters[2]));

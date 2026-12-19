@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Command.Extensions;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using GamePlay;
     using GameSystems.MiniGames;
@@ -190,6 +191,178 @@ namespace Pal3.Game.Tests
 
             Assert.That(Get<MiniGameHost>().Current, Is.Null);
             AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator WorldMapLishushanAndCapitalBlockManualDepartureButKeepScriptViewAndOtherTowns()
+        {
+            yield return BootAndEnter();
+            var map = Get<WorldMapManager>();
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(0, 2));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(6, 1));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(9, 1));
+
+            void CheckBlocked(string city, string room, string message)
+            {
+                SceneStorageLoad(city, room);
+                Assert.That(map.CanTravelFromCurrentScene(out bool restricted, notify: false), Is.False, room);
+                Assert.That(restricted, Is.True, room);
+                Pal3.Instance.Execute(new ToggleWorldMapRequest());
+                Assert.That(map.IsVisible(), Is.False, room);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay), room);
+                var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
+                var note = (TMPro.TextMeshProUGUI)Field(native, "_noteText");
+                Assert.That(note.text, Is.EqualTo(message), room);
+            }
+
+            foreach (string room in new[] { "wb", "wn", "wnn02", "n", "ny" })
+            {
+                CheckBlocked("q04", room, "里蜀山不能御剑飞行");
+            }
+
+            foreach (string room in new[] { "q06", "q06y", "n01" })
+            {
+                CheckBlocked("q06", room, "京城不能御剑飞行");
+            }
+
+            CheckBlocked("q11", "q11", "此处不能御剑飞行");
+            map.ShowScriptView();
+            Assert.That(map.IsVisible(), Is.True);
+            map.CloseScriptView();
+            Assert.That(map.IsVisible(), Is.False);
+
+            SceneStorageLoad("q03", "q03");
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(map.GetRegionEnablementInfo()[6], Is.EqualTo(1));
+            Assert.That(map.GetRegionEnablementInfo()[9], Is.EqualTo(1));
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            Assert.That(map.IsVisible(), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator WorldMapHonorsNightScenesAndTemporaryStoryExitLocks()
+        {
+            yield return BootAndEnter();
+            var map = Get<WorldMapManager>();
+            var globals = Get<Script.IUserVariableStore<ushort, int>>();
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(0, 2));
+
+            foreach (var (city, day, night, indoor) in new[]
+            {
+                ("q02", "y", "hy", "qn01y"),
+                ("q07", "q07", "q07y", "n01y"),
+                ("q10", "q10", "q10y", "n01y")
+            })
+            {
+                foreach (string nightRoom in new[] { night, indoor })
+                {
+                    SceneStorageLoad(city, nightRoom);
+                    Assert.That(map.TryOpenForPlayer(), Is.False, nightRoom);
+                }
+
+                SceneStorageLoad(city, day);
+                Assert.That(map.TryOpenForPlayer(), Is.True, city);
+                Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            }
+
+            SceneStorageLoad("q02", "yy");
+            Assert.That(map.TryOpenForPlayer(), Is.False);
+
+            SceneStorageLoad("q02", "qn03");
+            foreach (var (start, end) in new[] { (20900, 21200), (60400, 61100), (71500, 71600), (100400, 100700) })
+            {
+                globals.Set(ScriptConstants.MainStoryVariableId, start);
+                Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False, start.ToString());
+                globals.Set(ScriptConstants.MainStoryVariableId, end);
+                Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.True, end.ToString());
+            }
+
+            foreach (var (city, start, end) in new[] { ("q03", 30700, 30900), ("q05", 50600, 60100), ("q08", 90700, 91000) })
+            {
+                SceneStorageLoad(city, city);
+                foreach (int story in new[] { start - 1, start, start + 100, end - 1, end })
+                {
+                    globals.Set(ScriptConstants.MainStoryVariableId, story);
+                    bool allowed = story < start || story >= end;
+                    Assert.That(map.CanTravelFromCurrentScene(out bool restricted, notify: false), Is.EqualTo(allowed), story.ToString());
+                    Assert.That(restricted, Is.EqualTo(!allowed));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldMapFirstShushanDepartureUnlocksOnlyAfterWenHuiDialogue()
+        {
+            yield return BootAndEnter();
+            var map = Get<WorldMapManager>();
+            var globals = Get<Script.IUserVariableStore<ushort, int>>();
+            SceneStorageLoad("q02", "hh");
+            var regions = map.GetRegionEnablementInfo();
+            regions.Clear();
+
+            globals.Set(ScriptConstants.MainStoryVariableId, 30100);
+            Assert.That(map.TryOpenForPlayer(), Is.False);
+            Assert.That(regions, Is.Empty);
+
+            globals.Set(ScriptConstants.MainStoryVariableId, 30101);
+            Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.True);
+            Assert.That(regions, Is.Empty);
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(regions.Keys, Is.EquivalentTo(new[] { 0, 1, 2, 4 }));
+            Assert.That(regions.Values, Is.All.EqualTo(2));
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator WorldMapManualDepartureFollowsTownExitScriptsWithoutMutatingQueries()
+        {
+            yield return BootAndEnter();
+            var map = Get<WorldMapManager>();
+            var globals = Get<Script.IUserVariableStore<ushort, int>>();
+            var regions = map.GetRegionEnablementInfo();
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(2, 2));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(14, 0));
+
+            SceneStorageLoad("q10", "q10");
+            globals.Set(ScriptConstants.MainStoryVariableId, 140300);
+            Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.True);
+            Assert.That(regions[14], Is.Zero);
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(regions[14], Is.EqualTo(2));
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+
+            SceneStorageLoad("q02", "qn03");
+            globals.Set(ScriptConstants.MainStoryVariableId, 60700);
+            Assert.That(map.TryOpenForPlayer(), Is.False);
+            globals.Set(ScriptConstants.MainStoryVariableId, 61100);
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            foreach (int region in new[] { 0, 1, 2, 4 })
+            {
+                Assert.That(regions[region], Is.EqualTo(2));
+            }
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+
+            SceneStorageLoad("q02", "q");
+            globals.Set(ScriptConstants.MainStoryVariableId, 180500);
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(regions[0], Is.Zero);
+            Assert.That(regions[1], Is.Zero);
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+            globals.Set(ScriptConstants.MainStoryVariableId, 180600);
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(regions[0], Is.EqualTo(2));
+            Assert.That(regions[1], Is.EqualTo(2));
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
+
+            SceneStorageLoad("q05", "q05");
+            globals.Set(ScriptConstants.MainStoryVariableId, 60100);
+            Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.True);
+            Assert.That(regions[0], Is.EqualTo(2));
+            Assert.That(map.TryOpenForPlayer(), Is.True);
+            Assert.That(regions[0], Is.Zero);
+            Assert.That(regions[1], Is.Zero);
+            Pal3.Instance.Execute(new ToggleWorldMapRequest());
         }
 #endif
 

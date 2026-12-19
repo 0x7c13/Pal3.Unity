@@ -314,7 +314,7 @@ namespace Pal3.Game.Dev
                     metaParts.Add("已制作");
 
                 string metaLine = string.Join(" · ", metaParts);
-                string statsLine = hasProdInfo ? FormatItemStats(prodInfo) : string.Empty;
+                var (statsLine, desc) = hasProdInfo ? NativeServiceItemDetails(prodInfo) : (string.Empty, string.Empty);
                 string topSubtext = string.IsNullOrEmpty(metaLine)
                     ? statsLine
                     : string.IsNullOrEmpty(statsLine)
@@ -339,7 +339,6 @@ namespace Pal3.Game.Dev
                 Rect detailScrollRect = new(infoFrame.x + 28f, paperTop + 8, infoFrame.width - 56f, detailH);
                 float detailInnerW = detailScrollRect.width - 22f;
 
-                string desc = hasProdInfo ? CleanServiceText(prodInfo.Description) : string.Empty;
                 float materialsBlockH = 30f + selected.Materials.Count * 28f;
 #if PAL3A
                 materialsBlockH += 28f;

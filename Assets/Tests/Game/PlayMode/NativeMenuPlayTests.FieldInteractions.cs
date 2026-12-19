@@ -2460,6 +2460,74 @@ namespace Pal3.Game.Tests
             Assert.That(running.Any(r => r.ScriptId == 1416), Is.EqualTo(!faceLongKui));
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator BinhuaFullMedicineStackLeavesPickupAvailableUntilThereIsRoom()
+        {
+            yield return BootAndEnter();
+            var bag = Get<GameSystems.Inventory.InventoryManager>();
+            var player = Get<PlayerGamePlayManager>();
+            var pickup = SceneStorageLoad("q02", "n06a").GetSceneObject(3);
+            int id = pickup.ObjectInfo.Parameters[0];
+            Assert.That(bag.TryAdd(id, 99), Is.True);
+            yield return (IEnumerator)Call(player, "InteractWithSceneObjectAsync", pickup, true);
+            yield return null;
+
+            Assert.That(bag.GetQuantity(id), Is.EqualTo(99));
+            Assert.That(pickup.IsActivated, Is.True);
+            var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
+            var root = (RectTransform)Field(native, "_root");
+            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
+                text.name == "Head message" && text.text.Contains("冰蟾子已达持有上限")), Is.True);
+
+            SceneStorageLoad("q02", "q02");
+            pickup = SceneStorageLoad("q02", "n06a").GetSceneObject(3);
+            Assert.That(pickup.IsActivated, Is.True);
+            Assert.That(bag.TryTake(id, 1), Is.True);
+            yield return (IEnumerator)Call(player, "InteractWithSceneObjectAsync", pickup, true);
+            yield return null;
+            Assert.That(bag.GetQuantity(id), Is.EqualTo(99));
+            Assert.That(pickup.IsActivated, Is.False);
+            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
+                text.name == "Head message" && text.text.Contains("得到冰蟾子")), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FullMedicineChestCanBeRetriedOnFootAndReportsBoatContactOnce()
+        {
+            yield return BootAndEnter();
+            var bag = Get<GameSystems.Inventory.InventoryManager>();
+            var player = Get<PlayerGamePlayManager>();
+            var chest = (ChestObject)SceneStorageLoad("m02", "1").GetSceneObject(42);
+            int item = chest.ObjectInfo.Parameters[0];
+            Assert.That(bag.TryAdd(item, 99), Is.True);
+            yield return (IEnumerator)Call(player, "InteractWithSceneObjectAsync", chest, true);
+            yield return null;
+            var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
+            var root = (RectTransform)Field(native, "_root");
+            Assert.That(bag.TryGetItemInfo(item, out var medicine), Is.True);
+            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
+                text.name == "Head message" && text.text.Contains(medicine.Name + "已达持有上限")), Is.True);
+            Assert.That(chest.CanCollectReward, Is.True);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+
+            Assert.That(bag.TryTake(item, 1), Is.True);
+            yield return (IEnumerator)Call(player, "InteractWithSceneObjectAsync", chest, true);
+            Assert.That(chest.RewardCollected, Is.True);
+            Assert.That(bag.GetQuantity(item), Is.EqualTo(99));
+
+            var riverChest = (ChestObject)SceneStorageLoad("m04", "2").GetSceneObject(1);
+            int herb = riverChest.ObjectInfo.Parameters[0];
+            Assert.That(bag.TryAdd(herb, 99), Is.True);
+            riverChest.CollectSmallChest();
+            riverChest.CollectSmallChest();
+            yield return null;
+            Assert.That(riverChest.RewardCollected, Is.True);
+            Assert.That(bag.GetQuantity(herb), Is.EqualTo(99));
+            root = (RectTransform)Field(native, "_root");
+            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Count(text =>
+                text.name == "Head message" && text.text.Contains("止血草已达持有上限")), Is.EqualTo(1));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator PickupUsesTheActualFloorWhenTheSceneLayerIsWrong()
         {
