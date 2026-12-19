@@ -8,7 +8,7 @@ namespace Pal3.Game.Dev
     using System;
     using System.IO;
     using System.Collections.Generic;
-    using System.Linq;
+    using System.Threading.Tasks;
     using Scene.Details;
     using Settings;
     using SimpleFileBrowser;
@@ -28,16 +28,15 @@ namespace Pal3.Game.Dev
                 () => _gameSettings.ToonSceneDetails = !_gameSettings.ToonSceneDetails, rebuild: true);
             var store = ScenePackStore.Current;
             List<(ScenePackTarget Target, bool Enabled)> targets;
-            bool editable = true;
+            bool editable;
             try
             {
-                targets = store.Installed();
+                targets = store.Installed(out editable);
             }
-            catch (Exception)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                // Keep uninstall available for a malformed profile without resetting the user's choices.
-                targets = store.Targets().Select(target => (target, false)).ToList();
-                editable = false;
+                SettingsText("Pack error", "无法读取插件目录，请检查存储权限。", new Rect(236, 267, 512, 38), 18);
+                return;
             }
             int pages = Math.Max(1, (targets.Count + pageSize - 1) / pageSize);
             _packPage = Math.Min(_packPage, pages - 1);
@@ -159,22 +158,47 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private void ConfirmScenePack(string path)
+        private async Task ConfirmScenePackAsync(string path)
         {
+            var store = ScenePackStore.Current;
+            Action<bool> release = null;
+            bool OwnsMenu() => ReferenceEquals(_releaseOriginalSaveReadMenu, release) && IsOpen;
+            release = back =>
+            {
+                if (!ReferenceEquals(_releaseOriginalSaveReadMenu, release))
+                {
+                    return;
+                }
+                _releaseOriginalSaveReadMenu = null;
+                _cancelOriginalDocuments = null;
+                if (back && IsOpen)
+                {
+                    ShowNativeSettingsPage();
+                }
+            };
+            ShowOriginalImportLoadingDialog("导入插件", "正在读取并检查插件……", () => release(true));
+            _releaseOriginalSaveReadMenu = release;
+            _cancelOriginalDocuments = () => release(false);
             try
             {
                 string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Android's document provider uses Unity's Java bridge on the main thread.
                 if (FileBrowserHelpers.GetFilesize(path) is <= 0 or > ScenePack.MaximumBytes)
                 {
                     throw new InvalidDataException("请选择不超过 64 MiB 的插件");
                 }
-#if UNITY_ANDROID && !UNITY_EDITOR
                 var bytes = FileBrowserHelpers.ReadBytesFromFile(path);
+                var pack = await Task.Run(() => store.PrepareImport(bytes, extension));
+#elif UNITY_WEBGL && !UNITY_EDITOR
+                var pack = store.PrepareImport(ScenePack.ReadFile(path), extension);
 #else
-                var bytes = ScenePack.ReadFile(path);
+                var pack = await Task.Run(() => store.PrepareImport(ScenePack.ReadFile(path), extension));
 #endif
-                var store = ScenePackStore.Current;
-                var pack = store.PrepareImport(bytes, extension);
+                if (!OwnsMenu())
+                {
+                    return;
+                }
                 bool replace = store.Exists(pack.Target);
                 string action = replace ? "替换" : "安装";
                 string note = replace ? "原包将被覆盖，不保留旧版。" : "";
@@ -183,7 +207,14 @@ namespace Pal3.Game.Dev
             }
             catch (Exception error)
             {
-                NativeMessage("无法导入插件", error.GetBaseException().Message, ShowNativeSettingsPage);
+                if (OwnsMenu())
+                {
+                    NativeMessage("无法导入插件", error.GetBaseException().Message, ShowNativeSettingsPage);
+                }
+            }
+            finally
+            {
+                release(false);
             }
         }
 
@@ -208,7 +239,7 @@ namespace Pal3.Game.Dev
                     ShowNativeSettingsPage();
                     return;
                 }
-                ConfirmScenePack(path);
+                _ = ConfirmScenePackAsync(path);
             }
             FileBrowser.SetFilters(false, new FileBrowser.Filter("插件", ScenePackTarget.Suffix));
             if (!FileBrowser.ShowLoadDialog(paths => Finish(paths is { Length: 1 } ? paths[0] : null), () => Finish(null),

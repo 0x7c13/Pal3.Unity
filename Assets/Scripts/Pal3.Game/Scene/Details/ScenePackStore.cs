@@ -147,7 +147,7 @@ namespace Pal3.Game.Scene.Details
 
         private static JObject NewRow(string id) => new JObject { ["id"] = id, ["enabled"] = true };
 
-        private JObject Profile(byte[] data)
+        private JObject Profile(byte[] data, List<ScenePackTarget> installed = null)
         {
             if (data == null)
             {
@@ -155,7 +155,7 @@ namespace Pal3.Game.Scene.Details
                 return new JObject
                 {
                     ["game"] = GameConstants.AppName,
-                    ["packs"] = new JArray(Targets().Select(target => NewRow(target.Id)))
+                    ["packs"] = new JArray((installed ?? Targets()).Select(target => NewRow(target.Id)))
                 };
             }
             var doc = ScenePack.Document(data);
@@ -225,12 +225,29 @@ namespace Pal3.Game.Scene.Details
             return result;
         }
 
-        internal List<(ScenePackTarget Target, bool Enabled)> Installed()
+        private static bool IsProfileReadError(Exception error) =>
+            error is IOException or UnauthorizedAccessException or InvalidDataException or Newtonsoft.Json.JsonException or DecoderFallbackException;
+
+        internal List<(ScenePackTarget Target, bool Enabled)> Installed() => Installed(out _);
+
+        internal List<(ScenePackTarget Target, bool Enabled)> Installed(out bool editable)
         {
             var targets = Targets();
+            JObject profile;
+            try
+            {
+                profile = Profile(ReadProfile(), targets);
+                editable = true;
+            }
+            catch (Exception error) when (IsProfileReadError(error))
+            {
+                // Keep uninstall available without overwriting an unreadable profile.
+                editable = false;
+                return targets.Select(target => (target, false)).ToList();
+            }
             var remaining = targets.ToDictionary(target => target.Id);
             var result = new List<(ScenePackTarget, bool)>();
-            foreach (var row in Profile(ReadProfile())["packs"])
+            foreach (var row in profile["packs"])
             {
                 if (remaining.Remove((string)row["id"], out var target))
                 {
@@ -417,7 +434,7 @@ namespace Pal3.Game.Scene.Details
             {
                 rows = Profile(ReadProfile())["packs"].Select(row => ((string)row["id"], (bool)row["enabled"])).ToList();
             }
-            catch (Exception error) when (preview == null && error is InvalidDataException or Newtonsoft.Json.JsonException or DecoderFallbackException)
+            catch (Exception error) when (preview == null && IsProfileReadError(error))
             {
                 Debug.LogWarning("插件配置无法读取，跳过所有增强包 " + error.Message);
                 yield break;
@@ -426,8 +443,10 @@ namespace Pal3.Game.Scene.Details
             {
                 rows.Add((preview.Target.Id, true));
             }
+            // Reuse warm packs before a cache miss can evict them. Emit in profile order below.
+            CollectPreload();
             var loaded = new Dictionary<string, ScenePack>();
-            foreach (var (id, enabled) in rows)
+            foreach (var (id, enabled) in rows.OrderByDescending(row => _loaded.ContainsKey(row.Id)))
             {
                 if (!enabled && id != preview?.Target.Id)
                 {

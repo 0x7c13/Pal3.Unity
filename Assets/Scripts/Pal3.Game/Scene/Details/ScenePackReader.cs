@@ -231,6 +231,15 @@ namespace Pal3.Game.Scene.Details
                 }
                 if (!files.TryGetValue(name, out var data))
                 {
+                    // Only streamed placements are exempt from the in-memory content limit.
+                    if (name.StartsWith("placements/", StringComparison.Ordinal))
+                    {
+                        remaining -= entry.Length;
+                        if (remaining < 0)
+                        {
+                            throw new InvalidDataException("插件解压内容超过 16 MiB");
+                        }
+                    }
                     using var stream = entry.Open();
                     data = ReadExact(stream, (int)entry.Length);
                     if (hashes != null && Text(hashes[name]) != Digest(data))
@@ -280,10 +289,7 @@ namespace Pal3.Game.Scene.Details
                 requires = requires
             };
             var bindings = new List<ScenePackRule>();
-            var pack = new ScenePack(target, parsed, requires, rules)
-            {
-                ContentBytes = ContentLimit - (int)remaining
-            };
+            var pack = new ScenePack(target, parsed, requires, rules);
             if (inspect)
             {
                 foreach (var item in entries)
@@ -366,6 +372,7 @@ namespace Pal3.Game.Scene.Details
                     pack.PlacementHashes.Add(file.FullName, (string)hashes[file.FullName]);
                 }
             }
+            pack.ContentBytes = ContentLimit - (int)remaining;
             return pack;
         }
     }

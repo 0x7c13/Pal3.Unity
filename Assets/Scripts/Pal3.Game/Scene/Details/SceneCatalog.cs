@@ -61,8 +61,6 @@ namespace Pal3.Game.Scene.Details
 
         internal bool HasCapabilities => _handlers.Count != 0;
 
-        internal bool Contains(string target) => _handlers.ContainsKey(target);
-
         internal bool Supports(string target, string mode) =>
             _handlers.TryGetValue(target, out var handler) && handler.Supports(mode);
 

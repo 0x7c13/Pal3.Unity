@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.IO.Compression;
     using System.Linq;
+    using System.Threading.Tasks;
     using Dev;
     using Newtonsoft.Json.Linq;
     using Scene.Details;
@@ -127,7 +128,7 @@ namespace Pal3.Game.Tests
                     ["description"] = manifest["description"],
                     ["version"] = manifest["version"],
                     ["universal"] = true,
-                    ["targets"] = new JArray(Probe.Target)
+                    ["entries"] = manifest["entries"]
                 }
             };
             return new ScenePackBundle(root, System.Text.Encoding.UTF8.GetBytes(index.ToString()), key =>
@@ -250,6 +251,20 @@ namespace Pal3.Game.Tests
                 Assert.IsFalse(store.Installed().Last().Enabled);
                 yield return Activate(ButtonFor("上一页"), "pad");
                 Assert.AreEqual(5, Rows());
+                string path = Path.Combine(root, "import.pal3pack");
+                File.WriteAllBytes(path, ProbePackage("import"));
+                var cancelled = (Task)Call(menu, "ConfirmScenePackAsync", path);
+                ButtonFor("返回").onClick.Invoke();
+                yield return new UnityEngine.WaitUntil(() => cancelled.IsCompleted);
+                cancelled.GetAwaiter().GetResult();
+                Assert.AreEqual(5, Rows());
+                Assert.AreEqual(6, store.Installed().Count);
+                var pending = (Task)Call(menu, "ConfirmScenePackAsync", path);
+                yield return new UnityEngine.WaitUntil(() => pending.IsCompleted);
+                pending.GetAwaiter().GetResult();
+                Assert.AreEqual(6, store.Installed().Count);
+                yield return Activate(ButtonFor("安装"), "pad");
+                Assert.AreEqual("import", store.Installed().Last().Target.Id);
                 ScenePackStore.Current = empty;
                 Call(menu, "ShowNativeSettings");
                 Assert.AreEqual("画面", NativeLabel("Settings section"));
@@ -382,7 +397,10 @@ namespace Pal3.Game.Tests
             {
                 var handler = new SceneCapability(Probe.Target, true, Probe.Decode, merge: true, append: true);
                 var previous = new ScenePackStore(root, new SceneCatalog(new[] { handler }));
-                var target = previous.Install(ProbePackage("feature", mode: mode)).Target;
+                var bytes = ProbePackage("feature", mode: mode);
+                var target = previous.Install(bytes).Target;
+                var bundled = new ScenePackStore(root, TestCatalog, ProbeBundle(root, bytes));
+                Assert.IsFalse(bundled.Inspect(target).Supported);
                 var current = new ScenePackStore(root, TestCatalog);
                 Assert.IsFalse(current.Inspect(target).Supported);
                 Assert.Throws<InvalidDataException>(() => current.Read(target));
@@ -548,37 +566,122 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ScenePackUnreadableProfilePausesActivationWithoutLosingChoices()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            var store = new ScenePackStore(root, TestCatalog);
+            try
+            {
+                var target = store.Install(ProbePackage("test")).Target;
+                using (File.Open(store.ProfilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Assert.IsEmpty(store.Active());
+                    Assert.IsFalse(store.Installed(out bool editable).Single().Enabled);
+                    Assert.IsFalse(editable);
+                }
+                Assert.AreEqual(target.Id, store.Active().Single().Target.Id);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void ScenePackEagerlyReadPlacementsCountOnceAgainstContentBudget()
+        {
+            const int size = 1024 * 1024;
+            using var data = new MemoryStream();
+            using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
+            {
+                using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                {
+                    writer.Write(@"{""formatVersion"":1,""id"":""test"",""version"":""1.0.0"",""games"":[""PAL3"",""PAL3A""],
+                        ""entries"":[{""target"":""scene:/current/probe"",""value"":{}}]}");
+                }
+                var buffer = new byte[size];
+                for (int i = 0; i < 16; i++)
+                {
+                    using var stream = zip.CreateEntry("placements/" + i).Open();
+                    stream.Write(buffer, 0, size);
+                }
+            }
+            byte[] bytes = data.ToArray();
+            ScenePack Parse(int count)
+            {
+                var handler = new SceneCapability(Probe.Target, true, (pack, rule, path, value, read) =>
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        Assert.AreSame(read("placements/" + i, size), read("placements/" + i, size));
+                    }
+                });
+                return ScenePack.Parse(bytes, catalog: new SceneCatalog(new[] { handler }));
+            }
+            int manifest = Parse(0).ContentBytes;
+            Assert.AreEqual(manifest + size, Parse(1).ContentBytes);
+            Assert.Throws<InvalidDataException>(() => Parse(16));
+        }
+
+        private static byte[] SizedProbePackage(string id, int mebibytes, bool compress)
+        {
+            using var data = new MemoryStream();
+            using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
+            {
+                using (var file = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                {
+                    file.Write(@"{""formatVersion"":1,""id"":""" + id +
+                        @""",""games"":[""PAL3"",""PAL3A""],""version"":""1.0.0"",""entries"":[{""target"":""scene:/current/probe"",""mode"":""disable""}]}");
+                }
+                using var stream = zip.CreateEntry("extra.bin", compress ? CompressionLevel.Fastest : CompressionLevel.NoCompression).Open();
+                var buffer = new byte[1024 * 1024];
+                for (int i = 0; i < mebibytes; i++)
+                {
+                    stream.Write(buffer, 0, buffer.Length);
+                }
+            }
+            return data.ToArray();
+        }
+
+        [Test]
+        public void ScenePackActivationReusesPreloadedPacksBeyondCacheCapacityInProfileOrder()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            var setup = new ScenePackStore(root, TestCatalog);
+            try
+            {
+                string[] ids = { "a", "b", "c" };
+                foreach (string id in ids)
+                {
+                    setup.Install(SizedProbePackage(id, 9, true));
+                }
+                var store = new ScenePackStore(root, TestCatalog);
+                store.PreloadAsync(default).GetAwaiter().GetResult();
+                var second = store.Read(ScenePackTarget.FromDirectory("b"));
+                var third = store.Read(ScenePackTarget.FromDirectory("c"));
+                var active = store.Active().ToArray();
+                CollectionAssert.AreEqual(ids, active.Select(pack => pack.Target.Id));
+                Assert.AreSame(second, active[1]);
+                Assert.AreSame(third, active[2]);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void ScenePackCacheUsesExpandedContentAndChecksRevisionBeforeReuse()
         {
-            static byte[] Pack(string id, int mebibytes, bool compress)
-            {
-                using var data = new MemoryStream();
-                using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
-                {
-                    using (var file = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
-                    {
-                        file.Write(@"{""formatVersion"":1,""id"":""" + id +
-                            @""",""games"":[""PAL3"",""PAL3A""],""version"":""1.0.0"",""entries"":[{""target"":""scene:/current/probe"",""mode"":""disable""}]}");
-                    }
-                    using var stream = zip.CreateEntry("extra.bin", compress ? CompressionLevel.Fastest : CompressionLevel.NoCompression).Open();
-                    var buffer = new byte[1024 * 1024];
-                    for (int i = 0; i < mebibytes; i++)
-                    {
-                        stream.Write(buffer, 0, buffer.Length);
-                    }
-                }
-                return data.ToArray();
-            }
-
             var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
             var store = new ScenePackStore(root, TestCatalog);
             try
             {
-                var large = store.Install(Pack("large", 2, false));
+                var large = store.Install(SizedProbePackage("large", 2, false));
                 Assert.AreSame(large, store.Read(large.Target));
-                var compressed = store.Install(Pack("compressed", 12, true));
+                var compressed = store.Install(SizedProbePackage("compressed", 12, true));
                 Assert.AreSame(large, store.Read(large.Target));
-                store.Install(Pack("another", 11, true));
+                store.Install(SizedProbePackage("another", 11, true));
                 Assert.AreSame(large, store.Read(large.Target));
                 Assert.AreNotSame(compressed, store.Read(compressed.Target));
                 File.SetLastWriteTimeUtc(large.InstalledPath, DateTime.UtcNow.AddMinutes(-5));
