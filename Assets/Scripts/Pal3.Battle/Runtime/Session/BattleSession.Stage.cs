@@ -48,8 +48,14 @@ namespace Pal3.Battle
 
         private void ResumeOriginalAtb() => _coAttackAtbPaused = false;
 
+        // MagicWait has no stage task. Until the system thread checks for a
+        // formation-dependent combo, the submitted command still owns its place.
+        private static bool HasPendingStageAction(ActionRun run) =>
+            run is { StageHandle: null } &&
+            run is not { Kind: BattleAction.Skill, SystemStarted: true, Casting: true, AwaitingBodyIdle: false };
+
         private int StageTaskCount(Actor actor) => _stage.CountOwner(actor.Initial.InstanceId) +
-            (actor.Run != null && !actor.Run.StageHandle.HasValue ? 1 : 0);
+            (HasPendingStageAction(actor.Run) ? 1 : 0);
 
         // System threads prepare a stage action before ATB/state/AI and stage traversal.
         private void PrepareStageActions()

@@ -8,6 +8,7 @@ namespace Pal3.Game.Actor
     using System;
     using System.Collections.Generic;
     using Controllers;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Data;
     using Dev.Presenters;
@@ -41,12 +42,17 @@ namespace Pal3.Game.Actor
 
             bool hasColliderAndRigidBody = actor.HasColliderAndRigidBody();
 
+            // Hold also marks looping monster idles (e.g. M04/1 in PAL3A). A finite
+            // gesture should return to that idle, but leave authored poses alone.
+            bool autoStand = actor.Info.InitBehaviour != ActorBehaviourType.Hold ||
+                (actor.Info.LoopAction == 1 && actor.IsMonsterActor() &&
+                    string.Equals(actor.Info.InitAction, ActorConstants.MonsterIdleAction, StringComparison.OrdinalIgnoreCase));
+
             ActorActionController actionController;
             switch (actor.AnimationType)
             {
                 case ActorAnimationType.Vertex:
                 {
-                    bool autoStand = actor.Info.InitBehaviour != ActorBehaviourType.Hold;
                     bool canPerformHoldAnimation = actor.Info is {InitBehaviour: ActorBehaviourType.Hold, LoopAction: 0};
                     VertexAnimationActorActionController vertexActionController =
                         actorGameEntity.AddComponent<VertexAnimationActorActionController>();
@@ -68,7 +74,8 @@ namespace Pal3.Game.Actor
                         actor,
                         hasColliderAndRigidBody,
                         isDropShadowEnabled,
-                        tintColor, autoStand: actor.Info.InitBehaviour != ActorBehaviourType.Hold);
+                        tintColor,
+                        autoStand);
                     actionController = skeletalActionController;
                     break;
                 }

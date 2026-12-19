@@ -118,8 +118,7 @@ namespace Pal3.Game.Rendering.Renderer
         }
 
         private bool _hasResources;
-        private bool _isActionInHoldState;
-        private uint _actionHoldingTick;
+        private uint? _heldAt;
         private int _lastCheckedTick = -1; // Track the last checked tick
         private float _animationTimeScale = 1f;
         private CancellationTokenSource _animationCts;
@@ -387,10 +386,16 @@ namespace Pal3.Game.Rendering.Renderer
                 throw new Exception("Animation model not initialized");
             }
 
-            PauseAnimation();
+            StartCoroutine(PlayAnimationInternalAsync(loopCount, BeginAnimation()));
+        }
 
+        private CancellationToken BeginAnimation()
+        {
+            PauseAnimation();
+            _animationCts?.Dispose();
             _animationCts = new CancellationTokenSource();
-            StartCoroutine(PlayAnimationInternalAsync(loopCount, _animationCts.Token));
+            _heldAt = null;
+            return _animationCts.Token;
         }
 
         private RenderModelOpacity CreateMaterials(string texturePath, ITexture2D texture, bool hasAlphaChannel, GameBoxMaterial sourceMaterial)
@@ -494,31 +499,20 @@ namespace Pal3.Game.Rendering.Renderer
             return bounds;
         }
 
-        public bool IsActionInHoldState()
-        {
-            return _isActionInHoldState;
-        }
+        public bool IsActionInHoldState() => _heldAt.HasValue;
 
         public void ResumeAction()
         {
-            StartCoroutine(ResumeActionInternalAsync());
+            // Consume the hold before starting the tail so it cannot be resumed twice.
+            if (_heldAt is { } tick)
+                StartCoroutine(ResumeActionInternalAsync(tick, BeginAnimation()));
         }
 
-        private IEnumerator ResumeActionInternalAsync()
+        private IEnumerator ResumeActionInternalAsync(uint tick, CancellationToken cancellationToken)
         {
-            if (!_isActionInHoldState)
-                yield break;
-            _animationCts = new CancellationTokenSource();
-            CancellationToken cancellationToken = _animationCts.Token;
-            yield return PlayOneTimeAnimationInternalAsync(_actionHoldingTick,
-                _totalGameBoxTicks, cancellationToken);
-            _isActionInHoldState = false;
-            _actionHoldingTick = 0;
-
+            yield return PlayOneTimeAnimationInternalAsync(tick, _totalGameBoxTicks, cancellationToken);
             if (!cancellationToken.IsCancellationRequested)
-            {
                 AnimationLoopPointReached?.Invoke(this, -2);
-            }
         }
 
         private IEnumerator PlayAnimationInternalAsync(int loopCount,
@@ -559,22 +553,15 @@ namespace Pal3.Game.Rendering.Renderer
                 // Play until action holding point
                 case -2:
                 {
-                    if (TryGetLastHoldingTick(out uint holdingTick))
-                    {
-                        _actionHoldingTick = holdingTick;
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _actionHoldingTick, cancellationToken);
-                        _isActionInHoldState = true;
-                    }
-                    else
-                    {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
-                    }
-
-                    if (!cancellationToken.IsCancellationRequested)
-                    {
-                        AnimationLoopPointReached?.Invoke(this, loopCount);
-                    }
-
+                    bool hasHold = TryGetLastHoldingTick(out uint holdingTick);
+                    yield return PlayOneTimeAnimationInternalAsync(startTick,
+                        hasHold ? holdingTick : _totalGameBoxTicks, cancellationToken);
+                    // The same renderer may already be playing a replacement action.
+                    if (cancellationToken.IsCancellationRequested)
+                        yield break;
+                    if (hasHold)
+                        _heldAt = holdingTick;
+                    AnimationLoopPointReached?.Invoke(this, loopCount);
                     break;
                 }
             }
@@ -878,8 +865,7 @@ namespace Pal3.Game.Rendering.Renderer
                 Array.Clear(_tagNodes, 0, _tagNodes.Length);
             }
 
-            _isActionInHoldState = false;
-            _actionHoldingTick = 0;
+            _heldAt = null;
             _animationTimeScale = 1f;
         }
     }

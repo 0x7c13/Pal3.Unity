@@ -154,6 +154,12 @@ namespace Pal3.Game.GamePlay
                 isPlayerInControl = !IsApproachingSavingPoint;
                 if (isPlayerInControl)
                 {
+                    // A script may have moved the player or enabled an area underfoot.
+                    // Refresh only jump prompts, without triggering doors or scripts again.
+                    if (_sceneManager.GetCurrentScene() is { JumpAreaRefreshPending: true } scene)
+                        scene.UpdateJumpAreaContacts(_playerActorMovementController.GetCurrentLayerIndex(),
+                            _playerActorMovementController.GetTilePosition(), movedByScript: false);
+
 #if PAL3A
                     UpdateNativeInteractionOwners();
 #endif
@@ -235,6 +241,7 @@ namespace Pal3.Game.GamePlay
 
         private void PlayerActorTilePositionChanged(int layerIndex, Vector2Int tilePosition, bool movedByScript)
         {
+            _sceneManager.GetCurrentScene()?.UpdateJumpAreaContacts(layerIndex, tilePosition, movedByScript);
             Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(
                     tilePosition.x,
                     tilePosition.y,
@@ -321,7 +328,7 @@ namespace Pal3.Game.GamePlay
             }
             else
             {
-                if (IsPlayerActorInsideJumpableArea())
+                if (CanJumpFromCurrentTile())
                 {
                     JumpToTapPosition();
                 }

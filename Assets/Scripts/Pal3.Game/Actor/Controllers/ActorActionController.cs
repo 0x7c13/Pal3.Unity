@@ -753,11 +753,18 @@ namespace Pal3.Game.Actor.Controllers
         }
 #endif
 
+        protected void ReturnToLoopingIdle()
+        {
+            // The idle itself may be a finite or hold action. Only an existing
+            // infinite loop can reuse the same animation without restarting.
+            PerformAction(_actor.GetIdleAction(), overwrite: CurrentActionLoopCount != -1);
+        }
+
         public void Execute(ActorStopActionAndStandCommand command)
         {
             if (_actor.Id != command.ActorId)
                 return;
-            PerformAction(_actor.GetIdleAction());
+            ReturnToLoopingIdle();
         }
 
         public void Execute(ActorEnablePlayerControlCommand command)

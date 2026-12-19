@@ -313,25 +313,20 @@ namespace Pal3.Game.Actor.Controllers
 
         private void AnimationLoopPointReached(object mv3ModelRenderer, int loopCount)
         {
+            if (loopCount is not (0 or -2))
+                return;
+
+            // A hold point releases the script waiter but keeps the current pose.
+            bool completed = loopCount == 0 || !_mv3ModelRenderer.IsActionInHoldState();
 #if PAL3
             if (loopCount == 0)
                 _completedActionWaiter = _animationLoopPointWaiter;
-            if (loopCount == 0 || loopCount == -2 && !_mv3ModelRenderer.IsActionInHoldState())
+            if (completed)
                 RestoreSkillCompanion();
 #endif
-            if (loopCount is 0 or -2)
-            {
-                _animationLoopPointWaiter?.CancelWait();
-            }
-
-            if (_autoStand && _mv3ModelRenderer.IsInitialized)
-            {
-                if (loopCount is 0 ||
-                    (loopCount is -2 && !_mv3ModelRenderer.IsActionInHoldState()))
-                {
-                    PerformAction(_actor.GetIdleAction());
-                }
-            }
+            _animationLoopPointWaiter?.CancelWait();
+            if (completed && _autoStand && _mv3ModelRenderer.IsInitialized)
+                ReturnToLoopingIdle();
         }
 
         internal override void DisposeCurrentAction()
@@ -376,7 +371,7 @@ namespace Pal3.Game.Actor.Controllers
             else
             {
                 _animationLoopPointWaiter?.CancelWait();
-                PerformAction(_actor.GetIdleAction());
+                ReturnToLoopingIdle();
             }
         }
 

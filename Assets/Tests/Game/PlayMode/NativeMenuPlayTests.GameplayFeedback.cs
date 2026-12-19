@@ -2227,13 +2227,8 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 Button confirm = ButtonFor("确定");
-                Button exit = ButtonFor("离开");
                 RectTransform confirmTransform = (RectTransform)confirm.transform;
-                RectTransform exitTransform = (RectTransform)exit.transform;
-                Bounds confirmBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(View().Content, confirmTransform);
-                Bounds exitBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(View().Content, exitTransform);
-                Assert.That(exitBounds.min.x - confirmBounds.max.x, Is.EqualTo(16f).Within(.01f),
-                    "The sale confirmation keeps a 16-unit gap before either game's exit button.");
+                Assert.That(View().Selectables.OfType<Button>().Any(button => button.name == "离开"), Is.False);
 
                 // The former placement let Exit cover the confirmation's right edge.
                 Vector2 point = RectTransformUtility.WorldToScreenPoint(null, confirmTransform.TransformPoint(
@@ -2251,6 +2246,9 @@ namespace Pal3.Game.Tests
                 ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer, ExecuteEvents.pointerClickHandler);
                 Assert.That(confirmed, Is.EqualTo(1));
                 Assert.That(exited, Is.Zero);
+                yield return Activate(ButtonFor("返回"), "touch");
+                Assert.That(exited, Is.EqualTo(1));
+                Assert.That(confirmed, Is.EqualTo(1));
             }
             finally
             {

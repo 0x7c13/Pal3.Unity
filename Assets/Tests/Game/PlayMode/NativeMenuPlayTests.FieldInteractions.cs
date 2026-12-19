@@ -75,6 +75,52 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpPromptFollowsLeaderAndScriptedAreaReactivation()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            const int area = 37;
+            const int layer = 1;
+            var tile = new Vector2Int(90, 38);
+#elif PAL3A
+            var scene = LoadMazeWithoutCombatNpcs("m16", "3");
+            const int area = 19;
+            const int layer = 0;
+            var tile = new Vector2Int(48, 195);
+#endif
+            var gameplay = Get<PlayerGamePlayManager>();
+            int Contacts() => (int)Field(gameplay, "_jumpableAreaEnterCount");
+
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            yield return Wait(() => Contacts() == 1, "one jump area at the starting tile");
+
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+            yield return null;
+            var leader = scene.GetActorGameEntity(1).GetComponent<ActorMovementController>();
+            Assert.That(leader.GetTilePosition(), Is.EqualTo(tile));
+            Assert.That(leader.GetCurrentLayerIndex(), Is.EqualTo(layer));
+            Assert.That(Contacts(), Is.EqualTo(1), "Changing leader must not count the same area twice.");
+
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            scene.DeactivateSceneObject(area);
+            Assert.That(Contacts(), Is.Zero);
+            scene.ActivateSceneObject(area);
+            yield return null;
+            Assert.That(Contacts(), Is.Zero, "Reactivation must wait for field control.");
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            yield return null;
+            Assert.That(Contacts(), Is.EqualTo(1));
+            scene.DeactivateSceneObject(area);
+            Assert.That(Contacts(), Is.Zero);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator WorldTeleportUsesTheDestinationLayerGrid()
         {
             yield return BootAndEnter();
@@ -1902,6 +1948,117 @@ namespace Pal3.Game.Tests
             var diagonal = Quaternion.Euler(0f, 202.5f, 0f) * Vector3.forward;
             bank = PlayerGamePlayManager.FindJumpLanding(scene, 1, start, diagonal);
             Assert.That(map.GetTilePosition(bank.position, 1).y, Is.InRange(75, 78));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelledHoldCannotChangeTheNextAnimation()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            var player = scene.GetActorGameEntity(0);
+            var action = player.GetComponent<ActorActionController>();
+            var model = player.GetComponent<Rendering.Renderer.Mv3ModelRenderer>();
+
+            // Jing Tian's jump has a real hold event. Cancel it before that frame.
+            action.PerformAction("c04", overwrite: true, loopCount: -2);
+            Pal3.Instance.Execute(new ActorStopActionCommand(0));
+            yield return null;
+            yield return null;
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+            Assert.That(model.IsActionInHoldState(), Is.False, "The cancelled jump cannot hold the new idle.");
+
+            action.PerformAction("c04", overwrite: true, loopCount: -2);
+            yield return Wait(model.IsActionInHoldState, "jump reaches its hold frame");
+            Pal3.Instance.Execute(new ActorStopActionCommand(0));
+            Assert.That(model.IsActionInHoldState(), Is.False, "A hold can be resumed only once.");
+            yield return Wait(() => action.CurrentActionLoopCount == -1, "resumed jump returns to idle");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpGuTengLogConnectsBothBanksAndReturnsAfterReload()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            var map = scene.GetTilemap();
+            var log = new Vector2Int(90, 38);
+            var bank = new Vector2Int(93, 38);
+            Assert.That(scene.IsPositionInsideJumpableArea(1, bank, log), Is.True);
+            Assert.That(scene.IsPositionInsideJumpableArea(0, bank), Is.False);
+            Assert.That(scene.IsPositionInsideJumpableArea(1, new Vector2Int(76, 38)), Is.False);
+            Assert.That(scene.IsPositionInsideJumpableArea(1, new Vector2Int(91, 40)), Is.False);
+            Assert.That(scene.IsPositionInsideJumpableArea(1, new Vector2Int(64, 38), new Vector2Int(60, 38)), Is.True);
+            Assert.That(scene.IsPositionInsideJumpableArea(1, bank, new Vector2Int(64, 38)), Is.False);
+            Assert.That(map.HasDirectWalkingRoute(1, map.GetWorldPosition(log, 1), map.GetWorldPosition(bank, 1)), Is.False);
+
+            for (int y = 37; y <= 39; y++)
+            {
+                var edge = map.GetWorldPosition(new Vector2Int(90, y), 1);
+                var shore = map.GetWorldPosition(new Vector2Int(93, y), 1);
+                Assert.That(PlayerGamePlayManager.FindJumpLanding(scene, 1, edge, Vector3.left, shore).position, Is.EqualTo(shore));
+                Assert.That(PlayerGamePlayManager.FindJumpLanding(scene, 1, shore, Vector3.right, edge).position, Is.EqualTo(edge));
+            }
+
+            FaceFieldObject(scene, 23, log.x, log.y, 1);
+            yield return Cross(Vector3.left, 93, 96);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            yield return Cross(Vector3.right, 87, 90);
+
+            bool CanJump() => (bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea");
+            Assert.That(CanJump(), Is.True);
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            FaceFieldObject(scene, 23, 76, 38, 1);
+            yield return null;
+            Assert.That(CanJump(), Is.False, "A scripted move off the log clears the prompt.");
+            FaceFieldObject(scene, 23, log.x, log.y, 1);
+            yield return null;
+            Assert.That(CanJump(), Is.False, "Scripted movement cannot start a jump.");
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            yield return null;
+            Assert.That(CanJump(), Is.True, "Returning control restores the prompt without taking a step.");
+
+            scene.DeactivateSceneObject(37);
+            Assert.That(CanJump(), Is.False, "Disabling the area releases its prompt.");
+            Assert.That(scene.IsPositionInsideJumpableArea(1, bank, log), Is.False);
+            scene.ActivateSceneObject(37);
+            yield return null;
+            Assert.That(CanJump(), Is.True, "Reactivating the area under a stationary player restores the prompt.");
+
+            scene.DeactivateSceneObject(37);
+            scene.ActivateSceneObject(37);
+            // Input callbacks can run before the first field update after activation.
+            scene.GetActorGameEntity(0).Transform.Forward = Vector3.left;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene),
+                "The first interaction after reactivation must start a jump.");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land after reactivation");
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetTilePosition().x,
+                Is.InRange(93, 96));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay),
+                "A stale prompt must not allow jumping from another layer.");
+            yield return null;
+            Assert.That(CanJump(), Is.False, "Leaving the layer clears the prompt.");
+            FaceFieldObject(scene, 23, log.x, log.y, 1);
+            yield return Wait(CanJump, "return to log layer");
+            FaceFieldObject(scene, 23, 76, 38, 1);
+            yield return Wait(() => !CanJump(), "leave log end");
+
+            IEnumerator Cross(Vector3 forward, int minX, int maxX)
+            {
+                var player = scene.GetActorGameEntity(0);
+                player.Transform.Forward = forward;
+                yield return Wait(CanJump, "log jump prompt");
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "land on opposite bank");
+                var movement = player.GetComponent<ActorMovementController>();
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+                Assert.That(movement.GetTilePosition().x, Is.InRange(minX, maxX));
+            }
         }
 
         [UnityTest, Category("LocalGameData")]

@@ -195,7 +195,6 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Smelt desc", "以尸块配以对应矿石，可冶炼出绝世神兵与珍稀防具。",
                 new Rect(card.x + 154, card.y + 82, 270, 120), 18, NativeLight);
 
-            NativeServiceExitButton(leaveAction);
             NativeComplete(preferred);
         }
 
@@ -604,7 +603,6 @@ namespace Pal3.Game.Dev
                 {
                     NativeArtLabelButton("返回", new Rect(model.Talk != null ? 446 : 330, 554, 104, 32),
                         NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
-                    NativeServiceExitButton(model.Back);
                 }
             }
 

@@ -1412,6 +1412,74 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(catalog.AbilityCalls, Is.GreaterThan(0));
         }
 
+        [TestCase("PAL3", false)]
+        [TestCase("PAL3A", false)]
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3A", true)]
+        public void CommandFormationAllowsAllyMagicWaitAndPreservesTheCast(string variant, bool bothReady)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants[0].Skills.Add(new BattleSkill { Id = 301, Level = 1, Mastered = true });
+            var magic = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 301,
+                IsMagic = true,
+                SkillTypeId = 2,
+                ElementMask = 1,
+                Costs = new[] { new BattleCost(2, BattleValueMode.Absolute, 5) },
+                ApplicableIdentities = new[] { 0 },
+                Range = BattleTargetRange.OpponentSingle
+            });
+            BattleSession session = Session(scenario, new Dictionary<string, int>
+            {
+                ["A"] = BattleSession.FullGauge,
+                ["B"] = BattleSession.FullGauge - (bothReady ? 0 : 200)
+            }, skills: new[] { magic });
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301)), Is.True);
+            var presenter = new BattleHudPresenter();
+            if (bothReady)
+            {
+                // Submission precedes the system thread's lineup-dependent combo check.
+                Assert.That(session.WaitingActor, Is.EqualTo("B"));
+                presenter.Synchronize(session);
+                Assert.That(session.CanBeginFormation("B"), Is.Not.Null);
+                Assert.That(presenter.FocusItems().Single(item => item.Id == "formation").Enabled, Is.False);
+                session.Step();
+            }
+            else
+            {
+                for (int tick = 0; tick < 30 && session.WaitingActor != "B"; tick++)
+                    session.Step();
+            }
+
+            Assert.That(session.WaitingActor, Is.EqualTo("B"));
+            int cast = Actor(session, "A").CastGauge;
+            Assert.That(cast, bothReady ? Is.Zero : Is.InRange(1, BattleSession.FullCastGauge - 1));
+            Assert.That(session.StageTasks.Any(task => task.Owner == "A"), Is.False);
+            presenter.Synchronize(session);
+            Assert.That(session.CanBeginFormation("B"), Is.Null);
+            Assert.That(presenter.FocusItems().Single(item => item.Id == "formation").Enabled, Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "formation")), Is.True);
+            Assert.That(session.SwapFormation("B", BattleSlot.Water), Is.True);
+            Assert.That(session.EndFormation("B"), Is.True);
+            Assert.That(Actor(session, "B").Gauge, Is.Zero);
+            Assert.That(Actor(session, "A").CastGauge, Is.EqualTo(cast));
+            Assert.That(Actor(session, "A").Slot, Is.EqualTo(BattleSlot.Fire));
+            for (int tick = 0; tick < 220 && Actor(session, "A").CastGauge < BattleSession.FullCastGauge; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(Actor(session, "A").CastGauge, Is.EqualTo(BattleSession.FullCastGauge));
+            for (int tick = 0; tick < 100 && Actor(session, "A").CurrentAction != null; tick++)
+            {
+                session.Step();
+            }
+
+            Assert.That(Actor(session, "A").CurrentAction, Is.Null);
+            Assert.That(Actor(session, "A").Mp, Is.EqualTo(95));
+        }
+
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
         public void CommandFormationFocusRecoversImmediatelyWhenAllyNumberStageTaskExpires(string variant)

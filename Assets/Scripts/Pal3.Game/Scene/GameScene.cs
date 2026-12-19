@@ -98,6 +98,7 @@ namespace Pal3.Game.Scene
 
         private readonly HashSet<int> _activatedSceneObjects = new();
         private readonly HashSet<SceneObject> _activatedSceneObjectAllocations = new();
+        private readonly List<JumpableAreaObject> _activeJumpAreas = new();
         private readonly Dictionary<int, IGameEntity> _actorEntities = new();
 
         private HashSet<int> _sceneObjectIdsToNotLoadFromSaveState;
@@ -162,6 +163,8 @@ namespace Pal3.Game.Scene
                 if (_activatedSceneObjectAllocations.Contains(sceneObject))
                     sceneObject.Deactivate();
             _activatedSceneObjectAllocations.Clear();
+            _activeJumpAreas.Clear();
+            JumpAreaRefreshPending = false;
             _activatedSceneObjects.Clear();
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
@@ -422,14 +425,23 @@ namespace Pal3.Game.Scene
             return _actorEntities;
         }
 
+        internal bool JumpAreaRefreshPending
+        {
+            get; private set;
+        }
+
+        internal void UpdateJumpAreaContacts(int layerIndex, Vector2Int tile, bool movedByScript)
+        {
+            JumpAreaRefreshPending = movedByScript && _activeJumpAreas.Count > 0;
+            foreach (JumpableAreaObject area in _activeJumpAreas)
+                area.UpdateContact(layerIndex, tile, movedByScript);
+        }
+
         public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
         {
-            foreach (SceneObject sceneObject in _activatedSceneObjectAllocations)
+            foreach (JumpableAreaObject area in _activeJumpAreas)
             {
-                if (sceneObject.ObjectInfo.Type == SceneObjectType.JumpableArea &&
-                    layerIndex == sceneObject.ObjectInfo.LayerIndex &&
-                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y) &&
-                    (!origin.HasValue || sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(origin.Value.x, origin.Value.y)))
+                if (area.Contains(layerIndex, tilePosition, origin))
                 {
                     return true;
                 }
@@ -1029,6 +1041,11 @@ namespace Pal3.Game.Scene
             Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
             _activatedSceneObjectAllocations.Add(sceneObject);
+            if (sceneObject is JumpableAreaObject area)
+            {
+                _activeJumpAreas.Add(area);
+                JumpAreaRefreshPending = true;
+            }
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
                 _activatedSceneObjects.Add(sceneObject.ObjectInfo.Id);
         }
@@ -1051,6 +1068,8 @@ namespace Pal3.Game.Scene
 #endif
                 return;
             }
+            if (sceneObject is JumpableAreaObject area)
+                _activeJumpAreas.Remove(area);
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
                 _activatedSceneObjects.Remove(sceneObject.ObjectInfo.Id);
 
