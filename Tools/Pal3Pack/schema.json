@@ -6,7 +6,15 @@
     {
       "required": ["formatVersion", "id", "version", "games", "entries"],
       "allOf": [{"$ref": "#/$defs/package"}],
+      "dependentRequired": {"load": ["sha256"]},
       "properties": {
+        "load": {
+          "type": "object", "additionalProperties": false, "required": ["scene"],
+          "properties": {
+            "scene": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true,
+                      "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S"}}
+          }
+        },
         "formatVersion": {"const": 1},
         "requires": {"type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "sha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},

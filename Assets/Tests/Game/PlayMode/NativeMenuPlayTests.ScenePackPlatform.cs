@@ -588,39 +588,92 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void ScenePackEagerlyReadPlacementsCountOnceAgainstContentBudget()
+        public void ScenePackSceneFilesAreDeferredVerifiedAndUnavailableToEagerDecoders()
         {
-            const int size = 1024 * 1024;
-            using var data = new MemoryStream();
-            using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
+            const string path = "tiles/a.bin";
+            var bytes = new byte[1024 * 1024];
+            byte[] Package(string selector, bool corrupt = false)
             {
-                using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                using var data = new MemoryStream();
+                using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
                 {
-                    writer.Write(@"{""formatVersion"":1,""id"":""test"",""version"":""1.0.0"",""games"":[""PAL3"",""PAL3A""],
-                        ""entries"":[{""target"":""scene:/current/probe"",""value"":{}}]}");
-                }
-                var buffer = new byte[size];
-                for (int i = 0; i < 16; i++)
-                {
-                    using var stream = zip.CreateEntry("placements/" + i).Open();
-                    stream.Write(buffer, 0, size);
-                }
-            }
-            byte[] bytes = data.ToArray();
-            ScenePack Parse(int count)
-            {
-                var handler = new SceneCapability(Probe.Target, true, (pack, rule, path, value, read) =>
-                {
-                    for (int i = 0; i < count; i++)
+                    var manifest = new JObject
                     {
-                        Assert.AreSame(read("placements/" + i, size), read("placements/" + i, size));
+                        ["formatVersion"] = 1,
+                        ["id"] = "test",
+                        ["version"] = "1.0.0",
+                        ["games"] = new JArray("PAL3", "PAL3A"),
+                        ["entries"] = new JArray(new JObject { ["target"] = Probe.Target, ["value"] = new JObject() }),
+                        ["sha256"] = new JObject { [path] = corrupt ? new string('0', 64) : ScenePack.Digest(bytes) }
+                    };
+                    if (selector != null)
+                    {
+                        manifest["load"] = new JObject { ["scene"] = new JArray(selector) };
                     }
-                });
-                return ScenePack.Parse(bytes, catalog: new SceneCatalog(new[] { handler }));
+                    using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                    {
+                        writer.Write(manifest.ToString());
+                    }
+                    using var stream = zip.CreateEntry(path).Open();
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+                return data.ToArray();
             }
-            int manifest = Parse(0).ContentBytes;
-            Assert.AreEqual(manifest + size, Parse(1).ContentBytes);
-            Assert.Throws<InvalidDataException>(() => Parse(16));
+
+            var eager = new SceneCapability(Probe.Target, true, (pack, rule, source, value, read) => read(path, bytes.Length));
+            var catalog = new SceneCatalog(new[] { eager });
+            Assert.Greater(ScenePack.Parse(Package(null), catalog: catalog).ContentBytes, bytes.Length);
+            Assert.Throws<InvalidDataException>(() => ScenePack.Parse(Package("tiles/"), catalog: catalog));
+            Assert.Throws<InvalidDataException>(() => ScenePack.Parse(Package("tile"), catalog: TestCatalog));
+            var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new ScenePackStore(root, TestCatalog);
+                var pack = store.Install(Package("tiles/"));
+                Assert.Less(pack.ContentBytes, 1024);
+                using var files = new ScenePack.SceneFiles();
+                Assert.IsNull(files.Read(pack, "manifest.json", 1024));
+                Assert.Throws<InvalidDataException>(() => files.Read(pack, path, 16));
+                Assert.AreEqual(bytes.Length, files.Read(pack, path, bytes.Length).Length);
+                var changed = store.Install(Package(path, corrupt: true));
+                Assert.Throws<InvalidDataException>(() => files.Read(changed, path, bytes.Length));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void ScenePackBudgetFollowsDeviceAndPressureDiscardsPendingPreloads()
+        {
+            const int mib = 1024 * 1024;
+            var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var setup = new ScenePackStore(root, TestCatalog);
+                Assert.AreEqual(24 * mib, setup.CacheBudget);
+                Assert.AreEqual(16 * mib, new ScenePackStore(root, TestCatalog, deviceMemoryMiB: 2048).CacheBudget);
+                var target = setup.Install(ProbePackage("test")).Target;
+                int calls = 0;
+                var handler = new SceneCapability(Probe.Target, true, (pack, rule, source, value, read) => calls++);
+                var store = new ScenePackStore(root, new SceneCatalog(new[] { handler }), deviceMemoryMiB: 8192);
+                Assert.AreEqual(48 * mib, store.CacheBudget);
+                store.PreloadAsync(default).GetAwaiter().GetResult();
+                Assert.AreEqual(1, calls);
+                store.TrimCache();
+                Assert.AreEqual(16 * mib, store.CacheBudget);
+                var pack = store.Read(target);
+                Assert.AreEqual(2, calls);
+                Assert.AreSame(pack, store.Read(target));
+                store.TrimCache();
+                Assert.AreNotSame(pack, store.Active().Single());
+                Assert.AreEqual(3, calls);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
         }
 
         private static byte[] SizedProbePackage(string id, int mebibytes, bool compress)

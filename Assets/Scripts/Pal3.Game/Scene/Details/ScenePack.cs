@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene.Details
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.IO.Compression;
     using System.Security.Cryptography;
@@ -46,7 +47,10 @@ namespace Pal3.Game.Scene.Details
     internal sealed partial class ScenePack
     {
         internal const int MaximumBytes = 64 * 1024 * 1024;
-        internal readonly System.Collections.Generic.Dictionary<string, string> PlacementHashes = new();
+        private Dictionary<string, string> _sceneFiles;
+
+        internal bool HasSceneFiles => _sceneFiles.Count > 0;
+
         internal string InstalledPath;
 
         private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -110,6 +114,57 @@ namespace Pal3.Game.Scene.Details
         // Keep a stable snapshot while an installer atomically replaces or removes the path.
         private static FileStream OpenSnapshot(string path) =>
             new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+        // A single scene build shares archive handles across layers. It owns the returned
+        // bytes and disposes this reader at the end of the build. No payload is kept by the pack.
+        internal sealed class SceneFiles : IDisposable
+        {
+            private readonly Dictionary<string, ZipArchive> _archives = new(StringComparer.Ordinal);
+
+            internal byte[] Read(ScenePack pack, string name, int limit)
+            {
+                string path = pack.InstalledPath;
+                if (string.IsNullOrEmpty(path) || !pack._sceneFiles.TryGetValue(name, out string hash))
+                {
+                    return null;
+                }
+                if (!_archives.TryGetValue(path, out var archive))
+                {
+                    var stream = OpenSnapshot(path);
+                    try
+                    {
+                        archive = new ZipArchive(stream, ZipArchiveMode.Read);
+                    }
+                    catch
+                    {
+                        stream.Dispose();
+                        throw;
+                    }
+                    _archives.Add(path, archive);
+                }
+                var entry = archive.GetEntry(name);
+                if (entry == null || entry.Length > Math.Min(limit, SceneFileLimit))
+                {
+                    throw new InvalidDataException("场景资源缺失或大小超限 " + name);
+                }
+                using var input = entry.Open();
+                byte[] data = ReadExact(input, (int)entry.Length);
+                if (Digest(data) != hash)
+                {
+                    throw new InvalidDataException("场景资源摘要不符 " + name);
+                }
+                return data;
+            }
+
+            public void Dispose()
+            {
+                foreach (var archive in _archives.Values)
+                {
+                    archive.Dispose();
+                }
+                _archives.Clear();
+            }
+        }
 
         internal static string FileDigest(string path)
         {

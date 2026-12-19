@@ -23,7 +23,8 @@ namespace Pal3.Game.Scene.Details
 
         internal static ScenePackStore Current
         {
-            get => _current ??= new ScenePackStore(Application.persistentDataPath, bundle: ScenePackBundle.FromResources());
+            get => _current ??= new ScenePackStore(Application.persistentDataPath, bundle: ScenePackBundle.FromResources(),
+                deviceMemoryMiB: SystemInfo.systemMemorySize);
 #if UNITY_EDITOR
             set => _current = value;
 #endif
@@ -50,23 +51,37 @@ namespace Pal3.Game.Scene.Details
         }
 
         private Task<ScenePackStore> _preload;
+        private volatile bool _underPressure;
+
+        internal static void TrimCurrent() => _current?.TrimCache();
+
+        internal void TrimCache()
+        {
+            // Drop only reloadable references. Never publish a worker's old cache after a warning.
+            _underPressure = true;
+            _preload = null;
+            _loaded.Clear();
+            _recency.Clear();
+            _cacheBytes = 0;
+            CacheBudget = 16 * 1024 * 1024;
+        }
 
         // Work in an isolated, read-only store. Do not publish selection, fire events,
         // recover a broken index or allocate scene objects on the worker.
         internal Task PreloadAsync(CancellationToken cancellation)
         {
-            if (_preload != null || _loaded.Count != 0 || (_bundle == null && !Directory.Exists(_directory)))
+            if (_underPressure || _preload != null || _loaded.Count != 0 || (_bundle == null && !Directory.Exists(_directory)))
             {
                 return _preload ?? Task.CompletedTask;
             }
-            var worker = new ScenePackStore(_root, _catalog, _bundle, preloading: true);
+            var worker = new ScenePackStore(_root, _catalog, _bundle, preloading: true) { CacheBudget = CacheBudget };
             _preload = Task.Run(() =>
             {
                 try
                 {
                     foreach (var row in worker.Profile(worker.ReadProfile())["packs"])
                     {
-                        if (cancellation.IsCancellationRequested)
+                        if (_underPressure || cancellation.IsCancellationRequested)
                         {
                             return null;
                         }
@@ -123,7 +138,7 @@ namespace Pal3.Game.Scene.Details
 
         private bool _notifying;
 
-        internal ScenePackStore(string userDirectory, SceneCatalog catalog = null, ScenePackBundle bundle = null, bool preloading = false)
+        internal ScenePackStore(string userDirectory, SceneCatalog catalog = null, ScenePackBundle bundle = null, bool preloading = false, int deviceMemoryMiB = 0)
         {
             if (string.IsNullOrEmpty(userDirectory))
             {
@@ -133,6 +148,14 @@ namespace Pal3.Game.Scene.Details
             _catalog = catalog ?? ScenePack.Catalog;
             _bundle = bundle;
             _preloading = preloading;
+            // Capacity is a ceiling, not a reservation. Unknown devices use the baseline.
+            int budgetMiB = deviceMemoryMiB switch
+            {
+                > 0 and <= 3072 => 16,
+                >= 8192 => 48,
+                _ => 24
+            };
+            CacheBudget = budgetMiB * 1024 * 1024;
             _directory = Path.Combine(userDirectory, "ScenePacks", GameConstants.AppName);
         }
 
@@ -572,10 +595,14 @@ namespace Pal3.Game.Scene.Details
             return hash;
         }
 
-        // The ZIP size is a poor predictor of resident cost. Placement bodies are
+        // The ZIP size is a poor predictor of resident cost. Scene resources are
         // streamed separately. Charge other uncompressed entries, plus a minimum
         // per pack to bound small descriptors. Unity resources belong to the scene.
-        private const int CacheBudget = 24 * 1024 * 1024;
+        internal int CacheBudget
+        {
+            get; private set;
+        }
+
         private readonly Dictionary<string, (string Hash, DateTime Stamp, long Length, ScenePack Pack, LinkedListNode<string> Node)> _loaded = new();
         private readonly LinkedList<string> _recency = new();
         private int _cacheBytes;

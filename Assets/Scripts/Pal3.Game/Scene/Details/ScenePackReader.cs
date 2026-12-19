@@ -184,6 +184,70 @@ namespace Pal3.Game.Scene.Details
         }
 
         private const int ContentLimit = 16 * 1024 * 1024;
+        private const int SceneFileLimit = 2 * 1024 * 1024;
+
+        // Select exact files or whole directory prefixes ending in '/'. Only the host
+        // assigns budgets. A scene file is never available to the eager decoder.
+        private static int ClassifyResources(ZipArchive archive, JToken load, JObject hashes, Dictionary<string, string> sceneFiles)
+        {
+            if (load != null)
+            {
+                if (load is not JObject declaration || hashes == null)
+                {
+                    throw new InvalidDataException("按场景加载需要 load 声明和文件摘要");
+                }
+                Fields(declaration, "scene");
+                var selectors = Strings(declaration["scene"], 256);
+                if (selectors.Length == 0 || selectors.Distinct().Count() != selectors.Length)
+                {
+                    throw new InvalidDataException("场景资源声明为空或重复");
+                }
+                foreach (string selector in selectors)
+                {
+                    bool directory = selector.EndsWith("/", StringComparison.Ordinal);
+                    bool matched = false;
+                    foreach (var file in archive.Entries)
+                    {
+                        string name = file.FullName;
+                        if (name.EndsWith("/", StringComparison.Ordinal) ||
+                            !(directory ? name.StartsWith(selector, StringComparison.Ordinal) : name == selector))
+                        {
+                            continue;
+                        }
+                        string hash = Text(hashes[name]);
+                        if (name == "manifest.json" || file.Length > SceneFileLimit || hash.Length != 64 ||
+                            !hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                        {
+                            throw new InvalidDataException("场景资源无效 " + name);
+                        }
+                        matched = true;
+                        sceneFiles[name] = hash;
+                    }
+                    if (!matched)
+                    {
+                        throw new InvalidDataException("没有匹配的场景资源 " + selector);
+                    }
+                }
+            }
+            long eager = 0;
+            long deferred = 0;
+            foreach (var file in archive.Entries)
+            {
+                if (sceneFiles.ContainsKey(file.FullName))
+                {
+                    deferred += file.Length;
+                }
+                else
+                {
+                    eager += file.Length;
+                }
+            }
+            if (eager > ContentLimit || deferred > 96 * 1024 * 1024)
+            {
+                throw new InvalidDataException("插件内容超出解压预算");
+            }
+            return (int)eager;
+        }
 
         internal int ContentBytes
         {
@@ -193,8 +257,7 @@ namespace Pal3.Game.Scene.Details
         private static ScenePack ReadArchive(ZipArchive archive, SceneCatalog catalog, bool inspect = false, Action<ScenePackTarget> checkTarget = null)
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            long remaining = ContentLimit;
-            long placementBudget = 96 * 1024 * 1024;
+            var sceneFiles = new Dictionary<string, string>(StringComparer.Ordinal);
             if (archive.Entries.Count > 256)
             {
                 throw new InvalidDataException("场景包文件过多");
@@ -202,21 +265,12 @@ namespace Pal3.Game.Scene.Details
             foreach (var entry in archive.Entries)
             {
                 string path = entry.FullName;
-                bool placement = path.StartsWith("placements/", StringComparison.Ordinal);
                 string name = path.EndsWith("/", StringComparison.Ordinal) ? path[..^1] : path;
                 if (path.Length > 256 || name.Contains(':') || name.Contains('\\') || name.Any(char.IsControl)
                     || name.Split('/').Any(part => part is "" or "." or "..") || !paths.Add(name.Normalize())
-                    || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000 || entry.Length > (placement ? Math.Min(placementBudget, 2 * 1024 * 1024) : remaining))
+                    || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000 || entry.Length > ContentLimit)
                 {
                     throw new InvalidDataException("非法、重复或过大的场景包条目 " + path);
-                }
-                if (placement)
-                {
-                    placementBudget -= entry.Length;
-                }
-                else
-                {
-                    remaining -= entry.Length;
                 }
             }
 
@@ -231,14 +285,9 @@ namespace Pal3.Game.Scene.Details
                 }
                 if (!files.TryGetValue(name, out var data))
                 {
-                    // Only streamed placements are exempt from the in-memory content limit.
-                    if (name.StartsWith("placements/", StringComparison.Ordinal))
+                    if (sceneFiles.ContainsKey(name))
                     {
-                        remaining -= entry.Length;
-                        if (remaining < 0)
-                        {
-                            throw new InvalidDataException("插件解压内容超过 16 MiB");
-                        }
+                        throw new InvalidDataException("不能在插件初始化时读取场景资源 " + name);
                     }
                     using var stream = entry.Open();
                     data = ReadExact(stream, (int)entry.Length);
@@ -280,6 +329,7 @@ namespace Pal3.Game.Scene.Details
                 hashes = manifest["sha256"] as JObject ?? throw new InvalidDataException("需要文件摘要表");
             }
 
+            int contentBytes = ClassifyResources(archive, manifest["load"], hashes, sceneFiles);
             var rules = new ScenePackRules
             {
                 id = id,
@@ -289,7 +339,11 @@ namespace Pal3.Game.Scene.Details
                 requires = requires
             };
             var bindings = new List<ScenePackRule>();
-            var pack = new ScenePack(target, parsed, requires, rules);
+            var pack = new ScenePack(target, parsed, requires, rules)
+            {
+                ContentBytes = contentBytes,
+                _sceneFiles = sceneFiles
+            };
             if (inspect)
             {
                 foreach (var item in entries)
@@ -364,15 +418,6 @@ namespace Pal3.Game.Scene.Details
             {
                 group.Key(pack, group.ToArray(), Read, name => archive.GetEntry(name) != null);
             }
-            foreach (var file in archive.Entries)
-            {
-                if (file.FullName.StartsWith($"placements/{GameConstants.AppName}/", StringComparison.Ordinal) &&
-                    hashes?[file.FullName]?.Type == JTokenType.String)
-                {
-                    pack.PlacementHashes.Add(file.FullName, (string)hashes[file.FullName]);
-                }
-            }
-            pack.ContentBytes = ContentLimit - (int)remaining;
             return pack;
         }
     }

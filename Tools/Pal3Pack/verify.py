@@ -34,6 +34,22 @@ def read_document(path):
     return doc
 
 
+def check_scene_files(doc):
+    deferred = set()
+    hashes = doc.get("sha256", {})
+    for selector in doc.get("load", {}).get("scene", []):
+        matches = {path for path in hashes if (path.startswith(selector) if selector.endswith("/") else path == selector)}
+        if not matches or "manifest.json" in matches:
+            raise ValueError(f"Invalid or unmatched scene resource: {selector}")
+        deferred.update(matches)
+    for entry in doc["entries"]:
+        path = entry.get("source", "")
+        if path.endswith("/"):
+            path += entry["target"].rsplit("/", 1)[-1] + ".json"
+        if path in deferred:
+            raise ValueError(f"Scene resource cannot be an entry source: {path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
@@ -46,6 +62,9 @@ def main():
             doc = read_document(path)
             validator.validate(doc)
             if "formatVersion" in doc:
+                if "id" not in doc or "entries" not in doc:
+                    raise ValueError("Expected a package manifest")
+                check_scene_files(doc)
                 if doc["id"] in doc.get("requires", []):
                     raise ValueError("A package cannot require itself")
             else:

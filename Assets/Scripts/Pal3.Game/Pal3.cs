@@ -981,6 +981,7 @@ namespace Pal3.Game
         {
             _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
             _battleManager?.ReleaseScenePreloads();
+            Scene.Details.ScenePackStore.TrimCurrent();
             _gameResourceProvider?.ReleaseReloadableCaches();
             _sceneManager?.RequestMemoryPressureCollection();
         }
